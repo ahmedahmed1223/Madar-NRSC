@@ -311,3 +311,96 @@ it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('recovers an attested receipt acros
         new NewsroomDatabase(dir, { engine: 'postgresql', schema }, url, identity, config.database.storedSecrets));
   } finally { db.close(); }
 });
+
+it('does not acknowledge or disclose a committed audit when independent approval is withdrawn before pointer acknowledgement', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'sqlite', EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true' });
+  try {
+    const { app, db } = server;
+    const operator = db.getRow('users', 'usr-1')!;
+    db.writeRow('users', operator.id, { ...operator.d, stationId: scope }, operator.p, null);
+    const api = await loginAgent(app, operator.d.email);
+    const session = db.listSessions(new Date().toISOString()).find(row => row.userId === operator.id)!;
+    const actor = { userId: operator.id, sessionId: session.id };
+    const draftId = randomUUID();
+    await api.post('/api/v1/task-rule-drafts/' + draftId + '/versions').set(web).send({
+      requestId: randomUUID(), expectedRevision: 0,
+      rule: { event: 'task.blocked', conditions: [], actions: ['department_escalation'] },
+    }).expect(200);
+    const approval = { approvalId: randomUUID(), dbId: db.dbId, actorId: actor.userId, stationId: scope, draftId,
+      ruleVersion: 1, expiresAt: new Date(Date.now() + 60_000).toISOString(), mode: 'internal-audit' };
+    let active: typeof approval | undefined = approval;
+    const config = {
+      independentEpoch: randomUUID(), proofKey: randomBytes(32).toString('hex'),
+      expectedGeneration: db.generation, expectedDirectory: db.dataDir, isCurrentWorkspace: () => true,
+      readApproval: () => active,
+    };
+    const worker = createTaskAutomationInternalWorker(db, config);
+    const taskId = 'a06-witness-withdrawal';
+    const save = async (status: 'TODO' | 'BLOCKED', baseV = 0) => {
+      const result = (await api.post('/api/v1/data/sync').set(web).send({ ops: [{
+        c: 'tasks', id: taskId, op: 'upsert', baseV, requestId: randomUUID(),
+        d: { id: taskId, title: taskId, stationId: scope, departmentId: 'newsroom', status, priority: 'NORMAL',
+          ...(status === 'BLOCKED' ? { blockedReason: 'سبب تجريبي' } : {}) },
+      }] }).expect(200)).body.results[0];
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      return result.row.v as number;
+    };
+    const initial = await save('TODO');
+    const eventId = db.currentRev() + 1;
+    const disarm = armCanonicalTaskOutboxRehearsal(db,
+      { event: 'task.blocked', taskId, actorId: actor.userId, stationId: scope, draftId, ruleVersion: 1 }, config);
+    try {
+      const version = await save('BLOCKED', initial);
+      expect(db.getTaskBlockedTransition(eventId)).toMatchObject({ taskId, taskVersion: version });
+    } finally { disarm(); }
+    const staged = db.listMetadataWithPrefix(pointerPrefix);
+    const notifications = db.listCollection('notifications');
+    const originalTask = db.getRow('tasks', taskId);
+    expect(staged).toHaveLength(1);
+    expect(receipts(db)).toEqual([]);
+
+    const journalPrefix = 'task_rule_source_dispatch:v1:';
+    const persist = db.setMeta.bind(db);
+    const onRecord = vi.spyOn(db, 'setMeta').mockImplementation((key, value) => {
+      persist(key, value);
+      if (key.startsWith(journalPrefix) && JSON.parse(value)?.state === 'recorded') {
+        // Model the outside witness changing between the two real SQL transactions.
+        // A rolled back effect cannot trigger this withdrawal.
+        db.afterCommit(() => { active = undefined; });
+      }
+    });
+    try { expect(worker.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' }); }
+    finally { onRecord.mockRestore(); }
+
+    expect(active).toBeUndefined();
+    const audit = receipts(db);
+    const journal = db.listMetadataWithPrefix(journalPrefix);
+    expect(audit).toMatchObject([{ d: { targetId: taskId } }]);
+    expect(journal.some(item => JSON.parse(item.value).receiptId === audit[0].id)).toBe(true);
+    expect(db.listMetadataWithPrefix(pointerPrefix)).toEqual(staged);
+    db.close();
+    const reopened = new NewsroomDatabase(server.dir, undefined, undefined, undefined, server.config.database.storedSecrets);
+    try {
+      const restarted = createTaskAutomationInternalWorker(reopened, config);
+      expect(reopened.getSession(actor.sessionId)).not.toBeNull();
+      expect(restarted.drainOne(actor)).toEqual({ code: 'DISABLED' });
+      expect(reopened.listMetadataWithPrefix(pointerPrefix)).toEqual(staged);
+      expect(reopened.listMetadataWithPrefix(journalPrefix)).toEqual(journal);
+      expect(receipts(reopened)).toEqual(audit);
+      // A newly issued witness does not inherit or release the withdrawn approval's pointer.
+      active = { ...approval, approvalId: randomUUID() };
+      expect(restarted.drainOne(actor)).toEqual({ state: 'idle' });
+      expect(reopened.listMetadataWithPrefix(pointerPrefix)).toEqual(staged);
+      expect(reopened.listMetadataWithPrefix(journalPrefix)).toEqual(journal);
+      expect(receipts(reopened)).toEqual(audit);
+      // Present the same independently held approval only in this synthetic rehearsal.
+      active = approval;
+      expect(restarted.drainOne(actor)).toMatchObject({ state: 'recorded', receiptId: audit[0].id });
+      expect(restarted.drainOne(actor)).toEqual({ state: 'idle' });
+      expect(reopened.listMetadataWithPrefix(journalPrefix)).toEqual(journal);
+      expect(receipts(reopened)).toEqual(audit);
+      expect(reopened.listCollection('notifications')).toEqual(notifications);
+      expect(reopened.getRow('tasks', taskId)).toEqual(originalTask);
+    } finally { reopened.close(); }
+  } finally { server.close(); }
+});
