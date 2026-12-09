@@ -157,3 +157,77 @@ it('keeps the historical photo representative unless display filters would hide 
     expect(reports.report.totals.counted).toBe(1);
   } finally { server.close(); }
 });
+
+it('rechecks work-log report and Excel authority after another client revokes the signed-in station manager', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
+  try {
+    const { app, db } = server;
+    const supervisor = db.getRow('users', 'usr-2')!;
+    const ownEmployee = db.getRow('users', 'usr-3')!;
+    const foreignEmployee = db.getRow('users', 'usr-4')!;
+    const departmentId = 'report-scope-editorial';
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, departments: [
+      { id: departmentId, name: 'التحرير التجريبي', stationIds: ['gaza', 'beirut'] },
+    ] }, settings.p, null);
+    db.writeRow('users', supervisor.id, { ...supervisor.d, role: 'STATION_MANAGER', roles: ['STATION_MANAGER'],
+      customRoleId: undefined, customPermissions: [], deniedPermissions: [], managedStationIds: ['gaza'],
+      stationId: 'gaza', departmentId }, supervisor.p, null);
+    const at = new Date().toISOString();
+    const day = stationWall(Date.parse(at), stationTimeZone(settings.d.defaultTimezone) || 'UTC').date;
+    const scope = [
+      { employee: ownEmployee, stationId: 'gaza', id: 'local-report-row', title: 'إنجاز تجريبي من غزة' },
+      { employee: foreignEmployee, stationId: 'beirut', id: 'foreign-report-row', title: 'إنجاز تجريبي خاص من بيروت' },
+    ] as const;
+    for (const { employee, stationId, id, title } of scope) {
+      db.writeRow('users', employee.id, { ...employee.d, departmentId, stationId }, employee.p, null);
+      db.writeRow('workLogEntries', id, { id, employeeId: employee.id, departmentId, stationId, workDate: day,
+        createdAt: at, status: 'approved', title, templateId: 'daily', templateSnapshot: { title, fields: [] }, values: {} }, 0, employee.id);
+    }
+    const before = db.listCollection('workLogEntries');
+    const [manager, admin] = await Promise.all([loginAgent(app, supervisor.d.email), loginAgent(app, 'admin@akhbar.tv')]);
+    const api = '/api/v1/work-log';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const filters = { departmentId, from: day, to: day };
+    const preRevocation = (await manager.get(api).query(filters).expect(200)).body;
+    expect(preRevocation.canReport).toBe(true);
+    expect(preRevocation.report.totals.counted).toBe(1);
+    expect(preRevocation.entries.map((row: { id: string }) => row.id)).toEqual([scope[0].id]);
+    expect(preRevocation.reportEmployees.map((employee: { employeeId: string }) => employee.employeeId)).not.toContain(foreignEmployee.id);
+    const crossStation = { ...filters, stationId: 'beirut', employeeId: foreignEmployee.id };
+    const filtered = (await manager.get(api).query({ ...crossStation, includeRows: '0' }).expect(200)).body;
+    expect(filtered.report.totals.total).toBe(0);
+    expect(JSON.stringify(filtered)).not.toContain(scope[1].title);
+    const book = async (agent: typeof manager, selected: typeof filters) => {
+      const response = await agent.post(api + '/report/excel').set(headers).send({ filters: selected, columns: ['title', 'station'] })
+        .buffer(true).parse((incoming, callback) => {
+          const buffers: Buffer[] = [];
+          incoming.on('data', (chunk: Buffer) => buffers.push(chunk));
+          incoming.on('end', () => callback(null, Buffer.concat(buffers)));
+        }).expect(200);
+      const zip = await JSZip.loadAsync(response.body);
+      return Promise.all([1, 2].map(i => zip.file('xl/worksheets/sheet' + i + '.xml')!.async('string')));
+    };
+    const [, permittedDetail] = await book(manager, filters);
+    expect(permittedDetail).toContain(scope[0].title);
+    expect(permittedDetail).not.toContain(scope[1].title);
+    const foreignWorkbook = await book(manager, crossStation);
+    expect(foreignWorkbook.join('')).not.toContain(scope[1].title);
+    expect(foreignWorkbook.join('')).not.toContain(foreignEmployee.d.fullName);
+    expect(foreignWorkbook[0]).toMatch(/إجمالي السجلات المطابقة<\/t><\/is><\/c><c [^>]*><v>0<\/v>/u);
+    const [, adminDetail] = await book(admin, crossStation);
+    expect(adminDetail).toContain(scope[1].title);
+
+    const profile = db.getRow('users', supervisor.id)!;
+    const changed = await admin.post('/api/v1/data/sync').set(headers).send({ ops: [{
+      c: 'users', id: supervisor.id, op: 'upsert', baseV: profile.v,
+      d: { ...profile.d, role: 'JOURNALIST', roles: ['JOURNALIST'], customPermissions: [], managedStationIds: [] },
+    }] }).expect(200);
+    expect(changed.body.results[0], changed.text).toMatchObject({ ok: true });
+    const after = (await manager.get(api).query(filters).expect(200)).body;
+    expect(after).toMatchObject({ canReport: false, entries: [], reportEmployees: [], report: { totals: { total: 0 } } });
+    expect(JSON.stringify(after)).not.toContain(scope[0].title);
+    await manager.post(api + '/report/excel').set(headers).send({ filters }).expect(403);
+    expect(db.listCollection('workLogEntries')).toEqual(before);
+  } finally { server.close(); }
+});
