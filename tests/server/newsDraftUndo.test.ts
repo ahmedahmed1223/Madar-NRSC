@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { buildAuthContext } from '../../src/server/auth';
+import { inspectNewsDraftTitleUndo } from '../../src/server/newsDraftUndo';
 import { createTestServer, loginAgent } from '../helpers';
 
 const web = { 'X-NRCS-Client': 'web' };
@@ -30,6 +32,32 @@ async function seed(agent: request.Agent) {
 }
 const audits = (id: string) => server.db.listCollection('auditLogs').filter(row =>
   row.d.actionType === 'NEWS_DRAFT_TITLE_UNDONE' && row.d.targetId === id);
+
+it('inspects own title eligibility without reserving a receipt, taking a lock or changing data', async () => {
+  const agent = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const { id, previous, current } = await seed(agent);
+  const { db } = server;
+  const author = buildAuthContext(db, db.getRow('users', 'usr-3')!.d, 'fixture-read');
+  const admin = buildAuthContext(db, db.getRow('users', 'usr-1')!.d, 'fixture-other');
+  const candidate = { newsId: id, expectedRevision: current.v, sourceRevision: previous.v };
+  const snapshot = () => ({ rev: db.currentRev(), row: db.getRow('news', id), history: db.listHistory('news', id),
+    audit: audits(id), receipts: db.listMetadataWithPrefix('news-draft-title-undo.') });
+  const before = snapshot();
+  const editLock = vi.spyOn(db, 'serializeEditLock');
+  const receiptLock = vi.spyOn(db, 'lockMeta');
+  try {
+    expect(inspectNewsDraftTitleUndo({ db, auth: author }, candidate)).toEqual({ ...candidate,
+      previousTitle: previous.d.title, currentTitle: current.d.title });
+    expect(() => inspectNewsDraftTitleUndo({ db, auth: admin }, candidate)).toThrow('التراجع عن عنوان هذه المسودة غير متاح');
+    expect(() => inspectNewsDraftTitleUndo({ db, auth: author }, { ...candidate, expectedRevision: current.v + 1 }))
+      .toThrow('لا يمكن التراجع عن هذا التعديل');
+    expect(editLock).not.toHaveBeenCalled();
+    expect(receiptLock).not.toHaveBeenCalled();
+    expect(snapshot()).toEqual(before);
+  } finally { editLock.mockRestore(); receiptLock.mockRestore(); }
+  expect((await undo(agent, id, current.v, previous.v)).status).toBe(200);
+  expect(audits(id)).toHaveLength(1);
+});
 
 it('compensates the caller’s exact title-only edit with one visible revision and immutable audit after a lost response', async () => {
   const actor = await loginAgent(server.app, 'journalist@akhbar.tv');

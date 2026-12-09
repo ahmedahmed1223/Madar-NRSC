@@ -19,6 +19,7 @@ const request = z.strictObject({
   requestId: z.uuid(),
 });
 type Input = z.infer<typeof request> & { newsId: string };
+type CandidateInput = Omit<Input, 'requestId'>;
 type Receipt = { newsId: string; sourceRevision: number; expectedRevision: number; revision: number; compensatedAt: string };
 const enabled = () => process.env.MADAR_NEWS_DRAFT_UNDO === '1';
 const unavailable = (): never => { throw new BusinessWriteError(404, 'التراجع عن عنوان هذه المسودة غير متاح'); };
@@ -32,25 +33,19 @@ const isolatedDraft = (value: Record<string, unknown>) => value.status === 'DRAF
   !value.publishDate && !value.publishedById && !value.scheduledDate && !value.approvedAt && !value.approvedById &&
   !value.isBreaking && !value.breakingRequest && !value.storyId && !value.messageOrigin;
 
-/** Called only by the authenticated business dispatcher, inside its writer transaction. */
-export function undoNewsDraftTitle({ db, auth, ip }: { db: NewsroomDatabase; auth: AuthContext; ip?: string }, input: Input) {
-  const { newsId, sourceRevision, expectedRevision, requestId } = input;
-  db.serializeEditLock(lockIdFor('news', newsId));
+function requireOwnIsolatedDraft(db: NewsroomDatabase, auth: AuthContext, newsId: string) {
   const row = db.getRow('news', newsId);
   const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
   if (!row || row.d.authorId !== auth.user.id || !auth.can('news.view') ||
     !auth.can('news.edit_own') && !auth.can('news.edit_any') || !moduleAllowed(auth, 'news') ||
     !canRead(auth, 'news', row.d, lookup)) return unavailable();
   if (!isolatedDraft(row.d)) return conflict();
+  return row;
+}
 
-  // Request IDs are actor-bound; a caller cannot retrieve another editor's receipt.
-  const key = 'news-draft-title-undo.v1.' + createHash('sha256').update(JSON.stringify([auth.user.id, requestId])).digest('hex');
-  const saved = db.lockMeta(key, '');
-  if (saved) {
-    const receipt = JSON.parse(saved) as Receipt;
-    if (receipt.newsId !== newsId || receipt.expectedRevision !== expectedRevision || receipt.sourceRevision !== sourceRevision) return conflict();
-    return receipt;
-  }
+function eligibleTitleCompensation(db: NewsroomDatabase, auth: AuthContext, input: CandidateInput,
+  row: ReturnType<typeof requireOwnIsolatedDraft>) {
+  const { newsId, sourceRevision, expectedRevision } = input;
   if (row.v !== expectedRevision || sourceRevision !== expectedRevision - 1) return conflict();
   const lineageKey = 'news-draft-title-undo.head.v1.' + newsId;
   if (db.getMeta(lineageKey) === String(expectedRevision)) return conflict();
@@ -74,6 +69,32 @@ export function undoNewsDraftTitle({ db, auth, ip }: { db: NewsroomDatabase; aut
   const compensatedAt = now.toISOString();
   const after = { ...row.d, title: prior.data.title, updatedAt: compensatedAt };
   if (POLICIES.news({ auth, collection: 'news', kind: 'update', before: row.d, after })) return unavailable();
+  return { after, compensatedAt, lineageKey };
+}
+
+/** Inspection is advisory; the writer must recheck after acquiring its own locks. */
+export function inspectNewsDraftTitleUndo({ db, auth }: { db: NewsroomDatabase; auth: AuthContext }, input: CandidateInput) {
+  const row = requireOwnIsolatedDraft(db, auth, input.newsId);
+  const { after } = eligibleTitleCompensation(db, auth, input, row);
+  return { newsId: input.newsId, sourceRevision: input.sourceRevision, expectedRevision: input.expectedRevision,
+    previousTitle: after.title, currentTitle: row.d.title };
+}
+
+/** Called only by the authenticated business dispatcher, inside its writer transaction. */
+export function undoNewsDraftTitle({ db, auth, ip }: { db: NewsroomDatabase; auth: AuthContext; ip?: string }, input: Input) {
+  const { newsId, sourceRevision, expectedRevision, requestId } = input;
+  db.serializeEditLock(lockIdFor('news', newsId));
+  const row = requireOwnIsolatedDraft(db, auth, newsId);
+
+  // Request IDs are actor-bound; a caller cannot retrieve another editor's receipt.
+  const key = 'news-draft-title-undo.v1.' + createHash('sha256').update(JSON.stringify([auth.user.id, requestId])).digest('hex');
+  const saved = db.lockMeta(key, '');
+  if (saved) {
+    const receipt = JSON.parse(saved) as Receipt;
+    if (receipt.newsId !== newsId || receipt.expectedRevision !== expectedRevision || receipt.sourceRevision !== sourceRevision) return conflict();
+    return receipt;
+  }
+  const { after, compensatedAt, lineageKey } = eligibleTitleCompensation(db, auth, input, row);
   // Title-only compensation records a normal revision without entering publication, inbox or alert workflows.
   db.recordHistory('news', newsId, row.v, row.d, auth.user.id, auth.user.fullName);
   const result = db.writeRow('news', newsId, after, row.p, auth.user.id);
