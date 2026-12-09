@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { productionSummary } from '../../src/shared/workload';
 import { signIn } from './helpers';
 
-test('a manager returns a mobile partial after a lost receipt and its uploader files one linked revision', async ({ browser }, testInfo) => {
+test('mobile partial return retains the reason after rejection and replays one receipt before revision', async ({ browser }, testInfo) => {
   test.setTimeout(100_000);
   const id = 'browser-partial-output-review';
   const url = `/cards/${id}`;
@@ -88,7 +88,8 @@ test('a manager returns a mobile partial after a lost receipt and its uploader f
     const openReturn = page.getByRole('button', { name: 'إرجاع التسليم الجزئي', exact: true });
     await openReturn.click();
     const returned = page.getByRole('dialog', { name: 'إرجاع التسليم الجزئي' });
-    const reason = returned.getByLabel('سبب الإرجاع', { exact: true });
+    const reason = returned.getByRole('textbox');
+    await expect(reason).toHaveAccessibleName('سبب الإرجاع');
     const confirm = returned.getByRole('button', { name: 'تأكيد إرجاع التسليم' });
     await expect(returned).toHaveJSProperty('dir', 'rtl');
     await expect(reason).toBeFocused();
@@ -104,8 +105,56 @@ test('a manager returns a mobile partial after a lost receipt and its uploader f
     });
     expect(fits).toBe(true);
     await page.screenshot({ path: testInfo.outputPath('partial-return-390.png') });
+    const dataBefore = await (await page.request.get('/api/v1/data')).json();
+    const current = dataBefore.collections.productionCards.find((row: { id: string }) => row.id === id);
+    expect(current).toBeDefined();
+    const decisions: { id: string; token: string; ok: boolean; version?: number }[] = [];
+    let releaseRefusal!: () => void;
+    const responseHeld = new Promise<void>(resolve => { releaseRefusal = resolve; });
+    let rejectedRequestSeen = false;
+    await page.route('**/api/v1/data/sync', async route => {
+      const { ops } = route.request().postDataJSON();
+      const index = ops.findIndex((op: { c: string; id: string }) => op.c === 'productionCards' && op.id === id);
+      const entry = ops[index]?.d?.log?.find((item: { text: string }) => item.text === returnText);
+      if (!entry) return route.continue();
+      if (!rejectedRequestSeen) {
+        rejectedRequestSeen = true;
+        await responseHeld;
+        return route.fulfill({ json: { rev: dataBefore.rev, dbId: dataBefore.dbId, results: [{ ok: false, code: 'CONFLICT', message: 'لم تُقبل هذه المحاولة', current }] } });
+      }
+      const response = await route.fetch();
+      const result = (await response.json()).results[index];
+      decisions.push({ id: entry.id, token: ops[index].requestId, ok: result.ok, version: result.row?.v });
+      if (decisions.length === 1) return route.abort('connectionreset');
+      return route.fulfill({ response });
+    });
     await reason.fill(returnText);
     await confirm.click();
+    try {
+      await expect.poll(() => rejectedRequestSeen).toBe(true);
+      // The optimistic append is not a canonical decision and must not dismiss the review.
+      await expect(returned).toBeVisible({ timeout: 2000 });
+      await expect(reason).toHaveValue(returnText);
+      await expect(reason).toBeDisabled();
+    } finally {
+      releaseRefusal();
+    }
+    await expect(returned.getByRole('alert')).toBeVisible();
+    await expect(reason).toHaveValue(returnText);
+    await expect(confirm).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath('partial-return-retry-390.png') });
+    await confirm.click();
+    await expect.poll(() => decisions.length, { timeout: 20_000 }).toBe(2);
+    expect(decisions[0]).toMatchObject({ id: expect.any(String), token: expect.any(String), ok: true, version: expect.any(Number) });
+    expect(decisions[1]).toEqual(decisions[0]);
+    const afterReturn = await (await page.request.get('/api/v1/data')).json();
+    const record = afterReturn.collections.productionCards.find((row: { id: string }) => row.id === id);
+    expect(record.v).toBe(current.v + 1);
+    expect(record.d.steps[0].status).toBe('IN_PROGRESS');
+    expect(record.d.log.filter((entry: { partialReview?: unknown }) => entry.partialReview)).toEqual([
+      expect.objectContaining({ id: decisions[0].id, text: returnText, partialReview: { outputId: current.d.log.find((entry: { text: string }) => entry.text === firstText).id, outcome: 'RETURNED' } }),
+    ]);
+    await expect(returned).toHaveCount(0);
     await expect(page.getByText('أُعيد هذا الإصدار', { exact: true })).toBeVisible();
   });
 

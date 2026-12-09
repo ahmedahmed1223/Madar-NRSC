@@ -135,7 +135,11 @@ export function createTaskAutomationInternalWorker(db: NewsroomDatabase, options
           const latest = active();
           if (!latest || queueKey(latest) !== key || !authorized(actor, approved)) return unavailable;
           const pending = read(key, db.lockMeta(key));
-          if (!pending.some(item => sameCommand(item, command))) return { state: 'idle' } as const;
+          if (!pending.some(item => sameCommand(item, command))) {
+            // Another worker acknowledged this pointer. Do not signal an empty
+            // queue while other work is still pending, or dispatch twice in one drain.
+            return pending.length ? { state: 'contended' } as const : { state: 'idle' } as const;
+          }
           write(key, pending.filter(item => !sameCommand(item, command)));
           return result;
         });

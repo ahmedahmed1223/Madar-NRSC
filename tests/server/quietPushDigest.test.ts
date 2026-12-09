@@ -24,6 +24,13 @@ it('persists an opt-in overnight digest, keeping urgent/default behavior and rev
     const midnight = Date.UTC(2026, 11, 9, 0, 0);
     const beforeMidnight = midnight - 60_000;
     const wake = midnight + 6 * 3600_000;
+    // Queue decisions use the supplied instant; transport TTL uses the wall clock.
+    // Simulate both together without replacing the I/O timers needed by PostgreSQL.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const deliverAt = (store: NewsroomDatabase, now: number) => {
+      vi.setSystemTime(now);
+      return deliverPending(store, config, now);
+    };
     const prefs = (id: string, quietPushMode?: 'digest' | 'skip') => ({
       ...defaultPrefs(id), quietFrom: '22:00', quietTo: '06:00', quietPushMode,
     });
@@ -33,7 +40,7 @@ it('persists an opt-in overnight digest, keeping urgent/default behavior and rev
       db.savePushSubscription(id, { endpoint: 'https://fcm.googleapis.com/push/' + id, p256dh: 'key', auth: 'auth' }, 'test');
       db.writeRow('notificationPrefs', id, prefs(id, id === 'usr-2' ? undefined : 'digest'), 0, null);
     }
-    await deliverPending(db, config, beforeMidnight);
+    await deliverAt(db, beforeMidnight);
     const enqueue = (id: string, userId: string, extra = {}) => writeNotification(db, {
       userId, title: 'Hidden title', message: 'Confidential body', category: 'diary', ...extra,
     }, { id, createdAt: new Date(beforeMidnight - 1000).toISOString() });
@@ -47,9 +54,10 @@ it('persists an opt-in overnight digest, keeping urgent/default behavior and rev
     enqueue('digest-protected-group', 'usr-6', { category: 'message', senderId: 'usr-1', linkUrl: '/messages/grp%3Adigest-private' });
     const group = { id: 'digest-private', memberIds: ['usr-6', 'usr-1'], name: 'Hidden conversation' };
     db.writeRow('conversations', group.id, group, 0, null);
-    expect(await deliverPending(db, config, beforeMidnight)).toEqual({ push: 1, email: 0, skipped: 1 });
+    expect(await deliverAt(db, beforeMidnight)).toEqual({ push: 1, email: 0, skipped: 1 });
     expect(push.mock.calls[0][0].endpoint).toBe('https://fcm.googleapis.com/push/usr-6');
-    expect(JSON.parse(String(push.mock.calls[0][1]))).toMatchObject({ urgent: true });
+    expect(JSON.parse(String(push.mock.calls[0][1]))).toMatchObject({ urgent: true, expiresAt: beforeMidnight + 3599_000 });
+    expect(push.mock.calls[0][2]).toMatchObject({ TTL: 3599, urgency: 'high' });
     expect(db.pendingQuietPushUsers(new Date(beforeMidnight).toISOString()).sort()).toEqual(['usr-1', 'usr-6']);
     db.deferQuietPush('usr-6', 'digest-short', new Date(wake + 60_000).toISOString());
 
@@ -64,18 +72,19 @@ it('persists an opt-in overnight digest, keeping urgent/default behavior and rev
     db.close();
     reopened = new NewsroomDatabase(server.dir,
       postgres ? { engine: 'postgresql', schema: postgresSchema } : undefined, postgresUrl, undefined, storedSecrets);
-    expect(await deliverPending(reopened, config, wake - 1000)).toMatchObject({ push: 0 });
-    expect(await deliverPending(reopened, config, wake)).toMatchObject({ push: 2 });
+    expect(await deliverAt(reopened, wake - 1000)).toMatchObject({ push: 0 });
+    expect(await deliverAt(reopened, wake)).toMatchObject({ push: 2 });
     const released = new Map(push.mock.calls.slice(1).map(call => [call[0].endpoint.split('/').at(-1), JSON.parse(String(call[1]))]));
     expect(notificationAddress(released.get('usr-6').url)).toBe('/alerts');
     const number = new Intl.NumberFormat('ar');
     expect(released.get('usr-6').body).toContain(number.format(2));
     expect(released.get('usr-1').body).toContain(number.format(1));
     expect(JSON.stringify([...released])).not.toMatch(/Hidden|Confidential|digest-short/);
-    expect(await deliverPending(reopened, config, wake + 1000)).toMatchObject({ push: 0 });
+    expect(await deliverAt(reopened, wake + 1000)).toMatchObject({ push: 0 });
     expect(reopened.getRow('notifications', 'digest-short')?.d?.isRead).toBe(false);
     expect(reopened.getRow('notifications', 'digest-read')?.d?.isRead).toBe(true);
   } finally {
+    vi.useRealTimers();
     reopened?.close();
     push.mockRestore();
     server.close();

@@ -75,6 +75,7 @@ export function OperationalTaskReport({
 		note?: string;
 	}>();
 	const exportController = useRef<AbortController | null>(null);
+	const activePrintScope = useRef<AbortSignal | null>(null);
 	const station = stations.find((item) => item.id === draft.station);
 	const current = request && station?.id === request.station && request;
 	const latest =
@@ -110,54 +111,82 @@ export function OperationalTaskReport({
 		exportStatus.revision === revision
 			? exportStatus
 			: undefined;
-	useLayoutEffect(
-		() => () => {
+	useLayoutEffect(() => {
+		const scope = new AbortController();
+		activePrintScope.current = scope.signal;
+		return () => {
+			scope.abort();
 			exportController.current?.abort();
 			exportController.current = null;
-		},
-		[current, latest],
-	);
+		};
+	}, [current, latest]);
 
 	async function exportReport(format: "csv" | "print") {
-		if (!current || !data || !station || exportController.current) return;
+		const printScope = activePrintScope.current;
+		if (
+			!current ||
+			!data ||
+			!station ||
+			!printScope ||
+			exportController.current
+		)
+			return;
 		const controller = new AbortController();
 		exportController.current = controller;
 		setExportStatus({ request: current, revision, checking: true });
-		try {
-			// Recheck the exact read under current credentials; never export the recheck's data silently.
-			const fresh = await loadOperationalTaskReport(current, controller.signal);
-			if (controller.signal.aborted) return;
-			if (!sameTaskExportScope(data, fresh)) {
-				setResult({ request: current, revision, data: fresh });
-				setExportStatus({
-					request: current,
-					revision,
-					note: "تغيّر التقرير أثناء التحقق. راجع الأرقام المحدّثة ثم أعد التصدير.",
-				});
-				return;
+
+		const authorize = async (signal: AbortSignal) => {
+			if (printScope.aborted || signal.aborted) return false;
+			try {
+				// Recheck current authority without silently substituting a different snapshot.
+				const fresh = await loadOperationalTaskReport(current, signal);
+				if (printScope.aborted || signal.aborted) return false;
+				if (!sameTaskExportScope(data, fresh)) {
+					setResult({ request: current, revision, data: fresh });
+					setExportStatus({
+						request: current,
+						revision,
+						note: "تغيّر التقرير أثناء التحقق. راجع الأرقام المحدّثة ثم أعد التصدير.",
+					});
+					return false;
+				}
+				return true;
+			} catch (failure) {
+				if (printScope.aborted || signal.aborted) return false;
+				if (
+					failure instanceof ApiError &&
+					[401, 403, 404].includes(failure.status)
+				) {
+					setResult({
+						request: current,
+						revision,
+						error: "لم يعد التقرير متاحًا بهذا الحساب. لم يُصدّر شيء.",
+					});
+					setExportStatus(undefined);
+				} else {
+					setExportStatus({
+						request: current,
+						revision,
+						note: "تعذّر التحقق من التقرير قبل التصدير. أعد المحاولة.",
+					});
+				}
+				return false;
 			}
+		};
+
+		try {
+			if (!(await authorize(controller.signal)) || printScope.aborted) return;
 			const doc = taskExportDocument(data, station.name);
 			if (format === "csv")
 				downloadCsv(doc.fileName, taskExportRows(data, station.name));
-			else await exportDocument(doc, "pdf");
+			else await exportDocument(doc, "pdf", authorize);
 			if (!controller.signal.aborted) setExportStatus(undefined);
-		} catch (failure) {
-			if (controller.signal.aborted) return;
-			if (
-				failure instanceof ApiError &&
-				[401, 403, 404].includes(failure.status)
-			) {
-				setResult({
-					request: current,
-					revision,
-					error: "لم يعد التقرير متاحًا بهذا الحساب. لم يُصدّر شيء.",
-				});
-				setExportStatus(undefined);
-			} else
+		} catch {
+			if (!controller.signal.aborted)
 				setExportStatus({
 					request: current,
 					revision,
-					note: "تعذّر التحقق من التقرير قبل التصدير. أعد المحاولة.",
+					note: "تعذّر إخراج التقرير. أعد المحاولة.",
 				});
 		} finally {
 			if (exportController.current === controller)

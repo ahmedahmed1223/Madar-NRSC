@@ -13,7 +13,6 @@ const reason = 'سبب تعطّل المادة للاختبار';
 const from = '2024-01-01';
 const to = '2024-01-31';
 const api = '/api/v1/data/operational-task-summary';
-const route = '**' + api + '?*';
 
 type Row = { id: string; v: number; d: Record<string, unknown> };
 const data = async (page: Page) => (await (await page.request.get('/api/v1/data')).json()).collections;
@@ -26,10 +25,10 @@ const put = (c: string, row: Row, values: Record<string, unknown>) => ({
 	c, op: 'upsert', id: row.id, baseV: row.v, d: { ...row.d, ...values },
 });
 const projected = (page: Page, station: string) => page.request.get(api, { params: { from, to, station } });
-type TraceWindow = Window & { csvBlobs?: Promise<string>[] };
+type TraceWindow = Window & { csvBlobs?: Promise<string>[]; printAttempts?: number; printedHtml?: string | undefined };
 const num = (value: number) => new Intl.NumberFormat('ar').format(value);
 
-test('two real station scopes: reviewed CSV and print agree and a revoked role cannot export its old snapshot', async ({ browser }) => {
+test('two real station scopes: reviewed CSV and print agree and a revoked role cannot export its old snapshot', async ({ browser }, testInfo) => {
 	const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
 	const initial = await data(admin.page);
 	const stations = [
@@ -51,7 +50,6 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 	]);
 	const reader = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
 	const page = reader.page;
-	let release = () => {};
 	try {
 		await page.addInitScript(() => {
 			const trace = window as TraceWindow;
@@ -98,33 +96,68 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 			await expect(print.getByRole('row', { name: new RegExp('عدد الاستثناءات المتاحة.*' + num(shown.length)) })).toBeVisible();
 			for (const row of shown) await expect(print.getByRole('row', { name: new RegExp(row.title) })).toHaveCount(1);
 			for (const row of hidden) await expect(print.getByRole('row', { name: new RegExp(row.title) })).toHaveCount(0);
+			if (process.env.C05_RENDER_PDF === 'true') {
+				// Chromium headless has no native Save As dialog. Render exactly the HTML
+				// received by the real printable iframe, only after the print action runs.
+				const sheet = page.getByTitle(/^معاينة المستند — تقرير تشغيل المهام/);
+				const action = page.getByRole('button', { name: 'متابعة إلى حفظ PDF' });
+				await expect(action).toBeEnabled();
+				await sheet.evaluate(element => {
+					const frame = element as HTMLIFrameElement;
+					const target = frame.contentWindow;
+					if (!target) throw new Error('Missing print document');
+					const trace = window as TraceWindow;
+					trace.printedHtml = undefined;
+					target.print = () => { trace.printedHtml = frame.contentDocument?.documentElement.outerHTML; };
+				});
+				await action.click();
+				const printed = () => page.evaluate(() => (window as TraceWindow).printedHtml);
+				await expect.poll(printed).toContain('تقرير تشغيل المهام');
+				const renderer = await page.context().newPage();
+				try {
+					await renderer.setContent('<!doctype html>' + await printed());
+					await renderer.evaluate(() => document.fonts.ready.then(() => undefined));
+					const pdf = await renderer.pdf({
+						path: testInfo.outputPath(key + '.pdf'),
+						preferCSSPageSize: true,
+						printBackground: true,
+					});
+					expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+				} finally {
+					await renderer.close();
+				}
+			}
 			await page.keyboard.press('Escape');
 			await expect(page.getByRole('dialog', { name: 'معاينة الطباعة' })).toHaveCount(0);
 		}
 
-		// Hold only the real export recheck, then change server authority. No mock response.
-		let reached = () => {};
-		const recheck = new Promise<void>(resolve => { reached = resolve; });
-		const allow = new Promise<void>(resolve => { release = resolve; });
-		await page.route(route, async request => { reached(); await allow; await request.continue(); }, { times: 1 });
+		// The print button is a separate authorization boundary from opening the preview.
+		await panel.getByRole('button', { name: 'معاينة طباعة تقرير المهام' }).click();
+		const printAction = page.getByRole('button', { name: 'متابعة إلى حفظ PDF' });
+		await expect(printAction).toBeEnabled();
+		const iframe = page.getByTitle(/^معاينة المستند — تقرير تشغيل المهام/);
+		await iframe.evaluate((element) => {
+			const target = (element as HTMLIFrameElement).contentWindow;
+			if (!target) throw new Error('Missing print document');
+			(window as TraceWindow).printAttempts = 0;
+			target.print = () => { (window as TraceWindow).printAttempts!++; };
+		});
 		const downloads: string[] = [];
 		page.on('download', file => downloads.push(file.suggestedFilename()));
-		await panel.getByRole('button', { name: 'معاينة طباعة تقرير المهام' }).click();
-		await recheck;
 		const current = (await data(admin.page)).settings[0] as Row;
 		await write(admin.page, [put('settings', current, { stations: stations.map(row => ({ ...row, linkedIds: [] })) })]);
+		await printAction.click();
 		const denied = await projected(page, stationB);
 		expect(denied.status()).toBe(404);
 		expect(JSON.stringify(await denied.json())).not.toContain(fixture[1].title);
 		expect((await projected(page, stationA)).status()).toBe(200);
-		release();
+		await expect.poll(() => page.evaluate(() => (window as TraceWindow).printAttempts)).toBe(0);
 		await expect(panel.getByRole('link', { name: fixture[1].title, exact: true })).toHaveCount(0);
 		await expect(panel.getByRole('group', { name: 'تصدير تقرير المهام الحالي' })).toHaveCount(0);
 		await expect(page.getByRole('dialog', { name: 'معاينة الطباعة' })).toHaveCount(0);
 		expect(downloads).toEqual([]);
 		expect(await page.evaluate(() => (window as TraceWindow).csvBlobs?.length)).toBe(2);
 	} finally {
-		release();
 		await reader.close();
 		await admin.close();
 	}

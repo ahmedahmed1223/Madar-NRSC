@@ -3,7 +3,7 @@ import { createTestServer, loginAgent } from '../helpers';
 
 const H = { 'X-NRCS-Client': 'web' };
 
-describe('v5.9.0 QA Wave 1 security hardening & missing server route coverage', () => {
+describe('Privileged operations and scoped server routes', () => {
   let server: Awaited<ReturnType<typeof createTestServer>>;
 
   beforeAll(async () => {

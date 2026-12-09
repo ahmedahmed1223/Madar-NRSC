@@ -12,7 +12,7 @@ const effect = 'TASK_AUTOMATION_ESCALATION_AUDIT';
 const pointerPrefix = 'task_rule_internal_drain:v1:';
 const receipts = (db: NewsroomDatabase) => db.listCollection('auditLogs').filter(row => row.d.actionType === effect);
 
-async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof createTestServer>>['app'], reopen: (current: NewsroomDatabase) => NewsroomDatabase) {
+async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof createTestServer>>['app'], open: () => NewsroomDatabase) {
   const operator = db.getRow('users', 'usr-1')!;
   db.writeRow('users', operator.id, { ...operator.d, stationId: scope }, operator.p, null);
   const session = await loginAgent(app, operator.d.email);
@@ -66,7 +66,8 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
   expect(db.transaction(stage)).toMatchObject({ state: 'pending' });
   expect(receipts(db)).toEqual([]);
   const notifications = db.listCollection('notifications');
-  let restarted = reopen(db);
+  db.close();
+  let restarted = open();
   try {
     const drained = createTaskAutomationInternalWorker(restarted, config);
     expect(createTaskAutomationInternalWorker(restarted, { ...config, expectedGeneration: restarted.generation + 1 }).drainOne(actor)).toEqual({ code: 'DISABLED' });
@@ -103,7 +104,8 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
 
     // Reopen again after the effect commits but before its queue pointer can be acknowledged.
     // A new worker must use durable evidence and the current session, not in-memory state.
-    restarted = reopen(restarted);
+    restarted.close();
+    restarted = open();
     const recovered = createTaskAutomationInternalWorker(restarted, config);
     const assertUnchanged = () => {
       expect(restarted.listMetadataWithPrefix(pointerPrefix)).toEqual([manifest]);
@@ -122,16 +124,69 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
     expect(receipts(restarted)).toEqual(committedAudits);
     expect(restarted.listCollection('notifications')).toEqual(notifications);
     expect(JSON.stringify(committedAudits)).not.toContain('سبب خاص');
+
+    // Two canonical transitions in their own committed transactions, each with its
+    // durable pointer. Pause the first worker
+    // immediately after reading the shared manifest, before it acquires any write lock.
+    const restartedSource = new SyncService(restarted, restarted.dataDir, 0, undefined, true);
+    const staged = ['a06-overlap-first', 'a06-overlap-next'].map(id => {
+      const update = (status: 'TODO' | 'BLOCKED', baseV: number) =>
+        restartedSource.applyBusinessOperation(currentBusinessActor(restarted, alternateActor, true)!, {
+          c: 'tasks', id, op: 'upsert', baseV, requestId: randomUUID(),
+          d: { id, title: id, stationId: scope, status, priority: 'NORMAL', departmentId: 'newsroom',
+            ...(status === 'BLOCKED' ? { blockedReason: 'synthetic overlap' } : {}) },
+        });
+      const task = restarted.transaction(() => update('TODO', 0));
+      if (!task.ok) throw Error('Overlap task unavailable');
+      return restarted.transaction(() => {
+        const eventId = restarted.currentRev() + 1;
+        const blocked = update('BLOCKED', task.row.v);
+        if (!blocked.ok) throw Error('Overlap transition unavailable');
+        expect(restarted.getTaskBlockedTransition(eventId)).toMatchObject({ taskId: id, taskVersion: blocked.row.v });
+        const result = recovered.stage(alternateActor, { eventId, draftId, ruleVersion: 1 });
+        if (!('state' in result) || result.state !== 'pending') throw Error('Overlap pointer unavailable');
+        return { id, correlationId: result.correlationId };
+      });
+    });
+    // SQLite permits independent writer handles. Native PostgreSQL permits only
+    // one Madar writer for the schema; exercise two drains sharing that writer.
+    if (restarted.engine === 'postgresql')
+      expect(open).toThrow('Another MADAR server already owns the PostgreSQL writer lock for this schema');
+    const competingDb = restarted.engine === 'postgresql' ? restarted : open();
+    try {
+      const competing = createTaskAutomationInternalWorker(competingDb, config);
+      let competingResult: ReturnType<typeof competing.drainOne> | undefined;
+      const get = restarted.getMeta.bind(restarted);
+      const overlap = vi.spyOn(restarted, 'getMeta').mockImplementation(key => {
+        const result = get(key);
+        if (key.startsWith(pointerPrefix) && competingResult === undefined) {
+          overlap.mockRestore();
+          competingResult = competing.drainOne(alternateActor);
+        }
+        return result;
+      });
+      let raced: ReturnType<typeof recovered.drainOne>;
+      try { raced = recovered.drainOne(alternateActor); }
+      finally { overlap.mockRestore(); }
+      expect(competingResult).toMatchObject({ state: 'recorded', correlationId: staged[0].correlationId });
+      expect(receipts(restarted).map(row => row.d.targetId)).toEqual(expect.arrayContaining([staged[0].id]));
+      expect(receipts(restarted)).toHaveLength(2); // original receipt and exactly one of the two new effects
+      expect(raced).toEqual({ state: 'contended' });
+      expect(recovered.drainOne(alternateActor)).toMatchObject({ state: 'recorded', correlationId: staged[1].correlationId });
+      expect(competing.drainOne(alternateActor)).toEqual({ state: 'idle' });
+      expect(receipts(competingDb).map(row => row.d.targetId).sort()).toEqual(['a06-overlap-first', 'a06-overlap-next', 'a06-source-task']);
+      expect(competingDb.listCollection('notifications')).toEqual(notifications);
+    } finally { if (competingDb !== restarted) competingDb.close(); }
   } finally { restarted.close(); }
 }
 
-it('drains only authenticated, scoped durable work across SQLite writer reopens, lost acknowledgement, and session revocation', async () => {
+it('drains only authenticated, scoped durable work across SQLite writer reopens, lost acknowledgement, revocation, and overlapping workers', async () => {
   const server = await createTestServer({ DATABASE_ENGINE: 'sqlite', EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true' });
-  try { await verify(server.db, server.app, current => { current.close(); return new NewsroomDatabase(server.dir); }); }
+  try { await verify(server.db, server.app, () => new NewsroomDatabase(server.dir)); }
   finally { server.close(); }
 });
 
-it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('recovers an attested receipt across owned PostgreSQL 19 writer reopens and session revocation', async () => {
+it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('recovers an attested receipt across owned PostgreSQL 19 writer reopens, revocation, and overlapping workers', async () => {
   const { readFile, realpath, stat } = await import('node:fs/promises');
   const { basename, join } = await import('node:path');
   const { tmpdir } = await import('node:os');
@@ -175,9 +230,7 @@ it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('recovers an attested receipt acros
   try {
       await seedDatabase(db, config);
       const { app } = createApp(db, config);
-      await verify(db, app, current => {
-        current.close();
-        return new NewsroomDatabase(dir, { engine: 'postgresql', schema }, url, identity, config.database.storedSecrets);
-      });
+      await verify(db, app, () =>
+        new NewsroomDatabase(dir, { engine: 'postgresql', schema }, url, identity, config.database.storedSecrets));
   } finally { db.close(); }
 });

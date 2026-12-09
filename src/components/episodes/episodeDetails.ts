@@ -84,16 +84,25 @@ export function episodeDetailsOf(ep: Partial<Episode>): EpisodeDetailsValues {
   };
 }
 
-/** Why the form cannot be saved as filled in (null when it can). */
-export function episodeDetailsError(values: EpisodeDetailsValues): string | null {
-  if (!values.title.trim()) return 'اكتب عنوان الحلقة.';
-  if (!(Number(values.episodeNumber) >= 1)) return 'رقم الحلقة يبدأ من 1.';
-  if (!(Number(values.seasonNumber) >= 1)) return 'رقم الموسم يبدأ من 1.';
-  if (minutesOf(values.startTime) === null) return 'وقت البدء غير صالح.';
+export type EpisodeDetailsIssue = {
+  field: 'title-input' | 'number-input' | 'season-input' | 'start-time-input' | 'duration-input' | 'broadcast-date-input';
+  message: string;
+};
+
+/** The first invalid field in the form's reading order. */
+export function episodeDetailsIssue(values: EpisodeDetailsValues): EpisodeDetailsIssue | null {
+  if (!values.title.trim()) return { field: 'title-input', message: 'اكتب عنوان الحلقة.' };
+  if (!(Number(values.episodeNumber) >= 1)) return { field: 'number-input', message: 'رقم الحلقة يبدأ من 1.' };
+  if (!(Number(values.seasonNumber) >= 1)) return { field: 'season-input', message: 'رقم الموسم يبدأ من 1.' };
+  if (minutesOf(values.startTime) === null) return { field: 'start-time-input', message: 'وقت البدء غير صالح.' };
   const d = Number(values.durationMinutes);
-  if (!(d >= 1 && d <= 480)) return 'مدة الحلقة بين دقيقة و480 دقيقة.';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.broadcastDate || '')) return 'اختر تاريخ البث.';
+  if (!(d >= 1 && d <= 480)) return { field: 'duration-input', message: 'مدة الحلقة بين دقيقة و480 دقيقة.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.broadcastDate || '')) return { field: 'broadcast-date-input', message: 'اختر تاريخ البث.' };
   return null;
+}
+
+export function episodeDetailsError(values: EpisodeDetailsValues): string | null {
+  return episodeDetailsIssue(values)?.message ?? null;
 }
 
 /**

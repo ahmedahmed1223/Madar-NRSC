@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer } from 'lucide-react';
 import { onPrintPreview, type PrintablePreview } from '../../services/documents/printPreview';
@@ -14,6 +14,16 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
+  const printAttempt = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState<PrintablePreview | null>(null);
+  const closePreview = useCallback(() => {
+    printAttempt.current?.abort();
+    close();
+  }, [close]);
+  useLayoutEffect(() => () => {
+    printAttempt.current?.abort();
+    printAttempt.current = null;
+  }, [preview]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [enlarged, setEnlarged] = useState(false);
@@ -21,16 +31,29 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
   const paperWidth = (preview.landscape ? 297 : 210) * 96 / 25.4;
   const scale = !enlarged && available ? Math.min(1, available / paperWidth) : 1;
 
-  const print = useCallback(() => {
+  const print = useCallback(async () => {
+    const target = frame.current?.contentWindow;
+    if (!target || !ready || printAttempt.current) return;
+    if (preview.authorizePrint) {
+      const controller = new AbortController();
+      printAttempt.current = controller;
+      setChecking(preview);
+      const allowed = await preview.authorizePrint(controller.signal).catch(() => false);
+      if (controller.signal.aborted) return;
+      printAttempt.current = null;
+      setChecking(null);
+      if (!allowed) {
+        closePreview();
+        return;
+      }
+    }
     try {
-      const target = frame.current?.contentWindow;
-      if (!target || !ready) return;
       setError('');
       target.print();
     } catch {
       setError('تعذّر فتح نافذة الطباعة في هذا المتصفح. أعد المحاولة.');
     }
-  }, [ready]);
+  }, [ready, preview, closePreview]);
 
   useEffect(() => {
     const box = viewport.current;
@@ -47,12 +70,12 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.code === 'KeyP') {
         event.preventDefault();
-        print();
+        void print();
       }
     };
     const keys = (event: KeyboardEvent) => {
       shortcut(event);
-      if (event.key === 'Escape') { event.preventDefault(); close(); }
+      if (event.key === 'Escape') { event.preventDefault(); closePreview(); }
       if (event.key === 'Tab') { event.preventDefault(); action.current?.focus(); }
     };
     window.addEventListener('keydown', shortcut);
@@ -61,12 +84,12 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
       window.removeEventListener('keydown', shortcut);
       doc?.removeEventListener('keydown', keys);
     };
-  }, [ready, close, print]);
+  }, [ready, closePreview, print]);
 
   return (
-    <Modal isOpen onClose={close} title="معاينة الطباعة" subtitle={preview.title} maxWidth="6xl">
+    <Modal isOpen onClose={closePreview} title="معاينة الطباعة" subtitle={preview.title} maxWidth="6xl">
       <div className="flex flex-wrap items-center gap-2 pb-3">
-        <button ref={action} type="button" disabled={!ready} onClick={print} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+        <button ref={action} type="button" disabled={!ready || checking === preview} aria-busy={checking === preview} onClick={() => void print()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
           <Printer className="size-4" aria-hidden /> {preview.pdf ? 'متابعة إلى حفظ PDF' : 'متابعة إلى الطباعة'}
         </button>
         {available > 0 && available < paperWidth && <button type="button" aria-pressed={enlarged} onClick={() => setEnlarged(!enlarged)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
