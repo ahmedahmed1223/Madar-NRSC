@@ -1,0 +1,841 @@
+{
+  "schemaVersion": 1,
+  "reviewState": "proposed",
+  "baselineCommit": "d4909e5abac143adb29f0c59002bfc4d4920b2d3",
+  "baselineScopeBlob": "dba72de614367efc4b7dd8a255dc567ae0611406",
+  "purpose": "Verifiable proposals for inherited informal items only. This is not a release ledger or proof a criterion passed. Review criteria before adding them to candidate acceptance. Re-run on the pinned 7.5 candidate and record measured role, engine, device and partner evidence separately. Source witnesses are not approval or runtime evidence.",
+  "items": [
+    {
+      "id": "W06-editor-field-form-safety",
+      "scopeIds": [
+        "W06"
+      ],
+      "surface": "/news/new → نموذج الخبر الكامل؛ /news/:id → حفظ الخبر؛ /episodes/:id → إنشاء تكليف مرتبط",
+      "status": "proposed",
+      "missingEvidence": "إعادة الفحوص على مرشح 7.5 نفسه؛ هذا النطاق ليس قبول بقية شروط W06 أو كل المحركات أو الأجهزة.",
+      "criteria": [
+        {
+          "id": "w06-full-story-invalid-focus-aria-no-write",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/smart-form-warning-save.spec.ts",
+            "blob": "2e9856384bf8f56401365364e0376f04947380c8",
+            "title": "the full newsroom form focuses and describes the first invalid headline or body in either editing mode"
+          },
+          "expected": "العنوان غير الصالح أو النص الفارغ يتلقى التركيز والوصف المرتبط وaria-invalid في المرئي وHTML؛ إصلاح الإدخال يزيل الخطأ، ولا تصل كتابة للخادم أثناء التحقق."
+        },
+        {
+          "id": "w06-story-rejected-shortcut-keeps-local-recovery",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/smart-form-warning-save.spec.ts",
+            "blob": "2e9856384bf8f56401365364e0376f04947380c8",
+            "title": "rejected newsroom Ctrl+S keeps the edited full form and its local recovery without server mutation"
+          },
+          "expected": "رفض حفظ Ctrl+S يبقي العنوان والمتن والمسار والمسودة المحلية؛ نسخة الخادم وحقولها لا تتغير."
+        },
+        {
+          "id": "w06-episode-task-rejected-shortcut-retries-one-linked-write",
+          "roles": [
+            "PRODUCER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/smart-form-warning-save.spec.ts",
+            "blob": "2e9856384bf8f56401365364e0376f04947380c8",
+            "title": "the episode-linked assignment Ctrl+S preserves the form after refusal and saves one linked task on retry"
+          },
+          "expected": "رفض الحفظ يبقي عنوان التكليف والمكلّف والموعد؛ المحاولة الصريحة التالية تحفظ تكليفًا واحدًا بالمعرف نفسه مرتبطًا بالحلقة."
+        }
+      ]
+    },
+    {
+      "id": "T05-template-picker-only-scope",
+      "scopeIds": [
+        "T05"
+      ],
+      "surface": "/cards → إنشاء تكليف من قالب → محطة الاقتراح والإسناد المفتوح",
+      "status": "proposed",
+      "missingEvidence": "المسارات المثبتة تستخدم مشرف نظام كمشغّل وموظفًا مرشحًا، لا جلسة مشغّل مفوض أضيق. لا يُعمم على كل مسارات T05 أو الحفظ عبر شاشة أخرى.",
+      "criteria": [
+        {
+          "id": "t05-overnight-template-shortlist-authorized-advisory-only",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/template-candidate-recommendations.spec.ts",
+            "blob": "514b7ef904bd2d6f67bdd08ede2ba974dc9b1a19",
+            "title": "the template shortlist evaluates an overnight appointment without suggesting outside or revoked accounts"
+          },
+          "expected": "الترشيح يحسب الأهلية والمناوبة الليلية وفق وقت التكليف، ولا يعرض حسابًا خارج النطاق أو مسحوبًا؛ التوصية لا تختار الموظف تلقائيًا ولا تنشئ تكليفًا."
+        },
+        {
+          "id": "t05-template-header-does-not-rewrite-explicit-step-scopes",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/template-candidate-recommendations.spec.ts",
+            "blob": "514b7ef904bd2d6f67bdd08ede2ba974dc9b1a19",
+            "title": "the station help distinguishes named work from explicit station and department pools"
+          },
+          "expected": "مع اختيار غزة أعلى النموذج يبقى اختيار الاسم بالاسم، وتبقى خطوة محطة بيروت لبيروت وخطوة القسم لغزة؛ لا حفظ خلال المعاينة."
+        },
+        {
+          "id": "t05-stale-grant-denied-on-template-assignment-save",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/template-assignment-candidate-current.spec.ts",
+            "blob": "7de3d540ddfc270f2244b99151423c4d820d2326",
+            "title": "the template explains scoped duty and does not save a previously eligible pick after its appointment grant changes"
+          },
+          "expected": "تفسير الأهلية يظهر للمستخدم؛ اختيار مؤهل يحفظ مرة واحدة، وتغيير تفويض المرشح بعد فتح النموذج يعطي FORBIDDEN عند الحفظ ولا يترك صف تكليف."
+        }
+      ]
+    },
+    {
+      "id": "T07-legacy-publication-and-cycle-validation",
+      "scopeIds": [
+        "T07"
+      ],
+      "surface": "/cards → مكتبة قوالب التكليف؛ POST /api/v1/data/sync للقالب",
+      "status": "proposed",
+      "missingEvidence": "PostgreSQL مطلوب مستقبلًا لمساري خادم القالب في هذا المقترح؛ وجودهما في حزمة المصدر لا يثبت أن التشغيل الشامل شملهما على المحركين.",
+      "criteria": [
+        {
+          "id": "t07-legacy-no-flag-edit-keeps-published-v1",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/workflow-legacy-publication.spec.ts",
+            "blob": "84d0c857e2831fe8685217f2fffadd703a7c8af0",
+            "title": "current editor opens a legacy no-flag update as an editable draft beside the unchanged v1"
+          },
+          "expected": "التعديل القديم دون علم نشر يبقى مسودة قابلة للتحرير؛ النسخة المنشورة الأولى متاحة لإنشاء التكليف كما كانت."
+        },
+        {
+          "id": "t07-template-cycle-denied-preserving-active-assignment",
+          "roles": [
+            "EDITOR-with-news-MANAGER"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/workflowTemplateCycles.test.ts",
+            "blob": "f2d4271153b98f341aec240999fa4899d7fafcd1",
+            "title": "blocks a cyclic template save and publication, while preserving explicit parallelism, prior drafts, and active assignments"
+          },
+          "expected": "ترفض دورة صريحة أو مستنتجة عند إنشاء/تحديث القالب دون إدخال صف غير صالح؛ تبقى النسخة المنشورة والتكليف القائم كما هما، ويقبل التوازي الصريح."
+        },
+        {
+          "id": "t07-legacy-cycle-archive-without-reentry",
+          "roles": [
+            "EDITOR-with-news-MANAGER"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/workflowCyclicArchive.test.ts",
+            "blob": "2fbb9351bbfe83bc63d8f7d51a6404cd28010a08",
+            "title": "lets an authorized supervisor archive an unchanged pre-fix cyclic draft without letting it re-enter use"
+          },
+          "expected": "أرشفة المسودة الدورية القديمة دون تغيير محتواها متاحة للمخوّل؛ لا نشر ولا استعادة إلى الاستخدام ولا استبدال محتوى دوراني."
+        }
+      ]
+    },
+    {
+      "id": "A05-draft-restoration-physical-workspace-binding",
+      "scopeIds": [
+        "A05"
+      ],
+      "surface": "/settings → قوائم الإنتاج → معاينة مسودات قواعد المهام → مقارنة النسختين قبل الاستعادة",
+      "status": "proposed",
+      "missingEvidence": "عرض المتصفح يحاكي تغيّر نطاق مساحة العمل؛ لا يغني عن جولة متصفح عبر تبديل مثبت فعليًا بين مخزنين، ولا عن نتائج PostgreSQL للمرشح.",
+      "criteria": [
+        {
+          "id": "a05-restore-version-conflict-retry-remains-private-inert",
+          "roles": [
+            "SUPER_ADMIN",
+            "PRODUCER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/task-rule-draft-restore.spec.ts",
+            "blob": "e22332a0bea6ef12aedce7a984ed670c27c88f13",
+            "title": "compares and restores a private disabled draft without running it ("
+          },
+          "expected": "المنتج الأجنبي لا يرى المسودة؛ الحفظ المتزامن يظهر تعارض المراجعة، وإعادة الطلب بعد انقطاع تحفظ استعادة واحدة. تظهر نسخة مستعادة جديدة وتظل القاعدة معطلة دون تغييرات للمهام أو التنبيهات."
+        },
+        {
+          "id": "a05-hide-restore-after-workspace-switch",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/task-rule-draft-restore.spec.ts",
+            "blob": "e22332a0bea6ef12aedce7a984ed670c27c88f13",
+            "title": "masks private draft comparison when a successful restore reply is followed by a workspace switch"
+          },
+          "expected": "رد الاستعادة يصل بعد تبدل نطاق مساحة العمل؛ تظهر رسالة التغير وتختفي المقارنة وقائمة النسخ بدل إظهار مسودة النطاق القديم."
+        },
+        {
+          "id": "a05-restore-create-proof-rejected-on-workspace-clone",
+          "roles": [
+            "SUPER_ADMIN",
+            "PRODUCER"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/taskAutomationDrafts.test.ts",
+            "blob": "a1015f14dc0270651cc03823db7152153689d15d",
+            "title": "fences retried restore and create across literal database clones, lost replies and switched accounts"
+          },
+          "expected": "حتى عند تطابق قيمة معرف قاعدة التطبيق بين نسختين، يختلف workspaceEpoch؛ لا يستطيع الحساب أو القاعدة الأخرى إعادة تشغيل استعادة/إنشاء قديم، والطلب المكرر الأصلي لا يكرر الأثر."
+        }
+      ]
+    },
+    {
+      "id": "C04-authorized-task-queue-age-statistics",
+      "scopeIds": [
+        "C04"
+      ],
+      "surface": "GET /api/v1/data/operational-task-summary",
+      "status": "proposed",
+      "missingEvidence": "Run exact candidate HTTP separately on approved disposable SQLite and PG. Does not cover C05 export or predict overload; timing witness is not a live load test.",
+      "criteria": [
+        {
+          "id": "c04-documented-open-stage-age-p50-p95",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/taskQueueAgeMetrics.test.ts",
+            "blob": "4bf37c58f42db3bbbe53d8ad7e825df1b7998a86",
+            "title": "uses median and nearest-rank p95 for documented current-stage ages only"
+          },
+          "expected": "Median and nearest-rank p95 from documented ages by open stage only; active and finished phases remain separated; repeated current-state events do not reset actual age."
+        },
+        {
+          "id": "c04-invalid-history-preserves-unknown-denominator",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/taskQueueAgeMetrics.test.ts",
+            "blob": "4bf37c58f42db3bbbe53d8ad7e825df1b7998a86",
+            "title": "does not extrapolate from creation, incomplete retained history or untrustworthy clocks"
+          },
+          "expected": "Incomplete/tampered/future/ambiguous clocks and missing state provenance are unknown, never inferred from task creation."
+        },
+        {
+          "id": "c04-station-authority-before-queue-ages-and-counts",
+          "roles": [
+            "JOURNALIST",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/operationalTaskReports.test.ts",
+            "blob": "2d2554fb35f4b097b7a5c56ea67bd9271d5b6e56",
+            "title": "applies station and canonical record authority before returning IDs or counts"
+          },
+          "expected": "Filter to authorized records before counts, IDs, and quantiles; inaccessible station returns same result as missing; broader authorized view can show its measured data; no write and no-cache."
+        }
+      ]
+    },
+    {
+      "id": "T06-immutable-partial-output-only",
+      "scopeIds": [
+        "T06"
+      ],
+      "surface": "POST /api/v1/data/sync → productionCards → PARTIAL log",
+      "status": "proposed",
+      "missingEvidence": "Retest exact candidate HTTP on both storage engines. These fixtures use stored/synthetic source contexts, not actual archive service or mobile upload.",
+      "criteria": [
+        {
+          "id": "t06-partial-output-cannot-change-card-governance",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cardPartialOutput.test.ts",
+            "blob": "8d8eb0b26fd6b13580ad351b5d36bf661a37c45c",
+            "title": "keeps partial writes separate even when the assignee also manages the card"
+          },
+          "expected": "Combined owner/assignee can append legitimate partial output but cannot fold approval, reassignment, another step's completion, or a separate decision into that write."
+        },
+        {
+          "id": "t06-partial-source-authority-immutable-and-idempotent",
+          "roles": [
+            "EDITOR",
+            "JOURNALIST",
+            "QUALITY"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cardPartialOutput.test.ts",
+            "blob": "8d8eb0b26fd6b13580ad351b5d36bf661a37c45c",
+            "title": "stores only valid authorized source context, keeps step open and survives a lost acknowledgment"
+          },
+          "expected": "Reject mismatched reviewer/source/range and mutation of an existing output. Accept valid replay once, preserve old version and step IN_PROGRESS without extra notification/achievement; delayed authorized partial append cannot clobber edited card title."
+        }
+      ]
+    },
+    {
+      "id": "T06-partial-review-return-immutable-revision",
+      "scopeIds": [
+        "T06"
+      ],
+      "surface": "POST /api/v1/data/sync → productionCards → partialReview / final output",
+      "status": "proposed",
+      "missingEvidence": "Review authority witnessed at HTTP boundary; not evidence of browser UX or the broader T06 feature. Execute both engines on pinned head.",
+      "criteria": [
+        {
+          "id": "t06-only-current-designated-reviewer-can-dispose",
+          "roles": [
+            "EDITOR",
+            "JOURNALIST",
+            "QUALITY"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cardPartialReview.test.ts",
+            "blob": "450cace003aa3a4174754f2ed382e9561826018a",
+            "title": "uses the current governing manager only if no named reviewer, and rejects stale dispositional authority"
+          },
+          "expected": "Without named reviewer, allow current governing manager, but remove authority immediately when named assignment changes; stale manager or revoked reviewer is denied."
+        },
+        {
+          "id": "t06-return-retains-versions-final-approval-counts-once",
+          "roles": [
+            "EDITOR",
+            "JOURNALIST",
+            "QUALITY"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cardPartialReview.test.ts",
+            "blob": "450cace003aa3a4174754f2ed382e9561826018a",
+            "title": "retains partial versions and attributes one achievement only after the named reviewer accepts the final output"
+          },
+          "expected": "Preserve prior and returned revisions and decisions, prevent premature DONE or achievement, and attribute one achievement only after designated reviewer approves explicit final output."
+        }
+      ]
+    },
+    {
+      "id": "A03-A06-inert-shadow-receipt-proof",
+      "scopeIds": [
+        "A03/A06"
+      ],
+      "surface": "tests/server/fixtures/automationShadowLedger.ts → rehearsal store only",
+      "status": "proposed",
+      "missingEvidence": "The fixture proves an inert local store, not mounted runtime worker/queue, external messages or production automation. The subprocess reopen is SQLite-only; PG reconnect is not a worker restart.",
+      "criteria": [
+        {
+          "id": "a03a06-shadow-commit-lost-reply-one-receipt",
+          "roles": [],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/automationShadowLedger.test.ts",
+            "blob": "2399d9cdeb5704c36afe28190be5facf231bec7a",
+            "title": "recovers a committed receipt after losing the response and disconnecting both sessions"
+          },
+          "expected": "Lose the post-commit response, retry from another connection and reconnect: same receipt and one claim/effect per event/rule version/action. Reject dispatch; vary key components to verify isolation."
+        },
+        {
+          "id": "a03a06-shadow-interruption-rolls-back-before-retry",
+          "roles": [],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/automationShadowLedger.test.ts",
+            "blob": "2399d9cdeb5704c36afe28190be5facf231bec7a",
+            "title": "rolls back a mid-transaction interruption; the next claim creates one shadow effect"
+          },
+          "expected": "Interruption after claim but before commit leaves zero claims/effects; fresh connection retries exactly once and persists one claim plus one shadow effect."
+        },
+        {
+          "id": "a03a06-shadow-pg-target-guard-before-connect",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/automationShadowLedger.test.ts",
+            "blob": "2399d9cdeb5704c36afe28190be5facf231bec7a",
+            "title": "refuses a PostgreSQL target other than the isolated compatibility fixture before connecting"
+          },
+          "expected": "Reject a non-loopback or wrong database/user or URL enabling options, before opening a connection."
+        }
+      ]
+    },
+    {
+      "id": "T02-private-daily-summary-audit",
+      "scopeIds": [
+        "T02"
+      ],
+      "surface": "GET/POST /api/v1/work-log/daily-summary",
+      "status": "proposed",
+      "missingEvidence": "No claim for UI layout/usability or production role policy outside seeded roles. Run exact case on both approved synthetic stores.",
+      "criteria": [
+        {
+          "id": "t02-private-summary-snapshot-action-audit-no-worklog-write",
+          "roles": [
+            "JOURNALIST",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/dailyAchievementAudit.test.ts",
+            "blob": "5bf94d973796ac8460bad4b10d13aed984cb0e99",
+            "title": "audits explicit personal summary actions only and rejects stale, cross-session, or unscoped requests"
+          },
+          "expected": "Read only actor's confirmed daily facts and do not audit reading. Bind action token to current actor/session/source, reject text/foreign/stale requests. Repeat decisions idempotently; only explicit accept/edit/reject audits show no private content or IDs, and work-log records/revisions stay untouched."
+        }
+      ]
+    },
+    {
+      "id": "W14-G08-representative-sweep",
+      "scopeIds": [
+        "W14",
+        "G08"
+      ],
+      "surface": "المهام، تنبيهاتي، سجل العمل، محرر الأخبار؛ وصول مباشر حسب الدور",
+      "status": "proposed",
+      "missingEvidence": "Full no-filter W14/G08 candidate run missing. Four viewport sizes are simulated and not four hardware devices. Test does not establish device/screen-reader, 200% zoom, reduced-motion, keyboard-wide or complete role/module matrix.",
+      "criteria": [
+        {
+          "id": "w14-representative-layout-rtl-themes-four-viewports",
+          "roles": [
+            "SUPER_ADMIN",
+            "VIEWER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-768",
+            "browser-simulated-1280",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/w14-g08-exact-audit.spec.ts",
+            "blob": "592e66e611438f7b56e5d949c719991073044005",
+            "title": "W14 representative workspace roles: RTL/day/night across four devices"
+          },
+          "expected": "Across both themes and every allowed representative operational/reading/editorial route, confirm resolved layout, RTL, no document or workspace overflow above 2px and no visible unclipped control outside viewport. Record unfiltered role × route × theme × size metrics; no browser errors."
+        },
+        {
+          "id": "g08-direct-route-role-boundary-at-compact-width",
+          "roles": [
+            "EDITOR",
+            "CREW",
+            "VIEWER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/w14-g08-exact-audit.spec.ts",
+            "blob": "592e66e611438f7b56e5d949c719991073044005",
+            "title": "G08 representative direct routes separate an authorized newsroom from technical and viewer screens"
+          },
+          "expected": "Editor can open newsroom editor and alerts; crew cannot open newsroom/editor but can open programs; viewer cannot open settings yet can open alerts. Denied views show the authorization message with no editable textbox; approved views resolve expected layout."
+        }
+      ]
+    },
+    {
+      "id": "table-column-resize-news-and-worklog-slice",
+      "scopeIds": [
+        "W14"
+      ],
+      "surface": "الأخبار ← عنوان الخبر والموضوع؛ سجل العمل ← الإنجازات السابقة ← العمل",
+      "status": "proposed",
+      "missingEvidence": "Chromium CDP synthetic touch only; no physical Safari/Chrome, mouse, stylus, keyboard, other table columns or multi-account persistence documented. Track the broader table-column-resize-mouse-touch ID separately.",
+      "criteria": [
+        {
+          "id": "table-title-touch-resize-news-and-worklog-keeps-sort-and-width",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390-chromium-cdp-touch"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/table-sizing-touch.spec.ts",
+            "blob": "b3d683d2dcd5ccb017c264d3502cb8d074dbb5c3",
+            "title": "touch can widen the real title columns of compact news and work-log tables without swallowing sort"
+          },
+          "expected": "Both title grips offer >=44px touch targets, persist size after refresh and maintain page width. News header tap sorts once; width drag does not sort, even across the sort target, and title tap still switches sort. Work-log assertion uses a newly recorded fixture."
+        }
+      ]
+    },
+    {
+      "id": "offline-field-roster-existing-capabilities",
+      "scopeIds": [
+        "F01"
+      ],
+      "surface": "سجل العمل ← وردياتي؛ مساحة العمل دون اتصال (الملاحظات الشخصية) ← جدول دوامي",
+      "status": "proposed",
+      "missingEvidence": "Playwright abort/disconnect and installed app runtime on physical Android/iOS are separate. No roster write/offline editing support inferred; re-run after build under allowed test scope.",
+      "criteria": [
+        {
+          "id": "offline-roster-reopen-keeps-owned-night-interval-and-unknown-period",
+          "roles": [
+            "JOURNALIST",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-360-network-offline"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/field-roster.spec.ts",
+            "blob": "0f83bdc05ee8509ce8c5dec5c3074143c8f394c2",
+            "title": "reads my saved night shift after reopening in airplane mode and identifies uncached periods"
+          },
+          "expected": "After reopen with network disabled, keep own cached overnight 22:00–06:00 visible with end-next-day/date notice. An uncached period is reported as not cached, not an assertion of no shifts."
+        },
+        {
+          "id": "offline-roster-reconnect-refetches-owned-only-without-write",
+          "roles": [
+            "JOURNALIST",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390-network-offline"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-workspace-reconnect.spec.ts",
+            "blob": "cc9e50bf9cb906b84a948f85f88d22022caa39a8",
+            "title": "Offline Workspace refreshes a saved roster after reconnect without submitting any roster change"
+          },
+          "expected": "Keep old confirmed own shift only while offline; after server-side fixture change/reconnect fetch current shift, omit another account’s shift, and observe no roster or roster-plan write from employee."
+        }
+      ]
+    },
+    {
+      "id": "web-push-grouping-target-diagnostics",
+      "scopeIds": [],
+      "surface": "تنبيهاتي ← تشخيص هذا الجهاز؛ معالجة إشعار Service Worker",
+      "status": "proposed",
+      "missingEvidence": "Service-worker mock and stubbed provider response are not actual delivery, vibration, sound, background delivery or multi-vendor behavior. Physical sign-off in training requires model + OS/browser version, device permission, app foreground/background state, audio policy, targeted-device-only observation and grouped update verification on Android (record Xiaomi/Samsung if available) and iOS Home Screen PWA. Do not send to production.",
+      "criteria": [
+        {
+          "id": "push-service-worker-ordinary-group-updates-one-tag-no-renotify",
+          "roles": [],
+          "engines": [],
+          "devices": [
+            "service-worker-mock"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/serviceWorkerPush.test.ts",
+            "blob": "c021a64e793d428c8350331c3443a684162bb3ab",
+            "title": "updates only the tagged group without ringing again, and opens its exact conversation"
+          },
+          "expected": "Existing ordinary group entry updates only matching tag, sets renotify false, other/urgent notifications retain their behavior, and clicking opens exact conversation. This checks flags, not audible behavior."
+        },
+        {
+          "id": "push-device-diagnostics-target-only-and-disclose-provider-limit",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/push-device-diagnostics.spec.ts",
+            "blob": "5c698672f033e200bbe84da6e8ef5c38059d4d5b",
+            "title": "targets only current registered device, reports provider acceptance, and opens Xiaomi sound guidance"
+          },
+          "expected": "With simulated granted permission and registered browser subscription, request one endpoint only; accepted provider response explicitly does not confirm delivery/sound and vendor guidance is reachable."
+        },
+        {
+          "id": "push-device-diagnostics-stale-and-rejected-never-broadcast",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/push-device-diagnostics.spec.ts",
+            "blob": "5c698672f033e200bbe84da6e8ef5c38059d4d5b",
+            "title": "does not turn non-acceptance or endpoint absence into success or a blast to all devices"
+          },
+          "expected": "Endpoint absence or provider refusal yields non-success and never falls back to a general all-device send."
+        },
+        {
+          "id": "push-device-diagnostics-unregistered-and-queue-disabled-are-distinct",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/push-device-diagnostics.spec.ts",
+            "blob": "5c698672f033e200bbe84da6e8ef5c38059d4d5b",
+            "title": "distinguishes granted but unregistered from queue disabled and never sends to other devices"
+          },
+          "expected": "Browser permission granted but unregistered subscription is reported separately from server queue disabled; no targeted or broadcast test is sent."
+        }
+      ]
+    }
+  ]
+}
