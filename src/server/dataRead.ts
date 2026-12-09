@@ -1,3 +1,4 @@
+import { assignedWorkOnly } from "../shared/assignedWork";
 import { TASK_LAUNCHER_QUERY_LENGTH } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
@@ -9,6 +10,16 @@ import {
 	isCollectionName,
 } from "../shared/collections";
 
+import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from "./taskLauncherReadFence";
+
+type TaskLauncherInput = Readonly<{ userId: string; dbId: string; sessionId: string; query: string }>;
+export type TaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
+	signal: AbortSignal;
+	deadlineAt: number;
+}>) => Promise<void | { first: LauncherSnapshot; second: LauncherSnapshot }>;
+export type TaskLauncherTestAuthority = (input: TaskLauncherInput) => LauncherStamp | undefined;
+const TASK_LAUNCHER_TEST_BUDGET_MS = 1200;
+
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
@@ -16,8 +27,11 @@ export function dataReadRouter(
 	error: (status: number, message: string) => Error,
 	refreshAuthentication?: RequestHandler,
 	checkPasswordChange?: RequestHandler,
+	taskLauncherTestReader?: TaskLauncherTestReader,
+	taskLauncherTestAuthority?: TaskLauncherTestAuthority,
 ) {
 	const router = Router();
+	let testReaderOccupied = false;
 	const preload: RequestHandler = async (req, res, next) => {
 		const pending = refreshAuthentication && sync.prepareBootstrap();
 		if (!pending) return next();
@@ -74,7 +88,7 @@ export function dataReadRouter(
 		res.setHeader("Cache-Control", "no-store");
 		res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
 	});
-	router.post("/task-launcher-search", requireAuth, (req, res) => {
+	router.post("/task-launcher-search", requireAuth, async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		const scope = { userId: req.auth!.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
 		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
@@ -82,7 +96,61 @@ export function dataReadRouter(
 		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
 		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
 			throw error(400, "عبارة البحث غير صالحة");
-		const hits = sync.searchTaskLauncher(req.auth!, query);
+		const auth = req.auth!;
+		if (
+			taskLauncherTestReader &&
+			assignedWorkOnly(auth.can) &&
+			auth.can("tasks.view") &&
+			auth.moduleAllowed?.("tasks") === true &&
+			auth.moduleHasStationLimits?.("tasks") === false
+		) {
+			const unavailable = () => {
+				if (!req.aborted && !res.destroyed)
+					res.status(503).json({ success: false, code: "TASK_LAUNCHER_SEARCH_UNAVAILABLE" });
+			};
+			if (testReaderOccupied) return unavailable();
+			const deadlineAt = performance.now() + TASK_LAUNCHER_TEST_BUDGET_MS;
+			const input = { ...scope, sessionId: auth.sessionId, query };
+			const controller = new AbortController();
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const disconnect = () => controller.abort();
+			res.once("close", disconnect);
+			try {
+				const initial = taskLauncherTestAuthority?.(input);
+				if (!initial) return unavailable();
+				testReaderOccupied = true;
+				const work = Promise.resolve().then(() =>
+					taskLauncherTestReader({ ...input, signal: controller.signal, deadlineAt }));
+				// Don't release admission on response timeout. A stalled adapter still owns the slot.
+				const drained = work.then(
+					(value) => { testReaderOccupied = false; return value; },
+					() => { testReaderOccupied = false; return undefined; },
+				);
+				const evidence = await Promise.race([
+					drained,
+					new Promise<undefined>((resolve) => {
+						timer = setTimeout(() => { controller.abort(); resolve(undefined); },
+							Math.max(0, deadlineAt - performance.now()));
+					}),
+				]);
+				if (!evidence || controller.signal.aborted || req.aborted || res.destroyed ||
+					performance.now() >= deadlineAt) return unavailable();
+				const final = taskLauncherTestAuthority?.(input);
+				if (!final || initial.revision !== final.revision || initial.expiresAtMs !== final.expiresAtMs)
+					return unavailable();
+				const release = releaseTaskLauncherSearch(initial, evidence.first, evidence.second, final,
+					Date.now(), !controller.signal.aborted && !req.aborted && !res.destroyed && performance.now() < deadlineAt);
+				if (release.kind !== "complete") return unavailable();
+				res.json({ success: true, scope, query, hits: release.hits });
+				return;
+			} catch {
+				return unavailable();
+			} finally {
+				if (timer) clearTimeout(timer);
+				res.off("close", disconnect);
+			}
+		}
+		const hits = sync.searchTaskLauncher(auth, query);
 		if (!hits) throw error(403, "سياق البحث غير متاح");
 		res.json({ success: true, scope, query, hits });
 	});
