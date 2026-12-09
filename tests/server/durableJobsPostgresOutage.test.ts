@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { Client } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { backgroundJobSchema, DurableJobs } from '../../src/server/durableJobs';
 
-it.skipIf(!process.env.MADAR_G05_PG19_BIN)('fails enqueue during an owned PostgreSQL 19 crash stop and recovers the previously committed queue effect once', async () => {
+it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queue after crash-stop and a receipt-backed effect after a worker loses its ACK', async () => {
   const binaries = await realpath(process.env.MADAR_G05_PG19_BIN!);
   const execute = (name: string, ...args: string[]) => execFileSync(join(binaries, name), args, {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 25_000,
@@ -116,9 +117,76 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('fails enqueue during an owned Postgr
     consumer = undefined;
     expect(oldAttempts).toBe(1);
     expect(failedEnqueueAttempts).toBe(0);
+    // New claim, committed SQL effect, dead worker before the queue can acknowledge.
+    // This receipt models an idempotent handler, not an exactly-once queue.
+    await sql(`CREATE TABLE public.g05_receipt (key text PRIMARY KEY);
+      CREATE TABLE public.g05_replay (worker text NOT NULL, applied boolean NOT NULL)`);
+    const workerScript = `
+      import { Client } from 'pg';
+      import { DurableJobs } from ${JSON.stringify(new URL('../../src/server/durableJobs.ts', import.meta.url).href)};
+      const { G05_URL, G05_WORKSPACE, G05_ROLE } = process.env;
+      const job = new DurableJobs(G05_URL, G05_WORKSPACE, () => {});
+      await job.initialize();
+      job.register('lost-completion-ack', async () => {
+        const db = new Client({ connectionString: G05_URL, query_timeout: 3000, connectionTimeoutMillis: 3000 });
+        await db.connect();
+        try {
+          await db.query('BEGIN');
+          const receipt = await db.query("INSERT INTO public.g05_receipt VALUES ('effect-v1') ON CONFLICT DO NOTHING");
+          const applied = receipt.rowCount === 1;
+          if (applied) await db.query("INSERT INTO public.g05_effect VALUES ('replay-' || $1)", [G05_ROLE]);
+          await db.query('INSERT INTO public.g05_replay VALUES ($1, $2)', [G05_ROLE, applied]);
+          await db.query('COMMIT');
+        } finally { await db.end(); }
+        if (G05_ROLE === 'first') {
+          process.send('committed-before-ack');
+          await new Promise(() => {});
+        }
+      });
+      if (G05_ROLE === 'first') await job.enqueue('lost-completion-ack');
+      await job.start();
+    `;
+    function launch(role: 'first' | 'replacement') {
+      return spawn(process.execPath, ['--experimental-transform-types', '--input-type=module', '-e', workerScript], {
+        env: { ...process.env, G05_URL: connectionString, G05_WORKSPACE: workspace, G05_ROLE: role },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      });
+    }
+    async function terminate(child: ReturnType<typeof launch>) {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, 'exit');
+      child.kill('SIGKILL');
+      await exited;
+    }
+    const first = launch('first');
+    try {
+      const timer = AbortSignal.timeout(10_000);
+      const message = await Promise.race([
+        once(first, 'message', { signal: timer }).then(([value]) => value),
+        once(first, 'exit', { signal: timer }).then(([code]) => { throw Error('Initial worker exited: ' + code); }),
+      ]);
+      expect(message).toBe('committed-before-ack');
+      expect(await sql("SELECT worker, applied FROM public.g05_replay")).toEqual([{ worker: 'first', applied: true }]);
+      const [abandoned] = (await queueRows()).filter(row => row.name === 'lost-completion-ack');
+      expect(abandoned).toMatchObject({ state: 'active', attempts_started: 1 });
+      await terminate(first);
+      expect(first.signalCode).toBe('SIGKILL');
+
+      const replacement = launch('replacement');
+      try {
+        await expect.poll(async () => (await queueRows()).filter(row => row.name === 'lost-completion-ack'), {
+          timeout: 105_000, interval: 500,
+        }).toEqual([{ ...abandoned, state: 'completed', attempts_started: 2 }]);
+        expect(await sql("SELECT worker, applied FROM public.g05_replay ORDER BY worker")).toEqual([
+          { worker: 'first', applied: true }, { worker: 'replacement', applied: false },
+        ]);
+        expect(await sql("SELECT id FROM public.g05_effect WHERE id LIKE 'replay-%' ORDER BY id")).toEqual([{ id: 'replay-first' }]);
+      } finally { await terminate(replacement); }
+    } finally { await terminate(first); }
+
   } finally {
     await Promise.allSettled([consumer?.close(), producer?.close()]);
     await stop('fast');
     await rm(root, { recursive: true, force: true });
   }
-}, 60_000);
+}, 150_000);
