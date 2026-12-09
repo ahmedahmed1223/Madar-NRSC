@@ -53,7 +53,7 @@ export function BulkStatusPreview({ userId, ids, status, readable, check, onClos
         for (let i = 0; i < ids.length; i += 4) {
           reviewed.push(...await Promise.all(ids.slice(i, i + 4).map(async (id): Promise<Row> => {
             const draft = await dataStore.readBulkTaskReview(userId, id, signal);
-            if (!draft || !latest.current.readable.has(id)) return unavailable(id);
+            if (!draft || latest.current.readable.get(id) !== draft.task.title) return unavailable(id);
             const patch = latest.current.check(draft.task);
             if (typeof patch === 'string') return { id, draft, state: 'blocked', reason: patch };
             return { id, draft, state: patch ? 'ready' : 'unchanged' };
@@ -86,7 +86,7 @@ export function BulkStatusPreview({ userId, ids, status, readable, check, onClos
         const { id, draft, state } = row;
         if (!draft || state !== (mode === 'apply' ? 'ready' : 'unconfirmed')) continue;
         if (controller.signal.aborted || dataStore.bulkTaskReviewScope(userId) !== draft.scope) return;
-        if (!latest.current.readable.has(id)) {
+        if (latest.current.readable.get(id) !== draft.task.title) {
           next[index] = unavailable(id);
           continue;
         }
@@ -96,7 +96,7 @@ export function BulkStatusPreview({ userId, ids, status, readable, check, onClos
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
             const fresh = await dataStore.readBulkTaskReview(userId, id, signal);
             if (controller.signal.aborted) return;
-            if (!fresh || !latest.current.readable.has(id)) next[index] = unavailable(id);
+            if (!fresh || latest.current.readable.get(id) !== draft.task.title || fresh.task.title !== draft.task.title) next[index] = unavailable(id);
             else next[index] = { ...row, reason: fresh.task.status === status
               ? 'الحالة الحالية مطابقة دون إقرار لهذه المحاولة.'
               : 'الحالة الحالية غير مطابقة؛ لم يصل إقرار لهذه المحاولة.' };

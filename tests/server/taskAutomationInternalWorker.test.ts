@@ -3,6 +3,8 @@ import { expect, it, vi } from 'vitest';
 import { currentBusinessActor } from '../../src/server/auth';
 import { NewsroomDatabase } from '../../src/server/db';
 import { SyncService } from '../../src/server/sync';
+import { armCanonicalTaskAuditRehearsal } from '../../src/server/taskAutomationCanonicalReceipt';
+import { armCanonicalTaskOutboxRehearsal } from '../../src/server/taskAutomationCanonicalProducerRehearsal';
 import { createTaskAutomationInternalWorker } from '../../src/server/taskAutomationInternalWorker';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -177,6 +179,81 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
       expect(receipts(competingDb).map(row => row.d.targetId).sort()).toEqual(['a06-overlap-first', 'a06-overlap-next', 'a06-source-task']);
       expect(competingDb.listCollection('notifications')).toEqual(notifications);
     } finally { if (competingDb !== restarted) competingDb.close(); }
+    // SQLite exercises the signed HTTP route. The native route's business writer
+    // runs in a separate worker isolate; test its canonical SyncService boundary on
+    // the real owned writer without transferring the private test mount across isolates.
+    const { createApp } = await import('../../src/server/app');
+    const { loadConfig } = await import('../../src/server/config');
+    const rehearsalConfig = loadConfig({ NODE_ENV: 'test', DATA_DIR: restarted.dataDir,
+      EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true', BACKUP_INTERVAL_HOURS: '0', COOKIE_SECURE: 'false' });
+    const api = await loginAgent(createApp(restarted, rehearsalConfig).app, operator.d.email);
+    const httpActorSession = restarted.listSessions(new Date().toISOString())
+      .find(s => s.userId === operator.id && s.id !== alternateActor.sessionId)!;
+    const httpActor = { ...alternateActor, sessionId: httpActorSession.id };
+    const taskId = 'a06-http-canonical';
+    const request = (id: string, status: 'TODO' | 'BLOCKED', baseV = 0) => ({
+      c: 'tasks' as const, id, op: 'upsert' as const, baseV, requestId: randomBytes(16).toString('hex'),
+      d: { id, title: id, status, stationId: scope, priority: 'NORMAL', departmentId: 'newsroom',
+        ...(status === 'BLOCKED' ? { blockedReason: 'fixture-only canonical reason' } : {}) },
+    });
+    const send = (operation: ReturnType<typeof request>) =>
+      api.post('/api/v1/data/sync').set(web).send({ ops: [operation] });
+    const applyNative = (operation: ReturnType<typeof request>) => restarted.transaction(() => {
+      const current = currentBusinessActor(restarted, httpActor, true);
+      if (!current) throw Error('Signed A06 producer fixture actor missing');
+      return restartedSource.applyBusinessOperation(current, operation);
+    });
+    const save = async (operation: ReturnType<typeof request>) => {
+      const result = restarted.engine === 'postgresql'
+        ? applyNative(operation) : (await send(operation).expect(200)).body.results[0];
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      return result.row.v as number;
+    };
+    const scopeCommand = { event: 'task.blocked', taskId, actorId: actor.userId, stationId: scope, draftId, ruleVersion: 1 };
+    expect(() => armCanonicalTaskOutboxRehearsal(restarted, { ...scopeCommand, event: 'task.updated' }, config)).toThrow();
+    expect(() => armCanonicalTaskOutboxRehearsal(restarted, { ...scopeCommand, eventId: 1 }, config)).toThrow();
+    const stop = armCanonicalTaskOutboxRehearsal(restarted, scopeCommand, config);
+    let stopInline: (() => void) | undefined;
+    try {
+      const unrelated = 'a06-http-unrelated';
+      await save(request(unrelated, 'BLOCKED', await save(request(unrelated, 'TODO'))));
+      expect(recovered.drainOne(httpActor)).toEqual({ state: 'idle' });
+      const pending = request(taskId, 'BLOCKED', await save(request(taskId, 'TODO')));
+      const { actorId, stationId, draftId, ruleVersion } = scopeCommand;
+      stopInline = armCanonicalTaskAuditRehearsal(restarted, { actorId, stationId, draftId, ruleVersion, expiresAt: approved.expiresAt });
+      const before = restarted.currentRev();
+      const queueBefore = restarted.listMetadataWithPrefix(pointerPrefix);
+      const auditBefore = receipts(restarted);
+      const noticesBefore = restarted.listCollection('notifications');
+      const set = restarted.setMeta.bind(restarted);
+      const rollback = vi.spyOn(restarted, 'setMeta').mockImplementation((key, value) => {
+        set(key, value);
+        if (key.startsWith(pointerPrefix)) throw Error('synthetic producer storage failure');
+      });
+      try {
+        if (restarted.engine === 'postgresql') expect(() => applyNative(pending)).toThrow('synthetic producer storage failure');
+        else expect((await send(pending).expect(500)).text).not.toContain('synthetic producer');
+      }
+      finally { rollback.mockRestore(); }
+      expect(restarted.currentRev()).toBe(before);
+      expect(restarted.getTaskBlockedTransition(before + 1)).toBeNull();
+      expect(restarted.getRow('tasks', taskId)?.d.status).toBe('TODO');
+      expect(restarted.listMetadataWithPrefix(pointerPrefix)).toEqual(queueBefore);
+      expect(receipts(restarted)).toEqual(auditBefore);
+      const version = await save(pending);
+      expect(await save(pending)).toBe(version);
+      expect(restarted.getTaskBlockedTransition(before + 1)).toMatchObject({ taskId, taskVersion: version });
+      expect(restarted.listMetadataWithPrefix(pointerPrefix)).not.toEqual(queueBefore);
+      expect(receipts(restarted)).toEqual(auditBefore);
+      expect(recovered.drainOne(httpActor)).toMatchObject({ state: 'recorded' });
+      expect(recovered.drainOne(httpActor)).toEqual({ state: 'idle' });
+      expect(receipts(restarted).filter(row => row.d.targetId === taskId)).toHaveLength(1);
+      expect(restarted.listCollection('notifications')).toEqual(noticesBefore);
+    } finally { stopInline?.(); stop(); }
+    const reopenedTaskVersion = await save(request(taskId, 'TODO', restarted.getRow('tasks', taskId)!.v));
+    await save(request(taskId, 'BLOCKED', reopenedTaskVersion));
+    expect(recovered.drainOne(httpActor)).toEqual({ state: 'idle' });
+    expect(receipts(restarted).filter(row => row.d.targetId === taskId)).toHaveLength(1);
   } finally { restarted.close(); }
 }
 

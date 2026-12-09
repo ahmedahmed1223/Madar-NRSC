@@ -355,9 +355,11 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           </button>
         </div>
       )}
+      {/* A status change can remove the task from the filter without removing access to its receipt. */}
       {review?.key === reviewKey && canAssign && <BulkStatusPreview key={review.key + review.status}
         userId={reviewUserId} ids={review.ids} status={review.status}
-        readable={new Map(selectedTargets.map(task => [task.id, task.title]))}
+        readable={new Map(tasks.filter(task => selectedBulkIds.has(task.id) && canManage(task) &&
+          !(task as EditorialTask & { deletedAt?: string | null }).deletedAt).map(task => [task.id, task.title]))}
         check={task => canManage(task) ? buildBulkPatch({ kind: 'status', value: review.status }, task) : 'المهمة غير متاحة لك.'}
         onBusyChange={setBulkBusy} onClose={() => setReview(null)} />}
       {resultForView && outcomeRows.length > 0 && (

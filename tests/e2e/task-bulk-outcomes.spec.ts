@@ -312,3 +312,71 @@ test('SPA navigation during a pending bulk status send stops later rows', async 
     await close();
   }
 });
+
+test('a status filter does not hide bulk receipts or prevent a confirmed replay', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const prefix = 'نتائج دفعة حالة مفلترة';
+  const tasks = [
+    { id: 'bulk-filter-receipt', title: prefix + ' أ' },
+    { id: 'bulk-filter-confirmed', title: prefix + ' ب' },
+  ];
+  const headers = { 'X-NRCS-Client': 'web' };
+  const attempts: { id: string; requestId: string; baseV: number; resultV?: number }[] = [];
+  const versions = async () => {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    return tasks.map(({ id }) => {
+      const row = collections.tasks.find((item: { id: string }) => item.id === id);
+      return { v: row.v, status: row.d.status, history: row.d.statusHistory?.length ?? 0 };
+    });
+  };
+  try {
+    const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+    const initial = await page.request.post('/api/v1/data/sync', { headers, data: { ops: tasks.map(task => ({
+      c: 'tasks', op: 'upsert', id: task.id, d: { ...task, creatorId: user.id, assigneeId: user.id,
+        status: 'TODO', priority: 'NORMAL', dueDate: '2036-06-01T12:00:00Z' },
+    })) } });
+    expect((await initial.json()).results.map((result: { ok: boolean }) => result.ok)).toEqual([true, true]);
+    const baseline = await versions();
+    await page.goto('/tasks');
+    await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
+    const list = page.getByRole('region', { name: 'قائمة المهام' });
+    await list.getByRole('combobox', { name: 'تصفية عمود حالة المهمة' }).selectOption('TODO');
+    const selection = (title: string) => list.getByRole('checkbox', { name: 'تحديد المهمة: ' + title, exact: true });
+    for (const { title } of tasks) await selection(title).check();
+    await page.route('**/api/v1/data/sync', async route => {
+      const { ops } = route.request().postDataJSON();
+      const index = ops.findIndex((op: { c: string; id: string }) => op.c === 'tasks' && tasks.some(task => task.id === op.id));
+      if (index < 0) return route.continue();
+      const { id, requestId, baseV } = ops[index];
+      const response = await route.fetch();
+      const result = (await response.json()).results[index];
+      const drop = id === tasks[0].id && !attempts.some(attempt => attempt.id === id);
+      attempts.push({ id, requestId, baseV, resultV: result.row?.v });
+      return drop ? route.abort('connectionreset') : route.fulfill({ response });
+    });
+    await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
+    const preview = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
+    const line = (index: number) => preview.getByRole('listitem').filter({ hasText: tasks[index].title });
+    await preview.getByRole('button', { name: 'تأكيد تغيير الحالة' }).click();
+    await expect.poll(() => attempts.length).toBe(2);
+    for (const { title } of tasks) await expect(selection(title)).toHaveCount(0);
+    await expect(line(1)).toContainText('تأكّد التحديث');
+    await expect(line(0)).toContainText('لم يؤكد الخادم التحديث');
+    await preview.getByRole('button', { name: 'تحقّق من الحالة الحالية' }).click();
+    await expect(line(0)).toContainText('الحالة الحالية مطابقة دون إقرار لهذه المحاولة');
+    expect(attempts).toHaveLength(2);
+    await preview.getByRole('button', { name: 'إعادة إرسال غير المؤكد' }).click();
+    await preview.getByRole('button', { name: 'تأكيد إعادة الإرسال' }).click();
+    await expect(line(0)).toContainText('تأكّد التحديث');
+    const replays = attempts.filter(attempt => attempt.id === tasks[0].id);
+    expect(replays).toHaveLength(2);
+    expect(replays[0]).toEqual({ id: tasks[0].id, requestId: expect.any(String), baseV: baseline[0].v, resultV: baseline[0].v + 1 });
+    expect(replays[1]).toEqual(replays[0]);
+    expect(attempts.filter(attempt => attempt.id === tasks[1].id)).toHaveLength(1);
+    expect(await versions()).toEqual(baseline.map(({ v, history }) => ({ v: v + 1, status: 'IN_PROGRESS', history: history + 1 })));
+  } finally {
+    await page.unroute('**/api/v1/data/sync');
+    await close();
+  }
+});

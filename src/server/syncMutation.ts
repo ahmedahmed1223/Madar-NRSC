@@ -49,6 +49,7 @@ import { canRestoreTrashRecord, trashScope } from './trash';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
 import { enrollReceiptEscalation } from './receiptEscalation';
 import { rehearseCanonicalTaskAuditReceipt } from './taskAutomationCanonicalReceipt';
+import { rehearseCanonicalTaskOutbox } from './taskAutomationCanonicalProducerRehearsal';
 import { checkNewsStationWrite, isNewsStationBindingRehearsal, persistNewsStationBinding, prepareNewsStationCreate } from './newsStationBindingRehearsal';
 import { checkProductionStationWrite, isProductionStationBindingRehearsal, persistProductionStationBinding, prepareProductionStationCreate } from './productionStationBindingRehearsal';
 import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
@@ -672,7 +673,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             const now = new Date().toISOString();
             if (session?.userId === auth.user.id && session.expiresAt > now) {
               context.db.recordTaskBlockedTransition(row, stationId, auth.user.id, now);
-              rehearseCanonicalTaskAuditReceipt(context.db, auth, row, stationId);
+              // A scoped A06 rehearsal uses explicit post-commit drain, never the alternate A03 inline effect.
+              if (!rehearseCanonicalTaskOutbox(context.db, auth, row, stationId))
+                rehearseCanonicalTaskAuditReceipt(context.db, auth, row, stationId);
             }
           }
         }
