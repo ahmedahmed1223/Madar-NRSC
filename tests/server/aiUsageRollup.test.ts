@@ -99,3 +99,35 @@ it('returns exact integer/decimal strings, refuses capped or malformed sources, 
     attempt({ cost: { kind: 'estimated', currency: 'USD', amount: '1', priceRef: 'future', pricedAt: start + 1 } }),
   ]) expect(rollupAiUsage(source([invalid]), own, report)).toEqual({ kind: 'unavailable' });
 });
+
+it('narrows an already-authorized station report to an exact employee without exposing hidden accounts', () => {
+  const first = attempt({ outcome: 'failure', usage: {}, cost: { kind: 'unknown' } });
+  const retry = attempt({
+    attemptId: 'attempt-retry', provider: 'gemini', modelId: 'Model-A',
+    usage: { input: 13, output: 7, total: 20 },
+  });
+  const anotherEmployee = attempt({ attemptId: 'attempt-local', requestId: 'request-local', actorId: 'staff-2' });
+  const ownOtherStation = attempt({
+    attemptId: 'attempt-away', requestId: 'request-away', stationId: 'beirut', departmentId: 'programmes',
+  });
+  const outsideGrant = attempt({ actorId: 'staff-hidden', stationId: 'gaza', departmentId: 'programmes' });
+  const entries = source([first, retry, { ...first }, anotherEmployee, ownOtherStation, outsideGrant]);
+  const station = { ...report, stationId: 'gaza', departmentId: 'news' };
+  const selected = rollupAiUsage(entries, finance, { ...station, actorId: 'staff-1' });
+
+  expect(selected).toMatchObject({ kind: 'complete', totals: {
+    requests: 1, attempts: 2, outcomes: { success: 1, failure: 1, unknown: 0 },
+    tokens: { total: { sum: '20', known: 1, unknown: 1 } }, cost: { unknown: 1 },
+  } });
+  expect(JSON.stringify(selected)).not.toMatch(/staff-|request-|attempt-/);
+  // Neither manager nor employee can learn from this report whether an ungranted ID exists.
+  for (const authority of [finance, own]) {
+    const hidden = rollupAiUsage(entries, authority, { ...report, actorId: 'staff-hidden' });
+    expect(hidden).toEqual(rollupAiUsage(entries, authority, { ...report, actorId: 'staff-absent' }));
+    expect(hidden).toMatchObject({ kind: 'complete', totals: { requests: 0, attempts: 0 } });
+  }
+  expect(rollupAiUsage(entries, own, { ...report, actorId: 'staff-2' }))
+    .toMatchObject({ kind: 'complete', totals: { attempts: 0 } });
+  expect(rollupAiUsage(entries, finance, { ...station, actorId: ' staff-1 ' })).toEqual({ kind: 'unavailable' });
+  expect(rollupAiUsage(entries, finance, station)).toMatchObject({ kind: 'complete', totals: { requests: 2, attempts: 3 } });
+});

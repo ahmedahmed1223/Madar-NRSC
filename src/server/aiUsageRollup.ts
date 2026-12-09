@@ -37,6 +37,8 @@ interface ReportFilter {
   until: number;
   stationId?: string;
   departmentId?: string;
+  /** Exact canonical ledger ID, used only to narrow a pre-authorized aggregate. */
+  actorId?: string;
   provider?: string;
   modelId?: string;
 }
@@ -161,6 +163,7 @@ export function rollupAiUsage(
       filter.until <= filter.from || filter.until - filter.from > MAX_RANGE_MS ||
       (filter.stationId !== undefined && !validId(filter.stationId)) ||
       (filter.departmentId !== undefined && !validId(filter.departmentId)) ||
+      (filter.actorId !== undefined && !validId(filter.actorId)) ||
       (filter.provider !== undefined && !isProvider(filter.provider))) return unavailable;
   if (filter.modelId !== undefined && (!validModel(filter.modelId) || !filter.provider || !isProvider(filter.provider) ||
       !authority.modelCatalog?.[filter.provider]?.has(filter.modelId))) return unavailable;
@@ -188,6 +191,7 @@ export function rollupAiUsage(
   const rows = [...attempts.values()].map(item => item.row).filter(row =>
     (filter.stationId === undefined || row.stationId === filter.stationId) &&
     (filter.departmentId === undefined || row.departmentId === filter.departmentId) &&
+    (filter.actorId === undefined || row.actorId === filter.actorId) &&
     (filter.provider === undefined || row.provider === filter.provider) &&
     (filter.modelId === undefined || row.modelId === filter.modelId));
   return {
