@@ -200,8 +200,8 @@ test("distinguishes measured tasks, a missing duration, and incomplete coverage"
 		};
 
 		await showUntil("2024-01-31");
-		await expect(timing).toContainText("2 من أصل 4 مهمة لها تاريخ إكمال");
-		await expect(timing).toContainText("لم يمكن قياس مدة 2 مهمة.");
+		await expect(timing).toContainText(/[2٢] من أصل [4٤] مهمة لها تاريخ إكمال/);
+		await expect(timing).toContainText(/لم يمكن قياس مدة [2٢] مهمة\./);
 		await expect(timing.getByRole("table")).toBeVisible();
 		expect(await timing.evaluate((el) => getComputedStyle(el).direction)).toBe("rtl");
 		expect(await timing.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
