@@ -325,6 +325,86 @@ test('an employee edits and removes a manual achievement, with ownership and sta
   }
 });
 
+test('authorized Work Log registry and analytical filters are searchable without applying typed queries', async ({ browser }) => {
+  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1280, height: 940 } });
+  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  try {
+    const { page } = manager;
+    const { configuration } = await (await staff.page.request.get('/api/v1/work-log?metadataOnly=1')).json();
+    const template = configuration.templates[0];
+    const field = template.fields[0];
+    await page.goto('/work-log-reports');
+    const filters = page.getByRole('form', { name: 'تصفية تحليل سجل العمل' });
+    const { user } = await (await staff.page.request.get('/api/v1/auth/me')).json();
+    const employeeFragment = user.fullName.split(' ')[0].slice(0, -1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const additional = page.locator('details').filter({ has: page.getByText(/^تصفية إضافية/) });
+    await additional.getByText('تصفية إضافية', { exact: true }).click();
+    const rowEmployee = additional.getByRole('combobox', { name: 'الموظف', exact: true });
+    const rowDepartmentSearch = additional.getByRole('searchbox', { name: 'بحث: القسم', exact: true });
+    const rowDepartmentId = await rowDepartmentSearch.getAttribute('aria-controls');
+    const rowDepartment = page.locator('select[id="' + rowDepartmentId + '"]');
+    const reportRequests: URL[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/work-log' || url.pathname === '/api/v1/work-log/rows') reportRequests.push(url);
+    });
+    const rowEmployeeSearch = additional.getByRole('searchbox', { name: 'بحث: الموظف', exact: true });
+    await expect(rowEmployeeSearch).toBeVisible({ timeout: 3000 });
+    await rowEmployeeSearch.fill(employeeFragment);
+    await expect(rowEmployee).toHaveValue('');
+    expect(reportRequests.some(url => url.searchParams.has('employeeId'))).toBe(false);
+    await expect(rowEmployee.getByRole('option', { name: 'كل الموظفين', exact: true })).toHaveCount(1);
+    const departmentOption = rowDepartment.locator('option[value="' + configuration.departmentId + '"]');
+    await expect(departmentOption).toHaveCount(1);
+    await rowDepartmentSearch.fill('—غير مطابق—');
+    await expect(departmentOption).toHaveCount(0);
+    await expect(rowDepartment.getByRole('option', { name: 'كل الأقسام', exact: true })).toHaveCount(1);
+    await expect(rowDepartment).toHaveValue('');
+    const rowFiltered = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/work-log/rows') && url.searchParams.get('employeeId') === user.id && url.searchParams.get('page') === '1';
+    });
+    await rowEmployee.selectOption(user.id);
+    expect((await rowFiltered).ok()).toBe(true);
+    await rowEmployee.selectOption('');
+
+    await page.setViewportSize({ width: 1440, height: 940 });
+    const department = filters.getByRole('combobox', { name: 'القسم', exact: true });
+    const employee = filters.getByRole('combobox', { name: 'الموظف', exact: true });
+    const departmentLabel = await department.locator('option[value="' + configuration.departmentId + '"]').innerText();
+    const departmentSearch = filters.getByRole('searchbox', { name: 'بحث: القسم', exact: true });
+    await departmentSearch.fill(departmentLabel.trim().split(/\s+/).at(-1)!.slice(0, -1));
+    await departmentSearch.press('Enter');
+    await expect(department).toHaveValue('');
+    await expect(department.getByRole('option', { name: 'كل الأقسام المتاحة', exact: true })).toHaveCount(1);
+    await department.selectOption(configuration.departmentId);
+    await filters.getByRole('searchbox', { name: 'بحث: الموظف', exact: true }).fill(employeeFragment);
+    await employee.selectOption(user.id);
+    await filters.getByRole('combobox', { name: 'نموذج الإنجاز' }).selectOption(template.id);
+    await filters.getByRole('combobox', { name: 'الحقل المخصص' }).selectOption(field.id);
+    expect(reportRequests.some(url => url.pathname === '/api/v1/work-log' &&
+      (url.searchParams.has('employeeId') || url.searchParams.has('departmentId')))).toBe(false);
+    await department.selectOption('');
+    await expect(employee).toHaveValue('');
+    await expect(filters.getByRole('combobox', { name: 'نموذج الإنجاز' })).toHaveValue('');
+    await expect(filters.getByRole('combobox', { name: 'الحقل المخصص' })).toHaveValue('');
+    await department.selectOption(configuration.departmentId);
+    await filters.getByRole('combobox', { name: 'نموذج الإنجاز' }).selectOption(template.id);
+    await employee.selectOption(user.id);
+    const applied = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/work-log') && url.searchParams.get('employeeId') === user.id &&
+        url.searchParams.get('departmentId') === configuration.departmentId && url.searchParams.get('templateId') === template.id;
+    });
+    await filters.getByRole('button', { name: 'عرض التقرير' }).click();
+    expect((await applied).ok()).toBe(true);
+  } finally {
+    // These reporting-only pages do not acquire editing locks.
+    await Promise.all([manager.page.context().close(), staff.page.context().close()]);
+  }
+});
+
 test('a manager builds a scoped report from department fields, exports its values and previews the printout', async ({ browser }, info) => {
   const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1280, height: 940 } });
   const staff = await signIn(browser, 'journalist@akhbar.tv');

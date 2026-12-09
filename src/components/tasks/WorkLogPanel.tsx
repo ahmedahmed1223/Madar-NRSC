@@ -1,4 +1,5 @@
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { Plus } from 'lucide-react';
 import { stationTimeZone } from '../../shared/dates';
@@ -30,7 +31,7 @@ import { navigateTo } from '../../services/uiEvents';
 import { dataStore } from '../../services/dataStore';
 import { CgWorkReview } from './CgWorkReview';
 import { DailyAchievementSummary } from './DailyAchievementSummary';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { patchWorkLogValues, workLogEntriesError, workLogFieldVisible, type WorkLogDraftEntry, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
 import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
@@ -364,6 +365,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     setAppliedReport(new URLSearchParams(Object.entries(next).filter(([, value]) => !!value)).toString());
   };
 
+  const reportFilterId = useId();
   const reportFields = data?.reportTemplates?.find(template =>
     template.departmentId === reportFilter.departmentId && template.id === reportFilter.templateId)?.fields ?? [];
   const removeEntry = (entry: RecordEntry) =>
@@ -562,11 +564,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
         <label className="min-w-0">إلى تاريخ<input className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
           onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
-        <label>القسم<select aria-label="القسم" className={input} value={reportFilter.departmentId}
-          onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value, templateId: '', fieldId: '', employeeId: '' })}>
-          <option value="">كل الأقسام المتاحة</option>
-          {data.reportDepartments.map(department => <option key={department.departmentId} value={department.departmentId}>{labelDepartment({ id: department.departmentId, name: department.name })}</option>)}
-        </select></label>
+        <div className="grid min-w-0 content-start gap-1"><label htmlFor={reportFilterId + '-department'}>القسم</label>
+          <SearchableSelect id={reportFilterId + '-department'} label="القسم" className={input + ' w-full'} value={reportFilter.departmentId}
+            onChange={departmentId => setReportFilter(current => ({ ...current, departmentId, templateId: '', fieldId: '', employeeId: '' }))}
+            options={[{ value: '', label: 'كل الأقسام المتاحة', fixed: true }, ...data.reportDepartments.map(department => ({
+              value: department.departmentId, label: labelDepartment({ id: department.departmentId, name: department.name }),
+            }))]} />
+        </div>
         <label>نموذج الإنجاز<select aria-label="نموذج الإنجاز" className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, templateId: event.target.value, fieldId: '' })}>
           <option value="">{reportFilter.departmentId ? 'كل نماذج القسم' : 'اختر القسم أولًا'}</option>
@@ -583,11 +587,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           <option value="">كل المحطات المتاحة</option>
           {(data.reportStations ?? []).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
         </select></label>
-        <label>الموظف<select className={input} value={reportFilter.employeeId}
-          onChange={event => setReportFilter({ ...reportFilter, employeeId: event.target.value })}>
-          <option value="">كل الموظفين المتاحين</option>
-          {data.reportEmployees.map(employee => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
-        </select></label>
+        <div className="grid min-w-0 content-start gap-1"><label htmlFor={reportFilterId + '-employee'}>الموظف</label>
+          <SearchableSelect id={reportFilterId + '-employee'} label="الموظف" className={input + ' w-full'} value={reportFilter.employeeId}
+            onChange={employeeId => setReportFilter(current => ({ ...current, employeeId }))}
+            options={[{ value: '', label: 'كل الموظفين المتاحين', fixed: true }, ...data.reportEmployees.map(employee => ({
+              value: employee.employeeId, label: employee.name,
+            }))]} />
+        </div>
         <WorkLogTimeFields className="sm:col-span-2" control={input}
           values={{ timeFrom: reportFilter.timeFrom, timeTo: reportFilter.timeTo }}
           onChange={time => setReportFilter(current => ({ ...current, ...time }))} />
