@@ -141,3 +141,84 @@ test('a saved task in the launcher cannot reveal its cached name after reassignm
     await admin.close();
   }
 });
+
+test('notification opening, not preview or server edits, writes recents; clear preserves the task', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const member = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = member;
+  const headers = { 'X-NRCS-Client': 'web' };
+  const opened = 'w10-opened-from-notice';
+  const edited = 'w10-edited-without-opening';
+  const openedTitle = 'مهمة فُتحت من الإشعار';
+  const editedTitle = 'مهمة عُدلت دون فتحها';
+  const noticeId = 'w10-open-from-notice';
+  const recents = () => page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.startsWith('nrcs-recent-records:'))
+    .flatMap(key => JSON.parse(localStorage.getItem(key) || '[]')));
+  const reference = async (id: string) => {
+    const reply = await page.request.post('/api/v1/data/references', { headers, data: { collection: 'tasks', ids: [id] } });
+    expect(reply.ok()).toBe(true);
+    return (await reply.json()).rows[0];
+  };
+  try {
+    const { user: actor } = await (await admin.page.request.get('/api/v1/auth/me')).json();
+    const { user: recipient } = await (await page.request.get('/api/v1/auth/me')).json();
+    const send = async (ops: object[]) => {
+      const reply = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops } });
+      expect(reply.ok()).toBe(true);
+      for (const result of (await reply.json()).results) expect(result).toMatchObject({ ok: true });
+    };
+    const task = (id: string, title: string) => ({
+      id, title, stationId: 'gaza', assigneeId: recipient.id, creatorId: actor.id, status: 'TODO', priority: 'NORMAL',
+    });
+    await send([
+      { c: 'tasks', op: 'upsert', id: opened, d: task(opened, openedTitle) },
+      { c: 'tasks', op: 'upsert', id: edited, d: task(edited, 'مهمة لم تُفتح') },
+      { c: 'notifications', op: 'upsert', id: noticeId, d: {
+        id: noticeId, userId: recipient.id, title: 'إشعار تجربة فتح السجل', message: 'إشعار اصطناعي',
+        type: 'TASK', category: 'assignment', linkUrl: '/tasks/' + opened, isRead: false, createdAt: new Date().toISOString(),
+      } },
+    ]);
+    await page.goto('/alerts');
+    const history = page.getByRole('region', { name: 'الإشعارات والتنبيهات', exact: true });
+    const notice = history.getByRole('listitem').filter({ has: page.locator('#notification-history-title-' + noticeId) });
+    await notice.getByRole('button', { name: 'معاينة المهمة', exact: true }).click();
+    const preview = notice.getByRole('region', { name: 'معاينة المهمة', exact: true });
+    await expect(preview.getByRole('heading', { name: openedTitle, exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/alerts$/);
+    expect(await recents()).toEqual([]);
+
+    await preview.getByRole('button', { name: 'فتح المهمة', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp('/tasks/' + opened + '$'));
+    await expect(page.getByRole('button', { name: 'التفاصيل والتسليم', exact: true })).toBeVisible();
+    await expect.poll(recents).toEqual([{ kind: 'task', id: opened }]);
+    const pending = await reference(edited);
+    expect(pending.d.title).toBe('مهمة لم تُفتح');
+    await send([{ c: 'tasks', op: 'upsert', id: edited, baseV: pending.v, d: { ...pending.d, title: editedTitle } }]);
+    expect((await reference(edited)).d.title).toBe(editedTitle);
+
+    await openNav(page, 'الرئيسية');
+    await page.reload();
+    await expect(page.locator('main')).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+    await expect(launcher.getByRole('option').filter({ hasText: openedTitle })).toBeVisible();
+    await expect(launcher.getByRole('option').filter({ hasText: editedTitle })).toHaveCount(0);
+    expect(await recents()).toEqual([{ kind: 'task', id: opened }]);
+
+    const beforeClear = await reference(opened);
+    expect(beforeClear.d.title).toBe(openedTitle);
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/api/v1/data/sync')) writes.push(request.url());
+    });
+    await launcher.getByRole('button', { name: 'مسح السجل' }).click();
+    await expect(launcher.getByText('فتح مؤخراً', { exact: true })).toHaveCount(0);
+    await expect.poll(recents).toEqual([]);
+    expect(await reference(opened)).toEqual(beforeClear);
+    expect(writes).toEqual([]);
+  } finally {
+    await member.close();
+    await admin.close();
+  }
+});

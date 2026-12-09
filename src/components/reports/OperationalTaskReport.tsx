@@ -12,6 +12,7 @@ import {
 } from "../../services/operationalTaskExport";
 import {
 	loadOperationalTaskReport,
+	type TaskReportData,
 	type TaskReportFilter,
 } from "../../services/operationalTaskReport";
 import {
