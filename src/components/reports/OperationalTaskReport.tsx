@@ -3,21 +3,15 @@ import {
 	TASK_HISTORY_TITLE,
 	taskHistoricalCompletionRows,
 } from "../../shared/taskHistoricalCompletion";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { downloadCsv } from "../../services/csvExport";
-import { exportDocument } from "../../services/documents/exportDoc";
+import { useEffect, useId, useState } from "react";
 import { ApiError } from "../../services/http";
 import {
 	formatTaskReportDate,
 	formatTaskReportDuration,
-	sameTaskExportScope,
 	taskExceptionLabels,
-	taskExportDocument,
-	taskExportRows,
 } from "../../services/operationalTaskExport";
 import {
 	loadOperationalTaskReport,
-	type TaskReportData,
 	type TaskReportFilter,
 } from "../../services/operationalTaskReport";
 import {
@@ -31,11 +25,10 @@ import { isOperationalTaskDateRange } from "../../shared/operationalTaskMetrics"
 import { type Station, stationPlacementLabel } from "../../shared/stations";
 import { stationWall } from "../../shared/stationTime";
 import { OperationalTaskQueueAges } from "./OperationalTaskQueueAges";
-
-type Result = { request: TaskReportFilter; revision: number } & (
-	| { data: TaskReportData }
-	| { error: string }
-);
+import {
+	type OperationalTaskReportResult,
+	useOperationalTaskExport,
+} from "./useOperationalTaskExport";
 
 const field =
 	"mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";
@@ -65,17 +58,9 @@ export function OperationalTaskReport({
 		to: today,
 	}));
 	const [request, setRequest] = useState<TaskReportFilter>();
-	const [result, setResult] = useState<Result>();
+	const [result, setResult] = useState<OperationalTaskReportResult>();
 	const [validation, setValidation] = useState("");
 	const [threshold, setThreshold] = useState("");
-	const [exportStatus, setExportStatus] = useState<{
-		request: TaskReportFilter;
-		revision: number;
-		checking?: boolean;
-		note?: string;
-	}>();
-	const exportController = useRef<AbortController | null>(null);
-	const activePrintScope = useRef<AbortSignal | null>(null);
 	const station = stations.find((item) => item.id === draft.station);
 	const current = request && station?.id === request.station && request;
 	const latest =
@@ -105,94 +90,13 @@ export function OperationalTaskReport({
 		return () => controller.abort();
 	}, [current, revision]);
 
-	const access =
-		current &&
-		exportStatus?.request === current &&
-		exportStatus.revision === revision
-			? exportStatus
-			: undefined;
-	useLayoutEffect(() => {
-		const scope = new AbortController();
-		activePrintScope.current = scope.signal;
-		return () => {
-			scope.abort();
-			exportController.current?.abort();
-			exportController.current = null;
-		};
-	}, [current, latest]);
-
-	async function exportReport(format: "csv" | "print") {
-		const printScope = activePrintScope.current;
-		if (
-			!current ||
-			!data ||
-			!station ||
-			!printScope ||
-			exportController.current
-		)
-			return;
-		const controller = new AbortController();
-		exportController.current = controller;
-		setExportStatus({ request: current, revision, checking: true });
-
-		const authorize = async (signal: AbortSignal) => {
-			if (printScope.aborted || signal.aborted) return false;
-			try {
-				// Recheck current authority without silently substituting a different snapshot.
-				const fresh = await loadOperationalTaskReport(current, signal);
-				if (printScope.aborted || signal.aborted) return false;
-				if (!sameTaskExportScope(data, fresh)) {
-					setResult({ request: current, revision, data: fresh });
-					setExportStatus({
-						request: current,
-						revision,
-						note: "تغيّر التقرير أثناء التحقق. راجع الأرقام المحدّثة ثم أعد التصدير.",
-					});
-					return false;
-				}
-				return true;
-			} catch (failure) {
-				if (printScope.aborted || signal.aborted) return false;
-				if (
-					failure instanceof ApiError &&
-					[401, 403, 404].includes(failure.status)
-				) {
-					setResult({
-						request: current,
-						revision,
-						error: "لم يعد التقرير متاحًا بهذا الحساب. لم يُصدّر شيء.",
-					});
-					setExportStatus(undefined);
-				} else {
-					setExportStatus({
-						request: current,
-						revision,
-						note: "تعذّر التحقق من التقرير قبل التصدير. أعد المحاولة.",
-					});
-				}
-				return false;
-			}
-		};
-
-		try {
-			if (!(await authorize(controller.signal)) || printScope.aborted) return;
-			const doc = taskExportDocument(data, station.name);
-			if (format === "csv")
-				downloadCsv(doc.fileName, taskExportRows(data, station.name));
-			else await exportDocument(doc, "pdf", authorize);
-			if (!controller.signal.aborted) setExportStatus(undefined);
-		} catch {
-			if (!controller.signal.aborted)
-				setExportStatus({
-					request: current,
-					revision,
-					note: "تعذّر إخراج التقرير. أعد المحاولة.",
-				});
-		} finally {
-			if (exportController.current === controller)
-				exportController.current = null;
-		}
-	}
+	const { access, exportReport } = useOperationalTaskExport({
+		current,
+		latest,
+		revision,
+		stationName: station?.name,
+		setResult,
+	});
 
 	function change(fieldName: keyof TaskReportFilter, value: string) {
 		setDraft((prev) => ({ ...prev, [fieldName]: value }));

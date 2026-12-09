@@ -55,7 +55,6 @@ import {
   stepTypeName,
   stepTypesOf,
   type CardLogEntry,
-  type CardPartialReview,
   type CardStep,
   type ProductionCard,
 } from '../../shared/productionCards';
@@ -108,7 +107,6 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const messageRef = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [partialTarget, setPartialTarget] = useState<{ stepId: string; reviseOutputId?: string } | null>(null);
-  const [pendingPartialReviewId, setPendingPartialReviewId] = useState<string | null>(null);
   const [doneNote, setDoneNote] = useState('');
   const [doneMinutes, setDoneMinutes] = useState('');
   const [reason, setReason] = useState('');
@@ -317,19 +315,6 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       : 'سُجّل التسليم الجزئي في سجل التكليف');
     if (saved) setPartialTarget(null);
     return saved;
-  };
-
-  const reviewPartial = async (output: CardLogEntry, outcome: CardPartialReview['outcome'], text: string) => {
-    if (inFlight.current) return false;
-    const id = newId('log');
-    setPendingPartialReviewId(id);
-    try {
-      return await storePartialEvent({
-        id, kind: 'STEP', stepId: output.stepId, text, partialReview: { outputId: output.id, outcome },
-      }, outcome === 'RETURNED' ? 'أُعيد هذا التسليم للمراجعة دون تغيير حالة المهمة' : 'تمت مراجعة هذا التسليم دون تغيير حالة المهمة');
-    } finally {
-      setPendingPartialReviewId(null);
-    }
   };
 
   const finish = async (step: CardStep) => {
@@ -1057,9 +1042,6 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           <ol className="space-y-1.5">
             {[...(card.log || [])].reverse().map((entry) => {
               const review = entry.delivery === 'PARTIAL' ? partialReviewFor(card, entry.id) : undefined;
-              // Keep the disabled form mounted through its own optimistic append.
-              // A canonical review or a rollback restores the ordinary authorization check.
-              const awaitingOwnReview = !!review && review.id === pendingPartialReviewId && !review.byId && !review.at;
               const reviewSource = entry.partialReview && card.log?.find(item => item.id === entry.partialReview?.outputId);
               return <li key={entry.id} id={`card-output-${entry.id}`} className={`p-2 rounded-lg border ${entry.decision ? 'bg-blue-50 border-blue-200' : entry.kind === 'NOTE' ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
                 <p className="text-slate-800 whitespace-pre-line">
@@ -1090,8 +1072,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   {entry.byName}
                   {entry.stationId ? ` — ${stationName(stations, entry.stationId)}` : ''} • {when(entry.at)}
                 </p>
-                {(awaitingOwnReview || canReviewPartial(card, entry, actor, stations)) && <PartialReviewActions
-                  busy={actionPending || awaitingOwnReview} onDecision={(outcome, reason) => reviewPartial(entry, outcome, reason)} />}
+                {entry.delivery === 'PARTIAL' && <PartialReviewActions output={entry} review={review}
+                  eligible={canReviewPartial(card, entry, actor, stations)} busy={actionPending} onSave={storePartialEvent} />}
                 {entry.stepId && canRevisePartial(card, entry, actor) && <button type="button"
                   disabled={actionPending} className={`${BTN} mt-2 bg-blue-700 text-white`}
                   onClick={() => setPartialTarget({ stepId: entry.stepId!, reviseOutputId: entry.id })}>إرسال إصدار جديد</button>}

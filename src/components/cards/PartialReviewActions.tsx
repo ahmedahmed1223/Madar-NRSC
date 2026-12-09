@@ -1,11 +1,44 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { MAX_PARTIAL_RETURN_REASON, type CardPartialReview } from '../../shared/productionCards';
+import { newId } from '../../shared/ids';
+import { MAX_PARTIAL_RETURN_REASON, type CardLogEntry, type CardPartialReview } from '../../shared/productionCards';
 
 const primary = 'min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50';
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50';
 const failureText = 'لم تُسجَّل المراجعة. راجع صلاحيتك وحالة التسليم قبل إعادة المحاولة.';
 
-export function PartialReviewActions({ busy, onDecision }: {
+/** Owns one partial output's decision form through its optimistic write and receipt. */
+export function PartialReviewActions({ output, review, eligible, busy, onSave }: {
+  output: Pick<CardLogEntry, 'id' | 'stepId'>;
+  review?: CardLogEntry;
+  eligible: boolean;
+  busy: boolean;
+  onSave: (entry: CardLogEntry, success: string) => Promise<boolean>;
+}) {
+  const submitting = useRef(false);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const awaitingOwnReview = !!review && review.id === pendingId && !review.byId && !review.at;
+  if (!eligible && !awaitingOwnReview) return null;
+
+  const decide = async (outcome: CardPartialReview['outcome'], text: string) => {
+    if (!eligible || busy || submitting.current) return false;
+    submitting.current = true;
+    const id = newId('log');
+    setPendingId(id);
+    try {
+      return await onSave({
+        id, kind: 'STEP', stepId: output.stepId, text, partialReview: { outputId: output.id, outcome },
+      }, outcome === 'RETURNED' ? 'أُعيد هذا التسليم للمراجعة دون تغيير حالة المهمة' : 'تمت مراجعة هذا التسليم دون تغيير حالة المهمة');
+    } finally {
+      submitting.current = false;
+      setPendingId(null);
+    }
+  };
+
+  // Rollback restores the same form; a recorded decision or lost authority unmounts it.
+  return <PartialReviewForm busy={busy || awaitingOwnReview} onDecision={decide} />;
+}
+
+function PartialReviewForm({ busy, onDecision }: {
   busy: boolean;
   onDecision: (outcome: CardPartialReview['outcome'], reason: string) => Promise<boolean>;
 }) {
