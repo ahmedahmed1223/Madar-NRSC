@@ -225,9 +225,66 @@ for (const engine of ["sqlite", "postgresql"] as const) {
 					receiptId: expect.any(String),
 				});
 				expect(retry.dispatch(actor, command)).toEqual(committed);
+				expect(activeDb.transaction(() => retry.stage(actor, command))).toEqual(
+					committed,
+				);
 				expect(probe(activeDb)).toHaveLength(1);
 				expect(activeDb.getRow("tasks", "source-fixture")).toEqual(task);
 				expect(activeDb.listCollection("notifications")).toEqual(notifications);
+
+				// A metadata receipt cannot authenticate a corrupt canonical audit.
+				const [audit] = probe(activeDb);
+				const ledgerBefore = journal(activeDb);
+				const receiptPrefix = "task_rule_pilot_receipt:";
+				const receiptsBefore = activeDb.listMetadataWithPrefix(receiptPrefix);
+				const damaged = activeDb.writeRow(
+					"auditLogs",
+					audit.id,
+					{ ...audit.d, targetId: "unrelated-task" },
+					audit.p,
+					null,
+				);
+				const damagedRev = activeDb.currentRev();
+				expect(retry.dispatch(actor, command)).toEqual({ code: "UNAVAILABLE" });
+				expect(activeDb.transaction(() => retry.stage(actor, command))).toEqual(
+					{ code: "UNAVAILABLE" },
+				);
+				expect(activeDb.getRow("auditLogs", audit.id)).toEqual(damaged);
+				expect(activeDb.currentRev()).toBe(damagedRev);
+				expect(journal(activeDb)).toEqual(ledgerBefore);
+				expect(activeDb.listMetadataWithPrefix(receiptPrefix)).toEqual(
+					receiptsBefore,
+				);
+				activeDb.deleteRow("auditLogs", audit.id, null);
+				const tombstone = activeDb.getRow("auditLogs", audit.id, true);
+				expect(tombstone?.deleted).toBe(true);
+				const tombstoneRev = activeDb.currentRev();
+				expect(retry.dispatch(actor, command)).toEqual({ code: "UNAVAILABLE" });
+				expect(activeDb.getRow("auditLogs", audit.id, true)).toEqual(tombstone);
+				expect(activeDb.currentRev()).toBe(tombstoneRev);
+				activeDb.writeRow("auditLogs", audit.id, audit.d, audit.p, null);
+				const repaired = activeDb.getRow("auditLogs", audit.id);
+				const repairedRev = activeDb.currentRev();
+				const getMeta = activeDb.getMeta.bind(activeDb);
+				const missingReceipt = vi
+					.spyOn(activeDb, "getMeta")
+					.mockImplementation((key) =>
+						key === receiptsBefore[0].key ? null : getMeta(key),
+					);
+				try {
+					expect(retry.dispatch(actor, command)).toEqual({
+						code: "UNAVAILABLE",
+					});
+				} finally {
+					missingReceipt.mockRestore();
+				}
+				expect(activeDb.getRow("auditLogs", audit.id)).toEqual(repaired);
+				expect(activeDb.currentRev()).toBe(repairedRev);
+				expect(journal(activeDb)).toEqual(ledgerBefore);
+				expect(activeDb.listMetadataWithPrefix(receiptPrefix)).toEqual(
+					receiptsBefore,
+				);
+				expect(retry.dispatch(actor, command)).toEqual(committed);
 
 				const setting = activeDb.getRow("settings", "singleton")!;
 				activeDb.writeRow(

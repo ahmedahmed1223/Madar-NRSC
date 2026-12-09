@@ -142,3 +142,76 @@ test('typed unified search cannot reveal a revoked cached task after reassignmen
     await admin.close();
   }
 });
+
+test('connected Arabic task search opens a later authorized result without projecting a restricted match', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const member = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = member;
+  const headers = { 'X-NRCS-Client': 'web' };
+  const storedTerm = 'مِرْصادُ الأُفُق';
+  const queryText = 'مرصاد الافق';
+  const hiddenTitle = storedTerm + ' خاص بالمحطة الأخرى';
+  const getSettings = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections.settings[0];
+  const save = async (ops: object[]) => {
+    const response = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops } });
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).results).toMatchObject(ops.map(() => ({ ok: true })));
+  };
+  let original: Record<string, unknown> | undefined;
+  try {
+    const adminId = (await (await admin.page.request.get('/api/v1/auth/me')).json()).user.id;
+    const memberId = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;
+    const settings = await getSettings();
+    original = settings.d.moduleAccess || {};
+    await save([{ c: 'settings', id: settings.id, baseV: settings.v, op: 'upsert',
+      d: { ...settings.d, moduleAccess: { ...original,
+        tasks: { mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'selected', audiences: [{ userIds: [adminId] }] }] },
+      } },
+    }]);
+    const task = (id: string, title: string, stationId: string, assigneeId: string) => ({
+      c: 'tasks', id, op: 'upsert', d: { id, title, stationId, assigneeId, creatorId: adminId, status: 'TODO', priority: 'NORMAL' },
+    });
+    const allowed = Array.from({ length: 43 }, (_, i) => task(
+      'w11-live-task-' + i, storedTerm + ' مهمة ' + String(i).padStart(2, '0'), 'gaza', memberId,
+    ));
+    await save([...allowed, task('w11-private-station-task', hiddenTitle, 'beirut', adminId)]);
+    await page.reload();
+    await expect(page.locator('main')).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+    const query = launcher.getByRole('combobox', { name: 'بحث في الأخبار والبرامج والحلقات والضيوف والمهام', exact: true });
+    const list = launcher.getByRole('listbox');
+    const options = list.getByRole('option');
+    const reply = page.waitForResponse(response => response.url().endsWith('/api/v1/data/task-launcher-search') &&
+      response.request().postDataJSON()?.query === queryText);
+    await query.fill(queryText);
+    const response = await reply;
+    expect(response.ok()).toBe(true);
+    const data = await response.json() as { hits: { id: string; title: string }[] };
+    expect(data.hits.map(hit => hit.id).sort()).toEqual(allowed.map(item => item.id).sort());
+    expect(data.hits.some(hit => hit.title === hiddenTitle)).toBe(false);
+    await expect(options).toHaveCount(40);
+    const later = data.hits[41];
+    const laterOption = options.filter({ has: page.getByText(later.title, { exact: true }) });
+    await expect(laterOption).toHaveCount(0);
+    await launcher.getByRole('button', { name: /عرض المزيد من النتائج/ }).click();
+    await expect(options).toHaveCount(43);
+    await expect(list.getByText(hiddenTitle, { exact: true })).toHaveCount(0);
+    await expect(laterOption).toBeVisible();
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/api/v1/data/sync')) writes.push(request.url());
+    });
+    await laterOption.click();
+    await expect(page).toHaveURL(new RegExp('/tasks/' + later.id + '$'));
+    await expect(page.getByRole('button', { name: 'التفاصيل والتسليم', exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
+  } finally {
+    if (original) {
+      const settings = await getSettings();
+      await save([{ c: 'settings', id: settings.id, baseV: settings.v, op: 'upsert', d: { ...settings.d, moduleAccess: original } }]);
+    }
+    await member.close();
+    await admin.close();
+  }
+});

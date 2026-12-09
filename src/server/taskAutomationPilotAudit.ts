@@ -13,6 +13,31 @@ type PilotCommand = z.infer<typeof commandSchema>;
 const action = 'department_escalation_audit';
 const receiptSchema = z.strictObject({ receiptId: z.string().regex(/^aud_task_rule_[a-f0-9]{64}$/), recordedAt: z.iso.datetime() });
 
+function receiptKeys({ eventId, draftId, ruleVersion }: PilotCommand) {
+  const digest = createHash('sha256').update(JSON.stringify([eventId, draftId, ruleVersion, action])).digest('hex');
+  return { key: 'task_rule_pilot_receipt:v1:' + digest, receiptId: 'aud_task_rule_' + digest };
+}
+
+/** Read only; caller must first reauthorize and resolve the canonical event under the writer transaction. */
+export function readTaskEscalationAuditReceipt(db: NewsroomDatabase, command: PilotCommand,
+  binding: { taskId: string; actorId: string; stationId: string }) {
+  const { key, receiptId } = receiptKeys(command);
+  const existing = db.getMeta(key);
+  const audit = db.getRow('auditLogs', receiptId, true);
+  if (existing !== null) {
+    const prior = receiptSchema.parse(JSON.parse(existing));
+    const row = audit?.d;
+    if (prior.receiptId !== receiptId || audit?.deleted || !row || row.id !== receiptId ||
+        row.actionType !== 'TASK_AUTOMATION_ESCALATION_AUDIT' || row.targetEntity !== 'TASK' ||
+        row.targetId !== binding.taskId || row.userId !== binding.actorId || row.stationId !== binding.stationId ||
+        row.timestamp !== prior.recordedAt) throw Error('Invalid task automation audit receipt');
+    return receiptId;
+  }
+  // Never recreate a lost receipt by overwriting a surviving audit (including tombstones).
+  if (audit) throw Error('Invalid task automation audit receipt');
+  return null;
+}
+
 /**
  * Internal pilot only. Nothing calls this from app bootstrap, an API, a worker or a rule draft.
  * The only opted-in effect is an audit entry for an existing authorized task. No task change,
@@ -56,16 +81,11 @@ export function runTaskEscalationAudit(db: NewsroomDatabase, auth: AuthContext, 
     if (preview.status !== 'matched') return { code: 'NO_CURRENT_MATCH' } as const;
     if (mode !== 'pilot-audit') return { outcome: 'would-record' } as const;
 
-    const digest = createHash('sha256').update(JSON.stringify([eventId, draftId, ruleVersion, action])).digest('hex');
-    const key = 'task_rule_pilot_receipt:v1:' + digest;
+    const { key, receiptId } = receiptKeys(input.data);
     db.serializeEditLock(key);
-    const existing = db.getMeta(key);
-    if (existing !== null) {
-      const prior = receiptSchema.parse(JSON.parse(existing));
-      return { outcome: 'recorded', receiptId: prior.receiptId, replayed: true } as const;
-    }
+    const prior = readTaskEscalationAuditReceipt(db, input.data, event);
+    if (prior) return { outcome: 'recorded', receiptId: prior, replayed: true } as const;
 
-    const receiptId = 'aud_task_rule_' + digest;
     const timestamp = now.toISOString();
     db.writeRow('auditLogs', receiptId, {
       id: receiptId, userId: actor.user.id, userName: actor.user.fullName, userRole: actor.user.role,

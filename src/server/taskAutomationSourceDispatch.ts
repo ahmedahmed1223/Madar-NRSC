@@ -4,7 +4,10 @@ import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { currentBusinessActor } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { taskRuleDraftRevision } from "./taskAutomationDrafts";
-import { runTaskEscalationAudit } from "./taskAutomationPilotAudit";
+import {
+	readTaskEscalationAuditReceipt,
+	runTaskEscalationAudit,
+} from "./taskAutomationPilotAudit";
 
 const prefix = "task_rule_source_dispatch:v1:";
 const maxItems = 64;
@@ -138,6 +141,7 @@ export function createTaskAutomationSourceDispatch(
 			]);
 		return {
 			auth,
+			event,
 			key,
 			budgetKey: group + ":budget",
 			approvalHash: approvalHash(approval),
@@ -192,8 +196,16 @@ export function createTaskAutomationSourceDispatch(
 					const count = Number(rawCount);
 					if (count > maxItems) throw new Error("Invalid outbox counter");
 					const prior = load(scope.key);
-					if (prior)
-						return same(prior, command, scope) ? exposed(prior) : unavailable();
+					if (prior) {
+						if (!same(prior, command, scope)) return unavailable();
+						if (
+							prior.state === "recorded" &&
+							readTaskEscalationAuditReceipt(db, command, scope.event) !==
+								prior.receiptId
+						)
+							return unavailable();
+						return exposed(prior);
+					}
 					if (count === maxItems) return result("CAPACITY");
 					const item: Item = {
 						...command,
