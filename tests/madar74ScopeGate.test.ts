@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ type Pointer = {kind:string;ref:string;sha256?:string};
 type Observation = {candidate:string;caseId:string;status:string;results:{passed:number;failed:number;skipped:number};
   runs:Pointer[]} & Partial<Record<Dim,string[]>>;
 type Evidence = {schemaVersion:number;candidate:string;items:Record<string,Observation[]>};
+type Additional = {id:string;workingStatus?:string;acceptanceEvidence?:unknown;requirements?:Requirement[]};
 type Fixture = {scope:{requiredCaseGroups:CaseGroup[]};scopePath:string;sha:string;evidence:Evidence;
   git:(...args:string[])=>string;run:(supplied?:unknown,strict?:boolean,candidate?:string)=>{code:number|null;out:string;errors:string}};
 function rows(): CaseGroup[] {
@@ -24,7 +25,7 @@ function rows(): CaseGroup[] {
   }), {id:'Academy', cases:[{id:'Academy',requirements:[requirement]}]}];
 }
 
-function fixture(fn:(state:Fixture)=>void) {
+function fixture(fn:(state:Fixture)=>void, additional:Additional[] = []) {
   const path = mkdtempSync(resolve(tmpdir(),'madar-scope-gate-'));
   function git(...args:string[]) {
     const result = spawnSync('git',args,{cwd:path,encoding:'utf8'});
@@ -44,7 +45,7 @@ function fixture(fn:(state:Fixture)=>void) {
     const evidencePath = resolve(path,'evidence.json');
     const scope = { version:'7.4.0',baselineTag:'v7.3.0',baselineCommit:base,postBaselineMain:main,
       shipped:[{pr:86,merge:main}],implementations:[{pr:88,head:main,workingStatus:'fixture',files:['package.json']}],
-      additional:[{id:'extra-review'}],requiredCaseGroups:rows() };
+      additional:[{id:'extra-review'},...additional],requiredCaseGroups:rows() };
     writeFileSync(scopePath,JSON.stringify(scope));
     writeFileSync(resolve(path,'package.json'),JSON.stringify({version:'7.4.0'}));
     git('add','.'); git('commit','-qm','Synthetic release candidate');
@@ -106,4 +107,40 @@ test('blocks a candidate that deletes its leaf criteria despite an older complet
     const result = run(evidence,true,candidate);
     expect(result).toMatchObject({code:1,errors:expect.stringContaining('G01: no candidate-committed requirements')});
   });
+});
+
+
+test('requires distinct routed PG19 authorization, revocation, and mixed-load evidence for G03 P0',()=>{
+  const id = 'G03-typed-task-search-P0-load';
+  const path = new URL('../docs/releases/7.4.0-scope.json', import.meta.url);
+  const shippingScope = JSON.parse(readFileSync(path,'utf8')) as {additional:Additional[]};
+  const gate = shippingScope.additional.find(row=>row.id === id)!;
+  expect(gate).toMatchObject({workingStatus:'open',acceptanceEvidence:null});
+  fixture(({run,evidence,sha})=>{
+    const roles = ['assigned-worker','department-supervisor'];
+    const record = (caseId:string):Observation => ({
+      candidate:sha, caseId, status:'pass', roles, engines:['postgresql-19'],
+      results:{passed:1,failed:0,skipped:0},
+      runs:[{kind:'local-log',ref:'g03-routed-pg19.log',sha256:'b'.repeat(64)}],
+    });
+    const complete = [
+      record('routed-pg19-task-launcher-authoritative-parity'),
+      {...record('routed-pg19-task-launcher-midflight-revoke-and-reopen'),devices:['browser-simulated']},
+      record('routed-pg19-task-launcher-scaled-no-hit-and-writer-budget'),
+    ];
+    const shellOnly = {...complete[2], caseId:'unmounted-pg19-assigned-candidate'};
+    for (const incomplete of [
+      [record('generic-pass')],
+      [...complete.slice(0,2),shellOnly],
+      [...complete.slice(0,2),{...complete[2],roles:['assigned-worker']}],
+      [...complete.slice(0,2),{...complete[2],engines:['sqlite']}],
+      [...complete.slice(0,2),{...complete[2],candidate:'a'.repeat(40)}],
+      [...complete.slice(0,2),{...complete[2],results:{passed:1,failed:0,skipped:1}}],
+    ]) {
+      evidence.items[id] = incomplete;
+      expect(run()).toMatchObject({code:1,errors:expect.stringContaining(id + ':')});
+    }
+    evidence.items[id] = complete;
+    expect(run()).toMatchObject({code:0,out:expect.stringContaining(id + ': open; structured pass attested'),errors:''});
+  },[gate]);
 });

@@ -151,3 +151,47 @@ it('does not report an offline edit visible until My Notes has the confirmed con
     expect(fake.request.mock.calls.filter(([path]) => path.endsWith('/sync'))).toHaveLength(1);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('keeps checking a confirmed deletion across retries without replaying the write', async () => {
+  const id = 'offline-delete-stale-projection';
+  const note = { id, ownerId: 'owner', title: 'ملاحظة محذوفة', body: 'النص القديم', pinned: false };
+  const row = { c: 'personalNotes' as const, id, v: 1, p: 0, d: note };
+  const snapshot = { userId: note.ownerId, dbId: 'work-db', rev: 2, tasks: true, roster: false, media: false,
+    collections: { personalNotes: [row], personalTasks: [] } };
+  const vault = { profile: { userId: snapshot.userId, dbId: snapshot.dbId } } as OfflineWorkLogVault;
+  const signal = new AbortController().signal;
+  fake.state = { pending: {}, snapshot };
+  fake.request.mockReset();
+  fake.pull.mockReset().mockResolvedValue(undefined);
+  fake.workspaceDatabase.mockReset().mockReturnValue(snapshot.dbId);
+  fake.syncState.mockReturnValue({ online: true });
+  fake.projection.mockReturnValue([note]);
+  vi.stubGlobal('navigator', {});
+  try {
+    await writeOfflinePersonal(vault, fake.state, { collection: 'personalNotes', id });
+    const deletedSnapshot = { ...snapshot, rev: 3, collections: { ...snapshot.collections, personalNotes: [] } };
+    fake.request.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
+      dbId: snapshot.dbId, rev: deletedSnapshot.rev, results: [{ ok: true, row: { ...row, v: 2, deleted: true, d: null } }],
+    }).mockResolvedValue(deletedSnapshot);
+
+    const received = await syncOfflinePersonalWorkspace(vault, signal);
+    expect(received).toMatchObject({ pending: {}, onlineNotesReady: false });
+    expect((await syncOfflinePersonalWorkspace(vault, signal, true)).onlineNotesReady).toBe(false);
+    // A new panel after reopening must discover an outstanding read by itself.
+    expect((await syncOfflinePersonalWorkspace(vault, signal)).onlineNotesReady).toBe(false);
+
+    const unrelated = { ...note, id: 'concurrent-unrelated-note', title: 'ملاحظة أخرى' };
+    fake.projection.mockReturnValue([unrelated]);
+    fake.workspaceDatabase.mockReturnValueOnce(snapshot.dbId).mockReturnValueOnce(null);
+    expect((await syncOfflinePersonalWorkspace(vault, signal)).onlineNotesReady).toBe(false);
+    // Another tab on a browser without locks records a newer confirmation while we read.
+    fake.pull.mockImplementationOnce(async () => {
+      if (fake.state) fake.state.confirmedNoteDeletes = [[id, 'newer-receipt-token']];
+    });
+    expect((await syncOfflinePersonalWorkspace(vault, signal)).onlineNotesReady).toBe(false);
+    expect(fake.state?.confirmedNoteDeletes).toEqual([[id, 'newer-receipt-token']]);
+    expect((await syncOfflinePersonalWorkspace(vault, signal)).onlineNotesReady).toBe(true);
+    expect((await syncOfflinePersonalWorkspace(vault, signal)).onlineNotesReady).toBeUndefined();
+    expect(fake.request.mock.calls.filter(([path]) => path.endsWith('/sync'))).toHaveLength(1);
+  } finally { vi.unstubAllGlobals(); }
+});

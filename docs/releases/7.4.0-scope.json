@@ -774,7 +774,28 @@
     {
       "id": "G03-typed-task-search-P0-load",
       "workingStatus": "open",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "routed-pg19-task-launcher-authoritative-parity",
+          "roles": ["assigned-worker", "department-supervisor"],
+          "engines": ["postgresql-19"],
+          "pointers": ["local-log"]
+        },
+        {
+          "id": "routed-pg19-task-launcher-midflight-revoke-and-reopen",
+          "roles": ["assigned-worker", "department-supervisor"],
+          "engines": ["postgresql-19"],
+          "devices": ["browser-simulated"],
+          "pointers": ["local-log"]
+        },
+        {
+          "id": "routed-pg19-task-launcher-scaled-no-hit-and-writer-budget",
+          "roles": ["assigned-worker", "department-supervisor"],
+          "engines": ["postgresql-19"],
+          "pointers": ["local-log"]
+        }
+      ]
     },
     {
       "id": "AIG01",

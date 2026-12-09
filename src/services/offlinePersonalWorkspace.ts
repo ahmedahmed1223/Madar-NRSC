@@ -20,6 +20,7 @@ export type OfflinePersonalWorkspace = {
   snapshot?: Snapshot;
   updatedAt?: number;
   pending: Record<string, Pending>;
+  confirmedNoteDeletes?: [id: string, token: string][];
 };
 const stateKey = 'personal';
 const empty = (): OfflinePersonalWorkspace => ({ pending: {} });
@@ -157,6 +158,32 @@ async function refreshOnlineNotes(
   }
 }
 
+async function refreshNoteProjection(
+  vault: OfflineWorkLogVault,
+  state: OfflinePersonalWorkspace,
+  binding: Pick<Snapshot, 'userId' | 'dbId'>,
+  expected: Map<string, string | null>,
+  signal: AbortSignal,
+): Promise<SyncOutcome> {
+  const deletes = new Map(state.confirmedNoteDeletes);
+  if (deletes.size) {
+    // A later authoritative snapshot can supersede a previously confirmed deletion.
+    const live = new Map(state.snapshot?.collections.personalNotes.map(row => [row.id, row.d]));
+    for (const id of deletes.keys()) {
+      const note = live.get(id);
+      expected.set(id, note ? JSON.stringify(content('personalNotes', note)) : null);
+    }
+  }
+  const ready = await refreshOnlineNotes(binding, expected, signal);
+  if (!ready || !deletes.size) return { ...state, onlineNotesReady: ready };
+  const latest = await changeState(vault, current => {
+    // Do not clear an expectation from another receipt that landed while pulling.
+    const remaining = current.confirmedNoteDeletes?.filter(([id, token]) => deletes.get(id) !== token);
+    return { ...current, confirmedNoteDeletes: remaining?.length ? remaining : undefined };
+  });
+  return { ...latest, onlineNotesReady: !latest.confirmedNoteDeletes?.length };
+}
+
 async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSignal, retryNoteRefresh: boolean): Promise<SyncOutcome> {
   const binding = { userId: vault.profile.userId, dbId: vault.profile.dbId };
   const remote = await apiFetch<Snapshot>('/api/v1/data/personal-workspace', { cache: 'no-store', signal });
@@ -169,10 +196,10 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
     ? current : { ...current, snapshot: remote, updatedAt: Date.now() });
   const waiting = Object.entries(state.pending).filter(([, entry]) => !entry.refusal).slice(0, 50);
   if (!waiting.length) {
-    if (!retryNoteRefresh) return state;
-    const expected = new Map((state.snapshot?.collections.personalNotes ?? [])
-      .map(row => [row.id, JSON.stringify(content('personalNotes', row.d))] as const));
-    return { ...state, onlineNotesReady: await refreshOnlineNotes(binding, expected, signal) };
+    if (!retryNoteRefresh && !state.confirmedNoteDeletes?.length) return state;
+    const expected = new Map(retryNoteRefresh ? (state.snapshot?.collections.personalNotes ?? [])
+      .map(row => [row.id, JSON.stringify(content('personalNotes', row.d))] as const) : []);
+    return refreshNoteProjection(vault, state, binding, expected, signal);
   }
   const response = await apiFetch<{ results: SyncOpResult[]; dbId: string; rev: number }>('/api/v1/data/sync', {
     method: 'POST', signal, json: { offlineWorkspace: binding, ops: waiting.map(([, entry]) => entry.operation) },
@@ -190,6 +217,7 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
     if (!current.snapshot) return current;
     const pending = { ...current.pending };
     let snapshot = current.snapshot;
+    const deletes = new Map(current.confirmedNoteDeletes);
     for (const [index, [key, entry]] of waiting.entries()) {
       const latest = pending[key];
       if (!latest) continue;
@@ -203,7 +231,8 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
       const confirmed = result.ok === true || (result.code === 'CONFLICT' && operation.op === 'upsert' && equivalent);
       if (confirmed) {
         if (operation.c === 'personalNotes') {
-          confirmedNotes.set(operation.id, operation.op === 'delete' ? null : JSON.stringify(content('personalNotes', server?.d)));
+          if (operation.op === 'delete') deletes.set(operation.id, entry.token);
+          else confirmedNotes.set(operation.id, JSON.stringify(content('personalNotes', server?.d)));
         }
         if (latest.token === entry.token) delete pending[key];
         else if (operation.op === 'upsert' && !latest.refusal && server && latest.operation.baseV === operation.baseV) {
@@ -215,11 +244,13 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
         pending[key] = { ...entry, refusal: { code: result.code, message: result.message, current: server } };
       }
     }
-    return { ...current, snapshot: { ...snapshot, rev: Math.max(snapshot.rev, response.rev) }, pending };
+    return { ...current, snapshot: { ...snapshot, rev: Math.max(snapshot.rev, response.rev) }, pending,
+      confirmedNoteDeletes: deletes.size ? [...deletes] : undefined };
   });
   // The encrypted workspace and online Notes are separate projections. Ask the
   // current authenticated store to read canonical changes even if SSE is delayed.
-  return confirmedNotes.size ? { ...next, onlineNotesReady: await refreshOnlineNotes(binding, confirmedNotes, signal) } : next;
+  return confirmedNotes.size || next.confirmedNoteDeletes?.length
+    ? refreshNoteProjection(vault, next, binding, confirmedNotes, signal) : next;
 }
 
 /** One synchronizer per browser profile when the browser supports cross-tab locks. */
