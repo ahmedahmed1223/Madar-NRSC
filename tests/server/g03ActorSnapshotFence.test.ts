@@ -30,13 +30,13 @@ type Authority = {
 function witness(row: Authority | undefined, source: {schema:string;directory:string;generation:number}): LauncherStamp | undefined {
   if (!row || row.schema!==source.schema || row.database!=='postgres' || row.directory!==source.directory ||
       Math.trunc(row.version/10000)!==19 || row.must_change_password!==0) return undefined;
-  const actor=(typeof row.actor === 'string' ? JSON.parse(row.actor) : row.actor) as {id?:unknown;isActive?:unknown;deletedAt?:unknown};
+  const actor=(typeof row.actor === 'string' ? JSON.parse(row.actor) : row.actor) as {id?:unknown;isActive?:unknown;deletedAt?:unknown;stationId?:unknown};
   const expiresAtMs=Date.parse(row.expires_at);
-  if (actor.id!==row.user_id || actor.isActive!==true || actor.deletedAt ||
+  if (actor.id!==row.user_id || actor.isActive!==true || actor.deletedAt || typeof actor.stationId!=='string' ||
       !Number.isFinite(expiresAtMs) || new Date(expiresAtMs).toISOString()!==row.expires_at ||
       !Number.isFinite(row.now_ms) || expiresAtMs<=row.now_ms) return undefined;
   return {schema:row.schema,databaseId:row.db_id,generation:source.generation,revision:row.rev,
-    userId:row.user_id,sessionId:row.session_id,expiresAtMs,active:true,
+    userId:row.user_id,sessionId:row.session_id,stationId:actor.stationId,expiresAtMs,active:true,
     credentialPresent:true,mustChangePassword:false};
 }
 
@@ -62,6 +62,9 @@ it.skipIf(keys.every(k=>process.env[k]===undefined))('PG19 binds an authenticate
     expect(schema).toMatch(/^madar_test_[a-f0-9]{12}$/);
     await writer.connect();
     await writer.query(`SET search_path TO "${schema}"; SET statement_timeout='2s'`);
+    const reporter=db.listCollection('users').find(row=>row.d.email==='reporter@akhbar.tv')!;
+    const stationId='gaza';
+    db.writeRow('users',reporter.id,{...reporter.d,stationId},reporter.p,null);
     const agent=await loginAgent(app,'reporter@akhbar.tv');
     const userId=(await agent.get('/api/v1/auth/me').expect(200)).body.user.id as string;
     const sessionId=(await writer.query<{id:string}>('SELECT id FROM sessions WHERE user_id=$1',[userId])).rows[0].id;
@@ -69,7 +72,7 @@ it.skipIf(keys.every(k=>process.env[k]===undefined))('PG19 binds an authenticate
     const databaseId=(await agent.get('/api/v1/data').expect(200)).body.dbId as string;
     expect(databaseId).toEqual(expect.any(String));
     expect(db.getMeta('db_id')).toBe(databaseId);
-    const bound={schema,databaseId,generation:db.generation,userId,sessionId};
+    const bound={schema,databaseId,generation:db.generation,userId,sessionId,stationId};
     const args=[sessionId,userId,databaseId];
     const sql=authority.replace(/\$[123]/g,'?');
     const current=async()=>witness((await writer.query<Authority>(authority,args)).rows[0],source);
@@ -83,6 +86,30 @@ it.skipIf(keys.every(k=>process.env[k]===undefined))('PG19 binds an authenticate
     const complete=(stamp:LauncherStamp)=>({kind:'complete' as const,hits:[],stamp});
     expect(releaseTaskLauncherSearch(bound,complete(original!),complete(original!),await current(),Date.now(),true))
       .toEqual({kind:'complete',hits:[]});
+
+    const second=await snapshot();
+    expect(second).toEqual(original);
+    // Changing actor scope through an external writer can leave the revision unchanged.
+    const setStation=async (value:string)=>{
+      const moved=await writer.query(
+        "UPDATE entities SET data=jsonb_set(data::jsonb, '{stationId}', to_jsonb($2::text)) WHERE collection='users' AND id=$1",
+        [userId,value]);
+      expect(moved.rowCount).toBe(1);
+    };
+    await setStation('beirut');
+    const moved=await current();
+    expect(moved).toMatchObject({...bound,stationId:'beirut',revision:original!.revision});
+    const priorHit={id:'authority-probe-task',title:'متابعة الخبر',status:'TODO' as const,assignee:'مراسل'};
+    const withHit=(stamp:LauncherStamp)=>({kind:'complete' as const,stamp,hits:[priorHit]});
+    expect(releaseTaskLauncherSearch(bound,withHit(original!),withHit(second!),moved,Date.now(),true))
+      .toEqual({kind:'unavailable'});
+    await setStation('');
+    const stationless=await current();
+    expect(stationless).toMatchObject({stationId:'',revision:original!.revision});
+    expect(releaseTaskLauncherSearch(bound,withHit(original!),withHit(second!),stationless,Date.now(),true))
+      .toEqual({kind:'unavailable'});
+    await setStation(stationId);
+    expect(await current()).toEqual(original);
 
     held=reader.read(async s=>{
       const first=witness((await s.all<Authority>(sql,...args))[0],source);

@@ -10,7 +10,8 @@ import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
-import { dataReadRouter } from './dataRead';
+import { dataReadRouter, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
+import { stationsOf } from '../shared/stations';
 import { assistantReadRouter } from './assistantReadRouter';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
 import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
@@ -31,6 +32,7 @@ import { withRequestCorrelation, currentCorrelationId } from './requestCorrelati
 import { createRateLimiter } from './rateLimit';
 import { changeBus, createRevCoalescer, MAX_OPS_PER_REQUEST, SyncService } from './sync';
 import { canRead } from './policy';
+import { currentBusinessActor } from './auth';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canPinAnnouncement, canonicalMessageChannel } from '../shared/chat';
 import { departmentsOf } from '../shared/departments';
@@ -154,7 +156,7 @@ function securityHeaders(config: AppConfig) {
   };
 }
 
-export function createApp(db: NewsroomDatabase, config: AppConfig) {
+export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { taskLauncherTestReader?: TaskLauncherTestReader }) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
@@ -562,8 +564,28 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   });
 
   app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  // The injected driver may publish only inside a disposable SQLite test app.
+  // No real PostgreSQL driver or deployment option can enable this branch.
+  const testReader = config.isTest && !config.isProduction && db.engine === 'sqlite' ? options?.taskLauncherTestReader : undefined;
+  const testAuthority: TaskLauncherTestAuthority | undefined = testReader ? ({ userId, sessionId, dbId }) => {
+    if (db.getMeta('db_id') !== dbId || db.maintenance.paused) return;
+    const actor = currentBusinessActor(db, { userId, sessionId });
+    const session = db.getSession(sessionId);
+    const credentials = db.getCredentials(userId);
+    const stationId = actor?.user.stationId;
+    const revision = db.getMeta('rev');
+    if (!actor || actor.user.isActive !== true || !session || session.userId !== userId ||
+      !credentials || credentials.mustChangePassword || !stationId || revision === null ||
+      !stationsOf(db.getRow('settings', SINGLETON_ID)?.d).some(station => station.id === stationId) ||
+      !assignedWorkOnly(actor.can) || !actor.can('tasks.view') ||
+      actor.moduleAllowed?.('tasks') !== true || actor.moduleHasStationLimits?.('tasks') !== false) return;
+    const expiresAtMs = Date.parse(session.expiresAt);
+    if (!Number.isFinite(expiresAtMs) || new Date(expiresAtMs).toISOString() !== session.expiresAt) return;
+    return { schema: 'sqlite_fixture', databaseId: dbId, generation: db.generation, userId, sessionId,
+      stationId, revision, expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false };
+  } : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
-    sessionMiddleware(db, config), passwordChangeGuard(db)));
+    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

@@ -8,6 +8,7 @@ import type { SystemSettings, User } from '../../types';
 import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type TaskLauncherHit } from '../../shared/taskLauncherSearch';
 import type { AsyncReadSession,PostgresReadPool } from './readPool';
 import { PostgresCommandTimeout } from './deadline';
+import type { LauncherSnapshot, LauncherStamp } from '../taskLauncherReadFence';
 
 // PostgreSQL numeric is exact, while JS JSON.parse rounds to binary64.
 // 2^-1075 is the round-to-even boundary at which a number still becomes ±0.
@@ -51,6 +52,12 @@ export const assignedTaskSearchPageSQL=(seek:boolean)=>`SELECT id,position,
 type Row={id:string;position:number;task:string};
 type Result={kind:'complete';hits:TaskLauncherHit[]}|{kind:'unsupported'|'unavailable'};
 type Binding={userId:string;sessionId:string;databaseId:string;isCurrentGeneration:()=>boolean};
+type SnapshotBinding = Binding & Pick<LauncherStamp, 'schema' | 'generation' | 'stationId'>;
+type PrincipalRow = {
+  data: string; schema: string; revision: string | null; db_id: string;
+  user_id: string; session_id: string; expires_at: string; now_ms: number;
+  credential_present: boolean; must_change_password: number;
+};
 const ROW_BUDGET=256, PAGE=32, TIME_BUDGET_MS=1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
@@ -75,8 +82,12 @@ function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):
   return scope.size===1&&scope.has(user.stationId);
 }
 
-async function principal(s:AsyncReadSession,b:Binding):Promise<AuthContext|null> {
-  const [row]=await s.all<{data:string}>(`SELECT e.data::text FROM sessions ses JOIN entities e
+async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext;row:PrincipalRow}|null> {
+  const [row]=await s.all<PrincipalRow>(`SELECT e.data::text,current_schema() AS schema,
+    (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
+    ses.expires_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
+    (extract(epoch FROM clock_timestamp())*1000)::double precision AS now_ms
+    FROM sessions ses JOIN entities e
     ON e.collection='users' AND e.id=ses.user_id AND e.deleted=0 JOIN user_credentials c ON c.user_id=ses.user_id
     JOIN meta m ON m.key='db_id' AND m.value=? WHERE ses.id=? AND ses.user_id=?
     AND c.must_change_password=0 AND ses.expires_at>?`,b.databaseId,b.sessionId,b.userId,new Date().toISOString());
@@ -92,10 +103,10 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<AuthContext|null>
   // With no per-station module conditions, canonical assigned-only task reads
   // are determined by ownership, not site assignment. The owner expression
   // must not omit an authorized assigned task merely because its site differs.
-  return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?auth:null;
+  return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row}:null;
 }
-async function readOnce(s:AsyncReadSession,b:Binding,query:string):Promise<Result> {
-  const auth=await principal(s,b);
+async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthContext):Promise<Result> {
+  const auth=known ?? (await principal(s,b))?.auth;
   if(!auth)return unsupported;
   const [index]=await s.all<{definition:string; qualified_relation:string}>(`SELECT pg_get_indexdef(i.indexrelid) AS definition,
     format('%I.%I', ns.nspname, t.relname) AS qualified_relation
@@ -123,6 +134,38 @@ async function readOnce(s:AsyncReadSession,b:Binding,query:string):Promise<Resul
     seek=page.at(-1);
   }
   return unavailable;
+}
+
+/** Capture the matched actor and candidate rows in the caller's same RR transaction.
+ * This is in-process evidence only; it does not authorize a response or accept a client stamp. */
+export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: SnapshotBinding, query: string): Promise<LauncherSnapshot> {
+  if (!bound.isCurrentGeneration() || !Number.isSafeInteger(bound.generation) || bound.generation < 0 ||
+      typeof bound.stationId !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(bound.stationId) ||
+      typeof query !== 'string' || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH ||
+      query !== query.trim()) return unavailable;
+  try {
+    const established = await principal(s, bound);
+    if (!established || !bound.isCurrentGeneration()) return unavailable;
+    const { auth, row } = established;
+    const expiresAtMs = Date.parse(row.expires_at);
+    const { stationId } = auth.user;
+    if (row.schema !== bound.schema || row.db_id !== bound.databaseId ||
+        row.user_id !== bound.userId || row.session_id !== bound.sessionId ||
+        stationId !== bound.stationId || auth.user.isActive !== true ||
+        row.credential_present !== true || row.must_change_password !== 0 ||
+        !Number.isFinite(row.now_ms) || !Number.isFinite(expiresAtMs) || expiresAtMs <= row.now_ms ||
+        new Date(expiresAtMs).toISOString() !== row.expires_at ||
+        typeof row.revision !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(row.revision)) return unavailable;
+    const result = await readOnce(s, bound, query, auth);
+    if (result.kind !== 'complete' || !bound.isCurrentGeneration()) return unavailable;
+    return { kind: 'complete', hits: result.hits, stamp: {
+      schema: row.schema, databaseId: row.db_id, generation: bound.generation,
+      userId: row.user_id, sessionId: row.session_id, stationId, revision: row.revision,
+      expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false,
+    } };
+  } catch {
+    return unavailable;
+  }
 }
 
 /** Unmounted candidate. Never sends a partial result or uses an uncertain indexed answer.
