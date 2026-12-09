@@ -225,6 +225,7 @@ export function summarizeOperationalTasks(
 	const samples: NonNullable<ReturnType<typeof timing>>[] = [];
 	const seen = new Set<string>();
 	const dailyCompletions = new Map<string, number>();
+	let datedCompletions = 0;
 
 	for (const task of tasks) {
 		if (
@@ -238,9 +239,24 @@ export function summarizeOperationalTasks(
 		seen.add(task.id);
 		if (task.status === "COMPLETED" || task.status === "DONE") {
 			const sample = timing(task, asOf);
-			if (sample) {
-				const day = stationWall(sample.end, zone).date;
+			// A dated final transition can place the task in the report period without
+			// establishing when it started or how much time was spent working.
+			const last = Array.isArray(task.statusHistory)
+				? task.statusHistory.at(-1)
+				: undefined;
+			const completionAt =
+				sample?.end ??
+				(last?.status === "COMPLETED" &&
+				typeof last.at === "string" &&
+				typeof last.byId === "string" &&
+				last.byId.trim()
+					? instant(last.at)
+					: null);
+			if (completionAt !== null && completionAt <= asOf) {
+				const day = stationWall(completionAt, zone).date;
 				if (options.from <= day && day <= options.to) {
+					datedCompletions++;
+					if (!sample) continue;
 					samples.push(sample);
 					if (options.historicalScope)
 						dailyCompletions.set(day, (dailyCompletions.get(day) ?? 0) + 1);
@@ -314,6 +330,17 @@ export function summarizeOperationalTasks(
 			from: options.from,
 			to: options.to,
 			sampleSize: samples.length,
+			...(options.complete
+				? {
+						coverage: {
+							datedTotal: datedCompletions,
+							missingTiming: datedCompletions - samples.length,
+							ratio: datedCompletions
+								? samples.length / datedCompletions
+								: null,
+						},
+					}
+				: {}),
 			elapsedSeconds: percentiles(samples.map((sample) => sample.elapsed)),
 			activeSeconds: percentiles(samples.map((sample) => sample.active)),
 			waitingSeconds: percentiles(samples.map((sample) => sample.waiting)),
