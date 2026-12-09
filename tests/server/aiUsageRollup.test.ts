@@ -131,3 +131,21 @@ it('narrows an already-authorized station report to an exact employee without ex
   expect(rollupAiUsage(entries, finance, { ...station, actorId: ' staff-1 ' })).toEqual({ kind: 'unavailable' });
   expect(rollupAiUsage(entries, finance, station)).toMatchObject({ kind: 'complete', totals: { requests: 2, attempts: 3 } });
 });
+
+it('keeps a logical request bound to one actor, station and department without inspecting hidden scopes', () => {
+  const first = attempt();
+  const crossStation = attempt({ attemptId: 'attempt-cross-station', stationId: 'beirut', departmentId: 'programmes' });
+  const crossDepartment = attempt({ attemptId: 'attempt-cross-department', departmentId: 'programmes' });
+  const crossActor = attempt({ attemptId: 'attempt-cross-actor', actorId: 'staff-2' });
+  const detached = attempt({ attemptId: 'attempt-detached', stationId: null, departmentId: null });
+  const fallback = attempt({ attemptId: 'same-scope-fallback', provider: 'gemini', modelId: 'Model-A' });
+  const gazaOnly: AiUsageAuthority = { ...finance, kind: 'scoped', pairs: [{ stationId: 'gaza', departmentId: 'news' }] };
+  for (const [row, authority] of [[crossStation, finance], [crossDepartment, own], [crossActor, finance], [detached, own]] as const) {
+    expect(rollupAiUsage(source([first, row]), authority, { ...report, stationId: 'gaza' })).toEqual({ kind: 'unavailable' });
+    expect(rollupAiUsage(source([row, first]), authority, report)).toEqual({ kind: 'unavailable' });
+  }
+  expect(rollupAiUsage(source([first, crossStation, crossDepartment, detached]), gazaOnly, report))
+    .toEqual(rollupAiUsage(source([first]), gazaOnly, report));
+  expect(rollupAiUsage(source([first, fallback]), finance, report))
+    .toMatchObject({ kind: 'complete', totals: { requests: 1, attempts: 2 } });
+});

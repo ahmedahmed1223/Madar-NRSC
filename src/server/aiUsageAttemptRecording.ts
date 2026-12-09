@@ -1,4 +1,4 @@
-import { type AiUsageAttempt, canonicalAiUsageAttempt } from './aiUsageRollup';
+import { aiUsageRequestScope, type AiUsageAttempt, canonicalAiUsageAttempt } from './aiUsageRollup';
 
 type AttemptIdentity = Pick<AiUsageAttempt,
   'requestId' | 'attemptId' | 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId'> & { databaseId: string };
@@ -23,9 +23,6 @@ const conflict = { kind: 'conflict' } as const;
 const databaseIdPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 const identityFields = ['requestId', 'attemptId', 'actorId', 'stationId', 'departmentId', 'provider', 'modelId'] as const;
 
-const requestScope = ({ actorId, stationId, departmentId }: AiUsageAttempt) =>
-  JSON.stringify([actorId, stationId, departmentId]);
-
 /**
  * Dormant immutable meter transaction. Tables are provisioned only by a separate
  * reviewed schema installer (currently synthetic fixtures); no route, provider,
@@ -42,7 +39,7 @@ export async function recordAiUsageAttempt(
       identityFields.some(field => admission[field] !== candidate[field])) return unavailable;
   const row = canonicalAiUsageAttempt(candidate);
   if (!row) return unavailable;
-  const scope = requestScope(row);
+  const scope = aiUsageRequestScope(row);
   const text = JSON.stringify(row); // Whitelisted, canonical fields only; money stays text.
   try {
     return await store.transaction(async tx => {

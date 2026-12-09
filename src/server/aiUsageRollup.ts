@@ -24,6 +24,10 @@ export interface AiUsageAttempt {
   cost: Cost;
 }
 
+/** Stable binding shared by the immutable recorder and reporting snapshot validation. */
+export const aiUsageRequestScope = ({ actorId, stationId, departmentId }: AiUsageAttempt) =>
+  JSON.stringify([actorId, stationId, departmentId]);
+
 type Pair = { stationId: string; departmentId: string };
 type Catalog = { modelCatalog: Partial<Record<UsageProvider, ReadonlySet<string>>> };
 /** Caller must derive this grant using current server authorization, never from report filters. */
@@ -170,7 +174,7 @@ export function rollupAiUsage(
   const permits = reportingScope(authority);
   if (!permits) return unavailable;
   const attempts = new Map<string, { fingerprint: string; row: AiUsageAttempt }>();
-  const requestOwners = new Map<string, string>();
+  const requestScopes = new Map<string, string>();
   let examined = 0;
   for (const raw of snapshot.rows) {
     // Never let a row outside the grant poison this report, even through a reused ID.
@@ -180,9 +184,10 @@ export function rollupAiUsage(
     if (++examined > MAX_ATTEMPTS) return unavailable;
     const row = canonicalAiUsageAttempt(raw);
     if (!row) return unavailable;
-    const priorActor = requestOwners.get(row.requestId);
-    if (priorActor !== undefined && priorActor !== row.actorId) return unavailable;
-    requestOwners.set(row.requestId, row.actorId);
+    const scope = aiUsageRequestScope(row);
+    const previousScope = requestScopes.get(row.requestId);
+    if (previousScope !== undefined && previousScope !== scope) return unavailable;
+    requestScopes.set(row.requestId, scope);
     const fingerprint = JSON.stringify(row);
     const previous = attempts.get(row.attemptId);
     if (previous && previous.fingerprint !== fingerprint) return unavailable;
