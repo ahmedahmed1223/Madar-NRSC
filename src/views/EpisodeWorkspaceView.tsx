@@ -22,7 +22,7 @@ import { ProductionAssignmentForm } from '../components/bulletins/AssignmentForm
 import { LongTextField } from '../components/common/TextSizeControls';
 import { bookingStatusOf, type Booking } from '../shared/planning';
 import { RbacService } from '../services/rbacService';
-import React, { useState , useRef, useEffect} from 'react';
+import React, { useState, useRef, useEffect, useSyncExternalStore} from 'react';
 import { CalendarPlus, ArrowRight, FileText, Clock, Tv, Save, X, Copy, Check, Lock, Edit2, Radio, Download } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
@@ -58,7 +58,47 @@ interface EpisodeWorkspaceViewProps {
   initialSegmentId?: string;
 }
 
-export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
+const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
+
+export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = (props) => {
+  const { currentUser, episode } = props;
+  const userId = currentUser.id;
+  const entry = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceEntryScope(userId), () => null);
+  const [openedEntry] = useState(entry);
+  const [activeTab, setActiveTab] = useState<EpisodePreparationTab>('PLAN');
+  const dbId = dataStore.workspaceDatabase(userId);
+
+  // Keep the existing parent lease lifecycle independent of this draft-only boundary.
+  const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
+  const mayEditEpisode = can('episodes.edit');
+  const lock = useEditLock('episodes', episode.id,
+    mayEditEpisode || can('rundown.edit') || can('rundown.reorder') || can('rundown.presenter_teleprompter'));
+
+  if (!entry || entry !== openedEntry || !dbId) {
+    return (
+      <section className="py-24 text-center space-y-3" aria-label="تغيّر نطاق عمل الحلقة">
+        <p role="status" className="text-sm font-bold text-slate-700">تغيّر نطاق العمل. ارجع إلى قائمة الحلقات للتحقق من صلاحية الوصول.</p>
+        <button type="button" onClick={props.onBack} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
+          العودة لقائمة الحلقات
+        </button>
+      </section>
+    );
+  }
+  // The origin isolates installations; the verified logical DB separates replacements.
+  // Never read legacy keys: their source database is unknown.
+  const draftPrefix = 'episode-workspace:' + JSON.stringify([dbId, userId, episode.id]);
+  // A role downgrade retires already hydrated form state and dialogs, not the lease
+  // or selected tab. The reader remount starts with the authorized server row.
+  return <EpisodeWorkspaceContent {...props} key={mayEditEpisode ? 'editor' : 'reader'}
+    lock={lock} draftPrefix={draftPrefix} activeTab={activeTab} setActiveTab={setActiveTab} />;
+};
+
+const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
+  lock: ReturnType<typeof useEditLock>;
+  draftPrefix: string;
+  activeTab: EpisodePreparationTab;
+  setActiveTab: React.Dispatch<React.SetStateAction<EpisodePreparationTab>>;
+}> = ({
   episode,
   allGuests,
   allNews,
@@ -69,8 +109,11 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   onOpenNews,
   onOpenRequests,
   initialSegmentId,
+  lock,
+  draftPrefix,
+  activeTab,
+  setActiveTab,
 }) => {
-  const [activeTab, setActiveTab] = useState<EpisodePreparationTab>('PLAN');
 
   // What this user may change (mirrors the server's episodesPolicy).
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
@@ -78,8 +121,6 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   const mayEditRundown = mayEditEpisode || can('rundown.edit') || can('rundown.reorder');
   const mayEditQuestions = mayEditEpisode || can('rundown.presenter_teleprompter');
 
-  // Hold the episode's edit lock while this workspace is open so colleagues cannot save over it.
-  const lock = useEditLock('episodes', episode.id, mayEditRundown || mayEditQuestions);
   const lockedByOther = lock.status === 'locked';
   const users = apiService.getUsers();
   const stations = stationsOf(apiService.getSettings());
@@ -92,7 +133,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   // Script state (follows the server copy unless the user has unsaved edits)
   const [introScript, setIntroScript] = useState(episode.introScript || '');
   const loadedScriptRef = useRef(episode.introScript || '');
-  const scriptDraft = useFormDraft(`episode-script:${currentUser.id}:${episode.id}`, mayEditEpisode, introScript, setIntroScript);
+  const scriptDraft = useFormDraft(draftPrefix + ':script', mayEditEpisode, introScript, setIntroScript);
   useUnsavedChangesGuard(mayEditEpisode && scriptDraft.dirty && !scriptDraft.error);
   const [undoScript, setUndoScript] = useState<string | null>(null);
   const changeScript = (next: string) => {
@@ -709,6 +750,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
 
       {activeTab === 'PLAN' && (
         <EpisodePlanner
+          draftPrefix={draftPrefix}
           episode={episode}
           allGuests={allGuests}
           allNews={allNews}
