@@ -1,5 +1,5 @@
 import { readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
-import { releaseTaskLauncherSearch } from './taskLauncherReadFence';
+import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -599,14 +599,19 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           finally { await work.drained; }
         };
         const scan = () => afterDrain(nativeFixture.readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt));
-        if (!isCurrentGeneration()) return;
-        const first = await scan();
-        if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
-        const second = await scan();
-        if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
-        const final = await afterDrain(readFreshAssignedTaskAuthority(nativeFixture, bound, deadlineAt));
-        const accepted = releaseTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration());
-        return accepted.kind === 'complete' ? accepted.hits : undefined;
+        let minimumRevision: string | undefined;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (!isCurrentGeneration()) return;
+          const first = await scan();
+          if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
+          const second = await scan();
+          if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
+          const final = await afterDrain(readFreshAssignedTaskAuthority(nativeFixture, bound, deadlineAt));
+          const proof = classifyTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration(), minimumRevision);
+          if (proof.kind === 'complete') return proof.hits;
+          if (proof.kind !== 'retry-revision') return;
+          minimumRevision = proof.revision;
+        }
       } : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
     sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader));
