@@ -26,13 +26,13 @@ jobs:
       postgres:
         image: postgres:19.0-trixie
         env:
-          POSTGRES_DB: madar_candidate
-          POSTGRES_USER: madar_candidate
-          POSTGRES_PASSWORD: madar_candidate
+          POSTGRES_DB: madar_compatibility
+          POSTGRES_USER: madar_compatibility
+          POSTGRES_PASSWORD: madar_compatibility
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U madar_candidate -d madar_candidate"
+          --health-cmd "pg_isready -U madar_compatibility -d madar_compatibility"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -91,11 +91,11 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Type-check, test both databases and build
         env:
-          POSTGRES_TEST_URL: postgresql://madar_candidate:madar_candidate@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_candidate
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: npm run check
       - name: Enforce bundle and concurrent-session budgets
         env:
-          POSTGRES_BENCH_URL: postgresql://madar_candidate:madar_candidate@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_candidate
+          POSTGRES_BENCH_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: |
           npm run check:bundles
           npm run bench:gate
@@ -104,7 +104,7 @@ jobs:
       - name: Complete isolated browser suite
         env:
           E2E_FILE_WORKERS: '3'
-          POSTGRES_URL: postgresql://madar_candidate:madar_candidate@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_candidate
+          POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
       - run: npm run test:e2e:work-controls
