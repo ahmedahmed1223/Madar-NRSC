@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect,it,vi } from 'vitest';
 import { NewsroomDatabase } from '../../src/server/db';
 import { mutateAiVaultEnvelope,StoredSecrets } from '../../src/server/storedSecrets';
-import { AI_VAULT_CREDENTIALS,AI_VAULT_REGISTRY,readAiVaultMetadata,changeAiVault } from '../../src/server/aiCredentialVault';
+import { AI_VAULT_CREDENTIALS,AI_VAULT_REGISTRY,readAiVaultMetadata,changeAiVault,authorizeManagedAiModelLookup } from '../../src/server/aiCredentialVault';
 import { createTestServer } from '../helpers';
 
 const master = () => randomBytes(32).toString('hex');
@@ -88,6 +88,49 @@ it('gates writes by current authenticated actor and explicit grant and rotates/r
   }finally{deniedFetch.mockRestore();f.close();}
 });
 
+it('isolates same-provider credentials across rotation and revocation and keeps inspection read-only',async()=>{
+  const key=master(), f=await fixture(key);
+  const blockedFetch=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No provider requests'));
+  try {
+    const operator=f.identity('admin@akhbar.tv');
+    const inspectOnly:NonNullable<Parameters<typeof readAiVaultMetadata>[2]>=(_actor,action)=>action==='inspect';
+    const firstSecret=value(), siblingSecret=value(), replacement=value();
+    const initial=ready(readAiVaultMetadata(f.db,operator,inspectOnly));
+    const create={action:'create',provider:'openai',secret:firstSecret,expectedVersion:initial.version};
+    expect(changeAiVault(f.db,operator,inspectOnly,create)).toEqual({kind:'forbidden'});
+    const first=ready(changeAiVault(f.db,operator,optIn,create));
+    const pair=ready(changeAiVault(f.db,operator,optIn,{...create,secret:siblingSecret,expectedVersion:first.version}));
+    const [selected,sibling]=pair.profiles;
+    expect(selected.id).not.toBe(sibling.id);
+    const rotate={action:'rotate',id:selected.id,secret:replacement,expectedVersion:pair.version};
+    expect(changeAiVault(f.db,operator,inspectOnly,rotate)).toEqual({kind:'forbidden'});
+    expect(readAiVaultMetadata(f.db,operator,inspectOnly)).toEqual(pair);
+    const rotated=ready(changeAiVault(f.db,operator,optIn,rotate));
+    expect(rotated.profiles).toEqual([{...selected,revision:2,updatedAt:expect.any(String)},sibling]);
+
+    // Read only this synthetic encrypted backup to distinguish stored key isolation from a UI projection.
+    const assertStored=async (expected:Record<string,string>)=>{
+      const backup=await f.db.createBackup();
+      const file=join(f.db.backupsDir,backup.fileName);
+      const encrypted=rawBackup(file,AI_VAULT_CREDENTIALS);
+      const contents=JSON.parse(new StoredSecrets({key}).openAiVault(encrypted).value);
+      for (const secret of [firstSecret,siblingSecret,replacement])
+        expect(readFileSync(file).includes(secret)).toBe(false);
+      expect(Object.keys(contents.secrets).sort()).toEqual(Object.keys(expected).sort());
+      for (const [id,secret] of Object.entries(expected)) expect(contents.secrets[id]===secret).toBe(true);
+    };
+    await assertStored({[selected.id]:replacement,[sibling.id]:siblingSecret});
+    const revoke={action:'revoke',id:selected.id,expectedVersion:rotated.version};
+    expect(changeAiVault(f.db,operator,inspectOnly,revoke)).toEqual({kind:'forbidden'});
+    const revoked=ready(changeAiVault(f.db,operator,optIn,revoke));
+    expect(revoked.profiles).toEqual([{...selected,state:'revoked',revision:3,updatedAt:expect.any(String)},sibling]);
+    await assertStored({[sibling.id]:siblingSecret});
+    const projection=JSON.stringify([readAiVaultMetadata(f.db,operator,inspectOnly),f.db.listCollection('auditLogs')]);
+    for (const secret of [firstSecret,siblingSecret,replacement]) expect(projection.includes(secret)).toBe(false);
+    expect(blockedFetch).not.toHaveBeenCalled();
+  } finally {blockedFetch.mockRestore();f.close();}
+});
+
 it('backup and restore preserve ciphertext, reject a different master key, and invalidate pre-restore CAS and cross-install metadata',async()=>{
   const key=master(), f=await fixture(key), wrong=await fixture(master()), foreign=await fixture(key);
   try {
@@ -159,4 +202,48 @@ it('uses the canonical previous master key rotation on the exact protected vault
     expect(rawBackup(originalFile,AI_VAULT_CREDENTIALS)).toBe(originalCipher);
     expect(()=>new StoredSecrets({key}).openAiVault(changed)).toThrow();
   }finally{reopened?.close();f.close();}
+});
+
+it('requires a default-off, exact per-use grant before handing the current profile pin to a synthetic port',async()=>{
+  const f=await fixture(master());
+  const port=vi.fn((_pin:Parameters<Parameters<typeof authorizeManagedAiModelLookup>[4]>[0])=>true as const);
+  const noNetwork=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No provider requests'));
+  try {
+    const admin=f.identity('admin@akhbar.tv'), editor=f.identity('editor@akhbar.tv');
+    const initial=ready(readAiVaultMetadata(f.db,admin,optIn));
+    const create={action:'create',provider:'openai',secret:value(),expectedVersion:initial.version};
+    const first=ready(changeAiVault(f.db,admin,optIn,create));
+    const [profile]=first.profiles;
+    const pair=ready(changeAiVault(f.db,admin,optIn,{...create,expectedVersion:first.version,secret:value()}));
+    const input={databaseId:admin.databaseId,actorId:editor.userId,profileId:profile.id,
+      credentialRevision:profile.revision,operation:'model-lookup',model:'fixture-model'} as const;
+    const authorizeUse:NonNullable<NonNullable<Parameters<typeof authorizeManagedAiModelLookup>[3]>['authorizeUse']>=
+      (actor,pin)=>actor.user.id===editor.userId &&
+      pin.databaseId===input.databaseId && pin.profileId===input.profileId &&
+      pin.operation===input.operation && pin.model===input.model;
+    const policy={enabled:true,authorizeUse};
+    expect(authorizeManagedAiModelLookup(f.db,editor,input,undefined,port)).toEqual({kind:'disabled'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,input,{...policy,enabled:false},port)).toEqual({kind:'disabled'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,input,{enabled:true},port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,admin,{...input,actorId:admin.userId},policy,port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,{...input,actorId:admin.userId},policy,port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,{...input,databaseId:'other-installation'},policy,port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,{...input,model:'other-model'},policy,port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,{...input,profileId:pair.profiles[1].id},policy,port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,{...input,operation:'generate'},policy,port)).toEqual({kind:'forbidden'});
+    expect(authorizeManagedAiModelLookup(f.db,editor,{...input,credentialRevision:99},policy,port)).toEqual({kind:'stale'});
+    expect(port).not.toHaveBeenCalled();
+    expect(authorizeManagedAiModelLookup(f.db,editor,input,policy,port)).toEqual({kind:'accepted'});
+    expect(port).toHaveBeenCalledExactlyOnceWith({...input,provider:'openai'});
+    expect(Object.isFrozen(port.mock.calls[0][0])).toBe(true);
+    const rotated=ready(changeAiVault(f.db,admin,optIn,{action:'rotate',id:profile.id,secret:value(),expectedVersion:pair.version}));
+    expect(authorizeManagedAiModelLookup(f.db,editor,input,policy,port)).toEqual({kind:'stale'});
+    const newPin={...input,credentialRevision:2};
+    ready(changeAiVault(f.db,admin,optIn,{action:'revoke',id:profile.id,expectedVersion:rotated.version}));
+    expect(authorizeManagedAiModelLookup(f.db,editor,newPin,policy,port)).toEqual({kind:'stale'});
+    f.db.deleteSession(editor.sessionId);
+    expect(authorizeManagedAiModelLookup(f.db,editor,input,policy,port)).toEqual({kind:'forbidden'});
+    expect(port).toHaveBeenCalledTimes(1);
+    expect(noNetwork).not.toHaveBeenCalled();
+  } finally {noNetwork.mockRestore();f.close();}
 });

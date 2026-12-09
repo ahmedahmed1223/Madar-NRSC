@@ -121,3 +121,54 @@ export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|un
     });
   } catch(err){return errorResult(err);}
 }
+
+type ManagedModelLookupPin = Readonly<{
+  databaseId: string;
+  actorId: string;
+  profileId: string;
+  credentialRevision: number;
+  operation: 'model-lookup';
+  model: string;
+}>;
+type ManagedModelLookupPolicy = {
+  enabled: boolean;
+  authorizeUse?: (actor: AuthContext, pin: ManagedModelLookupPin) => boolean;
+};
+type ManagedModelLookupHandoff = (pin: Readonly<ManagedModelLookupPin & {provider: 'openai'}>) => true;
+type ManagedModelLookupOutcome = {kind: 'disabled' | 'forbidden' | 'stale' | 'unavailable' | 'accepted'};
+
+const MANAGED_LOOKUP_FIELDS = new Set(['databaseId', 'actorId', 'profileId', 'credentialRevision', 'operation', 'model']);
+const MANAGED_LOOKUP_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+
+/** Dormant selection gate: only hands off a synchronous, opaque lookup pin, not a key or connectivity proof.
+ * A future adapter must reauthorize this exact pin at its credential-consumption boundary.
+ */
+export function authorizeManagedAiModelLookup(
+  db: NewsroomDatabase,
+  binding: Binding,
+  raw: unknown,
+  policy: ManagedModelLookupPolicy | undefined,
+  handoff: ManagedModelLookupHandoff,
+): ManagedModelLookupOutcome {
+  if (policy?.enabled !== true) return {kind: 'disabled'};
+  try {
+    if (!policy.authorizeUse || !object(raw) || Object.keys(raw).some(key => !MANAGED_LOOKUP_FIELDS.has(key)) ||
+      !binding.userId || !binding.sessionId || !binding.databaseId ||
+      raw.databaseId !== binding.databaseId || raw.actorId !== binding.userId ||
+      db.getMeta('db_id') !== binding.databaseId || typeof raw.profileId !== 'string' || !PROFILE_ID.test(raw.profileId) ||
+      !revision(raw.credentialRevision) || !raw.credentialRevision || raw.operation !== 'model-lookup' ||
+      typeof raw.model !== 'string' || !MANAGED_LOOKUP_MODEL.test(raw.model)) return {kind: 'forbidden'};
+    const actor = currentBusinessActor(db,binding);
+    const pin: ManagedModelLookupPin = Object.freeze({
+      databaseId: binding.databaseId, actorId: binding.userId, profileId: raw.profileId,
+      credentialRevision: raw.credentialRevision, operation: raw.operation, model: raw.model,
+    });
+    if (!actor || policy.authorizeUse(actor,pin) !== true) return {kind: 'forbidden'};
+    const profile = registry(db.getMeta(AI_VAULT_REGISTRY),pin.databaseId).profiles.find(item => item.id === pin.profileId);
+    if (!profile || profile.state !== 'active' || profile.revision !== pin.credentialRevision) return {kind: 'stale'};
+    if (profile.provider !== 'openai' || !db.hasStoredSecretsEncryption()) return {kind: 'unavailable'};
+    return {kind: handoff(Object.freeze({...pin,provider:'openai' as const})) === true ? 'accepted' : 'unavailable'};
+  } catch {
+    return {kind: 'unavailable'};
+  }
+}
