@@ -51,7 +51,8 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
       </button>
       {open && (
         <div ref={menu} role="menu" aria-label="المظهر" className="theme-options absolute top-full mt-2 end-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-start" onKeyDown={event => {
-          if (event.key === 'Escape') {
+          // Forward Tab follows the document order. Reverse Tab returns to this menu's trigger.
+          if (event.key === 'Escape' || (event.key === 'Tab' && event.shiftKey)) {
             event.preventDefault();
             event.stopPropagation();
             setOpen(false);
@@ -74,6 +75,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
                 key={o.id}
                 type="button"
                 role="menuitemradio"
+                tabIndex={-1}
                 aria-checked={active}
                 onClick={() => {
                   setPreference(o.id);
@@ -95,6 +97,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
             <button
               type="button"
               role="menuitemcheckbox"
+              tabIndex={-1}
               aria-checked={calm}
               onClick={() => {
                 setReducedMotion(!calm);
@@ -118,6 +121,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
                   key={option.id}
                   type="button"
                   role="menuitemradio"
+                  tabIndex={-1}
                   aria-checked={scale === option.id}
                   title={option.hint}
                   onClick={() => {

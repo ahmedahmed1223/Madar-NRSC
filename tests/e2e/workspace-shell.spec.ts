@@ -73,3 +73,40 @@ test('mobile navigation keeps keyboard focus in the drawer and restores its trig
     await close();
   }
 });
+
+for (const [width, height] of [[390, 844], [1440, 900]] as const) {
+  test(`appearance menu releases keyboard focus at ${width}px`, async ({ browser }) => {
+    const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width, height } });
+    try {
+      const appearance = page.getByRole('button', { name: /^المظهر:/ });
+      const account = page.getByRole('button', { name: /^الحساب / });
+      const menu = page.getByRole('menu', { name: 'المظهر', exact: true });
+      const first = menu.getByRole('menuitemradio', { name: /^نهاري/ });
+      const open = async () => {
+        await appearance.focus();
+        await appearance.press('Enter');
+        await expect(first).toBeFocused();
+      };
+      await open();
+      await page.keyboard.press('Tab');
+      await expect(menu).toHaveCount(0);
+      await expect(account).toBeFocused();
+      await open();
+      await page.keyboard.press('End');
+      await expect(menu.getByRole('menuitemradio', { name: 'أكبر', exact: true })).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(menu).toHaveCount(0);
+      await expect(appearance).toBeFocused();
+      await open();
+      await page.keyboard.press('ArrowDown');
+      await expect(menu.getByRole('menuitemradio', { name: /^ليلي/ })).toBeFocused();
+      await page.keyboard.press('Home');
+      await expect(first).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(appearance).toBeFocused();
+    } finally {
+      await close();
+    }
+  });
+}
