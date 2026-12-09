@@ -199,15 +199,16 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
               </select>
             </div>
             <div>
-              <label htmlFor="asg-station" className={LABEL}>المحطة المنفّذة</label>
-              <select id="asg-station" value={stationId} onChange={(e) => setStationId(e.target.value)} className={INPUT}>
-                <option value="">كل المحطات</option>
+              <label htmlFor="asg-station" className={LABEL}>محطة الاقتراح والإسناد المفتوح</label>
+              <select id="asg-station" aria-describedby="asg-station-help" value={stationId} onChange={(e) => setStationId(e.target.value)} className={INPUT}>
+                <option value="">دون محطة محددة</option>
                 {stations.filter((s) => scope.has(s.id)).map((s) => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
             </div>
           </div>
+          <p id="asg-station-help" className="text-2xs text-slate-600">تحدّد هذه المحطة نطاق الاقتراحات، وقد تُستخدم للخطوات المفتوحة حسب القالب. إذا اخترت محطةً أو قسمًا داخل خطوة، فهي تحدّد من يمكنه استلامها. اختيار موظف بالاسم يتبع محطته وصلاحيات الإسناد.</p>
           <WorkReminderFields value={reminderOptions} onChange={setReminderOptions} />
           <label className="inline-flex items-center gap-2 font-bold text-slate-700 min-h-11">
             <input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
@@ -276,7 +277,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           className="mt-3 min-w-0 space-y-1 border-t border-slate-200 pt-2 text-xs text-slate-700">
                           <h3 className="font-semibold text-slate-900">اقتراحات منفّذ الخطوة</h3>
                           {stationId && <p>{appointment ? (input.airAt ? 'بحسب موعد البث: ' : 'بحسب موعد التسليم: ') + when(appointment) : 'بحسب الدوام الآن، حتى تحدّد موعدًا.'}</p>}
-                          {!stationId ? <p>حدّد المحطة لعرض اقتراحات من نطاقها.</p> : recommendations.length === 0
+                          {!stationId ? <p>حدّد محطة لعرض اقتراحات منها.</p> : recommendations.length === 0
                             ? <p>لا اقتراح من بيانات الدور والمحطة المتاحة.</p>
                             : <ul className="space-y-1">
                               {recommendations.map(candidate => <li key={candidate.id} className="break-words">

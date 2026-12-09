@@ -63,6 +63,7 @@ const RECENT_GROUP = 'فتح مؤخراً';
 /** Screen names and their keywords also feed the suggestions. */
 const QUICK_WORDS = QUICK_SCREENS.flatMap((s) => [s.label, s.keywords || '']);
 const ACTIONS_GROUP = 'إجراءات سريعة';
+const TASK_SEARCH_UNAVAILABLE = 'تعذّر التحقق من نتائج المهام. حاول مجددًا بعد قليل.';
 const SCREENS_GROUP = 'الشاشات';
 const SHORTCUT_GROUP = 'اختصاراتي المثبّتة';
 const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> = {
@@ -310,6 +311,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const filteredResults = results.filter(r => !groupFilter || (groupFilter === SCREENS_GROUP ? !!r.screenNav : !r.screenNav && r.group === groupFilter));
   const visibleResults = filteredResults.slice(0, limit);
+  const showsTaskResults = !groupFilter || groupFilter === 'المهام';
+  const taskSearchPending = showsTaskResults && typedTasks.pending;
+  const taskSearchUnavailable = showsTaskResults && typedTasks.unavailable;
   const selectedScreen = visibleResults[active];
   const pinOptions = showShortcutManager && currentUser ? matchScreens('', permission => RbacService.hasPermission(currentUser, permission))
     .filter(screen => RbacService.canOpenScreen(currentUser, screen.nav)) : [];
@@ -452,11 +456,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               {!recentKey || recent.owner !== recentKey || recentTasks.checking ? 'جارٍ التحقق من السجلات الأخيرة…' : 'لا توجد سجلات مفتوحة حديثًا في هذه المساحة.'}
             </p>
           )}
+          {taskSearchUnavailable && visibleResults.length > 0 && (
+            <p role="status" className="px-2 pb-2 text-xs text-slate-700">{TASK_SEARCH_UNAVAILABLE}</p>
+          )}
           {!query.trim() && visibleResults.length === 0 ? (
             <p className="p-8 text-center text-slate-500 text-xs">اكتب كلمة للبحث في المنظومة الإخبارية كلها</p>
           ) : visibleResults.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-sm" role="status">
-              {typedTasks.pending ? 'جارٍ التحقق من نتائج المهام…' : `لا نتائج لـ«${query.trim()}»`}
+              {taskSearchPending ? 'جارٍ التحقق من نتائج المهام…' : taskSearchUnavailable ? TASK_SEARCH_UNAVAILABLE : `لا نتائج لـ«${query.trim()}»`}
               <DidYouMean suggestion={correction} onPick={pickQuery} className="mt-2" />
               {groupFilter && <button type="button" onClick={() => { setGroupFilter(''); inputRef.current?.focus(); }} className="block mx-auto mt-3 min-h-11 text-blue-600 font-semibold">البحث في كل الأنواع</button>}
             </div>
@@ -539,7 +546,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="p-3 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-2xs text-slate-500">
           <span className="hidden sm:inline">{query.trim() ? '↑↓ للتنقل · Enter للفتح · Esc للإغلاق' : 'اكتب للبحث، أو اختر من الوصول السريع بالأسهم وEnter'}</span>
           <span role="status">{shortcutNotice}</span>
-          <span aria-live="polite">{query.trim() ? `${visibleResults.length} من ${countLabel(filteredResults.length, RESULT_FORMS)}` : ''}</span>
+          <span aria-live="polite">{query.trim() && (visibleResults.length > 0 || (!taskSearchPending && !taskSearchUnavailable))
+            ? `${visibleResults.length} من ${countLabel(filteredResults.length, RESULT_FORMS)}` : ''}</span>
         </div>
       </div>
     </div>

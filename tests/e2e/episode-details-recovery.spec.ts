@@ -110,3 +110,69 @@ test('episode workspace Ctrl+S does not write from an account with view-only per
     await admin.close();
   }
 });
+
+test('episode recovery keeps a missing required date and unsaved description from 390px to 1440px', async ({ browser }) => {
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const episode = await openEditableEpisode(page);
+    const saved = async () => (await episodeRows(page)).find(row => row.id === episode.id);
+    const form = page.getByRole('region', { name: 'تعديل بيانات الحلقة', exact: true });
+    const date = form.getByLabel('تاريخ البث المقرر', { exact: true });
+    const description = form.getByLabel('مقدمة ووصف الحلقة', { exact: true });
+    const save = form.getByRole('button', { name: 'حفظ بيانات الحلقة', exact: true });
+    const cancel = form.getByRole('button', { name: 'إلغاء', exact: true });
+    const edit = page.getByRole('button', { name: `تعديل بيانات الحلقة: ${episode.d.title}`, exact: true });
+    const restored = form.getByRole('status').filter({ hasText: 'استُعيدت مسودة محلية' });
+    const originalDate = await date.inputValue();
+    const localDescription = 'وصف تجريبي لاستعادة الحلقة ' + Date.now();
+    expect(originalDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    await description.fill(localDescription);
+    await date.fill('');
+    await save.click();
+    await expect(date).toHaveAccessibleDescription('اختر تاريخ البث.');
+    await expect(date).toHaveAttribute('aria-invalid', 'true');
+    await expect(date).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(description).toHaveValue(localDescription);
+    expect(await saved()).toEqual(episode);
+    await cancel.click();
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeVisible();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await edit.click();
+    await expect(save).toBeEnabled();
+    await expect(restored).toBeVisible();
+    await expect(date).toHaveValue('');
+    await expect(description).toHaveValue(localDescription);
+    await description.press('Control+s');
+    await expect(date).toHaveAccessibleDescription('اختر تاريخ البث.');
+    await expect(date).toBeFocused();
+    expect(await saved()).toEqual(episode);
+
+    await date.fill(originalDate);
+    await expect(date).not.toHaveAttribute('aria-invalid', 'true');
+    await description.press('Control+s');
+    await expect.poll(async () => (await saved())?.d.description).toBe(localDescription);
+    expect(await saved()).toMatchObject({ v: episode.v + 1,
+      d: { title: episode.d.title, broadcastDate: originalDate, status: episode.d.status } });
+    await expect(form).toBeVisible();
+    await expect(restored).toHaveCount(0);
+
+    await cancel.click();
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await edit.click();
+    await expect(save).toBeEnabled();
+    await expect(description).toHaveValue(localDescription);
+    await expect(date).toHaveValue(originalDate);
+    await expect(restored).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});

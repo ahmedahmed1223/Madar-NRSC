@@ -70,7 +70,7 @@ test('the template explains scoped duty and does not save a previously eligible 
       const form = page.locator('#form-page-root');
       await form.getByLabel('القالب', { exact: true }).selectOption(templateId);
       await form.getByLabel('عنوان التكليف *', { exact: true }).fill(title);
-      await form.getByLabel('المحطة المنفّذة', { exact: true }).selectOption(stationId);
+      await form.getByLabel('محطة الاقتراح والإسناد المفتوح', { exact: true }).selectOption(stationId);
       await form.getByLabel('موعد البث', { exact: true }).fill(day + 'T12:00');
       return form;
     };

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { dataStore } from "../services/dataStore";
+import { ApiError } from "../services/http";
 import {
 	sameTaskLauncherHit,
 	TASK_LAUNCHER_QUERY_LENGTH,
@@ -22,6 +23,7 @@ export function useTypedTaskSearch(
 		userId: string;
 		dbId: string;
 		hits: TaskLauncherHit[];
+		unavailable: boolean;
 	} | null>(null);
 	const pick = useRef<(hit: TaskLauncherHit, onOpen: () => void) => void>(
 		() => {},
@@ -64,16 +66,16 @@ export function useTypedTaskSearch(
 			fence();
 			if (!current()) return;
 			const request = (active = new AbortController());
-			const finish = (hits: TaskLauncherHit[]) => {
+			const finish = (hits: TaskLauncherHit[], unavailable = false) => {
 				if (active !== request || !current()) return;
-				setVerified({ query, userId, dbId, hits });
+				setVerified({ query, userId, dbId, hits, unavailable });
 				timer = window.setTimeout(() => {
 					void refresh();
 				}, REVALIDATE_MS);
 			};
 			const deadline = window.setTimeout(() => {
 				request.abort();
-				finish(NO_HITS);
+				finish(NO_HITS, true);
 			}, TIMEOUT_MS);
 			try {
 				const hits = await dataStore.searchTasksForLauncher(
@@ -82,8 +84,16 @@ export function useTypedTaskSearch(
 					request.signal,
 				);
 				if (!request.signal.aborted) finish(hits);
-			} catch {
-				if (!request.signal.aborted) finish(NO_HITS);
+			} catch (error) {
+				if (!request.signal.aborted) {
+					// Refused scopes stay indistinguishable from an empty result.
+					const unavailable =
+						!(error instanceof ApiError) ||
+						error.status === 408 ||
+						error.status === 429 ||
+						error.status >= 500;
+					finish(NO_HITS, unavailable);
+				}
 			} finally {
 				window.clearTimeout(deadline);
 			}
@@ -156,6 +166,7 @@ export function useTypedTaskSearch(
 		dataStore.syncState().browserOnline;
 	return {
 		hits: ready ? verified.hits : NO_HITS,
+		unavailable: ready && verified.unavailable,
 		pending:
 			enabled &&
 			!ready &&
@@ -164,7 +175,7 @@ export function useTypedTaskSearch(
 			query.length <= TASK_LAUNCHER_QUERY_LENGTH &&
 			dataStore.syncState().browserOnline,
 		open: (hit: TaskLauncherHit, onOpen: () => void) => {
-			if (ready) pick.current(hit, onOpen);
+			if (ready && !verified.unavailable) pick.current(hit, onOpen);
 		},
 	};
 }

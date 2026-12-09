@@ -39,10 +39,11 @@ test('the template shortlist evaluates an overnight appointment without suggesti
     await page.goto('/cards');
     await page.getByRole('button', { name: 'تكليف من قالب', exact: true }).click();
     await page.getByLabel('القالب', { exact: true }).selectOption(templateId);
-    const station = page.getByLabel('المحطة المنفّذة', { exact: true });
-    await station.selectOption('');
+    const station = page.getByLabel('محطة الاقتراح والإسناد المفتوح', { exact: true });
+    await expect(station).toHaveAccessibleDescription(/اختيار موظف بالاسم يتبع محطته وصلاحيات الإسناد/);
+    await station.selectOption({ label: 'دون محطة محددة' });
     const shortlist = page.getByRole('region', { name: 'اقتراحات منفّذ الخطوة' });
-    await expect(shortlist).toContainText('حدّد المحطة لعرض اقتراحات من نطاقها.');
+    await expect(shortlist).toContainText('حدّد محطة لعرض اقتراحات منها.');
     await expect(shortlist.getByRole('listitem')).toHaveCount(0);
     await station.selectOption('gaza');
     await page.getByLabel('عنوان التكليف *', { exact: true }).fill('مسودة ترشيح لا تُنشئ تكليفًا');
@@ -73,6 +74,7 @@ test('the template shortlist evaluates an overnight appointment without suggesti
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(option).toBeVisible();
+      expect(await page.locator('#asg-station-help').evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
       expect(await shortlist.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
       expect(await shortlist.evaluate(node => getComputedStyle(node).direction)).toBe("rtl");
       await shortlist.scrollIntoViewIfNeeded();
@@ -80,5 +82,43 @@ test('the template shortlist evaluates an overnight appointment without suggesti
     }
     expect((await data()).productionCards.some((row: { d: { title: string } }) => row.d.title === 'مسودة ترشيح لا تُنشئ تكليفًا')).toBe(false);
     expect(admin.errors).toEqual([]);
+  } finally { await page.context().close(); }
+});
+
+test('the station help distinguishes named work from explicit station and department pools', async ({ browser }) => {
+  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const id = 'copy-mixed-appointment';
+    const title = 'توضيح نطاق ترشيح مختلط';
+    const csrf = { 'X-NRCS-Client': 'web' };
+    const data = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
+    const candidate = (await data()).users.find((row: { id: string }) => row.id === 'usr-3');
+    const template = {
+      id, kind: 'NEWS', track: 'news', priority: 'NORMAL', name: title,
+      steps: [
+        { id: 'named', title: 'اختيار بالاسم', type: 'edit', complexity: 1, rule: { kind: 'ASK' } },
+        { id: 'station', title: 'إتاحة لمحطة', type: 'edit', complexity: 1, rule: { kind: 'STATION', stationId: 'beirut' } },
+        { id: 'desk', title: 'إتاحة لقسم', type: 'edit', complexity: 1, rule: { kind: 'DEPARTMENT', departmentId: 'newsroom' } },
+      ],
+    };
+    const seeded = await page.request.post('/api/v1/data/sync', {
+      headers: csrf, data: { ops: [{ c: 'workflowTemplates', id, op: 'upsert', d: template }] },
+    });
+    expect((await seeded.json()).results[0]).toMatchObject({ ok: true });
+    await page.goto('/cards');
+    await page.getByRole('button', { name: 'تكليف من قالب', exact: true }).click();
+    await page.getByLabel('القالب', { exact: true }).selectOption(id);
+    const station = page.getByLabel('محطة الاقتراح والإسناد المفتوح', { exact: true });
+    await expect(station).toHaveAccessibleDescription(/إذا اخترت محطةً أو قسمًا داخل خطوة.*اختيار موظف بالاسم يتبع محطته وصلاحيات الإسناد/);
+    await station.selectOption('gaza');
+    await page.getByLabel('عنوان التكليف *', { exact: true }).fill(title);
+    const preview = page.getByRole('region', { name: 'معاينة التكليف' }).getByRole('listitem');
+    await expect(preview.nth(0)).toContainText('غير مسندة');
+    await page.locator('#asg-pick-named').selectOption(candidate.id);
+    await page.locator('#asg-pick-desk').selectOption('d:newsroom');
+    await expect(preview.nth(0)).toContainText(candidate.d.fullName);
+    await expect(preview.nth(1)).toContainText('متاحة لمحطة بيروت');
+    await expect(preview.nth(2)).toContainText(/متاحة لقسم .+ في محطة غزة/);
+    expect((await data()).productionCards.some((row: { d: { title: string } }) => row.d.title === title)).toBe(false);
   } finally { await page.context().close(); }
 });

@@ -77,3 +77,89 @@ test('keeps personal offline sidebar separate from team assignment and publishin
     await expect(workspace.getByRole('button', { name: 'نشر الخبر', exact: true })).toHaveCount(0);
   } finally { await context.close(); }
 });
+
+test('a delayed offline task confirmation does not clear a newer unsent draft', async ({ browser }) => {
+  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const context = page.context();
+  const id = 'offline-assigned-late-confirmation';
+  const title = 'مهمة قائمة بحفظ مؤجل';
+  const original = 'الوصف من النسخة الأولى';
+  const submitted = 'الوصف الذي تم إرساله عند عودة الاتصال';
+  const draft = 'تعديل محلي أحدث لم أضغط حفظه بعد';
+  const text = page.getByPlaceholder('وصف المطلوب، الخطوات الأساسية، وأي ملاحظات تنفيذية...');
+  const save = page.getByRole('button', { name: 'حفظ المهمة', exact: true });
+  const bar = page.locator('[data-form-save-bar]');
+  const wire: { requestId: string; baseV: number; description: string; accepted: boolean; resultV: number }[] = [];
+  let release: () => void = () => {};
+  const confirmationGate = new Promise<void>(resolve => { release = resolve; });
+  const open = async () => {
+    await page.goto('/tasks');
+    await page.getByRole('button', { name: 'قائمة', exact: true }).click();
+    await page.getByRole('button', { name: 'تعديل المهمة: ' + title, exact: true }).click();
+    await expect(save).toBeEnabled();
+  };
+  const rows = async () => ((await (await page.request.get('/api/v1/data')).json()).collections.tasks as {
+    id: string; v: number; d: { description: string };
+  }[]).filter(row => row.id === id);
+  try {
+    const seed = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{
+      c: 'tasks', id, op: 'upsert', d: { id, title, description: original, status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-1' },
+    }] } });
+    expect((await seed.json()).results[0]).toMatchObject({ ok: true, row: { v: 1 } });
+    const identity = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;
+    const database = (await (await page.request.get('/api/health')).json()).dbId;
+    await page.route('**/api/v1/data/sync', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const payload = route.request().postDataJSON();
+      const index = payload?.ops?.findIndex((op: { c: string; id: string }) => op.c === 'tasks' && op.id === id);
+      if (!(index >= 0)) return route.continue();
+      expect(payload.syncScope).toEqual({ userId: identity, dbId: database });
+      const op = payload.ops[index];
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      const result = (await response.json()).results[index];
+      wire.push({ requestId: op.requestId, baseV: op.baseV, description: op.d.description,
+        accepted: result.ok, resultV: result.row?.v });
+      if (wire.length === 1) await confirmationGate;
+      return route.fulfill({ response });
+    });
+    await open();
+    await context.setOffline(true);
+    await text.fill(submitted);
+    await save.click();
+    await expect(page.getByText('سيُرسل تلقائياً عند عودة الاتصال.', { exact: false }).first()).toBeVisible();
+    expect(await rows()).toEqual([expect.objectContaining({ v: 1, d: expect.objectContaining({ description: original }) })]);
+    await text.fill(draft);
+    await expect(bar).toContainText('مسودة محفوظة على هذا الجهاز');
+    expect(wire).toEqual([]);
+
+    await context.setOffline(false);
+    await expect.poll(() => wire.length).toBe(1);
+    expect(wire[0]).toEqual({ requestId: expect.any(String), baseV: 1, description: submitted, accepted: true, resultV: 2 });
+    expect(await rows()).toEqual([expect.objectContaining({ v: 2, d: expect.objectContaining({ description: submitted }) })]);
+    await expect(bar).not.toContainText('حُفظت المهمة على الخادم');
+    release();
+    await expect(page.getByRole('status').getByText('تم الإرسال', { exact: true })).toBeVisible();
+    await expect(text).toHaveValue(draft);
+    await expect(bar).toContainText('مسودة محفوظة على هذا الجهاز');
+    await expect(bar).not.toContainText('حُفظت المهمة على الخادم');
+
+    await page.reload();
+    await open();
+    await expect(text).toHaveValue(draft);
+    await expect(bar).toContainText('مسودة محفوظة على هذا الجهاز');
+    expect(wire).toHaveLength(1);
+    expect(await rows()).toEqual([expect.objectContaining({ v: 2, d: expect.objectContaining({ description: submitted }) })]);
+
+    await save.click();
+    await expect.poll(async () => (await rows())[0]?.v).toBe(3);
+    expect(wire).toHaveLength(2);
+    expect(wire[1]).toEqual({ requestId: expect.any(String), baseV: 2, description: draft, accepted: true, resultV: 3 });
+    expect(wire[1].requestId).not.toBe(wire[0].requestId);
+    expect(await rows()).toEqual([expect.objectContaining({ id, v: 3, d: expect.objectContaining({ description: draft }) })]);
+  } finally {
+    release();
+    await context.setOffline(false).catch(() => {});
+    await context.close();
+  }
+});
