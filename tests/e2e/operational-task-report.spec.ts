@@ -164,3 +164,60 @@ test("exports just the reviewed task report and refuses after permission changes
 		await close();
 	}
 });
+
+test("distinguishes measured tasks, a missing duration, and incomplete coverage", async ({ browser }) => {
+	const { page, close } = await signIn(browser, "admin@akhbar.tv", {
+		viewport: { width: 390, height: 844 },
+	});
+	try {
+		await page.route("**/api/v1/data/operational-task-summary?*", async (route) => {
+			const to = new URL(route.request().url()).searchParams.get("to");
+			if (to === "2024-02-03")
+				return route.fulfill({ status: 403, json: { error: "لم يعد مسموحًا" } });
+			const response = await route.fetch();
+			const json = await response.json();
+			const report = json.data.report;
+			const timing = report.completedTiming;
+			timing.sampleSize = to === "2024-01-31" ? 2 : 0;
+			if (to === "2024-01-31") timing.coverage = { datedTotal: 4, missingTiming: 2, ratio: 0.5 };
+			else if (to === "2024-02-01") timing.coverage = { datedTotal: 0, missingTiming: 0, ratio: null };
+			else {
+				delete timing.coverage;
+				report.sourceComplete = false;
+			}
+			await route.fulfill({ response, json });
+		});
+
+		await page.goto("/reports");
+		const panel = page.getByRole("region", { name: "تشغيل المهام حسب المحطة" });
+		const timing = panel.getByRole("region", { name: "مدد المهام المكتملة" });
+		await panel.getByRole("combobox", { name: "محطة تقرير المهام" }).selectOption("gaza");
+		await panel.getByLabel("من تاريخ", { exact: true }).fill("2024-01-01");
+		const showUntil = async (date: string) => {
+			await panel.getByLabel("إلى تاريخ", { exact: true }).fill(date);
+			await expect(timing).toHaveCount(0);
+			await panel.getByRole("button", { name: "عرض تقرير المهام" }).click();
+		};
+
+		await showUntil("2024-01-31");
+		await expect(timing).toContainText("2 من أصل 4 مهمة لها تاريخ إكمال");
+		await expect(timing).toContainText("لم يمكن قياس مدة 2 مهمة.");
+		await expect(timing.getByRole("table")).toBeVisible();
+		expect(await timing.evaluate((el) => getComputedStyle(el).direction)).toBe("rtl");
+		expect(await timing.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		expect(await timing.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+		await showUntil("2024-02-01");
+		await expect(timing).toContainText("لا توجد مهام لها تاريخ إكمال موثّق ضمن الفترة.");
+		await expect(timing.getByRole("table")).toHaveCount(0);
+		await showUntil("2024-02-02");
+		await expect(timing).toContainText("لا تتوفر أعداد التغطية الكاملة لهذه الفترة.");
+		await expect(timing).not.toContainText("من أصل");
+		await showUntil("2024-02-03");
+		await expect(panel.getByRole("alert")).toContainText("هذا التقرير غير متاح للمحطة المحددة بحسابك.");
+		await expect(timing).toHaveCount(0);
+	} finally {
+		await close();
+	}
+});

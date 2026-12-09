@@ -114,3 +114,40 @@ it('does not erase a pending note or refresh another workspace on mismatched ack
     expect(fake.state?.pending).toEqual(queued.pending);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('does not report an offline edit visible until My Notes has the confirmed content', async () => {
+  const id = 'offline-edit-stale-projection';
+  const note = { id, ownerId: 'owner', title: 'ملاحظة', body: 'النص القديم', pinned: false };
+  const row = { c: 'personalNotes' as const, id, v: 1, p: 0, d: note };
+  const snapshot = { userId: note.ownerId, dbId: 'work-db', rev: 2, tasks: true, roster: false, media: false,
+    collections: { personalNotes: [row], personalTasks: [] } };
+  const vault = { profile: { userId: snapshot.userId, dbId: snapshot.dbId } } as OfflineWorkLogVault;
+  const signal = new AbortController().signal;
+  fake.state = { pending: {}, snapshot };
+  fake.request.mockReset();
+  fake.pull.mockReset().mockResolvedValue(undefined);
+  fake.workspaceDatabase.mockReset().mockReturnValue(snapshot.dbId);
+  fake.syncState.mockReturnValue({ online: true });
+  fake.projection.mockReturnValue([note]);
+  vi.stubGlobal('navigator', {});
+  try {
+    const updated = { ...note, body: 'النص الجديد' };
+    const pending = await writeOfflinePersonal(vault, fake.state, { collection: 'personalNotes', id, input: updated });
+    const confirmed = { ...row, v: 2, d: pending.pending['personalNotes:' + id].operation.d };
+    const nextSnapshot = { ...snapshot, rev: 3, collections: { ...snapshot.collections, personalNotes: [confirmed] } };
+    fake.request.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
+      dbId: snapshot.dbId, rev: nextSnapshot.rev, results: [{ ok: true, row: confirmed }],
+    }).mockResolvedValue(nextSnapshot);
+
+    // The online pull may return while a different pull is already in flight.
+    // The same note ID still exists, but the online view has not caught up.
+    const received = await syncOfflinePersonalWorkspace(vault, signal);
+    expect(received.pending).toEqual({});
+    expect(received.onlineNotesReady).toBe(false);
+    expect((await syncOfflinePersonalWorkspace(vault, signal, true)).onlineNotesReady).toBe(false);
+
+    fake.projection.mockReturnValue([confirmed.d]);
+    expect((await syncOfflinePersonalWorkspace(vault, signal, true)).onlineNotesReady).toBe(true);
+    expect(fake.request.mock.calls.filter(([path]) => path.endsWith('/sync'))).toHaveLength(1);
+  } finally { vi.unstubAllGlobals(); }
+});

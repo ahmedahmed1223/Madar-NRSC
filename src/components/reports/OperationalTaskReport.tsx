@@ -248,6 +248,7 @@ function TaskReportResults({
 	threshold: string;
 	onThreshold: (value: string) => void;
 }) {
+	const timingHeading = useId();
 	const timing = report.completedTiming;
 	const warning = taskReportWarning(report, threshold);
 	const overLimit = new Set(warning?.overdueIds);
@@ -447,13 +448,29 @@ function TaskReportResults({
 					</ul>
 				)}
 			</div>
-			<div>
-				<h3 className="text-sm font-bold text-slate-900">
+			<section aria-labelledby={timingHeading} className="min-w-0">
+				<h3 id={timingHeading} className="text-sm font-bold text-slate-900">
 					مدد المهام المكتملة
 				</h3>
 				<p className="mt-1 text-xs text-slate-600">
-					من <bdi>{timing.from}</bdi> إلى <bdi>{timing.to}</bdi>؛ العينة:{" "}
-					{count.format(timing.sampleSize)} مهمة بتوقيت موثق.
+					من <bdi>{timing.from}</bdi> إلى <bdi>{timing.to}</bdi>
+				</p>
+				<p className="mt-1 text-xs text-slate-700">
+					{!timing.coverage ? (
+						<>
+							<bdi>{count.format(timing.sampleSize)}</bdi> مهمة أمكن قياس مدتها.
+							لا تتوفر أعداد التغطية الكاملة لهذه الفترة.
+						</>
+					) : timing.coverage.datedTotal === 0 ? (
+						"لا توجد مهام لها تاريخ إكمال موثّق ضمن الفترة."
+					) : (
+						<>
+							<bdi>{count.format(timing.sampleSize)}</bdi> من أصل{" "}
+							<bdi>{count.format(timing.coverage.datedTotal)}</bdi> مهمة لها تاريخ إكمال
+							أمكن قياس مدتها. لم يمكن قياس مدة{" "}
+							<bdi>{count.format(timing.coverage.missingTiming)}</bdi> مهمة.
+						</>
+					)}
 				</p>
 				{timing.sampleSize === 0 ? (
 					<p className="mt-2 text-sm text-slate-700">
@@ -506,7 +523,7 @@ function TaskReportResults({
 						</p>
 					</>
 				)}
-			</div>
+			</section>
 		</div>
 	);
 }

@@ -77,24 +77,25 @@ const DiffText: React.FC<{ runs: DiffRun[] }> = ({ runs }) => (
 );
 
 /** Server-kept previous versions of a story, newest first, with a comparison to the current text. */
-export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose, newsId, onRestore, canRestore, hasUnsavedChanges, current }) => {
+export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = (props) =>
+  props.isOpen ? <OpenNewsHistoryModal key={props.newsId} {...props} /> : null;
+
+const OpenNewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose, newsId, onRestore, canRestore, hasUnsavedChanges, current }) => {
   const [revisions, setRevisions] = useState<NewsRevision[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [compare, setCompare] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setLoading(true);
-    setError(null);
-    setSelectedKey(null);
+    let active = true;
     apiService
       .getNewsHistory(newsId)
-      .then((list) => setRevisions(Array.isArray(list) ? list : []))
-      .catch((err) => setError(err?.message || 'تعذر تحميل سجل النسخ من الخادم'))
-      .finally(() => setLoading(false));
-  }, [isOpen, newsId]);
+      .then((list) => { if (active) setRevisions(Array.isArray(list) ? list : []); })
+      .catch((err) => { if (active) setError(err?.message || 'تعذر تحميل سجل النسخ من الخادم'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [newsId]);
 
   const entries = useMemo(() => historyEntries(revisions, current), [revisions, current]);
   // Open on the latest earlier version whose text differs, so the comparison shows something.
@@ -126,7 +127,7 @@ export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onCl
             {error}
           </div>
         )}
-        {!loading && entries.length > 0 && (
+        {!loading && !error && entries.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 min-h-[400px]">
             <div className="md:col-span-1 space-y-2">
               {!error && earlier === 0 && (

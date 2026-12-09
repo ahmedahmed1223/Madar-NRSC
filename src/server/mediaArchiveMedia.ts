@@ -69,6 +69,48 @@ export function archiveMediaPage(value: unknown, storage = false) {
     : value;
 }
 
+/** Validate passages and keep the signed archive response to the transcript contract. */
+export function archiveTranscriptPage(value: unknown) {
+  const invalid = (): never => { throw new Error('ARCHIVE_TRANSCRIPT_INVALID'); };
+  const page = record(value);
+  if (!page || !Array.isArray(page.items) ||
+      (page.nextCursor !== null && typeof page.nextCursor !== 'string')) return invalid();
+
+  const items = page.items.map((entry: unknown) => {
+    const item = record(entry);
+    if (!item || typeof item.materialId !== 'string' || !/^[\w:.-]{1,200}$/.test(item.materialId) ||
+        typeof item.title !== 'string' || !item.title.trim() || typeof item.state !== 'string' ||
+        typeof item.canPlay !== 'boolean' || !Array.isArray(item.matches) || !item.matches.length) return invalid();
+
+    const matches = item.matches.map((entry: unknown) => {
+      const match = record(entry);
+      if (!match || typeof match.text !== 'string' || !match.text.trim()) return invalid();
+      const { startMs } = match;
+      if (startMs !== null && (typeof startMs !== 'number' || !Number.isSafeInteger(startMs) || startMs < 0)) return invalid();
+      return { text: match.text, startMs };
+    });
+
+    const info = mediaInfo(item, item.title);
+    return {
+      materialId: item.materialId, title: item.title, state: item.state, canPlay: item.canPlay,
+      ...info, canThumbnail: thumbnailHint(item.canThumbnail, item.materialId.startsWith('id:'), info.mediaKind, item.canPlay),
+      ...(typeof item.indexedAt === 'number' && Number.isFinite(item.indexedAt) && { indexedAt: item.indexedAt }),
+      ...(typeof item.durationMs === 'number' && Number.isSafeInteger(item.durationMs) &&
+        item.durationMs >= 0 && { durationMs: item.durationMs }),
+      ...(Array.isArray(item.categories) && { categories: item.categories.filter((v: unknown) => typeof v === 'string') }),
+      ...(Array.isArray(item.tags) && { tags: item.tags.filter((v: unknown) => typeof v === 'string') }),
+      matches,
+    };
+  });
+
+  return {
+    items, nextCursor: page.nextCursor,
+    ...(typeof page.total === 'number' && Number.isSafeInteger(page.total) && page.total >= 0 && { total: page.total }),
+    ...(typeof page.coverage === 'string' && { coverage: page.coverage }),
+    ...(typeof page.checkedAt === 'string' && { checkedAt: page.checkedAt }),
+  };
+}
+
 export function archiveMediaFacets(value: unknown) {
   const facets = record(value);
   if (!facets || !Array.isArray(facets.categories)) return value;

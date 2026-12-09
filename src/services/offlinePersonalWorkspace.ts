@@ -126,7 +126,7 @@ type SyncOutcome = OfflinePersonalWorkspace & { onlineNotesReady?: boolean };
 
 async function refreshOnlineNotes(
   binding: Pick<Snapshot, 'userId' | 'dbId'>,
-  expected: ReadonlyMap<string, boolean>,
+  expected: ReadonlyMap<string, string | null>,
   signal: AbortSignal,
 ): Promise<boolean> {
   const sameWorkspace = () => !signal.aborted && dataStore.workspaceDatabase(binding.userId) === binding.dbId;
@@ -142,8 +142,13 @@ async function refreshOnlineNotes(
     const refreshed = await Promise.race([dataStore.pull().then(() => true), timedOut]);
     if (!refreshed || !sameWorkspace() || !dataStore.syncState().online) return false;
     const notes = dataStore.get<PersonalNote[]>(COLLECTIONS.personalNotes.storageKey, []);
-    const actual = new Set(notes.filter(note => note.ownerId === binding.userId).map(note => note.id));
-    return [...expected].every(([id, present]) => actual.has(id) === present);
+    const actual = new Map(notes.filter(note => note.ownerId === binding.userId).map(note => [note.id, note]));
+    // A pull can return before an already in-flight pull finishes. An existing
+    // ID alone cannot show that the online view has applied an offline edit.
+    return [...expected].every(([id, confirmed]) => {
+      const note = actual.get(id);
+      return confirmed === null ? !note : !!note && JSON.stringify(content('personalNotes', note)) === confirmed;
+    });
   } catch {
     // The vault already holds the receipt. A read failure must not requeue the upload.
     return false;
@@ -165,7 +170,8 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
   const waiting = Object.entries(state.pending).filter(([, entry]) => !entry.refusal).slice(0, 50);
   if (!waiting.length) {
     if (!retryNoteRefresh) return state;
-    const expected = new Map((state.snapshot?.collections.personalNotes ?? []).map(row => [row.id, true] as const));
+    const expected = new Map((state.snapshot?.collections.personalNotes ?? [])
+      .map(row => [row.id, JSON.stringify(content('personalNotes', row.d))] as const));
     return { ...state, onlineNotesReady: await refreshOnlineNotes(binding, expected, signal) };
   }
   const response = await apiFetch<{ results: SyncOpResult[]; dbId: string; rev: number }>('/api/v1/data/sync', {
@@ -179,7 +185,7 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
       })) {
     throw new Error('لم يصل تأكيد صالح من الخادم. تبقى التغييرات في قائمة المزامنة.');
   }
-  const confirmedNotes = new Map<string, boolean>();
+  const confirmedNotes = new Map<string, string | null>();
   const next = await changeState(vault, current => {
     if (!current.snapshot) return current;
     const pending = { ...current.pending };
@@ -196,7 +202,9 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
         : server && JSON.stringify(content(operation.c, operation.d)) === JSON.stringify(content(operation.c, server.d));
       const confirmed = result.ok === true || (result.code === 'CONFLICT' && operation.op === 'upsert' && equivalent);
       if (confirmed) {
-        if (operation.c === 'personalNotes') confirmedNotes.set(operation.id, operation.op === 'upsert');
+        if (operation.c === 'personalNotes') {
+          confirmedNotes.set(operation.id, operation.op === 'delete' ? null : JSON.stringify(content('personalNotes', server?.d)));
+        }
         if (latest.token === entry.token) delete pending[key];
         else if (operation.op === 'upsert' && !latest.refusal && server && latest.operation.baseV === operation.baseV) {
           // A newer change made on this device can build on the exact version just acknowledged.

@@ -12,7 +12,7 @@ import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { sharedMediaProjectSchema, sharedMediaTimeline, sharedMediaTimelineInput } from '../shared/mediaProjects';
 import { readWorkFocusCatalog } from './workLogFocus';
 import { focusScope } from './workFocusScope';
-import { archiveMediaFacets, archiveMediaMetadata, archiveMediaPage, archiveMediaType } from './mediaArchiveMedia';
+import { archiveMediaFacets, archiveMediaMetadata, archiveMediaPage, archiveMediaType, archiveTranscriptPage } from './mediaArchiveMedia';
 
 type Target = 'news' | 'tasks' | 'episodes';
 interface Attachment { id: string; materialId: string; startMs: number | null; endMs: number | null; addedBy?: string; origin?: string }
@@ -293,7 +293,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   router.get('/projects/:id', projectTimeline);
   router.put('/projects/:id', projectTimeline);
   router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets }));
-  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveMediaPage, redactUpstreamErrors: true }));
+  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveTranscriptPage, redactUpstreamErrors: true }));
   router.get('/storage/sources', proxy(() => '/storage/sources'));
   router.get('/storage/:source/entries', proxy(req => idLike(req.params.source)
     ? '/storage/' + encodeURIComponent(req.params.source) + '/entries' + query(req, ['q', 'folder', 'cursor', 'deep'], req.query.deep !== '1')

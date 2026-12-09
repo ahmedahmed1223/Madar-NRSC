@@ -20,6 +20,7 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
   const calls: Array<{ subject: string; method: string; path: string; query: unknown }> = [];
   let allowed = true;
   let outage = false;
+  let malformed = false;
   upstream.use((req, res, next) => {
     const [header, payload, signature] = (req.get('Authorization') ?? '').replace(/^Bearer /, '').split('.');
     if (!signature || !verify('RSA-SHA256', Buffer.from(header + '.' + payload), publicKey, Buffer.from(signature, 'base64url'))) {
@@ -46,7 +47,17 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
       res.status(500).json({ code: 'INTERNAL_ERROR', details: hidden, items: [material] });
       return;
     }
-    res.json({ items: req.query.q === q ? [material] : [], nextCursor: null });
+    res.json({
+      items: req.query.q === q ? [{
+        ...material,
+        sourcePath: hidden,
+        matches: malformed
+          ? [...matches, { text: 'فقرة بتوقيت تالف', startMs: '41251' }]
+          : matches.map(match => ({ ...match, debugSourcePath: hidden })),
+      }] : [],
+      nextCursor: null,
+      diagnostics: hidden,
+    });
   });
   upstream.get('/internal/v1/archive/materials/id:arabic-fixture/stream', (_req, res) => {
     res.status(206).type('video/mp4').set('Content-Range', 'bytes 0-3/4').send(Buffer.from('clip'));
@@ -72,6 +83,10 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
       .query({ q: q.normalize('NFD'), state: 'active', actorId: support.id, stationId: 'another-station' }).expect(200);
     expect(response.body).toEqual({ items: [{ ...material, mediaKind: 'video', contentType: 'video/mp4', canThumbnail: true }], nextCursor: null });
     expect(calls.at(-1)).toEqual({ subject: authorized, method: 'GET', path: '/internal/v1/archive/transcripts', query: { q, state: 'active' } });
+    malformed = true;
+    await editor.get(path + '/transcripts').query({ q })
+      .expect('Cache-Control', 'private, no-store').expect(503, { code: 'ARCHIVE_UNAVAILABLE' });
+    malformed = false;
     await editor.get(path + '/transcripts').query({ q: hidden }).expect(200, { items: [], nextCursor: null });
     const stream = path + '/materials/' + encodeURIComponent(material.materialId) + '/stream';
     await editor.get(stream).set('Range', 'bytes=0-3').expect(206);

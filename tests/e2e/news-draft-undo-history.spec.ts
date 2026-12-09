@@ -68,6 +68,90 @@ test('news history preserves unsaved typing and loads a clean prior draft withou
     expect(await readFixture(page, id)).toEqual(before);
     expect(requestWrites).toEqual([]);
   } finally {
-    await page.context().close();
+    await writer.close();
   }
 });
+
+for (const width of [390, 1440]) {
+  test(`discards history after close and denied reload at ${width}px`, async ({ browser }) => {
+    const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
+    const { page } = writer;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let observed!: () => void;
+    const started = new Promise<void>((resolve) => { observed = resolve; });
+    const id = `news-history-reload-${width}`;
+    try {
+      const me = await (await page.request.get('/api/v1/auth/me')).json();
+      const save = async (d: object, baseV?: number) => {
+        const response = await page.request.post('/api/v1/data/sync', {
+          headers: web, data: { ops: [{ c: 'news', id, op: 'upsert', d, baseV }] },
+        });
+        expect((await response.json()).results[0]).toMatchObject({ ok: true });
+      };
+      await save({ id, authorId: me.user.id, title: oldTitle, shortTitle: 'مختصر ثابت', slug: id,
+        content: '<p>نص ثابت</p>', summary: '', sourceId: '', categoryId: 'cat-1',
+        priority: 'NORMAL', status: 'DRAFT', keywords: [] });
+      const initial = await readFixture(page, id);
+      await save({ ...initial.d, title: currentTitle }, initial.v);
+      const before = await readFixture(page, id);
+      await page.goto('/news/' + id);
+      const title = page.getByLabel(/العنوان الرئيسي للمادة الصحفية/);
+      await expect(title).toHaveValue(currentTitle);
+      const notices = page.getByRole('button', { name: 'سجل النسخ', exact: true }).filter({ visible: true });
+      const disclosure = page.locator('summary').filter({ hasText: 'إجراءات إضافية' });
+      const open = async () => {
+        if (width === 390 && !await notices.isVisible()) await disclosure.click();
+        await notices.click();
+      };
+      const dialog = page.getByRole('dialog', { name: 'سجل نسخ الخبر', exact: true });
+      const load = dialog.getByRole('button', { name: loadLabel, exact: true });
+      await open();
+      await expect(load).toBeEnabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+
+      const historyUrl = '/api/v1/history/news/' + id;
+      const deniedMessage = 'تغيّر إذنك لقراءة سجل النسخ';
+      let reads = 0;
+      let writes = 0;
+      page.on('request', (req) => {
+        if (req.method() === 'POST' && (req.url().endsWith('/undo-draft-title') ||
+          (req.url().endsWith('/data/sync') && req.postDataJSON()?.ops?.some(
+            (op: { c: string; id: string }) => op.c === 'news' && op.id === id)))) writes++;
+      });
+      await page.route('**' + historyUrl, async (route) => {
+        if (++reads === 1) {
+          const response = await route.fetch();
+          observed();
+          await held;
+          await route.fulfill({ response });
+          return;
+        }
+        await route.fulfill({ status: 403, json: { error: deniedMessage } });
+      });
+      await open();
+      await started;
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await open();
+      await expect(dialog.getByRole('alert')).toContainText(deniedMessage);
+      await expect(load).toHaveCount(0);
+      const list = dialog.getByRole('list', { name: 'نسخ الخبر' });
+      await expect(list).toHaveCount(0);
+
+      const late = page.waitForResponse((response) => response.url().endsWith(historyUrl) && response.status() === 200);
+      release();
+      await (await late).finished();
+      await expect(dialog.getByRole('alert')).toContainText(deniedMessage);
+      await expect(list).toHaveCount(0);
+      await expect(load).toHaveCount(0);
+      await expect(title).toHaveValue(currentTitle);
+      expect(await readFixture(page, id)).toEqual(before);
+      expect(writes).toBe(0);
+    } finally {
+      release();
+      await writer.close();
+    }
+  });
+}
