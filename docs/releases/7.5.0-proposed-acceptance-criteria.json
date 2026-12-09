@@ -836,6 +836,1833 @@
           "expected": "Browser permission granted but unregistered subscription is reported separately from server queue disabled; no targeted or broadcast test is sent."
         }
       ]
+    },
+    {
+      "id": "offline-personal-note-runtime-reconcile",
+      "scopeIds": [
+        "W04"
+      ],
+      "surface": "الملاحظات الشخصية / مساحة العمل دون اتصال → فتح التطبيق ثم مزامنة",
+      "status": "proposed",
+      "missingEvidence": "Fresh browser/server runs needed at exact 7.5 candidate. Controlled loss and Playwright viewport are not real PWA OS restart/device acceptance.",
+      "criteria": [
+        {
+          "id": "offline-note-reopen-create-loses-receipt-but-visible-once",
+          "roles": [
+            "JOURNALIST",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-personal-note-receipt.spec.ts",
+            "blob": "cafc3e7a9730e37ed5275c645281bba31e2b4485",
+            "title": "a private note created after an offline PWA reopen appears exactly once in the normal notes view after a lost receipt"
+          },
+          "expected": "Reopen PWA while disconnected, explicitly queue a private note, lose the committed receipt and retry. When normal notes is reconciled, one row is visible to author and absent for colleague."
+        },
+        {
+          "id": "offline-note-conflict-keeps-original-and-explicit-copy-only",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-personal-note-receipt.spec.ts",
+            "blob": "cafc3e7a9730e37ed5275c645281bba31e2b4485",
+            "title": "keeps both versions of a private offline note edit until its owner explicitly saves a copy"
+          },
+          "expected": "Local offline edit conflicts with another version; preserve both before approval, then exactly one separate copy only on explicit owner action, with both notes discoverable."
+        },
+        {
+          "id": "offline-note-reconcile-holds-draft-on-mismatched-ack",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/offlinePersonalNoteReconcile.test.ts",
+            "blob": "d868e259ccc4f7863b58a1a75957b110b4908123",
+            "title": "does not erase a pending note or refresh another workspace on mismatched acknowledgement"
+          },
+          "expected": "Wrong receipt or workspace binding preserves pending note and does not refresh foreign workspace. This fixture mocks local state/transport, not end-to-end physical database switching."
+        }
+      ]
+    },
+    {
+      "id": "offline-tasks-achievements-reconnect",
+      "scopeIds": [
+        "F01"
+      ],
+      "surface": "المهام وسجل العمل → تجهيز الجهاز / الاستئناف بعد انقطاع الشبكة",
+      "status": "proposed",
+      "missingEvidence": "Exact browser run still required, no whole offline feature inventory, not W04 cross-account or A06 worker process. Report synthetic latency and actual server row count, not delivery status alone.",
+      "criteria": [
+        {
+          "id": "offline-reconnect-task-one-save-from-compact-workspace",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-360"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/mobile-offline-forms.spec.ts",
+            "blob": "1106a5592631e0410dadc78bacea7199875333f3",
+            "title": "mobile task stays actionable offline and the queued write reaches the server once"
+          },
+          "expected": "Compact offline task controls remain actionable, save stays pending until reconnect, queued write produces one durable server result."
+        },
+        {
+          "id": "offline-reconnect-achievements-lost-first-receipt-keep-independent-records",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/mobile-offline-forms.spec.ts",
+            "blob": "1106a5592631e0410dadc78bacea7199875333f3",
+            "title": "work log retries a lost first receipt without blocking or merging a second offline achievement"
+          },
+          "expected": "The first lost receipt retries without blocking the second independent local record; both retain distinct effects and confirmed saved projections."
+        },
+        {
+          "id": "offline-required-reference-remains-draft-until-owner-attaches",
+          "roles": [
+            "JOURNALIST",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-achievement-required-reference.spec.ts",
+            "blob": "0d311bed61e1461411b30dd1ed2f94e3c0e144aa",
+            "title": "an offline achievement with a required attachment stays a draft until its owner completes it"
+          },
+          "expected": "Reconnect alone never writes an incomplete achievement requiring attachment. Owner selects an authorized reference, then explicit queue/reconnect persists exactly one fully-linked result and retires only that draft."
+        }
+      ]
+    },
+    {
+      "id": "offline-existing-task-edit-exact-replay",
+      "scopeIds": [
+        "G01"
+      ],
+      "surface": "/tasks/:id → تحرير مهمة موجودة → مسودة / تأكيد المزامنة",
+      "status": "proposed",
+      "missingEvidence": "Require separate exact-candidate Browser(SQLite) and server(SQLite/PostgreSQL) proofs. No worker/process restart, arbitrary team/offline edits, or ordinary employee cross-role claim from admin browser fixture.",
+      "criteria": [
+        {
+          "id": "offline-existing-task-edit-reuses-id-and-exact-receipt",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-task-edit.spec.ts",
+            "blob": "39f98d5f534a905a93fb9bcc92c816f984747ccc",
+            "title": "edits an already-open assigned task offline and recovers its exact save receipt"
+          },
+          "expected": "Edit already-open task while disconnected, lose confirmation after commit, retry same operation and reopen same URI. One row and one version increment; cleared only after confirmed save."
+        },
+        {
+          "id": "offline-task-old-confirmation-does-not-clear-newer-draft",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-task-edit.spec.ts",
+            "blob": "39f98d5f534a905a93fb9bcc92c816f984747ccc",
+            "title": "a delayed offline task confirmation does not clear a newer unsent draft"
+          },
+          "expected": "Delay confirmation while typing subsequent draft. First success preserves newer text and performs no extra write; explicit later save uses new request ID, current base revision and one next revision."
+        },
+        {
+          "id": "offline-existing-task-receipt-fenced-by-workspace-and-revision",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/offlineTaskReceipt.test.ts",
+            "blob": "8c8d50e88fa0a4324bdc9e2d3d03f61840dabef7",
+            "title": "confirms an existing task edit once after a lost reply and protects newer revisions and its workspace"
+          },
+          "expected": "Lost-reply retry returns same committed edit with no extra revision; altered or foreign workspace replay cannot overwrite newer task state."
+        }
+      ]
+    },
+    {
+      "id": "T09-request-episode-binding-offline-eviction",
+      "scopeIds": [
+        "T09"
+      ],
+      "surface": "/requests/:id → الحلقة المرتبطة / /episodes/:id",
+      "status": "proposed",
+      "missingEvidence": "Exact candidate Chromium viewport verification and independent client runner pending. Scope is a request-only episode object and routing control, not all source links or media playback. Distinguish simulated browser disconnect from service reachability.",
+      "criteria": [
+        {
+          "id": "t09-request-only-episode-evicts-on-browser-disconnect",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/client/requestEpisodeOffline.test.ts",
+            "blob": "5e876900eb2ef90bd3bf38d267527e38e29e7d01",
+            "title": "drops the request-only episode on browser disconnect even when background sync was already offline"
+          },
+          "expected": "Client drops temporary request-only episode on browser disconnect even if sync already reports offline; no permanent content eviction from unrelated entities."
+        },
+        {
+          "id": "t09-request-episode-opens-only-authorized-id-and-evicts-after-revocation",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/request-episode-reference.spec.ts",
+            "blob": "f1cddb0653973f1d8a6cb4ed44702b0d161e8394",
+            "title": "request opens the exact authorized off-page episode at"
+          },
+          "expected": "Request opens the exact authorized off-page episode without write. Wrong/foreign or no-longer-authorized target is hidden or routes back; selected branches verify reconnect/reopen and revoke/delete behavior, no persisted episode changes."
+        }
+      ]
+    },
+    {
+      "id": "T08-opt-in-transfer-server-only",
+      "scopeIds": [
+        "T08"
+      ],
+      "surface": "/api/v1/shift-handovers/:publication/transfer-offers + accept",
+      "status": "proposed",
+      "missingEvidence": "Feature must stay off by default. Enable only in isolated fixture; acceptance is not deployment approval. Storage reopen does not certify worker restart, actual push/email, or real roles beyond fixture.",
+      "criteria": [
+        {
+          "id": "t08-nonoptin-offers-unavailable",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/shiftHandoverTransfer.test.ts",
+            "blob": "bc678dce6f9f3d8fb9b48c3f28e65fe88d90a737",
+            "title": "keeps offers unavailable when the server flag is not explicitly enabled"
+          },
+          "expected": "Without explicit opt-in, offer issuance returns 404. Verify discovery separately; this negative request does not itself test discovery or activation state in production."
+        },
+        {
+          "id": "t08-ack-is-not-transfer-and-acceptance-idempotent",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/shiftHandoverTransfer.test.ts",
+            "blob": "bc678dce6f9f3d8fb9b48c3f28e65fe88d90a737",
+            "title": "accepts only an explicitly offered task once; reading and acknowledgement transfer nothing"
+          },
+          "expected": "Opening/acknowledging publication does not transfer, direct unauthorized sync cannot transfer, only named offeree can accept one offered task. Concurrent accepts share receipt; increment version and log once; unselected task untouched; due date stays and no reminders/push/email copied."
+        },
+        {
+          "id": "t08-accept-current-eligibility-expiry-roster-and-version",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/shiftHandoverTransfer.test.ts",
+            "blob": "bc678dce6f9f3d8fb9b48c3f28e65fe88d90a737",
+            "title": "fails closed for a different station, expired or stale task, roster rotation, and revoked issuer/recipient access"
+          },
+          "expected": "Reject foreign station, stale task revision, expired offer, changed roster or withdrawn issue/recipient authority without transferring or exposing scoped record."
+        },
+        {
+          "id": "t08-consented-transfer-one-durable-receipt-after-reopen",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/shiftHandoverTransfer.test.ts",
+            "blob": "bc678dce6f9f3d8fb9b48c3f28e65fe88d90a737",
+            "title": "persists explicit consent across a real reopen without copying old reminders or accepting revoked eligibility"
+          },
+          "expected": "Withdraw recipient eligibility and check no effect; restore eligible permission then accept. Native storage closes/reopens at same installation, repeated accept returns original receipt and exactly one task revision/audit; deadline unchanged, prior reminders gone."
+        }
+      ]
+    },
+    {
+      "id": "T08-scoped-discovery-explicit-consent-ui",
+      "scopeIds": [
+        "T08"
+      ],
+      "surface": "/roster?tab=handover → عرض مسؤولية مهمة → اقبل المسؤولية",
+      "status": "proposed",
+      "missingEvidence": "Independent browser gate even if T08 server passed. Browser widths are simulated; enable the feature flag only for dedicated test server, no change to deployed default.",
+      "criteria": [
+        {
+          "id": "t08-discovers-only-valid-scoped-offers-and-issuer-candidates",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/shiftHandoverTransfer.test.ts",
+            "blob": "bc678dce6f9f3d8fb9b48c3f28e65fe88d90a737",
+            "title": "discovers exact participant offers and authorized issuer candidates without exposing expired or revoked offers"
+          },
+          "expected": "Issuer candidates and recipients receive only role-suitable active current offers; unauthorized sibling/foreign, expired and revoked rows are absent."
+        },
+        {
+          "id": "t08-browser-consent-focus-and-only-one-selected-task",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/shift-handover-transfer.spec.ts",
+            "blob": "210117b2b1b90a6fb0e5a467629fbe7a2be43483",
+            "title": "offers and explicitly accepts a single handover task at"
+          },
+          "expected": "Pending offer appears for intended recipient, sibling has none, confirming handover receipt separately leaves task assigned to original. Explicit accept confirms deadline/reminder behavior and safe focus; only the offered task changes owner."
+        }
+      ]
+    },
+    {
+      "id": "W03-notification-peek-snapshot-and-identity",
+      "scopeIds": [
+        "W03"
+      ],
+      "surface": "/alerts → معاينة المهمة؛ /api/v1/data/references",
+      "status": "proposed",
+      "missingEvidence": "Does not claim broader G03, SSE or all notification types; tests cover scoped task previews and browser CUA-like behavior with Playwright. Run server/browser evidence separately.",
+      "criteria": [
+        {
+          "id": "w03-notification-snapshots-never-escape-current-authority",
+          "roles": [
+            "SUPPORT_SERVICES"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/taskNotificationPeekPrivacy.test.ts",
+            "blob": "b21b594bbe94d13313abd49b86c86e4e972c4d61",
+            "title": "omits stored task notice snapshots from bootstrap and changes while exact task references obey current assignment"
+          },
+          "expected": "Bootstrap, incremental feed and read receipt omit stored title/body, visible generic row remains. Exact reference requires current assignment, preserving stored audit; expired ack blocked."
+        },
+        {
+          "id": "w03-exact-reference-bound-to-server-db-and-actor",
+          "roles": [
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/taskNotificationPeekPrivacy.test.ts",
+            "blob": "b21b594bbe94d13313abd49b86c86e4e972c4d61",
+            "title": "binds scoped exact references to the current server database and authenticated actor even for the same task id"
+          },
+          "expected": "Equal task ID under wrong DB/actor gets uniform 409 without title; exact authorized binding returns matching scoped material."
+        },
+        {
+          "id": "w03-compact-peek-fresh-stable-and-read-only",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/task-notification-peek.spec.ts",
+            "blob": "35bf3466fa17721ee5d6bf0759df46ffd7526ed4",
+            "title": "at 390px the task peek fetches a scoped fresh record without moving, mutating or exposing the snapshot"
+          },
+          "expected": "Preview obtains fresh authorized record without navigation or mutation; historic snapshot does not appear."
+        },
+        {
+          "id": "w03-revocation-clears-open-preview-and-returns-keyboard-focus",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/task-notification-peek.spec.ts",
+            "blob": "35bf3466fa17721ee5d6bf0759df46ffd7526ed4",
+            "title": "desktop keeps keyboard focus and removes the open preview and historic titles after permission is revoked"
+          },
+          "expected": "Loss of permission while preview open removes title and historical title, remains in alerts and retains keyboard context."
+        }
+      ]
+    },
+    {
+      "id": "graphics-operations-history",
+      "scopeIds": [],
+      "surface": "/breaking → سجل الجرافيك؛ GET /api/v1/cg/:station/history",
+      "status": "proposed",
+      "missingEvidence": "Express history fixture mocks bridge transport, and browser stubs service. Production visibility or actual command execution is not demonstrated; never operate a real bridge to gather proof.",
+      "criteria": [
+        {
+          "id": "graphics-history-audit-sanitized-per-station-actor-action",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cgHistory.test.ts",
+            "blob": "20a778a230fdcd01a55fe81ad945a5785ff31a61",
+            "title": "lists sanitized graphics audit by station, actor and action without mistaking bridge acceptance for visibility"
+          },
+          "expected": "Audit distinguishes preview, accepted but unconfirmed visibility and failure; actor cannot be forged, private tokens/content and transport errors never surface. Scope/station filters, pagination and station redaction work; history read sends no bridge command."
+        },
+        {
+          "id": "graphics-history-responsive-readonly-station-switch",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-320",
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/cg-operation-history.spec.ts",
+            "blob": "3703496fefa662a4f215b00b18b79590fe858bcc",
+            "title": "graphics history is read-only, responsive, and does not merge stations"
+          },
+          "expected": "History panel remains RTL and in viewport, describes ‘bridge accepted’ without saying ‘appeared on air’; station change clears earlier station entries, empty state works, GET-only requests."
+        }
+      ]
+    },
+    {
+      "id": "web-push-quiet-digest",
+      "scopeIds": [],
+      "surface": "تنبيهاتي ← ملخص هادئ؛ synthetic notification dispatcher",
+      "status": "proposed",
+      "missingEvidence": "Server/browser rerun on exact candidate with provider mocked. Accepted push payload does not establish device delivery/sound; no default opt-in on initial profile or activation in production.",
+      "criteria": [
+        {
+          "id": "quiet-digest-preference-owner-validation",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/quietPushDigest.test.ts",
+            "blob": "bb7d1b230bbe62c001b2aa3796753ad5e9614d21",
+            "title": "validates the quiet-push mode only for the account owning those preferences"
+          },
+          "expected": "Preference-validation unit accepts valid mode for the owner only and rejects cross-account or invalid mode without side effects; not HTTP authorization by itself."
+        },
+        {
+          "id": "quiet-digest-optional-setting-persists",
+          "roles": [
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/push-quiet-hours-digest.spec.ts",
+            "blob": "f6f8c8407e2f5db24caaeda143ec14ade8c0b902",
+            "title": "quiet hours digest is an opt-in preference saved on the server and restored on reload"
+          },
+          "expected": "Default remains non-digest, account opts in explicitly and selection is persisted on server and still visible after reload."
+        },
+        {
+          "id": "quiet-digest-restarts-revalidates-private-and-urgent",
+          "roles": [],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/quietPushDigest.test.ts",
+            "blob": "bb7d1b230bbe62c001b2aa3796753ad5e9614d21",
+            "title": "persists an opt-in overnight digest, keeping urgent/default behavior and revalidating records at release"
+          },
+          "expected": "Urgent bypass preserves urgent payload and expiration; digest waits through overnight and store reopen, then groups only currently eligible unread private-safe counts for each entitled user, with no content leakage or resend."
+        },
+        {
+          "id": "quiet-digest-fallback-hour-ends-once",
+          "roles": [],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/quietPushDigest.test.ts",
+            "blob": "bb7d1b230bbe62c001b2aa3796753ad5e9614d21",
+            "title": "holds through both occurrences of a repeated local hour and releases once after quiet hours"
+          },
+          "expected": "Fake clock covers both occurrences of repeated local hour with no send, and outside quiet period exactly one mocked send."
+        },
+        {
+          "id": "quiet-digest-expiry-optout-provider-ambiguity-no-repeat",
+          "roles": [],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/quietPushDigest.test.ts",
+            "blob": "bb7d1b230bbe62c001b2aa3796753ad5e9614d21",
+            "title": "expires old claims, discards opted-out references, and never retries an ambiguous provider response"
+          },
+          "expected": "Expire old claims, suppress disabled recipients, and do not try again after ambiguous mocked provider outcome."
+        }
+      ]
+    },
+    {
+      "id": "web-push-safe-badge-and-navigation",
+      "scopeIds": [],
+      "surface": "أيقونة التطبيق عند تبديل الحساب؛ فتح إشعار Service Worker",
+      "status": "proposed",
+      "missingEvidence": "Badge browser test mocks badge APIs and Worker VM intercepts navigation; require a separate training device run for actual installation badge/browser handoff behavior, not a claim about every OS.",
+      "criteria": [
+        {
+          "id": "pwa-badge-account-switch-no-stale-count",
+          "roles": [
+            "EDITOR",
+            "MEDIA"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-badge-api-mock"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/app-icon-badge.spec.ts",
+            "blob": "d375e60037a49815d8d0edb8940869e443a2114b",
+            "title": "app icon clears on logout, follows the next account and clears at zero:"
+          },
+          "expected": "On logout reset surviving badge count; next account gets own unread count, read-to-zero clears it; unsupported browser badge API performs no writes. Run every named fixture mode."
+        },
+        {
+          "id": "pwa-badge-late-write-cannot-resurrect-cleared-count",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-badge-api-mock"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/app-icon-badge.spec.ts",
+            "blob": "d375e60037a49815d8d0edb8940869e443a2114b",
+            "title": "an in-flight old account icon write cannot outlast the logout clear"
+          },
+          "expected": "Force older account badge write to complete after logout: clear wins and old value cannot survive."
+        },
+        {
+          "id": "pwa-worker-path-containment-new-and-older-notification",
+          "roles": [],
+          "engines": [],
+          "devices": [
+            "service-worker-vm"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/client/pushWorker.test.ts",
+            "blob": "43dabe010a9d8e6a829af35565fcc4f15d93c217",
+            "title": "contains an untrusted push path"
+          },
+          "expected": "VM harness loads public worker. Protocol-relative, slash-backslash and external URLs are contained to same-origin root. Also run companion exact internal conversation-link and legacy click-validation tests in the same file."
+        }
+      ]
+    },
+    {
+      "id": "urgent-assignment-explicit-receipt",
+      "scopeIds": [],
+      "surface": "المهام ← تأكيد الاستلام؛ POST /api/v1/notifications/:id/acknowledge",
+      "status": "proposed",
+      "missingEvidence": "Acceptance is receipt only, not delivery or completion, and independent of opt-in escalation. No OS-specific mobile result. Use named fixture roles only.",
+      "criteria": [
+        {
+          "id": "urgent-explicit-receipt-authorized-idempotent-and-audited",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/notificationAcknowledgment.test.ts",
+            "blob": "c010bd012caa3bd34356da32c9506881b14bc7aa",
+            "title": "accepts one explicit receipt from the current authorized recipient, never from generic read or another account"
+          },
+          "expected": "Receipt belongs to eligible recipient only; a generic mark-read, payload-manufactured stamp and other account cannot satisfy it. Concurrent accept reserves deterministic stored receipt and one audit record; stale or deleted access fails closed."
+        },
+        {
+          "id": "urgent-reporter-receipt-keeps-separate-assignment-effects",
+          "roles": [
+            "SUPER_ADMIN",
+            "EDITOR",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/scoped-assignment-execution.spec.ts",
+            "blob": "d5afbd40b20aa307a20b5407ff336ab19ae517a6",
+            "title": "a scoped reporter confirms receipt and records a partial delivery visible to the manager"
+          },
+          "expected": "Role-scoped reporter sees the required explicit receipt and performs it independently from partial delivery. Manager receives only authorized partial output, without treating receipt as delivery by itself."
+        }
+      ]
+    },
+    {
+      "id": "notification-escalation",
+      "scopeIds": [],
+      "surface": "استحقاق إقرار تكليف عاجل / استلام مناوبة → تنبيه داخلي للمشرف الحالي",
+      "status": "proposed",
+      "missingEvidence": "Opt-in isolated configuration only. In-app notification is not delivery via push/mail or worker failover; real provider and production escalation settings must remain untouched.",
+      "criteria": [
+        {
+          "id": "escalation-default-off-keeps-ordinary-urgent-notification",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/receiptEscalation.test.ts",
+            "blob": "1582b59868139f7619456df5b2015a1f04f957a3",
+            "title": "keeps an actual urgent assignment unqueued when escalation is not configured"
+          },
+          "expected": "Without configuration, urgent assignment still creates ordinary notification but never creates escalation queue/in-app escalation."
+        },
+        {
+          "id": "escalation-opted-in-once-to-current-scoped-lead",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/receiptEscalation.test.ts",
+            "blob": "1582b59868139f7619456df5b2015a1f04f957a3",
+            "title": "escalates only opted-in unacknowledged urgent assignments once to the current scoped lead"
+          },
+          "expected": "No escalation for acknowledged or ineligible item; after grace, exactly one in-app-only notification to current scoped lead after recheck and store reopen, with a specific authorized task link."
+        },
+        {
+          "id": "escalation-closed-assignment-consumes-work-without-send",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/receiptEscalation.test.ts",
+            "blob": "1582b59868139f7619456df5b2015a1f04f957a3",
+            "title": "consumes a closed assignment once without attempting an escalation, including after SQLite reopen"
+          },
+          "expected": "Queued closed assignment remains unprocessed before due time, then retires exactly once as skipped with stable receipt/audit after SQLite reopen; no attempt to notify."
+        },
+        {
+          "id": "escalation-handover-receiving-shift-and-unambiguous-lead",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/receiptEscalation.test.ts",
+            "blob": "1582b59868139f7619456df5b2015a1f04f957a3",
+            "title": "uses a real handover receipt, stops on ambiguous supervisors, and waits for the receiving shift"
+          },
+          "expected": "Wait for receiving shift, suppress acknowledged handover and stop if lead ambiguous; exact current lead receives one generic in-app notification without note content."
+        }
+      ]
+    },
+    {
+      "id": "W13-optional-draft-title-compensation",
+      "scopeIds": [
+        "W13"
+      ],
+      "surface": "News draft title-only server compensation; editor versions panel is read/restore-to-local unless separately approved",
+      "status": "proposed",
+      "missingEvidence": "This is a narrow optional opt-in fixture, not general undo, dormant production activation or approval of original W13 action catalog. Existing browser test loads an old version into local form only; it does not expose or execute a server compensation button.",
+      "criteria": [
+        {
+          "id": "w13-own-title-eligibility-inspection-is-readonly",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/newsDraftUndo.test.ts",
+            "blob": "cfc6098fcb999f06f69877b484341d865e09d1ec",
+            "title": "inspects own title eligibility without reserving a receipt, taking a lock or changing data"
+          },
+          "expected": "Only the actor with current eligibility can inspect the exact revision pair; old revision, wrong owner, active lock or failed checks cause no mutation. Inspection takes no lock, stores no receipt, changes no history."
+        },
+        {
+          "id": "w13-title-compensation-real-lost-ack-idempotent",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/newsDraftUndoTransport.test.ts",
+            "blob": "14aab232ab1e3efe60d182b254ad8070b677ed11",
+            "title": "replays a truly lost title-undo receipt at concurrent ingress and serializes distinct operator requests"
+          },
+          "expected": "Force real response loss after commit; retry same request gives same receipt, one revision and audit with title-only change. Distinct concurrent operators give one success and one conflict; revoke ability to replay and no notifications emitted."
+        },
+        {
+          "id": "w13-dormant-or-ineligible-compensation-refuses-no-effect",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/newsDraftUndo.test.ts",
+            "blob": "cfc6098fcb999f06f69877b484341d865e09d1ec",
+            "title": "denies disabled, non-owner/revoked, stale and mixed dependent changes"
+          },
+          "expected": "Flag-off, non-owner, revoked access, stale revision or mixed changes are rejected without mutating draft or audit; no production feature-flag change."
+        },
+        {
+          "id": "w13-loading-editor-history-is-not-server-undo",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/news-draft-undo-history.spec.ts",
+            "blob": "28a5d5f4da6f236427bf8c58c6f799e5629882eb",
+            "title": "news history preserves unsaved typing and loads a clean prior draft without reversing server state"
+          },
+          "expected": "Version preview retains unsaved text and can load an old version into local editor, without reversing durable server state. Keep this contrast as UI evidence, not acceptance of a mounted compensation control."
+        }
+      ]
+    },
+    {
+      "id": "I-assistant-read-source-workspace",
+      "scopeIds": [
+        "I01",
+        "I02"
+      ],
+      "surface": "المساعد في مساحة العمل؛ contextual source and authenticated read endpoint",
+      "status": "proposed",
+      "missingEvidence": "No feature activation, external AI provider, write path, Q&A outside narrow intents or real deployment evidence. Distinguish client UI interceptor vs real authorization endpoint; run both against the exact candidate.",
+      "criteria": [
+        {
+          "id": "assistant-read-bound-to-current-actor-db-and-source",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/assistantReadRouter.test.ts",
+            "blob": "b294f273db5445ea96d591c87fba822f40c7f346",
+            "title": "binds a scoped assistant response to the current actor/database and rechecks record access after an Arabic preview"
+          },
+          "expected": "Exact authenticated actor/DB binding required, mismatch rejected before disclosing facts, revoked source becomes unavailable after Arabic preview without fallback exposing the record."
+        },
+        {
+          "id": "assistant-disabled-by-default-no-answer-endpoint",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/assistantReadRouter.test.ts",
+            "blob": "b294f273db5445ea96d591c87fba822f40c7f346",
+            "title": "advertises disabled without opening the answer endpoint by default"
+          },
+          "expected": "Server defaults disabled and refuses read endpoint without opt-in; optional availability is not a production claim."
+        },
+        {
+          "id": "assistant-ui-source-links-station-time-and-focus",
+          "roles": [
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/workspace-assistant.spec.ts",
+            "blob": "4f82aac4640fc6eb01b9eacfc2502fcfdfd85513",
+            "title": "dashboard assistant uses checks and linked facts at"
+          },
+          "expected": "Role-conditioned assistant view shows station time and authorized source links, responds from fixture, supports focus/close and does not overflow. Presentation fixture not server auth proof."
+        },
+        {
+          "id": "assistant-workspace-switch-does-not-show-foreign-late-response",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/client/workspaceAssistantScope.test.ts",
+            "blob": "7a93595da07fe01c3f3560ba823aa67f3031d2d2",
+            "title": "declines a response from another database and a delayed result after the account switches"
+          },
+          "expected": "Client runner discards wrong database scope and stale in-flight result after account switch instead of showing facts. Mocked helper context separate from role-matched server route."
+        }
+      ]
+    },
+    {
+      "id": "T01-count-provenance-prefilter",
+      "scopeIds": [
+        "T01"
+      ],
+      "surface": "سجل العمل ← سجل إنجازاتي والتقرير scoped work-log counts",
+      "status": "proposed",
+      "missingEvidence": "Count criteria only; chart presentation, operational-task report C05, bridge provider operations, and actual exported artifact review outside this leaf set. If the test also covers workbook output, do not give this leaf C05 credit. Need current head independent DB artifacts.",
+      "criteria": [
+        {
+          "id": "t01-verified-task-and-linked-manual-dedup-with-visible-rows",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/workLogCounts.test.ts",
+            "blob": "5d65d384ebaa9a74c50cd5781f03cbd0665de55f",
+            "title": "counts a confirmed task and its linked same-day manual record once without hiding either row"
+          },
+          "expected": "A trusted same-day link preserves both visible records but counts unique confirmed delivery once. Apply authorization/provenance before display filters and retain counted subtotal across explicit representative/filter selection; no flattening totals into number of displayed rows."
+        },
+        {
+          "id": "t01-distinct-photo-deliveries-not-collapsed",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/workLogCounts.test.ts",
+            "blob": "5d65d384ebaa9a74c50cd5781f03cbd0665de55f",
+            "title": "keeps two genuinely separate automatic deliveries linked to a photography form on the same day"
+          },
+          "expected": "Two separately identified automatic deliveries stay separate despite sharing date and photography form; check distinct workLog completion rows and count."
+        },
+        {
+          "id": "t01-provenance-representative-survives-display-filter-safely",
+          "roles": [
+            "JOURNALIST",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/workLogCounts.test.ts",
+            "blob": "5d65d384ebaa9a74c50cd5781f03cbd0665de55f",
+            "title": "keeps the historical photo representative unless display filters would hide both records"
+          },
+          "expected": "Filters can swap visible representative when hiding both would lose the count; preserve trusted pre-filter counted subtotal in personal and managed view with correct visible records."
+        }
+      ]
+    },
+    {
+      "id": "table-column-resize-mouse-touch",
+      "scopeIds": [
+        "W14",
+        "table-column-resize-news-and-worklog-slice"
+      ],
+      "surface": "Desktop news/tasks/work-log table sizing; companion compact news/work-log touch slice",
+      "status": "proposed",
+      "missingEvidence": "No physical phone browser or blanket all-column claim; mouse+keyboard desktop is here, Chromium touch slice has separate wave 3 acceptance evidence ID. Do not double count it. Validate full requested surfaces after exact baseline.",
+      "criteria": [
+        {
+          "id": "table-desktop-rtl-mouse-resize-persist-and-reset-no-sort-change",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-1440",
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/table-sizing.spec.ts",
+            "blob": "54e603afccc9175bd8e4592b2436ed4d8a5b0c26",
+            "title": "news columns and rows resize in RTL, remember their sizes and reset on double-click"
+          },
+          "expected": "Desktop news mouse resize retains sorting and selected priority, remembers width/row sizing and supports double-click reset; at compact width incompatible column hidden without document overflow."
+        },
+        {
+          "id": "table-desktop-keyboard-resize-and-per-table-persistence",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/table-sizing.spec.ts",
+            "blob": "54e603afccc9175bd8e4592b2436ed4d8a5b0c26",
+            "title": "list sizing is independent per table and work-log rows and task columns support the keyboard"
+          },
+          "expected": "Keyboard resize works for task columns and work-log row sizing; persisted sizing remains isolated per table and doesn't affect ongoing record creation."
+        }
+      ]
+    },
+    {
+      "id": "C05-role-scoped-task-export-parity",
+      "scopeIds": [
+        "C05"
+      ],
+      "surface": "تقارير المهام التشغيلية → تضييق الفترة والمحطة → CSV / معاينة الطباعة",
+      "status": "proposed",
+      "missingEvidence": "Fixture route and real-session test are independent. No native desktop Save As or XLSX guarantee: Work Log XLSX is a different report. Exact candidate browser proof needed.",
+      "criteria": [
+        {
+          "id": "c05-reviewed-role-filtered-values-match-csv-and-print",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390",
+            "browser-simulated-1440"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/operational-task-export-parity.spec.ts",
+            "blob": "639b2b4c689b24a8bf915c0c6df1950a55acfcd7",
+            "title": "CSV and print match the reviewed operational report: "
+          },
+          "expected": "For both admin and staff fixture views, use exactly reviewed period and station, exclude masked records/forbidden reasons and verify CSV/printed preview carries the same allowed aggregates and human-facing values."
+        },
+        {
+          "id": "c05-real-two-scope-post-review-revocation-denies-export",
+          "roles": [
+            "SUPER_ADMIN",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/operational-task-export-live-authority.spec.ts",
+            "blob": "cf6daf986f1b4b07ac9aa6324dae62c7efd7d047",
+            "title": "two real station scopes: reviewed CSV and print agree and a revoked role cannot export its old snapshot"
+          },
+          "expected": "Real distinct synthetic station grants: reviewed report agrees with actual downloaded CSV and print frame, and when authority changes after preview, old snapshot export must be refused."
+        }
+      ]
+    },
+    {
+      "id": "W04-task-scope-and-private-audio-recovery",
+      "scopeIds": [
+        "W04"
+      ],
+      "surface": "تبويبات المهمة المثبتة؛ نقل مرفق صوتي خاص من محادثة إلى مسودة",
+      "status": "proposed",
+      "missingEvidence": "These witnesses protect two distinct surfaces. No single fixture proves that an unsent microphone/audio draft survives reload and role/DB switch; require a new dedicated recovery fixture preserving author bytes in correct workspace and refusing cross-account or post-revocation restoration before claiming that aspect. Required, not yet witnessed: Unsaved private audio recording must be restorable by author after reload, with bytes verified, but must not reappear under a different actor/database or after scope revocation. No executable exact witness was found; define and run a synthetic browser/media fixture before marking accepted.",
+      "criteria": [
+        {
+          "id": "w04-exact-tab-refs-hide-foreign-and-evict-deleted-task",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-390"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/task-workspace-tabs.spec.ts",
+            "blob": "4075460aaf8420074bfcc8cd747d350451657f39",
+            "title": "pins two exact task references without restoring private data or an editing action"
+          },
+          "expected": "Only task IDs persist per scoped owner; exact authorized task opens on reload, no old title leaks, no edit/write restored, different account sees no pins, deleted task is pruned."
+        },
+        {
+          "id": "w04-message-private-audio-remains-scoped-in-draft",
+          "roles": [
+            "SUPER_ADMIN",
+            "EDITOR",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/messageActions.test.ts",
+            "blob": "6b339d6c83d36c73c96bcdefdaf2b3133f93f02f",
+            "title": "stamps the source and sender while keeping a promoted chat attachment private"
+          },
+          "expected": "Synthetic WAV attachment promotion is idempotent to the correct editor/draft, preserves canonical provenance, is not listed publicly, denies other accounts and revokes media open after authority changed. This is stored attachment, not local unsent recording recovery."
+        }
+      ]
+    },
+    {
+      "id": "worklog-status-charts",
+      "scopeIds": [],
+      "surface": "تقارير سجل العمل → التحليل → سجلات العمل حسب الحالة",
+      "status": "proposed",
+      "missingEvidence": "Chart role/isolation/accessibility on exact candidate still needs execution; source test basis is representative. Chart measures statuses of records, not unique counted achievements or operational-task charts.",
+      "criteria": [
+        {
+          "id": "worklog-chart-status-projection-keeps-actual-localized-categories",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/shared/workLogStatusChart.test.ts",
+            "blob": "c5a07ede29a19dc94bb89df566cdebe2c8e47cc9",
+            "title": "projects only actual status codes and Arabic labels from the full applied report"
+          },
+          "expected": "Map only actual authorized report statuses with Arabic labels and exact input totals, without extras."
+        },
+        {
+          "id": "worklog-chart-counted-achievement-and-record-denominators-distinct",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/shared/workLogStatusChart.test.ts",
+            "blob": "c5a07ede29a19dc94bb89df566cdebe2c8e47cc9",
+            "title": "distinguishes two status records linked to one counted achievement"
+          },
+          "expected": "Two input status records tied to a unique counted achievement remain separate status counts; source totals must not imply duplicate achievement."
+        },
+        {
+          "id": "worklog-chart-rendered-scoped-filter-and-empty-state",
+          "roles": [
+            "SUPER_ADMIN",
+            "DEPARTMENT_HEAD_FIXTURE",
+            "DEPARTMENT_MEMBER_FIXTURE"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [
+            "browser-simulated-360"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/work-log-department-review.spec.ts",
+            "blob": "b234e053648d7e334bf3a4bbc72b9f21a204d4dd",
+            "title": "department heads can return and approve achievements only in their own station scope"
+          },
+          "expected": "Only relevant subassertions count: chart anchor is reachable, state is empty when scope/filter yields zero, authorized local pending record contributes one, other station title never appears and hidden/invalid report has no figure."
+        }
+      ]
+    },
+    {
+      "id": "offline-all-actions-capability-inventory",
+      "scopeIds": [],
+      "surface": "العمل دون اتصال → أقسام العمل وإتاحة الأفعال بالجلسة",
+      "status": "proposed",
+      "missingEvidence": "No source witness of a complete cross-module capability inventory was found. Exact baseline OfflinePersonalPanel.tsx blob e64b66c5814085dbb2dd70102a5c5f9b2b3ce756 enumerates only routes supported by the personal panel. Require a reviewed action-by-action matrix across workspace, newsroom, production, media, handover/admin: explicit support/queue/read-only/unavailable, role, preparation, storage and reconnect evidence. Current slices cannot close the ID. Required, not yet witnessed: A reviewed capability matrix with an explicit per-action release mode and accepted candidate evidence or unsupported marker is required; candidate slices do not substitute. No authoritative complete inventory artifact was found in searched source/docs.",
+      "criteria": [
+        {
+          "id": "offline-inventory-baseline-personal-not-team-assign-or-publish",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-360"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/offline-task-edit.spec.ts",
+            "blob": "39f98d5f534a905a93fb9bcc92c816f984747ccc",
+            "title": "keeps personal offline sidebar separate from team assignment and publishing controls"
+          },
+          "expected": "Baseline representative: device-prepared offline session can create personal task, but no team assignment/offline publishing actions or misleading main route navigation are exposed."
+        },
+        {
+          "id": "offline-inventory-baseline-manifest-session-preparation-and-section",
+          "roles": [
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated-360"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/mobile-offline-forms.spec.ts",
+            "blob": "1106a5592631e0410dadc78bacea7199875333f3",
+            "title": "prepares the workspace at sign-in and opens the matching section after an offline reload"
+          },
+          "expected": "Baseline representative: a prepared synthetic session enters correct offline section on offline reload, not a manifest of every feature or proof on physical hardware."
+        }
+      ]
+    },
+    {
+      "id": "G03-recent-task-read-and-open-authorization",
+      "scopeIds": [
+        "G03"
+      ],
+      "surface": "المشغّل: السجلات الأخيرة → مرجع مهمة → فتح المهمة",
+      "status": "proposed",
+      "missingEvidence": "Recent references are not unified/typed search, SSE, export or `USE-G03`; keep original broad G03 open independent of this slice. Candidate should rerun exact source/browser evidence with authorized sibling and reassigned task.",
+      "criteria": [
+        {
+          "id": "g03-recents-resolve-only-hydrated-allowed-scope",
+          "roles": [],
+          "engines": [],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/client/recentRecordAccess.test.ts",
+            "blob": "04d15dfd309326352b68b91f9cebd024f7c2c68f",
+            "title": "never resolves cache values from a different or unhydrated scope, or through a denied screen"
+          },
+          "expected": "Reject stale or wrong workspace references and scope/route denial without restoring cached values."
+        },
+        {
+          "id": "g03-reassigned-recent-does-not-reveal-title-authorized-sibling-stays",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/recent-workspace-records.spec.ts",
+            "blob": "64155aeeea184f6e153bb45f038a2d5dd49cbce2",
+            "title": "a saved task in the launcher cannot reveal its cached name after reassignment; a permitted sibling remains"
+          },
+          "expected": "Current-role access rechecked after reassignment, old recent cannot expose task title or navigate to stale result; authorized sibling still resolves."
+        }
+      ]
+    },
+    {
+      "id": "archive-mashhad-paired-product",
+      "scopeIds": [
+        "G06",
+        "G07",
+        "I07"
+      ],
+      "surface": "أرشيف الوسائط داخل مدار + Mashhad private training adapter",
+      "status": "proposed",
+      "missingEvidence": "Tests in main use a synthetic local upstream. They do not authenticate deployed/published Mashhad partner state or jointly establish authorized content in either real application. Required, not yet witnessed: On explicit training versions of both apps, record partner SHA/capability gate, partner role mapping for two separately scoped employees, exact Arabic transcript/citation/time and private source link while authorized, refusal after revocation before preview/save/seek, no disclosure about inaccessible material, and live-system untouched.",
+      "criteria": [
+        {
+          "id": "mashhad-timed-attachment-unique-and-current-grant-on-playback",
+          "roles": [
+            "SUPER_ADMIN",
+            "EDITOR",
+            "SUPPORT_SERVICES"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/mediaArchiveIntegration.test.ts",
+            "blob": "2171a449b5987f3e7f4207fa21b27d39a9718ecb",
+            "title": "checks station and file permissions, keeps a unique timed attachment, and rechecks grants on playback"
+          },
+          "expected": "Synthetic upstream confirms station/file authorization, one correct timed attachment and fresh playback permission checks; no false claim of actual partner account acceptance."
+        },
+        {
+          "id": "mashhad-signed-arabic-citations-preserve-time-and-deny-revoked",
+          "roles": [
+            "EDITOR",
+            "SUPPORT_SERVICES",
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/archiveTranscriptContract.test.ts",
+            "blob": "d780a73dfd30634ce8cc36a99308834ad304aac9",
+            "title": "keeps signed Arabic transcript citations exact and read-only, and honors revoked archive access"
+          },
+          "expected": "Synthetic signed Arabic references retain correct allowed citation/time and remain read-only; undefined/revoked scope is refused without disclosing content, title, counts or mutation."
+        }
+      ]
+    },
+    {
+      "id": "bridge-user-authorization-rehearsal",
+      "scopeIds": [],
+      "surface": "مدار ↔ Bridge, simulated training station and captured audit",
+      "status": "proposed",
+      "missingEvidence": "Pinned local tests mock bridge transport/activation. No live station, on-air action, real Bridge account/employee agreement or delegated third-party receipt is proven. Required, not yet witnessed: Paired rehearsal must agree exact bridge/Madar versions and station matrices, assert editor save/preview-only and designated operator authority, review late revocation with no broadcast, and cross-check signed employee/station/request ID plus audit on both systems. Isolated training/dry-run only; never execute real broadcast.",
+      "criteria": [
+        {
+          "id": "bridge-mock-command-gate-admin-controls-audit-no-secret",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cgBridge.test.ts",
+            "blob": "b4894013dd0f3740b9482add84b6bcaaae9cb629",
+            "title": "keeps tokens server-side, gates playout, audits writes and documents confirmed work once"
+          },
+          "expected": "In the mounted boundary with stubbed transport, rejected operation never reaches partner, sensitive action requires permission, credentials aren't returned, and confirmed work creates only one documented record."
+        },
+        {
+          "id": "bridge-mock-linked-station-source-and-uncertain-outcomes",
+          "roles": [
+            "SUPER_ADMIN",
+            "JOURNALIST"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/cgBridge.test.ts",
+            "blob": "b4894013dd0f3740b9482add84b6bcaaae9cb629",
+            "title": "uses linked station identities and isolates capture files and uncertain air commands"
+          },
+          "expected": "Linked station identity remains scoped, capture cannot cross station and uncertain response doesn't become a confirmed air action. No on-air task or station command outside synthetic transport."
+        }
+      ]
+    },
+    {
+      "id": "F04-F06-current-revalidation",
+      "scopeIds": [
+        "F04",
+        "F05",
+        "F06"
+      ],
+      "surface": "External intake links, current connector diagnostics, AQ training receipt",
+      "status": "proposed",
+      "missingEvidence": "External private links use only disposable fixture tokens and same synthetic localhost; never copy raw links/tokens/report data into acceptance artifacts. F06 exact (#128) is separate, open, not merged and not a paired partner run. Required, not yet witnessed: Before accepting F06, require signed exact partner training versions, layered permissions/retry checks and joined management totals/Excel parity. Integration phase 1 simulated HTTP proofs must not stand for partner joint runs, approved organization scope or reports. F04/F05 proofs may pass separately without closing this aggregate.",
+      "criteria": [
+        {
+          "id": "f04-external-ticket-rechecks-issuer-at-redemption",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/externalIntake.test.ts",
+            "blob": "75471290ae99b205900fce6a6ea757ebe34cca09",
+            "title": "shares quotas across work and library links, and rechecks issuer permissions before accepting a file"
+          },
+          "expected": "With synthetic links within sandbox, confirm quota boundaries and revalidation: revoke issuer before accepting file, refused request returns no unauthorized source or durable output."
+        },
+        {
+          "id": "f04-intake-ticket-changed-or-expired-during-body",
+          "roles": [
+            "SUPER_ADMIN"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/externalIntake.test.ts",
+            "blob": "75471290ae99b205900fce6a6ea757ebe34cca09",
+            "title": "discards an in-flight work upload when its ticket is %s before the body finishes"
+          },
+          "expected": "For each changed/expired synthetic ticket case revalidate before acceptance/commit and discard staged work, no persisted attachment."
+        },
+        {
+          "id": "f05-signed-health-check-current-operator-only",
+          "roles": [
+            "SUPER_ADMIN",
+            "EDITOR"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/archiveConnectorDiagnostics.test.ts",
+            "blob": "51befa33ce8757e22a761d924dcab6fcc0ed5aa9",
+            "title": "reports only the requesting operator’s last healthy signed check and keeps the status endpoint read-only"
+          },
+          "expected": "Only requester can see their own last healthy verified synthetic connector check; status reads do not mutate the database, call connector again or reveal another operator."
+        },
+        {
+          "id": "f06-aq-isolated-signed-http-receipt-restart-and-ab-isolation",
+          "roles": [],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/aqTasksHttpPilot.test.ts",
+            "blob": "ebbb2f36bd47685e90845fcd162356116a475976",
+            "title": "proves signed full HTTP + SQLite receipt rollback, lost response, restart and A/B source isolation",
+            "commit": "695089aa8a04e84f60bd8f258887d73db0676bf2"
+          },
+          "expected": "On separate pinned #128 only: local training HTTP proves canonical retries, rollback/restart and A/B scope isolation. No production partner network or inclusion in main."
+        },
+        {
+          "id": "f06-aq-identical-native-pg-training-guarded",
+          "roles": [],
+          "engines": [
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/aqTasksHttpPilot.test.ts",
+            "blob": "ebbb2f36bd47685e90845fcd162356116a475976",
+            "title": "proves the identical full HTTP journey on native PostgreSQL without blocking the HTTP process",
+            "commit": "695089aa8a04e84f60bd8f258887d73db0676bf2"
+          },
+          "expected": "On separate pinned #128 only: require explicit native fixture and no skip; verify report proof separately. Do not apply legacy evidence at a different SHA."
+        }
+      ]
+    },
+    {
+      "id": "G03-typed-task-search-authorization",
+      "scopeIds": [
+        "G03",
+        "USE-G03"
+      ],
+      "surface": "/api/v1/data/task-launcher-search and launcher candidate branch",
+      "status": "proposed",
+      "missingEvidence": "Exact source main dataRead.ts blob 25c36a6421541660dadd508783d4e0250cc652c6 has current served route, while guarded candidate adapter is mounted within G03 synthetic rehearsal only. Existing authorization search cases do not prove a mounted indexed product route, complete supervisor/admin role parity, broad G03, or USE-PERF. Required, not yet witnessed: For indexed typed candidate activation, require reviewed entrypoint explicitly installed in real application candidate and off/default mode attested, authorized actor/database/scope parity across roles including supervisor and admin, revocation midflight and at reopen, current source IDs/ranking and no fallback disclosure; attach separate USE-PERF proof.",
+      "criteria": [
+        {
+          "id": "g03-served-launcher-actor-db-and-reassignment",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite",
+            "postgresql"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/taskLauncherSearch.test.ts",
+            "blob": "e22fd24685b6676565208c878aaed0f938c62bbe",
+            "title": "binds the actor and database and removes a reassigned task before matching or projecting"
+          },
+          "expected": "Current mounted incumbent rejects wrong actor/DB and omits task reassigned out of current scope before match/projection."
+        },
+        {
+          "id": "g03-incumbent-browser-reassignment-no-cached-leak",
+          "roles": [
+            "SUPER_ADMIN",
+            "REPORTER"
+          ],
+          "engines": [
+            "sqlite"
+          ],
+          "devices": [
+            "browser-simulated"
+          ],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/e2e/typed-task-search-scope.spec.ts",
+            "blob": "5893e68377985eb26bbe21adae5d03bd61ac3100",
+            "title": "typed unified search cannot reveal a revoked cached task after reassignment"
+          },
+          "expected": "Current product browser launcher hides old task after reassignment and does not reveal stale cached title under former scope."
+        },
+        {
+          "id": "g03-indexed-rehearsal-private-pg19-parity-and-writer-isolation",
+          "roles": [],
+          "engines": [
+            "postgresql-19"
+          ],
+          "devices": [],
+          "partners": [],
+          "pointers": [
+            "artifact"
+          ],
+          "witness": {
+            "path": "tests/server/g03HttpRehearsal.test.ts",
+            "blob": "9b0a88db8ae03f82aab84354998be4389ca7bac0",
+            "title": "isolated real HTTP search checks index/identity, response parity and writer isolation on synthetic PG19"
+          },
+          "expected": "Opt-in owned private PG19 fixture verifies isolated real HTTP baseline/candidate index identity and authorized result parity with independent writer. Do not mistake harness HTTP or assigned-only sample for mounted or universal product acceptance."
+        }
+      ]
     }
   ]
 }
