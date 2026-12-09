@@ -43,6 +43,15 @@ jobs:
         with:
           node-version: '26.13.1'
           cache: npm
+      - name: Ensure the Node native-addon toolchain is available
+        timeout-minutes: 6
+        run: |
+          if ! command -v make >/dev/null || ! command -v g++ >/dev/null; then
+            apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
+            apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y --no-install-recommends make g++
+          fi
+          command -v make
+          command -v g++
       - run: npm ci
       - run: npm run build
       - name: Verify browser image and PostgreSQL service
