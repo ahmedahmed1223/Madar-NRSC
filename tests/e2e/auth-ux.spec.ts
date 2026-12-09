@@ -31,7 +31,7 @@ test('login stays within the viewport on small phones and wide desks', async ({ 
 test('mobile sign-in keeps credentials after a network failure and completes logout', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/');
-  await page.locator('#login-email').fill('admin@akhbar.tv');
+  await page.locator('#login-email').fill('admin@madar.tv');
   await page.locator('#login-password').fill(DEMO_PASSWORD);
   await page.route('**/api/v1/auth/login', route => route.abort('failed'));
   await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
@@ -56,7 +56,7 @@ test('two-factor sign-in focuses the code and accepts Arabic and Persian digits'
     status: 403, contentType: 'application/json',
     body: JSON.stringify({ code: 'TOTP_REQUIRED', error: 'رمز التحقق مطلوب' }),
   }));
-  await page.locator('#login-email').fill('admin@akhbar.tv');
+  await page.locator('#login-email').fill('admin@madar.tv');
   await page.locator('#login-password').fill(DEMO_PASSWORD);
   await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
   const code = page.locator('#login-totp');
@@ -72,7 +72,7 @@ test('two-factor sign-in focuses the code and accepts Arabic and Persian digits'
 
 test('logout failure stays visible and the operator can retry', async ({ page }) => {
     await page.goto('/');
-    await page.locator('#login-email').fill('admin@akhbar.tv');
+    await page.locator('#login-email').fill('admin@madar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
     await enterWorkspace(page);
@@ -95,7 +95,7 @@ test('remembering this device creates an opt-in cookie that logout removes', asy
   await page.goto('/');
   const remember = page.getByRole('checkbox', { name: 'تذكّرني على هذا الجهاز', exact: true });
   await expect(remember).not.toBeChecked();
-  await page.locator('#login-email').fill('editor@akhbar.tv');
+  await page.locator('#login-email').fill('editor@madar.tv');
   await page.locator('#login-password').fill(DEMO_PASSWORD);
   await remember.check();
   await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
@@ -119,7 +119,7 @@ test('remembering this device creates an opt-in cookie that logout removes', asy
 
 test('logout still revokes the session when local air storage is inaccessible', async ({ page }) => {
   await page.goto('/');
-  await page.locator('#login-email').fill('editor@akhbar.tv');
+  await page.locator('#login-email').fill('editor@madar.tv');
   await page.locator('#login-password').fill(DEMO_PASSWORD);
   await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
   await enterWorkspace(page);
@@ -137,10 +137,10 @@ test('logout still revokes the session when local air storage is inaccessible', 
 });
 
 test('authorized management edits the account policy and unlocks a colleague on a phone', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 850 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 850 } });
   try {
     const users = await (await page.request.get('/api/v1/data')).json();
-    const target = users.collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv').d;
+    const target = users.collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@madar.tv').d;
     await page.goto('/users');
     await page.getByRole('button', { name: 'سياسة الدخول وكلمات المرور', exact: true }).click();
     const policy = page.getByRole('dialog', { name: 'سياسة الدخول وكلمات المرور' });

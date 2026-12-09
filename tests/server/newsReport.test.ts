@@ -12,7 +12,7 @@ beforeAll(async () => {
     stations: [{ id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] }],
     stationGroups: [{ id: 'all-test', name: 'المجموعتان', stationIds: ['gaza', 'beirut'] }],
   }, settings.p, null);
-  for (const [email, stationId] of [['editor@akhbar.tv', 'gaza'], ['journalist@akhbar.tv', 'beirut']]) {
+  for (const [email, stationId] of [['editor@madar.tv', 'gaza'], ['journalist@madar.tv', 'beirut']]) {
     const user = server.db.getRow('users', server.db.getCredentialsByEmail(email)!.userId)!;
     server.db.writeRow('users', user.id, { ...user.d, stationId }, user.p, null);
   }
@@ -27,16 +27,16 @@ beforeAll(async () => {
     // The archive window also uses the storage timestamp, independently of report dates.
     (server.db as any).db.prepare("UPDATE entities SET updated_at = ? WHERE collection = 'news' AND id = ?").run(createdAt, id);
   };
-  put('report-archive', 'editor@akhbar.tv', 200);
-  put('report-current', 'editor@akhbar.tv', 1, { status: 'DRAFT', approvedAt: null });
-  put('report-other', 'journalist@akhbar.tv', 200);
-  put('report-trash', 'editor@akhbar.tv', 1, { deletedAt: ago(0) });
+  put('report-archive', 'editor@madar.tv', 200);
+  put('report-current', 'editor@madar.tv', 1, { status: 'DRAFT', approvedAt: null });
+  put('report-other', 'journalist@madar.tv', 200);
+  put('report-trash', 'editor@madar.tv', 1, { deletedAt: ago(0) });
 });
 
 afterAll(() => server.close());
 
 it('aggregates archived and active news once, with date, category and station filters', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const boot = await admin.get('/api/v1/data');
   expect(boot.body.collections.news.map((row: { id: string }) => row.id)).not.toContain('report-archive');
   const report = (filters: Record<string, string>) => admin.get('/api/v1/reports/news').query({ category: 'report-fixture', ...filters });
@@ -54,7 +54,7 @@ it('aggregates archived and active news once, with date, category and station fi
 });
 
 it('does not aggregate other stations for a restricted editor or allow a hidden report screen', async () => {
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const response = await editor.get('/api/v1/reports/news').query({ category: 'report-fixture', station: 'group:all-test' });
   expect(response.status).toBe(200);
   expect(response.body.data).toMatchObject({ totals: { total: 2 }, byCategory: { 'report-fixture': 2 } });
@@ -62,12 +62,12 @@ it('does not aggregate other stations for a restricted editor or allow a hidden 
   const source = await editor.get('/api/v1/reports/news').query({ category: 'report-fixture', station: 'group:all-test', records: 'PUBLISHED' });
   expect(source.status).toBe(200);
   expect(source.body.data.rows.map((row: { id: string }) => row.id)).toEqual(['report-archive']);
-  const viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
+  const viewer = await loginAgent(server.app, 'trainee@madar.tv');
   expect((await viewer.get('/api/v1/reports/news')).status).toBe(403);
 });
 
 it('refreshes a previously requested report after an archived record changes', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const query = { category: 'report-fixture', station: 'gaza' };
   const report = () => admin.get('/api/v1/reports/news').query(query);
   expect((await report()).body.data.totals.published).toBe(1);

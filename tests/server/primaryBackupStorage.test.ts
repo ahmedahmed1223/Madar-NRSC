@@ -20,7 +20,7 @@ afterEach(async () => { vi.unstubAllEnvs(); server.close(); await fs.rm(destinat
 it('creates and verifies a primary NAS backup without keeping a local snapshot or bundle', async () => {
   const config = { ...server.config, backupNasDirectory: destination, backupRetention: 3 };
   const { app } = createApp(server.db, config);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const response = await admin.post('/api/v1/db/backups').set(headers);
   expect(response.status).toBe(200);
   const { fileName } = response.body.data;
@@ -71,7 +71,7 @@ it('reports a paused schedule while manual backup still uses the selected carrie
   } }, settings.p, null);
   const config = { ...server.config, backupIntervalHours: 24, backupNasDirectory: destination };
   const { app } = createApp(server.db, config);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const status = await admin.get('/api/v1/db/backup-status');
   expect(status.body.data).toMatchObject({ intervalHours: 0, overdue: false, primaryTarget: 'nas' });
   expect((await admin.post('/api/v1/db/backups').set(headers)).status).toBe(200);
@@ -84,7 +84,7 @@ it('does not count the legacy secondary Docker volume as a selected NAS carrier'
   vi.stubEnv('SHARE_DIRECTORY', '');
   const config = { ...server.config, backupDirectory: destination, backupRetention: 3 };
   const { app } = createApp(server.db, config);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const status = await admin.get('/api/v1/db/backup-status');
   expect(status.body.data).toMatchObject({ primaryTarget: 'nas', primaryConfigured: false, primaryDestinations: { nas: false } });
   await expect(createFullBackup(server.db, config)).rejects.toThrow('Selected primary backup storage is unavailable');
@@ -101,7 +101,7 @@ it('keeps the reserved NAS archive namespace out of shared-media search', async 
     { path: 'library/segment.mp4', name: 'segment.mp4', sizeBytes: 5 },
     { path: '.MADAR-BACKUPS/generation/uploads/segment.mp4', name: 'segment.mp4', sizeBytes: 5 },
   ], new Date().toISOString(), true);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const found = await admin.get('/api/v1/storage/share/search').query({ q: 'segment' });
   expect(found.status).toBe(200);
   expect(found.body.data.map((file: { ref: string }) => file.ref)).toEqual(['library/segment.mp4']);
@@ -111,7 +111,7 @@ it('disables backup creation without falling back and keeps existing backup data
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', settings.id, { ...settings.d, storage: { ...settings.d.storage, primaryBackups: 'none', scheduledBackups: true } }, settings.p, null);
   const { app } = createApp(server.db, server.config);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const status = await admin.get('/api/v1/db/backup-status');
   expect(status.body.data).toMatchObject({ primaryTarget: 'none', primaryDisabled: true, primaryConfigured: false, intervalHours: 0, overdue: false });
   const response = await admin.post('/api/v1/db/backups').set(headers);
@@ -125,7 +125,7 @@ it('blocks destructive administrative work without a destination or retained ver
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', settings.id, { ...settings.d, storage: { ...settings.d.storage, primaryBackups: 'none' } }, settings.p, null);
   const { app } = createApp(server.db, server.config);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const before = server.db.listCollection('news').length;
   const response = await admin.post('/api/v1/admin/demo-data/remove').set(headers).send({ confirm: 'حذف', includeUsers: false });
   expect(response.status).toBe(409);
@@ -140,7 +140,7 @@ it('does not use an older retained backup to bypass preserving new writes before
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', settings.id, { ...settings.d, storage: { ...settings.d.storage, primaryBackups: 'none' } }, settings.p, null);
   const { app } = createApp(server.db, server.config);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const response = await admin.post('/api/v1/admin/demo-data/remove').set(headers).send({ confirm: 'حذف', includeUsers: false });
   expect(response.status).toBe(409);
   expect(response.body.code).toBe('BACKUP_DESTINATION_REQUIRED');

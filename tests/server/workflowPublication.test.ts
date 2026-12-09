@@ -33,8 +33,8 @@ const draft = {
 
 it('keeps separate track permissions, publishes immutable versions and restores an old publication as a new one', async () => {
   role('usr-2', { news: 'MANAGER', programmes: 'PREPARER' });
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
   const saved = await save(editor, 'workflowTemplates', draft.id, draft);
   expect(saved.ok).toBe(true);
   expect(saved.row.d.published).toBeUndefined();
@@ -75,8 +75,8 @@ it('keeps separate track permissions, publishes immutable versions and restores 
 it('checks a temporary delegate at every mutation and protects mandatory steps', async () => {
   const past = new Date(Date.now() - 60_000).toISOString();
   role('usr-6', { news: 'PREPARER' }, { workflowDelegations: { news: { expiresAt: past, permissions: ['skipOptionalSteps'] } } });
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const reporter = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
+  const reporter = await loginAgent(fixture.app, 'reporter@madar.tv');
   const card = { id: 'skip-card', title: 'خبر مسند', kind: 'NEWS', priority: 'NORMAL', status: 'OPEN', steps: [
     { id: 'required', type: 'approve', optional: false, status: 'TODO', complexity: 1 },
     { id: 'optional', type: 'translate', optional: true, status: 'TODO', complexity: 1 },
@@ -94,7 +94,7 @@ it('checks a temporary delegate at every mutation and protects mandatory steps',
 });
 
 it('notifies the decision owner once when a named step is still unacknowledged', async () => {
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
   const card = { id: 'late-receipt', title: 'بانتظار الاستلام', kind: 'NEWS', priority: 'URGENT', status: 'OPEN', ownerId: 'usr-2',
     steps: [{ id: 'report', type: 'gather', status: 'TODO', complexity: 1, assigneeId: 'usr-6', receiptMinutes: 10 }] };
   const written = await save(editor, 'productionCards', card.id, card);
@@ -109,8 +109,8 @@ it('notifies the decision owner once when a named step is still unacknowledged',
 });
 
 it('consolidates duplicate outputs transactionally and preserves the cancelled source history', async () => {
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const reporter = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
+  const reporter = await loginAgent(fixture.app, 'reporter@madar.tv');
   const card = { title: 'تغطية مكررة', kind: 'NEWS', priority: 'NORMAL', status: 'OPEN', steps: [] };
   const original = await save(editor, 'productionCards', 'keep-card', { ...card, id: 'keep-card' });
   const source = await save(editor, 'productionCards', 'cancel-card', { ...card, id: 'cancel-card', script: 'إفادة محفوظة',
@@ -132,8 +132,8 @@ it('consolidates duplicate outputs transactionally and preserves the cancelled s
 it('requires both management roles for a direct cross-track assignment and exposes only the assigned card', async () => {
   role('usr-2', { news: 'MANAGER', programmes: 'PREPARER' });
   role('usr-6', { programmes: 'PREPARER' });
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const reporter = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
+  const reporter = await loginAgent(fixture.app, 'reporter@madar.tv');
   const data = { id: 'cross-track-card', title: 'مهمة مشتركة بين المسارين', kind: 'NEWS', priority: 'NORMAL',
     status: 'OPEN', ownerId: 'usr-2', steps: [{ id: 'support', type: 'gather', complexity: 1, status: 'TODO',
       executionTrack: 'programmes', assigneeId: 'usr-6' }] };
@@ -150,8 +150,8 @@ it('requires both management roles for a direct cross-track assignment and expos
 });
 
 it('merges an independently changed step owner and deadline and preserves the first deadline on conflict', async () => {
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const id = 'parallel-changes';
   const create = await save(editor, 'productionCards', id, { id, title: 'تكليف متزامن', kind: 'NEWS',
     priority: 'NORMAL', status: 'OPEN', ownerId: 'usr-2',

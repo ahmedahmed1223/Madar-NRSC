@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('a supervisor creates free and templated production cards through the mobile wizard', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await openNav(page, 'التكليفات');
     for (const mode of ['free', 'template'] as const) {
@@ -35,7 +35,7 @@ test('a supervisor creates free and templated production cards through the mobil
 });
 
 test('mobile assignment cancellation is visible and protects unsaved work in both creation paths', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 740 } });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 740 } });
   const cancelLabel = 'إلغاء الإنشاء';
   const form = page.locator('#form-page-root');
   const cancel = form.getByRole('button', { name: cancelLabel, exact: true });
@@ -102,7 +102,7 @@ test('mobile assignment cancellation is visible and protects unsaved work in bot
 });
 
 test('cancellation is disabled while creating a card, then save finishes normally', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors } = await signIn(browser, 'admin@madar.tv');
   let allowResponse: () => void = () => {};
   const waiting = new Promise<void>(resolve => { allowResponse = resolve; });
   const title = 'تكليف يستكمل الحفظ قبل الإغلاق';

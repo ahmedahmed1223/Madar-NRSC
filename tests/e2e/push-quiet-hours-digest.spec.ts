@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('quiet hours digest is an opt-in preference saved on the server and restored on reload', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, errors, close } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/alerts');
     const quiet = page.getByRole('region', { name: 'ساعات الهدوء' });

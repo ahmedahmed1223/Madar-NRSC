@@ -8,9 +8,9 @@ let journalistId: string;
 const post = (agent: typeof journalist, path: string, body: any = {}) => agent.post(`/api/v1/announcements${path}`).set('X-NRCS-Client', 'web').send(body);
 beforeAll(async () => {
   server = await createTestServer();
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  administrator = await loginAgent(server.app, 'admin@akhbar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
+  administrator = await loginAgent(server.app, 'admin@madar.tv');
   journalistId = (await journalist.get('/api/v1/auth/me')).body.user.id;
 });
 afterAll(() => server.close());

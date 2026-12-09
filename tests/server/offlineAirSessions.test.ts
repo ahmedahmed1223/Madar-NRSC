@@ -3,7 +3,7 @@ import { createTestServer, loginAgent } from '../helpers';
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); }); afterEach(() => server.close());
 it('imports separate records idempotently and rejects altered retries and ordinary writes', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const id = server.db.listCollection('bulletins')[0].id;
   const packet = (await admin.get(`/api/v1/air-offline/packet/${id}`)).body.packet;
   const body = { sessionId: 'local-session', packetId: packet.packetId, dbId: packet.dbId, showId: id, preparedAt: packet.preparedAt, proof: packet.proof, events: [{ id: 'event-1', sequence: 1, action: 'START', at: Date.now(), segmentId: packet.show.segments[0].id }] };

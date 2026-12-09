@@ -24,8 +24,8 @@ import { personalWorkspaceRows, syncOfflinePersonalWorkspace, writeOfflinePerson
 
 it('new offline note stays pending after a lost response, then reconciles once and refreshes online My Notes', async () => {
   const { app, db, close } = await createTestServer();
-  const owner = await loginAgent(app, 'journalist@akhbar.tv');
-  const other = await loginAgent(app, 'editor@akhbar.tv');
+  const owner = await loginAgent(app, 'journalist@madar.tv');
+  const other = await loginAgent(app, 'editor@madar.tv');
   const id = 'offline-new-note-reconnect';
   const initialId = 'offline-reconcile-original';
   const payload = { title: 'ملاحظة جديدة دون اتصال', body: 'نص محلي محفوظ', pinned: false,

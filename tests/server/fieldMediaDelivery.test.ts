@@ -11,8 +11,8 @@ afterAll(() => server.close());
 
 it('recovers one field upload across retries and notifies the authorized recipient only after library confirmation', async () => {
   const prefix = '/api/v1/media/resumable';
-  const owner = await loginAgent(server.app, 'producer@akhbar.tv');
-  const other = await loginAgent(server.app, 'admin@akhbar.tv');
+  const owner = await loginAgent(server.app, 'producer@madar.tv');
+  const other = await loginAgent(server.app, 'admin@madar.tv');
   const ownerId = (await owner.get('/api/v1/auth/me')).body.user.id;
   const otherId = (await other.get('/api/v1/auth/me')).body.user.id;
   const headers = { 'X-NRCS-Client': 'web', 'X-Madar-Upload-Owner': ownerId, 'X-Madar-Upload-Database': server.db.dbId };
@@ -63,7 +63,7 @@ it('recovers one field upload across retries and notifies the authorized recipie
 });
 it('reopens expired field staging from byte zero while keeping the same operation identity', async () => {
   const prefix = '/api/v1/media/resumable';
-  const owner = await loginAgent(server.app, 'producer@akhbar.tv');
+  const owner = await loginAgent(server.app, 'producer@madar.tv');
   const ownerId = (await owner.get('/api/v1/auth/me')).body.user.id;
   const headers = { 'X-NRCS-Client': 'web', 'X-Madar-Upload-Owner': ownerId, 'X-Madar-Upload-Database': server.db.dbId };
   const bytes = sizedMp4Fixture(2 * 1024 * 1024, 19);

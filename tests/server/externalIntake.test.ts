@@ -23,8 +23,8 @@ it('accepts an eligible one-time audiovisual upload into the library without a s
   const settings = fixture.db.getRow('settings', 'singleton')!;
   fixture.db.writeRow('settings', settings.id, { ...settings.d, storage: { dropbox: { enabled: true } } }, settings.p, null);
   fixture.db.setMeta('storage.dropbox.credentials', JSON.stringify({ creds: { refreshToken: 'mock-storage-connection' } }));
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
-  const viewer = await loginAgent(fixture.app, 'trainee@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
+  const viewer = await loginAgent(fixture.app, 'trainee@madar.tv');
   await viewer.post(prefix + '/links').set(headers).send({ kind: 'upload' }).expect(403);
   const created = await admin.post(prefix + '/links').set(headers).send({ kind: 'upload' }).expect(200);
   const token = tokenFrom(created.body.data.path);
@@ -45,18 +45,18 @@ it('accepts an eligible one-time audiovisual upload into the library without a s
 it('atomically limits successful guestless link issuance for each user', async () => {
   const settings = fixture.db.getRow('settings', 'singleton')!;
   fixture.db.writeRow('settings', settings.id, { ...settings.d, contributorDropLinkDailyLimit: 2 }, settings.p, null);
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const responses = await Promise.all(Array.from({ length: 3 }, () =>
     admin.post(prefix + '/links').set(headers).send({ kind: 'upload' })));
   expect(responses.map(response => response.status).sort()).toEqual([200, 200, 429]);
   expect(Number(responses.find(response => response.status === 429)?.headers['retry-after'])).toBeGreaterThan(0);
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
   await editor.post(prefix + '/links').set(headers).send({ kind: 'upload' }).expect(200);
 });
 
 it('uses the configured expiry while counting expired links until the daily window ends', async () => {
   const settings = fixture.db.getRow('settings', 'singleton')!;
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const create = (issuer = admin) => issuer.post(prefix + '/links').set(headers).send({ kind: 'upload' });
   const hour = 3_600_000;
   const start = Date.now();
@@ -79,7 +79,7 @@ it('uses the configured expiry while counting expired links until the daily wind
     await info().expect(410);
     await create().expect(429);
     vi.setSystemTime(start + 24 * hour);
-    const newSession = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const newSession = await loginAgent(fixture.app, 'admin@madar.tv');
     const next = await create(newSession).expect(200);
     expect(Date.parse(next.body.data.expiresAt)).toBe(start + 25 * hour);
   } finally {
@@ -88,7 +88,7 @@ it('uses the configured expiry while counting expired links until the daily wind
 });
 
 it('blocks both issuance and redemption when the media module is disabled', async () => {
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const create = () => admin.post(prefix + '/links').set(headers).send({ kind: 'upload' });
   const issued = await create().expect(200);
   const token = tokenFrom(issued.body.data.path);
@@ -108,7 +108,7 @@ it('stores the result on the ticket’s confirmed online guest and prevents repl
     guestId: 'gst-1', guestName: 'ضيف الاختبار', bookingStatus: 'CONFIRMED', arrivalStatus: 'CONFIRMED',
     connectionType: 'ZOOM_SKYPE', segmentTopic: 'ملف البرنامج',
   }] }, episode.p, null);
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const settings = fixture.db.getRow('settings', 'singleton')!;
   fixture.db.writeRow('settings', settings.id, { ...settings.d, contributorDropLinkDailyLimit: 0 }, settings.p, null);
   await admin.post(prefix + '/links').set(headers).send({ kind: 'upload' }).expect(403);
@@ -167,7 +167,7 @@ it('sends one direct test-check invitation for a confirmed bulletin guest and st
 
 
 it('attaches a single external work file to the exact task version without media access', async () => {
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const task = { id: 'tsk-drop', title: 'External evidence', status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-3', creatorId: 'usr-1' };
   fixture.db.writeRow('tasks', task.id, task, 0, 'usr-1');
   const settings = fixture.db.getRow('settings', 'singleton')!;
@@ -188,13 +188,13 @@ it('attaches a single external work file to the exact task version without media
   const second = await create().expect(200);
   fixture.db.writeRow('tasks', task.id, { ...stored.d, title: 'Changed' }, stored.p, 'usr-1');
   await external.post(prefix + '/info').set(headers).send({ token: tokenFrom(second.body.data.path) }).expect(410);
-  const viewer = await loginAgent(fixture.app, 'trainee@akhbar.tv');
+  const viewer = await loginAgent(fixture.app, 'trainee@madar.tv');
   await viewer.post(prefix + '/links').set(headers).send({ kind: 'work', targetCollection: 'tasks', targetId: task.id }).expect(403);
 });
 
 
 it('shares quotas across work and library links, and rechecks issuer permissions before accepting a file', async () => {
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   fixture.db.writeRow('tasks', 'tsk-revoke', { id: 'tsk-revoke', title: 'Revoke intake', status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-3', creatorId: 'usr-1' }, 0, 'usr-1');
   const settings = fixture.db.getRow('settings', 'singleton')!;
   fixture.db.writeRow('settings', settings.id, { ...settings.d, contributorDropLinkDailyLimit: 1 }, settings.p, null);
@@ -210,7 +210,7 @@ it('shares quotas across work and library links, and rechecks issuer permissions
 });
 
 it('attaches external card files as protected deliverables and enforces the attachment limit', async () => {
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const stepType = stepTypesOf(fixture.db.getRow('settings', 'singleton')?.d)[0].id;
   const card = { id: 'crd-drop', title: 'Card intake', kind: 'OPERATIONS', status: 'OPEN', priority: 'NORMAL', ownerId: 'usr-1', steps: [{ id: 'stp-drop', title: 'Prepare', type: stepType, status: 'TODO', assigneeId: 'usr-3', complexity: 1 }] };
   fixture.db.writeRow('productionCards', card.id, card, 0, 'usr-1');
@@ -225,7 +225,7 @@ it('attaches external card files as protected deliverables and enforces the atta
 });
 
 it('commits one external file and one audit receipt for a concurrent work-ticket retry', async () => {
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const id = 'tsk-intake-concurrent';
   fixture.db.writeRow('tasks', id, {
     id, title: 'مهمة ميدانية تجريبية', status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-3', creatorId: 'usr-1',
@@ -258,7 +258,7 @@ it('commits one external file and one audit receipt for a concurrent work-ticket
 
 it.each(['changed', 'expired'] as const)('discards an in-flight work upload when its ticket is %s before the body finishes', async (condition) => {
   const { app, db, dir } = fixture;
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const external = request(app);
   const id = 'tsk-intake-in-flight';
   const title = 'عنوان عمل خاص تجريبي';

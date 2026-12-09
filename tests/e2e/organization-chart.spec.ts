@@ -11,7 +11,7 @@ async function sync(page: Page, ops: object[]) {
 }
 
 test('the unified chart links departments to sites, reveals employees on demand and opens the matching editor', async ({ browser }, info) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 1000 } });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 1000 } });
   const { page } = admin;
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
@@ -21,7 +21,7 @@ test('the unified chart links departments to sites, reveals employees on demand 
     const fieldDept = 'org-unified-field';
     const otherDept = 'org-unified-other';
     const name = 'مونتاج المخطط الموحد';
-    const employee = data.collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv');
+    const employee = data.collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@madar.tv');
     await sync(page, [{ c: 'settings', op: 'upsert', id: settings.id, baseV: settings.v, d: {
       ...settings.d,
       stations: [...stationsOf(settings.d), { id: pointId, name: pointName, parentStationId: 'gaza', kind: 'field' }],

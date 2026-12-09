@@ -70,9 +70,9 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
     const { db } = server;
     const support = db.getRow('users', 'usr-10')!;
     db.writeRow('users', support.id, { ...support.d, role: 'SUPPORT_SERVICES' }, support.p, null);
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const blocked = await loginAgent(server.app, support.d.email);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const snapshots = () => (['news', 'tasks', 'episodes'] as const).map(collection =>
       db.listCollection(collection));
     const before = snapshots();

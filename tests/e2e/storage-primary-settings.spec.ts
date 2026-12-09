@@ -3,7 +3,7 @@ import { openSettingsSection, signIn } from './helpers';
 
 for (const { device, width, height } of [{ device: 'desktop', width: 1440, height: 900 }, { device: 'phone', width: 390, height: 844 }]) {
   test('independent storage destinations and visible action results on ' + device, async ({ browser }) => {
-    const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height } });
+    const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width, height } });
     const { page } = admin;
     const mediaTarget = device === 'desktop' ? 'dropbox' : 'nas';
     const backupTarget = device === 'desktop' ? 'nas' : 'gdrive';
@@ -66,7 +66,7 @@ for (const { device, width, height } of [{ device: 'desktop', width: 1440, heigh
 }
 
 test('allows disabling primary backups without disabling media storage', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 } });
   const { page } = admin;
   try {
     page.setDefaultTimeout(10_000);

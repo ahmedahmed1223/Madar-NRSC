@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('rejected save-and-close preserves the edited text and local recovery draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   const id = new URL(page.url()).pathname.split('/').pop()!;
@@ -27,7 +27,7 @@ test('rejected save-and-close preserves the edited text and local recovery draft
 });
 
 test('a rejected editorial transition keeps the editor and reviewer notes open', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   let data = await (await page.request.get('/api/v1/data')).json();
   const me = await (await page.request.get('/api/v1/auth/me')).json();
   const id = `review-confirmation-${Date.now()}`;

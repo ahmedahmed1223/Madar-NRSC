@@ -20,7 +20,7 @@ beforeEach(async () => {
 afterEach(() => server.close());
 
 const row = () => server.db.getRow('bulletinStories', storyId)!;
-const signIn = (role: 'journalist' | 'editor') => loginAgent(server.app, `${role}@akhbar.tv`);
+const signIn = (role: 'journalist' | 'editor') => loginAgent(server.app, `${role}@madar.tv`);
 type Agent = Awaited<ReturnType<typeof signIn>>;
 async function save(writer: Agent, patch: Record<string, unknown>) {
   const current = row();

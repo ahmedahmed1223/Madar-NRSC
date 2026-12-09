@@ -13,8 +13,8 @@ async function sync(agent: typeof admin, ops: unknown[]) {
 
 beforeAll(async () => {
   server = await createTestServer();
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
 });
 afterAll(() => server.close());
 

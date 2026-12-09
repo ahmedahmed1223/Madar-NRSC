@@ -26,9 +26,9 @@ const story = (id: string, extra: any = {}) => ({
 
 describe('bulletins', () => {
   it('only bulletin managers create bulletins; the editor name comes from the directory', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     expect((await sync(journalist, [put('bulletins', bulletin('bul-x'))])).body.results[0].code).toBe('FORBIDDEN');
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const res = await sync(producer, [put('bulletins', bulletin('bul-t1', { editorName: 'مزيف' }))]);
     expect(res.body.results[0].ok).toBe(true);
     expect(row('bulletins', 'bul-t1').d.editorName).not.toBe('مزيف');
@@ -37,7 +37,7 @@ describe('bulletins', () => {
   });
 
   it('writers mark stories ready; only the bulletin editor approves; edits send approved copy back', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv'); // usr-3
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv'); // usr-3
     const created = await sync(journalist, [put('bulletinStories', story('bst-1', { status: 'APPROVED', writerId: 'usr-9' }))]);
     expect(created.body.results[0].ok).toBe(true);
     expect(row('bulletinStories', 'bst-1').d).toMatchObject({ status: 'DRAFT', writerId: 'usr-3' });
@@ -49,7 +49,7 @@ describe('bulletins', () => {
     const selfApprove = await sync(journalist, [put('bulletinStories', { ...row('bulletinStories', 'bst-1').d, status: 'APPROVED' }, row('bulletinStories', 'bst-1').v)]);
     expect(selfApprove.body.results[0].code).toBe('FORBIDDEN');
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv'); // usr-2, the bulletin editor
+    const editor = await loginAgent(server.app, 'editor@madar.tv'); // usr-2, the bulletin editor
     const approved = await sync(editor, [put('bulletinStories', { ...row('bulletinStories', 'bst-1').d, status: 'APPROVED' }, row('bulletinStories', 'bst-1').v)]);
     expect(approved.body.results[0].ok).toBe(true);
     expect(row('bulletinStories', 'bst-1').d.approvedById).toBe('usr-2');
@@ -71,8 +71,8 @@ describe('bulletins', () => {
   });
 
   it('a story being edited is locked for colleagues, while other stories stay editable', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     await sync(journalist, [put('bulletinStories', story('bst-l1')), put('bulletinStories', story('bst-l2', { rank: 2000 }))]);
     const lock = await sync(journalist, [
       { c: 'editLocks', op: 'upsert', id: 'bulletinStories:bst-l1', d: { id: 'bulletinStories:bst-l1', collection: 'bulletinStories', entityId: 'bst-l1', expiresAt: new Date(Date.now() + 60_000).toISOString() } },
@@ -85,15 +85,15 @@ describe('bulletins', () => {
   });
 
   it('presenters read but cannot write stories, and bad stories are refused', async () => {
-    const presenter = await loginAgent(server.app, 'presenter@akhbar.tv');
+    const presenter = await loginAgent(server.app, 'presenter@madar.tv');
     expect((await sync(presenter, [put('bulletinStories', story('bst-p'))])).body.results[0].code).toBe('FORBIDDEN');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     expect((await sync(journalist, [put('bulletinStories', story('bst-bad', { type: 'X' }))])).body.results[0].ok).toBe(false);
     expect((await sync(journalist, [put('bulletinStories', story('bst-orphan', { bulletinId: 'nope' }))])).body.results[0].ok).toBe(false);
   });
 
   it('runs on air like an episode, and exports a MOS running order', async () => {
-    const director = await loginAgent(server.app, 'director@akhbar.tv');
+    const director = await loginAgent(server.app, 'director@madar.tv');
     const first = server.db.listCollection('bulletinStories').map((r) => r.d).filter((s) => s.bulletinId === 'bul-demo-main' && !s.floated).sort((a, b) => a.rank - b.rank)[0];
     const premature = await sync(director, [{ c: 'onAir', op: 'upsert', id: 'bul-demo-main', d: { id: 'bul-demo-main', episodeId: 'bul-demo-main', status: 'LIVE', currentSegmentId: first.id } }]);
     expect(premature.body.results[0].ok).toBe(false);
@@ -152,19 +152,19 @@ describe('bulletins', () => {
 
 describe('bulletin approval chain', () => {
   it('needs every sign-off in order; editing the copy restarts the chain', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv'); // bulletins.manage
+    const producer = await loginAgent(server.app, 'producer@madar.tv'); // bulletins.manage
     const chain = [
       { id: 'editor', kind: 'BULLETIN_EDITOR' },
       { id: 'chief', kind: 'CHIEF' },
     ];
     expect((await sync(producer, [put('bulletins', bulletin('bul-chain', { approvalSteps: chain }))])).body.results[0].ok).toBe(true);
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     await sync(journalist, [put('bulletinStories', story('bst-chain', { bulletinId: 'bul-chain' }))]);
     const r0 = row('bulletinStories', 'bst-chain');
     await sync(journalist, [put('bulletinStories', { ...r0.d, status: 'READY' }, r0.v)]);
 
     // The bulletin editor (usr-2, also a chief editor) gives the first sign-off only.
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const r1 = row('bulletinStories', 'bst-chain');
     expect((await sync(editor, [put('bulletinStories', { ...r1.d, status: 'APPROVED' }, r1.v)])).body.results[0].ok).toBe(true);
     expect(row('bulletinStories', 'bst-chain').d).toMatchObject({ status: 'READY' });
@@ -182,7 +182,7 @@ describe('bulletin approval chain', () => {
     expect(row('bulletinStories', 'bst-chain').d.approvals).toEqual([]);
 
     // Two sign-offs complete the chain (the admin holds bulletins.approve).
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     for (const who of [editor, admin]) {
       const r = row('bulletinStories', 'bst-chain');
       expect((await sync(who, [put('bulletinStories', { ...r.d, status: 'APPROVED' }, r.v)])).body.results[0].ok).toBe(true);
@@ -198,10 +198,10 @@ describe('bulletin approval chain', () => {
   });
 
   it('a named approver step and only managers change the chain', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     await sync(producer, [put('bulletins', bulletin('bul-user', { editorId: 'usr-3', approvalSteps: [{ id: 'p', kind: 'USER', userId: 'usr-5', userName: 'فيصل العتيبي' }] }))]);
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     // The bulletin's own editor (without bulletins.manage) may not remove the named step.
     const b = row('bulletins', 'bul-user');
     expect((await sync(journalist, [put('bulletins', { ...b.d, approvalSteps: [] }, b.v)])).body.results[0].code).toBe('FORBIDDEN');

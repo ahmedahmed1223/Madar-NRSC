@@ -50,7 +50,7 @@ async function signInOnPage(page: Page, email: string) {
 }
 
 test('news moves to Trash only after the server acknowledges the confirmed revision', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const id = 'news-trash-ack';
   const title = 'خبر اختبار تأكيد نقله إلى السلة';
   const draft = await seedDraft(page, id, title);
@@ -81,7 +81,7 @@ test('news moves to Trash only after the server acknowledges the confirmed revis
 });
 
 test('an expired session leaves a short draft in place and never replays the confirmed click on sign-in', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const id = 'news-trash-expired';
   const title = 'خبر قصير بقي في المسودة عند انتهاء الجلسة';
   const draft = await seedDraft(page, id, title);
@@ -109,11 +109,11 @@ test('an expired session leaves a short draft in place and never replays the con
   await expect(page.getByText(new RegExp(trashInterrupted))).toBeVisible();
   await expect(page.getByText(title, { exact: true })).not.toBeVisible();
 
-  await signInOnPage(page, 'editor@akhbar.tv');
+  await signInOnPage(page, 'editor@madar.tv');
   await expect(page.getByText(new RegExp(trashInterrupted))).not.toBeVisible();
   await page.context().clearCookies();
   await page.reload();
-  await signInOnPage(page, 'admin@akhbar.tv');
+  await signInOnPage(page, 'admin@madar.tv');
   await expect.poll(async () => (await newsRow(page, id))?.d.status).toBe('DRAFT');
   expect((await newsRow(page, id))?.d.deletedAt).toBeFalsy();
   expect(attempts).toBe(1);

@@ -6,8 +6,8 @@ import { reconcileBulletinStory, restoreBulletinStoryDraft } from '../../src/ser
 it('configures separate bulletin story fields and enforces them on review and approval', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const writer = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const writer = await loginAgent(server.app, 'journalist@madar.tv');
     const row = (c: CollectionName, id: string) => server.db.getRow(c, id);
     const put = async (actor: typeof admin, c: CollectionName, id: string, data: Record<string, unknown>, baseV?: number) => {
       const reply = await actor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c, id, op: 'upsert', baseV, d: { ...data, id } }] }).expect(200);

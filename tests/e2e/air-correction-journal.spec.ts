@@ -4,7 +4,7 @@ import { signIn } from './helpers';
 const headers = { 'X-NRCS-Client': 'web' };
 
 test('the controller sees deferred material and saves an aired correction request in AsRun', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   try {
     const id = `air-correction-${Date.now()}`;
@@ -21,7 +21,7 @@ test('the controller sees deferred material and saves an aired correction reques
       return results;
     };
 
-    const editorId = initial.collections.users.find((row: { d: { email?: string } }) => row.d.email === 'admin@akhbar.tv')?.id;
+    const editorId = initial.collections.users.find((row: { d: { email?: string } }) => row.d.email === 'admin@madar.tv')?.id;
     expect(editorId).toBeTruthy();
     const [, { row: draft }] = await sync([
       { c: 'bulletins', op: 'upsert', id, d: { ...initial.collections.bulletins[0].d, id, title, editorId, status: 'PLANNING', approvalSteps: [] } },

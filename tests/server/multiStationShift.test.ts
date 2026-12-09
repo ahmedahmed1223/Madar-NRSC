@@ -42,7 +42,7 @@ it('coordinates 36 signed-in employees across four stations without losing assig
   };
 
   try {
-    const manager = await login('admin@akhbar.tv');
+    const manager = await login('admin@madar.tv');
     const agents = await measure('signIn', employees.map(employee => login(employee.email)));
     const boot = await measure('bootstrap', agents.map(agent => agent.get('/api/v1/data').then(response => {
       expect(response.status).toBe(200);

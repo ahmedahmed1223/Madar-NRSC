@@ -16,7 +16,7 @@ beforeEach(async () => {
 afterEach(() => server.close());
 
 const row = () => server.db.getRow('bulletinStories', storyId)!;
-const signIn = (role: 'journalist' | 'editor' | 'admin') => loginAgent(server.app, `${role}@akhbar.tv`);
+const signIn = (role: 'journalist' | 'editor' | 'admin') => loginAgent(server.app, `${role}@madar.tv`);
 type Agent = Awaited<ReturnType<typeof signIn>>;
 const sync = async (actor: Agent, op: object) => (await actor.post('/api/v1/data/sync').set(header).send({ ops: [op] })).body.results[0];
 const save = (actor: Agent, base: ReturnType<typeof row>, patch: object) => sync(actor, { c: 'bulletinStories', id: storyId, op: 'upsert', baseV: base.v, d: { ...base.d, ...patch } });

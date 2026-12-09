@@ -3,7 +3,7 @@ import { openNav, signIn } from './helpers';
 import { HELP_ARTICLES } from '../../src/content/help';
 
 test('help exposes comprehensive guides and searches full article contents', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
   await openNav(page, 'المساعدة');
   const nav = page.getByRole('navigation', { name: 'موضوعات المساعدة' });
   await expect(nav.getByRole('button')).toHaveCount(HELP_ARTICLES.length);
@@ -25,7 +25,7 @@ test('help exposes comprehensive guides and searches full article contents', asy
 });
 
 test('help keeps recovery guidance readable on a phone and filters by department', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv', {
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv', {
     viewport: { width: 390, height: 844 },
   });
   await openNav(page, 'المساعدة');

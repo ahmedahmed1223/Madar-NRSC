@@ -12,7 +12,7 @@ postgres('asynchronous PostgreSQL business writes', () => {
     const gate = new Client({ connectionString });
     const monitor = new Client({ connectionString });
     try {
-      const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+      const admin = await loginAgent(fixture.app, 'admin@madar.tv');
       const submit = (id: string, requestId?: string) => admin.post('/api/v1/data/sync').set(headers).send({ ops: [{
         op: 'upsert', c: 'news', id, requestId, d: { id, title: 'مسودة اختبار PostgreSQL', content: 'نص مسودة تجريبية', status: 'DRAFT' },
       }] });
@@ -42,7 +42,7 @@ postgres('asynchronous PostgreSQL business writes', () => {
       expect(performance.now() - started).toBeLessThan(500);
 
       // Schedule revocation before the writer can take its authorization snapshot.
-      await gate.query(`DELETE FROM "${schema}".sessions WHERE user_id = $1`, [fixture.db.findUserIdByEmail('admin@akhbar.tv')]);
+      await gate.query(`DELETE FROM "${schema}".sessions WHERE user_id = $1`, [fixture.db.findUserIdByEmail('admin@madar.tv')]);
       await gate.query('COMMIT');
       expect((await pending).body.results[0]).toMatchObject({ ok: false, code: 'SYNC_SESSION_CHANGED' });
       expect(fixture.db.getRow('news', 'worker-revoked')).toBeNull();
@@ -57,7 +57,7 @@ postgres('asynchronous PostgreSQL business writes', () => {
     const gate = new Client({ connectionString });
     const monitor = new Client({ connectionString });
     try {
-      const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+      const admin = await loginAgent(fixture.app, 'admin@madar.tv');
       const submit = (id: string) => admin.post('/api/v1/data/sync').set(headers).send({ ops: [{
         op: 'upsert', c: 'news', id, d: { id, title: 'مسودة اختبار ملكية الكاتب', content: 'مسودة تجريبية', status: 'DRAFT' },
       }] });

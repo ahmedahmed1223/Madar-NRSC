@@ -12,9 +12,9 @@ beforeAll(async () => {
   server = await createTestServer();
   const account = server.db.getRow('users', 'usr-10')!;
   server.db.writeRow('users', account.id, { ...account.d, role: 'QUALITY', departmentId: 'quality' }, account.p, null);
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  worker = await loginAgent(server.app, 'journalist@akhbar.tv');
-  reviewer = await loginAgent(server.app, 'crew@akhbar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
+  worker = await loginAgent(server.app, 'journalist@madar.tv');
+  reviewer = await loginAgent(server.app, 'crew@madar.tv');
 });
 afterAll(() => server.close());
 

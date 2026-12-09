@@ -3,8 +3,8 @@ import { signIn } from './helpers';
 
 const viewports = [[390, 844], [768, 1024], [1280, 720], [1440, 900]] as const;
 const configs = [
-  { email: 'admin@akhbar.tv', paths: [['/tasks', 'operational', 'المهام'], ['/alerts', 'reading', 'تنبيهاتي'], ['/work-log', 'operational', 'سجل العمل'], ['/news/new', 'editorial', '']] },
-  { email: 'trainee@akhbar.tv', paths: [['/tasks', 'operational', 'المهام'], ['/alerts', 'reading', 'تنبيهاتي'], ['/work-log', 'operational', 'سجل العمل']] },
+  { email: 'admin@madar.tv', paths: [['/tasks', 'operational', 'المهام'], ['/alerts', 'reading', 'تنبيهاتي'], ['/work-log', 'operational', 'سجل العمل'], ['/news/new', 'editorial', '']] },
+  { email: 'trainee@madar.tv', paths: [['/tasks', 'operational', 'المهام'], ['/alerts', 'reading', 'تنبيهاتي'], ['/work-log', 'operational', 'سجل العمل']] },
 ];
 
 test('W14 representative workspace roles: RTL/day/night across four devices', async ({ browser }, testInfo) => {
@@ -69,9 +69,9 @@ test('G08 representative direct routes separate an authorized newsroom from tech
   test.setTimeout(70_000);
   const denial = /هذه (الصفحة ليست ضمن صفحات دورك|الوحدة غير متاحة لهذا الحساب)/;
   for (const [email, paths] of [
-    ['editor@akhbar.tv', [['/news/new', 'editorial'], ['/alerts', 'reading']]],
-    ['crew@akhbar.tv', [['/news/new', 'denied'], ['/news', 'denied'], ['/programs', 'operational']]],
-    ['trainee@akhbar.tv', [['/settings', 'denied'], ['/alerts', 'reading']]],
+    ['editor@madar.tv', [['/news/new', 'editorial'], ['/alerts', 'reading']]],
+    ['crew@madar.tv', [['/news/new', 'denied'], ['/news', 'denied'], ['/programs', 'operational']]],
+    ['trainee@madar.tv', [['/settings', 'denied'], ['/alerts', 'reading']]],
   ] as const) {
     const session = await signIn(browser, email, { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     try {

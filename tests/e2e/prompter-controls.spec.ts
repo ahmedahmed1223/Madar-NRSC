@@ -5,7 +5,7 @@ import fs from 'fs';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 for (const width of [390, 1440]) test(`prompter controls and keyboard at ${width}px`, async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { bypassCSP: true });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { bypassCSP: true });
   try {
     await page.setViewportSize({ width, height: 900 });
     const bootstrap = await (await page.request.get('/api/v1/data')).json();

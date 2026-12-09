@@ -3,7 +3,7 @@ import { DEFAULT_STATIONS } from '../../src/shared/stations';
 import { signIn } from './helpers';
 
 test('actual workload filters distinguish missing capacity data from an explicit work estimate of zero', async ({ browser }, testInfo) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const identity = 'workload-open-estimate';

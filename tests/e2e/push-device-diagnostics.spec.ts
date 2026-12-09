@@ -27,7 +27,7 @@ async function fixture(page: Page, options: { allowed?: boolean; registered?: bo
 }
 
 test('targets only current registered device, reports provider acceptance, and opens Xiaomi sound guidance', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { panel, tests } = await fixture(page);
     await expect(panel.getByText('إذن المتصفح: مسموح')).toBeVisible();
@@ -50,7 +50,7 @@ test('targets only current registered device, reports provider acceptance, and o
 });
 
 test('distinguishes granted but unregistered from queue disabled and never sends to other devices', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     const { panel, tests } = await fixture(page, { registered: false, scheduled: false });
     await expect(panel.getByText('إذن المتصفح: مسموح')).toBeVisible();
@@ -66,7 +66,7 @@ test('does not turn non-acceptance or endpoint absence into success or a blast t
     [{ accepted: false }, 'لم تؤكد خدمة الدفع قبول التجربة لهذا الجهاز'],
     [{ unavailable: true }, 'لم يتوفر اختبار هذا الجهاز'],
   ] as const) {
-    const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+    const { page, close } = await signIn(browser, 'journalist@madar.tv');
     try {
       const { panel, tests } = await fixture(page, options);
       await panel.getByRole('button', { name: 'إرسال تجربة لهذا الجهاز' }).click();

@@ -11,9 +11,9 @@ const copilot = '/api/v1/ai/copilot';
 
 beforeAll(async () => {
   server = await createTestServer({ OPENAI_API_KEY: 'test-provider-key', OPENAI_MODEL: 'configured-test-model', AI_DAILY_REQUESTS_BY_ROLE: '{"EDITOR":1}' });
-  producer = await loginAgent(server.app, 'producer@akhbar.tv');
-  viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  producer = await loginAgent(server.app, 'producer@madar.tv');
+  viewer = await loginAgent(server.app, 'trainee@madar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
 });
 
 afterEach(() => vi.unstubAllGlobals());

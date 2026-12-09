@@ -15,7 +15,7 @@ it('stamps immutable initial creator and station only for explicit, authorized c
     db.writeRow('users', peer.id, { ...peer.d, stationId: 'beirut', customPermissions: [
       'news.view', 'news.create', 'news.edit_any', '!system.settings',
     ] }, peer.p, null);
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     const actor = await loginAgent(app, editor.d.email);
     const externalStation = await loginAgent(app, peer.d.email);
     const draft = (id: string, authorId = editor.id) => ({ id, title: 'مسودة اختبار', status: 'DRAFT', authorId });

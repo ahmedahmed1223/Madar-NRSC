@@ -3,7 +3,7 @@ import { openNav, signIn } from './helpers';
 
 /** Years of work leave thousands of guests, tasks and episodes; screens draw them a page at a time. */
 test('long lists draw a page at a time and still search the whole archive', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   const bootstrapMetrics: { elapsedMs: number; bytes: number } = { elapsedMs: 0, bytes: 0 };
   await page.route('**/api/v1/data', async route => {
     const started = performance.now();

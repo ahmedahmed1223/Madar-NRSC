@@ -8,7 +8,7 @@ test("a real completed task can open a review draft without submitting an achiev
 		process.env.WORKSPACE_ASSISTANT_ENABLED !== "true",
 		"Requires an enabled isolated workspace-assistant server",
 	);
-	const { page, close } = await signIn(browser, "admin@akhbar.tv", {
+	const { page, close } = await signIn(browser, "admin@madar.tv", {
 		serviceWorkers: "block",
 		viewport: { width: 390, height: 844 },
 	});

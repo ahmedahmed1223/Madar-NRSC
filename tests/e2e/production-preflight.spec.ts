@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a director reaches the first bulletin blocker on mobile and from air preflight', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 375, height: 812 } });
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 375, height: 812 } });
   try {
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     const baseBulletin = collections.bulletins[0].d;
@@ -41,7 +41,7 @@ test('a director reaches the first bulletin blocker on mobile and from air prefl
 });
 
 test('the programme directory offers a dense list and keeps the card view available', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 768, height: 900 } });
+  const { page, close } = await signIn(browser, 'producer@madar.tv', { viewport: { width: 768, height: 900 } });
   try {
     await page.goto('/programs');
     const list = page.getByRole('list', { name: 'قائمة البرامج' });

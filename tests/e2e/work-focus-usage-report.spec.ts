@@ -5,13 +5,13 @@ import JSZip from 'jszip';
 import { signIn } from './helpers';
 
 test('focus usage report filters Arabic titles, respects screen layout and exports the filtered workbook', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, bypassCSP: true });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, bypassCSP: true });
   const { page } = admin;
   const headers = { 'X-NRCS-Client': 'web' };
   try {
     const id = 'focus-usage-browser-task';
     const { collections } = await (await page.request.get('/api/v1/data')).json();
-    const user = collections.users.find((item: { d: { email: string } }) => item.d.email === 'admin@akhbar.tv');
+    const user = collections.users.find((item: { d: { email: string } }) => item.d.email === 'admin@madar.tv');
     const write = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
       c: 'tasks', id, op: 'upsert', d: {
         id, title: 'توثيق التغطية', status: 'TODO', priority: 'NORMAL', assigneeId: user.id,

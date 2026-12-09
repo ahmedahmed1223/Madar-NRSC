@@ -4,7 +4,7 @@ import { openNav, signIn } from './helpers';
 const SCREENS = ['المصادر', 'الأخبار', 'النشرات', 'أجندة التغطية', 'البرامج', 'الحلقات', 'وضع الهواء', 'طلبات الأقسام', 'حجز الموارد', 'جدول الدوام', 'المساعدة'];
 
 test('every main screen opens without errors for the desk chief', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   for (const label of SCREENS) {
     await openNav(page, label);
     await expect(page.locator('main h1').first()).toBeVisible();
@@ -15,7 +15,7 @@ test('every main screen opens without errors for the desk chief', async ({ brows
 });
 
 test('screens also work in dark mode and on a phone', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, errors, close } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   await page.evaluate(() => {
     localStorage.setItem('nrcs-theme', 'dark');
     document.documentElement.classList.add('dark');
@@ -30,7 +30,7 @@ test('screens also work in dark mode and on a phone', async ({ browser }) => {
 });
 
 test('appearance menu: day, night, or follow the device', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await page.getByRole('button', { name: /^المظهر/ }).click();
   await page.getByRole('menuitemradio', { name: /ليلي/ }).click();
   await expect(page.locator('html')).toHaveClass(/dark/);

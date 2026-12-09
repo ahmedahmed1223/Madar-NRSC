@@ -10,7 +10,7 @@ it("checks only saved, visible rundown rows and never writes or exposes their co
 		WORKSPACE_ASSISTANT_ENABLED: "true",
 	});
 	try {
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const base = db.getRow("bulletins", "bul-demo-main")!.d;
 		const id = "assistant-readiness-scope";
 		const settings = db.getRow("settings", "singleton")!;
@@ -171,7 +171,7 @@ it("does not infer missing video, review or rights from an unreadable media refe
 		WORKSPACE_ASSISTANT_ENABLED: "true",
 	});
 	try {
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const { d: base } = db.getRow("bulletins", "bul-demo-main")!;
 		const id = "assistant-media-scope";
 		db.writeRow(
@@ -285,7 +285,7 @@ it("keeps authenticated readiness questions separate from operational commands",
 	});
 	vi.stubGlobal("fetch", outside);
 	try {
-		const admin = await loginAgent(app, "admin@akhbar.tv");
+		const admin = await loginAgent(app, "admin@madar.tv");
 		const ask = (text: string) =>
 			admin
 				.post(endpoint)

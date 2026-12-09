@@ -62,7 +62,7 @@ it('degrades without rejecting requests on disk failure and queue overflow', asy
 it('generates request correlation IDs instead of trusting incoming headers', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const response = await admin.get('/api/v1/db/diagnostics').set('X-Request-ID', 'supplied-secret');
     expect(response.headers['x-request-id']).toMatch(/^[a-f0-9-]{36}$/);
     expect(response.headers['x-request-id']).not.toBe('supplied-secret');

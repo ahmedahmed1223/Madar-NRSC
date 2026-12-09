@@ -134,7 +134,7 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 		add("unproven-date", "2026-01-06", a, reporter.id, true);
 		add("outside-before", "2025-12-31", a);
 		add("outside-after", "2026-01-08", a);
-		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const admin = await loginAgent(server.app, "admin@madar.tv");
 		const report = (station: string, from = period.from, to = period.to) =>
 			admin.get(endpoint).query({ station, from, to }).expect(200);
 		const good = (await report(a)).body.data.report.historicalCompletion;
@@ -162,7 +162,7 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 			(await report(a, "2026-01-02", "2026-01-09")).body.data.report
 				.historicalCompletion,
 		).toEqual({ kind: "unknown", reason: "closed-week-required" });
-		const departmentOnly = await loginAgent(server.app, "editor@akhbar.tv");
+		const departmentOnly = await loginAgent(server.app, "editor@madar.tv");
 		const deptReport = await departmentOnly
 			.get(endpoint)
 			.query({ station: a, ...period })
@@ -174,7 +174,7 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 			kind: "unknown",
 			reason: "aggregate-scope-required",
 		});
-		const member = await loginAgent(server.app, "journalist@akhbar.tv");
+		const member = await loginAgent(server.app, "journalist@madar.tv");
 		expect(
 			(
 				await member

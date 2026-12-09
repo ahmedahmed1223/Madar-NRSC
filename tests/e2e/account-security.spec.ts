@@ -60,7 +60,7 @@ test('the login two-factor challenge can return to account selection', async ({ 
     const page = await context.newPage();
     const api = context.request;
     const headers = { 'X-NRCS-Client': 'web' };
-    const producer = { email: 'producer@akhbar.tv', password: DEMO_PASSWORD };
+    const producer = { email: 'producer@madar.tv', password: DEMO_PASSWORD };
 
     const signedIn = await api.post(`${http.baseUrl}/api/v1/auth/login`, { headers, data: producer });
     expect(signedIn.ok()).toBe(true);
@@ -80,7 +80,7 @@ test('the login two-factor challenge can return to account selection', async ({ 
     await expect(page.getByLabel('البريد الإلكتروني')).toHaveValue('');
     await expect(page.getByLabel('كلمة المرور', { exact: true })).toHaveValue('');
 
-    await page.getByLabel('البريد الإلكتروني').fill('admin@akhbar.tv');
+    await page.getByLabel('البريد الإلكتروني').fill('admin@madar.tv');
     await page.getByLabel('كلمة المرور', { exact: true }).fill(DEMO_PASSWORD);
     await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
     await expect(page.locator('#login-email')).toHaveCount(0);
@@ -92,7 +92,7 @@ test('the login two-factor challenge can return to account selection', async ({ 
 });
 
 test('user table offers account actions and temporary password feedback', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv');
+  const session = await signIn(browser, 'admin@madar.tv');
   try {
     const { page } = session;
     await page.getByRole('button', { name: /^الحساب/ }).click();

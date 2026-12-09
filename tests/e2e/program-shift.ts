@@ -8,8 +8,8 @@ const blocker = 'تأخرت نسخة الافتتاحية';
 const data = async (page: Page) => (await (await page.request.get('/api/v1/data')).json()).collections;
 
 export async function prepareProgram(browser: Browser) {
-  const manager = await signIn(browser, 'admin@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const manager = await signIn(browser, 'admin@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = manager;
   try {
     await openNav(page, 'الحلقات');
@@ -54,7 +54,7 @@ export async function prepareProgram(browser: Browser) {
     await page.getByRole('alertdialog', { name: 'إعادة إسناد الخطوة' }).getByRole('button', { name: 'نقل الإسناد' }).click();
     await expect.poll(async () => (await data(page)).productionCards.find((row: any) => row.id === cardId).d.steps[0])
       .toMatchObject({ assigneeId: 'usr-3', status: 'IN_PROGRESS' });
-    const assignee = await signIn(browser, 'journalist@akhbar.tv');
+    const assignee = await signIn(browser, 'journalist@madar.tv');
     try {
       await assignee.page.goto(`/cards/${cardId}`);
       await expect(assignee.page.getByText('مهمتي', { exact: true })).toBeVisible();
@@ -100,8 +100,8 @@ export async function prepareProgram(browser: Browser) {
 }
 
 export async function airProgram(browser: Browser, control: Page, episodeId: string) {
-  const presenter = await signIn(browser, 'presenter@akhbar.tv');
-  const crew = await signIn(browser, 'crew@akhbar.tv');
+  const presenter = await signIn(browser, 'presenter@madar.tv');
+  const crew = await signIn(browser, 'crew@madar.tv');
   try {
     await openNav(control, 'وضع الهواء');
     await control.getByLabel('الحلقة أو النشرة', { exact: true }).selectOption(episodeId);

@@ -52,8 +52,8 @@ const GUESTS = COLLECTIONS.guests.storageKey;
 
 describe('several users working at the same time', () => {
   it('shares new records between users', async () => {
-    const a = await connect('editor@akhbar.tv');
-    const b = await connect('director@akhbar.tv');
+    const a = await connect('editor@madar.tv');
+    const b = await connect('director@madar.tv');
 
     const guests = a.store.get<any[]>(GUESTS, []);
     a.store.set(GUESTS, [{ id: 'gst-shared-1', fullName: 'ضيف مشترك' }, ...guests]);
@@ -66,8 +66,8 @@ describe('several users working at the same time', () => {
   });
 
   it('never loses an edit silently: the second writer gets a conflict and the latest copy', async () => {
-    const a = await connect('editor@akhbar.tv');
-    const b = await connect('director@akhbar.tv');
+    const a = await connect('editor@madar.tv');
+    const b = await connect('director@madar.tv');
 
     // Both users start from the same version of the story.
     const aNews = a.store.get<any[]>(NEWS, []);
@@ -101,7 +101,7 @@ describe('several users working at the same time', () => {
 
   it('keeps many concurrent writers consistent', async () => {
     const clients = await Promise.all(
-      ['editor@akhbar.tv', 'director@akhbar.tv', 'admin@akhbar.tv', 'producer@akhbar.tv'].map(connect)
+      ['editor@madar.tv', 'director@madar.tv', 'admin@madar.tv', 'producer@madar.tv'].map(connect)
     );
     // Every user adds 25 guests concurrently.
     await Promise.all(
@@ -123,7 +123,7 @@ describe('several users working at the same time', () => {
   });
 
   it('reverts a change the server refuses and reports why', async () => {
-    const journalist = await connect('journalist@akhbar.tv');
+    const journalist = await connect('journalist@madar.tv');
     const programs = journalist.store.get<any[]>(COLLECTIONS.programs.storageKey, []);
     journalist.store.set(COLLECTIONS.programs.storageKey, [{ id: 'prg-hack', name: 'برنامج غير مصرح' }, ...programs]);
     await journalist.store.flush();
@@ -134,8 +134,8 @@ describe('several users working at the same time', () => {
   });
 
   it('propagates deletions', async () => {
-    const a = await connect('editor@akhbar.tv');
-    const b = await connect('director@akhbar.tv');
+    const a = await connect('editor@madar.tv');
+    const b = await connect('director@madar.tv');
     a.store.set(GUESTS, a.store.get<any[]>(GUESTS, []).filter((g) => g.id !== 'gst-shared-1'));
     await a.store.flush();
     await b.store.pull();
@@ -147,7 +147,7 @@ describe('edit locks', () => {
   const LOCKS = COLLECTIONS.editLocks.storageKey;
 
   it('releasing while the lock request is still in flight leaves no lock on the server', async () => {
-    const a = await connect('editor@akhbar.tv');
+    const a = await connect('editor@madar.tv');
     const id = 'episodes:ep-101';
     a.store.set(LOCKS, [{ id, collection: 'episodes', entityId: 'ep-101', heartbeat: Date.now() }, ...a.store.get<any[]>(LOCKS, []).filter((l) => l.id !== id)]);
     const acquiring = a.store.flush(); // the request is now in flight; the user leaves at once

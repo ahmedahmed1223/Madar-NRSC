@@ -13,8 +13,8 @@ const send = async (agent: typeof admin, id: string, d?: any, baseV?: number, op
 };
 beforeAll(async () => {
   server = await createTestServer();
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
 });
 afterAll(() => server.close());
 

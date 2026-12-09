@@ -8,8 +8,8 @@ let journalist: Awaited<ReturnType<typeof loginAgent>>;
 
 beforeAll(async () => {
   server = await createTestServer();
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
 });
 afterAll(() => server.close());
 

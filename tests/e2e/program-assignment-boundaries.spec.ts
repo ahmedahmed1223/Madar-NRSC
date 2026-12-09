@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('overlapping episodes only warn for a real shared studio, and a template does not fill an absent presenter', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const token = Date.now();
   const noStudio = 'no-studio-boundary-' + token;
   const withStudio = 'real-studio-boundary-' + token;

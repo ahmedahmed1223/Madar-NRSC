@@ -32,7 +32,7 @@ it('pages, searches, and retains referenced newsroom records across the expanded
         }
       });
     }
-    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const agent = await loginAgent(server.app, 'admin@madar.tv');
     const bootstrap = await agent.get('/api/v1/data');
     expect(bootstrap.status).toBe(200);
     for (const collection of collections) {
@@ -76,7 +76,7 @@ it('retains only linked media when the library module is disabled', async () => 
     server.db.writeRow('news', 'linked-news-for-page', { id: 'linked-news-for-page', title: 'خبر مرئي', status: 'PUBLISHED', mediaIds: ['linked-media-for-page'] }, -100, null);
     server.db.writeRow('media', 'linked-media-for-page', { id: 'linked-media-for-page', title: 'مادة مرتبطة', fileName: 'linked.pdf', mediaType: 'DOCUMENT' }, -100, null);
     server.db.writeRow('media', 'unlinked-media-for-page', { id: 'unlinked-media-for-page', title: 'مادة غير مرتبطة', fileName: 'private.pdf', mediaType: 'DOCUMENT' }, -99, null);
-    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const agent = await loginAgent(server.app, 'admin@madar.tv');
     const bootstrap = await agent.get('/api/v1/data');
     expect(bootstrap.body.collections.media.map((row: any) => row.id)).toContain('linked-media-for-page');
     expect(bootstrap.body.collections.media.map((row: any) => row.id)).not.toContain('unlinked-media-for-page');
@@ -101,7 +101,7 @@ it('retains linked media when the library is hidden only within the attachment s
     db.writeRow('news', 'station-linked-news', {
       id: 'station-linked-news', title: 'مرفقات خبر', status: 'PUBLISHED', mediaIds: ['accessible-media', 'blocked-media'],
     }, -100, null);
-    const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(fixture.app, 'admin@madar.tv');
     const response = await admin.get('/api/v1/data').expect(200);
     const media = response.body.collections.media.map((row: { id: string }) => row.id);
     expect(media).toContain('accessible-media');

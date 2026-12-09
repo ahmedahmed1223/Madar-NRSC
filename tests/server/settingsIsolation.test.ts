@@ -14,10 +14,10 @@ it('keeps legacy department routing isolated between interleaved database instan
       server.db.writeRow('users', person.id, { ...user, department: 'القسم المشترك', stationId: 'gaza' }, person.p, null);
     };
     configure(first, 'department-first'); configure(second, 'department-second');
-    const firstAdmin = await loginAgent(first.app, 'admin@akhbar.tv');
-    const secondAdmin = await loginAgent(second.app, 'admin@akhbar.tv');
-    const firstReader = await loginAgent(first.app, 'journalist@akhbar.tv');
-    const secondReader = await loginAgent(second.app, 'journalist@akhbar.tv');
+    const firstAdmin = await loginAgent(first.app, 'admin@madar.tv');
+    const secondAdmin = await loginAgent(second.app, 'admin@madar.tv');
+    const firstReader = await loginAgent(first.app, 'journalist@madar.tv');
+    const secondReader = await loginAgent(second.app, 'journalist@madar.tv');
     for (const [admin, departmentId, id] of [[firstAdmin, 'department-first', 'request-first'], [secondAdmin, 'department-second', 'request-second']] as const) {
       const created = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'requests', id, op: 'upsert', d: { id, title: 'طلب مخصص', type: 'GENERAL', departmentId, stationId: 'gaza', addressedToId: 'usr-3', details: 'تفاصيل التنفيذ', status: 'OPEN', priority: 'NORMAL' } }] });
       expect(created.body.results[0]).toMatchObject({ ok: true });

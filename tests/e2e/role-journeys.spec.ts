@@ -2,16 +2,16 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 const journeys = [
-  { role: 'SUPER_ADMIN', email: 'admin@akhbar.tv', screens: ['المستخدمون والصلاحيات', 'الإعدادات', 'سجل التدقيق'] },
-  { role: 'ADMIN', email: 'director@akhbar.tv', screens: ['وضع الهواء', 'التقارير', 'جدول الدوام'] },
-  { role: 'EDITOR', email: 'editor@akhbar.tv', screens: ['الأخبار', 'النشرات', 'المهام'] },
-  { role: 'JOURNALIST', email: 'journalist@akhbar.tv', screens: ['الأخبار', 'المهام', 'حجز الموارد'] },
-  { role: 'PRODUCER', email: 'producer@akhbar.tv', screens: ['البرامج', 'الحلقات', 'الضيوف'] },
-  { role: 'PRESENTER', email: 'presenter@akhbar.tv', screens: ['الحلقات', 'وضع الهواء', 'شاشة الاستديو'] },
-  { role: 'REPORTER', email: 'reporter@akhbar.tv', screens: ['أجندة التغطية', 'الأخبار', 'المهام'] },
-  { role: 'MEDIA', email: 'media@akhbar.tv', screens: ['طلبات الأقسام', 'مكتبة الوسائط', 'المهام'] },
-  { role: 'CREW', email: 'crew@akhbar.tv', screens: ['طلبات الأقسام', 'جدول الدوام', 'شاشة الاستديو'] },
-  { role: 'VIEWER', email: 'trainee@akhbar.tv', screens: ['الأخبار', 'الحلقات', 'مكتبة الوسائط'] },
+  { role: 'SUPER_ADMIN', email: 'admin@madar.tv', screens: ['المستخدمون والصلاحيات', 'الإعدادات', 'سجل التدقيق'] },
+  { role: 'ADMIN', email: 'director@madar.tv', screens: ['وضع الهواء', 'التقارير', 'جدول الدوام'] },
+  { role: 'EDITOR', email: 'editor@madar.tv', screens: ['الأخبار', 'النشرات', 'المهام'] },
+  { role: 'JOURNALIST', email: 'journalist@madar.tv', screens: ['الأخبار', 'المهام', 'حجز الموارد'] },
+  { role: 'PRODUCER', email: 'producer@madar.tv', screens: ['البرامج', 'الحلقات', 'الضيوف'] },
+  { role: 'PRESENTER', email: 'presenter@madar.tv', screens: ['الحلقات', 'وضع الهواء', 'شاشة الاستديو'] },
+  { role: 'REPORTER', email: 'reporter@madar.tv', screens: ['أجندة التغطية', 'الأخبار', 'المهام'] },
+  { role: 'MEDIA', email: 'media@madar.tv', screens: ['طلبات الأقسام', 'مكتبة الوسائط', 'المهام'] },
+  { role: 'CREW', email: 'crew@madar.tv', screens: ['طلبات الأقسام', 'جدول الدوام', 'شاشة الاستديو'] },
+  { role: 'VIEWER', email: 'trainee@madar.tv', screens: ['الأخبار', 'الحلقات', 'مكتبة الوسائط'] },
 ];
 
 for (const journey of journeys) {

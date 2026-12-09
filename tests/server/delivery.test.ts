@@ -160,7 +160,7 @@ describe('notification delivery', () => {
     const B = 'https://fcm.googleapis.com/push/other-device';
     const C = 'https://fcm.googleapis.com/push/foreign-device';
     try {
-      const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+      const reporter = await loginAgent(server.app, 'reporter@madar.tv');
       const test = (endpoint: string) => reporter.post('/api/v1/notifications/test-device').set('X-NRCS-Client', 'web').send({ endpoint });
       server.db.savePushSubscription('usr-6', { endpoint: A, ...browserKeys() }, 'test');
       server.db.savePushSubscription('usr-6', { endpoint: B, ...browserKeys() }, 'test');

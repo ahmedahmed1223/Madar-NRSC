@@ -10,9 +10,9 @@ beforeAll(async () => { fixture = await createTestServer(); });
 afterAll(() => fixture?.close());
 
 it('stamps the source and sender while keeping a promoted chat attachment private', async () => {
-  const sender = await loginAgent(fixture.app, 'journalist@akhbar.tv');
-  const recipient = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const outsider = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const sender = await loginAgent(fixture.app, 'journalist@madar.tv');
+  const recipient = await loginAgent(fixture.app, 'editor@madar.tv');
+  const outsider = await loginAgent(fixture.app, 'admin@madar.tv');
   const messageId = 'private-action-message';
   const upload = await sender.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'private-sample.wav').set('Content-Type', 'audio/wav').send(Buffer.from('RIFF0000WAVEfmt ')).expect(201);
   const sent = await sync(sender, [{ c: 'messages', op: 'upsert', id: messageId, d: {
@@ -51,9 +51,9 @@ it('stamps the source and sender while keeping a promoted chat attachment privat
 it('shares a message attachment with the destination montage department once the request is saved', async () => {
   const editor = fixture.db.getRow('users', 'usr-2')!;
   fixture.db.writeRow('users', editor.id, { ...editor.d, departmentId: 'montage', customPermissions: ['media.view', 'requests.view', '!requests.manage'] }, editor.p, null);
-  const sender = await loginAgent(fixture.app, 'journalist@akhbar.tv');
-  const creator = await loginAgent(fixture.app, 'admin@akhbar.tv');
-  const montage = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const sender = await loginAgent(fixture.app, 'journalist@madar.tv');
+  const creator = await loginAgent(fixture.app, 'admin@madar.tv');
+  const montage = await loginAgent(fixture.app, 'editor@madar.tv');
   const messageId = 'montage-action-message';
   const workId = 'message-montage-request';
   const upload = await sender.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'montage-sample.wav')
@@ -89,9 +89,9 @@ it('keeps a named request attachment private from other request creators in its 
     const row = fixture.db.getRow('users', id)!;
     fixture.db.writeRow('users', id, { ...row.d, departmentId, stationId: 'gaza', customPermissions }, row.p, null);
   }
-  const requester = await loginAgent(fixture.app, 'journalist@akhbar.tv');
-  const named = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const coworker = await loginAgent(fixture.app, 'director@akhbar.tv');
+  const requester = await loginAgent(fixture.app, 'journalist@madar.tv');
+  const named = await loginAgent(fixture.app, 'editor@madar.tv');
+  const coworker = await loginAgent(fixture.app, 'director@madar.tv');
   const messageId = 'named-request-media-message';
   const workId = 'named-request-media-work';
   const upload = await requester.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'named-request.wav')

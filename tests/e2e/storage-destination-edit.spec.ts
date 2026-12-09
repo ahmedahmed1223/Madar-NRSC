@@ -10,7 +10,7 @@ const endpoint = '**/api/v1/storage/destinations/configuration';
 const title = 'حسابات التخزين والوجهات المتصلة';
 
 test('edits safe fields on a phone and shows the persisted destination', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
   let saved: Record<string, unknown> = { ...item, uploadDefault: 'station' };
   try {
@@ -48,7 +48,7 @@ test('edits safe fields on a phone and shows the persisted destination', async (
 });
 
 test('retains shared-destination draft and never replays a stale update', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const { page } = session;
   let submitted = 0;
   let current = { ...item, stationId: '*', excludedStationIds: ['beirut'] };

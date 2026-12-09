@@ -3,7 +3,7 @@ import { openNav, signIn } from './helpers';
 
 test('shows eligible recipients and saves task and production deadline reminders', async ({ browser }) => {
   test.setTimeout(90_000);
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   try {
     await openNav(page, 'المهام');
     await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();

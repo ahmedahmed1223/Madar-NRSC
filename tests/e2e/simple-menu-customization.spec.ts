@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('mobile simple menu adds, removes, reorders, persists and resets without altering desktop', async ({ browser }, info) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const side = page.locator('#workspace-navigation');
   const open = () => page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
   const edit = () => side.getByRole('button', { name: 'تخصيص القائمة المبسّطة', exact: true }).click({ timeout: 5000 });
@@ -56,7 +56,7 @@ test('mobile simple menu adds, removes, reorders, persists and resets without al
 });
 
 test('saved shortcuts cannot expose screens forbidden by the account', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   const side = page.locator('#workspace-navigation');
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('saves task search and sort and restores a personal default only in a fresh tab', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/tasks');
     const modes = page.getByRole('group', { name: 'طريقة العرض' });
@@ -41,7 +41,7 @@ test('saves task search and sort and restores a personal default only in a fresh
 });
 
 test('two personal task views restore their filters, columns and density on desktop and phone', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
   });
   const { user } = await (await page.request.get('/api/v1/auth/me')).json();

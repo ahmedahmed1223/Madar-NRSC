@@ -8,7 +8,7 @@ const H = { 'X-NRCS-Client': 'web' };
 beforeAll(async () => {
   server = await createTestServer();
   // The demo seed has no quality reviewer: make the media account one for these tests.
-  const media = server.db.listCollection('users').find((r) => r.d.email === 'media@akhbar.tv')!;
+  const media = server.db.listCollection('users').find((r) => r.d.email === 'media@madar.tv')!;
   server.db.writeRow('users', media.id, { ...media.d, role: 'QUALITY' }, media.p, null);
 });
 afterAll(() => server.close());
@@ -18,7 +18,7 @@ const me = async (agent: any) => (await agent.get('/api/v1/auth/me')).body.user;
 
 /** A story by the journalist, freshly submitted for review. */
 async function underReview(id: string) {
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   const author = await me(journalist);
   const now = new Date().toISOString();
   const d = {
@@ -52,7 +52,7 @@ async function underReview(id: string) {
 describe('quality pass and review claims on the server', () => {
   it('records «اجتازت التدقيق» from quality, logged, without approving', async () => {
     const row = await underReview('nws-qc-1');
-    const quality = await loginAgent(server.app, 'media@akhbar.tv');
+    const quality = await loginAgent(server.app, 'media@madar.tv');
     const q = await me(quality);
     const at = new Date().toISOString();
     const log = { id: 'qc-log', newsId: row.id, fromStatus: 'UNDER_REVIEW', toStatus: 'UNDER_REVIEW', changedBy: { id: q.id, name: q.fullName, role: 'QUALITY' }, timestamp: at, comment: 'اجتازت التدقيق', action: 'QUALITY_PASSED' };
@@ -69,26 +69,26 @@ describe('quality pass and review claims on the server', () => {
 
   it('refuses a pass in someone else’s name or by someone without review rights', async () => {
     const row = await underReview('nws-qc-2');
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const r = await me(reporter);
     const at = new Date().toISOString();
     const log = { id: 'qc-log2', newsId: row.id, fromStatus: 'UNDER_REVIEW', toStatus: 'UNDER_REVIEW', changedBy: { id: r.id, name: r.fullName, role: 'REPORTER' }, timestamp: at, action: 'QUALITY_PASSED' };
     const res = await sync(reporter, [{ c: 'news', op: 'upsert', id: row.id, baseV: row.v, d: { ...row.d, qualityCheck: { byId: r.id, byName: r.fullName, at, signature: contentSignature(row.d) }, workflowLogs: [...row.d.workflowLogs, log] } }]);
     expect(res.body.results[0].ok).toBe(false);
-    const quality = await loginAgent(server.app, 'media@akhbar.tv');
+    const quality = await loginAgent(server.app, 'media@madar.tv');
     const forged = await sync(quality, [{ c: 'news', op: 'upsert', id: row.id, baseV: row.v, d: { ...row.d, qualityCheck: { byId: 'usr-1', byName: 'مزور', at, signature: contentSignature(row.d) }, workflowLogs: [...row.d.workflowLogs, log] } }]);
     expect(forged.body.results[0].ok).toBe(false);
   });
 
   it('a claim keeps a second reviewer from deciding the same story', async () => {
     const row = await underReview('nws-claim-1');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const e = await me(editor);
     const at = new Date().toISOString();
     const claimed = await sync(editor, [{ c: 'news', op: 'upsert', id: row.id, baseV: row.v, d: { ...row.d, reviewClaim: { userId: e.id, userName: e.fullName, at } } }]);
     expect(claimed.body.results[0]).toMatchObject({ ok: true });
     const current = server.db.getRow('news', row.id)!;
-    const quality = await loginAgent(server.app, 'media@akhbar.tv');
+    const quality = await loginAgent(server.app, 'media@madar.tv');
     const q = await me(quality);
     const ret = await sync(quality, [{ c: 'news', op: 'upsert', id: row.id, baseV: current.v, d: { ...current.d, status: 'NEEDS_REVISION' } }]);
     expect(ret.body.results[0].ok).toBe(false);
@@ -106,7 +106,7 @@ describe('quality pass and review claims on the server', () => {
 
 describe('breaking from the field', () => {
   it('a reporter sends a breaking request for review but cannot put it on air', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const r = await me(reporter);
     const now = new Date().toISOString();
     const base = {
@@ -142,7 +142,7 @@ describe('breaking from the field', () => {
 
 describe('«المصادر» desk actions', () => {
   it('stores a manual observation and per-colleague follow-up marks', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const r = await me(reporter);
     const wire = {
       id: 'wire-manual-test1',
@@ -162,7 +162,7 @@ describe('«المصادر» desk actions', () => {
     expect(created.body.results[0]).toMatchObject({ ok: true });
     const row = server.db.getRow('wires', wire.id)!;
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const e = await me(editor);
     const marked = await sync(editor, [{ c: 'wires', op: 'upsert', id: wire.id, baseV: row.v, d: { ...row.d, handled: [{ userId: e.id, userName: e.fullName, at: new Date().toISOString() }] } }]);
     expect(marked.body.results[0]).toMatchObject({ ok: true });

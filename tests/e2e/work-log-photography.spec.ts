@@ -4,8 +4,8 @@ import { photographyWorkLogTemplate } from '../../src/shared/workLogPhotography'
 import { signIn } from './helpers';
 
 test('photography logs reuse an assignment, keep drafts and support scoped review and period views', async ({ browser }) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv');
-  const staff = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const manager = await signIn(browser, 'admin@madar.tv');
+  const staff = await signIn(browser, 'producer@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const page = staff.page;
     const { collections } = await (await manager.page.request.get('/api/v1/data')).json();

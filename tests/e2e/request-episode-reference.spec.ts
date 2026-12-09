@@ -10,7 +10,7 @@ const buttonName = 'فتح الحلقة المرتبطة';
 for (const width of [1440, 390]) {
   test(`request opens the exact authorized off-page episode at ${width}px`, async ({ browser }, info) => {
     const requestId = 'request-linked-old-episode-t09-' + width;
-    const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 844 }, serviceWorkers: 'block' });
+    const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 844 }, serviceWorkers: 'block' });
     const admin = await requestContext.newContext({ storageState: await page.context().storageState(), baseURL: new URL(page.url()).origin });
     try {
       const add = async (ops: unknown[]) => {

@@ -5,8 +5,8 @@ import { writeNotification } from '../../src/server/notifications';
 it('accepts one explicit receipt from the current authorized recipient, never from generic read or another account', async () => {
   const server = await createTestServer();
   try {
-    const reporter = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'journalist@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const id = 'urgent-receipt';
     const taskId = 'urgent-receipt-task';
     const linkUrl = '/tasks/' + taskId;

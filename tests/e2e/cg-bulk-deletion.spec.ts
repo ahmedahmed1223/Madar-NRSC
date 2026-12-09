@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('bulk deletion confirms the saved rows and keeps playout separate', async ({ browser }, info) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page, close } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const station = { id: 'gaza', name: 'غزة', configured: true, allowAir: true, modules: ['urgent', 'bulletins', 'ticker'] };

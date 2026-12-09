@@ -3,8 +3,8 @@ import JSZip from 'jszip';
 import { openNav, signIn } from './helpers';
 
 test('selects an Excel sheet, previews the column mapping and opens the imported rundown', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv');
-  const worker = process.env.E2E_BULLETIN_SAMPLE_FILE ? undefined : await signIn(browser, 'journalist@akhbar.tv');
+  const account = await signIn(browser, 'admin@madar.tv');
+  const worker = process.env.E2E_BULLETIN_SAMPLE_FILE ? undefined : await signIn(browser, 'journalist@madar.tv');
   try {
     const user = worker ? (await (await worker.page.request.get('/api/v1/auth/me')).json()).user : undefined;
     const escapeXml = (name: string) => name.replace(/[&<>]/g, char => char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;');
@@ -98,8 +98,8 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
 
 
 test('a built-in journalist role can gain and lose the Excel import action', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const journalist = await signIn(browser, 'journalist@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const journalist = await signIn(browser, 'journalist@madar.tv');
   const permissionCode = 'bulletins.import_excel';
   const permissionsUrl = '/api/v1/admin/permissions';
   let originalPermissions: string[] | undefined;

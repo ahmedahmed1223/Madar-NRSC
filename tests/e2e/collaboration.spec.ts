@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('episode editing is read-only for a colleague until the owner leaves the workspace', async ({ browser }) => {
-  const owner = await signIn(browser, 'producer@akhbar.tv');
-  const colleague = await signIn(browser, 'editor@akhbar.tv');
+  const owner = await signIn(browser, 'producer@madar.tv');
+  const colleague = await signIn(browser, 'editor@madar.tv');
   const ownerId = (await (await owner.page.request.get('/api/v1/auth/me')).json()).user.id;
   try {
     await openNav(owner.page, 'الحلقات');

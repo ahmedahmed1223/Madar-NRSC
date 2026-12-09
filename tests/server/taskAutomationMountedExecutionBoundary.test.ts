@@ -26,8 +26,8 @@ it('keeps the mounted draft and preview boundary inert even around a real canoni
     expect(db.engine).toBe('sqlite');
     const adminRow=db.getRow('users','usr-1')!;
     db.writeRow('users',adminRow.id,{...adminRow.d,stationId:'gaza'},adminRow.p,null);
-    const admin=await loginAgent(app,'admin@akhbar.tv');
-    const colleague=await loginAgent(app,'producer@akhbar.tv');
+    const admin=await loginAgent(app,'admin@madar.tv');
+    const colleague=await loginAgent(app,'producer@madar.tv');
     const draftId=randomUUID(), path=drafts+'/'+draftId, taskId='mounted-boundary-'+randomUUID();
     const actorScope=(await admin.get(drafts+'/scope').expect(200)).body.scope;
     const header=encodeURIComponent(JSON.stringify(actorScope));

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn, stationDay } from './helpers';
 
 test('a manual achievement shows its authorized source beside the title, on desktop and phone', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const today = await stationDay(page);
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();

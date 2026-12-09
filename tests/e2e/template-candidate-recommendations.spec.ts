@@ -3,7 +3,7 @@ import { addDaysIso } from '../../src/shared/dates';
 import { signIn, stationDay } from './helpers';
 
 test('the template shortlist evaluates an overnight appointment without suggesting outside or revoked accounts', async ({ browser }, info) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Gaza' });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Gaza' });
   const { page } = admin;
   try {
     const data = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
@@ -86,7 +86,7 @@ test('the template shortlist evaluates an overnight appointment without suggesti
 });
 
 test('the station help distinguishes named work from explicit station and department pools', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const id = 'copy-mixed-appointment';
     const title = 'توضيح نطاق ترشيح مختلط';

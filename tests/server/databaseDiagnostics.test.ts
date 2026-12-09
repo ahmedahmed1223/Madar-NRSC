@@ -12,10 +12,10 @@ afterEach(() => server.close());
 
 it('restricts diagnostics to database managers and never exports raw error fields', async () => {
   expect((await request(server.app).get('/api/v1/db/errors')).status).toBe(401);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   expect((await journalist.get('/api/v1/db/errors')).status).toBe(403);
   expect((await journalist.get('/api/v1/db/diagnostics')).status).toBe(403);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   logger.error('unhandled error', { error: 'password=secret-news-script', path: '/api?token=private' });
   const errors = await admin.get('/api/v1/db/errors');
   expect(errors.status).toBe(200);
@@ -30,7 +30,7 @@ it('restricts diagnostics to database managers and never exports raw error field
 });
 
 it('checks and downloads the selected snapshot without changing the live database', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const created = await admin.post('/api/v1/db/backups').set('X-NRCS-Client', 'web');
   const name = created.body.data.fileName;
   const before = server.db.currentRev();
@@ -67,7 +67,7 @@ it('checks and downloads the selected snapshot without changing the live databas
 });
 
 it('exports a portable SQLite file without serializing the database in memory', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const headers = { 'X-NRCS-Client': 'web' };
   const confirm = await admin.post('/api/v1/db/confirm-operation').set(headers)
     .send({ action: 'export', password: 'Madar@Demo2026' }).expect(200);
@@ -93,7 +93,7 @@ it('exports a portable SQLite file without serializing the database in memory', 
 });
 
 it('reports missing or overdue backups and a failed delivery independently', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const missing = await admin.get('/api/v1/db/backup-status');
   expect(missing.body.data.count).toBe(0);
   expect(missing.body.data.overdue).toBe(false); // Automatic backups disabled in this fixture.
@@ -109,7 +109,7 @@ it('reports missing or overdue backups and a failed delivery independently', asy
 });
 
 it('does not treat a standalone SQLite snapshot as a completed full backup', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   server.config.backupIntervalHours = 24;
   await server.db.createBackup();
   const status = await admin.get('/api/v1/db/backup-status');
@@ -131,7 +131,7 @@ it('schedules from the last complete delivery instead of resetting the interval 
 });
 
 it('records a real snapshot write failure without exposing its raw error', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const failure = new Error('password=do-not-export');
   const stage = vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(failure);
   try {

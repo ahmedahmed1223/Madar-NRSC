@@ -14,7 +14,7 @@ for (const width of [390, 1440])
 	test(`dashboard assistant uses checks and linked facts at ${width}px`, async ({
 		browser,
 	}) => {
-		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+		const { page, close } = await signIn(browser, "editor@madar.tv", {
 			serviceWorkers: "block",
 			bypassCSP: true,
 		});
@@ -98,7 +98,7 @@ for (const width of [390, 1440])
 test("feature stays hidden if the server has not enabled it", async ({
 	browser,
 }) => {
-	const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+	const { page, close } = await signIn(browser, "editor@madar.tv", {
 		serviceWorkers: "block",
 		bypassCSP: true,
 	});
@@ -122,7 +122,7 @@ test("feature stays hidden if the server has not enabled it", async ({
 test("reports unavailable source, empty results, lost connection and late disabled state separately", async ({
 	browser,
 }) => {
-	const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+	const { page, close } = await signIn(browser, "editor@madar.tv", {
 		serviceWorkers: "block",
 		bypassCSP: true,
 	});
@@ -190,7 +190,7 @@ test("reports unavailable source, empty results, lost connection and late disabl
 test("only a loaded published handover supplies the contextual question", async ({
 	browser,
 }) => {
-	const { page, close } = await signIn(browser, "journalist@akhbar.tv", {
+	const { page, close } = await signIn(browser, "journalist@madar.tv", {
 		serviceWorkers: "block",
 	});
 	const id = "assistant-browser-handover";
@@ -278,7 +278,7 @@ for (const width of [390, 1440])
 	test(`rundown assistant opens the scoped readiness source at ${width}px`, async ({
 		browser,
 	}) => {
-		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+		const { page, close } = await signIn(browser, "editor@madar.tv", {
 			serviceWorkers: "block",
 			bypassCSP: true,
 		});
@@ -388,7 +388,7 @@ test("clears rendered assistant evidence on a real authorization revision", asyn
 		process.env.WORKSPACE_ASSISTANT_ENABLED !== "true",
 		"Requires the isolated enabled assistant fixture.",
 	);
-	const session = await signIn(browser, "admin@akhbar.tv", {
+	const session = await signIn(browser, "admin@madar.tv", {
 		serviceWorkers: "block",
 	});
 	const { page } = session;

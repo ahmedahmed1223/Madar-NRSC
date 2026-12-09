@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('the release history groups historical changes by area', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     await page.goto('/whats-new');
     const release = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'مدار 5 لغرفة الأخبار وإدارة البيانات' }) });

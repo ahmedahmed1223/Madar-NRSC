@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('reloading an episode you hold and leaving at once releases the lock', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const me = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;
   const locks = async () => ((await (await page.request.get('/api/v1/data')).json()).collections.editLocks || [])
     .filter((row: any) => row.d.userId === me && Date.parse(row.d.expiresAt) > Date.now()).map((row: any) => row.id);

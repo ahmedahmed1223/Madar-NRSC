@@ -4,13 +4,13 @@ import { stationsOf } from '../../src/shared/stations';
 import { signIn } from './helpers';
 
 test('a field employee selects the editing department and its recipient, then adds the time only when delivered', async ({ browser }) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv');
-  const staff = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const manager = await signIn(browser, 'admin@madar.tv');
+  const staff = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { collections } = await (await manager.page.request.get('/api/v1/data')).json();
     const settings = collections.settings[0];
-    const actor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@akhbar.tv');
-    const editor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'media@akhbar.tv');
+    const actor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@madar.tv');
+    const editor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'media@madar.tv');
     const station = actor.d.stationId || stationsOf(settings.d)[0].id;
     const point = 'montage-delivery-point';
     const camera = 'camera-delivery';

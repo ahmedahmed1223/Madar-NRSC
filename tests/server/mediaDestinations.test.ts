@@ -79,7 +79,7 @@ beforeAll(async () => {
 afterAll(() => { server.close(); vi.unstubAllEnvs(); });
 
 it('lists separate accounts within a station and validates write access and folder scope', async () => {
-  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@madar.tv');
   const listing = await operator.get(url);
   expect(listing.body.data.map((d: { id: string }) => d.id)).toEqual(['dropbox-a', 'dropbox-b', 'smb-a']);
   expect(listing.body.data[0]).not.toHaveProperty('remote');
@@ -91,7 +91,7 @@ it('lists separate accounts within a station and validates write access and fold
 });
 
 it('keeps a named field destination through retry and reports the confirmed account path', async () => {
-  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@madar.tv');
   const owner = (await operator.get('/api/v1/auth/me')).body.user.id;
   const fieldHeaders = { ...headers, 'X-Madar-Upload-Owner': owner, 'X-Madar-Upload-Database': server.db.dbId };
   const bytes = mp4Fixture('abc');
@@ -118,7 +118,7 @@ it('keeps a named field destination through retry and reports the confirmed acco
   const downloaded = await operator.get(done.body.data.url + '?download=1');
   expect(downloaded.status).toBe(200);
   expect(downloaded.body).toEqual(bytes);
-  const other = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const other = await loginAgent(server.app, 'reporter@madar.tv');
   expect((await other.get(done.body.data.url)).status).toBe(404);
   const published = await operator.post('/api/v1/data/sync').set(fieldHeaders).send({ ops: [{ c: 'media', op: 'upsert', id: 'field-' + id,
     d: { id: 'field-' + id, title: 'تغطية ميدانية', mediaType: 'VIDEO', url: done.body.data.url, tags: [] } }] });
@@ -126,8 +126,8 @@ it('keeps a named field destination through retry and reports the confirmed acco
 });
 
 it('retries destination finalization from the acknowledged offset and records the employee once', async () => {
-  const operator = await loginAgent(server.app, 'media@akhbar.tv');
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@madar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const bytes = mp4Fixture('test');
   const started = await operator.post(uploads).set(headers).send({
     name: 'fixture.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id: 'dropbox-a', folder: 'Incoming' },
@@ -157,8 +157,8 @@ it('retries destination finalization from the acknowledged offset and records th
 });
 
 it('downloads and imports a remote file through the server and audits both employee actions', async () => {
-  const operator = await loginAgent(server.app, 'media@akhbar.tv');
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@madar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const pdf = Buffer.from('%PDF-1.7 fixture');
   fixture.files.set('dropbox-b:Newsroom/Incoming', [item('from-outside.pdf', pdf.length)]);
   const direct = await operator.get(url + '/dropbox-b/download').query({ folder: 'Incoming', name: 'from-outside.pdf' });
@@ -177,7 +177,7 @@ it('downloads and imports a remote file through the server and audits both emplo
 });
 
 it('baselines a watched folder, detects outside arrivals and notifies only eligible department members once', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const folderPath = 'dropbox-a:Newsroom/Incoming';
   fixture.files.set(folderPath, [item('old.mp4')]);
   expect((await admin.put(url + '/dropbox-a/watch').set(headers).send({
@@ -202,8 +202,8 @@ it('baselines a watched folder, detects outside arrivals and notifies only eligi
 
 
 it('lets system admins register two separate Drive accounts and test the configured folder', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const operator = await loginAgent(server.app, 'media@madar.tv');
   const configuration = url + '/configuration';
   const list = await admin.get(configuration).expect(200);
   expect(list.body.data.accounts).toEqual(expect.arrayContaining([
@@ -235,8 +235,8 @@ it('lets system admins register two separate Drive accounts and test the configu
 
 
 it('shares one destination across stations while enforcing station and role exceptions on direct access', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const gaza = await loginAgent(server.app, 'media@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const gaza = await loginAgent(server.app, 'media@madar.tv');
   const beirutRow = server.db.getRow('users', 'usr-6')!;
   const beirut = await loginAgent(server.app, beirutRow.d.email);
   const config = url + '/configuration';
@@ -273,8 +273,8 @@ it('shares one destination across stations while enforcing station and role exce
 });
 
 it('recommends scoped upload defaults without expanding access or changing destination paths', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const gaza = await loginAgent(server.app, 'media@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const gaza = await loginAgent(server.app, 'media@madar.tv');
   const beirutRow = server.db.getRow('users', 'usr-6')!;
   const beirut = await loginAgent(server.app, beirutRow.d.email);
   const settings = server.db.getRow('settings', 'singleton')!;
@@ -333,8 +333,8 @@ it('exposes FTP destinations and keeps library links intact during file explorer
   fixture.files.set(source, [item('clip.mp4'), { ...item('Folder'), IsDir: true }]);
   fixture.files.set(source + '/Folder', [{ ...item('Nested'), IsDir: true }]);
   fixture.files.set(source + '/Folder/Nested', []);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const employee = await loginAgent(server.app, 'media@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const employee = await loginAgent(server.app, 'media@madar.tv');
   const post = (agent: typeof admin, operation: string, name: string, extra: object = {}) =>
     agent.post(url + '/ftp-office/entry').set(headers).send({ operation, folder: '', name, ...extra });
   const key = 'storage.upload.destination.ftp-test-clip';
@@ -367,7 +367,7 @@ it('exposes FTP destinations and keeps library links intact during file explorer
 });
 
 it('edits a saved destination without changing its binding, default or folder watches', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const config = url + '/configuration';
   const created = await admin.post(config).set(headers).send({
     label: 'قديم', stationId: 'main', remote: 'dropbox-a', root: 'EditFixture', writable: true, uploadDefault: 'station',
@@ -398,7 +398,7 @@ it('edits a saved destination without changing its binding, default or folder wa
     expect(opened.body.data.watches).toHaveLength(1);
     const audit = await admin.get(destination + '/activity').expect(200);
     const events = audit.body.data.filter((event: { action: string }) => event.action === 'STORAGE_DESTINATION_UPDATED');
-    const adminName = server.db.listCollection('users').find(row => row.d.email === 'admin@akhbar.tv')!.d.fullName;
+    const adminName = server.db.listCollection('users').find(row => row.d.email === 'admin@madar.tv')!.d.fullName;
     expect(events).toHaveLength(2);
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({ employee: adminName, file: 'اسم العرض' }),
@@ -410,8 +410,8 @@ it('edits a saved destination without changing its binding, default or folder wa
 });
 
 it('restricts edit scope and validates shared destination exclusions without disconnecting', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const gaza = await loginAgent(server.app, 'media@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const gaza = await loginAgent(server.app, 'media@madar.tv');
   const config = url + '/configuration';
   const shared = await admin.post(config).set(headers).send({
     label: 'مشتركة', stationId: '*', remote: 'dropbox-a', root: 'SharedEditFixture', writable: false, excludedStationIds: ['gaza'],

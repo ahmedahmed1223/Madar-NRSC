@@ -56,7 +56,7 @@ it('onboards two training desks, restores the accepted bulletin row after a lost
     role('academy-recovery-editor', ['tasks.view', 'news.view', 'bulletins.edit', 'bulletins.approve']);
     role('academy-recovery-observer', ['tasks.view']);
 
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     const temporaryPassword = 'Training@Desk-2030';
     const password = 'Renewed!Academy-2030';
     const board = async (email: string, stationId: string, customRoleId: string) => {

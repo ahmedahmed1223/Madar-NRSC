@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('saves an ordered private rough cut and opens an authorized shared archive project', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const media = ['مقدمة التصوير', 'ختام التقرير'].map((title, index) => ({
       c: 'media', id: 'rough-fixture-' + index, op: 'upsert', d: {
@@ -135,7 +135,7 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
 });
 
 test('cancel closes private and shared project creation without saving', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const projects = async () => {
     const response = await page.request.get('/api/v1/media-projects');
     expect(response.ok()).toBe(true);
@@ -183,7 +183,7 @@ test('cancel closes private and shared project creation without saving', async (
 });
 
 test('adds a library excerpt to a versioned private project without losing filtered results', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const headers = { 'X-NRCS-Client': 'web' };
   const project = '/api/v1/media-projects/library-excerpt-project';
   const id = 'library-excerpt-fixture';
@@ -231,7 +231,7 @@ test('adds a library excerpt to a versioned private project without losing filte
 });
 
 test('recovers a shared project from an older archive response and opens its allowed preview', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const projectId = 'scope-fixture';
   const title = 'مشروع الأرشيف المشترك';
   const lockedReason = 'تتوفر معاينة للمقاطع المصرّح بها.';

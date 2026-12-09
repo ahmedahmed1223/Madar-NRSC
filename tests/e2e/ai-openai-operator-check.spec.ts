@@ -18,7 +18,7 @@ async function simulateRuntime(page: Page, advertised?: string) {
 }
 
 test('mobile disabled or absent capability does not offer or send an OpenAI check', async ({ browser }, info) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     let sent = 0;
     await page.route(endpoint, route => { sent++; return route.abort(); });
@@ -38,7 +38,7 @@ test('mobile disabled or absent capability does not offer or send an OpenAI chec
 });
 
 test('admin explicitly triggers a metadata-only check and sees safe timeout, readiness and authorization statuses', async ({ browser }, info) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   try {
     let code = 200, reply = 'timeout';
     const submissions: unknown[] = [];

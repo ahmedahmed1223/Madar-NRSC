@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn, openNav } from './helpers';
 test('guest follow-up keeps values on rejection and confirms retry on mobile', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'producer@madar.tv', { viewport: { width: 390, height: 844 } });
   const initial = await (await page.request.get('/api/v1/data')).json();
   const episode = initial.collections.episodes.find((r: any) => r.d.guests?.length);
   await page.goto(`/episodes/${episode.id}`);

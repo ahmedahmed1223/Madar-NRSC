@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('story status can be changed straight from the bulletin rundown', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
   await openNav(page, 'النشرات');
   const data = await (await page.request.get('/api/v1/data')).json();
   const bulletin = data.collections.bulletins.find((row: any) => row.d.title.startsWith('نشرة الثامنة'));
@@ -23,7 +23,7 @@ test('story status can be changed straight from the bulletin rundown', async ({ 
 
 
 test('rundown keeps stories and keyboard row actions reachable on phone, tablet and desktop', async ({ browser }, testInfo) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
     const bulletin = data.collections.bulletins.find((row: { d: { title: string } }) => row.d.title.startsWith('نشرة الثامنة'));

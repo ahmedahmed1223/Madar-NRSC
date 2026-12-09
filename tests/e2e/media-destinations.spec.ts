@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 import { mp3Fixture } from '../uploadFixtures';
 
 test('shows department and station upload choices and marks the actual saved service on the media card', async ({ browser }, info) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
   try {
     await page.route('**/api/v1/storage/destinations', route => route.fulfill({ json: { data: [
@@ -38,7 +38,7 @@ test('shows department and station upload choices and marks the actual saved ser
 });
 
 test('opens the watched folder from its address and manages a department alert on mobile', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
   const watchRequests: unknown[] = [];
   try {
@@ -85,7 +85,7 @@ test('opens the watched folder from its address and manages a department alert o
 });
 
 test('a system admin attaches two Drive accounts from mobile storage settings', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
   const saved: Record<string, string>[] = [];
   try {
@@ -158,7 +158,7 @@ test('a system admin attaches two Drive accounts from mobile storage settings', 
 
 
 test('a mobile admin renames a storage account and configures the archive without retrieving a private key', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
   let name = 'حساب التحرير';
   let archiveSaved = false;
@@ -222,7 +222,7 @@ test('a mobile admin renames a storage account and configures the archive withou
 
 
 test('opens the dedicated storage explorer and copies a folder on a phone', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const endpoint = '**/api/v1/storage/destinations';
   try {
     await page.route(endpoint, route => route.fulfill({ json: { data: [{

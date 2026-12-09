@@ -9,8 +9,8 @@ it('binds the actor and database and removes a reassigned task before matching o
   const server = await createTestServer();
   try {
     const { app, db } = server;
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
-    const reporter = await loginAgent(app, 'reporter@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
+    const reporter = await loginAgent(app, 'reporter@madar.tv');
     const adminId = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
     const reporterId = (await reporter.get('/api/v1/auth/me').expect(200)).body.user.id;
     const scope = { userId: reporterId, dbId: db.dbId };
@@ -60,7 +60,7 @@ it('binds the actor and database and removes a reassigned task before matching o
 it('bounds authorized response rows without treating the limit as a work budget', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const actor = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
     const query = 'عبارةسقفمشتركة';
     for (let i = 0; i < TASK_LAUNCHER_LIMIT + 5; i++) {

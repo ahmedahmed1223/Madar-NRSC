@@ -12,7 +12,7 @@ async function expectTouchTarget(control: Locator) {
 }
 
 test('episode filters, sorting and workspace actions fit a narrow phone', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     await page.goto('/episodes');
     const filters = page.getByRole('group', { name: 'تصفية الحلقات' });
@@ -39,7 +39,7 @@ test('episode filters, sorting and workspace actions fit a narrow phone', async 
 });
 
 test('bulletin date controls navigate to another day and back on a phone', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     await page.goto('/bulletins');
     const picker = page.getByRole('group', { name: 'تاريخ عرض النشرات' });
@@ -61,7 +61,7 @@ test('bulletin date controls navigate to another day and back on a phone', async
 });
 
 test('mobile production shows today’s broadcast assignments and exports filtered workload', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     const id = 'crd-mobile-broadcast';
     const title = 'تقرير المناوبة المسائي المقرر للبث اليوم';

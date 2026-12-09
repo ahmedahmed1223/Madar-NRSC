@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openSettingsSection, signIn } from './helpers';
 
 test('station settings create and move branches and field points with a distinct chart hierarchy', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const branchName = 'فرع اختبار الشجرة';
   const fieldName = 'نقطة اختبار الشجرة';
   try {
@@ -100,7 +100,7 @@ test('station settings create and move branches and field points with a distinct
 });
 
 test('a branch manager sees its own subtree and explicit cooperation while an administrator sees all stations', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const stations = [
     { id: 'gaza', name: 'غزة', isMain: true },
     { id: 'beirut', name: 'بيروت', linkedIds: ['tripoli-test'] },
@@ -112,7 +112,7 @@ test('a branch manager sees its own subtree and explicit cooperation while an ad
   type Row = { id: string; v: number; d: Record<string, unknown> };
   const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
   const settings: Row = collections.settings[0];
-  const profile = (collections.users as Row[]).find(row => row.d.email === 'editor@akhbar.tv')!;
+  const profile = (collections.users as Row[]).find(row => row.d.email === 'editor@madar.tv')!;
   const response = await admin.page.request.post('/api/v1/data/sync', {
     headers: { 'X-NRCS-Client': 'web' },
     data: { ops: [
@@ -121,7 +121,7 @@ test('a branch manager sees its own subtree and explicit cooperation while an ad
     ] },
   });
   expect((await response.json()).results.map((result: { ok: boolean }) => result.ok)).toEqual([true, true]);
-  const manager = await signIn(browser, 'editor@akhbar.tv');
+  const manager = await signIn(browser, 'editor@madar.tv');
   try {
     await manager.page.goto('/workload');
     const reportTab = manager.page.getByRole('button', { name: 'الأعباء والأداء', exact: true });

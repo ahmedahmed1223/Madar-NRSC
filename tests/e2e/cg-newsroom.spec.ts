@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('configured CG newsroom renders all three desks on mobile with playout disabled', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const { page } = account;
     await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
@@ -63,7 +63,7 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
 });
 
 test('CG reviews a manual urgent and reconciles a ticker publication conflict', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const { page } = account;
     const commandActions: string[] = [];
@@ -199,7 +199,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
 });
 
 test('CG orders rows with buttons and reviews complete or selected urgent sequences', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const { page } = account;
     const commands: Record<string, unknown>[] = [];
@@ -329,7 +329,7 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
 });
 
 test('linked CG identity limits visible desks and opens monitoring for the same station', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const stationId = 'beirut';
     const externalSubject = 'madar:monitor-test';
@@ -384,7 +384,7 @@ test('linked CG identity limits visible desks and opens monitoring for the same 
 });
 
 test('an authorized manager can choose an administrative graphics status in the task editor', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const title = 'إنجاز اختباري لجسر الجرافيك';
   try {
     const original = await (await page.request.get('/api/v1/data')).json();

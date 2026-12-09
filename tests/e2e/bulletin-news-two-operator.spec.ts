@@ -35,7 +35,7 @@ test('two editors submitting simultaneously approve one occurrence; wrong-statio
     await page.locator('#login-email').fill(email);
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.locator('button[type=submit]').click();
-    if (email !== 'admin@akhbar.tv') {
+    if (email !== 'admin@madar.tv') {
       await expect(page.getByRole('heading', { name: 'تغيير كلمة المرور' })).toBeVisible();
       await page.getByLabel('كلمة المرور الحالية', { exact: true }).fill(DEMO_PASSWORD);
       await page.getByLabel('كلمة المرور الجديدة', { exact: true }).fill('IsolatedNewsFixture2026!');
@@ -47,7 +47,7 @@ test('two editors submitting simultaneously approve one occurrence; wrong-statio
   };
   let release = () => {};
   try {
-    const admin = await open('admin@akhbar.tv');
+    const admin = await open('admin@madar.tv');
     const now = new Date().toISOString();
     const bulletinId = 'bul-qa04-two-operators';
     const newsId = 'nws-1';

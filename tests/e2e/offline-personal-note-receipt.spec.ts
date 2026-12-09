@@ -12,7 +12,7 @@ const workspace = async (page: Page) => {
 
 test('a private note created after an offline PWA reopen appears exactly once in the normal notes view after a lost receipt', async ({ browser }) => {
   test.setTimeout(70_000);
-  const author = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
+  const author = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
   const { page } = author;
   const context = page.context();
   const title = 'ملاحظة شخصية تجريبية محفوظة دون اتصال';
@@ -90,7 +90,7 @@ test('a private note created after an offline PWA reopen appears exactly once in
     expect(await notes(page)).toEqual([expect.objectContaining({ id: receipts[0].id, v: 1,
       d: expect.objectContaining({ ownerId: identity.userId, title }) })]);
 
-    const colleague = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+    const colleague = await signIn(browser, 'editor@madar.tv', { serviceWorkers: 'block' });
     try {
       await colleague.page.goto('/personal-notes');
       await expect(colleague.page.getByRole('heading', { name: 'ملاحظاتي', exact: true })).toBeVisible();
@@ -104,8 +104,8 @@ test('a private note created after an offline PWA reopen appears exactly once in
 });
 
 test('keeps both versions of a private offline note edit until its owner explicitly saves a copy', async ({ browser }) => {
-  const editor = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
-  const author = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const editor = await signIn(browser, 'journalist@madar.tv', { serviceWorkers: 'block' });
+  const author = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const { page } = author;
   const context = page.context();
   const id = crypto.randomUUID();

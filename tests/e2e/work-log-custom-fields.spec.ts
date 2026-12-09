@@ -5,8 +5,8 @@ import { stationWall } from '../../src/shared/stationTime';
 import { signIn } from './helpers';
 
 test('staff expands a long draft, records tags and searches for a programme by its title', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const staff = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const staff = await signIn(browser, 'producer@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
     const settings = collections.settings[0].d;

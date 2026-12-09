@@ -18,7 +18,7 @@ async function setup() {
 	const employee = (role: string) =>
 		db
 			.listCollection("users")
-			.find((row) => row.d.email === `${role}@akhbar.tv`)!;
+			.find((row) => row.d.email === `${role}@madar.tv`)!;
 	const me = employee("editor");
 	const other = employee("journalist");
 	const settings = db.getRow("settings", "singleton")!;
@@ -184,7 +184,7 @@ it("rejects delegated/forged fields and treats another employee’s task like a 
 	const { app, db, close, task, other } = await setup();
 	try {
 		task("http-other", { assigneeId: other.id });
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const send = (body: object) =>
 			editor.post(endpoint).set("X-NRCS-Client", "web").send(body);
 		const rev = db.currentRev();

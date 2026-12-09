@@ -19,7 +19,7 @@ it.skipIf(keys.every(key => process.env[key] === undefined))('canonical PG19 lau
     expect(schema).toMatch(/^madar_test_[a-f0-9]{12}$/);
     await pg.connect();
     const [head, member, outsider, admin] = [
-      'journalist@akhbar.tv', 'reporter@akhbar.tv', 'producer@akhbar.tv', 'admin@akhbar.tv',
+      'journalist@madar.tv', 'reporter@madar.tv', 'producer@madar.tv', 'admin@madar.tv',
     ].map(email => db.listCollection('users').find(row => row.d.email === email)!);
     const stations = [{ id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] }];
     const settings = db.getRow('settings', 'singleton')!;

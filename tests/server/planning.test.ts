@@ -24,12 +24,12 @@ describe('resource bookings', () => {
   const booking = (id: string, extra: any = {}) => ({ id, resourceId: 'res-studio-2', title: 'تسجيل حلقة', start: at(9), end: at(11), status: 'CONFIRMED', createdAt: now, updatedAt: now, ...extra });
 
   it('refuses overlapping bookings of the same resource and stamps the booker', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv'); // usr-4
+    const producer = await loginAgent(server.app, 'producer@madar.tv'); // usr-4
     const first = await sync(producer, [put('bookings', booking('bkg-t1', { bookedById: 'usr-9', bookedByName: 'مزيف' }))]);
     expect(first.body.results[0].ok).toBe(true);
     expect(row('bookings', 'bkg-t1').d).toMatchObject({ bookedById: 'usr-4', assigneeId: 'usr-4' });
 
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const clash = await sync(journalist, [put('bookings', booking('bkg-t2', { start: at(10), end: at(12) }))]);
     expect(clash.body.results[0].code).toBe('INVALID');
     expect(clash.body.results[0].message).toContain('محجوز');
@@ -40,19 +40,19 @@ describe('resource bookings', () => {
   });
 
   it('only the booker or a resources manager changes a booking; trainees cannot book', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const b = row('bookings', 'bkg-t1');
     expect((await sync(journalist, [put('bookings', { ...b.d, status: 'CANCELLED' }, b.v)])).body.results[0].code).toBe('FORBIDDEN');
-    const trainee = await loginAgent(server.app, 'trainee@akhbar.tv');
+    const trainee = await loginAgent(server.app, 'trainee@madar.tv');
     expect((await sync(trainee, [put('bookings', booking('bkg-t5', { start: at(20), end: at(21) }))])).body.results[0].code).toBe('FORBIDDEN');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     expect((await sync(editor, [put('bookings', { ...b.d, status: 'CANCELLED' }, b.v)])).body.results[0].ok).toBe(true);
     // Once cancelled the slot is free again.
     expect((await sync(journalist, [put('bookings', booking('bkg-t6', { start: at(9), end: at(10) }))])).body.results[0].ok).toBe(true);
   });
 
   it('tells the colleague a resource was booked for', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     await sync(editor, [put('bookings', booking('bkg-t7', { resourceId: 'res-cam-2', assigneeId: 'usr-6' }))]);
     expect(notes('usr-6').some((n: any) => n.category === 'booking' && n.linkUrl === '/bookings/bkg-t7')).toBe(true);
   });
@@ -64,9 +64,9 @@ describe('planning diary', () => {
   });
 
   it('planners add entries and assignees are notified; others cannot', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     expect((await sync(journalist, [put('diary', entry('diary-t1'))])).body.results[0].code).toBe('FORBIDDEN');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     expect((await sync(editor, [put('diary', entry('diary-t1'))])).body.results[0].ok).toBe(true);
     expect(notes('usr-6').some((n: any) => n.category === 'diary' && n.title.includes('مؤتمر صحفي'))).toBe(true);
     expect((await sync(editor, [put('diary', entry('diary-bad', { assigneeIds: ['usr-nobody'] }))])).body.results[0].code).toBe('INVALID');
@@ -74,7 +74,7 @@ describe('planning diary', () => {
   });
 
   it('an assignee may update notes but not the time or assignment', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv'); // usr-6
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv'); // usr-6
     const e = row('diary', 'diary-t1');
     expect((await sync(reporter, [put('diary', { ...e.d, notes: 'وصلت الموقع' }, e.v)])).body.results[0].ok).toBe(true);
     const e2 = row('diary', 'diary-t1');
@@ -84,12 +84,12 @@ describe('planning diary', () => {
 
 describe('notification preferences, wire alerts and delivery', () => {
   it('each colleague edits and reads only their own preferences', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv'); // usr-6
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv'); // usr-6
     const prefs = { id: 'usr-6', userId: 'usr-6', channels: { wire: { push: true, email: true } }, watchWords: ['وزير الطاقة', 'أوبك'], flashAlerts: true };
     expect((await sync(reporter, [put('notificationPrefs', prefs)])).body.results[0].ok).toBe(true);
     expect((await sync(reporter, [put('notificationPrefs', { ...prefs, id: 'usr-3', userId: 'usr-3' })])).body.results[0].code).toBe('FORBIDDEN');
     expect((await sync(reporter, [put('notificationPrefs', { ...prefs, id: 'usr-6b', watchWords: 'x' })])).body.results[0].code).toBe('FORBIDDEN');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const boot = await journalist.get('/api/v1/data').set(H);
     const rows = boot.body.data?.collections?.notificationPrefs || boot.body.collections?.notificationPrefs || [];
     expect(rows.some((r: any) => r.id === 'usr-6')).toBe(false);
@@ -120,7 +120,7 @@ describe('notification preferences, wire alerts and delivery', () => {
   });
 
   it('exposes delivery status and validates push subscriptions', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const status = await reporter.get('/api/v1/notifications/delivery').set(H);
     expect(status.status).toBe(200);
     expect(status.body.data).toMatchObject({ email: false });
@@ -140,7 +140,7 @@ describe('notification preferences, wire alerts and delivery', () => {
 
 describe('embargo', () => {
   it('blocks publishing before the embargo ends and the scheduler waits for it', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const until = new Date(Date.now() + 3600_000).toISOString();
     const base = { ...row('news', 'nws-1').d, id: 'nws-emb-1', status: 'APPROVED', embargoUntil: until, workflowLogs: [] };
     server.db.writeRow('news', base.id, base, 0, null);
@@ -166,9 +166,9 @@ describe('embargo', () => {
 
 describe('demo data removal', () => {
   it('needs settings rights and a typed confirmation, then removes seeded samples only', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     expect((await journalist.get('/api/v1/admin/demo-data').set(H)).status).toBe(403);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const info = await admin.get('/api/v1/admin/demo-data').set(H);
     expect(info.body.data.counts.news).toBeGreaterThan(0);
     expect(info.body.data.counts.diary).toBeGreaterThan(0);
@@ -201,7 +201,7 @@ describe('demo data removal', () => {
   });
 
   it('can also remove demo accounts but never the acting administrator', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const me = (await admin.get('/api/v1/auth/me').set(H)).body;
     const myId = me.data?.user?.id || me.user?.id || me.data?.id;
     const res = await admin.post('/api/v1/admin/demo-data/remove').set(H).send({ confirm: 'حذف', includeUsers: true });
@@ -214,7 +214,7 @@ describe('demo data removal', () => {
 
 describe('empty stories never leave the draft stage', () => {
   it('refuses review, approval and publishing of an empty or placeholder story', async () => {
-    const editor = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'admin@madar.tv');
     const make = (id: string, extra: any) => ({ id, title: 'خبر اختبار المحتوى', content: '', status: 'DRAFT', authorId: 'usr-1', keywords: [], workflowLogs: [], createdAt: now, updatedAt: now, ...extra });
     // A draft may be incomplete.
     expect((await sync(editor, [put('news', make('nws-empty-1', {}))])).body.results[0].ok).toBe(true);

@@ -9,10 +9,10 @@ afterEach(() => server.close());
 it('shares only the configured department team’s work summaries and revokes them when the head changes', async () => {
   const { db, app } = server;
   const people = db.listCollection('users');
-  const lead = people.find(row => row.d.email === 'journalist@akhbar.tv')!;
-  const childLead = people.find(row => row.d.email === 'editor@akhbar.tv')!;
-  const driver = people.find(row => row.d.email === 'reporter@akhbar.tv')!;
-  const outside = people.find(row => row.d.email === 'producer@akhbar.tv')!;
+  const lead = people.find(row => row.d.email === 'journalist@madar.tv')!;
+  const childLead = people.find(row => row.d.email === 'editor@madar.tv')!;
+  const driver = people.find(row => row.d.email === 'reporter@madar.tv')!;
+  const outside = people.find(row => row.d.email === 'producer@madar.tv')!;
   const stationId = 'gaza';
   const parent: Department = { id: 'operations', name: 'الخدمات', headUserId: lead.id, stationIds: [stationId] };
   const departments = [parent,

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a mobile reporter can retry a file and pass the same report through a shift handover', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   let rejectFirst!: () => void;
   const firstUpload = new Promise<void>(resolve => { rejectFirst = resolve; });
   let attempts = 0;
@@ -49,7 +49,7 @@ test('a mobile reporter can retry a file and pass the same report through a shif
       storyId = matches[0]?.id ?? '';
       return { count: matches.length, status: matches[0]?.d.status, attachments: matches[0]?.d.mediaIds?.length };
     }).toEqual({ count: 1, status: 'UNDER_REVIEW', attachments: 1 });
-    const editor = await signIn(browser, 'editor@akhbar.tv');
+    const editor = await signIn(browser, 'editor@madar.tv');
     try {
       const { collections } = await (await editor.page.request.get('/api/v1/data')).json();
       expect(collections.news.find((row: any) => row.id === storyId)?.d).toMatchObject({
@@ -57,7 +57,7 @@ test('a mobile reporter can retry a file and pass the same report through a shif
       });
       await editor.page.goto(`/news/${storyId}`);
       await expect(editor.page.getByRole('link', { name: 'field', exact: true })).toBeVisible();
-      const incoming = await signIn(browser, 'admin@akhbar.tv');
+      const incoming = await signIn(browser, 'admin@madar.tv');
       try {
         const date = '2026-10-12';
         const { user } = await (await incoming.page.request.get('/api/v1/auth/me')).json();

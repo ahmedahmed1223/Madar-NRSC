@@ -12,9 +12,9 @@ describe('concurrent newsroom work', () => {
   it('TEAM-05: studio crew cannot complete an audio desk request', async () => {
     const mediaUser = server.db.getRow('users', 'usr-7')!;
     server.db.writeRow('users', mediaUser.id, { ...mediaUser.d, departmentId: 'audio', department: 'الصوت' }, mediaUser.p, null);
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-    const audio = await loginAgent(server.app, 'media@akhbar.tv');
-    const studio = await loginAgent(server.app, 'crew@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
+    const audio = await loginAgent(server.app, 'media@madar.tv');
+    const studio = await loginAgent(server.app, 'crew@madar.tv');
     const created = await sync(producer, { c: 'requests', op: 'upsert', id: 'audio-boundary',
       d: { id: 'audio-boundary', type: 'AUDIO', title: 'تجهيز الصوت للحلقة' },
     });
@@ -37,8 +37,8 @@ describe('concurrent newsroom work', () => {
   });
 
   it('TEAM-13: permission revocation applies to an already signed-in colleague', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const before = await journalist.get('/api/v1/auth/me');
     expect(before.body.permissions).toContain('news.create');
     const user = server.db.getRow('users', before.body.user.id)!;
@@ -60,8 +60,8 @@ describe('concurrent newsroom work', () => {
   });
 
   it('TEAM-06: only one concurrent booking wins the same resource and slot', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const booking = (id: string) => ({ c: 'bookings', op: 'upsert', id, d: {
       id, resourceId: 'res-studio-2', title: 'Concurrent booking',
       start: '2030-02-10T09:00:00Z', end: '2030-02-10T10:00:00Z', status: 'CONFIRMED',
@@ -76,8 +76,8 @@ describe('concurrent newsroom work', () => {
   });
 
   it('TEAM-10: concurrent broadcast updates cannot silently overwrite the same version', async () => {
-    const control = await loginAgent(server.app, 'director@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const control = await loginAgent(server.app, 'director@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const episode = server.db.listCollection('episodes').find(row => row.d.rundown?.length >= 3)!;
     const [first, second, third] = episode.d.rundown;
     const op = (segmentId: string, baseV?: number) => ({ c: 'onAir', op: 'upsert', id: episode.id,
@@ -105,7 +105,7 @@ describe('role API creation boundary', () => {
   ] as const;
   for (const [account, allowed] of roles) {
     it(`${account}: ${allowed ? 'allows' : 'denies'} news creation on the server`, async () => {
-      const agent = await loginAgent(server.app, `${account}@akhbar.tv`);
+      const agent = await loginAgent(server.app, `${account}@madar.tv`);
       const result = (await sync(agent, { c: 'news', op: 'upsert', id: 'role-boundary-news', d: {
         id: 'role-boundary-news', title: 'اختبار صلاحيات إنشاء الأخبار', status: 'DRAFT',
         content: 'هذه مادة اختبار مستقلة للتحقق من حدود الصلاحيات بين أنواع المستخدمين داخل غرفة الأخبار',

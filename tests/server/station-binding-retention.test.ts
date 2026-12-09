@@ -14,7 +14,7 @@ async function fixture() {
       { id: 'istanbul', name: 'إسطنبول', linkedIds: [] },
     ],
   }, settings.p, null);
-  const editor = db.getRow('users', db.getCredentialsByEmail('editor@akhbar.tv')!.userId)!;
+  const editor = db.getRow('users', db.getCredentialsByEmail('editor@madar.tv')!.userId)!;
   db.writeRow('users', editor.id, { ...editor.d, role: 'STATION_MANAGER', customRoleId: undefined, stationId: 'beirut' }, editor.p, null);
   const timestamp = new Date().toISOString();
   db.writeRow('resources', 'scoped-resource-test', {
@@ -41,7 +41,7 @@ it('keeps a trashed station resource that scoped bookings still reference and hi
     expect(server.db.getRow('resources', row.id)?.d).toMatchObject({ stationId: 'gaza', deletedAt: expect.any(String) });
 
     server.db.writeRow('bookings', 'orphan-booking-test', { id: 'orphan-booking-test', resourceId: 'missing-resource', title: 'حجز من دون مورد' }, 0, null);
-    const outside = await loginAgent(server.app, 'editor@akhbar.tv');
+    const outside = await loginAgent(server.app, 'editor@madar.tv');
     const data = await outside.get('/api/v1/data');
     expect(data.status).toBe(200);
     expect(data.body.collections.bookings.map((item: { id: string }) => item.id)).not.toContain('scoped-booking-test');
@@ -66,8 +66,8 @@ it('keeps a trashed station resource that scoped bookings still reference and hi
 it('sends deletion IDs for station-bound coverage, resources and bookings only to authorized readers', async () => {
   const server = await fixture();
   try {
-    const inside = await loginAgent(server.app, 'admin@akhbar.tv');
-    const outside = await loginAgent(server.app, 'editor@akhbar.tv');
+    const inside = await loginAgent(server.app, 'admin@madar.tv');
+    const outside = await loginAgent(server.app, 'editor@madar.tv');
     const insideData = (await inside.get('/api/v1/data')).body;
     const outsideData = (await outside.get('/api/v1/data')).body;
     server.db.deleteRow('bookings', 'scoped-booking-test', null);

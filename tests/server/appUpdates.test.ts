@@ -16,8 +16,8 @@ it('checks releases and admits only a manager requesting the exact newer version
   const headers = { 'X-NRCS-Client': 'web' };
   try {
     expect((await request(server.app).get('/api/v1/updates')).status).toBe(401);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const status = await journalist.get('/api/v1/updates');
     expect(status.body.data).toMatchObject({ latest: { version: '9.10.0' }, deployment: null, broadcastActive: false });
     expect(JSON.stringify(status.body)).not.toContain('test-token');

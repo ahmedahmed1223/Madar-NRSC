@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('personal welcome and notes position persist after reopening the dashboard', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close, errors } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const welcome = page.getByRole('heading', { level: 1, name: /^(صباح الخير|مساء الخير)،/ });
     await expect(welcome).toBeVisible();

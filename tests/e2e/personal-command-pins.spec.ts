@@ -7,7 +7,7 @@ const reset = 'استعادة اختصاراتي الافتراضية';
 
 for (const width of [1440, 768]) {
   test(`W12 restores only the personal launcher pins at ${width}px`, async ({ browser }) => {
-    const { page } = await signIn(browser, 'admin@akhbar.tv', {
+    const { page } = await signIn(browser, 'admin@madar.tv', {
       viewport: { width, height: width === 768 ? 1024 : 900 }, serviceWorkers: 'block',
     });
     const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
@@ -56,7 +56,7 @@ for (const width of [1440, 768]) {
 }
 
 test('W12 leaves plaintext input, IME and browser chords untouched on a tablet viewport', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 768, height: 1024 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 768, height: 1024 }, serviceWorkers: 'block' });
   const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
   const original = page.url();
   try {
@@ -92,7 +92,7 @@ test('W12 leaves plaintext input, IME and browser chords untouched on a tablet v
 });
 
 test('W12 keeps fixed global shortcuts out of the open personal pin manager', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
   const keyHelp = page.getByRole('dialog', { name: 'اختصارات لوحة المفاتيح والإنتاج السريع' });
   const headline = page.locator('#news-headline-input');

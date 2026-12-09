@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('switching and refreshing keep separate headline and body drafts; discard removes only the active tab', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await openNav(page, 'الأخبار');
     await page.getByRole('button', { name: 'إنشاء خبر جديد', exact: true }).click();
@@ -42,8 +42,8 @@ test('switching and refreshing keep separate headline and body drafts; discard r
 });
 
 test('an address copied from another account does not restore or initialize its draft', async ({ browser }) => {
-  const owner = await signIn(browser, 'editor@akhbar.tv');
-  const other = await signIn(browser, 'journalist@akhbar.tv');
+  const owner = await signIn(browser, 'editor@madar.tv');
+  const other = await signIn(browser, 'journalist@madar.tv');
   try {
     await openNav(owner.page, 'الأخبار');
     await owner.page.getByRole('button', { name: 'إنشاء خبر جديد', exact: true }).click();
@@ -61,7 +61,7 @@ test('an address copied from another account does not restore or initialize its 
 });
 
 test('a delayed save writes just one story and leaves the other draft open', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   let releaseSave = () => {};
   try {
     const original = 'حفظ المسودة المؤجل ' + Date.now();

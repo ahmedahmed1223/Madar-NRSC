@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('intercom returns focus to its opener even when pointer activation did not focus it', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     const trigger = page.getByRole('button', { name: /^المحادثة الداخلية/ });
     const drawer = page.getByRole('dialog', { name: 'المحادثة الداخلية بين الأقسام' });
@@ -26,7 +26,7 @@ test('intercom returns focus to its opener even when pointer activation did not 
 });
 
 test('notifications and route navigation retain focus ownership when the intercom closes', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     const trigger = page.getByRole('button', { name: /^المحادثة الداخلية/ });
     const drawer = page.getByRole('dialog', { name: 'المحادثة الداخلية بين الأقسام' });

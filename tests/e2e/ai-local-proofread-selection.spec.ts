@@ -3,7 +3,7 @@ import { signIn } from "./helpers";
 
 for (const width of [390, 1440]) {
   test(`local proofreading selects changes without saving or contacting a provider at ${width}px`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, "admin@akhbar.tv", {
+    const { page, close } = await signIn(browser, "admin@madar.tv", {
       viewport: { width, height: 900 }, serviceWorkers: "block",
     });
     const id = 'ais09-local-selection-' + width;

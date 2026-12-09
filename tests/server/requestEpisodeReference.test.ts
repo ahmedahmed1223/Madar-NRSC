@@ -16,7 +16,7 @@ it('allows only a scope-bound episode visible to the current actor, including be
         db.writeRow('episodes', other, { ...seed, id: other, title: other }, i, null);
       }
     }
-    const viewer = await loginAgent(second.app, 'producer@akhbar.tv');
+    const viewer = await loginAgent(second.app, 'producer@madar.tv');
     const feed = await viewer.get('/api/v1/data').expect(200);
     const who = (await viewer.get('/api/v1/auth/me').expect(200)).body.user.id;
     const scope = { userId: who, dbId: second.db.dbId };

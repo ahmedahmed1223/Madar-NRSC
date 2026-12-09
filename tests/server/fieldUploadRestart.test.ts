@@ -47,7 +47,7 @@ it(`resumes only committed field-upload bytes after a lost response and an actua
     });
     wrapper.use(initial.app);
 
-    const submitter = await loginAgent(wrapper, 'producer@akhbar.tv');
+    const submitter = await loginAgent(wrapper, 'producer@madar.tv');
     const accountId: string = (await submitter.get('/api/v1/auth/me').expect(200)).body.user.id;
     const dbId = initial.db.dbId;
     const headers = { ...client, 'X-Madar-Upload-Owner': accountId, 'X-Madar-Upload-Database': dbId };
@@ -77,8 +77,8 @@ it(`resumes only committed field-upload bytes after a lost response and an actua
     expect(reopened.postgresSchema).toBe(schema);
     expect(reopened.dbId).toBe(dbId);
     const { app } = createApp(reopened, initial.config);
-    const owner = await loginAgent(app, 'producer@akhbar.tv');
-    const other = await loginAgent(app, 'admin@akhbar.tv');
+    const owner = await loginAgent(app, 'producer@madar.tv');
+    const other = await loginAgent(app, 'admin@madar.tv');
     const otherId: string = (await other.get('/api/v1/auth/me').expect(200)).body.user.id;
 
     await other.get(target).set(headers).expect(403);
@@ -94,7 +94,7 @@ it(`resumes only committed field-upload bytes after a lost response and an actua
         NOTIFY_DELIVERY_SECONDS: '0',
         STORAGE_SYNC_SECONDS: '0',
       });
-      const isolatedOwner = await loginAgent(isolated.app, 'producer@akhbar.tv');
+      const isolatedOwner = await loginAgent(isolated.app, 'producer@madar.tv');
       expect((await isolatedOwner.get('/api/v1/auth/me').expect(200)).body.user.id).toBe(accountId);
       expect(isolated.db.postgresSchema).not.toBe(schema);
       expect(isolated.db.dbId).not.toBe(dbId);

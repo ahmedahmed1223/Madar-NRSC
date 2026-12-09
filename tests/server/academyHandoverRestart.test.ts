@@ -33,8 +33,8 @@ it('persists a least-privilege training handover and exact receipt across real S
   let reopened: NewsroomDatabase | undefined;
   const actors = async (app: typeof start.app) => {
     const [manager, author, recipient, outsider] = await Promise.all([
-      loginAgent(app, 'editor@akhbar.tv'), loginAgent(app, 'journalist@akhbar.tv'),
-      loginAgent(app, 'reporter@akhbar.tv'), loginAgent(app, 'producer@akhbar.tv'),
+      loginAgent(app, 'editor@madar.tv'), loginAgent(app, 'journalist@madar.tv'),
+      loginAgent(app, 'reporter@madar.tv'), loginAgent(app, 'producer@madar.tv'),
     ]);
     return { manager, author, recipient, outsider };
   };

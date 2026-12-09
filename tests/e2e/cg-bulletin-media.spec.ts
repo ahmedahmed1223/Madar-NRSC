@@ -6,7 +6,7 @@ const image = { name: 'صورة.png', mimeType: 'image/png', buffer: tinyPng };
 const tinyJpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABv/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8APv/Z', 'base64');
 
 test('bulletin images preserve row text and use a protected revision-bound preview', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const bulletin = { id: 'bulletin-media', name: 'موجز الصور', design: 'نشرة مصورة', revision: 1, page: 0, pageCount: 1,
       total: 0, onAir: false, playbackSupported: false, headlinePaste: false, canUploadPhoto: true, photoFields: ['Picture'], imageField: 'Picture',

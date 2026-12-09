@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn, openNav } from './helpers';
 test.use({ actionTimeout: 10_000 });
 test('text-only bulletin airs and follows saved script with configurable screen defaults', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const id = `text-air-${Date.now()}`;
   const data = await (await page.request.get('/api/v1/data')).json();
   const script = 'نص مذيع فقط دون أي ملف فيديو مرتبط بالنشرة.';
@@ -63,9 +63,9 @@ test('text-only bulletin airs and follows saved script with configurable screen 
     await rundown.getByRole('searchbox', { name: 'بحث فقرات الرانداون' }).fill('لا يوجد هذا العنوان');
     await expect(rundown.getByText('قصة نصية', { exact: true })).toBeVisible();
     await expect(rundown.getByText('قصة تالية', { exact: true })).toHaveCount(0);
-    const presenter = await signIn(browser, 'presenter@akhbar.tv');
+    const presenter = await signIn(browser, 'presenter@madar.tv');
     try {
-      const crew = await signIn(browser, 'crew@akhbar.tv');
+      const crew = await signIn(browser, 'crew@madar.tv');
       try {
         for (const colleague of [presenter, crew]) {
           await openNav(colleague.page, 'شاشة الاستديو');

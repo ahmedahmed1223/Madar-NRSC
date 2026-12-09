@@ -4,7 +4,7 @@ import { createTestServer, loginAgent } from '../helpers';
 it('rejects malformed guest contact email on create and change while allowing it to be cleared', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const id = 'guest-email-regression';
     const write = async (email: string | undefined, baseV?: number) => {
       const response = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')

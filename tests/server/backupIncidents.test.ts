@@ -67,7 +67,7 @@ it('retains pending recovery when another backup failure occurs before retry', a
 });
 it('notifies only active authorized managers with nonurgent system notifications', async () => {
   const run = await reconciler(); await run(server.db, status());
-  const manager = server.db.getCredentialsByEmail('admin@akhbar.tv')!;
+  const manager = server.db.getCredentialsByEmail('admin@madar.tv')!;
   expect(notifications().every(r => r.d.userId === manager.userId && r.d.category === 'system' && !r.d.urgent)).toBe(true);
   const row = server.db.getRow('users', manager.userId)!;
   server.db.writeRow('users', manager.userId, { ...row.d, isActive: false }, row.p, 'test');

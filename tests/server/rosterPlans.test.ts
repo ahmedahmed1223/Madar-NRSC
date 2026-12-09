@@ -25,9 +25,9 @@ it('limits recurring roster writes by scope and preserves effective schedule his
       const row = db.getRow('users', id)!;
       db.writeRow('users', row.id, { ...row.d, departmentId: department, stationId: station }, row.p, null);
     }
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
-    const head = await loginAgent(app, 'journalist@akhbar.tv');
-    const outsider = await loginAgent(app, 'editor@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
+    const head = await loginAgent(app, 'journalist@madar.tv');
+    const outsider = await loginAgent(app, 'editor@madar.tv');
     const save = async (agent: typeof head, record: RosterPlanRecord, baseV?: number) =>
       (await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [
         { c: 'rosterPlans', op: 'upsert', id: record.id, d: record, baseV },

@@ -9,7 +9,7 @@ test('new settings sections are accessible on desktop and mobile in both themes'
   const context = await browser.newContext({ bypassCSP: true });
   const page = await context.newPage();
   await page.goto('/');
-  await page.fill('#login-email', 'admin@akhbar.tv');
+  await page.fill('#login-email', 'admin@madar.tv');
   await page.fill('#login-password', DEMO_PASSWORD);
   await page.click('button[type=submit]');
   await enterWorkspace(page);

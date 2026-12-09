@@ -24,7 +24,7 @@ beforeEach(async () => {
 });
 afterEach(() => server.close());
 
-const actor = (role: 'admin' | 'editor' | 'journalist') => loginAgent(server.app, `${role}@akhbar.tv`);
+const actor = (role: 'admin' | 'editor' | 'journalist') => loginAgent(server.app, `${role}@madar.tv`);
 type Agent = Awaited<ReturnType<typeof actor>>;
 const state = () => server.db.getRow('onAir', bulletinId);
 const take = async (control: Agent, segmentId: string, status: 'LIVE' | 'ENDED' = 'LIVE') => {

@@ -12,15 +12,15 @@ const edit = 'workLog.edit_child';
 const sendBack = 'workLog.return_child';
 
 test('an authorized parent head can approve, correct and return a direct child achievement during the head’s absence', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const others: Array<Awaited<ReturnType<typeof signIn>>> = [];
   try {
     const { collections } = (await (await admin.page.request.get('/api/v1/data')).json());
     const [settings] = collections.settings;
     const rowFor = (email: string): { id: string; v: number; d: User } => collections.users.find((row: { d: User }) => row.d.email === email);
-    const upper = rowFor('journalist@akhbar.tv');
-    const lower = rowFor('editor@akhbar.tv');
-    const employee = rowFor('reporter@akhbar.tv');
+    const upper = rowFor('journalist@madar.tv');
+    const lower = rowFor('editor@madar.tv');
+    const employee = rowFor('reporter@madar.tv');
     const rows = [upper, lower, employee];
     const assigned = ['approval-parent-test', 'approval-child-test', 'approval-child-test'];
     const scope = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops: [

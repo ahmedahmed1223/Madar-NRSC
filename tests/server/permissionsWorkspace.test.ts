@@ -9,7 +9,7 @@ let server: Awaited<ReturnType<typeof createTestServer>>;
 let admin: Awaited<ReturnType<typeof loginAgent>>;
 beforeAll(async () => {
   server = await createTestServer();
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
 });
 afterAll(() => server.close());
 it('loads a versioned permissions workspace and saves a department policy without altering other settings', async () => {
@@ -35,8 +35,8 @@ it.each([['news.view', '!news.view'], ['unknown.permission'], ['!work.assigned_o
   expect(response.status).toBe(400);
 });
 it('applies department changes to an already signed-in account and its sync access token', async () => {
-  const person = await loginAgent(server.app, 'producer@akhbar.tv');
-  const row = server.db.listCollection('users').find(r => r.d.email === 'producer@akhbar.tv')!;
+  const person = await loginAgent(server.app, 'producer@madar.tv');
+  const row = server.db.listCollection('users').find(r => r.d.email === 'producer@madar.tv')!;
   server.db.writeRow('users', row.id, { ...row.d, departmentId: 'production' }, row.p, null);
   const bootstrap = (await person.get('/api/v1/data')).body;
   const snapshot = (await admin.get('/api/v1/admin/permissions')).body.data;
@@ -50,7 +50,7 @@ it('applies department changes to an already signed-in account and its sync acce
 
 async function editorFixture() {
   const fixture = await createTestServer();
-  const original = fixture.db.listCollection('users').find(r => r.d.email === 'producer@akhbar.tv')!;
+  const original = fixture.db.listCollection('users').find(r => r.d.email === 'producer@madar.tv')!;
   fixture.db.writeRow('roles', 'policy-editor', { ...DEFAULT_ROLE_DEFINITIONS[0], id: 'policy-editor', roleCode: 'POLICY_EDITOR', isSystemRole: false,
     permissions: ['users.view', 'users.edit_profile', 'users.manage_roles_permissions', 'system.settings', 'news.view'] }, 100, null);
   fixture.db.writeRow('users', original.id, { ...original.d, customRoleId: 'policy-editor', departmentId: 'production' }, original.p, null);
@@ -91,7 +91,7 @@ it('blocks ancestor writes and settings-path policy escalation', async () => {
 it('blocks permission escalation through user overrides or transfer', async () => {
   const f = await editorFixture();
   try {
-    const target = f.db.listCollection('users').find(r => r.d.email === 'journalist@akhbar.tv') || f.db.listCollection('users').find(r => r.id !== f.actorId && r.d.role !== 'SUPER_ADMIN')!;
+    const target = f.db.listCollection('users').find(r => r.d.email === 'journalist@madar.tv') || f.db.listCollection('users').find(r => r.id !== f.actorId && r.d.role !== 'SUPER_ADMIN')!;
     const snapshot = (await f.editor.get('/api/v1/admin/permissions')).body.data;
     expect((await f.editor.put('/api/v1/admin/permissions').set('X-NRCS-Client', 'web')
       .send({ version: snapshot.version, kind: 'user', id: target.id, permissions: ['media.delete'] })).status).toBe(403);
@@ -121,7 +121,7 @@ it('cannot assign a powerful role to an inactive account as a latent privilege g
 it('department grants do not bypass module availability or assigned-resource scope', async () => {
   const f = await createTestServer();
   try {
-    const row = f.db.listCollection('users').find(r => r.d.email === 'producer@akhbar.tv')!;
+    const row = f.db.listCollection('users').find(r => r.d.email === 'producer@madar.tv')!;
     const worker = { ...row.d, role: 'VIEWER', customRoleId: undefined, departmentId: 'field', customPermissions: ['work.assigned_only'] };
     f.db.writeRow('users', row.id, worker, row.p, null);
     const settings = f.db.getRow('settings', 'singleton')!;
@@ -140,8 +140,8 @@ it('department grants do not bypass module availability or assigned-resource sco
 it('a department restriction constrains existing individual denials and rejects new ones in both write paths', async () => {
   const f = await createTestServer();
   try {
-    const root = await loginAgent(f.app, 'admin@akhbar.tv');
-    const target = f.db.listCollection('users').find(r => r.d.email === 'producer@akhbar.tv')!;
+    const root = await loginAgent(f.app, 'admin@madar.tv');
+    const target = f.db.listCollection('users').find(r => r.d.email === 'producer@madar.tv')!;
     const base = { ...target.d, role: 'VIEWER', customRoleId: undefined, departmentId: 'field', customPermissions: ['!work.assigned_only'] };
     f.db.writeRow('users', target.id, base, target.p, null);
     const settings = f.db.getRow('settings', 'singleton')!;
@@ -190,8 +190,8 @@ it.each(['user', 'department', 'role'])('a scoped policy editor cannot remove re
 it('rejects self-service changes to the legacy department field', async () => {
   const f = await createTestServer();
   try {
-    const person = await loginAgent(f.app, 'producer@akhbar.tv');
-    const user = f.db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+    const person = await loginAgent(f.app, 'producer@madar.tv');
+    const user = f.db.listCollection('users').find(row => row.d.email === 'producer@madar.tv')!;
     f.db.writeRow('users', user.id, { ...user.d, department: 'غرفة الأخبار' }, user.p, null);
     const current = f.db.getRow('users', user.id)!;
     const response = await person.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
@@ -211,7 +211,7 @@ it('rejects moving a user out of a department scope when the actor is restricted
       { id: 'scope-old', name: 'مقيّد', permissionOverrides: ['work.assigned_only'] },
       { id: 'scope-open', name: 'مفتوح' },
     ] }, settings.p, null);
-    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
     f.db.writeRow('users', target.id, { ...target.d, role: 'VIEWER', customRoleId: undefined, departmentId: 'scope-old', customPermissions: [] }, target.p, null);
     const current = f.db.getRow('users', target.id)!;
     const response = await f.editor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
@@ -229,7 +229,7 @@ it('rejects reassigning a restricted user to an unrestricted role', async () => 
     const openRole = { ...restrictedRole, id: 'scope-open', roleCode: 'SCOPE_OPEN', permissions: ['news.view'] };
     f.db.writeRow('roles', restrictedRole.id, restrictedRole, 100, null);
     f.db.writeRow('roles', openRole.id, openRole, 101, null);
-    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
     f.db.writeRow('users', target.id, { ...target.d, role: 'VIEWER', customRoleId: restrictedRole.id, departmentId: 'production', customPermissions: [] }, target.p, null);
     const current = f.db.getRow('users', target.id)!;
     const response = await f.editor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
@@ -251,7 +251,7 @@ it('rejects reparenting a department when it removes an inherited scope restrict
       { id: 'scope-child', name: 'فرعي', parentId: 'scope-old' },
     ];
     f.db.writeRow('settings', 'singleton', { ...settings.d, departments }, settings.p, null);
-    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
     f.db.writeRow('users', target.id, { ...target.d, role: 'VIEWER', customRoleId: undefined, departmentId: 'scope-child', customPermissions: [] }, target.p, null);
     const current = f.db.getRow('settings', 'singleton')!;
     const after = { ...current.d, departments: departments.map(d => d.id === 'scope-child' ? { ...d, parentId: 'scope-open' } : d) };
@@ -272,7 +272,7 @@ it('allows an unrestricted permission editor to remove a user scope restriction'
       { id: 'scope-old', name: 'مقيّد', permissionOverrides: ['work.assigned_only'] },
       { id: 'scope-open', name: 'مفتوح' },
     ] }, settings.p, null);
-    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const target = f.db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
     f.db.writeRow('users', target.id, { ...target.d, role: 'VIEWER', customRoleId: undefined, departmentId: 'scope-old', customPermissions: [] }, target.p, null);
     const current = f.db.getRow('users', target.id)!;
     const response = await f.editor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
@@ -308,7 +308,7 @@ it('rejects forged department administrative grants', async () => {
   expect(response.status).toBe(400);
 });
 it('refuses an ordinary employee access to the workspace', async () => {
-  const viewer = await loginAgent(server.app, 'producer@akhbar.tv');
+  const viewer = await loginAgent(server.app, 'producer@madar.tv');
   expect((await viewer.get('/api/v1/admin/permissions')).status).toBe(403);
 });
 
@@ -324,9 +324,9 @@ it('lets a scoped general manager manage delegated permissions without granting 
     ] };
     db.writeRow('settings', 'singleton', stationSettings, settings.p, null);
     const users = db.listCollection('users');
-    const manager = users.find(r => r.d.email === 'producer@akhbar.tv')!;
-    const editor = users.find(r => r.d.email === 'editor@akhbar.tv')!;
-    const reporter = users.find(r => r.d.email === 'reporter@akhbar.tv')!;
+    const manager = users.find(r => r.d.email === 'producer@madar.tv')!;
+    const editor = users.find(r => r.d.email === 'editor@madar.tv')!;
+    const reporter = users.find(r => r.d.email === 'reporter@madar.tv')!;
     db.writeRow('users', manager.id, { ...manager.d, role: 'GENERAL_MANAGER', stationId: 'gaza',
       managedStationIds: ['beirut'], customPermissions: ['users.manage_roles_permissions'] }, manager.p, null);
     db.writeRow('users', editor.id, { ...editor.d, stationId: 'beirut' }, editor.p, null);

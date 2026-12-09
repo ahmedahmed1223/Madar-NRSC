@@ -30,7 +30,7 @@ async function audit(browser: Browser, opts: { colorScheme: 'light' | 'dark'; wi
   const found: string[] = [];
   await page.goto('/');
   found.push(...(await violations(page)).map((v: string) => `login → ${v}`));
-  await page.fill('#login-email', 'admin@akhbar.tv');
+  await page.fill('#login-email', 'admin@madar.tv');
   await page.fill('#login-password', DEMO_PASSWORD);
   await page.click('button[type=submit]');
   await enterWorkspace(page);

@@ -30,9 +30,9 @@ async function createWorkLink(page: Page) {
 test("group owner delegates rename, members cannot promote themselves, and ownership transfers through settings", async ({
 	browser,
 }) => {
-	const owner = await signIn(browser, "admin@akhbar.tv");
-	const manager = await signIn(browser, "journalist@akhbar.tv");
-	const member = await signIn(browser, "reporter@akhbar.tv");
+	const owner = await signIn(browser, "admin@madar.tv");
+	const manager = await signIn(browser, "journalist@madar.tv");
+	const member = await signIn(browser, "reporter@madar.tv");
 	const name = "مجموعة مراجعة صلاحيات الاتصال";
 	try {
 		await openNav(owner.page, "المراسلات");
@@ -156,7 +156,7 @@ test("group owner delegates rename, members cannot promote themselves, and owner
 test("task and card drop links upload publicly once and voice permission failures remain recoverable", async ({
 	browser,
 }) => {
-	const admin = await signIn(browser, "admin@akhbar.tv");
+	const admin = await signIn(browser, "admin@madar.tv");
 	const externalContext = await browser.newContext();
 	const external = await externalContext.newPage();
 	const externalErrors: string[] = [];

@@ -10,7 +10,7 @@ beforeEach(async () => { server = await createTestServer({ ALLOW_DB_RESET: 'true
 afterEach(() => { vi.restoreAllMocks(); server.close(); });
 const post = (agent: any, endpoint: string, body: any) => agent.post(`/api/v1/db/${endpoint}`).set('X-NRCS-Client', 'web').send(body);
 async function fixture() {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const fileName = (await server.db.createBackup()).fileName;
   const confirmation = await post(admin, 'confirm-operation', { action: 'restore', fileName, password: DEMO_PASSWORD });
   return { admin, fileName, confirmation, confirmationToken: confirmation.body.data?.token };
@@ -27,9 +27,9 @@ it('requires fresh reauthentication and explicit local air acknowledgement', asy
 
 it('rejects anonymous, unauthorized, missing CSRF and bad passwords with bounded attempts', async () => {
   expect((await request(server.app).post('/api/v1/db/confirm-operation').set('X-NRCS-Client', 'web')).status).toBe(401);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   expect((await post(journalist, 'confirm-operation', {})).status).toBe(403);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   expect((await admin.post('/api/v1/db/confirm-operation').send({ action: 'reset', password: DEMO_PASSWORD })).status).toBe(403);
   for (let i = 0; i < 5; i++) expect((await post(admin, 'confirm-operation', { action: 'reset', password: 'wrong' })).status).toBe(401);
   expect((await post(admin, 'confirm-operation', { action: 'reset', password: DEMO_PASSWORD })).status).toBe(429);
@@ -37,7 +37,7 @@ it('rejects anonymous, unauthorized, missing CSRF and bad passwords with bounded
 
 it('binds confirmation to the session and snapshot bytes', async () => {
   const { admin, fileName, confirmationToken } = await fixture();
-  const other = await loginAgent(server.app, 'admin@akhbar.tv');
+  const other = await loginAgent(server.app, 'admin@madar.tv');
   expect((await post(other, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })).status).toBe(401);
   fs.appendFileSync(path.join(server.db.backupsDir, fileName), 'replacement');
   expect((await post(admin, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })).status).toBe(401);
@@ -47,7 +47,7 @@ it('blocks active air and rechecks permission revocation', async () => {
   const { admin, fileName, confirmationToken } = await fixture();
   server.db.writeRow('onAir', 'live-test', { id: 'live-test', status: 'LIVE', episodeTitle: 'اختبار الهواء' }, 0, 'test');
   expect((await post(admin, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })).status).toBe(409);
-  const cred = server.db.getCredentialsByEmail('admin@akhbar.tv')!;
+  const cred = server.db.getCredentialsByEmail('admin@madar.tv')!;
   const row = server.db.getRow('users', cred.userId)!;
   server.db.writeRow('users', cred.userId, { ...row.d, deniedPermissions: ['system.database_manage'], role: 'JOURNALIST', roles: ['JOURNALIST'] }, row.p, 'test');
   expect((await post(admin, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })).status).toBe(403);
@@ -65,8 +65,8 @@ it('rejects expired and wrong-action confirmations and respects disabled reset',
 });
 
 it('requires enabled TOTP and rejects replay without logging supplied secrets', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const cred = server.db.getCredentialsByEmail('admin@akhbar.tv')!;
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const cred = server.db.getCredentialsByEmail('admin@madar.tv')!;
   const secret = generateTotpSecret();
   server.db.setTotp(cred.userId, secret, true);
   const body = { action: 'reset', password: DEMO_PASSWORD, totp: totp(secret) };
@@ -103,8 +103,8 @@ it('rejects air starting during the safety backup and keeps live data', async ()
 });
 
 it('honors explicit delegated database permission and its revocation', async () => {
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-  const cred = server.db.getCredentialsByEmail('journalist@akhbar.tv')!;
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+  const cred = server.db.getCredentialsByEmail('journalist@madar.tv')!;
   const row = server.db.getRow('users', cred.userId)!;
   server.db.writeRow('users', cred.userId, { ...row.d, customPermissions: ['system.database_manage'] }, row.p, 'test');
   expect((await journalist.get('/api/v1/db/stats')).status).toBe(200);
@@ -116,7 +116,7 @@ it('honors explicit delegated database permission and its revocation', async () 
 
 it('rejects destructive execution after the authenticated manager is deactivated', async () => {
   const { admin, fileName, confirmationToken } = await fixture();
-  const cred = server.db.getCredentialsByEmail('admin@akhbar.tv')!;
+  const cred = server.db.getCredentialsByEmail('admin@madar.tv')!;
   const row = server.db.getRow('users', cred.userId)!;
   server.db.writeRow('users', cred.userId, { ...row.d, isActive: false }, row.p, 'test');
   expect((await post(admin, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })).status).toBe(401);
@@ -124,7 +124,7 @@ it('rejects destructive execution after the authenticated manager is deactivated
 
 it('keeps employee writes and uploads outside the restore safety snapshot window', async () => {
   const { admin, fileName, confirmationToken } = await fixture();
-  const employee = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const employee = await loginAgent(server.app, 'journalist@madar.tv');
   const snapshot = server.db.createBackup.bind(server.db);
   let started!: () => void;
   let resume!: () => void;
@@ -159,7 +159,7 @@ it('keeps employee writes and uploads outside the restore safety snapshot window
   }
   expect((await request(server.app).get('/api/ready')).status).toBe(200);
   // The snapshot predates the employee's original session.
-  const signedInAgain = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const signedInAgain = await loginAgent(server.app, 'journalist@madar.tv');
   expect(server.db.getRow('personalTasks', id)).toBeNull();
   expect((await save(signedInAgain).expect(200)).body.results[0].ok).toBe(true);
   expect(server.db.getRow('personalTasks', id)?.d.title).toBe('مهمة اختبار الاستعادة');

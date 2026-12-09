@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('workflow settings wait for server confirmation and reuse production configuration screens', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 900 } });
   let releaseSave: () => void = () => {};
   const respond = new Promise<void>(resolve => { releaseSave = resolve; });
   try {
@@ -51,8 +51,8 @@ test('workflow settings wait for server confirmation and reuse production config
 });
 
 test('edits self-created task details and corrects an old task with a server-authored history', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const staff = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const staff = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   const headers = { 'X-NRCS-Client': 'web' };
   const send = async (page: typeof admin.page, ops: object[]) => {
     const response = await page.request.post('/api/v1/data/sync', { headers, data: { ops } });
@@ -63,7 +63,7 @@ test('edits self-created task details and corrects an old task with a server-aut
   try {
     const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
     const [settings] = collections.settings;
-    const actor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv');
+    const actor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@madar.tv');
     const own = 'e2e-own-task-edit';
     const legacy = 'e2e-legacy-task-edit';
     const title = 'مراجعة أرشيف الظهيرة';
@@ -111,7 +111,7 @@ test('edits self-created task details and corrects an old task with a server-aut
 });
 
 test('task detail shows the ordered confirmed timeline and only current outputs on mobile and desktop', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = admin;
   const id = 'e2e-timeline-confirmed';
   const title = 'تقرير مرئي للخط الزمني';

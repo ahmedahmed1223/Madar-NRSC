@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('encrypted storage survives reload and failed refresh without leaking scripts', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
     const id = data.collections.bulletins[0].id;

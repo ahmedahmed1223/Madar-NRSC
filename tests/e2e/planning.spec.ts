@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('planning diary: the desk plans, the reporter is assigned and writes the story', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv', { timezoneId: 'UTC' });
+  const editor = await signIn(browser, 'editor@madar.tv', { timezoneId: 'UTC' });
   // The station has entered the new day while the editor's device is still on the previous date.
   const nearMidnight = new Date('2026-11-27T22:30:00Z');
   await editor.page.clock.setFixedTime(nearMidnight);
@@ -18,7 +18,7 @@ test('planning diary: the desk plans, the reporter is assigned and writes the st
   await form.getByRole('button', { name: 'حفظ' }).click();
   await expect(editor.page.getByText('زيارة رئيس الوزراء لمحطة التحلية')).toBeVisible();
 
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { timezoneId: 'UTC' });
+  const reporter = await signIn(browser, 'reporter@madar.tv', { timezoneId: 'UTC' });
   await reporter.page.clock.setFixedTime(nearMidnight);
   await reporter.page.reload();
   // My Work shows the coverage assignment, the bell has the notification.
@@ -38,7 +38,7 @@ test('planning diary: the desk plans, the reporter is assigned and writes the st
 });
 
 test('resource booking: clashes are shown and refused, a free alternative is offered', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv');
   await openNav(page, 'حجز الموارد');
   await expect(page.getByRole('heading', { name: 'حجز الموارد' })).toBeVisible();
   await expect(page.getByText('كاميرا ميدانية A').first()).toBeVisible();

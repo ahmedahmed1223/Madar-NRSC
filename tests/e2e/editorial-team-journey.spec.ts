@@ -5,10 +5,10 @@ test.use({ actionTimeout: 15_000 });
 
 test('a team prepares a program and a bulletin in parallel, supervises a handoff and airs both', async ({ browser }) => {
   test.setTimeout(180_000);
-  const writer = await signIn(browser, 'journalist@akhbar.tv');
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const manager = await signIn(browser, 'producer@akhbar.tv');
-  const control = await signIn(browser, 'director@akhbar.tv');
+  const writer = await signIn(browser, 'journalist@madar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
+  const manager = await signIn(browser, 'producer@madar.tv');
+  const control = await signIn(browser, 'director@madar.tv');
   const program = prepareProgram(browser);
   void program.catch(() => undefined);
   const headline = `رحلة فريق التحرير ${Date.now()}`;

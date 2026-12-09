@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('views only own archive accomplishments, distinct counts, date filters, and authorized preview', async ({ browser }) => {
-  const session = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const { page } = session;
   const binding = 'a'.repeat(64);
   const queries: URLSearchParams[] = [];

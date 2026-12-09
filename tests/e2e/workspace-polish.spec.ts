@@ -5,7 +5,7 @@ test.use({ serviceWorkers: 'block' });
 test.beforeEach(async ({ page }) => {
   const response = await page.request.post('/api/v1/auth/login', {
     headers: { 'X-NRCS-Client': 'web' },
-    data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD },
+    data: { email: 'admin@madar.tv', password: DEMO_PASSWORD },
   });
   expect(response.ok()).toBe(true);
   await page.goto('/');

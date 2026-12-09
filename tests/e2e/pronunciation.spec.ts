@@ -4,7 +4,7 @@ import fs from 'fs';
 import { createRequire } from 'module';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 for (const width of [390, 1440]) test(`dictionary confirmed saving, duplicates and focus at ${width}`, async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 }, bypassCSP: true });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 900 }, bypassCSP: true });
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'الأخبار والتحرير');

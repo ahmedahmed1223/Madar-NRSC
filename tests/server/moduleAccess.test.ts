@@ -14,8 +14,8 @@ function settingsOp(moduleAccess: Record<string, unknown>) {
 }
 
 it('revokes existing module sessions and writes, keeps the stored records, and allows administrator recovery', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const producer = await loginAgent(server.app, 'producer@madar.tv');
   const episode = server.db.listCollection('episodes')[0];
   const card = server.db.listCollection('productionCards')[0];
   const snapshot = (await producer.get('/api/v1/data')).body;
@@ -44,9 +44,9 @@ it('revokes existing module sessions and writes, keeps the stored records, and a
 });
 
 it('applies selected users and effective roles as a ceiling over existing permissions', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-  const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const producer = await loginAgent(server.app, 'producer@madar.tv');
+  const reporter = await loginAgent(server.app, 'reporter@madar.tv');
   const reporterId = (await reporter.get('/api/v1/auth/me')).body.user.id;
   const producerRole = server.db.listCollection('roles').find(row => row.d.roleCode === 'PRODUCER')!;
   const selected = settingsOp({ programmes: { mode: 'selected', roleIds: [producerRole.id], userIds: [reporterId] }, assignments: { mode: 'selected', userIds: [reporterId] } });
@@ -62,7 +62,7 @@ it('applies selected users and effective roles as a ceiling over existing permis
 });
 
 it('protects an active programme while allowing bulletins and their air state to remain available', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const episode = server.db.listCollection('episodes')[0];
   const bulletin = server.db.listCollection('bulletins')[0];
   server.db.writeRow('onAir', episode.id, { id: episode.id, episodeId: episode.id, status: 'LIVE' }, 0, null);
@@ -79,8 +79,8 @@ it('protects an active programme while allowing bulletins and their air state to
 });
 
 it('limits a feature by station and department, preserves news and restores the policy from history', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const { user } = (await editor.get('/api/v1/auth/me')).body;
   const row = server.db.getRow('users', user.id)!;
   server.db.writeRow('users', row.id, { ...row.d, stationId: 'beirut', departmentId: 'newsroom' }, row.p, null);
@@ -106,7 +106,7 @@ it('limits a feature by station and department, preserves news and restores the 
 });
 
 it('stops new production cards while keeping existing work and the tasks module available', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const submit = (ops: unknown[]) => admin.post('/api/v1/data/sync').set(headers).send({ ops });
   const before = (await admin.get('/api/v1/data')).body;
   expect((await submit([settingsOp({ assignments: { mode: 'finishing' } })])).body.results[0].ok).toBe(true);
@@ -123,7 +123,7 @@ it('stops new production cards while keeping existing work and the tasks module 
 });
 
 it('keeps only the media referenced by readable work when the library is stopped', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const news = server.db.listCollection('news')[0];
   const ids = ['material-linked-to-news', 'unrelated-library-material'];
   for (const id of ids) server.db.writeRow('media', id, { id, title: id, mediaType: 'DOCUMENT' }, 0, null);

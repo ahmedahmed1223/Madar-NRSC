@@ -101,8 +101,8 @@ it('accepts historical aired status without creating a live session or approving
 it('accepts configured bulletin types and keeps references when their labels change', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const worker = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const worker = await loginAgent(server.app, 'journalist@madar.tv');
     const headers = { 'X-NRCS-Client': 'web' };
     const kind = { id: 'bkind-local', name: 'نشرة محلية' };
     const storyKind = { id: 'bsk-local', name: 'متابعة محلية', base: 'READER' };
@@ -140,8 +140,8 @@ it('accepts configured bulletin types and keeps references when their labels cha
 it('documents only the matched work for aired imports in automatic mode and preserves explicit choices', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'journalist@madar.tv');
     const editorId = (await editor.get('/api/v1/auth/me').expect(200)).body.user.id;
     const date = '2025-10-02';
     const send = (agent: typeof admin, body: object) =>
@@ -191,8 +191,8 @@ it('documents only the matched work for aired imports in automatic mode and pres
 it('grants and revokes Excel import on an existing system role without delegating publishing or task assignment', async () => {
   const { db, app, close } = await createTestServer();
   try {
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
-    const writer = await loginAgent(app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
+    const writer = await loginAgent(app, 'journalist@madar.tv');
     const role = db.getRow('roles', 'role-journalist')!;
     const permission = 'bulletins.import_excel';
     const route = '/api/v1/bulletin-import';
@@ -248,7 +248,7 @@ it('grants and revokes Excel import on an existing system role without delegatin
 it('preserves legacy import rights once for an eligible department head', async () => {
   const { db, app, config, close } = await createTestServer();
   try {
-    const writer = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const writer = db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
     const settings = db.getRow('settings', 'singleton')!;
     const departments = departmentsOf(settings.d);
     db.writeRow('settings', settings.id, {

@@ -3,10 +3,10 @@ import { departmentsOf } from '../../src/shared/departments';
 import { signIn } from './helpers';
 
 test('an authorized parent can open child achievements, edit safe fields, keep a failed draft and return a pending entry separately', async ({ browser }) => {
-  const setup = await signIn(browser, 'admin@akhbar.tv');
+  const setup = await signIn(browser, 'admin@madar.tv');
   const { collections } = await (await setup.page.request.get('/api/v1/data')).json();
   const [settings] = collections.settings;
-  const parent = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@akhbar.tv');
+  const parent = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@madar.tv');
   const result = await setup.page.request.post('/api/v1/data/sync', {
     headers: { 'X-NRCS-Client': 'web' },
     data: { ops: [
@@ -19,7 +19,7 @@ test('an authorized parent can open child achievements, edit safe fields, keep a
   });
   expect(result.ok()).toBe(true);
   await setup.page.context().close();
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const name = 'إنجازات الأقسام الفرعية المباشرة';
   const entry = { id: 'entry-ui-control', employeeName: 'موظف الفرع', departmentName: 'قسم المونتاج', workDate: '2026-12-08',
     title: 'تقرير مسائي', canApprove: true, canEdit: true };

@@ -6,7 +6,7 @@ import fs from 'fs';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 for (const width of [390, 1440]) test(`saved filters have a confirmed private lifecycle at ${width}`, async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { bypassCSP: true, viewport: { width, height: 900 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { bypassCSP: true, viewport: { width, height: 900 } });
   await openNav(page, 'الأخبار');
   if (width < 1024) await page.locator('button[aria-controls="news-advanced-filters"]').click();
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('اختبار فلتر');
@@ -46,7 +46,7 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
   await page.getByLabel('الفلاتر المحفوظة', { exact: true }).selectOption('');
   await page.getByLabel('الفلاتر المحفوظة', { exact: true }).selectOption({ label: `فلتر معدّل ${width}` });
   await expect(page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true })).toHaveValue('تعريف محدّث');
-  const colleague = await signIn(browser, 'reporter@akhbar.tv');
+  const colleague = await signIn(browser, 'reporter@madar.tv');
   await openNav(colleague.page, 'الأخبار');
   await expect(colleague.page.getByLabel('الفلاتر المحفوظة', { exact: true }).locator('option').filter({ hasText: `فلتر معدّل ${width}` })).toHaveCount(0);
   await colleague.close();
@@ -61,8 +61,8 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
 });
 
 test('stale filter edits cannot overwrite another session and missing references stay restrictive', async ({ browser }) => {
-  const first = await signIn(browser, 'editor@akhbar.tv');
-  const second = await signIn(browser, 'editor@akhbar.tv');
+  const first = await signIn(browser, 'editor@madar.tv');
+  const second = await signIn(browser, 'editor@madar.tv');
   const response = await first.page.request.post('/api/v1/data/sync', {
     headers: { 'X-NRCS-Client': 'web' },
     data: { ops: [{ c: 'savedNewsFilters', op: 'upsert', id: 'filter-conflict-test', d: { id: 'filter-conflict-test', schemaVersion: 1, name: 'نسخة قبل التعارض', pinned: false, definition: { activeTab: 'ALL', searchQuery: '', selectedCategory: 'قسم غير متاح', selectedPriority: 'ALL', onlyMine: false, authorId: 'ALL', fromDate: '', toDate: '' } } }] },
@@ -88,7 +88,7 @@ test('stale filter edits cannot overwrite another session and missing references
 });
 
 test('a failed filter save keeps its draft and offline mutations are disabled', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -117,7 +117,7 @@ test('a failed filter save keeps its draft and offline mutations are disabled', 
 });
 
 test('a saved news filter restores its optional columns without resetting the page-size preference', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'editor@akhbar.tv', {
+  const { page, errors } = await signIn(browser, 'editor@madar.tv', {
     viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
   });
   const search = page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true });

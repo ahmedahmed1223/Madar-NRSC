@@ -17,9 +17,9 @@ it('scheduled breaking stories use the configured duration', () => {
 });
 it('runtime information requires permission and contains no secrets', async () => {
   expect((await request(server.app).get('/api/v1/admin/runtime')).status).toBe(401);
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   expect((await editor.get('/api/v1/admin/runtime')).status).toBe(403);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const response = await admin.get('/api/v1/admin/runtime');
   expect(response.status).toBe(200);
   expect(response.headers['cache-control']).toBe('no-store');
@@ -30,7 +30,7 @@ it('runtime information requires permission and contains no secrets', async () =
   expect(response.body.data.openAiConnectionCheck).toBe('disabled');
 
   const roleId = 'test-runtime-delegate';
-  const delegateRow = server.db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+  const delegateRow = server.db.listCollection('users').find(row => row.d.email === 'producer@madar.tv')!;
   server.db.writeRow('roles', roleId, { ...DEFAULT_ROLE_DEFINITIONS[0], id: roleId, roleCode: 'TEST_RUNTIME_DELEGATE',
     isSystemRole: false, permissions: ['system.settings'] }, 100, null);
   server.db.writeRow('users', delegateRow.id, { ...delegateRow.d, customRoleId: roleId }, delegateRow.p, null);
@@ -41,7 +41,7 @@ it('runtime information requires permission and contains no secrets', async () =
   expect((await delegate.post('/api/v1/admin/ai/providers/openai/check').set('X-NRCS-Client', 'web').send({})).status).toBe(403);
 });
 it('accepted settings changes have a server-owned before and after audit trail', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const row = server.db.getRow('settings', 'singleton')!;
   const response = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'settings', op: 'upsert', id: 'singleton', baseV: row.v, d: { ...row.d, defaultTimezone: 'Asia/Tokyo' } }] });
   expect(response.body.results[0].ok).toBe(true);

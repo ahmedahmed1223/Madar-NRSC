@@ -11,12 +11,12 @@ it('requires authentication, CSRF and editorial correction authority', async () 
   const news = server.db.listCollection('news')[0];
   const url = `/api/v1/news/${news.id}/corrections`;
   expect((await request(server.app).post(url).set('X-NRCS-Client', 'web').send({})).status).toBe(401);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   expect((await journalist.post(url).send({})).status).toBe(403);
   expect((await journalist.post(url).set('X-NRCS-Client', 'web').send({ expectedVersion: news.v, reason: 'سبب', summary: 'ملخص', requestId: 'unauthorized-123' })).status).toBe(403);
 });
 it('records immutable server-owned corrections with version checks and idempotent retries', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const news = server.db.listCollection('news')[0];
   const input = { expectedVersion: news.v, reason: 'خطأ في الاسم', summary: 'توضيح الاسم الصحيح', requestId: 'correction-request-123' };
   const send = (body: any) => admin.post(`/api/v1/news/${news.id}/corrections`).set('X-NRCS-Client', 'web').send(body);
@@ -59,7 +59,7 @@ it('never returns hidden correction data through rejected generic writes', () =>
   }
 });
 it('hides corrections whose referenced news was deleted from synchronization', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const row = server.db.listCollection('news')[1];
   const result = await admin.post(`/api/v1/news/${row.id}/corrections`).set('X-NRCS-Client', 'web').send({ expectedVersion: row.v, reason: 'سبب', summary: 'ملخص', requestId: 'deleted-source-test' });
   expect(result.status).toBe(200);

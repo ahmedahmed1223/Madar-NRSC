@@ -13,8 +13,8 @@ let editor: request.Agent;
 
 beforeAll(async () => {
   enabled = await createTestServer({ ...fixtureSettings, AI_OPENAI_CONNECTION_CHECK_ENABLED: 'true' });
-  admin = await loginAgent(enabled.app, 'admin@akhbar.tv');
-  editor = await loginAgent(enabled.app, 'editor@akhbar.tv');
+  admin = await loginAgent(enabled.app, 'admin@madar.tv');
+  editor = await loginAgent(enabled.app, 'editor@madar.tv');
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -30,8 +30,8 @@ it('requires an active authenticated administrator, trusted POST and an empty bo
   expect((await admin.post(endpoint).set(headers).send([])).status).toBe(400);
   expect((await admin.post(endpoint + '?model=ignored').set(headers).send({})).status).toBe(400);
   expect((await admin.post(endpoint).set(headers).type('text/plain').send('private article')).status).toBe(400);
-  const temporary = await loginAgent(enabled.app, 'admin@akhbar.tv');
-  const [liveUser] = enabled.db.listCollection('users').filter(row => row.d.email === 'admin@akhbar.tv');
+  const temporary = await loginAgent(enabled.app, 'admin@madar.tv');
+  const [liveUser] = enabled.db.listCollection('users').filter(row => row.d.email === 'admin@madar.tv');
   enabled.db.writeRow('users', liveUser.id, { ...liveUser.d, isActive: false }, liveUser.p, null);
   try {
     expect([401, 403]).toContain((await temporary.post(endpoint).set(headers).send({})).status);
@@ -48,7 +48,7 @@ it('fails closed by default and distinguishes a missing configured key without c
     [{ ...fixtureSettings, OPENAI_MODEL: 'https://invalid.example/model', AI_OPENAI_CONNECTION_CHECK_ENABLED: 'true' }, 'unavailable']] as const) {
     const server = await createTestServer(env);
     try {
-      const operator = await loginAgent(server.app, 'admin@akhbar.tv');
+      const operator = await loginAgent(server.app, 'admin@madar.tv');
       const runtime = await operator.get('/api/v1/admin/runtime');
       expect(runtime.body.data.openAiConnectionCheck).toBe(state === 'unavailable' ? 'available' : state);
       expect(runtime.headers['cache-control']).toBe('no-store');
@@ -104,7 +104,7 @@ it('caps administrative checks without invoking the provider for the ninth reque
   const fetch = vi.fn(async () => Response.json({ object: 'model', id: model }));
   vi.stubGlobal('fetch', fetch);
   try {
-    const operator = await loginAgent(server.app, 'admin@akhbar.tv');
+    const operator = await loginAgent(server.app, 'admin@madar.tv');
     for (let i = 0; i < 8; i++) expect((await operator.post(endpoint).set(headers).send({})).status).toBe(200);
     expect((await operator.post(endpoint).set(headers).send({})).status).toBe(429);
     expect(fetch).toHaveBeenCalledTimes(8);

@@ -4,7 +4,7 @@ import { addDaysIso } from '../../src/shared/dates';
 import { signIn, stationDay } from './helpers';
 
 test('an employee records several achievements in one daily batch', async ({ browser }) => {
-  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  const staff = await signIn(browser, 'journalist@madar.tv');
   try {
     const page = staff.page;
     await page.goto('/work-log');
@@ -124,8 +124,8 @@ test('an employee records several achievements in one daily batch', async ({ bro
 });
 
 test('a manager records an achievement using the employee department form', async ({ browser }) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
-  const employee = await signIn(browser, 'journalist@akhbar.tv');
+  const manager = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
+  const employee = await signIn(browser, 'journalist@madar.tv');
   try {
     const { user } = await (await employee.page.request.get('/api/v1/auth/me')).json();
     await employee.page.goto('/work-log');
@@ -154,7 +154,7 @@ test('a manager records an achievement using the employee department form', asyn
 });
 
 test('work log requests real pages and keeps personal totals across page sizes', async ({ browser }) => {
-  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  const staff = await signIn(browser, 'journalist@madar.tv');
   try {
     const page = staff.page;
     const filters = { headers: { 'X-NRCS-Client': 'web' } };
@@ -200,8 +200,8 @@ test('work log requests real pages and keeps personal totals across page sizes',
 });
 
 test('an employee edits and removes a manual achievement, with ownership and stale-version checks', async ({ browser }) => {
-  const staff = await signIn(browser, 'journalist@akhbar.tv');
-  const other = await signIn(browser, 'admin@akhbar.tv');
+  const staff = await signIn(browser, 'journalist@madar.tv');
+  const other = await signIn(browser, 'admin@madar.tv');
   try {
     const { page } = staff;
     const headers = { 'X-NRCS-Client': 'web' };
@@ -241,8 +241,8 @@ test('an employee edits and removes a manual achievement, with ownership and sta
 });
 
 test('a manager builds a scoped report from department fields, exports its values and previews the printout', async ({ browser }, info) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1280, height: 940 } });
-  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  const manager = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1280, height: 940 } });
+  const staff = await signIn(browser, 'journalist@madar.tv');
   try {
     const { page } = manager;
     const headers = { 'X-NRCS-Client': 'web' };
@@ -309,7 +309,7 @@ test('a manager builds a scoped report from department fields, exports its value
 });
 
 test('the three mobile tabs separate entry, saved achievements, and the personal report', async ({ browser }) => {
-  const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 320, height: 820 } });
+  const employee = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 320, height: 820 } });
   try {
     const { page } = employee;
     const { configuration } = await (await page.request.get('/api/v1/work-log?metadataOnly=1')).json();
@@ -360,7 +360,7 @@ test('the three mobile tabs separate entry, saved achievements, and the personal
 });
 
 test('missing work log setup points the employee and manager to their next step', async ({ browser }) => {
-  for (const email of ['journalist@akhbar.tv', 'admin@akhbar.tv']) {
+  for (const email of ['journalist@madar.tv', 'admin@madar.tv']) {
     const { page, close } = await signIn(browser, email);
     try {
       await page.route('**/api/v1/work-log?metadataOnly=1', async route => {
@@ -371,7 +371,7 @@ test('missing work log setup points the employee and manager to their next step'
       const warning = page.getByRole('status').filter({ hasText: 'التسجيل اليدوي غير مهيّأ لهذا الحساب' });
       await expect(warning).toBeVisible();
       const setup = warning.getByRole('button', { name: 'فتح إعدادات سجل العمل' });
-      if (email === 'admin@akhbar.tv') {
+      if (email === 'admin@madar.tv') {
         await setup.click();
         await expect(page).toHaveURL(/\/settings\/work-log$/);
       } else {
@@ -388,7 +388,7 @@ test('missing work log setup points the employee and manager to their next step'
 
 
 test('work log shows assignments and tasks with their actual statuses on a phone', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     await page.route('**/api/v1/work-log/assignments?view=personal', route => route.fulfill({ json: { data: {
       members: [{ id: 'usr-3', name: 'محرر صحفي', departmentName: 'غرفة التحرير' }],

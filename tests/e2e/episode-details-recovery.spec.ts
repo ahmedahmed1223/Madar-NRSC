@@ -21,7 +21,7 @@ async function openEditableEpisode(page: Page) {
 }
 
 test('390px episode editor links inline validation to the input and keeps the draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const episode = await openEditableEpisode(page);
     const title = page.getByLabel(/عنوان موضوع الحلقة/);
@@ -45,7 +45,7 @@ test('390px episode editor links inline validation to the input and keeps the dr
 });
 
 test('desktop episode Ctrl+S confirms a server save without leaving or changing episode status', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const episode = await openEditableEpisode(page);
     const desc = page.getByLabel('مقدمة ووصف الحلقة');
@@ -78,12 +78,12 @@ test('desktop episode Ctrl+S confirms a server save without leaving or changing 
 });
 
 test('episode workspace Ctrl+S does not write from an account with view-only permissions', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   let reader: Awaited<ReturnType<typeof signIn>> | undefined;
   try {
     const episode = (await episodeRows(admin.page))[0];
     const data = await (await admin.page.request.get('/api/v1/data')).json();
-    const producer = data.collections.users.find((row: { d: { email: string } }) => row.d.email === 'producer@akhbar.tv');
+    const producer = data.collections.users.find((row: { d: { email: string } }) => row.d.email === 'producer@madar.tv');
     const setup = await admin.page.request.post('/api/v1/data/sync', {
       headers: { 'X-NRCS-Client': 'web' },
       data: { ops: [{ c: 'users', op: 'upsert', id: producer.id, baseV: producer.v, d: {
@@ -91,7 +91,7 @@ test('episode workspace Ctrl+S does not write from an account with view-only per
       } }] },
     });
     expect((await setup.json()).results).toMatchObject([{ ok: true }]);
-    reader = await signIn(browser, 'producer@akhbar.tv');
+    reader = await signIn(browser, 'producer@madar.tv');
     await reader.page.goto('/episodes/' + episode.id);
     await expect(reader.page.getByRole('heading', { name: episode.d.title, exact: true })).toBeVisible();
     await expect(reader.page.getByRole('button', { name: 'تعديل بيانات الحلقة', exact: true })).toHaveCount(0);
@@ -112,7 +112,7 @@ test('episode workspace Ctrl+S does not write from an account with view-only per
 });
 
 test('episode recovery keeps a missing required date and unsaved description from 390px to 1440px', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const episode = await openEditableEpisode(page);
     const saved = async () => (await episodeRows(page)).find(row => row.id === episode.id);

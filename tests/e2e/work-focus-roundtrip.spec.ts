@@ -6,8 +6,8 @@ test('a topic creates assignments and links a field achievement across workspace
   // The demo station is Asia/Riyadh. This one-day topic is evaluated in the
   // device calendar by default; align both synthetic clients with stationDay.
   const timezoneId = 'Asia/Riyadh';
-  const manager = await signIn(browser, 'admin@akhbar.tv', { timezoneId });
-  const staff = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, timezoneId });
+  const manager = await signIn(browser, 'admin@madar.tv', { timezoneId });
+  const staff = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, timezoneId });
   const { page } = manager;
   try {
     const today = await stationDay(page);

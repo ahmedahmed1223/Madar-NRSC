@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('390px story form switch keeps shared fields and the distinct drafts without submitting', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const title = 'خبر اختباري طبيعي ' + Date.now();
     await openNav(page, 'الأخبار');
@@ -40,7 +40,7 @@ test('390px story form switch keeps shared fields and the distinct drafts withou
 });
 
 test('desktop Ctrl+S saves the selected draft in place and does not publish or bypass a read-only session', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   let reader: Awaited<ReturnType<typeof signIn>> | undefined;
   try {
     await openNav(page, 'الأخبار');
@@ -62,7 +62,7 @@ test('desktop Ctrl+S saves the selected draft in place and does not publish or b
     const savedRow = (await rows()).find((row: any) => row.d.title === savedTitle);
     expect((await rows()).some((row: any) => row.d.title === firstTitle)).toBe(false);
 
-    reader = await signIn(browser, 'journalist@akhbar.tv');
+    reader = await signIn(browser, 'journalist@madar.tv');
     await reader.page.goto('/news/' + savedRow.id);
     await expect(reader.page.locator('#news-headline-input')).toBeVisible();
     await expect(reader.page.locator('#news-headline-input')).toHaveAttribute('readonly', '');
@@ -78,7 +78,7 @@ test('desktop Ctrl+S saves the selected draft in place and does not publish or b
 });
 
 test('the desktop field form shortcuts keep a local draft and never open review or create a story', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     const title = 'عاجل لا يُرسل بالاختصار ' + Date.now();
     await page.goto('/news/new?breaking=1');

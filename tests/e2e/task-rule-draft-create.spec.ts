@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openSettingsSection, signIn } from './helpers';
 
 test('creates a disabled private rule draft and previews it without sending anything or changing the task', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const taskId = 'rule-create-ui-proof';
   const title = 'مهمة تجريبية لمعاينة المسودة الجديدة';
   const headers = { 'X-NRCS-Client': 'web' };
@@ -43,7 +43,7 @@ test('creates a disabled private rule draft and previews it without sending anyt
 });
 
 test('retries an unacknowledged save with the same draft and operation IDs', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const requests: { url: string; body: string | null; status: number }[] = [];
   try {
     await page.route('**/api/v1/task-rule-drafts/*/versions', async route => {

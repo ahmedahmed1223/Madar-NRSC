@@ -32,8 +32,8 @@ it('reports only the requesting operator’s last healthy signed check and keeps
   vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', exportKey(key));
   const fixture = await createTestServer();
   try {
-    const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(fixture.app, 'admin@madar.tv');
+    const editor = await loginAgent(fixture.app, 'editor@madar.tv');
     const details = statusPath + '?details=1';
     await request(fixture.app).get(details).expect(401);
     await editor.get(details).expect(403);

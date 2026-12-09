@@ -18,7 +18,7 @@ async function mockNews(page: Page, stories: Array<{ id: string; title: string; 
 }
 
 test('module settings keep save and discard in view beside a mid-list change on mobile', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: mobile });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: mobile });
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'وحدات النظام');
@@ -39,7 +39,7 @@ test('module settings keep save and discard in view beside a mid-list change on 
 });
 
 test('module settings can show only the modules changed by a preset', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'وحدات النظام');
@@ -57,7 +57,7 @@ test('module settings can show only the modules changed by a preset', async ({ b
 });
 
 test('mobile news gives the title, state and primary action the row while preserving desktop metadata', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: mobile });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: mobile });
   const title = 'تقرير طويل عن متابعة أخبار المدينة وتوضيح نتائج الاجتماع للفريق الميداني';
   const summary = 'ملخص التقرير الصحفي';
   try {
@@ -81,7 +81,7 @@ test('mobile news gives the title, state and primary action the row while preser
 });
 
 test('unified search explains when the story body is needed for a match', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     await mockNews(page, [
       { id: 'body-match', title: 'متابعة الاجتماع', summary: 'ملاحظات من غرفة الأخبار', content: '<p>بالتَّلسكوبات الجديدة</p>' },

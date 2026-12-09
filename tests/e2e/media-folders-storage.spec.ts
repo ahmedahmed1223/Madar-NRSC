@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('creates nested folders, selects media and moves them without changing the file', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/media');
     const folders = page.getByRole('region', { name: 'مجلدات الوسائط' });
@@ -95,7 +95,7 @@ test('creates nested folders, selects media and moves them without changing the 
 });
 
 test('browses Dropbox folders and fills a library draft with the selected file', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv');
   const root = '/مدار';
   const folder = root + '/النشرات';
   const ref = folder + '/مادة.mp4';
@@ -132,7 +132,7 @@ test('browses Dropbox folders and fills a library draft with the selected file',
 });
 
 test('selects visible media and sends only the confirmed batch to the media trash', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const assets = ['دفعة حذف ألف', 'دفعة حذف باء', 'تسجيل محفوظ للمراجعة'];

@@ -11,8 +11,8 @@ const row = (c: string, id: string) => server.db.getRow(c as any, id)!;
 
 beforeAll(async () => {
   server = await createTestServer();
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
 });
 afterAll(() => server.close());
 
@@ -87,7 +87,7 @@ describe('programme types in use', () => {
     const { createTestServer: create, loginAgent: login } = await import('../helpers');
     const srv = await create();
     try {
-      const admin = await login(srv.app, 'admin@akhbar.tv');
+      const admin = await login(srv.app, 'admin@madar.tv');
       const program = srv.db.listCollection('programs').find((r) => !r.d.deletedAt && r.d.typeId)!;
       const type = srv.db.getRow('programTypes', program.d.typeId)!;
       const H = { 'X-NRCS-Client': 'web' };

@@ -5,7 +5,7 @@ it('requires a current visible producer account for a changed selection but pres
   const server = await createTestServer();
   const { db, app } = server;
   try {
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     const save = async (id: string, d: object, baseV = 0) => (await admin.post('/api/v1/data/sync')
       .set('X-NRCS-Client', 'web').send({ ops: [{ c: 'programs', op: 'upsert', id, d, baseV }] }).expect(200)).body.results[0];
     const producer = db.getRow('users', 'usr-4')!;
@@ -35,7 +35,7 @@ it('requires a current visible producer account for a changed selection but pres
 it('accepts new presenter and studio assignments only from the current employee and resource records', async () => {
   const { db, app, close } = await createTestServer();
   try {
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     const save = async (id: string, d: object, baseV = 0) => (await admin.post('/api/v1/data/sync')
       .set('X-NRCS-Client', 'web').send({ ops: [{ c: 'programs', op: 'upsert', id, d: { id, name: id, ...d }, baseV }] }).expect(200)).body.results[0];
     const presenter = db.getRow('users', 'usr-5')!;

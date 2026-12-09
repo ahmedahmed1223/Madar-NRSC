@@ -10,7 +10,7 @@ const forms = [
 
 for (const form of forms) {
   test(`${form.collection}: unsaved fields survive Back and reload without creating a server record`, async ({ browser }) => {
-    const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+    const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
     await openNav(page, form.screen);
     const marker = `مسودة اختبار ${form.collection}`;
     const before = await (await page.request.get('/api/v1/data')).json();
@@ -31,7 +31,7 @@ for (const form of forms) {
 }
 
 test('failed local recovery storage warns before leaving and can keep the draft open', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'المهام');
   await page.evaluate(() => {
     const original = Storage.prototype.setItem;

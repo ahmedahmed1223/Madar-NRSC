@@ -28,12 +28,12 @@ beforeAll(async () => {
   setStation('usr-3', 'beirut');
   setStation('usr-6', 'gaza');
   setStation('usr-7', 'istanbul');
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-  reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
-  media = await loginAgent(server.app, 'media@akhbar.tv');
-  viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
+  reporter = await loginAgent(server.app, 'reporter@madar.tv');
+  media = await loginAgent(server.app, 'media@madar.tv');
+  viewer = await loginAgent(server.app, 'trainee@madar.tv');
 });
 afterAll(() => server.close());
 

@@ -5,7 +5,7 @@ for (const theme of ["light", "dark"] as const)
 test(`shows exact-station task exceptions and no fabricated durations on mobile or desktop (${theme})`, async ({
 	browser,
 }, testInfo) => {
-	const { page, errors, close } = await signIn(browser, "admin@akhbar.tv", {
+	const { page, errors, close } = await signIn(browser, "admin@madar.tv", {
 		viewport: { width: 390, height: 844 },
 	});
 	try {
@@ -117,7 +117,7 @@ test(`shows exact-station task exceptions and no fabricated durations on mobile 
 test("exports just the reviewed task report and refuses after permission changes", async ({
 	browser,
 }) => {
-	const { page, close } = await signIn(browser, "admin@akhbar.tv");
+	const { page, close } = await signIn(browser, "admin@madar.tv");
 	const api = "**/api/v1/data/operational-task-summary?*";
 	try {
 		await page.goto("/reports");
@@ -166,7 +166,7 @@ test("exports just the reviewed task report and refuses after permission changes
 });
 
 test("distinguishes measured tasks, a missing duration, and incomplete coverage", async ({ browser }) => {
-	const { page, close } = await signIn(browser, "admin@akhbar.tv", {
+	const { page, close } = await signIn(browser, "admin@madar.tv", {
 		viewport: { width: 390, height: 844 },
 	});
 	try {

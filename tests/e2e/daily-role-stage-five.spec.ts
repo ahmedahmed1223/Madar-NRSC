@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('grouped bell actions snooze and restore only the nonurgent notice on a phone', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const editor = await signIn(browser, 'editor@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 900 } });
   const suffix = Date.now();
   const normalTitle = 'مادة للمراجعة في صندوق الإشعارات';
   const urgentTitle = 'استثناء تشغيلي في صندوق الإشعارات';
@@ -69,8 +69,8 @@ test('grouped bell actions snooze and restore only the nonurgent notice on a pho
 });
 
 test('the dashboard shows each summary only to the appropriate permissions', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
-  const reader = await signIn(browser, 'trainee@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 } });
+  const reader = await signIn(browser, 'trainee@madar.tv', { viewport: { width: 390, height: 900 } });
   try {
     const adminPanel = admin.page.locator('#admin-exception-summary');
     const viewerPanel = reader.page.locator('#approved-material-summary');

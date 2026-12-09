@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('edits an already-open assigned task offline and recovers its exact save receipt', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const taskId = 'offline-mobile-existing-task';
   const title = 'مهمة قائمة للتحرير في الجوال';
   const description = 'وصف محفوظ بعد عودة الاتصال';
@@ -58,7 +58,7 @@ test('edits an already-open assigned task offline and recovers its exact save re
 });
 
 test('keeps personal offline sidebar separate from team assignment and publishing controls', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 360, height: 800 } });
   const context = page.context();
   try {
     await page.goto('/personal-tasks');
@@ -79,7 +79,7 @@ test('keeps personal offline sidebar separate from team assignment and publishin
 });
 
 test('a delayed offline task confirmation does not clear a newer unsent draft', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const context = page.context();
   const id = 'offline-assigned-late-confirmation';
   const title = 'مهمة قائمة بحفظ مؤجل';

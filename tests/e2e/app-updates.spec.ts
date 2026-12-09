@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 import type { AppUpdateStatus } from '../../src/shared/appUpdates';
 
 test('shows an available app update and dispatches only after explicit confirmation', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const status: AppUpdateStatus = {
       deployedVersion: '4.1.2',
@@ -38,7 +38,7 @@ test('shows an available app update and dispatches only after explicit confirmat
 });
 
 test('reloads the browser after a newer build is deployed even when the release feed is unavailable', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     const status: AppUpdateStatus = {
       deployedVersion: '9.10.0', latest: null, broadcastActive: false, deployment: null, requestedVersion: null,
@@ -58,7 +58,7 @@ test('reloads the browser after a newer build is deployed even when the release 
 });
 
 test('explains why a newer release has no deployment button on an unconfigured host', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const status: AppUpdateStatus = {
       deployedVersion: '4.1.4', latest: { version: '9.10.0', url: 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/tag/v9.10.0' },

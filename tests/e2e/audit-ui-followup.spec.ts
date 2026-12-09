@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('mobile navigation opens the work log and notes stay available on mobile and desktop', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/tasks');
     const nav = page.getByRole('navigation', { name: 'التنقل السفلي السريع' });
@@ -42,7 +42,7 @@ test('mobile navigation opens the work log and notes stay available on mobile an
 });
 
 test('the offline workspace keeps keyboard focus and returns it to the opener', async ({ browser }) => {
-  const { page } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/');
     const opener = page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true });
@@ -70,7 +70,7 @@ test('login feedback explains a rejected request and keeps a full-sized theme co
   const target = (await toggle.boundingBox())!;
   expect.soft(target.width).toBeGreaterThanOrEqual(44);
   expect.soft(target.height).toBeGreaterThanOrEqual(44);
-  await page.locator('#login-email').fill('reporter@akhbar.tv');
+  await page.locator('#login-email').fill('reporter@madar.tv');
   await page.locator('#login-password').fill('example-password');
   await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('رُفض طلب تسجيل الدخول');

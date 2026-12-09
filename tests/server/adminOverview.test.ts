@@ -13,9 +13,9 @@ let journalist: request.Agent; // usr-3
 
 beforeAll(async () => {
   server = await createTestServer();
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  director = await loginAgent(server.app, 'director@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  director = await loginAgent(server.app, 'director@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
 });
 afterAll(() => server.close());
 
@@ -29,7 +29,7 @@ describe('administrator overview', () => {
 
   it('reports who is signed in, storage, people and content', async () => {
     // A second device for the journalist.
-    await loginAgent(server.app, 'journalist@akhbar.tv');
+    await loginAgent(server.app, 'journalist@madar.tv');
     const { data } = (await admin.get('/api/v1/admin/overview')).body;
     const row = data.sessions.list.find((s: any) => s.userId === 'usr-3');
     expect(row).toMatchObject({ devices: 2 });
@@ -79,7 +79,7 @@ describe('ending a colleague\'s sessions', () => {
 
   it('protects the system administrator and keeps my own device signed in', async () => {
     expect((await director.post('/api/v1/admin/sessions/revoke').set(H).send({ userId: 'usr-1' })).status).toBe(403);
-    const other = await loginAgent(server.app, 'admin@akhbar.tv');
+    const other = await loginAgent(server.app, 'admin@madar.tv');
     expect((await admin.post('/api/v1/admin/sessions/revoke').set(H).send({ userId: 'usr-1' })).status).toBe(200);
     expect((await admin.get('/api/v1/auth/me')).status).toBe(200);
     expect((await other.get('/api/v1/auth/me')).status).toBe(401);

@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('the add-and-approve picker marks an existing newsroom story without offering a second add', async ({ browser }) => {
-  const producer = await signIn(browser, 'producer@akhbar.tv');
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const producer = await signIn(browser, 'producer@madar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   const page = editor.page;
   try {
     const id = 'bul-qa-04-browser-' + Date.now();

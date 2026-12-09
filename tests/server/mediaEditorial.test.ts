@@ -30,8 +30,8 @@ it('validates mark order and checks license expiry at the scheduled station time
 });
 
 it('blocks restricted attachments and denies on-air and MOS after rights change', async () => {
-  const producer = await loginAgent(fixture.app, 'producer@akhbar.tv');
-  const director = await loginAgent(fixture.app, 'director@akhbar.tv');
+  const producer = await loginAgent(fixture.app, 'producer@madar.tv');
+  const director = await loginAgent(fixture.app, 'director@madar.tv');
   const { id, d, v, p } = fixture.db.listCollection('episodes').find(row => row.d.rundown?.length > 0)!;
   const media = { id: 'rights-regression', title: 'لقطة اختبار', fileName: 'example.mp4', mediaType: 'VIDEO', url: 'https://example.invalid/example.mp4', tags: [] };
   fixture.db.writeRow('media', media.id, { ...media, rights: { status: 'RESTRICTED' } }, 1000, null);
@@ -51,7 +51,7 @@ it('blocks restricted attachments and denies on-air and MOS after rights change'
 });
 
 it('retains the source clip and its marks on a montage request', async () => {
-  const producer = await loginAgent(fixture.app, 'producer@akhbar.tv');
+  const producer = await loginAgent(fixture.app, 'producer@madar.tv');
   const id = 'mark-test-source';
   const title = 'مقابلة تجريبية';
   const url = 'https://example.invalid/camera.mp4';
@@ -66,7 +66,7 @@ it('retains the source clip and its marks on a montage request', async () => {
 });
 
 it('consumes a one-time license when its segment goes live and blocks a later broadcast', async () => {
-  const director = await loginAgent(fixture.app, 'director@akhbar.tv');
+  const director = await loginAgent(fixture.app, 'director@madar.tv');
   const { id, d, p } = fixture.db.listCollection('episodes').find(row => row.d.rundown?.length >= 2)!;
   const mediaId = 'one-time-license';
   fixture.db.writeRow('media', mediaId, { id: mediaId, title: 'تصريح لمرة واحدة', mediaType: 'VIDEO', rights: { status: 'CLEARED', origin: 'ONE_TIME' } }, 4000, null);
@@ -87,7 +87,7 @@ it('consumes a one-time license when its segment goes live and blocks a later br
 
 it('uses an explicit mock Azure provider and saves seekable Arabic segments without reuploading', async () => {
   const { db, config } = fixture;
-  const user = db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!.d;
+  const user = db.listCollection('users').find(row => row.d.email === 'editor@madar.tv')!.d;
   const sourceUrl = '/api/v1/media/files/synthetic-audio';
   const storedName = 'synthetic-audio.wav';
   const fakeAudio = Buffer.from('synthetic audio data for mocked provider');
@@ -115,7 +115,7 @@ it('queues new local uploads only with opt-in and retries a temporary provider f
   expect(fixture.config.mediaTranscriptionAuto).toBe(false);
   const automated = await createTestServer({ MEDIA_TRANSCRIPTION_AUTO: 'true', MEDIA_TRANSCRIPTION_AZURE_REGION: 'eastus', MEDIA_TRANSCRIPTION_AZURE_KEY: 'mock-only-key' });
   try {
-    const editor = await loginAgent(automated.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(automated.app, 'editor@madar.tv');
     const uploaded = await editor.post('/api/v1/media/upload').set(headers).set('Content-Type', 'audio/wav').set('X-File-Name', 'automatic-test.wav').send(Buffer.from('RIFF0000WAVEfmt ')).expect(201);
     const sourceUrl = uploaded.body.data.url;
     const id = 'automatic-test';

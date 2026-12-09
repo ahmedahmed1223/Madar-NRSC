@@ -13,8 +13,8 @@ beforeAll(async () => { server = await createTestServer(); });
 afterAll(() => server.close());
 
 it('continues from the acknowledged offset, checks contents and hides unfinished uploads from other owners', async () => {
-  const owner = await loginAgent(server.app, 'media@akhbar.tv');
-  const another = await loginAgent(server.app, 'producer@akhbar.tv');
+  const owner = await loginAgent(server.app, 'media@madar.tv');
+  const another = await loginAgent(server.app, 'producer@madar.tv');
   const first = sizedMp4Fixture(chunkBytes, 17);
   const last = Buffer.from([1, 3, 5]);
   const opened = await owner.post(URL).set(H).send({ name: 'fixture.mp4', mimeType: 'video/mp4', size: first.length + last.length });
@@ -31,7 +31,7 @@ it('continues from the acknowledged offset, checks contents and hides unfinished
   expect((await send(owner, 0, first)).body.data.offset).toBe(first.length);
   expect((await owner.post(`${target}/complete`).set(H)).status).toBe(409);
   expect((await send(owner, 0, first)).status).toBe(409);
-  const reconnected = await loginAgent(server.app, 'media@akhbar.tv');
+  const reconnected = await loginAgent(server.app, 'media@madar.tv');
   expect((await reconnected.get(target)).body.data.offset).toBe(first.length);
   expect((await send(reconnected, first.length, last)).body.data.offset).toBe(first.length + last.length);
   const complete = await reconnected.post(`${target}/complete`).set(H);
@@ -47,7 +47,7 @@ it('continues from the acknowledged offset, checks contents and hides unfinished
 });
 
 it('rejects early-failed resumable PUT chunks cleanly without socket reset', async () => {
-  const owner = await loginAgent(server.app, 'media@akhbar.tv');
+  const owner = await loginAgent(server.app, 'media@madar.tv');
   const opened = await owner.post(URL).set(H).send({ name: 'big.mp4', mimeType: 'video/mp4', size: chunkBytes + 1024 });
   expect(opened.status).toBe(201);
   const { id } = opened.body.data;
@@ -70,7 +70,7 @@ it('rejects early-failed resumable PUT chunks cleanly without socket reset', asy
 });
 
 it('rejects changed staging bytes even when the size and format signature are intact', async () => {
-  const owner = await loginAgent(server.app, 'media@akhbar.tv');
+  const owner = await loginAgent(server.app, 'media@madar.tv');
   const data = Buffer.from('255044462d312e370d0a6f726967696e616c', 'hex');
   const changed = Buffer.from(data);
   changed[changed.length - 1] ^= 1;
@@ -89,7 +89,7 @@ it('rejects changed staging bytes even when the size and format signature are in
 });
 
 it('rejects a resumable upload that has valid chunk checksums but the wrong format', async () => {
-  const owner = await loginAgent(server.app, 'media@akhbar.tv');
+  const owner = await loginAgent(server.app, 'media@madar.tv');
   const data = Buffer.from('not an MP4');
   const opened = await owner.post(URL).set(H).send({ name: 'clip.mp4', mimeType: 'video/mp4', size: data.length }).expect(201);
   const id = opened.body.data.id as string;

@@ -11,8 +11,8 @@ it('explains personal alert settings from the approved guide but never discloses
   const outside = vi.fn(() => { throw new Error('Guide cannot call a provider'); });
   vi.stubGlobal('fetch', outside);
   try {
-    const employee = await loginAgent(app, 'reporter@akhbar.tv');
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const employee = await loginAgent(app, 'reporter@madar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     const scoped = (actor: typeof employee, id: string, question: string, workspace = db.dbId) =>
       actor.post(endpoint).set({ ...web, 'X-NRCS-Assistant-Actor': id, 'X-NRCS-Assistant-Database': workspace }).send({ question });
     const before = db.currentRev();

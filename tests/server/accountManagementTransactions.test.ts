@@ -12,7 +12,7 @@ it('rejects a stale password reset and revokes sessions only after a fresh reset
     const auth = buildAuthContext(db, db.getRow('users', actor.userId)!.d, actor.sessionId);
     const check = () => readAccountPasswordReset(db, auth, 'usr-2', config);
     const original = check();
-    db.setPassword('usr-2', 'editor@akhbar.tv', await hashPassword('ConcurrentChange2026'), false);
+    db.setPassword('usr-2', 'editor@madar.tv', await hashPassword('ConcurrentChange2026'), false);
     const hash = await hashPassword('ManagementReset2026');
     const execute = (snapshot: ReturnType<typeof check>) => db.transaction(() => executeAccountManagement(db, auth, {
       kind: 'accountPasswordReset',

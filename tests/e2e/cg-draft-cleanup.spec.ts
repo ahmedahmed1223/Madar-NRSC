@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('cleans stored urgents and draft ticker rows while preserving live output', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const urgents = ['live', 'saved', 'old'];
   let urgentRevision = 8;
   let draft = ['أول', 'ثان', 'ثالث'];

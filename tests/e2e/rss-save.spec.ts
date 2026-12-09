@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('RSS settings preserve the URL after rejected save and retry with server confirmation', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   await openNav(page, 'الإعدادات');
   await openSettingsSection(page, 'الوكالات والمصادر');
   await page.getByRole('button', { name: /RSS/ }).first().click();

@@ -15,7 +15,7 @@ it('summarizes rundown guests once per episode, including legacy single-guest se
         { id: 'legacy', guestId: 'legacy-summary' },
       ],
     }, -1000, null);
-    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const agent = await loginAgent(server.app, 'admin@madar.tv');
     const response = await agent.get('/api/v1/data/episode-summaries');
     expect(response.status).toBe(200);
     for (const id of ['booked-summary', 'segment-summary', 'legacy-summary']) {
@@ -35,7 +35,7 @@ it('supports valid IDs that match Object prototype names in episode summaries', 
         guests: [{ guestId: id }],
       }, -1000, null);
     }
-    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const agent = await loginAgent(server.app, 'admin@madar.tv');
     const response = await agent.get('/api/v1/data/episode-summaries');
     expect(response.status).toBe(200);
     for (const id of ['__proto__', 'constructor', 'toString']) {
@@ -63,7 +63,7 @@ it('bootstraps a bounded guest window and serves later pages and full-history se
       }
     });
 
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const bootstrap = await journalist.get('/api/v1/data');
     expect(bootstrap.status).toBe(200);
     expect(bootstrap.body.collections.guests).toHaveLength(100);
@@ -112,7 +112,7 @@ it('bootstraps a bounded guest window and serves later pages and full-history se
 it('does not expose rows or pagination state for an unreadable collection', async () => {
   const server = await createTestServer();
   try {
-    const restrictedUser = await loginAgent(server.app, 'media@akhbar.tv');
+    const restrictedUser = await loginAgent(server.app, 'media@madar.tv');
     const page = await restrictedUser.get('/api/v1/data/collections/guests');
     expect(page.status).toBe(403);
     const summaries = await restrictedUser.get('/api/v1/data/episode-summaries');
@@ -173,7 +173,7 @@ it('returns complete guest and program counts without bootstrapping every episod
       }, bounds.min - 1_000, null);
     });
 
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const bootstrap = await journalist.get('/api/v1/data');
     expect(bootstrap.status).toBe(200);
     expect(bootstrap.body.collections.episodes).toHaveLength(100);
@@ -221,7 +221,7 @@ it('keeps assigned-only task scope in both bootstrap and full-history search', a
     server.db.writeRow('users', reporter.id, { ...reporter.d, role: 'SUPPORT_SERVICES' }, reporter.p, null);
     server.db.writeRow('tasks', 'scope-task-own', { id: 'scope-task-own', title: 'مهمة ضمن النطاق', assigneeId: reporter.id, status: 'TODO' }, -2, null);
     server.db.writeRow('tasks', 'scope-task-hidden', { id: 'scope-task-hidden', title: 'مهمة خارج النطاق', assigneeId: 'usr-2', status: 'TODO' }, -1, null);
-    const agent = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const agent = await loginAgent(server.app, 'reporter@madar.tv');
 
     const bootstrap = await agent.get('/api/v1/data');
     expect(bootstrap.body.collections.tasks.map((row: any) => row.id)).toContain('scope-task-own');
@@ -254,7 +254,7 @@ it('keeps large-room bootstrap, paging and writes below stable local budgets', a
       });
     }
 
-    const roles = ['admin@akhbar.tv', 'journalist@akhbar.tv', 'media@akhbar.tv'];
+    const roles = ['admin@madar.tv', 'journalist@madar.tv', 'media@madar.tv'];
     const measurements: Record<string, { medianMs: number; medianBytes: number; windowCounts: Record<string, number> }> = {};
     for (const email of roles) {
       const agent = await loginAgent(server.app, email);
@@ -285,7 +285,7 @@ it('keeps large-room bootstrap, paging and writes below stable local budgets', a
     }
     console.info('large-room bootstrap measurements', JSON.stringify(measurements));
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const editorBootstrap = await editor.get('/api/v1/data');
     const episodeCursor = encodeURIComponent(editorBootstrap.body.windows.episodes.cursor);
     const readSamples: number[] = [];

@@ -32,7 +32,7 @@ for (const width of [1440, 390]) {
   const id = `scoped-task-resume-${width}`;
   const title = `متابعة مهمة الوردية ${width}`;
   test(`explicit task resume is fresh and read-only on ${width}px`, async ({ browser }, info) => {
-    const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 844 } });
+    const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 844 } });
     try {
       const result = await page.request.post('/api/v1/data/sync', {
         headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'tasks', id, op: 'upsert', d: { id, title, assigneeId: 'usr-1', status: 'TODO', priority: 'NORMAL' } }] },
@@ -72,8 +72,8 @@ for (const width of [1440, 390]) {
 }
 
 test('local references cannot cross actor, DB or station and an unsafe response renders no task', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv');
   const page = admin.page;
   const csrf = { 'X-NRCS-Client': 'web' };
   const id = 'scope-mismatch-resume';
@@ -130,8 +130,8 @@ test('local references cannot cross actor, DB or station and an unsafe response 
 });
 
 test('reassignment to a restricted station invalidates an opened and a saved task context', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const member = await signIn(browser, 'reporter@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const member = await signIn(browser, 'reporter@madar.tv');
   const page = member.page;
   await installSyntheticRecorder(page);
   const id = 'restricted-station-task-resume';
@@ -192,7 +192,7 @@ test('reassignment to a restricted station invalidates an opened and a saved tas
 });
 
 test('the restored split drawer hides task details while a revision check is waiting', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 } });
   await installSyntheticRecorder(page);
   const id = 'pending-recheck-task-resume';
   const title = 'عنوان يجب حجبه حتى يكتمل الفحص';

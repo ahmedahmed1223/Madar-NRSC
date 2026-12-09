@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('a manager keeps explicit template choices and can find a saved assignment that still needs staffing', async ({ browser }) => {
-  const session = await signIn(browser, 'editor@akhbar.tv');
+  const session = await signIn(browser, 'editor@madar.tv');
   const { page } = session;
   await openNav(page, 'التكليفات');
   await page.getByRole('button', { name: 'تكليف من قالب', exact: true }).click();

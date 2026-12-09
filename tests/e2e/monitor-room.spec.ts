@@ -16,8 +16,8 @@ test('station monitoring saves channels, enforces access and keeps one stream on
     expect(response.ok(), asset + ' returned ' + response.status()).toBe(true);
     expect(response.headers()['content-type']).toMatch(/javascript/);
   }
-  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
-  const reader = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
+  const reader = await signIn(browser, 'journalist@madar.tv', { serviceWorkers: 'block' });
   const { page } = admin;
   try {
     const { data: stations } = await (await page.request.get(endpoint)).json() as { data: MonitorStation[] };
@@ -109,7 +109,7 @@ test('station monitoring saves channels, enforces access and keeps one stream on
 });
 
 test('monitor room and source settings stay readable in both themes on desktop and mobile', async ({ browser }, testInfo) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { bypassCSP: true, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'admin@madar.tv', { bypassCSP: true, serviceWorkers: 'block' });
   const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
   try {
     const { data } = await (await page.request.get(endpoint)).json() as { data: MonitorStation[] };
@@ -169,7 +169,7 @@ test('monitor room and source settings stay readable in both themes on desktop a
 });
 
 test('linked RSS items support source filters, search and draft conversion', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   try {
     const { data } = await (await page.request.get(endpoint)).json() as { data: MonitorStation[] };
     const station = data.find(item => item.canEdit)!;

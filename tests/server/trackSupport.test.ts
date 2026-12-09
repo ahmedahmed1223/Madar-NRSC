@@ -13,10 +13,10 @@ it('routes support through the other track manager, records redirection and noti
     server.db.writeRow('users', id, { ...user.d, workflowRoles, customPermissions: ['requests.create', 'media.view'], stationId: 'gaza' }, user.p, null);
     return { id, agent };
   }
-  const owner = await account('journalist@akhbar.tv', { news: 'PREPARER' });
-  const chief = await account('producer@akhbar.tv', { programmes: 'MANAGER' });
-  const preparer = await account('media@akhbar.tv', { programmes: 'PREPARER' });
-  const unrelated = await account('editor@akhbar.tv', { news: 'MANAGER' });
+  const owner = await account('journalist@madar.tv', { news: 'PREPARER' });
+  const chief = await account('producer@madar.tv', { programmes: 'MANAGER' });
+  const preparer = await account('media@madar.tv', { programmes: 'PREPARER' });
+  const unrelated = await account('editor@madar.tv', { news: 'MANAGER' });
   const cardId = 'crd-support-source';
   server.db.writeRow('media', 'med-source', { id: 'med-source', mediaType: 'IMAGE', title: 'صورة الموقع' }, 0, null);
   server.db.writeRow('media', 'med-other', { id: 'med-other', mediaType: 'IMAGE', title: 'مادة أخرى' }, 0, null);

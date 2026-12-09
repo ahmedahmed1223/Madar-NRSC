@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a target bulletin accumulates selected drafts from two source bulletins', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const data = async () => (await page.request.get('/api/v1/data')).json();
   const { collections } = await data();
   const base = collections.bulletins[0].d;

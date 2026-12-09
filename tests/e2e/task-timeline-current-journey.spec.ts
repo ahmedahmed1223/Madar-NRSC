@@ -19,8 +19,8 @@ async function upsert<T>(
 }
 
 test('a freshly opened task drawer reconciles receipt through return and approval with durable server history', async ({ browser }, testInfo) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv');
-  const employee = await signIn(browser, 'journalist@akhbar.tv');
+  const manager = await signIn(browser, 'admin@madar.tv');
+  const employee = await signIn(browser, 'journalist@madar.tv');
   try {
     const managerApi = manager.page.request;
     const employeeApi = employee.page.request;

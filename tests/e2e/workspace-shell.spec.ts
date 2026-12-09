@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('quick create opens the target form once per action', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const create = page.getByRole('button', { name: 'إنشاء جديد', exact: true });
     for (const [action, title, path, closeLabel] of [
@@ -32,7 +32,7 @@ test('quick create opens the target form once per action', async ({ browser }) =
 });
 
 test('mobile navigation keeps keyboard focus in the drawer and restores its trigger', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 320, height: 720 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 320, height: 720 } });
   try {
     const trigger = page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true });
     await trigger.focus();
@@ -76,7 +76,7 @@ test('mobile navigation keeps keyboard focus in the drawer and restores its trig
 
 for (const [width, height] of [[390, 844], [1440, 900]] as const) {
   test(`appearance menu releases keyboard focus at ${width}px`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width, height } });
+    const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width, height } });
     try {
       const appearance = page.getByRole('button', { name: /^المظهر:/ });
       const account = page.getByRole('button', { name: /^الحساب / });

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('task draft survives browser Back and an immediate reload without saving a record', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'المهام');
   await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
   await page.locator('#task-title-input').fill('مسودة مهمة محمية');
@@ -20,7 +20,7 @@ test('task draft survives browser Back and an immediate reload without saving a 
 });
 
 test('task list displays task-specific actions and status without sideways scrolling on mobile', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'المهام');
   await page.getByRole('button', { name: 'قائمة', exact: true }).click();
   await expect(page.getByRole('button', { name: /^تعديل المهمة:/ }).first()).toBeVisible();
@@ -45,7 +45,7 @@ test('task list displays task-specific actions and status without sideways scrol
 });
 
 test('department requests keep search and filters usable on mobile', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await openNav(page, 'طلبات الأقسام');
     const tabs = page.getByRole('combobox', { name: 'الطلبات', exact: true });
@@ -70,7 +70,7 @@ test('department requests keep search and filters usable on mobile', async ({ br
 });
 
 test('task creation preserves the draft on refusal and a later status move waits for confirmation', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const path = '**/api/v1/data/sync';
   const title = `مهمة لتجربة الحفظ ${Date.now()}`;
   const bootstrap = async () => (await (await page.request.get('/api/v1/data')).json());
@@ -144,7 +144,7 @@ test('task creation preserves the draft on refusal and a later status move waits
 });
 
 test('on-air defaults to a current show rather than yesterday and warns on past selection', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
     const currentDay = data.collections.episodes.find((row: { id: string }) => row.id === 'ep-102')?.d.broadcastDate;
@@ -166,7 +166,7 @@ test('on-air defaults to a current show rather than yesterday and warns on past 
 });
 
 test('episode brief and script survive tab changes and reload; templates append and undo', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
   await openNav(page, 'الحلقات');
   await page.getByRole('button', { name: 'فتح مساحة العمل', exact: true }).last().click();
   const briefToggle = page.getByRole('button', { name: /ملخص الحلقة \(الفكرة/ });
@@ -192,7 +192,7 @@ test('episode brief and script survive tab changes and reload; templates append 
 });
 
 test('news button save stays in the editor like Ctrl+S and offers explicit save-and-close', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   await page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).click();

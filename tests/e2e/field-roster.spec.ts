@@ -5,7 +5,7 @@ import { DEMO_PASSWORD, stationDay } from './helpers';
 test('reads my saved night shift after reopening in airplane mode and identifies uncached periods', async ({ page, context, browser, baseURL }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const login = await page.request.post('/api/v1/auth/login', {
-    headers, data: { email: 'journalist@akhbar.tv', password: DEMO_PASSWORD, rememberMe: true },
+    headers, data: { email: 'journalist@madar.tv', password: DEMO_PASSWORD, rememberMe: true },
   });
   expect(login.ok()).toBe(true);
   const { user } = await (await page.request.get('/api/v1/auth/me')).json();
@@ -14,7 +14,7 @@ test('reads my saved night shift after reopening in airplane mode and identifies
   try {
     const admin = await adminContext.newPage();
     expect((await admin.request.post('/api/v1/auth/login', {
-      headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD },
+      headers, data: { email: 'admin@madar.tv', password: DEMO_PASSWORD },
     })).ok()).toBe(true);
     const id = `${date}:newsroom:NIGHT:${user.id}`;
     const roster = (await (await admin.request.get('/api/v1/data')).json()).collections.roster;

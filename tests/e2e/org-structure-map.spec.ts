@@ -4,7 +4,7 @@ import { openNav, openSettingsSection, signIn } from './helpers';
 const H = { 'X-NRCS-Client': 'web' };
 
 test('administrator explores station cooperation and switches organizational views on phone and dark mode', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const before = await (await page.request.get('/api/v1/data')).json();
   const original = before.collections.settings[0];

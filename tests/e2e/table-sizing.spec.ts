@@ -14,7 +14,7 @@ async function dragGrip(page: Page, grip: Locator, dx: number, dy: number) {
 }
 
 test('news columns and rows resize in RTL, remember their sizes and reset on double-click', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: desktop });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: desktop });
   try {
     await page.goto('/news');
     const column = page.getByRole('separator', { name: 'عرض عمود عنوان الخبر والموضوع' });
@@ -53,7 +53,7 @@ test('news columns and rows resize in RTL, remember their sizes and reset on dou
 });
 
 test('list sizing is independent per table and work-log rows and task columns support the keyboard', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: desktop });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: desktop });
   try {
     await page.goto('/tasks');
     await page.getByRole('button', { name: 'قائمة', exact: true }).click();

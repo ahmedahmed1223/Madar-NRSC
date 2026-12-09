@@ -31,7 +31,7 @@ async function fixture(server: Server) {
       { id: otherStation, name: 'محطة ثانية غير مرتبطة', linkedIds: [] },
     ],
   }, settings.p, null);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const actor = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
   return { admin, actor };
 }
@@ -47,9 +47,9 @@ it('captures only canonical committed task transitions once on authenticated syn
     const input = { ...block(created.row.d), id: initial.id };
     const unauthenticated = request(server.app);
     await unauthenticated.post(url).set(authHeaders).send({ ops: [{ c: 'tasks', id: initial.id, op: 'upsert', d: input, baseV: created.row.v }] }).expect(401);
-    const crew = server.db.listCollection('users').find(row => row.d.email === 'crew@akhbar.tv')!;
+    const crew = server.db.listCollection('users').find(row => row.d.email === 'crew@madar.tv')!;
     server.db.writeRow('users', crew.id, { ...crew.d, stationId: otherStation }, crew.p, null);
-    const other = await loginAgent(server.app, 'crew@akhbar.tv');
+    const other = await loginAgent(server.app, 'crew@madar.tv');
     expect((await other.get('/api/v1/auth/me').expect(200)).body.user.stationId).toBe(otherStation);
     const denied = (await send(other, input, created.row.v).expect(200)).body.results[0];
     expect(denied).toMatchObject({ ok: false, code: 'FORBIDDEN' });

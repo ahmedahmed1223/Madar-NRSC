@@ -16,7 +16,7 @@ it('omits stored task notice snapshots from bootstrap and changes while exact ta
     const notice = writeNotification(db, { userId: user.id, title: storedTitle, message: storedText,
       linkUrl: '/tasks/' + id, category: 'assignment', urgent: true });
 
-    const worker = await loginAgent(app, 'reporter@akhbar.tv');
+    const worker = await loginAgent(app, 'reporter@madar.tv');
     const exact = () => worker.post('/api/v1/data/references').set('X-NRCS-Client', 'web').send({ collection: 'tasks', ids: [id] });
     expect((await exact()).body.rows).toMatchObject([{ id, d: { title } }]);
 
@@ -62,7 +62,7 @@ it('binds scoped exact references to the current server database and authenticat
   try {
     const title = 'Different workspace confidential task';
     second.db.writeRow('tasks', id, { id, title, status: 'TODO', assigneeId: 'usr-6' }, 0, null);
-    const reporter = await loginAgent(second.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(second.app, 'reporter@madar.tv');
     const request = (value?: { dbId: string; userId: string }) => reporter.post('/api/v1/data/references').set('X-NRCS-Client', 'web')
       .send({ collection: 'tasks', ids: [id], ...(value ? { scope: value } : {}) });
     const wrongDatabase = await request(scope);

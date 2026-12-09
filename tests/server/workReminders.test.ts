@@ -20,8 +20,8 @@ async function upsert(agent: Agent, c: string, id: string, d: object, baseV?: nu
 }
 
 it('enforces hierarchy for task owners, card owners and card steps on the server', async () => {
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
   const denied = { ok: false, code: 'FORBIDDEN', message: expect.stringContaining('مستوى إداري أعلى') };
   expect(await upsert(editor, 'tasks', 'upward-task', { ...task, assigneeId: 'usr-1' })).toMatchObject(denied);
   expect(await upsert(editor, 'tasks', 'legacy-upward-task', { ...task, assigneeId: undefined, assignedToId: 'usr-1' })).toMatchObject(denied);
@@ -41,8 +41,8 @@ it('enforces hierarchy for task owners, card owners and card steps on the server
 });
 
 it('delivers one alert per deadline, reschedules and skips completed or cancelled work', async () => {
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
-  const reporter = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
+  const reporter = await loginAgent(fixture.app, 'reporter@madar.tv');
   const options = { leadMinutes: 60, overdue: true };
   const saved = await upsert(editor, 'tasks', 'scheduled-task', { ...task, reminderOptions: options });
   expect(saved.ok).toBe(true);
@@ -81,7 +81,7 @@ it('uses the configured station scope even for colleagues of lower rank', async 
   const reporterRow = db.getRow('users', 'usr-6')!;
   db.writeRow('users', editorRow.id, { ...editorRow.d, stationId: 'gaza' }, editorRow.p, null);
   db.writeRow('users', reporterRow.id, { ...reporterRow.d, stationId: 'beirut' }, reporterRow.p, null);
-  const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(fixture.app, 'editor@madar.tv');
   expect(await upsert(editor, 'tasks', 'across-stations', task)).toMatchObject({
     ok: false, code: 'FORBIDDEN', message: expect.stringContaining('خارج نطاق المحطات'),
   });
@@ -103,8 +103,8 @@ it('rechecks record-station visibility before delivering an already scheduled re
   ] }, settings.p, null);
   const recipient = db.getRow('users', 'usr-6')!;
   db.writeRow('users', recipient.id, { ...recipient.d, stationId: 'gaza' }, recipient.p, null);
-  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
-  const reporter = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+  const admin = await loginAgent(fixture.app, 'admin@madar.tv');
+  const reporter = await loginAgent(fixture.app, 'reporter@madar.tv');
   const save = (id: string, stationId: string) => upsert(admin, 'tasks', id, {
     ...task, stationId, reminderOptions: { leadMinutes: 0 },
   });

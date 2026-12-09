@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('an embargoed story shows its embargo everywhere and cannot go out early', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   const tomorrow = await page.evaluate(() => {
@@ -23,7 +23,7 @@ test('an embargoed story shows its embargo everywhere and cannot go out early', 
 });
 
 test('the As-Run log lists what went to air', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv');
   await openNav(page, 'وضع الهواء');
   await page.getByRole('tab', { name: /سجل البث الفعلي/ }).click();
   await expect(page.getByLabel('التاريخ')).toBeVisible();

@@ -37,9 +37,9 @@ afterAll(() => server.close());
 describe('MDR-QA-04: one ordinary newsroom occurrence per bulletin and source', () => {
   it('does not create or approve a second row after the add-and-approve flow is repeated with a fresh ID', async () => {
     expect(server.db.getRow('news', 'nws-1')?.d.status).toMatch(/^(APPROVED|PUBLISHED)$/);
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-    const firstEditor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const secondSession = await loginAgent(server.app, 'editor@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
+    const firstEditor = await loginAgent(server.app, 'editor@madar.tv');
+    const secondSession = await loginAgent(server.app, 'editor@madar.tv');
     const bulletin = 'bul-mdr-qa-04';
     await createBulletin(producer, bulletin);
     expect(await sync(firstEditor, 'bulletinStories', draft('bst-mdr-first', bulletin))).toMatchObject({ ok: true });
@@ -54,9 +54,9 @@ describe('MDR-QA-04: one ordinary newsroom occurrence per bulletin and source', 
   });
 
   it('serializes concurrent fresh IDs for a source and permits a new add after the winning row is killed', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-    const editorA = await loginAgent(server.app, 'editor@akhbar.tv');
-    const editorB = await loginAgent(server.app, 'editor@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
+    const editorA = await loginAgent(server.app, 'editor@madar.tv');
+    const editorB = await loginAgent(server.app, 'editor@madar.tv');
     const bulletin = 'bul-mdr-concurrent';
     await createBulletin(producer, bulletin);
     const result = await Promise.all([
@@ -74,8 +74,8 @@ describe('MDR-QA-04: one ordinary newsroom occurrence per bulletin and source', 
   });
 
   it('permits the same source in a different bulletin and preserves an explicit cross-bulletin copy', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     await createBulletin(producer, 'bul-mdr-copy-origin');
     await createBulletin(producer, 'bul-mdr-copy-target');
     expect(await sync(editor, 'bulletinStories', draft('bst-mdr-copy-origin', 'bul-mdr-copy-origin'))).toMatchObject({ ok: true });

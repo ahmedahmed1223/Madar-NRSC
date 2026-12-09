@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a producer can open Guests from Programs and cannot save an invalid email', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   try {
     const navigation = page.locator('aside nav');
     const programs = navigation.getByRole('button', { name: 'البرامج', exact: true })

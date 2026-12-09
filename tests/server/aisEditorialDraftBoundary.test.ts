@@ -18,12 +18,12 @@ it('an Arabic editorial suggestion and a programs question are draft-only, not a
     { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(result) }] },
   ] });
   try {
-    setFixturePermissions('editor@akhbar.tv', ['news.view', 'news.edit_own', '!news.publish', '!news.approve',
+    setFixturePermissions('editor@madar.tv', ['news.view', 'news.edit_own', '!news.publish', '!news.approve',
       '!episodes.create', '!episodes.edit']);
-    setFixturePermissions('producer@akhbar.tv', ['episodes.view', 'episodes.edit', '!news.view', '!news.create',
+    setFixturePermissions('producer@madar.tv', ['episodes.view', 'episodes.edit', '!news.view', '!news.create',
       '!news.edit_own', '!news.edit_any', '!news.publish', '!news.approve']);
-    const editor = await loginAgent(app, 'editor@akhbar.tv');
-    const producer = await loginAgent(app, 'producer@akhbar.tv');
+    const editor = await loginAgent(app, 'editor@madar.tv');
+    const producer = await loginAgent(app, 'producer@madar.tv');
     const newsroomInput = { mode: 'ANCHOR_LEAD', provider: 'openai',
       title: 'عودة المكتبة العامة', content: '<p>افتتحت المكتبة العامة في الساعة التاسعة.</p>' };
     const lead = { type: 'ANCHOR_LEAD', lead1: 'افتتحت المكتبة العامة في الساعة التاسعة.',

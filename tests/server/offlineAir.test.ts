@@ -9,7 +9,7 @@ afterEach(() => server.close());
 it('requires authentication and prepares ordered confirmed text with authoritative versions', async () => {
   const bulletin = server.db.listCollection('bulletins')[0];
   expect((await request(server.app).get(`/api/v1/air-offline/packet/${bulletin.id}`)).status).toBe(401);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const response = await admin.get(`/api/v1/air-offline/packet/${bulletin.id}`);
   expect(response.status).toBe(200);
   expect(response.headers['cache-control']).toBe('no-store');
@@ -35,7 +35,7 @@ it('snapshots only matching written pronunciation notes without changing script 
   server.db.writeRow('bulletinStories', story.id, { ...story.d, script: 'أحمد يقدم', status: 'APPROVED', approvals: [] }, story.p, null);
   server.db.writeRow('bulletins', bulletin.id, { ...bulletin.d, approvalSteps: [] }, bulletin.p, null);
   server.db.writeRow('pronunciationTerms', 'snapshot-term', { id: 'snapshot-term', term: 'أحمد', pronunciation: 'أَحْمَد', note: 'مرجع', enabled: true }, 0, null);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const packet = (await admin.get(`/api/v1/air-offline/packet/${bulletin.id}`)).body.packet;
   expect(packet.pronunciationNotes).toEqual([{ term: 'أحمد', pronunciation: 'أَحْمَد', note: 'مرجع' }]);
   expect(packet.show.segments.find((s: any) => s.id === story.id).script).toBe('أحمد يقدم');

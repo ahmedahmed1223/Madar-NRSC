@@ -20,7 +20,7 @@ const news = (id: string, videos: unknown) => ({
 
 describe('news video clips on the server', () => {
   it('stores several ordered clips, including written locations', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const clips = [
       { id: 'v1', title: 'الافتتاح', kind: 'location', location: 'خادم المونتاج \\\\NAS01\\القمة', seconds: 40 },
       { id: 'v2', title: 'تصريح', kind: 'link', url: 'https://cdn.example/c.mp4' },
@@ -31,7 +31,7 @@ describe('news video clips on the server', () => {
   });
 
   it('refuses incomplete or malformed clips with a clear reason', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const res = await sync(journalist, [news('nws-vid-2', [{ id: 'v1', title: 'x', kind: 'location', location: '' }])]);
     expect(res.body.results[0].ok).toBe(false);
     expect(res.body.results[0].message).toMatch(/أين يوجد المقطع/);

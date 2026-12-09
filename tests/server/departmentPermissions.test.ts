@@ -74,7 +74,7 @@ it('adds the general administration department on new and existing installations
   try {
     const settings = db.getRow('settings', 'singleton')!;
     expect(departmentsOf(settings.d)).toContainEqual(ADMINISTRATION_DEPARTMENT);
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     await admin.get('/api/v1/work-log/configuration/directory')
       .query({ departmentId: '@family:administration' }).expect(200);
     const existing = [{ id: 'editing-gaza', name: 'التحرير', stationIds: ['gaza'] }];

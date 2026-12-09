@@ -5,7 +5,7 @@ import { cardFromTemplate } from '../../src/shared/workflowTemplates';
 it('blocks a cyclic template save and publication, while preserving explicit parallelism, prior drafts, and active assignments', async () => {
   const { app, db, close } = await createTestServer();
   try {
-    const supervisor = await loginAgent(app, 'editor@akhbar.tv');
+    const supervisor = await loginAgent(app, 'editor@madar.tv');
     const member = db.getRow('users', 'usr-2')!;
     db.writeRow('users', member.id, { ...member.d, workflowRoles: { news: 'MANAGER' } }, member.p, null);
     const write = async (collection: string, id: string, d: object, baseV?: number) =>

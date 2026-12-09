@@ -3,8 +3,8 @@ import { signIn } from './helpers';
 test.use({ actionTimeout: 15_000 });
 
 test('source comparison never overwrites copy without confirmation and undo protects later edits', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const producer = await signIn(browser, 'producer@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const producer = await signIn(browser, 'producer@madar.tv');
   const data = await (await admin.page.request.get('/api/v1/data')).json();
   const token = String(Date.now());
   const newsId = `comparison-news-${token}`, bulletinId = `comparison-bulletin-${token}`, storyId = `comparison-story-${token}`;

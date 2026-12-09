@@ -7,14 +7,14 @@ let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeAll(async () => { server = await createTestServer(); });
 afterAll(() => server.close());
 it('stores bounded dictionary terms with server audit and rejects normalized duplicates', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const send = (id: string, d: any, baseV?: number) => admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'pronunciationTerms', op: 'upsert', id, d: { id, enabled: true, ...d }, baseV }] });
   const created = await send('term-a', { term: 'أحمد', pronunciation: 'أَحْمَد', note: '', createdBy: 'forged' });
   expect(created.body.results[0].ok).toBe(true);
   expect(created.body.results[0].row.d.createdBy).not.toBe('forged');
   expect((await send('term-b', { term: 'احمد', pronunciation: 'نطق', note: '' })).body.results[0].ok).toBe(false);
   expect((await send('term-long', { term: 'x'.repeat(201), pronunciation: 'x', note: '' })).body.results[0].ok).toBe(false);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   const denied = await journalist.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'pronunciationTerms', op: 'upsert', id: 'term-x', d: { term: 'اسم', pronunciation: 'نطق', note: '', enabled: true } }] });
   expect(denied.body.results[0].ok).toBe(false);
 });

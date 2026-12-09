@@ -44,8 +44,8 @@ it('allows a token holder to claim an opted-in clean installation exactly once',
 it('creates a team profile and usable temporary credentials in one transaction', async () => {
   server = await createTestServer();
   const { app, db } = server;
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
-  const staff = await loginAgent(app, 'journalist@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
+  const staff = await loginAgent(app, 'journalist@madar.tv');
   const user = { fullName: 'محرر المناوبة', role: 'JOURNALIST', email: 'shift-editor@example.com', jobTitle: 'صحفي', departmentId: 'newsroom' };
   const password = 'ShiftEditor2026';
   const endpoint = '/api/v1/users';
@@ -145,12 +145,12 @@ it('keeps real administrators and settings after cleanup, ignores stale acknowle
   const client = request(app);
   expect((await client.get(setupStatus).expect(200)).body.data).toEqual({ mode: 'demo' });
   expect((await client.get('/api/v1/auth/demo-accounts')).body.data.password).toBe(DEMO_PASSWORD);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
-  const staff = await loginAgent(app, 'journalist@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
+  const staff = await loginAgent(app, 'journalist@madar.tv');
   await staff.post('/api/v1/auth/change-password').set(H).send({ currentPassword: DEMO_PASSWORD, newPassword: 'PrivateStaff2026' }).expect(200);
   const available = (await client.get('/api/v1/auth/demo-accounts').expect(200)).body.data;
-  expect(available.accounts).toContainEqual(expect.objectContaining({ email: 'admin@akhbar.tv' }));
-  expect(available.accounts).not.toContainEqual(expect.objectContaining({ email: 'journalist@akhbar.tv' }));
+  expect(available.accounts).toContainEqual(expect.objectContaining({ email: 'admin@madar.tv' }));
+  expect(available.accounts).not.toContainEqual(expect.objectContaining({ email: 'journalist@madar.tv' }));
   const begin = (await admin.get('/api/v1/auth/me')).body.setupReviewId;
   expect(begin).toEqual(expect.any(String));
   expect((await staff.get('/api/v1/auth/me')).body.setupReviewId).toBeUndefined();
@@ -172,7 +172,7 @@ it('keeps real administrators and settings after cleanup, ignores stale acknowle
   expect(next).toEqual(expect.any(String));
   expect(next).not.toBe(begin);
   expect(db.getRow('settings', 'singleton')?.d).toEqual(original);
-  expect(db.getCredentialsByEmail('admin@akhbar.tv')).toBeNull();
+  expect(db.getCredentialsByEmail('admin@madar.tv')).toBeNull();
   expect((await client.get(setupStatus)).body.data).toEqual({ mode: null });
   expect((await client.get('/api/v1/auth/demo-accounts')).body.data).toEqual({ accounts: [] });
   await owner.post('/api/v1/admin/setup/review-shown').set(H).send({ id: begin }).expect(200);

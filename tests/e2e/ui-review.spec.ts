@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 for (const width of [1440, 768, 390]) {
   test(`main workflows fit ${width}px without page overflow`, async ({ browser }) => {
-    const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 } });
+    const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 900 } });
     for (const route of ['', 'news', 'tasks', 'programs', 'settings']) {
       await page.goto(`/${route}`);
       await expect(page.locator('main')).toBeVisible();

@@ -12,7 +12,7 @@ async function fixture() {
 	const employee = (role: string) =>
 		db
 			.listCollection("users")
-			.find((row) => row.d.email === `${role}@akhbar.tv`)!;
+			.find((row) => row.d.email === `${role}@madar.tv`)!;
 	const auth = (role: string, deny: string[] = []) => {
 		const context = buildAuthContext(db, employee(role).d, role);
 		return {

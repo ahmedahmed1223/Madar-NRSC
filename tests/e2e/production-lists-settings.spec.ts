@@ -3,7 +3,7 @@ import { signIn, openNav } from './helpers';
 test.use({ actionTimeout: 10_000 });
 
 test('settings manages independent people and studios and preserves failed form input', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const name = `مذيع مستقل ${Date.now()}`;
   try {
     await openNav(page, 'الإعدادات');

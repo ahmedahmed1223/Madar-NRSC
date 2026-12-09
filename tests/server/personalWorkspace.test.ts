@@ -8,8 +8,8 @@ beforeEach(async () => { server = await createTestServer(); });
 afterEach(() => server.close());
 
 it('syncs preferences and notes across devices of the same account and keeps them private', async () => {
-  const owner = await loginAgent(server.app, 'reporter@akhbar.tv');
-  const other = await loginAgent(server.app, 'admin@akhbar.tv');
+  const owner = await loginAgent(server.app, 'reporter@madar.tv');
+  const other = await loginAgent(server.app, 'admin@madar.tv');
   const user = (await owner.get('/api/v1/auth/me')).body.user;
   const note = { c: 'personalNotes', id: 'note-private', op: 'upsert', d: { ownerId: 'untrusted', title: 'متابعة المناوبة', body: 'مسودة خاصة', pinned: true } };
   const saved = await change(owner, note);
@@ -17,7 +17,7 @@ it('syncs preferences and notes across devices of the same account and keeps the
   const preferences = { c: 'workspacePrefs', id: user.id, op: 'upsert', d: { workSections: { order: ['my-tasks'], hidden: [] } } };
   expect((await change(owner, preferences)).ok).toBe(true);
 
-  const secondDevice = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const secondDevice = await loginAgent(server.app, 'reporter@madar.tv');
   const ownerView = (await secondDevice.get('/api/v1/data')).body;
   expect(ownerView.collections.personalNotes.map(({ id }: { id: string }) => id)).toEqual([note.id]);
   expect(ownerView.collections.workspacePrefs[0].d.workSections.order[0]).toBe('my-tasks');
@@ -35,8 +35,8 @@ it('syncs preferences and notes across devices of the same account and keeps the
 it('keeps inbox organization private and preserves it when an older client saves work sections', async () => {
   const server = await createTestServer();
   try {
-    const owner = await loginAgent(server.app, 'editor@akhbar.tv');
-    const coworker = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const owner = await loginAgent(server.app, 'editor@madar.tv');
+    const coworker = await loginAgent(server.app, 'reporter@madar.tv');
     const ownerId = 'usr-2';
     const save = (d: object, baseV?: number) => owner.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
       ops: [{ c: 'workspacePrefs', op: 'upsert', id: ownerId, baseV, d }],
@@ -55,7 +55,7 @@ it('keeps inbox organization private and preserves it when an older client saves
 });
 
 it('preserves typed note organization across old clients and rejects malformed checklist entries', async () => {
-  const owner = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const owner = await loginAgent(server.app, 'reporter@madar.tv');
   const id = 'note-organized';
   const content = { title: 'تحضير النشرة', body: 'محتوى', pinned: true };
   const checklist = [{ id: 'item-1', text: 'مراجعة التسجيل', checked: false }];
@@ -70,7 +70,7 @@ it('preserves typed note organization across old clients and rejects malformed c
 });
 
 it('rejects stale deletes and preserves the deletion against a queued note edit', async () => {
-  const owner = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const owner = await loginAgent(server.app, 'reporter@madar.tv');
   const id = 'note-conflict';
   const content = { title: 'نسخة قديمة', body: '', pinned: false };
   const write = (d: object, baseV?: number) => change(owner, { c: 'personalNotes', id, op: 'upsert', d, baseV });
@@ -84,8 +84,8 @@ it('rejects stale deletes and preserves the deletion against a queued note edit'
 });
 
 it('binds offline personal operations to the account and database captured at preparation', async () => {
-  const employee = await loginAgent(server.app, 'reporter@akhbar.tv');
-  const second = await loginAgent(server.app, 'editor@akhbar.tv');
+  const employee = await loginAgent(server.app, 'reporter@madar.tv');
+  const second = await loginAgent(server.app, 'editor@madar.tv');
   const initial = await employee.get('/api/v1/data/personal-workspace').expect(200);
   expect(initial.headers['cache-control']).toBe('no-store');
   const { userId, dbId } = initial.body;
@@ -103,7 +103,7 @@ it('binds offline personal operations to the account and database captured at pr
 });
 
 it('scopes offline workspace identity to the session when work log access is disabled', async () => {
-  const employee = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const employee = await loginAgent(server.app, 'reporter@madar.tv');
   const profile = (await employee.get('/api/v1/data/personal-workspace').expect(200)).body;
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', settings.id, {
@@ -119,8 +119,8 @@ it('scopes offline workspace identity to the session when work log access is dis
 it.skipIf(!process.env.POSTGRES_TEST_URL)('commits private PostgreSQL writes asynchronously and rejects a competing edit', async () => {
   const fixture = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
   try {
-    const firstDevice = await loginAgent(fixture.app, 'reporter@akhbar.tv');
-    const secondDevice = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+    const firstDevice = await loginAgent(fixture.app, 'reporter@madar.tv');
+    const secondDevice = await loginAgent(fixture.app, 'reporter@madar.tv');
     const writeRow = fixture.db.writeRow.bind(fixture.db);
     vi.spyOn(fixture.db, 'writeRow').mockImplementation((...args) => {
       if (args[0] === 'personalNotes' || args[0] === 'personalTasks') throw new Error('Private sync used the blocking writer');

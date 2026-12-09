@@ -18,16 +18,16 @@ let admin: request.Agent;
 
 beforeAll(async () => {
   server = await createTestServer();
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
 });
 afterAll(() => server.close());
 
 it('honors a newsroom read restriction in sync, archive search and direct links', async () => {
-  const person = server.db.getCredentialsByEmail('trainee@akhbar.tv');
+  const person = server.db.getCredentialsByEmail('trainee@madar.tv');
   const user = row('users', person!.userId);
   server.db.writeRow('users', user.id, { ...user.d, customPermissions: ['!news.view'] }, user.p, null);
   try {
-    const restricted = await loginAgent(server.app, 'trainee@akhbar.tv');
+    const restricted = await loginAgent(server.app, 'trainee@madar.tv');
     const before = (await restricted.get('/api/v1/data')).body;
     expect(before.collections.news).toEqual([]);
     const article = row('news', 'nws-1');
@@ -117,7 +117,7 @@ describe('server-written audit trail (C4)', () => {
 describe('temporary passwords (C2)', () => {
   it('holds every request except me/logout/change-password until the password is changed', async () => {
     await admin.post('/api/v1/users/usr-6/password').set(H).send({ password: 'Temporary2026x' });
-    const user = await loginAgent(server.app, 'reporter@akhbar.tv', 'Temporary2026x');
+    const user = await loginAgent(server.app, 'reporter@madar.tv', 'Temporary2026x');
     expect((await user.get('/api/v1/auth/me')).body.mustChangePassword).toBe(true);
     const data = await user.get('/api/v1/data');
     expect(data.status).toBe(403);
@@ -132,7 +132,7 @@ describe('temporary passwords (C2)', () => {
     await admin.post('/api/v1/users/usr-10/password').set(H).send({ password: 'Temporary2026y' });
     expect(Date.parse(server.db.getMeta(tempPasswordKey('usr-10'))!)).toBeGreaterThan(Date.now() + 71 * 3600_000);
     server.db.setMeta(tempPasswordKey('usr-10'), new Date(Date.now() - 1000).toISOString());
-    const res = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'crew@akhbar.tv', password: 'Temporary2026y' });
+    const res = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'crew@madar.tv', password: 'Temporary2026y' });
     expect(res.status).toBe(401);
     expect(res.body.code).toBe('TEMP_PASSWORD_EXPIRED');
     expect(loadConfig({ NODE_ENV: 'test', TEMP_PASSWORD_HOURS: '24' }).tempPasswordHours).toBe(24);
@@ -203,7 +203,7 @@ describe('administrative departments (M6)', () => {
     const cyc = await sync(admin, [put('settings', { ...loop.d, departments: [{ id: 'a', name: 'أ', parentId: 'b' }, { id: 'b', name: 'ب', parentId: 'a' }] }, loop.v)]);
     expect(cyc.body.results[0].ok).toBe(false);
 
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     await sync(journalist, [put('requests', { id: 'req-head', type: 'MONTAGE', title: 'مونتاج تقرير', status: 'OPEN' })]);
     expect(server.db.listCollection('notifications').some((n) => n.d.userId === 'usr-4' && n.d.linkUrl === '/requests/req-head')).toBe(true);
   });
@@ -244,7 +244,7 @@ describe('deployment hardening (D1–D7)', () => {
   });
 
   it('keeps at most MAX_SESSIONS_PER_USER sessions per person', async () => {
-    for (let i = 0; i < MAX_SESSIONS_PER_USER + 3; i++) await loginAgent(server.app, 'presenter@akhbar.tv', DEMO_PASSWORD);
+    for (let i = 0; i < MAX_SESSIONS_PER_USER + 3; i++) await loginAgent(server.app, 'presenter@madar.tv', DEMO_PASSWORD);
     expect(server.db.listSessions(new Date().toISOString()).filter((s) => s.userId === 'usr-5')).toHaveLength(MAX_SESSIONS_PER_USER);
   });
 

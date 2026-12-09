@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('connection feedback remains in layout on desktop and mobile without claiming every field is saved', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   const sidebar = page.locator('#workspace-navigation');
   const header = page.getByRole('banner');
   const offlineBanner = page.getByRole('status').and(page.locator('.app-shell > div > [aria-live="polite"]'));
@@ -27,7 +27,7 @@ test('connection feedback remains in layout on desktop and mobile without claimi
 });
 
 test('episode script keeps failed input and retries only the script save', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close, errors } = await signIn(browser, 'producer@madar.tv');
   await openNav(page, 'الحلقات');
   await page.getByRole('button', { name: 'فتح مساحة العمل', exact: true }).last().click();
   await page.getByRole('button', { name: 'سكريبت المقدمة والأوتوكيو', exact: true }).click();

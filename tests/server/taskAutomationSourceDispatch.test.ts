@@ -23,7 +23,7 @@ async function fixture(server: Awaited<ReturnType<typeof createTestServer>>) {
 		operator.p,
 		null,
 	);
-	const reviewer = await loginAgent(app, "admin@akhbar.tv");
+	const reviewer = await loginAgent(app, "admin@madar.tv");
 	const draftId = randomUUID();
 	const rule = {
 		event: "task.blocked",

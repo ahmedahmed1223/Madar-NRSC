@@ -26,8 +26,8 @@ const delay = monitorEventLoopDelay({ resolution: 10 });
 try {
   const { db, app } = fixture;
   const settings = db.getRow('settings', 'singleton')!;
-  const editor = db.getCredentialsByEmail('editor@akhbar.tv')!;
-  const reporter = db.getCredentialsByEmail('reporter@akhbar.tv')!;
+  const editor = db.getCredentialsByEmail('editor@madar.tv')!;
+  const reporter = db.getCredentialsByEmail('reporter@madar.tv')!;
   function addUser(kind: 'editor' | 'reporter', i: number) {
     const source = kind === 'editor' ? editor : reporter;
     const id = `benchmark-${kind}-${i}`;

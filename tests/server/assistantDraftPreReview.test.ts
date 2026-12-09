@@ -31,7 +31,7 @@ it("reports only the canonical first draft review guard and never changes the dr
 		const editorRow = db.getRow("users", "usr-2")!;
 		const readerRow = db
 			.listCollection("users")
-			.find((row) => row.d.email === "journalist@akhbar.tv")!;
+			.find((row) => row.d.email === "journalist@madar.tv")!;
 		db.writeRow(
 			"users",
 			editorRow.id,

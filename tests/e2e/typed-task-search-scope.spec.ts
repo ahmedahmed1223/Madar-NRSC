@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('typed unified search cannot reveal a revoked cached task after reassignment', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const member = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const member = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
   const page = member.page;
   const headers = { 'X-NRCS-Client': 'web' };
   const former = 'g03-typed-previous-task';
@@ -144,8 +144,8 @@ test('typed unified search cannot reveal a revoked cached task after reassignmen
 });
 
 test('connected Arabic task search opens a later authorized result without projecting a restricted match', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const member = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const member = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
   const { page } = member;
   const headers = { 'X-NRCS-Client': 'web' };
   const storedTerm = 'مِرْصادُ الأُفُق';

@@ -151,7 +151,7 @@ describe('work_uploads garbage collection and purged-entity cleanup', () => {
   });
 
   it('cleans up unreferenced work_uploads when a productionCard is hard-deleted via sync', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const up = await admin
       .post('/api/v1/work/upload')
       .set(H)

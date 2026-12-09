@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('opens a saved episode only as a fresh read-only summary and never reopens a cleared reference', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const page = admin.page;
   const panel = page.getByRole('region', { name: 'متابعة الحلقة المحفوظة' });
   const open = panel.getByRole('button', { name: 'عرض ملخص الحلقة المحفوظة' });

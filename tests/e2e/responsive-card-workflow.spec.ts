@@ -17,7 +17,7 @@ async function openCard(page: Page, id: string, title: string) {
 }
 
 test('long Arabic card headings and unbroken tokens fit a full phone row in both themes', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 320, height: 812 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 320, height: 812 } });
   const title = 'متابعة التغطية الميدانية وتنسيق تسليم المادة المصورة ' + 'AIRARCHIVE'.repeat(8);
   try {
     await page.emulateMedia({ colorScheme: 'light' });
@@ -61,7 +61,7 @@ test('long Arabic card headings and unbroken tokens fit a full phone row in both
 });
 
 test('workflow start and end map controls retain 44px hit targets on phone and tablet', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 375, height: 812 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 375, height: 812 } });
   try {
     await openCard(page, 'responsive-stop-card', 'مخطط تكليف لاختبار اللمس');
     for (const width of [375, 768]) {

@@ -20,8 +20,8 @@ afterEach(() => {
 describe('Authorization, input safety, and workspace boundaries', () => {
   it('S-1: blocks low-privilege users from sending cross-user or broadcast alerts and stamps senderId', async () => {
     const server = await fixture();
-    const viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const viewer = await loginAgent(server.app, 'trainee@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
 
     const forgedToColleague = await viewer.post('/api/v1/data/sync').set(H).send({
       ops: [{
@@ -53,7 +53,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
     expect(saved.d.isRead).toBe(false);
 
     // Recipient cannot tamper title/urgent on received notification
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const tamper = await reporter.post('/api/v1/data/sync').set(H).send({
       ops: [{ c: 'notifications', op: 'upsert', id: saved.id, baseV: saved.v, d: { ...saved.d, title: 'عنوان معدل' } }],
     });
@@ -63,7 +63,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
 
   it('S-2: blocks self-reset on admin password/2FA endpoints and scopes station manager revocations', async () => {
     const server = await fixture();
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
 
     const selfPw = await admin.post('/api/v1/users/usr-1/password').set(H).send({ generate: true });
     expect(selfPw.status).toBe(403);
@@ -96,7 +96,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
 
   it('S-3: rejects WITH RECURSIVE, oversized SQL, and active-broadcast SQL console queries', async () => {
     const server = await fixture({ ENABLE_SQL_CONSOLE: 'true' });
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
 
     const rec = await admin.post('/api/v1/db/query').set(H).send({
       query: 'WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt) SELECT x FROM cnt',
@@ -154,7 +154,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
     });
     expect(postMissing.body.results[0].ok).toBe(false);
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const postGhost = await editor.post('/api/v1/data/sync').set(H).send({
       ops: [{ c: 'comments', op: 'upsert', id: 'cmt-ghost-news', d: { id: 'cmt-ghost-news', target: { kind: 'news', id: 'nonexistent', title: 'ghost' }, text: 'محاولة', mentions: [] } }],
     });
@@ -173,13 +173,13 @@ describe('Authorization, input safety, and workspace boundaries', () => {
     expect((await supportAgent.get('/api/v1/storage/status')).status).toBe(403);
 
     server.db.setMeta('storage.bridge.tokenHash', 'a'.repeat(64));
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const editorRes = await editor.get('/api/v1/storage/status');
     expect(editorRes.status).toBe(200);
     expect(editorRes.body.data.share.hasBridgeToken).toBe(false);
     expect(editorRes.body.data.share.bridgeVersion).toBeUndefined();
 
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const adminRes = await admin.get('/api/v1/storage/status');
     expect(adminRes.status).toBe(200);
     expect(adminRes.body.data.share.hasBridgeToken).toBe(true);
@@ -192,7 +192,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
       const loginRes = await fetch(`${live.baseUrl}/api/v1/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' },
-        body: JSON.stringify({ email: 'journalist@akhbar.tv', password: DEMO_PASSWORD }),
+        body: JSON.stringify({ email: 'journalist@madar.tv', password: DEMO_PASSWORD }),
       });
       expect(loginRes.status).toBe(200);
       const cookie = (loginRes.headers.get('set-cookie') || '').split(';')[0];
@@ -209,7 +209,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
       buf += dec.decode(first.value, { stream: true });
       expect(buf).toContain('event: rev');
 
-      const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+      const admin = await loginAgent(server.app, 'admin@madar.tv');
       const revRes = await admin.post('/api/v1/admin/sessions/revoke').set(H).send({ userId: 'usr-3' });
       expect(revRes.status).toBe(200);
 
@@ -228,7 +228,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
 
   it('S-8: rejects SVG/HTML/XML payloads disguised under permitted MIME types on media and work uploads', async () => {
     const server = await fixture();
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
 
     const mediaSvg = await editor
       .post('/api/v1/media/upload')
@@ -262,7 +262,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
 
   it('Q-3 & Q-7: saved chat unknown cursor returns empty array and malformed x-fetch-error header does not crash', async () => {
     const server = await fixture();
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
 
     // Q-3
     server.db.writeRow('workspacePrefs', 'usr-2', {
@@ -276,7 +276,7 @@ describe('Authorization, input safety, and workspace boundaries', () => {
     expect(badCursor.body.messages).toEqual([]);
 
     // Q-7
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const tokenRes = await admin.post('/api/v1/storage/bridge/token').set(H).send({});
     const bridgeToken = tokenRes.body.data.token as string;
     server.db.insertUpload({

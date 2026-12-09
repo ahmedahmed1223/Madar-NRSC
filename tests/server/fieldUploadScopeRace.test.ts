@@ -41,8 +41,8 @@ for (const change of ['member-revoked', 'binding-renamed'] as const) {
       const north = dest('fixture-inbox-north', first);
       const south = dest('fixture-inbox-south', second);
       storeMediaDestinations(db, () => [north, south]);
-      const owner = await loginAgent(app, 'media@akhbar.tv');
-      const other = await loginAgent(app, 'reporter@akhbar.tv');
+      const owner = await loginAgent(app, 'media@madar.tv');
+      const other = await loginAgent(app, 'reporter@madar.tv');
       const context = { ...headers, 'X-Madar-Upload-Owner': 'usr-7', 'X-Madar-Upload-Database': db.dbId };
       const otherContext = { ...context, 'X-Madar-Upload-Owner': 'usr-6' };
       const bytes = sizedMp4Fixture(2 * 1024 * 1024, 39);
@@ -92,7 +92,7 @@ it('keeps expired or renamed work tickets opaque and commits one exact authorize
     const south = { ...north, id: 'fixture-target-south', stationId: second, title: 'اسم مهمة جنوبية خاص', assigneeId: 'usr-6' };
     db.writeRow('tasks', north.id, north, 0, null);
     db.writeRow('tasks', south.id, south, 1, null);
-    const issuer = await loginAgent(app, 'media@akhbar.tv');
+    const issuer = await loginAgent(app, 'media@madar.tv');
     const external = request(app);
     const issue = (targetId: string) => issuer.post(intake + '/links').set(headers).send({ kind: 'work', targetCollection: 'tasks', targetId });
     await issue(south.id).expect(403);
@@ -128,7 +128,7 @@ it('hides the resumed completion receipt after the managing station is revoked',
     const destination: MediaDestination = { id: 'completed-fixture-inbox', label: 'fixture destination',
       stationId: first, provider: 'dropbox', writable: true, root: 'fixture-root', remote: 'no-provider-credentials' };
     storeMediaDestinations(db, () => [destination]);
-    const owner = await loginAgent(app, 'media@akhbar.tv');
+    const owner = await loginAgent(app, 'media@madar.tv');
     const context = { ...headers, 'X-Madar-Upload-Owner': 'usr-7', 'X-Madar-Upload-Database': db.dbId };
     const id = 'upl-completed-fixture-private';
     registerManagedDestination(db, {

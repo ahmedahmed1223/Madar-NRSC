@@ -47,7 +47,7 @@ const WORKSPACES: ReadonlyArray<readonly [path: string, heading: string | RegExp
 
 test('workspace and detail routes render in RTL at eight widths without clipping the page', async ({ browser }) => {
   test.setTimeout(240_000);
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv');
   const failures = new Set<string>();
   const origin = new URL(page.url()).origin;
   let securityCheckObserved = false;
@@ -103,7 +103,7 @@ test('a failed first data load can retry without signing in again', async ({ bro
   const context = await browser.newContext({ baseURL, serviceWorkers: 'block', viewport: { width: 320, height: 700 } });
   const login = await context.request.post('/api/v1/auth/login', {
     headers: { 'X-NRCS-Client': 'web' },
-    data: { email: 'reporter@akhbar.tv', password: DEMO_PASSWORD },
+    data: { email: 'reporter@madar.tv', password: DEMO_PASSWORD },
   });
   expect(login.ok()).toBe(true);
   const page = await context.newPage();

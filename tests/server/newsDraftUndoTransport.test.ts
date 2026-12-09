@@ -53,10 +53,10 @@ it('replays a truly lost title-undo receipt at concurrent ingress and serializes
   });
   try{
     await new Promise<void>((resolve,reject)=>transport.once('error',reject).listen(0,'127.0.0.1',resolve));
-    const actor=await loginAgent(app,'journalist@akhbar.tv');
+    const actor=await loginAgent(app,'journalist@madar.tv');
     const realA=request.agent(transport),realB=request.agent(transport);
     for(const agent of [realA,realB]){
-      await agent.post('/api/v1/auth/login').set(web).send({email:'journalist@akhbar.tv',password:DEMO_PASSWORD}).expect(200);
+      await agent.post('/api/v1/auth/login').set(web).send({email:'journalist@madar.tv',password:DEMO_PASSWORD}).expect(200);
     }
     const createDraft=async ():Promise<Case>=>{
       const id='undo-wire-'+randomUUID();

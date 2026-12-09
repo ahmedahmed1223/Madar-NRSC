@@ -4,7 +4,7 @@ import { openNav, signIn } from './helpers';
 const focusButton = 'المحددات المرتبطة';
 
 test('a news draft shows its own work focuses after the server confirms the save', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await openNav(page, 'الأخبار');
     await page.getByRole('button', { name: 'إنشاء خبر جديد', exact: true }).click();
@@ -35,7 +35,7 @@ test('a news draft shows its own work focuses after the server confirms the save
 });
 
 test('an original bulletin-story link opens its work focuses and keeps edits in place', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const storyPage = page.locator('#form-page-root');
   try {
     const { collections } = await (await page.request.get('/api/v1/data')).json();

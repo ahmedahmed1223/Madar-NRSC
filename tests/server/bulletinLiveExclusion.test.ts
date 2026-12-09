@@ -17,8 +17,8 @@ beforeEach(async () => {
 afterEach(() => server.close());
 
 it('keeps the presenter on the current story until the next take, while skipping excluded stories and alerting the team', async () => {
-  const control = await loginAgent(server.app, 'admin@akhbar.tv');
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const control = await loginAgent(server.app, 'admin@madar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const sync = async (actor: typeof control, op: object) => (await actor.post('/api/v1/data/sync').set(header).send({ ops: [op] })).body.results[0];
   const state = () => server.db.getRow('onAir', bulletinId);
   const take = (status: 'LIVE' | 'ENDED', currentSegmentId: string) => sync(control, { c: 'onAir', op: 'upsert', id: bulletinId,

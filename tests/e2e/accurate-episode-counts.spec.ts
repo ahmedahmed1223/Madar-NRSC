@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('guest and program counts stay complete after paging-sized bootstrap and search', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const suffix = Date.now().toString();
   const programId = `count-program-${suffix}`;
   const guestId = `count-guest-${suffix}`;

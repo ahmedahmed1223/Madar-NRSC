@@ -18,14 +18,14 @@ beforeAll(async () => {
     { id: 'station-test-a', name: 'أ', linkedIds: [] },
     { id: 'station-test-b', name: 'ب', linkedIds: [] },
   ] }, settings.p, 'system');
-  for (const [email, stationId] of [['producer@akhbar.tv', 'station-test-a'], ['editor@akhbar.tv', 'station-test-b']]) {
+  for (const [email, stationId] of [['producer@madar.tv', 'station-test-a'], ['editor@madar.tv', 'station-test-b']]) {
     const user = server.db.listCollection('users').find(row => row.d.email === email)!;
     server.db.writeRow('users', user.id, { ...user.d, stationId }, user.p, 'system');
   }
   server.db.writeRow('resources', resourceId, { id: resourceId, name: 'استوديو الاختبار', kind: 'STUDIO', isActive: true, stationId: 'station-test-a' }, 0, 'system');
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  producer = await loginAgent(server.app, 'producer@akhbar.tv');
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  producer = await loginAgent(server.app, 'producer@madar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
 });
 afterAll(() => server?.close());
 

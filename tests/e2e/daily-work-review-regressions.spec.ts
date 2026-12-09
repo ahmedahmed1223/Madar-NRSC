@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('manual pagination replaces the previously restored anchor', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const sample = data.collections.news[0].d;
   const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: Array.from({ length: 15 }, (_, index) => ({ c: 'news', op: 'upsert', id: `anchor-review-${index}`, d: { ...sample, id: `anchor-review-${index}`, title: `Pagination fixture ${index}`, status: 'DRAFT', deletedAt: null } })) } });
@@ -22,7 +22,7 @@ test('manual pagination replaces the previously restored anchor', async ({ brows
 });
 
 test('confirmed filters remain available when navigating offline', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('فلتر أوفلاين');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
@@ -40,7 +40,7 @@ test('confirmed filters remain available when navigating offline', async ({ brow
 });
 
 test('a stalled filter save can stop waiting without losing its draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('طلب لم يصل');
@@ -62,7 +62,7 @@ test('a stalled filter save can stop waiting without losing its draft', async ({
 });
 
 test('a committed filter with a lost acknowledgement reconciles instead of duplicating', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('تأكيد مفقود');
@@ -83,7 +83,7 @@ test('a committed filter with a lost acknowledgement reconciles instead of dupli
 });
 
 test('bulletin work remains usable when session storage is blocked', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const timezone = data.collections.settings[0].d.defaultTimezone.split(/[\s(]/)[0];
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, calendar: 'gregory', numberingSystem: 'latn' }).format(new Date());
@@ -104,7 +104,7 @@ test('bulletin work remains usable when session storage is blocked', async ({ br
 });
 
 test('Escape stops a stalled deletion and a lost delete acknowledgement reconciles safely', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('حذف متعثر آمن');
@@ -146,7 +146,7 @@ test('Escape stops a stalled deletion and a lost delete acknowledgement reconcil
 });
 
 test('a linked broadcast deadline takes priority in the single review queue', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     const send = async (ops: object[]) => {

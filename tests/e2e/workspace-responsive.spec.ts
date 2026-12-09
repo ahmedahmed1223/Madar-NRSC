@@ -17,7 +17,7 @@ async function expectContained(page: import('@playwright/test').Page) {
 }
 
 test('calendar modes and announcement history remain usable across phone, tablet and large screens', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const { page } = session;
   try {
     const published = await page.request.post('/api/v1/announcements', { headers: { 'X-NRCS-Client': 'web' }, data: {
@@ -43,7 +43,7 @@ test('calendar modes and announcement history remain usable across phone, tablet
 
 test('workspace profiles give each newsroom section usable space at phone and desktop widths', async ({ browser }, testInfo) => {
   test.setTimeout(180000);
-  const session = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const { page } = session;
   const screens = [
     ['/', 'overview'], ['/work-log', 'operational'], ['/work-calendar', 'operational'], ['/my-roster', 'operational'],

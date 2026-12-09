@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('audit and media lists offer date bounds and ordering on a phone', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { page } = account;
     await page.goto('/audit');
@@ -39,7 +39,7 @@ test('audit and media lists offer date bounds and ordering on a phone', async ({
 });
 
 test('filters uploaded and downloaded files by storage category, action and employee', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = account;
   try {
     const uploaded = await page.request.post('/api/v1/media/upload', {

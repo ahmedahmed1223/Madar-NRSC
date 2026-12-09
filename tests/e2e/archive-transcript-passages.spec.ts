@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('transcript results distinguish exact playback cues from text-only access', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page, close } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const playable = { materialId: 'id:timed', title: 'مادة قابلة للتشغيل', state: 'active', canPlay: true, mediaKind: 'video' };

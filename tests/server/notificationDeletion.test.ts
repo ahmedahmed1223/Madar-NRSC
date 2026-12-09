@@ -5,8 +5,8 @@ import { writeNotification } from '../../src/server/notifications';
 it('deletes only selected personal notices and sends their removals only to the recipient', async () => {
   const server = await createTestServer();
   try {
-    const owner = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const owner = await loginAgent(server.app, 'journalist@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const add = (id: string, userId = 'usr-3', urgent = false) => {
       writeNotification(server.db, { userId, title: id, message: '', category: 'assignment', urgent, linkUrl: '/news/nws-5' },
         { id, createdAt: new Date().toISOString() });

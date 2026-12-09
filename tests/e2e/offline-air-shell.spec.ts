@@ -26,7 +26,7 @@ test('prepared shell opens offline and restores durable local operation after re
     expect(fs.existsSync(builtFile), `Missing generated offline-air file ${asset} (${builtFile})`).toBe(true);
   }
 
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { bypassCSP: true });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { bypassCSP: true });
   try {
     for (const asset of manifest.assets) {
       const response = await page.request.get(asset);

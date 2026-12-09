@@ -59,7 +59,7 @@ const state = (): UrgentTimerState => ({
 });
 
 test('applies the reviewed exit deadline, recovers it on reload and verifies expiry without another write', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const bridge = state();
     bridge.capAt = Date.now() + 180_000;
@@ -97,7 +97,7 @@ test('applies the reviewed exit deadline, recovers it on reload and verifies exp
 });
 
 test('drops a review after the live identity changes and explains bridge timer rejection', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   try {
     const bridge = state();
     bridge.hideAt = Date.now() + 90_000;

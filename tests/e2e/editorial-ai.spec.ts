@@ -11,7 +11,7 @@ async function mockProviders(page: Page) {
 }
 
 test('the newsroom previews a proofreading result with the chosen provider before applying it', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
   try {
     await mockProviders(page);
     let input: Record<string, unknown> | undefined;
@@ -51,7 +51,7 @@ test('the newsroom previews a proofreading result with the chosen provider befor
 });
 
 test('the episode copilot opens a question draft and treats guest names as suggestions', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   try {
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     const episodeId = collections.episodes[0].id;

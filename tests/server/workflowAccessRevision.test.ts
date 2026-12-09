@@ -4,7 +4,7 @@ import { createTestServer, loginAgent } from '../helpers';
 it('requires a fresh workspace snapshot after a track role is revoked or its delegation expires', async () => {
   const server = await createTestServer();
   try {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const { id } = (await editor.get('/api/v1/auth/me')).body.user;
     const user = server.db.getRow('users', id)!;
     const snapshot = async () => (await editor.get('/api/v1/data')).body;

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('ticker preserves the draft after a handover deadline and edits its original row', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   try {
     let state = 'locked';
     let waiting = false;
@@ -57,7 +57,7 @@ test('ticker preserves the draft after a handover deadline and edits its origina
 });
 
 test('service-mode graphics capture opens a JPEG in Madar without opening the bridge website', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   try {
     const id = 'fe37d2ed39f14c008ae9bf8cb29ebe22';
     const receipt = 'test-capture-receipt';
@@ -106,7 +106,7 @@ test('service-mode graphics capture opens a JPEG in Madar without opening the br
 });
 
 test('linked broadcast capture polls for its JPEG and downloads the displayed image', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const account = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   try {
     const { page } = account;
     const capturePath = '/api/v1/cg/gaza/output/captures';

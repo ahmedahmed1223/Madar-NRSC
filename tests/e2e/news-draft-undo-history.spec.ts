@@ -17,7 +17,7 @@ async function readFixture(page: Page, id: string) {
 }
 
 test('news history preserves unsaved typing and loads a clean prior draft without reversing server state', async ({ browser }) => {
-  const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const writer = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 1440, height: 900 } });
   const { page } = writer;
   try {
     const me = await (await page.request.get('/api/v1/auth/me')).json();
@@ -74,7 +74,7 @@ test('news history preserves unsaved typing and loads a clean prior draft withou
 
 for (const width of [390, 1440]) {
   test(`discards history after close and denied reload at ${width}px`, async ({ browser }) => {
-    const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
+    const writer = await signIn(browser, 'journalist@madar.tv', { viewport: { width, height: 900 } });
     const { page } = writer;
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });

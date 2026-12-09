@@ -45,7 +45,7 @@ test('touch can widen the real title columns of compact news and work-log tables
   const touch = await context.newCDPSession(page);
   try {
     await page.goto('/');
-    await page.locator('#login-email').fill('journalist@akhbar.tv');
+    await page.locator('#login-email').fill('journalist@madar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.locator('button[type=submit]').click();
     await enterWorkspace(page);

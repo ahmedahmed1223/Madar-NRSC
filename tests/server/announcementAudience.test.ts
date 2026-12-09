@@ -11,9 +11,9 @@ it('targets station recipients across list, sync, events and reports, and record
       const user = server.db.getRow('users', id)!;
       server.db.writeRow('users', id, { ...user.d, stationId }, user.p, null);
     }
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const included = await loginAgent(server.app, 'editor@akhbar.tv');
-    const excluded = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const included = await loginAgent(server.app, 'editor@madar.tv');
+    const excluded = await loginAgent(server.app, 'journalist@madar.tv');
     const published = await admin.post('/api/v1/announcements').set(headers).send({ title: 'Station only', body: 'Targeted body', audience: { kind: 'stations', ids: ['target-a'] } });
     expect(published.status).toBe(200);
     const id = published.body.row.id;
@@ -38,7 +38,7 @@ it('targets station recipients across list, sync, events and reports, and record
 it('rejects unknown audience identifiers and sanitizes rich HTML while retaining text, images and safe links', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     expect((await admin.post('/api/v1/announcements').set(headers).send({ title: 'Invalid', body: 'Text', audience: { kind: 'departments', ids: ['does-not-exist'] } })).status).toBe(400);
     const published = await admin.post('/api/v1/announcements').set(headers).send({ title: 'Rich', body: 'Rich text', bodyHtml: '<p><strong>أهلاً</strong><img src="https://example.com/image.jpg" onerror="alert(1)"><a href="javascript:alert(1)">bad link</a></p><script>BAD_SCRIPT</script>' });
     expect(published.status).toBe(200);

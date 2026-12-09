@@ -12,7 +12,7 @@ const getSnapshot = async (page: Page) => {
 };
 
 test('the full newsroom form focuses and describes the first invalid headline or body in either editing mode', async ({ browser }, info) => {
-  const { page } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     let writes = 0;
     await page.route(syncPath, route => {
@@ -58,7 +58,7 @@ test('the full newsroom form focuses and describes the first invalid headline or
 });
 
 test('rejected newsroom Ctrl+S keeps the edited full form and its local recovery without server mutation', async ({ browser }) => {
-  const { page } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'editor@madar.tv', { serviceWorkers: 'block' });
   try {
     const id = 'news-w06-rejected-key';
     const me = (await (await page.request.get('/api/v1/auth/me')).json()).user;
@@ -105,11 +105,11 @@ test('rejected newsroom Ctrl+S keeps the edited full form and its local recovery
 });
 
 test('the episode-linked assignment Ctrl+S preserves the form after refusal and saves one linked task on retry', async ({ browser }) => {
-  const { page } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'producer@madar.tv', { serviceWorkers: 'block' });
   try {
     const data = await getSnapshot(page);
     const episode = data.collections.episodes.find(row => !row.d.deletedAt)!;
-    const member = data.collections.users.find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const member = data.collections.users.find(row => row.d.email === 'journalist@madar.tv')!;
     const titleCopy = 'تكليف البروفة المرتبط بحلقة';
     const delivery = '2036-06-15T09:00';
     let refused = true;

@@ -25,7 +25,7 @@ it("uses canonical saves, server-owned station provenance, parent scope, and ato
 		const rights=["programs.manage","programs.view","episodes.create","episodes.edit","episodes.view","episodes.delete","!system.settings"];
 		db.writeRow("users",editor.id,{...editor.d,stationId:"gaza",customPermissions:rights},editor.p,null);
 		db.writeRow("users",other.id,{...other.d,stationId:"beirut",customPermissions:rights},other.p,null);
-		const admin=await loginAgent(app,"admin@akhbar.tv");
+		const admin=await loginAgent(app,"admin@madar.tv");
 		const a=await loginAgent(app,editor.d.email);
 		const b=await loginAgent(app,other.d.email);
 		const save=async(actor:typeof admin,c:Kind,id:string,d:object,baseV=0)=>

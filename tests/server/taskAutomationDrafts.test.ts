@@ -17,7 +17,7 @@ beforeEach(async () => {
 afterEach(() => server.close());
 
 it('records immutable revisions; binds preview to the exact saved version and restores only into a new draft revision', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const id = randomUUID();
   const path = `${base}/${id}`;
   const save = (expectedRevision: number, input = rule) => admin.post(path + '/versions').set(web)
@@ -53,7 +53,7 @@ it('records immutable revisions; binds preview to the exact saved version and re
 });
 
 it('deduplicates request retries, prevents stale edits and rejects reusing a request ID with different content', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const path = `${base}/${randomUUID()}`;
   const save = (data: object) => admin.post(path + '/versions').set(web).send(data);
   const first = { expectedRevision: 0, rule, requestId: randomUUID() };
@@ -67,9 +67,9 @@ it('deduplicates request retries, prevents stale edits and rejects reusing a req
 });
 
 it('keeps drafts private and rechecks task and actor access, including historical previews and retries', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const colleague = await loginAgent(server.app, 'producer@akhbar.tv');
-  const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const colleague = await loginAgent(server.app, 'producer@madar.tv');
+  const reporter = await loginAgent(server.app, 'reporter@madar.tv');
   const path = `${base}/${randomUUID()}`;
   const body = { requestId: randomUUID(), expectedRevision: 0, rule };
   expect((await admin.post(path + '/versions').set(web).send(body)).status).toBe(200);
@@ -89,7 +89,7 @@ it('keeps drafts private and rechecks task and actor access, including historica
 });
 
 it('does not carry private drafts into a different station or allow an old head to overwrite a new one', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const path = `${base}/${randomUUID()}`;
   const save = (input = rule) => admin.post(path + '/versions').set(web)
     .send({ requestId: randomUUID(), expectedRevision: 0, rule: input });
@@ -111,9 +111,9 @@ it('does not carry private drafts into a different station or allow an old head 
 it('fences retried restore and create across literal database clones, lost replies and switched accounts', async () => {
   const clone = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const cloneAdmin = await loginAgent(clone.app, 'admin@akhbar.tv');
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const cloneAdmin = await loginAgent(clone.app, 'admin@madar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     clone.db.setMeta('db_id', server.db.dbId);
     const path = `${base}/${randomUUID()}`;
     const save = async (client: typeof admin, expectedRevision: number) =>

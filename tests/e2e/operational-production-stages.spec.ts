@@ -11,7 +11,7 @@ async function stages(page: Page, category = '') {
 }
 
 test('current role sees scoped production stages separately on 390 and 1440', async ({ browser }, testInfo) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   const title = 'مراحل خطوات التكليفات حسب المسار';
   const headers = { 'X-NRCS-Client': 'web' };
   let adminClosed = false;
@@ -40,7 +40,7 @@ test('current role sees scoped production stages separately on 390 and 1440', as
     await admin.page.context().close();
     adminClosed = true;
 
-    const user = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    const user = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     try {
       const visible = await stages(user.page);
       const news = visible.tracks.find(track => track.track === 'news');

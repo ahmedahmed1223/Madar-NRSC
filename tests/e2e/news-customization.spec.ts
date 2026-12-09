@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('list customization persists and stays isolated between colleagues', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   await openNav(editor.page, 'الأخبار');
   await editor.page.locator('[aria-controls="news-advanced-filters"]').click();
   await editor.page.getByText('عرض القائمة: عدد النتائج والأعمدة', { exact: true }).click();
@@ -14,7 +14,7 @@ test('list customization persists and stays isolated between colleagues', async 
   await editor.page.getByText('عرض القائمة: عدد النتائج والأعمدة', { exact: true }).click();
   await expect(editor.page.getByLabel('نتائج الصفحة', { exact: true })).toHaveValue('10');
   await expect(editor.page.getByRole('group', { name: 'أعمدة الأخبار الاختيارية' }).getByLabel('المصدر والمحرر')).not.toBeChecked();
-  const reporter = await signIn(browser, 'reporter@akhbar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv');
   await openNav(reporter.page, 'الأخبار');
   await reporter.page.locator('[aria-controls="news-advanced-filters"]').click();
   await reporter.page.getByText('عرض القائمة: عدد النتائج والأعمدة', { exact: true }).click();
@@ -25,7 +25,7 @@ test('list customization persists and stays isolated between colleagues', async 
 });
 
 test('news templates save, escape markup, confirm replacement and undo', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   await openNav(page, 'الإعدادات');
   await page.getByRole('navigation', { name: 'أقسام الإعدادات' }).getByRole('button', { name: /الأخبار والتحرير/ }).click();
   await page.getByRole('button', { name: 'إضافة قالب أخبار', exact: true }).click();
@@ -59,7 +59,7 @@ test('news templates save, escape markup, confirm replacement and undo', async (
 });
 
 test('a rejected programme template save cannot announce success', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const episode = data.collections.episodes.find((row: any) => row.d.rundown?.length && row.d.programId);
   const program = data.collections.programs.find((row: any) => row.id === episode.d.programId);

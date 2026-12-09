@@ -5,7 +5,7 @@ import { stationsOf } from "../../src/shared/stations";
 const web = { 'X-NRCS-Client': 'web' };
 
 test('an exact-station report distinguishes complete empty scope from insufficient measured warning evidence', async ({ browser }, info) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const station = 'qa-c06-empty';
   const title = 'عطل تجريبي في المحطة المختارة';
   const outOfScope = 'عطل تجريبي في محطة أخرى';

@@ -9,7 +9,7 @@ beforeAll(async () => {
   server = await createTestServer();
   http = await listen(server.app);
   const realFetch = globalThis.fetch;
-  const login = await realFetch(http.baseUrl + '/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify({ email: 'journalist@akhbar.tv', password: DEMO_PASSWORD }) });
+  const login = await realFetch(http.baseUrl + '/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify({ email: 'journalist@madar.tv', password: DEMO_PASSWORD }) });
   const cookie = login.headers.get('set-cookie')!.split(';')[0];
   vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);

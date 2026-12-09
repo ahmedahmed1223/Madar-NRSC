@@ -40,7 +40,7 @@ const overflows = (page: Page) => page.evaluate(() => document.documentElement.s
 test.describe.configure({ mode: 'serial' });
 
 test('an administrator manages stations and puts colleagues in them', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   await page.goto('/settings');
   await openSettingsSection(page, 'المحطات والتكليفات');
@@ -74,7 +74,7 @@ test('an administrator manages stations and puts colleagues in them', async ({ b
   const id = (name: string) => stations.find((s) => s.name === name)!.id;
   expect(stations.map((s) => s.name)).toEqual(shiftStations);
   await page.goto('/users');
-  await page.getByPlaceholder(/ابحث بالاسم/).fill('reporter@akhbar.tv');
+  await page.getByPlaceholder(/ابحث بالاسم/).fill('reporter@madar.tv');
   await page.getByTitle('تعديل المستخدم').first().click();
   const userForm = page.getByRole('region', { name: /تعديل حساب/ });
   await userForm.getByLabel('المحطة', { exact: true }).selectOption(id('غزة'));
@@ -118,7 +118,7 @@ test('an administrator manages stations and puts colleagues in them', async ({ b
 });
 
 test('a chief editor creates a card across stations and the reporter hands it on from a phone', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   await openNav(editor.page, 'التكليفات');
   await editor.page.getByRole('button', { name: 'تكليف حر', exact: true }).click();
   await editor.page.getByLabel('عنوان المادة *').fill(TITLE);
@@ -165,7 +165,7 @@ test('a chief editor creates a card across stations and the reporter hands it on
   await editor.close();
 
   // Field reporter on a phone: the assignment arrived, the step is under «مهامي».
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   await reporter.page.goto('/cards');
   await expect(reporter.page.getByText('لا مهام مفتوحة باسمك الآن')).toHaveCount(0);
   await reporter.page.getByRole('button', { name: new RegExp(TITLE) }).first().click();
@@ -196,7 +196,7 @@ test('a chief editor creates a card across stations and the reporter hands it on
   await reporter.close();
 
   // The next colleague was told what is complete and what is missing.
-  const journalist = await signIn(browser, 'journalist@akhbar.tv');
+  const journalist = await signIn(browser, 'journalist@madar.tv');
   const notes = (await (await journalist.page.request.get('/api/v1/data')).json()).collections.notifications.map((r: any) => r.d).filter((n: any) => String(n.linkUrl).startsWith('/cards/'));
   expect(notes.some((n: any) => n.title.includes('وصلتك المادة') && n.message.includes('ينقص تأكيد اسم الشاهد'))).toBe(true);
   await journalist.page.goto(notes[0].linkUrl);
@@ -214,7 +214,7 @@ test('the editor follows the day, the workload, an employee record and the hando
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme, bypassCSP: true });
     const page = await context.newPage();
     await page.goto('/');
-    await page.fill('#login-email', 'editor@akhbar.tv');
+    await page.fill('#login-email', 'editor@madar.tv');
     await page.fill('#login-password', 'Madar@Demo2026');
     await page.click('button[type=submit]');
     await expect(page.locator('main')).toBeVisible();
@@ -276,7 +276,7 @@ test('the editor follows the day, the workload, an employee record and the hando
 });
 
 test('colleagues without supervision rights see only their own record', async ({ browser }) => {
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   await reporter.page.goto('/workload');
   await expect(reporter.page.getByRole('heading', { name: /ملف إنجاز: ليلى النجار/ })).toBeVisible();
   await expect(reporter.page.getByLabel('الموظف')).toHaveCount(0);

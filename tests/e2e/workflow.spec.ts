@@ -15,7 +15,7 @@ test('login lists the real demo accounts and signs in with one click', async ({ 
 });
 
 test('unified search works with the keyboard only', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await page.keyboard.press('Control+k');
   const box = page.getByRole('combobox', { name: /بحث في الأخبار/ });
   await expect(box).toBeFocused();
@@ -35,7 +35,7 @@ test('unified search works with the keyboard only', async ({ browser }) => {
 });
 
 test('empty stories cannot be sent for review; proofreading fixes common slips', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('button', { name: 'إنشاء خبر جديد' }).click();
   await page.fill('#news-headline-input', 'اعلن الوزير الى الصحفيين');
@@ -50,7 +50,7 @@ test('empty stories cannot be sent for review; proofreading fixes common slips',
 });
 
 test('bulletin approval chain: editor then managing editor; copy stories to another bulletin', async ({ browser }) => {
-  const producer = await signIn(browser, 'producer@akhbar.tv');
+  const producer = await signIn(browser, 'producer@madar.tv');
   await openNav(producer.page, 'النشرات');
   const data = await (await producer.page.request.get('/api/v1/data')).json();
   const bulletin = data.collections.bulletins.find((row: any) => row.d.title.startsWith('نشرة الثامنة'));

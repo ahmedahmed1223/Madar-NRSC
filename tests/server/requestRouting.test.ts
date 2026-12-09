@@ -34,7 +34,7 @@ const setUser = (id: string, patch: object) => {
 };
 describe("request routing boundaries", () => {
 	it("requires an explicit active destination for GENERAL and stamps fixed request types to their configured desk", async () => {
-		const journalist = await loginAgent(server.app, "journalist@akhbar.tv");
+		const journalist = await loginAgent(server.app, "journalist@madar.tv");
 		const general = await journalist.post("/api/v1/data/sync").set(H).send({ ops: [put({
 			id: "routing-general-missing-desk", type: "GENERAL", title: "No destination",
 		})] });
@@ -50,8 +50,8 @@ describe("request routing boundaries", () => {
 	it("does not project or mutate another department request or an out-of-scope station queue", async () => {
 		setUser("usr-3", { stationId: "gaza" });
 		setUser("usr-7", { stationId: "gaza" });
-		const journalist = await loginAgent(server.app, "journalist@akhbar.tv");
-		const media = await loginAgent(server.app, "media@akhbar.tv");
+		const journalist = await loginAgent(server.app, "journalist@madar.tv");
+		const media = await loginAgent(server.app, "media@madar.tv");
 		for (const req of [
 			{
 				id: "routing-other-dept",
@@ -107,8 +107,8 @@ describe("request routing boundaries", () => {
 		expect(create.body.results[0].ok).toBe(false);
 	});
 	it("rejects a named recipient from another department or a disabled recipient, and waits on its actual handler", async () => {
-		const journalist = await loginAgent(server.app, "journalist@akhbar.tv");
-		const media = await loginAgent(server.app, "media@akhbar.tv");
+		const journalist = await loginAgent(server.app, "journalist@madar.tv");
+		const media = await loginAgent(server.app, "media@madar.tv");
 		const wrong = await journalist
 			.post("/api/v1/data/sync")
 			.set(H)
@@ -146,15 +146,15 @@ describe("request routing boundaries", () => {
 		expect(stolen.body.results[0].ok).toBe(false);
 	});
 	it("routes configured custom departments, validates reassignment and records requester delivery review", async () => {
-		const journalist = await loginAgent(server.app, "journalist@akhbar.tv");
-		const media = await loginAgent(server.app, "media@akhbar.tv");
-		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const journalist = await loginAgent(server.app, "journalist@madar.tv");
+		const media = await loginAgent(server.app, "media@madar.tv");
+		const admin = await loginAgent(server.app, "admin@madar.tv");
 		setUser("usr-6", {
 			stationId: "gaza",
 			departmentId: "montage",
 			department: "المونتاج",
 		});
-		const nextHandler = await loginAgent(server.app, "reporter@akhbar.tv");
+		const nextHandler = await loginAgent(server.app, "reporter@madar.tv");
 		const settings = server.db.getRow("settings", "singleton")!;
 		const departments = [
 			...departmentsOf(settings.d),

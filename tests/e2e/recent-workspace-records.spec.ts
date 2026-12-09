@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('launcher resumes a record opened from its own screen without storing its title', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { serviceWorkers: 'block' });
   try {
     await page.keyboard.press('Control+k');
     const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
@@ -41,8 +41,8 @@ test('launcher resumes a record opened from its own screen without storing its t
 });
 
 test('a saved task in the launcher cannot reveal its cached name after reassignment; a permitted sibling remains', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const member = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const member = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
   const page = member.page;
   const headers = { 'X-NRCS-Client': 'web' };
   const former = 'g03-previous-task';
@@ -143,8 +143,8 @@ test('a saved task in the launcher cannot reveal its cached name after reassignm
 });
 
 test('notification opening, not preview or server edits, writes recents; clear preserves the task', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const member = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const member = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
   const { page } = member;
   const headers = { 'X-NRCS-Client': 'web' };
   const opened = 'w10-opened-from-notice';

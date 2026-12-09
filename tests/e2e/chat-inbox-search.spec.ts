@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('mobile messaging organizes a conversation privately and searches its shared content', async ({ browser }, testInfo) => {
-  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.addInitScript(() => {
       const contexts: AudioContext[] = [];
@@ -79,7 +79,7 @@ test('mobile messaging organizes a conversation privately and searches its share
     await list.getByRole('button', { name: /^المؤرشفة/ }).click();
     await expect(list.getByRole('button', { name: /^عام/ })).toBeVisible();
 
-    const second = await signIn(browser, 'editor@akhbar.tv');
+    const second = await signIn(browser, 'editor@madar.tv');
     try {
       await second.page.goto('/messages');
       const synced = second.page.getByRole('navigation', { name: 'المحادثات' });
@@ -113,7 +113,7 @@ test('mobile messaging organizes a conversation privately and searches its share
 });
 
 test('an unread conversation resumes at the first unread message until the reader jumps to the newest', async ({ browser }) => {
-  const sender = await signIn(browser, 'editor@akhbar.tv');
+  const sender = await signIn(browser, 'editor@madar.tv');
   try {
     const result = await sender.page.request.post('/api/v1/data/sync', {
       headers: { 'X-NRCS-Client': 'web' },
@@ -126,7 +126,7 @@ test('an unread conversation resumes at the first unread message until the reade
   } finally {
     await sender.close();
   }
-  const reader = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 750 } });
+  const reader = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 750 } });
   try {
     await reader.page.goto('/messages/field');
     const thread = reader.page.getByRole('region', { name: /^محادثة / });
@@ -145,8 +145,8 @@ test('an unread conversation resumes at the first unread message until the reade
 });
 
 test('direct conversations show the peer status, and the peer can hide it', async ({ browser }) => {
-  const sender = await signIn(browser, 'editor@akhbar.tv');
-  const peer = await signIn(browser, 'producer@akhbar.tv');
+  const sender = await signIn(browser, 'editor@madar.tv');
+  const peer = await signIn(browser, 'producer@madar.tv');
   try {
     const getPresence = async () => {
       const response = await sender.page.request.get('/api/v1/chat/presence?users=usr-4');

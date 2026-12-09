@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('tasks preserve exact dates and order across list and board, including normal legacy priority', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const fixtures = [
@@ -43,7 +43,7 @@ test('tasks preserve exact dates and order across list and board, including norm
 });
 
 test('production cards combine range, state, search and due order and have a full reset', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const fixtures = [

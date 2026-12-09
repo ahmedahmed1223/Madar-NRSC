@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('news filters and bulk cancellation keep the workflow predictable', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   const search = page.getByRole('searchbox', { name: 'البحث في الأخبار' });
   await search.fill('القمة');
@@ -26,7 +26,7 @@ test('news filters and bulk cancellation keep the workflow predictable', async (
 });
 
 test('producer can see and switch all preparation steps on mobile and desktop', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'producer@madar.tv', { viewport: { width: 390, height: 844 } });
   await openNav(page, 'الحلقات');
   await page.getByRole('button', { name: /^فتح(?: مساحة العمل)?$/ }).last().click();
   const steps = page.getByRole('navigation', { name: 'خطوات إعداد الحلقة' });
@@ -48,7 +48,7 @@ test('producer can see and switch all preparation steps on mobile and desktop', 
 });
 
 test('capture newsroom list and editor on desktop and mobile', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     await openNav(page, 'الأخبار');
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -104,7 +104,7 @@ test('capture newsroom list and editor on desktop and mobile', async ({ browser 
 
 
 test('news writing focus keeps the draft and save controls while hiding secondary metadata', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1280, height: 720 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 1280, height: 720 } });
   try {
     await openNav(page, 'الأخبار');
     await page.locator('[data-news-id="nws-5"]').getByRole('button', { name: 'تحرير الخبر' }).click();

@@ -41,7 +41,7 @@ it('revalidates an appointment-bound candidate when the delegation changes betwe
         roster:db.listCollection('roster').map(row=>row.d as RosterEntry),zone:'UTC',now,at:when,
       });
     };
-    const admin=await loginAgent(app,'admin@akhbar.tv');
+    const admin=await loginAgent(app,'admin@madar.tv');
     expect(await sync(admin,'workflowTemplates',templateId,{kind:'NEWS',track:'news',priority:'NORMAL',name:'قالب اختبار المناوبة',steps:[step]}))
       .toMatchObject({ok:true});
     const card=(overrides:Record<string,unknown>={})=>({status:'OPEN',title:'تكليف من قالب تجريبي',kind:'NEWS',priority:'NORMAL',

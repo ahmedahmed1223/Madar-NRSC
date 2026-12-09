@@ -9,7 +9,7 @@ afterEach(() => server.close());
 
 describe('production access', () => {
   it('excludes programs, episodes and air data from a reporter without production read rights', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const episode = server.db.listCollection('episodes')[0];
     const start = (await reporter.get('/api/v1/data').set(headers)).body;
     expect(start.collections.programs).toEqual([]);
@@ -25,7 +25,7 @@ describe('production access', () => {
   });
 
   it('confines a cross-station assignment to its linked episode and invalidates the view on revocation', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const me = (await reporter.get('/api/v1/auth/me')).body.user;
     const episode = server.db.listCollection('episodes')[0];
     const start = (await reporter.get('/api/v1/data')).body;

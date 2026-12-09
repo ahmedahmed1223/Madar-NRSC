@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { leaveEditors, openNav, signIn } from './helpers';
 
 test('news fields survive an immediate reload, including embargo fields', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   const title = page.getByPlaceholder('اكتب عنواناً جذاباً ودقيقاً يصف جوهر الحدث...');
@@ -18,7 +18,7 @@ test('news fields survive an immediate reload, including embargo fields', async 
 });
 
 test('an immediate in-app route change flushes the pending news draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const installPause = () => {
     const nativeSetTimeout = window.setTimeout.bind(window);
     window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
@@ -44,7 +44,7 @@ test('an immediate in-app route change flushes the pending news draft', async ({
 test.describe('saved story with a conflicting device draft', () => {
   for (const width of [1440, 390]) {
     test(`compares the versions and restores only after confirmation at ${width}px`, async ({ browser }) => {
-      const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv', {
+      const { page, errors, close } = await signIn(browser, 'editor@madar.tv', {
         viewport: { width, height: 900 }, serviceWorkers: 'block',
       });
       const localTitle = 'تقرير الميناء';

@@ -20,9 +20,9 @@ const postgresUrl = process.env.POSTGRES_TEST_URL;
 it('exposes engine settings only to database administrators and keeps SQLite as the default', async () => {
   const fixture = await createTestServer({ DATABASE_ENGINE: 'sqlite', POSTGRES_URL: '' });
   try {
-    const journalist = await loginAgent(fixture.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(fixture.app, 'journalist@madar.tv');
     await journalist.get('/api/v1/db/engine').expect(403);
-    const administrator = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const administrator = await loginAgent(fixture.app, 'admin@madar.tv');
     const status = await administrator.get('/api/v1/db/engine').expect(200);
     expect(status.body.data).toMatchObject({ active: 'sqlite', postgresConfigured: false });
     await administrator.post('/api/v1/db/engine').set(H).send({ engine: 'postgresql' }).expect(409);
@@ -99,7 +99,7 @@ it.skipIf(!postgresUrl)('switches to real PostgreSQL and back with accounts, Ara
     expect(db.stats().engine).toContain('PostgreSQL');
     expect(() => db.archiveVocabulary('2099-01-01')).not.toThrow();
     expect(Array.isArray(db.assignedWorkIds('usr-3'))).toBe(true);
-    const administrator = await loginAgent(createApp(db, config).app, 'admin@akhbar.tv');
+    const administrator = await loginAgent(createApp(db, config).app, 'admin@madar.tv');
     const data = await administrator.get('/api/v1/data').expect(200);
     expect(JSON.stringify(data.body.collections.news)).toContain('أخبار القدس اليوم');
     const backup = await db.createBackup();

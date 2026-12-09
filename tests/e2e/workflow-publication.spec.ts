@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 import type { CardStep } from '../../src/shared/productionCards';
 
 test('publishes a workflow draft and restores an earlier version as a new release', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv');
   const name = `قالب النشرة للعمل المتوازي ${Date.now()}`;
   try {
     await page.goto('/cards');

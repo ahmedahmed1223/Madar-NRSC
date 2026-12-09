@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('selects an active Dropbox member from a second directory page', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const credentials = { appKey: 'samplekey', appSecret: 'sample-secret', refreshToken: 'test-team-refresh' };
   try {
@@ -44,7 +44,7 @@ test('selects an active Dropbox member from a second directory page', async ({ b
 });
 
 test('links two Dropbox team accounts and checks the named storage destination on mobile', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const base = '**/api/v1/storage/destinations/configuration';
   const accounts: Array<Record<string, unknown>> = [];

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('the task desk defaults to Unified, combines filters and pages locally loaded results', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const tasks = Array.from({ length: 52 }, (_, index) => {

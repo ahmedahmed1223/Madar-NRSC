@@ -5,7 +5,7 @@ import { createTestServer, loginAgent } from '../helpers';
 it('confirms the same committed task after a lost reply with no extra row revision', async () => {
   const server = await createTestServer();
   try {
-    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const agent = await loginAgent(server.app, 'admin@madar.tv');
     const id = 'offline-task-replay-proof';
     const body = { syncScope: { userId: 'usr-1', dbId: server.db.dbId }, ops: [{
       c: 'tasks', op: 'upsert', id, requestId: randomBytes(16).toString('hex'),
@@ -25,7 +25,7 @@ it('confirms the same committed task after a lost reply with no extra row revisi
     const request = (payload: object, as = agent) => as.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send(payload);
     const different = { ...body, ops: [{ ...body.ops[0], d: { ...body.ops[0].d, title: 'عنوان مختلف' } }] };
     expect((await request(different).expect(200)).body.results[0]).toMatchObject({ ok: false, code: 'CONFLICT' });
-    const foreign = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const foreign = await loginAgent(server.app, 'reporter@madar.tv');
     expect((await request(body, foreign).expect(409)).body.code).toBe('SYNC_SCOPE_MISMATCH');
     expect((await request({ ...body, syncScope: { ...body.syncScope, dbId: 'different-database' } }).expect(409)).body.code).toBe('SYNC_SCOPE_MISMATCH');
     const { user: foreignUser } = (await foreign.get('/api/v1/auth/me').expect(200)).body;
@@ -49,9 +49,9 @@ it('confirms the same committed task after a lost reply with no extra row revisi
 it('confirms an existing task edit once after a lost reply and protects newer revisions and its workspace', async () => {
   const server = await createTestServer();
   try {
-    const writer = await loginAgent(server.app, 'admin@akhbar.tv');
-    const concurrent = await loginAgent(server.app, 'admin@akhbar.tv');
-    const foreign = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const writer = await loginAgent(server.app, 'admin@madar.tv');
+    const concurrent = await loginAgent(server.app, 'admin@madar.tv');
+    const foreign = await loginAgent(server.app, 'reporter@madar.tv');
     const { user } = (await writer.get('/api/v1/auth/me').expect(200)).body;
     const taskId = 'offline-existing-task-replay-proof';
     const scope = { userId: user.id, dbId: server.db.dbId };

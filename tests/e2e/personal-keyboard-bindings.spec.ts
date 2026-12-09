@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('personal help and draft chords reject collisions, survive reload and reset without clearing pins', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
   const help = page.getByRole('dialog', { name: 'اختصارات لوحة المفاتيح والإنتاج السريع' });
   const draft = page.locator('#news-headline-input');
@@ -100,8 +100,8 @@ test('personal help and draft chords reject collisions, survive reload and reset
 });
 
 test('the saved draft chord cannot outlive the editor permission or use other workspace preferences', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
-  const editor = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
+  const editor = await signIn(browser, 'editor@madar.tv', { serviceWorkers: 'block' });
   const { page } = editor;
   const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
   const help = page.getByRole('dialog', { name: 'اختصارات لوحة المفاتيح والإنتاج السريع' });
@@ -113,7 +113,7 @@ test('the saved draft chord cannot outlive the editor permission or use other wo
   const draftChoice = launcher.getByRole('combobox', { name: 'فتح مسودة خبر جديدة', exact: true });
   const headers = { 'X-NRCS-Client': 'web' };
   const readEditor = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections.users
-    .find((row: { d: { email: string } }) => row.d.email === 'editor@akhbar.tv');
+    .find((row: { d: { email: string } }) => row.d.email === 'editor@madar.tv');
   const updatePermissions = async (permissions: string[]) => {
     const row = await readEditor();
     const response = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops: [{

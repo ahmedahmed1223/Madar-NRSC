@@ -7,7 +7,7 @@ import { signIn } from './helpers';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 test('the rail follows each role, folds its sections and remembers the fold', async ({ browser }) => {
-  const reporter = await signIn(browser, 'reporter@akhbar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv');
   const nav = reporter.page.locator('aside nav[aria-label="التنقل"]');
   const sections = nav.locator('[role="group"]');
   await expect(sections.first()).toHaveAttribute('aria-label', 'عملي');
@@ -28,14 +28,14 @@ test('the rail follows each role, folds its sections and remembers the fold', as
   expect(reporter.errors).toEqual([]);
   await reporter.close();
 
-  const director = await signIn(browser, 'director@akhbar.tv');
+  const director = await signIn(browser, 'director@madar.tv');
   const directorSections = director.page.locator('aside nav[aria-label="التنقل"] [role="group"]');
   await expect(directorSections.nth(1)).toHaveAttribute('aria-label', 'المتابعة الإدارية');
   await director.close();
 });
 
 test('a colleague takes a tour from the help screen and leaves it with Escape', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv', { bypassCSP: true });
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv', { bypassCSP: true });
   await page.goto('/help');
   const tours = page.getByRole('region', { name: 'جولات تفاعلية' });
   await tours.getByRole('button', { name: /جولة البداية/ }).click();
@@ -69,7 +69,7 @@ test('a colleague takes a tour from the help screen and leaves it with Escape', 
 });
 
 test('the administrator sets the system up from the quick-setup wizard', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   const banner = page.getByRole('region', { name: 'الإعداد السريع' });
   await expect(banner).toBeVisible();
   await banner.getByRole('button', { name: /الإعداد السريع|متابعة الإعداد/ }).click();

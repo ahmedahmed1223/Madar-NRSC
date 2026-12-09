@@ -46,7 +46,7 @@ async function runAxeAndOverflowCheck(page: Page, contextLabel: string, targetSe
 
 test('standalone WORK_EXECUTOR completes news-linked task with gates, work/upload, comments, and operations card with broadcast modules disabled', async ({ browser }) => {
   test.setTimeout(120_000);
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   try {
     // 1. Admin enables completion gates via TaskWorkflowSettings UI
     await openNav(admin.page, 'الإعدادات');
@@ -63,7 +63,7 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
     }
 
     // 2. Admin seeds custom task category, template, WORK_EXECUTOR role, news-linked task, operations card,
-    //    assigns WORK_EXECUTOR to usr-6 (reporter@akhbar.tv), and disables news/programmes/bulletins/media modules.
+    //    assigns WORK_EXECUTOR to usr-6 (reporter@madar.tv), and disables news/programmes/bulletins/media modules.
     const bootstrapRes = await admin.page.request.get('/api/v1/data');
     expect(bootstrapRes.ok()).toBe(true);
     const bootstrap = await bootstrapRes.json();
@@ -204,8 +204,8 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
       `Setup sync failed: ${JSON.stringify(setupBody.results)}`,
     ).toBe(true);
 
-    // 3. Sign in as the restricted WORK_EXECUTOR (reporter@akhbar.tv)
-    const executor = await signIn(browser, 'reporter@akhbar.tv');
+    // 3. Sign in as the restricted WORK_EXECUTOR (reporter@madar.tv)
+    const executor = await signIn(browser, 'reporter@madar.tv');
     try {
       // Verify sidebar shows ONLY work screens and hides disabled broadcast modules
       const nav = executor.page.locator('aside nav');
@@ -323,7 +323,7 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
 
 test('TasksView (UNIFIED/KANBAN/TIMELINE), TaskDetailDrawer, and TaskWorkflowSettings pass WCAG 2.2 AA and overflow checks in light, dark, and 390x844 mobile viewports', async ({ browser }) => {
   test.setTimeout(180_000);
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv', {
     bypassCSP: true,
     viewport: { width: 1440, height: 900 },
   });
@@ -367,7 +367,7 @@ test('TasksView (UNIFIED/KANBAN/TIMELINE), TaskDetailDrawer, and TaskWorkflowSet
     ];
 
     for (const vp of viewports) {
-      const ctx = await signIn(browser, 'admin@akhbar.tv', {
+      const ctx = await signIn(browser, 'admin@madar.tv', {
         bypassCSP: true,
         viewport: { width: vp.width, height: vp.height },
       });

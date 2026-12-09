@@ -11,9 +11,9 @@ const post = (agent: typeof author, url: string, body: any) => agent.post(`/api/
 const patch = (agent: typeof author, id: string, body: any) => agent.patch(`/api/v1/shift-handovers/${id}`).set('X-NRCS-Client', 'web').send(body);
 beforeAll(async () => {
   server = await createTestServer();
-  author = await loginAgent(server.app, 'journalist@akhbar.tv');
-  recipient = await loginAgent(server.app, 'editor@akhbar.tv');
-  manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  author = await loginAgent(server.app, 'journalist@madar.tv');
+  recipient = await loginAgent(server.app, 'editor@madar.tv');
+  manager = await loginAgent(server.app, 'admin@madar.tv');
   authorId = (await author.get('/api/v1/auth/me')).body.user.id;
   recipientId = (await recipient.get('/api/v1/auth/me')).body.user.id;
 });
@@ -126,7 +126,7 @@ it('reading never acknowledges and explicit receipts require recipient membershi
   expect((await manager.get('/api/v1/shift-handovers/correction')).body.row.receipts).toEqual([]);
 });
 it('recipient roster grants cross-department published reads and removal revokes them', async () => {
-  const crew = await loginAgent(server.app, 'crew@akhbar.tv');
+  const crew = await loginAgent(server.app, 'crew@madar.tv');
   const userId = (await crew.get('/api/v1/auth/me')).body.user.id;
   expect((await crew.get('/api/v1/shift-handovers/published')).status).toBe(404);
   server.db.writeRow('roster', 'cross-recipient', { id: 'cross-recipient', departmentId: 'newsroom', date: '2026-10-11', shift: 'EVENING', userId }, 0, null);
@@ -136,7 +136,7 @@ it('recipient roster grants cross-department published reads and removal revokes
 });
 
 it('supports a named recipient without a roster and projects current card work only while authorized', async () => {
-  const crew = await loginAgent(server.app, 'crew@akhbar.tv');
+  const crew = await loginAgent(server.app, 'crew@madar.tv');
   const userId = (await crew.get('/api/v1/auth/me')).body.user.id;
   const user = server.db.getRow('users', userId)!;
   const cardId = 'handover-linked-card';

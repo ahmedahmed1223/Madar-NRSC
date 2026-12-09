@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 test('walk-up upload uses a single external link and the wallboard has no controls', async ({ browser }) => {
   test.setTimeout(120_000);
-  const staff = await signIn(browser, 'admin@akhbar.tv');
+  const staff = await signIn(browser, 'admin@madar.tv');
   const contributor = await browser.newContext();
   try {
     const { page } = staff;

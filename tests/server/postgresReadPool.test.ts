@@ -52,8 +52,8 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('warms bounded bootstrap pages and rec
     expect(pages?.find(row => row.c === 'media')?.id).toBe('audit-media');
     await expect(db.bootstrapPageCandidates(revision - 1, ['tasks'], 2)).resolves.toBeNull();
 
-    const agent = await loginAgent(app, 'editor@akhbar.tv');
-    const userId = db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!.id;
+    const agent = await loginAgent(app, 'editor@madar.tv');
+    const userId = db.listCollection('users').find(row => row.d.email === 'editor@madar.tv')!.id;
     let releaseRead!: () => void;
     const blocked = new Promise<void>(resolve => { releaseRead = resolve; });
     const readPages = db.bootstrapPageCandidates.bind(db);
@@ -72,7 +72,7 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('warms bounded bootstrap pages and rec
     }
     expect((await response).status).toBe(401);
 
-    const valid = await loginAgent(app, 'editor@akhbar.tv');
+    const valid = await loginAgent(app, 'editor@madar.tv');
     const bootstrap = await valid.get('/api/v1/data').expect(200);
     expect(bootstrap.body).toMatchObject({ success: true, rev: db.currentRev() });
     expect(bootstrap.body.collections.tasks.some((row: { id: string }) => row.id === 'audit-task-removed')).toBe(false);

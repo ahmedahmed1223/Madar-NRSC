@@ -23,8 +23,8 @@ it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('native import/r
   await pg.connect();const ns='"'+db.postgresSchema+'"';
   try {
     await pg.query('SET search_path TO '+ns);
-    const who=db.listCollection('users').find(r=>r.d.email==='reporter@akhbar.tv')!;
-    const peer=db.listCollection('users').find(r=>r.d.email==='journalist@akhbar.tv')!;
+    const who=db.listCollection('users').find(r=>r.d.email==='reporter@madar.tv')!;
+    const peer=db.listCollection('users').find(r=>r.d.email==='journalist@madar.tv')!;
     const cfg=db.getRow('settings','singleton')!;
     db.writeRow('settings','singleton',{...cfg.d,stations:[{id:'gaza',name:'غزة',linkedIds:[]}],moduleAccess:{}},cfg.p,null);
     db.writeRow('users',who.id,{...who.d,customPermissions:['work.assigned_only','tasks.view','!tasks.create_assign','!cards.manage']},who.p,null);
@@ -100,7 +100,7 @@ it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('native import/r
       db.writeRow('users',id,{...row.d,stationId,
         customPermissions:['work.assigned_only','tasks.view','!tasks.create_assign','!cards.manage']},row.p,null);
     };
-    const stationPeer=db.listCollection('users').find(r=>r.d.email==='producer@akhbar.tv')!;
+    const stationPeer=db.listCollection('users').find(r=>r.d.email==='producer@madar.tv')!;
     setActor(who.id,'gaza');setActor(stationPeer.id,'beirut');topology(independent);
     await loginAgent(app,stationPeer.d.email);
     const peerSid=(await pg.query('SELECT id FROM sessions WHERE user_id=$1',[stationPeer.id])).rows[0].id;
@@ -170,7 +170,7 @@ it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('matches the can
   try {
     await pg.connect();
     await pg.query('SET search_path TO "'+db.postgresSchema+'"');
-    const who=db.listCollection('users').find(r=>r.d.email==='reporter@akhbar.tv')!;
+    const who=db.listCollection('users').find(r=>r.d.email==='reporter@madar.tv')!;
     const settings=db.getRow('settings','singleton')!;
     db.writeRow('settings','singleton',{...settings.d,stations:[{id:'gaza',name:'غزة',linkedIds:[]}],moduleAccess:{}},settings.p,null);
     const configured=db.writeRow('users',who.id,{...who.d,fullName:'اسم المرجع الأول',

@@ -5,13 +5,13 @@ import { stationsOf } from '../../src/shared/stations';
 import { signIn } from './helpers';
 
 test('recurring overnight shifts keep past versions and accept a manual daily override', async ({ browser }, info) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 320, height: 844 } });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 320, height: 844 } });
   try {
     const { page } = account;
     const data = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
     const { settings: [settings], users } = await data();
     const station = stationsOf(settings.d)[0];
-    const member = users.find((item: { d: { email: string } }) => item.d.email === 'reporter@akhbar.tv');
+    const member = users.find((item: { d: { email: string } }) => item.d.email === 'reporter@madar.tv');
     const department = { id: 'recurring-roster-test', name: 'فريق المناوبات التجريبي', stationIds: [station.id] };
     const changed = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
       { c: 'settings', id: settings.id, op: 'upsert', baseV: settings.v, d: { ...settings.d, departments: [...departmentsOf(settings.d), department] } },

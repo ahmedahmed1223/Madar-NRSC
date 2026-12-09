@@ -51,7 +51,7 @@ test('a blocked browser store keeps filters usable and reports that they cannot 
 });
 
 test('all four queues restore their filters after navigation and keep accounts separate', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors } = await signIn(browser, 'admin@madar.tv');
   const headers = { 'X-NRCS-Client': 'web' };
   const collections = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
   const initial = await collections();
@@ -139,7 +139,7 @@ test('all four queues restore their filters after navigation and keep accounts s
     // Same tab and storage, but a different signed-in account.
     await page.goto('about:blank');
     await page.request.post('/api/v1/auth/logout', { headers });
-    const login = await page.request.post('/api/v1/auth/login', { headers, data: { email: 'editor@akhbar.tv', password: DEMO_PASSWORD } });
+    const login = await page.request.post('/api/v1/auth/login', { headers, data: { email: 'editor@madar.tv', password: DEMO_PASSWORD } });
     expect(login.ok()).toBe(true);
     await page.goto('/tasks');
     await expect(page.getByLabel('بحث في عملي الموحّد')).toHaveValue('');
@@ -154,7 +154,7 @@ test('all four queues restore their filters after navigation and keep accounts s
   } finally {
     await page.goto('about:blank');
     await page.request.post('/api/v1/auth/logout', { headers });
-    await page.request.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } });
+    await page.request.post('/api/v1/auth/login', { headers, data: { email: 'admin@madar.tv', password: DEMO_PASSWORD } });
     await updateSettings(settings.d);
     await page.context().close();
   }

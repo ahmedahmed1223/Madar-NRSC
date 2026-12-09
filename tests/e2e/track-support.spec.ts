@@ -2,17 +2,17 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('news requester sends a support request to a programme manager and sees the recorded decision', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const owner = await signIn(browser, 'journalist@akhbar.tv');
-  const chief = await signIn(browser, 'producer@akhbar.tv');
-  const preparer = await signIn(browser, 'media@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const owner = await signIn(browser, 'journalist@madar.tv');
+  const chief = await signIn(browser, 'producer@madar.tv');
+  const preparer = await signIn(browser, 'media@madar.tv');
   const headers = { 'X-NRCS-Client': 'web' };
   const getData = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections;
   const users = (await getData()).users as { id: string; v: number; d: any }[];
   const fixtures = [
-    { email: 'journalist@akhbar.tv', roles: { news: 'PREPARER' } },
-    { email: 'producer@akhbar.tv', roles: { programmes: 'MANAGER' } },
-    { email: 'media@akhbar.tv', roles: { programmes: 'PREPARER' } },
+    { email: 'journalist@madar.tv', roles: { news: 'PREPARER' } },
+    { email: 'producer@madar.tv', roles: { programmes: 'MANAGER' } },
+    { email: 'media@madar.tv', roles: { programmes: 'PREPARER' } },
   ].map(({ email, roles }) => ({ row: users.find(row => row.d.email === email)!, roles }));
   const write = async (ops: object[]) => {
     const reply = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops } });

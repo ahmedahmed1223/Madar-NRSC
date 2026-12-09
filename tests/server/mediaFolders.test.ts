@@ -23,9 +23,9 @@ beforeAll(async () => {
     const account = server.db.getRow('users', id)!;
     server.db.writeRow('users', id, { ...account.d, stationId, customPermissions: ['media.view', 'media.upload'] }, account.p, null);
   }
-  owner = await loginAgent(server.app, 'media@akhbar.tv');
-  colleague = await loginAgent(server.app, 'journalist@akhbar.tv');
-  outsider = await loginAgent(server.app, 'reporter@akhbar.tv');
+  owner = await loginAgent(server.app, 'media@madar.tv');
+  colleague = await loginAgent(server.app, 'journalist@madar.tv');
+  outsider = await loginAgent(server.app, 'reporter@madar.tv');
 });
 afterAll(() => server.close());
 

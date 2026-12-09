@@ -5,7 +5,7 @@ const phone = { width: 320, height: 844 };
 const desktop = { width: 1440, height: 900 };
 
 test('resource booking uses the selected resource and day in both layouts', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     await page.goto('/bookings');
     const controls = page.getByRole('group', { name: 'تاريخ الحجوزات وإجراءاتها' });
@@ -45,7 +45,7 @@ test('resource booking uses the selected resource and day in both layouts', asyn
 });
 
 test('the daily roster and weekly grid share the same shift assignments', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     await page.goto('/roster');
@@ -89,7 +89,7 @@ test('the daily roster and weekly grid share the same shift assignments', async 
 });
 
 test('report filters stay selected when the station comparison changes layout, and CSV follows them', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     await page.goto('/reports');
     const filters = page.getByRole('group', { name: 'تصفية التقارير' });
@@ -127,7 +127,7 @@ test('report filters stay selected when the station comparison changes layout, a
 });
 
 test('broadcast calendar keeps its date when switching from month to a day on mobile', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     await page.goto('/calendar');
     await expect(page.getByRole('heading', { name: 'جدول البث' })).toBeVisible();

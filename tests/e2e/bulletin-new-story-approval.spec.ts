@@ -32,7 +32,7 @@ async function savedStories(page: Page, bulletinId: string): Promise<Array<Entit
 
 for (const multipleSteps of [false, true]) {
   test(`save and approve a new story with ${multipleSteps ? 'two approval steps' : 'one approval step'}`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+    const { page, close } = await signIn(browser, 'admin@madar.tv');
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const id = `bul-new-approval-${multipleSteps ? 'chain' : 'single'}`;
     const steps: ApprovalStep[] = [{ id: 'editor', kind: 'BULLETIN_EDITOR' }];
@@ -51,7 +51,7 @@ for (const multipleSteps of [false, true]) {
 }
 
 test('a rejected approval leaves the saved draft open and retries the same story', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const id = 'bul-new-approval-retry';
   const form = await openNewStory(page, id, 'قصة يعاد اعتمادها', [{ id: 'editor', kind: 'BULLETIN_EDITOR' }]);
   const approve = form.getByRole('button', { name: 'حفظ واعتماد للهواء', exact: true });
@@ -79,7 +79,7 @@ test('a rejected approval leaves the saved draft open and retries the same story
 });
 
 test('a queued first save recovers the original story after closing and reloading', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const id = 'bul-new-approval-queued-draft';
   const slug = 'قصة تأخر تأكيد حفظها';
   const form = await openNewStory(page, id, slug, [{ id: 'editor', kind: 'BULLETIN_EDITOR' }]);
@@ -113,7 +113,7 @@ test('a queued first save recovers the original story after closing and reloadin
 });
 
 test('a lost approval acknowledgment can be recovered for a confirmed remote guest', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const id = 'bul-new-approval-remote-guest';
   const form = await openNewStory(page, id, 'قصة ضيف مؤكد', [
     { id: 'editor', kind: 'BULLETIN_EDITOR' }, { id: 'chief', kind: 'CHIEF' },

@@ -32,10 +32,10 @@ async function fixture() {
     startTime: start.slice(11, 16), endTime: end.slice(11, 16) }, 0, null);
   roster('t08-recipient-roster', 'usr-6');
   roster('t08-other-station-roster', 'usr-2');
-  const source = await loginAgent(app, 'journalist@akhbar.tv');
-  const issuer = await loginAgent(app, 'admin@akhbar.tv');
-  const recipient = await loginAgent(app, 'reporter@akhbar.tv');
-  const foreign = await loginAgent(app, 'editor@akhbar.tv');
+  const source = await loginAgent(app, 'journalist@madar.tv');
+  const issuer = await loginAgent(app, 'admin@madar.tv');
+  const recipient = await loginAgent(app, 'reporter@madar.tv');
+  const foreign = await loginAgent(app, 'editor@madar.tv');
   const root = '/api/v1/shift-handovers';
   const draft = (await source.post(root).set(client).send({ id: 't08-publication', schemaVersion: 1, departmentId: 'newsroom',
     sourceDate: date, sourceShift: 'MORNING', recipientDate: date, recipientShift: 'EVENING', title: 'Synthetic handover', note: '',
@@ -266,8 +266,8 @@ it('persists explicit consent across a real reopen without copying old reminders
     expect(reopened.dbId).toBe(sameInstallation);
     expect(JSON.parse(reopened.getMeta(key)!)).toMatchObject({ receipt: accepted });
     const { app } = createApp(reopened, f.config);
-    const recipient = await loginAgent(app, 'reporter@akhbar.tv');
-    const formerOwner = await loginAgent(app, 'journalist@akhbar.tv');
+    const recipient = await loginAgent(app, 'reporter@madar.tv');
+    const formerOwner = await loginAgent(app, 'journalist@madar.tv');
     const post = (actor: typeof recipient) => actor.post(path + '/' + offer.id + '/accept').set(client).send({});
     await post(formerOwner).expect(404);
     const both = await Promise.all([post(recipient).expect(200), post(recipient).expect(200)]);

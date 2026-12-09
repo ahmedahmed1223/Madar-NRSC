@@ -238,7 +238,7 @@ it('validates reusable fields and stores only authorized reference snapshots wit
       customPermissions: [...originalPermissions, 'guests.view', 'programs.view'],
     }, employee.p, null);
     const staff = await loginAgent(app, employee.d.email);
-    const manager = await loginAgent(app, 'admin@akhbar.tv');
+    const manager = await loginAgent(app, 'admin@madar.tv');
     const api = '/api/v1/work-log';
     const headers = { 'X-NRCS-Client': 'web' };
     const guests = { id: 'guest', label: 'الضيف', kind: 'reference', referenceKind: 'guest', required: true };
@@ -538,7 +538,7 @@ it('limits a dependent employee field to its selected department and allowed sta
       server.db.writeRow('users', user.id, { ...user.d, departmentId, stationId }, user.p, null);
     }
     const staff = await loginAgent(server.app, actor.d.email);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const api = '/api/v1/work-log';
     const headers = { 'X-NRCS-Client': 'web' };
     const templateId = 'field-delivery';
@@ -714,7 +714,7 @@ it('searches scoped template topics by creation date and keeps one linked achiev
     const user = db.getRow('users', 'usr-3')!;
     db.writeRow('users', user.id, { ...user.d, departmentId: 'montage', stationId: 'gaza' }, user.p, null);
     const employee = await loginAgent(app, user.d.email);
-    const manager = await loginAgent(app, 'admin@akhbar.tv');
+    const manager = await loginAgent(app, 'admin@madar.tv');
     const headers = { 'X-NRCS-Client': 'web' };
     const api = '/api/v1/work-log';
     const focusApi = '/api/v1/work-focus';
@@ -770,7 +770,7 @@ it('finds dated bulletin stories by title and resolves their permitted bulletin 
   const server = await createTestServer();
   try {
     const { db, app } = server;
-    const manager = await loginAgent(app, 'admin@akhbar.tv');
+    const manager = await loginAgent(app, 'admin@madar.tv');
     db.writeRow('bulletins', 'evening-bulletin', { id: 'evening-bulletin', title: 'نشرة المساء' }, 0, null);
     for (const [id, days] of [['recent-report', 0], ['older-report', 12]] as const) {
       db.writeRow('bulletinStories', id, {
@@ -793,9 +793,9 @@ it('finds dated bulletin stories by title and resolves their permitted bulletin 
 it('lets authorized managers correct a historical entry and transfer it to a department they also manage', async () => {
   const { db, app, close } = await createTestServer();
   try {
-    const employee = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
-    const sourceHead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
-    const targetHead = db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+    const employee = db.listCollection('users').find(row => row.d.email === 'reporter@madar.tv')!;
+    const sourceHead = db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
+    const targetHead = db.listCollection('users').find(row => row.d.email === 'producer@madar.tv')!;
     const admin = db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
     const settings = db.getRow('settings', 'singleton')!;
     const source = { id: 'old-editing', name: 'المونتاج الأول', stationIds: ['gaza'], headUserId: sourceHead.id };

@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a crew handover alert opens the exact record and reading does not acknowledge it', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const crew = await signIn(browser, 'crew@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const editor = await signIn(browser, 'editor@madar.tv');
+  const crew = await signIn(browser, 'crew@madar.tv', { viewport: { width: 390, height: 900 } });
   const id = 'daily-role-alert-handover';
   const path = `/api/v1/shift-handovers/${id}`;
   const date = '2026-10-12';
@@ -46,8 +46,8 @@ test('a crew handover alert opens the exact record and reading does not acknowle
 });
 
 test('the direct system monitor link keeps the existing permission boundary', async ({ browser }) => {
-  const administrator = await signIn(browser, 'admin@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv');
+  const administrator = await signIn(browser, 'admin@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv');
   try {
     await administrator.page.goto('/settings/monitor');
     await expect(administrator.page.getByRole('region', { name: 'مراقبة النظام' })).toBeVisible();

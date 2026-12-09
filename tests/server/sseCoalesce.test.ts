@@ -45,7 +45,7 @@ describe('SSE changeBus rev coalescing', () => {
       const loginRes = await fetch(`${httpSrv.baseUrl}/api/v1/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' },
-        body: JSON.stringify({ email: 'editor@akhbar.tv', password: DEMO_PASSWORD }),
+        body: JSON.stringify({ email: 'editor@madar.tv', password: DEMO_PASSWORD }),
       });
       expect(loginRes.status).toBe(200);
       cookie = (loginRes.headers.get('set-cookie') || '').split(';')[0];

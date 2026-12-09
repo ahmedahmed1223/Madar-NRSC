@@ -58,8 +58,8 @@ describe('workflow tracks', () => {
   });
 
   it('allows role managers to set account grants and denies self-escalation', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const update = async (agent: typeof admin, patch: Record<string, unknown>) => {
       const stored = server.db.getRow('users', 'usr-2')!;
       const response = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({

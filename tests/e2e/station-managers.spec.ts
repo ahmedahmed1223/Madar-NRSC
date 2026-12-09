@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openSettingsSection, signIn } from './helpers';
 
 test('each exact station, branch and field point can show multiple managers without inheriting assignments', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv');
+  const session = await signIn(browser, 'admin@madar.tv');
   const { page } = session;
   type Row = { id: string; v: number; d: Record<string, unknown> };
   const headers = { 'X-NRCS-Client': 'web' };

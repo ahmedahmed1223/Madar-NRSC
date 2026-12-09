@@ -62,7 +62,7 @@ it.skipIf(keys.every(k=>process.env[k]===undefined))('PG19 binds an authenticate
     expect(schema).toMatch(/^madar_test_[a-f0-9]{12}$/);
     await writer.connect();
     await writer.query(`SET search_path TO "${schema}"; SET statement_timeout='2s'`);
-    const agent=await loginAgent(app,'reporter@akhbar.tv');
+    const agent=await loginAgent(app,'reporter@madar.tv');
     const userId=(await agent.get('/api/v1/auth/me').expect(200)).body.user.id as string;
     const sessionId=(await writer.query<{id:string}>('SELECT id FROM sessions WHERE user_id=$1',[userId])).rows[0].id;
     // The canonical data bootstrap provisions the ID of a fresh test installation.

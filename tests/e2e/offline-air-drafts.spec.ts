@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 test('local draft survives offline reload and applies only after comparison; journal imports separately', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
     const setting = data.collections.settings[0];

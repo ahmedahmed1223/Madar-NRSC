@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('adds a bulletin type in settings and keeps an existing bulletin connected when the type is renamed', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = session;
   try {
     await page.goto('/settings/bulletins');
@@ -122,7 +122,7 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
 });
 
 test('creates a program with a custom editorial type, monthly cadence and exclusive status', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv');
+  const session = await signIn(browser, 'admin@madar.tv');
   const { page } = session;
   try {
     await page.goto('/settings/programme-types');

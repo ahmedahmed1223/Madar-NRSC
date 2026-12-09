@@ -37,13 +37,13 @@ beforeAll(async () => {
   patchUser('usr-6', { stationId: 'gaza' });
   patchUser('usr-7', { stationId: 'istanbul' });
   patchUser('usr-10', { stationId: 'istanbul', role: 'QUALITY', departmentId: 'quality', department: 'الجودة' });
-  admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-  reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
-  media = await loginAgent(server.app, 'media@akhbar.tv');
-  quality = await loginAgent(server.app, 'crew@akhbar.tv');
-  viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
+  admin = await loginAgent(server.app, 'admin@madar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
+  reporter = await loginAgent(server.app, 'reporter@madar.tv');
+  media = await loginAgent(server.app, 'media@madar.tv');
+  quality = await loginAgent(server.app, 'crew@madar.tv');
+  viewer = await loginAgent(server.app, 'trainee@madar.tv');
 });
 afterAll(() => server.close());
 
@@ -212,7 +212,7 @@ describe('material, deletion and station governance', () => {
     const stations = [{ id: 'gaza', name: 'غزة' }, { id: 'beirut', name: 'بيروت' }, { id: 'istanbul', name: 'إسطنبول', isMain: true }];
     expect((await sync(admin, [{ c: 'settings', op: 'upsert', id: 'singleton', d: { ...settings.d, stations }, baseV: settings.v }])).body.results[0].ok).toBe(true);
     patchUser('usr-4', { stationId: 'istanbul' });
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     expect((await sync(producer, [upsert('as-main', chain({ steps: [] }))])).body.results[0].ok).toBe(true);
     expect(row('as-main').d.ownerStationId).toBe('istanbul');
     const r = row('as-main');

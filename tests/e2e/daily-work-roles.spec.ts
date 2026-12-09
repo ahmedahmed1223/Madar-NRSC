@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 import { REQUEST_TYPES } from '../../src/shared/production';
 
 test('the editorial dashboard opens a story by keyboard', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   try {
     const queue = page.getByRole('region', { name: 'طوابير سير العمل التحريري' });
     await queue.getByRole('tab', { name: /مسودات قيد العمل/ }).click();
@@ -18,7 +18,7 @@ test('the editorial dashboard opens a story by keyboard', async ({ browser }) =>
 });
 
 test('manager overview moves keyboard focus to the selected detail on a narrow screen', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 320, height: 780 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 320, height: 780 } });
   try {
     const overview = page.getByTestId('today-status');
     const metric = overview.getByRole('button', { name: /^نشرات وحلقات/ });
@@ -35,7 +35,7 @@ test('manager overview moves keyboard focus to the selected detail on a narrow s
 
 for (const width of [390, 1440]) {
   test(`personal sections can be arranged and hidden (${width}px)`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
+    const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width, height: 900 } });
     const panel = page.getByTestId('my-work');
     const openPreferences = panel.getByRole('button', { name: 'تخصيص عملي' });
     await openPreferences.click();
@@ -67,9 +67,9 @@ for (const width of [390, 1440]) {
 }
 
 test('assigned task opens its exact focused list and missing targets recover neutrally', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
-  const userId = data.collections.users.find((row: any) => row.d.email === 'editor@akhbar.tv').id;
+  const userId = data.collections.users.find((row: any) => row.d.email === 'editor@madar.tv').id;
   const created = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'tasks', op: 'upsert', id: 'daily-focus-task', d: { id: 'daily-focus-task', title: 'Daily focused task', description: '', status: 'TODO', priority: 'NORMAL', assigneeId: userId, dueDate: new Date(Date.now() - 86_400_000).toISOString() } }] } });
   expect((await created.json()).results[0].ok).toBe(true);
   await page.reload();
@@ -88,14 +88,14 @@ test('assigned task opens its exact focused list and missing targets recover neu
 });
 
 test('custom permission overrides determine work sections instead of the default role name', async ({ browser }) => {
-  const administrator = await signIn(browser, 'admin@akhbar.tv');
+  const administrator = await signIn(browser, 'admin@madar.tv');
   const data = await (await administrator.page.request.get('/api/v1/data')).json();
-  const original = data.collections.users.find((row: any) => row.d.email === 'journalist@akhbar.tv');
+  const original = data.collections.users.find((row: any) => row.d.email === 'journalist@madar.tv');
   const change = async (value: any, version: number) => administrator.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'users', op: 'upsert', id: original.id, d: value, baseV: version }] } });
   const updated = await (await change({ ...original.d, customPermissions: ['!news.create', 'news.review'] }, original.v)).json();
   expect(updated.results[0].ok).toBe(true);
   try {
-    const journalist = await signIn(browser, 'journalist@akhbar.tv');
+    const journalist = await signIn(browser, 'journalist@madar.tv');
     await expect(journalist.page.getByTestId('my-news')).toHaveCount(0);
     await expect(journalist.page.getByTestId('my-review')).toBeVisible();
     await journalist.close();
@@ -112,9 +112,9 @@ test('custom permission overrides determine work sections instead of the default
 });
 
 test('operational readiness warnings remain visible despite a hidden-section preference', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
-  const adminId = data.collections.users.find((row: any) => row.d.email === 'admin@akhbar.tv').id;
+  const adminId = data.collections.users.find((row: any) => row.d.email === 'admin@madar.tv').id;
   const timezone = data.collections.settings[0].d.defaultTimezone.split(/[\s(]/)[0];
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, calendar: 'gregory', numberingSystem: 'latn' }).format(new Date());
   const seed = data.collections.episodes[0].d;
@@ -133,7 +133,7 @@ test('operational readiness warnings remain visible despite a hidden-section pre
 });
 
 test('department request rows open the exact request and unavailable targets fall back', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'requests', op: 'upsert', id: 'daily-focus-request', d: { type: REQUEST_TYPES[0].id, departmentId: REQUEST_TYPES[0].departmentId, title: 'Daily focused request', details: 'Prepare the material', priority: 'NORMAL' } }] } });
   expect((await response.json()).results[0].ok).toBe(true);
   await page.reload();
@@ -147,7 +147,7 @@ test('department request rows open the exact request and unavailable targets fal
 });
 
 test('returned bulletin work opens the exact story rather than only its bulletin', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const send = async (ops: any[]) => {
     const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops } });
     for (const result of (await response.json()).results) expect(result.ok).toBe(true);

@@ -86,8 +86,8 @@ it.runIf(ROOT!==undefined)('restores one PostgreSQL training acknowledgement and
     db.writeRow('roster','academy-pg-incoming',{id:'academy-pg-incoming',departmentId:'newsroom',userId:'usr-6',
       date:day,shift:'EVENING',startTime:rosterStart.slice(11,16),endTime:rosterEnd.slice(11,16)},0,null);
     const [admin,supervisor,author,recipient,outsider]=await Promise.all([
-      loginAgent(app,'admin@akhbar.tv'),loginAgent(app,'editor@akhbar.tv'),loginAgent(app,'journalist@akhbar.tv'),
-      loginAgent(app,'reporter@akhbar.tv'),loginAgent(app,'producer@akhbar.tv'),
+      loginAgent(app,'admin@madar.tv'),loginAgent(app,'editor@madar.tv'),loginAgent(app,'journalist@madar.tv'),
+      loginAgent(app,'reporter@madar.tv'),loginAgent(app,'producer@madar.tv'),
     ]);
     const air=()=>[...db.listCollection('onAir'),...db.listCollection('offlineAirSessions'),...db.listCollection('broadcastState')];
     const airBefore=air();
@@ -121,7 +121,7 @@ it.runIf(ROOT!==undefined)('restores one PostgreSQL training acknowledgement and
     const socket=transport;
     await new Promise<void>((resolve,reject)=>socket.once('error',reject).listen(0,'127.0.0.1',resolve));
     const onSocket=request.agent(socket);
-    await post(onSocket,'/api/v1/auth/login',{email:'reporter@akhbar.tv',password:DEMO_PASSWORD}).expect(200);
+    await post(onSocket,'/api/v1/auth/login',{email:'reporter@madar.tv',password:DEMO_PASSWORD}).expect(200);
     await expect(post(onSocket,ack,{note:'إقرار تدريبي واحد'}).then(response=>response.status))
       .rejects.toMatchObject({code:'ECONNRESET'});
     expect(disconnected).toBe(true);
@@ -179,8 +179,8 @@ it.runIf(ROOT!==undefined)('restores one PostgreSQL training acknowledgement and
     expect(receipts()).toEqual([accepted]);
     expect(db.listCollection('auditLogs').filter(row=>row.d.actionType==='DB_RESTORE'&&row.d.targetId===fileName)).toHaveLength(1);
 
-    const restoredRecipient=await loginAgent(app,'reporter@akhbar.tv');
-    const restoredOutsider=await loginAgent(app,'producer@akhbar.tv');
+    const restoredRecipient=await loginAgent(app,'reporter@madar.tv');
+    const restoredOutsider=await loginAgent(app,'producer@madar.tv');
     for(let i=0;i<2;i++){
       const replay=(await post(restoredRecipient,ack,{note:'إعادة لا تُسجّل من جديد'}).expect(200)).body.receipt;
       expect(replay).toEqual(accepted.d);

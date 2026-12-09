@@ -185,7 +185,7 @@ it('rechecks work-log report and Excel authority after another client revokes th
         createdAt: at, status: 'approved', title, templateId: 'daily', templateSnapshot: { title, fields: [] }, values: {} }, 0, employee.id);
     }
     const before = db.listCollection('workLogEntries');
-    const [manager, admin] = await Promise.all([loginAgent(app, supervisor.d.email), loginAgent(app, 'admin@akhbar.tv')]);
+    const [manager, admin] = await Promise.all([loginAgent(app, supervisor.d.email), loginAgent(app, 'admin@madar.tv')]);
     const api = '/api/v1/work-log';
     const headers = { 'X-NRCS-Client': 'web' };
     const filters = { departmentId, from: day, to: day };

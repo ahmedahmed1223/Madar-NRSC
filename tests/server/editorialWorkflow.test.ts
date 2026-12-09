@@ -5,7 +5,7 @@ let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); });
 afterEach(() => server.close());
 it('review threads stamp actors and replies must match the entity', async () => {
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const row = server.db.listCollection('news')[0];
   const input = { id: 'review-test', collection: 'news', entityId: row.id, field: 'content', baseVersion: row.d.updatedAt, quote: plainText(row.d.content).slice(0, 15), contextBefore: '', contextAfter: '', resolved: false, createdById: 'forged', createdAt: '1900' };
   const response = await editor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'reviewThreads', op: 'upsert', id: input.id, d: input }] });
@@ -15,12 +15,12 @@ it('review threads stamp actors and replies must match the entity', async () => 
   expect(saved.d.createdAt).not.toBe('1900');
   const reply = await editor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'comments', op: 'upsert', id: 'wrong-reply', d: { id: 'wrong-reply', threadId: input.id, target: { kind: 'news', id: 'other', title: 'other' }, text: 'رد', mentions: [] } }] });
   expect(reply.body.results[0].ok).toBe(false);
-  const viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
+  const viewer = await loginAgent(server.app, 'trainee@madar.tv');
   const resolve = await viewer.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'reviewThreads', op: 'upsert', id: input.id, baseV: saved.v, d: { ...saved.d, resolved: true } }] });
   expect(resolve.body.results[0].ok).toBe(false);
 });
 it('a linked task rejects invalid assignees and targets', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const send = (id: string, overrides: Record<string, string>) => admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
     c: 'tasks', op: 'upsert', id, d: { id, title: 'مهمة اختبارية', status: 'TODO', assigneeId: 'usr-3', ...overrides },
   }] });
@@ -32,7 +32,7 @@ it('a linked task rejects invalid assignees and targets', async () => {
 it('does not synchronize tasks to accounts without task permissions', async () => {
   const person = server.db.getRow('users', 'usr-3')!;
   server.db.writeRow('users', person.id, { ...person.d, customPermissions: ['!tasks.view', '!tasks.create_assign'] }, person.p, null);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   const before = await journalist.get('/api/v1/data');
   expect(before.body.collections.tasks).toEqual([]);
   server.db.writeRow('tasks', 'tsk-permission', { id: 'tsk-permission', title: 'مهمة اختبارية', status: 'TODO', assigneeId: 'usr-3' }, 0, null);
@@ -46,7 +46,7 @@ it('does not synchronize tasks to accounts without task permissions', async () =
   expect(attempt.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
 });
 it('authors cannot close their own review and anchors must refer to the saved revision', async () => {
-  const writer = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const writer = await loginAgent(server.app, 'journalist@madar.tv');
   const who = (await writer.get('/api/v1/auth/me')).body.user;
   const row = server.db.listCollection('news').find(r => r.d.authorId === who.id)!;
   server.db.writeRow('news', row.id, { ...row.d, status: 'DRAFT' }, row.p, null);

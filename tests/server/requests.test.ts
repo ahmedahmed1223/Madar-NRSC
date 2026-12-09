@@ -15,8 +15,8 @@ const row = (id: string) => server.db.getRow('requests', id)!;
 
 describe('requests between departments', () => {
   it('keeps the original deadline until the requester accepts the alternate', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const media = await loginAgent(server.app, 'media@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const media = await loginAgent(server.app, 'media@madar.tv');
     const id = 'req-alternate-deadline';
     const dueAt = new Date(Date.now() + 3600_000).toISOString();
     const alternate = new Date(Date.now() + 7200_000).toISOString();
@@ -31,8 +31,8 @@ describe('requests between departments', () => {
     expect(row(id).d.history.at(-1).note).toBe('اعتُمد الموعد البديل');
   });
   it('routes a montage request, and only the montage desk can take and finish it', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv'); // newsroom
-    const media = await loginAgent(server.app, 'media@akhbar.tv'); // montage department
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv'); // newsroom
+    const media = await loginAgent(server.app, 'media@madar.tv'); // montage department
     const created = await sync(journalist, [
       put({ id: 'req-1', type: 'MONTAGE', title: 'مونتاج تقرير القمة', status: 'DONE', requesterId: 'usr-9', departmentId: 'graphics', link: { kind: 'segment', episodeId: 'ep-101', segmentId: 'seg-x', title: 'تقرير' } }),
     ]);
@@ -64,19 +64,19 @@ describe('requests between departments', () => {
   });
 
   it('only the requester edits the details, and viewers cannot send requests', async () => {
-    const media = await loginAgent(server.app, 'media@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const media = await loginAgent(server.app, 'media@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     await sync(journalist, [put({ id: 'req-2', type: 'GRAPHICS', title: 'شارة الضيف', lines: ['د. خالد'] })]);
     const edit = await sync(media, [put({ ...row('req-2').d, title: 'عنوان آخر' }, row('req-2').v)]);
     expect(edit.body.results[0].code).toBe('FORBIDDEN');
-    const trainee = await loginAgent(server.app, 'trainee@akhbar.tv');
+    const trainee = await loginAgent(server.app, 'trainee@madar.tv');
     const denied = await sync(trainee, [put({ id: 'req-3', type: 'STUDIO', title: 'x' })]);
     expect(denied.body.results[0].code).toBe('FORBIDDEN');
   });
 
   it('takes a completion result only from available media at the time of the write', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const media = await loginAgent(server.app, 'media@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const media = await loginAgent(server.app, 'media@madar.tv');
     const id = 'req-current-delivery-media';
     expect((await sync(journalist, [put({ id, type: 'MONTAGE', title: 'Montage delivery' })])).body.results[0].ok).toBe(true);
 
@@ -115,7 +115,7 @@ describe('requests between departments', () => {
 
 describe('on-air readiness gate', () => {
   it('refuses READY_FOR_BROADCAST while a segment is not ready', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const ep = server.db.listCollection('episodes').find((e) => e.d.status !== 'READY_FOR_BROADCAST' && !e.d.deletedAt)!;
     const rundown = [
       { id: 'seg-a', title: 'تقرير بلا فيديو', segmentType: 'REPORT', scriptText: 'نص', durationSeconds: 60 },
@@ -139,7 +139,7 @@ describe('on-air readiness gate', () => {
 
 describe('requests addressed to a named colleague', () => {
   it('reaches only that person, who alone (or a desk chief) can take it', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const bad = await sync(producer, [put({ id: 'req-a0', type: 'FIELD', title: 'تقرير', addressedToId: 'usr-7' })]); // usr-7 is montage
     expect(bad.body.results[0].ok).toBe(false);
 
@@ -151,7 +151,7 @@ describe('requests addressed to a named colleague', () => {
     const notes = server.db.listCollection('notifications').filter((n) => n.d.title.includes('باسمك'));
     expect(notes.map((n) => n.d.userId)).toEqual(['usr-6']);
 
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv'); // usr-6
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv'); // usr-6
     const ok = await sync(reporter, [put({ ...r, status: 'ACCEPTED' }, row('req-a1').v)]);
     expect(ok.body.results[0].ok).toBe(true);
     expect(row('req-a1').d.assigneeId).toBe('usr-6');
@@ -160,7 +160,7 @@ describe('requests addressed to a named colleague', () => {
 
 describe('episode plan validation', () => {
   it('refuses a report assigned to nobody', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const ep = server.db.getRow('episodes', 'ep-101')!;
     const rundown = ep.d.rundown.map((s: any, i: number) => (i === 1 ? { ...s, report: { source: 'ASSIGNED' } } : s));
     const res = await sync(producer, [{ c: 'episodes', op: 'upsert', id: 'ep-101', d: { ...ep.d, rundown }, baseV: ep.v }]);

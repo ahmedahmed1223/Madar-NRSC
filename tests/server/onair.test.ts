@@ -18,11 +18,11 @@ describe('on-air mode', () => {
     const [s1, s2] = ep.d.rundown;
     const op = (d: any, baseV?: number) => ({ c: 'onAir', op: 'upsert', id: ep.id, d: { id: ep.id, episodeId: ep.id, ...d }, ...(baseV ? { baseV } : {}) });
 
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const denied = await sync(journalist, [op({ status: 'LIVE', currentSegmentId: s1.id })]);
     expect(denied.body.results[0].code).toBe('FORBIDDEN');
 
-    const control = await loginAgent(server.app, 'director@akhbar.tv'); // control department
+    const control = await loginAgent(server.app, 'director@madar.tv'); // control department
     const bad = await sync(control, [op({ status: 'LIVE', currentSegmentId: 'seg-not-here' })]);
     expect(bad.body.results[0].ok).toBe(false);
 
@@ -56,8 +56,8 @@ describe('on-air mode', () => {
 
 describe('on-air alerts', () => {
   it('control sends to departments; recipients can only acknowledge', async () => {
-    const control = await loginAgent(server.app, 'director@akhbar.tv');
-    const presenter = await loginAgent(server.app, 'presenter@akhbar.tv');
+    const control = await loginAgent(server.app, 'director@madar.tv');
+    const presenter = await loginAgent(server.app, 'presenter@madar.tv');
     const sent = await sync(control, [{ c: 'cues', op: 'upsert', id: 'cue-1', d: { id: 'cue-1', targetDepartmentIds: ['presenters'], message: 'دقيقة واحدة', level: 'standby', fromId: 'usr-x' } }]);
     expect(sent.body.results[0].ok).toBe(true);
     const cue = server.db.getRow('cues', 'cue-1')!;
@@ -74,10 +74,10 @@ describe('on-air alerts', () => {
   });
 
   it('delivers an instruction only to the selected presenter and studio, and drops stale sends', async () => {
-    const control = await loginAgent(server.app, 'director@akhbar.tv');
-    const presenter = await loginAgent(server.app, 'presenter@akhbar.tv');
-    const studio = await loginAgent(server.app, 'crew@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const control = await loginAgent(server.app, 'director@madar.tv');
+    const presenter = await loginAgent(server.app, 'presenter@madar.tv');
+    const studio = await loginAgent(server.app, 'crew@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const episodeId = server.db.listCollection('episodes')[0].id;
     const cue = { episodeId, targetUserId: 'usr-5', targetDepartmentIds: ['studio'], message: 'اختصر خلال 30 ث', level: 'urgent' };
     const op = (id: string, ms: number) => ({ c: 'cues', op: 'upsert', id, d: { ...cue, id, expiresAt: new Date(Date.now() + ms).toISOString() } });

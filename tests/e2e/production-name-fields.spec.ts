@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn, openNav } from './helpers';
 test.use({ actionTimeout: 10_000 });
 test('program uses staff and resources while bulletins keep production-list suggestions', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const token = Date.now();
   const external = `مذيع للقوائم ${token}`;
   const sameName = `اسمان متطابقان ${token}`;
@@ -77,7 +77,7 @@ test('program uses staff and resources while bulletins keep production-list sugg
 });
 
 test('explicitly unassigned program survives reopening and does not assign the episode creator', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const title = 'برنامج خيارات الإنتاج ' + Date.now();
   const episode = 'حلقة بلا طاقم أو استديو ' + Date.now();
   const data = async () => (await page.request.get('/api/v1/data')).json();

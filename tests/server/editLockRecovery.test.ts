@@ -6,8 +6,8 @@ it('revokes only the reviewed lease and blocks a delayed heartbeat and save', as
   const server = await createTestServer();
   const headers = { 'X-NRCS-Client': 'web' };
   try {
-    const manager = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const manager = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const { id: entityId, d: news, v: newsVersion } = server.db.listCollection('news')[0];
     const id = 'news:' + entityId;
     const reply = async (agent: typeof editor, op: object) => {
@@ -51,8 +51,8 @@ it('keeps two production duties independently assigned inside the same bulletin'
   const server = await createTestServer();
   const headers = { 'X-NRCS-Client': 'web' };
   try {
-    const manager = await loginAgent(server.app, 'admin@akhbar.tv');
-    const authors = ['editor@akhbar.tv', 'producer@akhbar.tv'].map(mail => server.db.getCredentialsByEmail(mail)!.userId);
+    const manager = await loginAgent(server.app, 'admin@madar.tv');
+    const authors = ['editor@madar.tv', 'producer@madar.tv'].map(mail => server.db.getCredentialsByEmail(mail)!.userId);
     const stories = server.db.listCollection('bulletinStories').filter(row => row.d.bulletinId === 'bul-demo-main');
     expect(stories.length).toBeGreaterThan(1);
     const create = (index: number, productionDuty: string) => {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openSettingsSection, signIn } from './helpers';
 
 test('daily work comes first and a large editorial queue can be browsed from the dashboard', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
@@ -53,7 +53,7 @@ test('daily work comes first and a large editorial queue can be browsed from the
 });
 
 test('settings search offers keyboard traversal and opens the selected settings on mobile', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = admin;
   try {
     await page.goto('/settings');
@@ -79,7 +79,7 @@ test('settings search offers keyboard traversal and opens the selected settings 
 });
 
 test('a bulletin can be filtered by Arabic title and status, then its story saved with mobile actions', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/bulletins');
     const date = await page.getByLabel('التاريخ', { exact: true }).inputValue();
@@ -125,7 +125,7 @@ test('a bulletin can be filtered by Arabic title and status, then its story save
 });
 
 test('the producer reaches the preparation steps first and saves from the script panel', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'producer@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/episodes');
     await page.getByRole('button', { name: 'فتح مساحة العمل', exact: true }).last().click();

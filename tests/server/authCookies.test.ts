@@ -31,7 +31,7 @@ describe('session cookies in HTTP and HTTPS deployments', () => {
     const server = await createTestServer({ REMEMBER_SESSION_DAYS: '7' });
     try {
       const signIn = (rememberMe?: boolean) => request(server.app).post('/api/v1/auth/login')
-        .set('X-NRCS-Client', 'web').send({ email: 'editor@akhbar.tv', password: DEMO_PASSWORD, rememberMe });
+        .set('X-NRCS-Client', 'web').send({ email: 'editor@madar.tv', password: DEMO_PASSWORD, rememberMe });
       const temporary = await signIn();
       expect(temporary.status).toBe(200);
       expect(temporary.headers['set-cookie'][0]).not.toMatch(/Max-Age|Expires/i);

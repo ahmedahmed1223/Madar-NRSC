@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('a station settings draft from before palettes recovers and can be discarded', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   await openNav(page, 'الإعدادات');
   await page.getByRole('button', { name: /المؤسسة والفريق/ }).click();
   const before = await page.locator('#station-name-input').inputValue();
@@ -24,7 +24,7 @@ test('a station settings draft from before palettes recovers and can be discarde
 });
 
 test('settings sections fit desktop and mobile and device preferences apply', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   await openNav(page, 'الإعدادات');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -52,7 +52,7 @@ test('settings sections fit desktop and mobile and device preferences apply', as
 });
 
 test('an administrator can save one of the organization palettes and keep night mode', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'المؤسسة والفريق');
@@ -83,7 +83,7 @@ test('an administrator can save one of the organization palettes and keep night 
 });
 
 test('station timezone changes the clock and entered dates, and persists after reload', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   await openNav(page, 'الإعدادات');
   await page.getByRole('button', { name: /المؤسسة والفريق/ }).click();
   const timezone = page.getByLabel('المنطقة الزمنية', { exact: true });
@@ -118,7 +118,7 @@ test('station timezone changes the clock and entered dates, and persists after r
 });
 
 test('settings search opens editorial defaults and defaults reach new stories', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   await openNav(page, 'الإعدادات');
   await page.getByRole('searchbox', { name: 'البحث في الإعدادات' }).fill('العاجل');
   await page.getByRole('button', { name: /الأخبار والتحرير/ }).last().click();
@@ -132,7 +132,7 @@ test('settings search opens editorial defaults and defaults reach new stories', 
 });
 
 test('rejected settings save keeps entered values and does not announce success', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   await openNav(page, 'الإعدادات');
   await openSettingsSection(page, 'المؤسسة والفريق');
   await page.locator('#station-name-input').fill('اسم لم يؤكد حفظه');
@@ -159,7 +159,7 @@ test('rejected settings save keeps entered values and does not announce success'
 });
 
 test('editorial settings stay local until save, cancel restores them and leaving warns', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const persisted = async () => {
     const response = await page.request.get('/api/v1/data');
     expect(response.ok()).toBe(true);
@@ -206,7 +206,7 @@ test('editorial settings stay local until save, cancel restores them and leaving
 });
 
 test('cancelling a new category or source clears the input without creating a record', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await openNav(page, 'الإعدادات');
     const cases = [

@@ -10,7 +10,7 @@ const newRule = { event: 'task.blocked', conditions: [], actions: ['department_e
 
 for (const width of [390, 1440]) {
   test(`compares and restores a private disabled draft without running it (${width})`, async ({ browser }) => {
-    const user = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
+    const user = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
     const { page } = user;
     const draft = endpoint + '/' + randomUUID();
     const draftId = draft.split('/').at(-1)!;
@@ -38,7 +38,7 @@ for (const width of [390, 1440]) {
         else await route.fulfill({ response });
       });
       if (width === 1440) {
-        const foreign = await signIn(browser, 'producer@akhbar.tv');
+        const foreign = await signIn(browser, 'producer@madar.tv');
         try {
           const attemptedRestore = { fromRevision: 1, expectedRevision: 2, requestId: randomUUID() };
           const response = await foreign.page.request.post(draft + '/restore', { headers, data: attemptedRestore });
@@ -102,7 +102,7 @@ for (const width of [390, 1440]) {
 }
 
 test('masks private draft comparison when a successful restore reply is followed by a workspace switch', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const draftId = randomUUID();
     const draft = endpoint + '/' + draftId;

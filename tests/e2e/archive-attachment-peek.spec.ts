@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('task attachment quick peek keeps scope, keyboard focus and a separately opened source', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const id = 'task-attachment-peek';
   const taskTitle = 'مهمة معاينة المرفق التجريبية';
   const base = '/api/v1/media-archive/attachments/tasks/' + id;

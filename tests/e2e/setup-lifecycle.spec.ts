@@ -204,7 +204,7 @@ test('first setup, institutional administrator and demo cleanup use the saved or
     await page.goto('/');
     await page.getByRole('button', { name: 'بدء إعداد النظام' }).click();
     await expect(page.getByText(/اختر حساب مدير النظام من حسابات التجربة/)).toBeVisible();
-    await page.getByRole('list', { name: 'حسابات التجربة' }).getByRole('button').filter({ hasText: 'admin@akhbar.tv' }).click();
+    await page.getByRole('list', { name: 'حسابات التجربة' }).getByRole('button').filter({ hasText: 'admin@madar.tv' }).click();
     const wizard = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
     const name = wizard.getByLabel('اسم المؤسسة *');
     await expect(name).not.toHaveValue('');

@@ -33,7 +33,7 @@ it('returns only active Dropbox team members and paginates without storing suppl
     }
   });
   vi.stubGlobal('fetch', fetchMock);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const fetchPage = (cursor?: string) => admin.post(endpoint).set('X-NRCS-Client', 'web').send({ ...credentials, cursor });
 
   const first = await fetchPage();
@@ -51,11 +51,11 @@ it('restricts directory access to storage administrators and explains the Dropbo
     ? Response.json({ access_token: 'temporary-access-token', expires_in: 14400 })
     : Response.json({ error_summary: 'missing_scope/' }, { status: 401 }));
   vi.stubGlobal('fetch', fetchMock);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   expect((await request(server.app).post(endpoint).set('X-NRCS-Client', 'web').send(credentials)).status).toBe(401);
   expect((await journalist.post(endpoint).set('X-NRCS-Client', 'web').send(credentials)).status).toBe(403);
   expect(fetchMock).not.toHaveBeenCalled();
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const missing = await admin.post(endpoint).set('X-NRCS-Client', 'web').send(credentials);
   expect(missing.status).toBe(400);
   expect(missing.body.error).toContain('members.read');

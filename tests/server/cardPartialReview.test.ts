@@ -11,9 +11,9 @@ beforeAll(async () => {
   server = await createTestServer();
   const account = server.db.getRow('users', 'usr-10')!;
   server.db.writeRow('users', account.id, { ...account.d, role: 'QUALITY', departmentId: 'quality' }, account.p, null);
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  worker = await loginAgent(server.app, 'journalist@akhbar.tv');
-  reviewer = await loginAgent(server.app, 'crew@akhbar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
+  worker = await loginAgent(server.app, 'journalist@madar.tv');
+  reviewer = await loginAgent(server.app, 'crew@madar.tv');
 });
 afterAll(() => server.close());
 
@@ -135,7 +135,7 @@ describe('partial review and revision', () => {
     const editorAccount = server.db.getRow('users', 'usr-2')!;
     server.db.writeRow('users', adminAccount.id, { ...adminAccount.d, stationId: 'gaza' }, adminAccount.p, null);
     server.db.writeRow('users', editorAccount.id, { ...editorAccount.d, stationId: 'beirut', managedStationIds: [], managedGroupIds: [] }, editorAccount.p, null);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     try {
       const id = 'gaza-partial-review';
       expect(await save(admin, id, {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('current editor opens a legacy no-flag update as an editable draft beside the unchanged v1', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const id = 'legacy-visible-draft';
     const template = { id, name: 'اسم القالب المنشور أولًا', kind: 'NEWS', track: 'news', priority: 'NORMAL',

@@ -3,7 +3,7 @@ import { stationsOf } from '../../src/shared/stations';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('administrator builds a hierarchy, distinguishes local desks and moves a branch', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const added = new Set<string>();
   const pointId = 'department-chart-field';

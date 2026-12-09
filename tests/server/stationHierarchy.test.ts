@@ -14,7 +14,7 @@ const stations: Station[] = [
 it('moves a branch without changing station IDs, recomputes scoped reports, and invalidates the old projection', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const saveStations = async (next: Station[]) => {
       const row = server.db.getRow('settings', 'singleton')!;
       const response = await admin.post('/api/v1/data/sync').set(H).send({
@@ -29,18 +29,18 @@ it('moves a branch without changing station IDs, recomputes scoped reports, and 
       server.db.writeRow('users', user.id, { ...user.d, stationId, ...(role ? { role, customRoleId: undefined } : {}) }, user.p, null);
       return user.id;
     };
-    setStation('editor@akhbar.tv', 'beirut', 'STATION_MANAGER');
-    setStation('journalist@akhbar.tv', 'istanbul', 'STATION_MANAGER');
-    const authorId = setStation('reporter@akhbar.tv', 'field-test');
+    setStation('editor@madar.tv', 'beirut', 'STATION_MANAGER');
+    setStation('journalist@madar.tv', 'istanbul', 'STATION_MANAGER');
+    const authorId = setStation('reporter@madar.tv', 'field-test');
     const timestamp = new Date().toISOString();
     server.db.writeRow('news', 'station-field-news', {
       id: 'station-field-news', title: 'خبر النقطة', categoryId: 'station-field-fixture', authorId,
       status: 'PUBLISHED', createdAt: timestamp, updatedAt: timestamp,
     }, 0, null);
 
-    const beirut = await loginAgent(server.app, 'editor@akhbar.tv');
-    const istanbul = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const beirut = await loginAgent(server.app, 'editor@madar.tv');
+    const istanbul = await loginAgent(server.app, 'journalist@madar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const assign = async (agent: typeof beirut, id: string) => {
       const response = await agent.post('/api/v1/data/sync').set(H).send({
         ops: [{ c: 'tasks', op: 'upsert', id, d: { id, title: 'تكليف ميداني', assigneeId: authorId, priority: 'NORMAL', status: 'TODO' } }],

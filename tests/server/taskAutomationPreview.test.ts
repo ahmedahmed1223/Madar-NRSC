@@ -33,7 +33,7 @@ afterEach(() => {
 it('rejects anonymous and read-only sessions before a task lookup, even with claimed permissions', async () => {
   const getRow = vi.spyOn(server.db, 'getRow');
   expect((await post(request(server.app))).status).toBe(401);
-  const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const reporter = await loginAgent(server.app, 'reporter@madar.tv');
   const denied = await post(reporter, { ...input, canSimulateRules: true, actorId: 'usr-1' });
   expect(denied.status).toBe(403);
   expect(denied.body.code).toBe('FORBIDDEN');
@@ -41,7 +41,7 @@ it('rejects anonymous and read-only sessions before a task lookup, even with cla
 });
 
 it('reads only trusted facts, evaluates at server time, and does not write or enqueue', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   server.db.writeRow('tasks', 'preview-future', {
     ...task, id: 'preview-future', dueDate: '2099-01-01T08:00:00Z',
   }, 0, null);
@@ -73,7 +73,7 @@ it('reads only trusted facts, evaluates at server time, and does not write or en
 });
 
 it('rejects client timestamps, invented snapshots, and invalid rule shapes before lookup', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const getRow = vi.spyOn(server.db, 'getRow');
   const attempts = [
     { ...input, occurredAt: '2099-01-01T00:00:00Z' },
@@ -90,8 +90,8 @@ it('rejects client timestamps, invented snapshots, and invalid rule shapes befor
 });
 
 it('does not distinguish out-of-scope, trashed, and missing task IDs; revocation affects the next request', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const manager = await loginAgent(server.app, 'producer@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const manager = await loginAgent(server.app, 'producer@madar.tv');
   const current = server.db.getRow('settings', 'singleton')!;
   const update = (moduleAccess: object) => {
     const settings = server.db.getRow('settings', current.id)!;

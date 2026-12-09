@@ -4,7 +4,7 @@ import { stationsOf } from '../../src/shared/stations';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('station actions in the map preview and cancel changes before committing them', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const readSettings = async () => (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
   const original = await readSettings();
@@ -72,7 +72,7 @@ test('station actions in the map preview and cancel changes before committing th
 });
 
 test('department chart reviews ordering and deletion and can discard the draft', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const readSettings = async () => (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
   const original = await readSettings();

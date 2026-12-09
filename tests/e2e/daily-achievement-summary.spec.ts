@@ -15,8 +15,8 @@ async function record(page: Page, date: string, title: string) {
 }
 
 test('personal daily summary uses authorized own records and edits or dismisses without a work-log write', async ({ browser }) => {
-  const employee = await signIn(browser, 'journalist@akhbar.tv');
-  const second = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const employee = await signIn(browser, 'journalist@madar.tv');
+  const second = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const today = await stationDay(employee.page);
     const own = await record(employee.page, today, 'إنجاز خاص بالأول لاختبار الملخص');
@@ -77,7 +77,7 @@ test('personal daily summary uses authorized own records and edits or dismisses 
 });
 
 test('shows retry and empty states without inventing a daily summary', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     let read = 0;
     await page.route('**/api/v1/work-log/daily-summary', route => {
@@ -100,7 +100,7 @@ test('shows retry and empty states without inventing a daily summary', async ({ 
 
 
 test('compact landscape keeps primary recording actionable before the optional personal summary', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 844, height: 390 } });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 844, height: 390 } });
   try {
     await page.goto('/work-log');
     const add = page.getByRole('button', { name: 'إضافة إنجاز', exact: true });
@@ -123,8 +123,8 @@ test('compact landscape keeps primary recording actionable before the optional p
 });
 
 test('a supervisor correction invalidates a rendered personal suggestion without recording the stale decision', async ({ browser }) => {
-  const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
-  const supervisor = await signIn(browser, 'admin@akhbar.tv');
+  const employee = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
+  const supervisor = await signIn(browser, 'admin@madar.tv');
   const { page } = employee;
   const title = 'إنجاز قبل تصحيح المشرف';
   const replacement = 'إنجاز بعد تصحيح المشرف';
@@ -191,7 +191,7 @@ test('a supervisor correction invalidates a rendered personal suggestion without
 });
 
 test('keyboard rejection restores focus when the next animation frame is deferred', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const title = 'إنجاز لاختبار استعادة التركيز';
     await record(page, await stationDay(page), title);

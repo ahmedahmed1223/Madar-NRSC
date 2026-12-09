@@ -7,7 +7,7 @@ const headers = { 'X-NRCS-Client': 'web' };
 const name = 'معاينة مسودات قواعد المهام';
 
 test('replays the selected private version against a scoped task without any side effects', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const { page } = admin;
   const draft = randomUUID();
   const taskId = 'e2e-task-rule-preview';
@@ -60,7 +60,7 @@ test('replays the selected private version against a scoped task without any sid
 });
 
 test('does not expose draft browsing or call the draft API for ordinary assigned staff', async ({ browser }) => {
-  const staff = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const staff = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
   const { page } = staff;
   const requests: string[] = [];
   try {

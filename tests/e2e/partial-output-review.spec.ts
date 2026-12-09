@@ -21,8 +21,8 @@ test('mobile partial return retries safely and preserves both versions through f
       await page.context().close();
     }
   };
-  const manager = 'editor@akhbar.tv';
-  const worker = 'journalist@akhbar.tv';
+  const manager = 'editor@madar.tv';
+  const worker = 'journalist@madar.tv';
 
   await as(manager, 1440, async page => {
     const card = {

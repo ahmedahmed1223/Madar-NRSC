@@ -11,7 +11,7 @@ const probe = (db: NewsroomDatabase) => db.listCollection('auditLogs').filter(ro
 
 async function fixture(server: Awaited<ReturnType<typeof createTestServer>>) {
   const { db, app } = server;
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const draftId = randomUUID();
   const action = { event: 'task.blocked', conditions: [], actions: ['department_escalation'] };
   const save = (expectedRevision: number, rule = action) => admin.post('/api/v1/task-rule-drafts/' + draftId + '/versions').set(web)

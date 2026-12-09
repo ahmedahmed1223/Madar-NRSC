@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 test('an administrator can schedule a database switch and cancel it before restart', async ({ browser }) => {
   test.skip(!process.env.POSTGRES_URL, 'Requires a configured disposable PostgreSQL connection');
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/database');
     const engine = page.getByLabel('المحرك بعد إعادة التشغيل');

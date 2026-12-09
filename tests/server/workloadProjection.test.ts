@@ -18,7 +18,7 @@ it('projects every readable work item, including archived news outside bootstrap
     // `updatedAt` lives in the payload; archive retention is based on the entity index column.
     (server.db as any).db.prepare("UPDATE entities SET updated_at = ? WHERE collection = 'news' AND id LIKE 'workload-archive-%'")
       .run('2024-01-01T10:00:00.000Z');
-    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const agent = await loginAgent(server.app, 'admin@madar.tv');
     const bootstrap = await agent.get('/api/v1/data');
     expect(bootstrap.body.collections.news.some((row: any) => row.id === 'workload-archive-124')).toBe(false);
     const projection = await agent.get('/api/v1/data/workload-summary');
@@ -38,7 +38,7 @@ it('keeps the workload projection within assigned-only visibility and rejects di
     server.db.writeRow('tasks', 'projection-task-other', { id: 'projection-task-other', title: 'مهمة زميل', status: 'TODO', assigneeId: 'usr-2' }, -9, null);
     server.db.writeRow('productionCards', 'projection-card-own', { id: 'projection-card-own', title: 'تكليفي', kind: 'REPORT', status: 'OPEN', ownerId: worker.id, steps: [{ id: 'my-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: worker.id, complexity: 1, estimateMinutes: 0 }] }, -10, null);
     server.db.writeRow('productionCards', 'projection-card-other', { id: 'projection-card-other', title: 'تكليف زميل', kind: 'REPORT', status: 'OPEN', ownerId: 'usr-2', steps: [{ id: 'their-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: 'usr-2', complexity: 1, estimateMinutes: 100 }] }, -9, null);
-    const workerAgent = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const workerAgent = await loginAgent(server.app, 'reporter@madar.tv');
     const projection = await workerAgent.get('/api/v1/data/workload-summary');
     expect(projection.status).toBe(200);
     expect(projection.body.items.map((row: any) => row.key)).toContain('task:projection-task-own');
@@ -50,7 +50,7 @@ it('keeps the workload projection within assigned-only visibility and rejects di
 
     const settings = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', 'singleton', { ...settings.d, moduleAccess: { ...(settings.d.moduleAccess || {}), reports: { mode: 'disabled' } } }, settings.p, null);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     expect((await admin.get('/api/v1/data/workload-summary')).status).toBe(403);
   } finally { server.close(); }
 });

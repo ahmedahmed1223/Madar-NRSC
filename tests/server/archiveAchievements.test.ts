@@ -36,7 +36,7 @@ it('validates an archive achievement page, signs only the logged-in user, and di
   vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
   const server = await createTestServer();
   try {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const base = '/api/v1/media-archive';
     const path = base + '/achievements?' + requested;
     const caps = (await editor.get(base + '/capabilities').expect(200)).body;

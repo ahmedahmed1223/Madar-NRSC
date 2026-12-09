@@ -11,7 +11,7 @@ async function rows(page: Page) {
 }
 
 test('substituting a guest updates the booking and rundown in one confirmed save', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   let release = () => {};
   try {
     const data = await rows(page);
@@ -91,7 +91,7 @@ test('substituting a guest updates the booking and rundown in one confirmed save
 });
 
 test('mobile producer follows the preparation checklist and confirms the linked studio booking', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, errors, close } = await signIn(browser, 'producer@madar.tv', { viewport: { width: 390, height: 844 } });
   let release = () => {};
   try {
     const data = await rows(page);
@@ -142,7 +142,7 @@ test('mobile producer follows the preparation checklist and confirms the linked 
 
     await page.getByRole('button', { name: 'تكليف متابعة الحلقة' }).click();
     await form.getByLabel('عنوان التكليف').fill('مراجعة أسئلة الضيف البديل');
-    const colleague = data.users.find((row: any) => row.d.email === 'journalist@akhbar.tv');
+    const colleague = data.users.find((row: any) => row.d.email === 'journalist@madar.tv');
     await form.getByRole('combobox', { name: 'المسؤول عن التكليف', exact: true }).selectOption(colleague.id);
     await form.getByLabel('موعد التسليم').fill('2036-06-15T09:00');
     await form.getByRole('button', { name: 'حفظ التكليف' }).click();
@@ -162,8 +162,8 @@ test('mobile producer follows the preparation checklist and confirms the linked 
 });
 
 test('media queue shows departmental work and reports delivery only after the request is confirmed', async ({ browser }) => {
-  const requester = await signIn(browser, 'producer@akhbar.tv');
-  const { page, errors, close } = await signIn(browser, 'media@akhbar.tv');
+  const requester = await signIn(browser, 'producer@madar.tv');
+  const { page, errors, close } = await signIn(browser, 'media@madar.tv');
   let release = () => {};
   try {
     const requestId = 'phase-three-montage';

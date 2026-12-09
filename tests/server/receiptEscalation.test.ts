@@ -9,7 +9,7 @@ it('keeps an actual urgent assignment unqueued when escalation is not configured
   vi.stubEnv('MADAR_RECEIPT_ESCALATION', '');
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const assignee = server.db.getRow('users', 'usr-3')!;
     server.db.writeRow('users', assignee.id, { ...assignee.d, stationId: 'gaza', departmentId: 'newsroom' }, assignee.p, null);
     const result = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
@@ -36,8 +36,8 @@ it('escalates only opted-in unacknowledged urgent assignments once to the curren
   const clock = postgres ? Date.now() : Date.parse('2026-10-11T20:58:00.000Z'); // Gaza: 23:58 and crosses midnight.
   if (!postgres) vi.useFakeTimers({ toFake: ['Date'], now: clock });
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const worker = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const worker = await loginAgent(server.app, 'journalist@madar.tv');
     const settings = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', settings.id, { ...settings.d, defaultTimezone: postgres ? 'UTC' : 'Asia/Gaza' }, settings.p, null);
     for (const [id, stationId] of [['usr-1', 'beirut'], ['usr-2', station], ['usr-3', station]]) {
@@ -102,7 +102,7 @@ it('consumes a closed assignment once without attempting an escalation, includin
   vi.useFakeTimers({ toFake: ['Date'], now: clock });
   let notify: ReturnType<typeof vi.spyOn> | undefined;
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const assignee = server.db.getRow('users', 'usr-3')!;
     server.db.writeRow('users', assignee.id, { ...assignee.d, stationId, departmentId }, assignee.p, null);
     const result = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
@@ -157,8 +157,8 @@ it('uses a real handover receipt, stops on ambiguous supervisors, and waits for 
   vi.useFakeTimers({ toFake: ['Date'], now: clock });
   vi.stubEnv('MADAR_RECEIPT_ESCALATION', JSON.stringify([{ kind: 'handover', stationId: 'gaza', departmentId: 'newsroom', graceMinutes: 5 }]));
   try {
-    const author = await loginAgent(server.app, 'admin@akhbar.tv');
-    const recipient = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const author = await loginAgent(server.app, 'admin@madar.tv');
+    const recipient = await loginAgent(server.app, 'journalist@madar.tv');
     const settings = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', settings.id, { ...settings.d, defaultTimezone: 'Asia/Gaza' }, settings.p, null);
     for (const id of ['usr-1', 'usr-2', 'usr-3', 'usr-4']) {

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('queues multiple encrypted files offline, retains pause on reload, and resumes without duplicates', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', {
+  const { page, close } = await signIn(browser, 'reporter@madar.tv', {
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const connection = page.context();

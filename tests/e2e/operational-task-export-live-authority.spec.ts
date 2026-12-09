@@ -31,14 +31,14 @@ type TraceWindow = Window & { csvBlobs?: Promise<string>[]; printAttempts?: numb
 const num = (value: number) => new Intl.NumberFormat('ar').format(value);
 
 test('two real station scopes: reviewed CSV and print agree and a revoked role cannot export its old snapshot', async ({ browser }, testInfo) => {
-	const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+	const admin = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
 	const initial = await data(admin.page);
 	const stations = [
 		{ id: 'gaza', name: 'غزة', isMain: true },
 		{ id: stationA, name: 'الموقع الأول', linkedIds: [stationB] },
 		{ id: stationB, name: 'الموقع الثاني', linkedIds: [] },
 	];
-	const editor = (initial.users as Row[]).find(row => row.d.email === 'editor@akhbar.tv')!;
+	const editor = (initial.users as Row[]).find(row => row.d.email === 'editor@madar.tv')!;
 	await write(admin.page, [
 		put('settings', initial.settings[0], { stations }),
 		put('users', editor, { role: 'STATION_MANAGER', stationId: stationA, customRoleId: undefined }),
@@ -63,7 +63,7 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 	const completed = ((await data(admin.page)).tasks as Row[]).find(item => item.id === timingTask)!;
 	const endedAt = (completed.d.execution as { endedAt: string }).endedAt;
 	expect(Number.isFinite(Date.parse(endedAt))).toBe(true);
-	const reader = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+	const reader = await signIn(browser, 'editor@madar.tv', { serviceWorkers: 'block' });
 	const page = reader.page;
 	try {
 		await page.addInitScript(() => {

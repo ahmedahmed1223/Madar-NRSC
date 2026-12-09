@@ -10,8 +10,8 @@ test.use({ trace: 'off' });
 
 const handovers = '/api/v1/shift-handovers';
 const routePath = '/roster/handover';
-const ownerEmail = 'journalist@akhbar.tv';
-const otherEmail = 'editor@akhbar.tv';
+const ownerEmail = 'journalist@madar.tv';
+const otherEmail = 'editor@madar.tv';
 const logout = '/api/v1/auth/logout';
 
 function fixtureDatabase(baseURL: string, fixtureDir: string) {

@@ -32,7 +32,7 @@ describe('episodes.delete', () => {
   });
 
   it('a preparer and a director can edit an episode but not delete it', async () => {
-    const preparer = await loginAs('usr-3', 'journalist@akhbar.tv', 'PREPARER');
+    const preparer = await loginAs('usr-3', 'journalist@madar.tv', 'PREPARER');
     let ep = liveEpisode();
     const edit = await sync(preparer, [{ c: 'episodes', op: 'upsert', id: ep.id, d: { ...ep.d, description: 'تعديل المعدّة' }, baseV: ep.v }]);
     expect(edit.body.results[0].ok).toBe(true);
@@ -42,7 +42,7 @@ describe('episodes.delete', () => {
     const hard = await sync(preparer, [{ c: 'episodes', op: 'delete', id: ep.id }]);
     expect(hard.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
 
-    const director = await loginAs('usr-10', 'crew@akhbar.tv', 'DIRECTOR');
+    const director = await loginAs('usr-10', 'crew@madar.tv', 'DIRECTOR');
     const cur = server.db.getRow('episodes', ep.id)! as any;
     const denied2 = await sync(director, [softDelete(cur)]);
     expect(denied2.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
@@ -50,14 +50,14 @@ describe('episodes.delete', () => {
   });
 
   it('a producer deletes an episode; restoring needs the same permission', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const ep = liveEpisode() as any;
     const ok = await sync(producer, [softDelete(ep)]);
     expect(ok.body.results[0].ok).toBe(true);
     const deleted = server.db.getRow('episodes', ep.id)! as any;
     expect(deleted.d.deletedAt).toBeTruthy();
 
-    const preparer = await loginAs('usr-3', 'journalist@akhbar.tv', 'PREPARER');
+    const preparer = await loginAs('usr-3', 'journalist@madar.tv', 'PREPARER');
     const restore = (row: any) => ({ c: 'episodes', op: 'upsert', id: row.id, d: { ...row.d, deletedAt: undefined }, baseV: row.v });
     const denied = await sync(preparer, [restore(deleted)]);
     expect(denied.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });

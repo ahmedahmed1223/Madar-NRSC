@@ -7,9 +7,9 @@ import { createTestServer, DEMO_PASSWORD, loginAgent } from '../helpers';
 it('enforces the saved login policy, unlocks an account and expires issued temporary credentials', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const colleague = await loginAgent(server.app, 'editor@akhbar.tv');
-    const account = server.db.getCredentialsByEmail('reporter@akhbar.tv')!;
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const colleague = await loginAgent(server.app, 'editor@madar.tv');
+    const account = server.db.getCredentialsByEmail('reporter@madar.tv')!;
     const path = '/api/v1/users/' + account.userId;
     const policyRoute = '/api/v1/admin/account-security/policy';
     const settings = { maxAttempts: 3, lockMinutes: 2, minLength: 16, temporaryHours: 4, complexity: 'letters-digits-symbol' } as const;
@@ -54,7 +54,7 @@ it('enforces the saved login policy, unlocks an account and expires issued tempo
 it('applies independent character and word rules to account creation, changes and temporary credentials', async () => {
   const server = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const path = '/api/v1/admin/account-security/policy';
     const headers = { 'X-NRCS-Client': 'web' };
     const settings = {
@@ -67,7 +67,7 @@ it('applies independent character and word rules to account creation, changes an
     expect((await admin.put(path).set(headers).send(settings)).status).toBe(200);
     expect((await admin.get(path)).body.policy).toMatchObject(settings);
 
-    const staff = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const staff = await loginAgent(server.app, 'reporter@madar.tv');
     const info = await staff.get('/api/v1/auth/me');
     expect(info.body.passwordRules).toEqual({
       minLength: 10, complexity: 'custom', requiredClasses: settings.requiredClasses, minWords: 3,

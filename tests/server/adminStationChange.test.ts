@@ -31,7 +31,7 @@ async function setup(email: string, origin: string, linked: boolean, moduleAcces
   return { account, change, db };
 }
 
-it.each(['admin@akhbar.tv', 'director@akhbar.tv'])('allows %s to change their own station within existing access', async email => {
+it.each(['admin@madar.tv', 'director@madar.tv'])('allows %s to change their own station within existing access', async email => {
   const { account, change, db } = await setup(email, 'gaza', true);
   const allowed = await change({ stationId: 'beirut' }).expect(200);
   expect(allowed.body.results[0].ok).toBe(true);
@@ -42,14 +42,14 @@ it.each(['admin@akhbar.tv', 'director@akhbar.tv'])('allows %s to change their ow
 });
 
 it('protects a station assignment that would widen an administrator’s station scope', async () => {
-  const { change } = await setup('director@akhbar.tv', 'beirut', false);
+  const { change } = await setup('director@madar.tv', 'beirut', false);
   const result = await change({ stationId: 'istanbul' }).expect(200);
   expect(result.body.results[0].code).toBe('FORBIDDEN');
   expect(result.body.results[0].message).toContain('يوسّع نطاق المحطات');
 });
 
 it('protects module restrictions when a system administrator changes station', async () => {
-  const { change } = await setup('admin@akhbar.tv', 'beirut', true, {
+  const { change } = await setup('admin@madar.tv', 'beirut', true, {
     news: { mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'disabled' }] },
   });
   const result = await change({ stationId: 'istanbul' }).expect(200);
@@ -58,7 +58,7 @@ it('protects module restrictions when a system administrator changes station', a
 });
 
 it('keeps a legacy account’s effective department when station names overlap', async () => {
-  const { account, change, db } = await setup('director@akhbar.tv', 'beirut', true);
+  const { account, change, db } = await setup('director@madar.tv', 'beirut', true);
   const settings = db.getRow('settings', 'singleton')!;
   db.writeRow('settings', settings.id, { ...settings.d, departments: [
     { id: 'desk-beirut', name: 'مكتب المتابعة', stationIds: ['beirut'] },
@@ -71,14 +71,14 @@ it('keeps a legacy account’s effective department when station names overlap',
 });
 
 it.each(['gaza', null])('protects card governance when a linked branch moves to %s', async stationId => {
-  const { change } = await setup('director@akhbar.tv', 'beirut', true);
+  const { change } = await setup('director@madar.tv', 'beirut', true);
   const result = await change({ stationId }).expect(200);
   expect(result.body.results[0].code).toBe('FORBIDDEN');
   expect(result.body.results[0].message).toContain('إدارة التكليفات');
 });
 
 it('keeps the home-station restriction for an administrator who can work on cards but cannot manage them', async () => {
-  const { account, change, db } = await setup('director@akhbar.tv', 'beirut', true);
+  const { account, change, db } = await setup('director@madar.tv', 'beirut', true);
   db.writeRow('users', account.id, { ...account.d, customPermissions: ['!cards.manage'] }, account.p, null);
   const result = await change({ stationId: 'istanbul' }).expect(200);
   expect(result.body.results[0].code).toBe('FORBIDDEN');
@@ -86,7 +86,7 @@ it('keeps the home-station restriction for an administrator who can work on card
 });
 
 it('keeps station-filtered material under its original policy even when the administrator can read both stations', async () => {
-  const { account, change, db } = await setup('director@akhbar.tv', 'beirut', true, {
+  const { account, change, db } = await setup('director@madar.tv', 'beirut', true, {
     media: { mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'selected', audiences: [{ roleIds: ['role-admin'] }] }] },
   });
   db.writeRow('media', 'station-dependent-media', { id: 'station-dependent-media', ownerId: account.id, title: 'مادة مرتبطة بمحطة المالك' }, -1, null);
@@ -97,7 +97,7 @@ it('keeps station-filtered material under its original policy even when the admi
 
 
 it('requires the explicit self-station grant even for an administrator', async () => {
-  const { account, change, db } = await setup('director@akhbar.tv', 'beirut', true);
+  const { account, change, db } = await setup('director@madar.tv', 'beirut', true);
   const setOverrides = (customPermissions: string[]) =>
     db.writeRow('users', account.id, { ...account.d, customPermissions }, account.p, null);
   setOverrides(['!users.change_own_station']);

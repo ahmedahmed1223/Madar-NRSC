@@ -28,10 +28,10 @@ async function expectNoAxeViolations(
 test("a targeted rich announcement reaches its station, tracks open and acknowledgement, and reports recipients", async ({
 	browser,
 }) => {
-	const writer = await signIn(browser, "admin@akhbar.tv", {
+	const writer = await signIn(browser, "admin@madar.tv", {
 		viewport: { width: 1440, height: 1000 },
 	});
-	const recipient = await signIn(browser, "editor@akhbar.tv", {
+	const recipient = await signIn(browser, "editor@madar.tv", {
 		viewport: { width: 390, height: 900 },
 	});
 	const title = `تعميم محطة ${Date.now()}`;
@@ -50,7 +50,7 @@ test("a targeted rich announcement reaches its station, tracks open and acknowle
 			await writer.page.request.get("/api/v1/data")
 		).json();
 		const recipientRow = initialData.collections.users.find(
-			(row: any) => row.d.email === "editor@akhbar.tv",
+			(row: any) => row.d.email === "editor@madar.tv",
 		);
 		const recipientUser = recipientRow.d;
 		const settingsRow = initialData.collections.settings[0];

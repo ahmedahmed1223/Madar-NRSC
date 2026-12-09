@@ -5,8 +5,8 @@ beforeEach(async () => { server = await createTestServer(); });
 afterEach(() => server.close());
 const person = { id: 'person-test', name: 'أحمد علي', roles: ['PRESENTER'], active: true, createdAt: 'forged', updatedAt: 'forged' };
 it('restricts writes, stamps timestamps and rejects deletion and duplicate normalized names', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const writer = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const writer = await loginAgent(server.app, 'journalist@madar.tv');
   const send = (agent: any, id: string, d: any, baseV?: number, op = 'upsert') => agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'productionPeople', op, id, d, baseV }] });
   expect((await send(writer, person.id, person)).body.results[0].ok).toBe(false);
   expect((await send(admin, person.id, person)).body.results[0].ok).toBe(true);

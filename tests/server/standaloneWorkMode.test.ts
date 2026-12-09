@@ -94,8 +94,8 @@ describe('standalone low-privilege work mode — operations track', () => {
       stationId: u2.d.stationId,
     }, u6.p, null);
 
-    const coord = await loginAgent(server.app, 'editor@akhbar.tv');
-    const exec = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const coord = await loginAgent(server.app, 'editor@madar.tv');
+    const exec = await loginAgent(server.app, 'reporter@madar.tv');
 
     // Publishing with an unprivileged approver is rejected
     const badTpl = {
@@ -150,8 +150,8 @@ describe('standalone low-privilege work mode — operations track', () => {
 
 describe('standalone low-privilege work mode — safe contextSnapshot bridge & dead-link prevention', () => {
   it('stamps authoritative contextSnapshot on tasks and cards, ignores client forgery, and preserves snapshot when source is later deleted', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
 
     // Restrict reporter to assigned work only without news/episodes access
     const u6 = server.db.getRow('users', 'usr-6')!;
@@ -262,7 +262,7 @@ describe('standalone low-privilege work mode — safe contextSnapshot bridge & d
   });
 
   it('validates CARD, REQUEST, DIARY, and BOOKING relatedEntityType links in tasksPolicy and stamps their snapshots', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
 
     // Missing target record is rejected
     const missingCardLink = await syncOp(admin, 'tasks', 'tsk-bad-card', {
@@ -479,9 +479,9 @@ describe('standalone low-privilege work mode — isolated work_uploads deliverab
       },
     }, settingsRow.p, null);
 
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const executor = await loginAgent(server.app, 'reporter@akhbar.tv');
-    const otherExec = await loginAgent(server.app, 'producer@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const executor = await loginAgent(server.app, 'reporter@madar.tv');
+    const otherExec = await loginAgent(server.app, 'producer@madar.tv');
     const execId = (await executor.get('/api/v1/auth/me')).body.user.id as string;
     const otherId = (await otherExec.get('/api/v1/auth/me')).body.user.id as string;
 
@@ -609,7 +609,7 @@ describe('standalone low-privilege work mode — Work-First DashboardView & role
     });
 
     // Both presets pass server role policy via /api/v1/data/sync
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     for (const preset of presets) {
       const saved = await syncOp(admin, 'roles', `role-${preset.id.toLowerCase()}`, {
         id: `role-${preset.id.toLowerCase()}`,
@@ -771,9 +771,9 @@ describe('standalone low-privilege work mode — Work-First DashboardView & role
 
 describe('Wave 1 security regression tests', () => {
   it('blocks work_uploads IDOR via Vector A (kind=link id spoofing / mismatched file url) and Vector B (soft-delete smuggling)', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const victim = await loginAgent(server.app, 'reporter@akhbar.tv');
-    const attacker = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const victim = await loginAgent(server.app, 'reporter@madar.tv');
+    const attacker = await loginAgent(server.app, 'editor@madar.tv');
     const victimId = (await victim.get('/api/v1/auth/me')).body.user.id as string;
     const attackerId = (await attacker.get('/api/v1/auth/me')).body.user.id as string;
 
@@ -958,8 +958,8 @@ describe('Wave 1 security regression tests', () => {
       updatedAt: '2026-11-28T08:00:00.000Z',
     }, 0, null);
 
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const noNewsMgr = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const noNewsMgr = await loginAgent(server.app, 'editor@madar.tv');
 
     // Linking a task to a confidential news ID without news.view is rejected with the same non-oracle error
     const taskProbeSecret = await syncOp(noNewsMgr, 'tasks', 'tsk-probe-secret', {

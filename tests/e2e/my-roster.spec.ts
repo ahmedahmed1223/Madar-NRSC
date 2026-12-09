@@ -4,12 +4,12 @@ import { rosterEntryId, type RosterEntry } from '../../src/shared/roster';
 import { openNav, signIn, stationDay } from './helpers';
 
 test('the employee sees only their own shifts through My Work across day, week and month', async ({ browser }) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv');
-  const staff = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const manager = await signIn(browser, 'admin@madar.tv');
+  const staff = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { collections } = await (await manager.page.request.get('/api/v1/data')).json();
     const { user } = await (await staff.page.request.get('/api/v1/auth/me')).json();
-    const other = collections.users.find((row: { d: { email: string } }) => row.d.email === 'editor@akhbar.tv').d;
+    const other = collections.users.find((row: { d: { email: string } }) => row.d.email === 'editor@madar.tv').d;
     const departments = departmentsOf(collections.settings[0].d);
     const date = await stationDay(manager.page);
     const entries = [[user, 'NIGHT'], [other, 'MORNING']].map(([employee, shift]) => {

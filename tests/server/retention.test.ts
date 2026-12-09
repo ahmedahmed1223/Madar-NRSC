@@ -82,7 +82,7 @@ describe('data retention', () => {
     expect(db.getRow('bulletins', 'trash-bulletin-new')).toBeNull();
 
     const settings = db.getRow('settings', 'singleton')!;
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const saved = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [
       { c: 'settings', op: 'upsert', id: settings.id, baseV: settings.v, d: { ...settings.d, trashRetentionDays: { bulletins: 7 } } },
     ] });

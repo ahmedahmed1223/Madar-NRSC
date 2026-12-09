@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a programme writer resubmits work returned by the reviewer with a new deadline', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const writer = await signIn(browser, 'journalist@akhbar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
+  const writer = await signIn(browser, 'journalist@madar.tv');
   const id = 'browser-programme-review';
   const url = '/cards/' + id;
   const card = {

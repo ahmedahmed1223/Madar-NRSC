@@ -6,8 +6,8 @@ beforeAll(async () => { server = await createTestServer(); });
 afterAll(() => server.close());
 
 it('keeps a rough-cut project private and refuses stale timeline saves', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const api = '/api/v1/media-projects';
   const id = 'montage-demo-project';
   const payload = { title: 'تقرير ميداني', clips: [] };

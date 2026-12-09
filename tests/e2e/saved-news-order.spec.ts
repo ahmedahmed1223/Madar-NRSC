@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('a named news view restores its own ordering rather than the current sort', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
   try {
     await openNav(page, 'الأخبار');
     const titleHeader = page.getByRole('columnheader', { name: 'عنوان الخبر والموضوع', exact: true });

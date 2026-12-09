@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('outgoing editor publishes and incoming editor explicitly receives without changing work', async ({ browser }) => {
-  const outgoing = await signIn(browser, 'journalist@akhbar.tv');
-  const incoming = await signIn(browser, 'editor@akhbar.tv');
+  const outgoing = await signIn(browser, 'journalist@madar.tv');
+  const incoming = await signIn(browser, 'editor@madar.tv');
   try {
     const data = await (await incoming.page.request.get('/api/v1/data')).json();
-    const userId = data.collections.users.find((r: any) => r.d.email === 'editor@akhbar.tv').id;
+    const userId = data.collections.users.find((r: any) => r.d.email === 'editor@madar.tv').id;
     const news = data.collections.news[0];
     const id = `2026-10-11:newsroom:EVENING:${userId}`;
     const roster = await incoming.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'roster', op: 'upsert', id, d: { id, date: '2026-10-11', departmentId: 'newsroom', shift: 'EVENING', userId, userName: 'Incoming editor' } }] } });
@@ -50,7 +50,7 @@ test('outgoing editor publishes and incoming editor explicitly receives without 
   } finally { await outgoing.close(); await incoming.close(); }
 });
 
-for (const email of ['producer@akhbar.tv', 'crew@akhbar.tv']) test(`${email} can create a departmental draft`, async ({ browser }) => {
+for (const email of ['producer@madar.tv', 'crew@madar.tv']) test(`${email} can create a departmental draft`, async ({ browser }) => {
   const session = await signIn(browser, email);
   try {
     await session.page.goto('/roster?tab=handover');
@@ -61,8 +61,8 @@ for (const email of ['producer@akhbar.tv', 'crew@akhbar.tv']) test(`${email} can
     expect(session.errors).toEqual([]);
   } finally { await session.close(); }
 });
-for (const email of ['producer@akhbar.tv', 'crew@akhbar.tv']) test(`${email} receives a roster-directed handover explicitly`, async ({ browser }) => {
-  const administrator = await signIn(browser, 'admin@akhbar.tv');
+for (const email of ['producer@madar.tv', 'crew@madar.tv']) test(`${email} receives a roster-directed handover explicitly`, async ({ browser }) => {
+  const administrator = await signIn(browser, 'admin@madar.tv');
   const incoming = await signIn(browser, email);
   try {
     const data = await (await administrator.page.request.get('/api/v1/data')).json();

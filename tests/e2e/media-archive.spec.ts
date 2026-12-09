@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('browses archive materials and attaches a timed reference without leaving the editor', async ({ browser }, testInfo) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const video = readFileSync(resolve('tests/fixtures/archive-timing.webm'));
   const title = 'مقابلة من أرشيف الاختبار';
   const material = { materialId: 'id:fixture', title, state: 'archived', canPlay: true };
@@ -137,7 +137,7 @@ test('browses archive materials and attaches a timed reference without leaving t
 });
 
 test('uses the archive source alias and previews archive images with read-only access', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=', 'base64');
   const material = { materialId: 'id:photo', title: 'صورة من غرفة الأخبار', state: 'archived', canPlay: false, mediaKind: 'image' };
   const storage = { id: 'id:storage-photo', name: 'صورة ميدانية.png', kind: 'file', relativePath: 'صور/صورة ميدانية.png', material: null };
@@ -197,7 +197,7 @@ test('uses the archive source alias and previews archive images with read-only a
 });
 
 test('filters and sorts only the loaded storage page and uses its authorized stream', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const file = (name: string, id: string, canPlay: boolean) => ({ id, kind: 'file', name, relativePath: name, canPlay, material: null });
   const entries = [
     file('لقطة 10.mp4', 'id:ten', true),

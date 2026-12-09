@@ -8,8 +8,8 @@ let version: number;
 const post = (url: string, body: any) => author.post(`/api/v1/shift-handovers${url}`).set('X-NRCS-Client', 'web').send(body);
 beforeAll(async () => {
   server = await createTestServer();
-  author = await loginAgent(server.app, 'editor@akhbar.tv');
-  recipientId = server.db.listCollection('users').find(r => r.d.email === 'journalist@akhbar.tv')!.id;
+  author = await loginAgent(server.app, 'editor@madar.tv');
+  recipientId = server.db.listCollection('users').find(r => r.d.email === 'journalist@madar.tv')!.id;
   server.db.writeRow('roster', 'incoming', { id: 'incoming', departmentId: 'newsroom', date: '2026-10-11', shift: 'EVENING', userId: recipientId }, 0, null);
   server.db.writeRow('notificationPrefs', recipientId, { id: recipientId, userId: recipientId, channels: { assignment: { email: false, push: false } }, watchWords: [], flashAlerts: false }, 0, null);
   const created = await post('', { id: 'notify-shift', schemaVersion: 1, departmentId: 'newsroom', sourceDate: '2026-10-11', sourceShift: 'MORNING', recipientDate: '2026-10-11', recipientShift: 'EVENING', title: 'Shift', note: 'Never copy this note into alerts', references: [] });
@@ -57,7 +57,7 @@ it('serializes concurrent reminders and skips acknowledged or removed recipients
     const replies = await Promise.all([post('/notify-shift/remind', {}), post('/notify-shift/remind', {})]);
     expect(replies.map(r => r.status).sort()).toEqual([200, 429]);
     expect(alerts()).toHaveLength(4);
-    const incoming = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const incoming = await loginAgent(server.app, 'journalist@madar.tv');
     expect((await incoming.post('/api/v1/shift-handovers/notify-shift/acknowledge').set('X-NRCS-Client', 'web').send({ note: '' })).status).toBe(200);
     date.mockReturnValue(Date.parse('2026-10-11T15:00:00Z'));
     expect((await post('/notify-shift/remind', {})).body.sent).toBe(0);

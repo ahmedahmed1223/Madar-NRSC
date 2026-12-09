@@ -3,7 +3,7 @@ import { DEMO_PASSWORD, signIn } from './helpers';
 
 for (const width of [1440, 390]) {
   test(`W02 archive preserves the news draft and filters at ${width}px`, async ({ browser }) => {
-    const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
+    const session = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
     const { page } = session;
     const name = 'مادة أرشيف اصطناعية للمراجعة';
     const headline = 'عنوان خبر لم يُحفظ بعد';
@@ -92,9 +92,9 @@ for (const width of [1440, 390]) {
 
 test('W02 keeps the news editor available without advertising an unauthorized archive', async ({ browser, request, playwright, baseURL }) => {
   const endpoint = '/api/v1/admin/permissions';
-  const email = 'editor@akhbar.tv';
+  const email = 'editor@madar.tv';
   const headers = { 'X-NRCS-Client': 'web' };
-  const login = await request.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } });
+  const login = await request.post('/api/v1/auth/login', { headers, data: { email: 'admin@madar.tv', password: DEMO_PASSWORD } });
   expect(login.ok()).toBe(true);
   const read = async () => {
     const response = await request.get(endpoint);

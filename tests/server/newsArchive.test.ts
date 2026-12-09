@@ -21,7 +21,7 @@ describe('news archive window', () => {
     putNews('nws-old-draft', { status: 'DRAFT', title: 'مسودة قديمة' }, 200);
     putNews('nws-new-pub', { status: 'PUBLISHED', title: 'خبر حديث' }, 1);
 
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const boot = await reporter.get('/api/v1/data');
     const ids = boot.body.collections.news.map((r: any) => r.id);
     expect(ids).not.toContain('nws-old-pub'); // finished and untouched for 200 days
@@ -43,7 +43,7 @@ describe('news archive window', () => {
 
   it('searches the archive with Arabic normalisation, stems and «هل تقصد»', async () => {
     putNews('nws-old-ar', { status: 'ARCHIVED', title: 'مؤتمر الصحفيين في غزة', summary: 'نقابة الصحافة تطالب بالحماية' }, 120);
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const ids = async (q: string) => (await reporter.get('/api/v1/archive/news').query({ q })).body.data.items.map((i: any) => i.id);
     expect(await ids('بالمؤتمر غزه')).toEqual(['nws-old-ar']);
     expect(await ids('صحفي')).toEqual(['nws-old-ar']);
@@ -56,7 +56,7 @@ describe('news archive window', () => {
 
   it('finds names using either spelling while returning the original Arabic spelling', async () => {
     putNews('nws-name-variants', { status: 'ARCHIVED', title: 'تقرير عفيفة مع أحمد' }, 120);
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     for (const q of ['عفيفه احمد', 'عفيفة إحمد', 'عفيفة وأحمد']) {
       const response = await reporter.get('/api/v1/archive/news').query({ q });
       expect(response.body.data.items).toMatchObject([{ id: 'nws-name-variants', title: 'تقرير عفيفة مع أحمد' }]);
@@ -69,7 +69,7 @@ describe('news archive window', () => {
     putNews('nws-station-matching', { status: 'PUBLISHED', title: 'مراجعة الأرشيف الخاصة', authorId: author.id, publishDate: '2025-06-12' }, 180);
     putNews('nws-station-older', { status: 'PUBLISHED', title: 'مراجعة الأرشيف الخاصة', authorId: author.id, publishDate: '2025-05-12' }, 180);
     putNews('nws-station-other', { status: 'PUBLISHED', title: 'مراجعة الأرشيف الخاصة', authorId: 'usr-1', publishDate: '2025-06-12' }, 180);
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     for (const q of ['', 'مراجعة الأرشيف']) {
       const result = await reporter.get('/api/v1/archive/news').query({ q, from: '2025-06-01', to: '2025-06-30', station: 'station-test' });
       expect(result.status).toBe(200);
@@ -80,11 +80,11 @@ describe('news archive window', () => {
   });
 
   it('only editors can bring a story back, and it then syncs to everyone', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const denied = await reporter.post('/api/v1/archive/news/nws-old-pub/reactivate').set(H);
     expect(denied.status).toBe(403);
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const before = (await editor.get('/api/v1/data')).body.rev;
     const ok = await editor.post('/api/v1/archive/news/nws-old-pub/reactivate').set(H);
     expect(ok.body.success).toBe(true);
@@ -95,7 +95,7 @@ describe('news archive window', () => {
   });
 
   it('keeps the indexed text current across edits and removals, and totals empty pages', async () => {
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const lookup = (q: string, page = 1) => reporter.get('/api/v1/archive/news').query({ q, page });
     putNews('nws-indexed-edit', { status: 'PUBLISHED', title: 'عنوان تفرداوي' }, 120);
     expect((await lookup('تفرداوي', 2)).body.data).toMatchObject({ total: 1, items: [] });
@@ -110,7 +110,7 @@ describe('news archive window', () => {
 
 it('expires a finished item from a cached bootstrap when its archive cutoff passes', async () => {
   putNews('nws-cutoff', { status: 'PUBLISHED', title: 'Archive cutoff' }, 30 - 60 / 86400);
-  const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const reporter = await loginAgent(server.app, 'reporter@madar.tv');
   const first = await reporter.get('/api/v1/data');
   expect(first.body.collections.news.map((row: any) => row.id)).toContain('nws-cutoff');
   const realNow = Date.now.bind(Date);

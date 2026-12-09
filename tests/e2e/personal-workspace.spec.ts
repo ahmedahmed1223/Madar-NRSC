@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('a private note follows its employee across browsers and is absent for another account', async ({ browser }) => {
-  const author = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 375, height: 812 } });
+  const author = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 375, height: 812 } });
   const title = `ملاحظة خاصة ${Date.now()}`;
   try {
     await openNav(author.page, 'ملاحظاتي');
@@ -13,14 +13,14 @@ test('a private note follows its employee across browsers and is absent for anot
     await author.page.getByRole('button', { name: 'حفظ الملاحظة' }).click();
     await expect(author.page.getByText(title, { exact: true })).toBeVisible();
 
-    const second = await signIn(browser, 'reporter@akhbar.tv');
+    const second = await signIn(browser, 'reporter@madar.tv');
     try {
       await openNav(second.page, 'ملاحظاتي');
       await expect(second.page.getByText(title, { exact: true })).toBeVisible();
       await expect(second.page.getByRole('button', { name: 'إلغاء التثبيت' }).first()).toBeVisible();
     } finally { await second.close(); }
 
-    const colleague = await signIn(browser, 'editor@akhbar.tv');
+    const colleague = await signIn(browser, 'editor@madar.tv');
     try {
       await openNav(colleague.page, 'ملاحظاتي');
       await expect(colleague.page.getByRole('heading', { name: 'ملاحظاتي' })).toBeVisible();
@@ -31,7 +31,7 @@ test('a private note follows its employee across browsers and is absent for anot
 });
 
 test('tablet navigation opens on demand and closes with Escape', async ({ browser }) => {
-  const user = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 768, height: 1024 } });
+  const user = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 768, height: 1024 } });
   try {
     const { page } = user;
     const opener = page.getByRole('button', { name: 'فتح القائمة الرئيسية' });

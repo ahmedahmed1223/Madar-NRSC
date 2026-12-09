@@ -34,8 +34,8 @@ async function snapshot(page: Pick<Page, 'request'>, collection: string, id: str
 }
 
 test('at 390px the task peek fetches a scoped fresh record without moving, mutating or exposing the snapshot', async ({ browser }, testInfo) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const mobile = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const mobile = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   let release = () => {};
   try {
     const { id, notice } = await createFixture(admin.page, mobile.page, 'mobile');
@@ -80,8 +80,8 @@ test('at 390px the task peek fetches a scoped fresh record without moving, mutat
 });
 
 test('desktop keeps keyboard focus and removes the open preview and historic titles after permission is revoked', async ({ browser }, testInfo) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 1440, height: 900 } });
   let settings: any;
   const setModules = async (moduleAccess: any) => {
     const current = await snapshot(admin.page, 'settings', 'singleton');
@@ -133,8 +133,8 @@ test('desktop keeps keyboard focus and removes the open preview and historic tit
 
 
 test('a temporary error can retry; missing and malformed task links do not expose task names or navigation', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const owner = await signIn(browser, 'reporter@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const owner = await signIn(browser, 'reporter@madar.tv');
   try {
     const gone = await createFixture(admin.page, owner.page, 'missing', '/tasks/missing-quick-peek-target');
     const invalid = await createFixture(admin.page, owner.page, 'malformed', '/tasks/missing-quick-peek-target/extra');
@@ -168,8 +168,8 @@ test('a temporary error can retry; missing and malformed task links do not expos
 });
 
 test('a station rebinding hides an already open preview even when the incremental task record is suppressed', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const viewer = await signIn(browser, 'reporter@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const viewer = await signIn(browser, 'reporter@madar.tv');
   const set = async (c: string, id: string, d: any, v: number) => {
     const response = await admin.page.request.post('/api/v1/data/sync', { headers: csrf, data: { ops: [
       { c, id, d, op: 'upsert', baseV: v },
@@ -220,8 +220,8 @@ test('a station rebinding hides an already open preview even when the incrementa
 });
 
 test('never renders or opens an exact-id response produced under a different workspace', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const viewer = await signIn(browser, 'reporter@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const viewer = await signIn(browser, 'reporter@madar.tv');
   const foreignTitle = 'سر من قاعدة مختلفة بنفس المعرف';
   try {
     const fixture = await createFixture(admin.page, viewer.page, 'different-context');
@@ -249,11 +249,11 @@ test('never renders or opens an exact-id response produced under a different wor
 
 test('revocation during a keyboard deep-link check stays in the inbox and returns focus to the preview', async ({ browser, request }) => {
   const login = await request.post('/api/v1/auth/login', {
-    headers: csrf, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD },
+    headers: csrf, data: { email: 'admin@madar.tv', password: DEMO_PASSWORD },
   });
   expect(login.ok()).toBe(true);
   const admin = { request };
-  const viewer = await signIn(browser, 'reporter@akhbar.tv');
+  const viewer = await signIn(browser, 'reporter@madar.tv');
   let release = () => {};
   try {
     const fixture = await createFixture(admin, viewer.page, 'open-after-revocation');

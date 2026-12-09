@@ -5,7 +5,7 @@ import type { WorkFocus, WorkFocusDetail, WorkFocusList } from '../../src/shared
 import { signIn } from './helpers';
 
 test('المحددات expose scoped progress, records, archive and revision-aware management', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const focus: WorkFocus = {
       id: 'field-focus', title: 'متابعة تغطية الميدان', expectedOutcome: 'تسليم التقرير المسائي',
@@ -78,7 +78,7 @@ test('المحددات expose scoped progress, records, archive and revision-awa
 });
 
 test('reuses a unique classification and navigates between an editorial topic and its branch', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     await page.goto('/work-focus');
     await page.getByRole('link', { name: 'إدارة التصنيفات', exact: true }).click();

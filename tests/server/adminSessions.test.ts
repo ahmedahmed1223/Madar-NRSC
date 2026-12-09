@@ -9,7 +9,7 @@ it('requires both directory and audit permission to read session metadata', asyn
   const server = await createTestServer();
   try {
     await request(server.app).get(endpoint).expect(401);
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const person = server.db.getRow('users', 'usr-3')!;
     for (const permission of ['users.view', 'audit.view']) {
       server.db.writeRow('users', person.id, { ...person.d, customPermissions: [permission] }, person.p, null);
@@ -23,12 +23,12 @@ it('summarizes signed-in devices and five-minute activity while projecting an au
   const now = Date.now();
   const secretSessionHash = '4bfc6d3bcd1e35c9694a0a2389c56304b1686204647da1e6c25cbef52f008de8';
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     await editor.post('/api/v1/auth/logout').set(web).expect(200);
     await request(server.app).post('/api/v1/auth/login').set(web).send({
-      email: 'editor@akhbar.tv', password: 'deliberately-incorrect',
+      email: 'editor@madar.tv', password: 'deliberately-incorrect',
     }).expect(401);
     vi.setSystemTime(now - 6 * 60_000);
     server.db.createSession(secretSessionHash, 'usr-3', 20 * 60_000, '192.0.2.25', 'private-device-test');
@@ -76,11 +76,11 @@ it('limits a station manager to their own station and keeps protected admin hist
       const row = server.db.getRow('users', id)!;
       server.db.writeRow('users', id, { ...row.d, ...patch }, row.p, null);
     }
-    await loginAgent(server.app, 'admin@akhbar.tv');
-    await loginAgent(server.app, 'director@akhbar.tv');
-    await loginAgent(server.app, 'editor@akhbar.tv');
+    await loginAgent(server.app, 'admin@madar.tv');
+    await loginAgent(server.app, 'director@madar.tv');
+    await loginAgent(server.app, 'editor@madar.tv');
     await loginAgent(server.app, server.db.getRow('users', 'usr-5')!.d.email);
-    const manager = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const manager = await loginAgent(server.app, 'journalist@madar.tv');
     const { data } = (await manager.get(endpoint).expect(200)).body;
     expect(data.active.items.map((row: { userId: string }) => row.userId).sort()).toEqual(['usr-2', 'usr-3']);
     expect(data.active.items.every((row: { canRevoke: boolean }) => !row.canRevoke)).toBe(true);
@@ -101,8 +101,8 @@ it('keeps account recovery inside the same management scope as session visibilit
       const row = server.db.getRow('users', id)!;
       server.db.writeRow('users', id, { ...row.d, ...patch }, row.p, null);
     }
-    const manager = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const manager = await loginAgent(server.app, 'journalist@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     await manager.post(endpoint + '/revoke').set(web).send({ userId: 'usr-5' }).expect(403);
     await manager.post('/api/v1/users/usr-5/2fa/reset').set(web).expect(403);
     const protectedUser = server.db.getRow('users', 'usr-5')!;
@@ -115,8 +115,8 @@ it('keeps account recovery inside the same management scope as session visibilit
 it('projects only the signed-in editor’s operational audit rows without network addresses', async () => {
   const server = await createTestServer();
   try {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const entries = [
       { id: 'audit-own', userId: 'usr-2', severity: 'INFO' },
       { id: 'audit-other', userId: 'usr-3', severity: 'INFO' },
@@ -147,7 +147,7 @@ it('shares redacted operational station activity only with the supervisory scope
         targetId: 'private-record-id', userId: 'usr-2', userName: 'Private actor', userRole: 'EDITOR',
         details: 'private-record-title', ipAddress: '192.0.2.30' }, -1000, null);
     }
-    const manager = await loginAgent(app, 'journalist@akhbar.tv');
+    const manager = await loginAgent(app, 'journalist@madar.tv');
     const projected = (await manager.get('/api/v1/data').expect(200)).body.collections.auditLogs;
     const scoped = projected.find((row: { id: string }) => row.id === 'audit-in-scope');
     expect(scoped.d).toMatchObject({ actionType: 'CREATE', stationId: 'gaza', targetEntity: 'TASK' });

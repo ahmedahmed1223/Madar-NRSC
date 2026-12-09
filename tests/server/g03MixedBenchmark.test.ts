@@ -28,7 +28,7 @@ it.skipIf(keys.every(key=>process.env[key]===undefined))('owned PG19 compares mi
   try {
     await pg.connect();
     await pg.query('SET search_path TO "'+db.postgresSchema+'"');
-    const users=['reporter@akhbar.tv','journalist@akhbar.tv','producer@akhbar.tv'].map(email=>db.listCollection('users').find(row=>row.d.email===email)!);
+    const users=['reporter@madar.tv','journalist@madar.tv','producer@madar.tv'].map(email=>db.listCollection('users').find(row=>row.d.email===email)!);
     const configure = (multi: boolean) => {
       const settings=db.getRow('settings','singleton')!;
       const stations=[{id:'gaza',name:'غزة',linkedIds:[]},...(multi?[{id:'beirut',name:'بيروت',linkedIds:[]}]:[])];
@@ -73,7 +73,7 @@ it.skipIf(keys.every(key=>process.env[key]===undefined))('owned PG19 compares mi
       const sid=(await pg.query('SELECT id FROM sessions WHERE user_id=$1',[user.id])).rows[0].id as string;
       actors.push({user,agent,sid});
     }
-    const owner=await loginAgent(observed,'admin@akhbar.tv');
+    const owner=await loginAgent(observed,'admin@madar.tv');
     const scope=(actor:typeof actors[number])=>({ userId:actor.user.id,dbId:db.dbId });
     const routeSearch=(actor:typeof actors[number],query:string)=>actor.agent.post(route).set(header).send({scope:scope(actor),query});
     const binding=(actor:typeof actors[number]) => {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('launcher pins a screen, restores it after reload and opens it using the keyboard', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   try {
     await page.keyboard.press('Control+k');
     const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
@@ -38,7 +38,7 @@ test('launcher pins a screen, restores it after reload and opens it using the ke
 });
 
 test('launcher does not display stale or other-user pins the signed-in role cannot use', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const response = await page.request.get('/api/v1/auth/me');
     const { user } = await response.json();

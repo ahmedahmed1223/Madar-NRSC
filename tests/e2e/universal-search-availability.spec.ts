@@ -7,7 +7,7 @@ const taskSearch = '**/api/v1/data/task-launcher-search';
 
 for (const [width, height] of [[1366, 768], [390, 844]] as const) {
   test(`unified Arabic search distinguishes unavailable tasks from no matches at ${width}px`, async ({ browser }) => {
-    const { page } = await signIn(browser, 'reporter@akhbar.tv', {
+    const { page } = await signIn(browser, 'reporter@madar.tv', {
       viewport: { width, height }, serviceWorkers: 'block',
     });
     let started = () => {};

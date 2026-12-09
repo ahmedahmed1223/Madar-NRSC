@@ -13,7 +13,7 @@ for (const serviceWorkers of ['block', 'allow'] as const) {
   const workerState = serviceWorkers === 'allow' ? 'with a service worker' : 'without a service worker';
 
   test(`reloading with an unanswered lock request releases the episode ${workerState}`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers });
+    const { page, close } = await signIn(browser, 'editor@madar.tv', { serviceWorkers });
     if (serviceWorkers === 'allow') {
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
       await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
@@ -51,7 +51,7 @@ for (const serviceWorkers of ['block', 'allow'] as const) {
 }
 
 test('reload releases an episode after the editor closes and its sync delete fails', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await page.goto('/episodes/ep-101');
   await expect.poll(() => hasEpisodeLock(page)).toBe(true);
 
@@ -74,8 +74,8 @@ test('reload releases an episode after the editor closes and its sync delete fai
 
 
 test('the administrator frees an episode lock and the original editor must request it again', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const editor = await signIn(browser, 'editor@madar.tv');
+  const manager = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await editor.page.goto('/episodes/ep-101');
     await manager.page.goto('/settings/monitor');

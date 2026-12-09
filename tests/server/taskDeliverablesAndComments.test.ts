@@ -77,7 +77,7 @@ describe('Wave 3 — Assignee execution, deliverables protection, and task/card 
   });
 
   it('allows non-manager assignee to tick checklist, edit deliveryNote/customFieldValues, upload deliverables with media disabled, and blocks tampering with foreign deliverables or protected fields', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const execA = await loginAgent(server.app, 'exec-a@akhbar.tv');
 
     // Admin uploads a reference file and creates a task assigned to usr-exec-a
@@ -226,7 +226,7 @@ describe('Wave 3 — Assignee execution, deliverables protection, and task/card 
   });
 
   it('enforces canRead ACL on task comments (reading, posting, and mention notifications)', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const execA = await loginAgent(server.app, 'exec-a@akhbar.tv');
     const execB = await loginAgent(server.app, 'exec-b@akhbar.tv');
 
@@ -278,7 +278,7 @@ describe('Wave 3 — Assignee execution, deliverables protection, and task/card 
   });
 
   it('enforces canRead ACL on card comments and card deliverables', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const execA = await loginAgent(server.app, 'exec-a@akhbar.tv');
     const execB = await loginAgent(server.app, 'exec-b@akhbar.tv');
 

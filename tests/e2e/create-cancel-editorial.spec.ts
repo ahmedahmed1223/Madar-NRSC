@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 for (const address of ['/news/new', '/news/new?breaking=1']) {
   test('discarding new news closes the editor and reopens blank ' + address, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+    const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
     try {
       await page.goto(address);
       const breaking = address.includes('breaking=1');
@@ -29,7 +29,7 @@ for (const address of ['/news/new', '/news/new?breaking=1']) {
 }
 
 test('cancels a dirty Excel import and reopens a clean wizard', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/bulletins');
     const open = page.getByRole('button', { name: 'استيراد من Excel', exact: true });
@@ -51,7 +51,7 @@ test('cancels a dirty Excel import and reopens a clean wizard', async ({ browser
 });
 
 test('cancels the current achievement batch without leaving or restoring it on reload', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/work-log');
     await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();

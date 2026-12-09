@@ -98,8 +98,8 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
 
   const server = await createTestServer({ STORED_SECRETS_KEY: '6a'.repeat(32) });
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const employee = await loginAgent(server.app, 'media@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const employee = await loginAgent(server.app, 'media@madar.tv');
     const accountApi = configuration + '/accounts';
     const sample = { provider: 'dropbox', clientId: 'abcdefg', clientSecret: 'example-secret' };
     await employee.post(accountApi + '/dropbox/members').set(mutation).send({ ...sample, refreshToken: second.token }).expect(403);
@@ -259,7 +259,7 @@ it('preserves the personal account scope check and reports a real missing grant'
   });
   const server = await createTestServer({ STORED_SECRETS_KEY: '6b'.repeat(32) });
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const linked = await admin.post(configuration + '/accounts').set(mutation).send({
       label: 'Personal', provider: 'dropbox', clientId: 'abcdefg', clientSecret: 'fixture', refreshToken: 'personal',
     }).expect(201);

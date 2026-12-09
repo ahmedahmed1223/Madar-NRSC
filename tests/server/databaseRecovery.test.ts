@@ -12,7 +12,7 @@ beforeEach(async () => { server = await createTestServer(); });
 afterEach(() => server.close());
 
 it('rehearses an isolated copy without changing live data or revision', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const snapshot = await server.db.createBackup();
   const liveRows = () => (server.db as any).db.prepare('SELECT collection,id,data,version,rev,deleted FROM entities ORDER BY collection,id').all();
   const before = liveRows();
@@ -86,7 +86,7 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   try {
     expect(historical.prepare("SELECT 1 FROM sqlite_master WHERE name = 'task_blocked_ledger'").get()).toBeUndefined();
   } finally { historical.close(); }
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const rehearsal = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName });
   expect(rehearsal.status).toBe(200);
   expect(server.db.getUpload(id)?.scope).toBe('media');
@@ -117,7 +117,7 @@ it('upgrades a version 20 SQLite backup and preserves its blocked-task ledger wi
     expect(probe.prepare('SELECT max(version) AS version FROM schema_migrations').get()).toEqual({ version: 20 });
   } finally { probe.close(); }
   const original = fs.readFileSync(source);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const rehearsal = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName }).expect(200);
   await server.db.restoreBackup(snapshot.fileName, 20, rehearsal.body.data.sha256);
   const targetVersion = server.db.engine === 'postgresql' ? 13 : 21;
@@ -130,7 +130,7 @@ it('upgrades a version 20 SQLite backup and preserves its blocked-task ledger wi
 });
 
 it('rejects corrupt, incompatible, missing and traversal snapshots without public internals', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const snapshot = await server.db.createBackup();
   const probe = new Database(path.join(server.db.backupsDir, snapshot.fileName));
   probe.exec('DROP TABLE sessions'); probe.close();
@@ -147,9 +147,9 @@ it('rejects corrupt, incompatible, missing and traversal snapshots without publi
 it('restricts rehearsal access and rejects concurrent operations', async () => {
   const snapshot = await server.db.createBackup();
   expect((await request(server.app).post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web')).status).toBe(401);
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   expect((await journalist.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web')).status).toBe(403);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const original = fs.promises.copyFile.bind(fs.promises);
   let release!: () => void;
   const blocked = new Promise<void>(resolve => { release = resolve; });
@@ -166,7 +166,7 @@ it('restricts rehearsal access and rejects concurrent operations', async () => {
 
 it('cleans temporary copies after copy failure', async () => {
   const snapshot = await server.db.createBackup();
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const copy = vi.spyOn(fs.promises, 'copyFile').mockRejectedValueOnce(new Error('private-path'));
   try {
     expect((await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName })).status).toBe(400);

@@ -16,7 +16,7 @@ function restore(agent: request.Agent, collection: string, id: string, baseV: nu
 
 describe('shared recycle bin', () => {
   it('returns deleted rows only from the chosen screen and requires a screen for the section directory', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const program = server.db.listCollection('programs')[0];
     const episode = server.db.listCollection('episodes').find(row => row.d.programId === program.id)!;
     const removed = [
@@ -40,7 +40,7 @@ describe('shared recycle bin', () => {
   });
 
   it('includes related collections in a single bulletin section', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const bulletin = server.db.listCollection('bulletins')[0];
     const format = server.db.listCollection('bulletinFormats')[0];
     const rows = [bulletin, format].map(row => server.db.writeRow(row.c, row.id, { ...row.d, deletedAt }, row.p, null));
@@ -54,8 +54,8 @@ describe('shared recycle bin', () => {
   });
 
   it('restores deleted personal tasks only for their owner and keeps their details out of the work task bin', async () => {
-    const owner = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const other = await loginAgent(server.app, 'admin@akhbar.tv');
+    const owner = await loginAgent(server.app, 'journalist@madar.tv');
+    const other = await loginAgent(server.app, 'admin@madar.tv');
     const id = 'personal-trash-task';
     const input = { title: 'Private task', notes: 'Private notes', dueAt: null, reminderAt: null, completed: false };
     const sync = (op: object) => owner.post('/api/v1/data/sync').set(clientHeader).send({ ops: [{ c: 'personalTasks', id, ...op }] });
@@ -80,9 +80,9 @@ describe('shared recycle bin', () => {
   });
 
   it('moves normal team-task deletions to the work task bin while keeping them out of active sync', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const user = server.db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const user = server.db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
     const task = server.db.writeRow('tasks', 'work-trash-task', {
       id: 'work-trash-task', title: 'Team task', status: 'PENDING', assigneeId: user.id,
     }, 0, null);
@@ -104,7 +104,7 @@ describe('shared recycle bin', () => {
   });
 
   it('lists scoped metadata and restores a program with its original fields', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const program = server.db.listCollection('programs')[0];
     const episode = server.db.listCollection('episodes').find(row => row.d.programId === program.id)!;
     const deletedProgram = server.db.writeRow('programs', program.id, { ...program.d, deletedAt }, program.p, null);
@@ -127,7 +127,7 @@ describe('shared recycle bin', () => {
   });
 
   it('does not show coverage to a news creator who lacks delete permission', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const coverage = server.db.writeRow('stories', 'trash-coverage', { id: 'trash-coverage', title: 'تغطية محذوفة', deletedAt }, 0, null);
     const listed = await journalist.get('/api/v1/trash').expect(200);
     expect(listed.body.data.collections).not.toContain('stories');
@@ -140,7 +140,7 @@ describe('shared recycle bin', () => {
   });
 
   it('does not recreate purged rows', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const old = new Date(Date.now() - 60 * 86_400_000).toISOString();
     const guest = server.db.writeRow('guests', 'trash-purged-guest', { id: 'trash-purged-guest', fullName: 'ضيف قديم', deletedAt: old }, 0, null);
     runRetention(server.db, server.config.dataDir, server.config.retention);
@@ -153,7 +153,7 @@ describe('shared recycle bin', () => {
   });
 
   it('continues the selected collection past a page of rows with the same deletion time', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const date = new Date(Date.parse(deletedAt) + 1000).toISOString();
     const ids = Array.from({ length: 51 }, (_, index) => `trash-page-${String(index).padStart(2, '0')}`);
     for (const id of ids) server.db.writeRow('guests', id, { id, fullName: `ضيف ${id}`, deletedAt: date }, 0, null);
@@ -166,7 +166,7 @@ describe('shared recycle bin', () => {
   });
 
   it('filters the entire trash collection before slicing and can page in oldest order', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const older = '2025-12-03T12:00:00.000Z';
     for (let index = 0; index < 27; index++) {
       const id = 'trash-order-' + index.toString().padStart(2, '0');
@@ -183,7 +183,7 @@ describe('shared recycle bin', () => {
   });
 
   it('requires access to the original screen and its module', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const episode = server.db.listCollection('episodes')[0];
     const removed = server.db.writeRow('episodes', episode.id, { ...episode.d, deletedAt }, episode.p, null);
     const listed = (await producer.get('/api/v1/trash?collection=episodes').expect(200)).body.data;
@@ -209,7 +209,7 @@ describe('shared recycle bin', () => {
   });
 
   it('publishes the effective duration for each item and keeps the inherited default', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const settings = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', settings.id, { ...settings.d, trashRetentionDays: { news: 7, guests: 0 } }, settings.p, null);
     try {

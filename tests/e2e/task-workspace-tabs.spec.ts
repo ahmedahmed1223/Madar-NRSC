@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('pins two exact task references without restoring private data or an editing action', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const page = admin.page;
   const records = [
     { id: 'workspace-open-task-1', title: 'المرجع الأول للتبويب' },
@@ -45,7 +45,7 @@ test('pins two exact task references without restoring private data or an editin
     await second.getByRole('button', { name: 'إغلاق تفاصيل المهمة' }).click();
     await expect(tabs.getByRole('listitem')).toHaveCount(2);
 
-    const replacement = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+    const replacement = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
     try {
       await replacement.page.evaluate(entries => entries.forEach(({ key, value }) => localStorage.setItem(key, JSON.stringify(value))), persisted);
       await replacement.page.goto('/tasks');

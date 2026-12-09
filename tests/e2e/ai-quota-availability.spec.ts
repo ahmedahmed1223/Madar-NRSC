@@ -15,7 +15,7 @@ async function openNewsCopilot(page: Page) {
 }
 
 test('mobile quota verification notice does not promise a reset and preserves local proofreading', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
   try {
     await page.route('**/api/v1/ai/status', route => route.fulfill({ json: { success: true, defaultProvider: 'openai',
       providers: [{ id: 'openai', model: 'training-only' }],
@@ -39,7 +39,7 @@ test('mobile quota verification notice does not promise a reset and preserves lo
 });
 
 test('desktop distinguishes a lost quota check from genuine daily exhaustion', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   try {
     await page.route('**/api/v1/ai/status', route => route.fulfill({ json: { success: true, defaultProvider: 'openai',
       providers: [{ id: 'openai', model: 'training-only' }], budget: statusBudget } }));

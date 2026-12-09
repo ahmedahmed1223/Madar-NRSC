@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('global search filters by record type and clears with focus restored', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'البحث الموحد' });
   const input = dialog.getByRole('combobox', { name: /بحث في الأخبار/ });
@@ -20,7 +20,7 @@ test('global search filters by record type and clears with focus restored', asyn
 });
 
 test('global search filters all matches before pagination and exposes remaining results', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await page.route('**/api/v1/data', async route => {
     const response = await route.fetch();
     const data = await response.json();
@@ -52,7 +52,7 @@ test('global search filters all matches before pagination and exposes remaining 
 });
 
 test('empty search offers recent records, quick actions and permitted screens', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'البحث الموحد' });
   const list = dialog.getByRole('listbox');
@@ -85,7 +85,7 @@ test('empty search offers recent records, quick actions and permitted screens', 
 });
 
 test('screens the user may not open stay out of the search', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'البحث الموحد' });
   await dialog.getByRole('combobox', { name: /بحث في الأخبار/ }).fill('الإعدادات');

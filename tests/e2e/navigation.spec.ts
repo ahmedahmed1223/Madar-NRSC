@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('the address follows the screen: Back/Forward, reload and deep links', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'المصادر');
   await expect(page).toHaveURL(/\/wires$/);
   await expect(page).toHaveTitle(/المصادر · مدار/);
@@ -40,7 +40,7 @@ test('the address follows the screen: Back/Forward, reload and deep links', asyn
 });
 
 test('workspace history restores filtered episodes, broadcast selections and a breaking-news notification link', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/episodes');
     const program = page.locator('#episodes-program-filter');
@@ -87,7 +87,7 @@ test('workspace history restores filtered episodes, broadcast selections and a b
 });
 
 test('confirmations are in-app dialogs: Esc cancels, the button confirms, focus stays inside', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv');
   await openNav(page, 'حجز الموارد');
   await page.getByRole('button', { name: 'حجز جديد' }).click();
   const form = page.locator('#form-page-root');

@@ -6,14 +6,14 @@ import type { User } from '../../src/types';
 import { signIn } from './helpers';
 
 test('updates a signed-in manager after an account transfer and corrects the historical achievement on mobile', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
   const [settings] = collections.settings;
   const userRow = (email: string): { id: string; v: number; d: User } =>
     collections.users.find((row: { d: User }) => row.d.email === email);
-  const employee = userRow('reporter@akhbar.tv');
-  const former = userRow('journalist@akhbar.tv');
-  const current = userRow('producer@akhbar.tv');
+  const employee = userRow('reporter@madar.tv');
+  const former = userRow('journalist@madar.tv');
+  const current = userRow('producer@madar.tv');
   const source = { id: 'correction-old', name: 'مونتاج الأخبار', stationIds: ['gaza'], headUserId: former.id };
   const target = { id: 'correction-new', name: 'مونتاج البرامج', stationIds: ['gaza'], headUserId: current.id };
   const headers = { 'X-NRCS-Client': 'web' };
@@ -75,7 +75,7 @@ test('updates a signed-in manager after an account transfer and corrects the his
     await expect(row(newManager.page)).toHaveCount(0);
     await formerManager.page.context().close();
 
-    const correctionAdmin = await signIn(browser, 'admin@akhbar.tv');
+    const correctionAdmin = await signIn(browser, 'admin@madar.tv');
     contexts.push(correctionAdmin.page.context());
     await correctionAdmin.page.goto('/work-log-reports');
     await row(correctionAdmin.page).getByRole('button', { name: 'تصحيح الإنجاز', exact: true }).click();

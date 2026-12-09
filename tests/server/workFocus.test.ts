@@ -12,15 +12,15 @@ const draft = { title: 'تغطية خاصة', startsOn: '2020-01-01', endsOn: '2
 
 it('protects scope changes and revisions and closes links after the deadline or terminal state', async () => {
   const { db, app } = server;
-  const lead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
-  const worker = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  const lead = db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
+  const worker = db.listCollection('users').find(row => row.d.email === 'reporter@madar.tv')!;
   const settings = db.getRow('settings', 'singleton')!;
   const departments = [{ id: 'transport', name: 'الخدمات', headUserId: lead.id, stationIds: ['gaza'] },
     { id: 'digital', name: 'الرقمي', stationIds: ['gaza'] }];
   db.writeRow('settings', settings.id, { ...settings.d, departments }, settings.p, null);
   db.writeRow('users', lead.id, { ...lead.d, departmentId: 'transport', stationId: 'gaza' }, lead.p, null);
   db.writeRow('users', worker.id, { ...worker.d, role: 'SUPPORT_SERVICES', departmentId: 'digital', stationId: 'gaza' }, worker.p, null);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const head = await loginAgent(app, lead.d.email);
   const staff = await loginAgent(app, worker.d.email);
   await request(app).get(api).expect(401);
@@ -49,9 +49,9 @@ it('protects scope changes and revisions and closes links after the deadline or 
 
 it('filters linked work and inherited accomplishments for each reader and deduplicates explicit links', async () => {
   const { db, app } = server;
-  const driver = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  const driver = db.listCollection('users').find(row => row.d.email === 'reporter@madar.tv')!;
   db.writeRow('users', driver.id, { ...driver.d, role: 'SUPPORT_SERVICES', departmentId: 'newsroom', stationId: 'gaza' }, driver.p, null);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const staff = await loginAgent(app, driver.d.email);
   const focus = (await admin.post(api).set(web).send(draft).expect(201)).body;
   const base = api + '/' + focus.id;
@@ -88,8 +88,8 @@ it('filters linked work and inherited accomplishments for each reader and dedupl
 
 it('resolves each editorial destination, protects read-only links, and permits historical work within its own date window', async () => {
   const { db, app } = server;
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
-  const viewer = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  const admin = await loginAgent(app, 'admin@madar.tv');
+  const viewer = db.listCollection('users').find(row => row.d.email === 'reporter@madar.tv')!;
   db.writeRow('users', viewer.id, { ...viewer.d, role: 'VIEWER', customRoleId: undefined, customPermissions: ['news.view', '!news.create', '!news.edit_any', '!news.edit_own', '!tasks.view'] }, viewer.p, null);
   const reader = await loginAgent(app, viewer.d.email);
   const item = (await admin.post(api).set(web).send(draft).expect(201)).body;
@@ -128,8 +128,8 @@ it('resolves each editorial destination, protects read-only links, and permits h
 });
 
 it('shares normalized categories without duplicates and preserves archived classifications on existing links', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const employee = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const employee = await loginAgent(server.app, 'reporter@madar.tv');
   const categories = api + '/categories';
   await employee.post(categories).set(web).send({ name: 'إغاثة ميدانية' }).expect(403);
   const item = (await admin.post(categories).set(web).send({ name: 'إغاثة ميدانية' }).expect(201)).body;
@@ -150,8 +150,8 @@ it('shares normalized categories without duplicates and preserves archived class
 
 it('scopes category management and limits topic progress to authorized branches and records', async () => {
   const { db, app } = server;
-  const lead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
-  const worker = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  const lead = db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
+  const worker = db.listCollection('users').find(row => row.d.email === 'reporter@madar.tv')!;
   const settings = db.getRow('settings', 'singleton')!;
   db.writeRow('settings', settings.id, { ...settings.d,
     stations: [{ id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] }],
@@ -160,7 +160,7 @@ it('scopes category management and limits topic progress to authorized branches 
   }, settings.p, null);
   db.writeRow('users', lead.id, { ...lead.d, departmentId: 'reports', stationId: 'gaza' }, lead.p, null);
   db.writeRow('users', worker.id, { ...worker.d, departmentId: 'beirut-editors', stationId: 'beirut' }, worker.p, null);
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const admin = await loginAgent(app, 'admin@madar.tv');
   const head = await loginAgent(app, lead.d.email);
   const staff = await loginAgent(app, worker.d.email);
   const local = { stationIds: ['gaza'], departmentIds: ['reports'] };
@@ -202,9 +202,9 @@ it('scopes category management and limits topic progress to authorized branches 
 
 it('reports unique visible records across overlapping work focuses, with date, station and category filters', async () => {
   const { db, app } = server;
-  const admin = await loginAgent(app, 'admin@akhbar.tv');
-  const staff = await loginAgent(app, 'reporter@akhbar.tv');
-  const managerRow = db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!;
+  const admin = await loginAgent(app, 'admin@madar.tv');
+  const staff = await loginAgent(app, 'reporter@madar.tv');
+  const managerRow = db.listCollection('users').find(row => row.d.email === 'editor@madar.tv')!;
   db.writeRow('users', managerRow.id, { ...managerRow.d, role: 'STATION_MANAGER', stationId: 'gaza' }, managerRow.p, null);
   const manager = await loginAgent(app, managerRow.d.email);
   const category = (await admin.post(api + '/categories').set(web).send({ name: 'تغطية التقرير' }).expect(201)).body;

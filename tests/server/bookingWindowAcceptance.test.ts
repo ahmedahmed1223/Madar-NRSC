@@ -8,8 +8,8 @@ let producer: request.Agent;
 let journalist: request.Agent;
 beforeAll(async () => {
   server = await createTestServer();
-  producer = await loginAgent(server.app, 'producer@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  producer = await loginAgent(server.app, 'producer@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
 });
 afterAll(() => server?.close());
 
@@ -41,7 +41,7 @@ describe('F03 bookings hold one explicit instant window across clients', () => {
   });
 
   it('allows the owner to cancel an older local-time booking without promoting it back to active', async () => {
-    const user = server.db.findUserIdByEmail('producer@akhbar.tv')!;
+    const user = server.db.findUserIdByEmail('producer@madar.tv')!;
     const data = { ...booking('time-f03-legacy', '2035-08-02T10:00:00', '2035-08-02T11:00:00'), bookedById: user };
     const historical = server.db.writeRow('bookings', data.id, data, 0, user);
     const cancelled = await write(producer, { ...data, status: 'CANCELLED' }, { baseV: historical.v });

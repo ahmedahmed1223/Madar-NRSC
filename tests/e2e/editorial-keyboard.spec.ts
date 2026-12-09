@@ -3,7 +3,7 @@ import { signIn, openNav } from './helpers';
 test.use({ actionTimeout: 15_000 });
 
 test('global shortcuts respect text entry and dialogs, and Escape restores focus', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close, errors } = await signIn(browser, 'editor@madar.tv');
   const trigger = page.getByRole('button', { name: 'البحث السريع (Ctrl + K)', exact: true });
   await trigger.focus();
   await page.keyboard.press('Control+k');
@@ -25,7 +25,7 @@ test('global shortcuts respect text entry and dialogs, and Escape restores focus
 });
 
 test('story keyboard saves are confirmed and Escape returns to the opener', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const story = data.collections.bulletinStories.find((r: any) => r.d.bulletinId === 'bul-demo-main' && !r.d.killed);
   await page.goto('/bulletins/bul-demo-main');
@@ -58,7 +58,7 @@ test('story keyboard saves are confirmed and Escape returns to the opener', asyn
 });
 
 test('tabs support arrow navigation and forms keep shortcuts away from confirmation dialogs', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   await page.goto('/bulletins');
   const work = page.getByRole('tab', { name: 'مساحة العمل', exact: true });
   await work.focus();
@@ -93,7 +93,7 @@ test('tabs support arrow navigation and forms keep shortcuts away from confirmat
 });
 
 test('fullscreen writing and its nested link dialog restore keyboard focus in order', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/news/new');
     const fullscreen = page.getByRole('button', { name: 'ملء الشاشة للكتابة (نص الخبر)', exact: true });

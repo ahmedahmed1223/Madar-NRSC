@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openSettingsSection, signIn } from './helpers';
 
 test('workflow graphs follow rules and connect template and assignment nodes to their management controls', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/settings');
     await openSettingsSection(page, 'قوائم الإنتاج');

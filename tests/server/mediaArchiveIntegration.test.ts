@@ -56,7 +56,7 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     db.writeRow('settings', settings.id, { ...settings.d, stations: [
       { id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] },
     ] }, settings.p, null);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const editorRow = db.getRow('users', 'usr-2')!;
     db.writeRow('users', editorRow.id, { ...editorRow.d, stationId: 'gaza' }, editorRow.p, null);
     const noMedia = db.getRow('users', 'usr-10')!;
@@ -66,7 +66,7 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     db.writeRow('programs', 'archive-test-program', { id: 'archive-test-program', name: 'برنامج في بيروت', stationId: 'beirut' }, 0, null);
     db.writeRow('episodes', 'archive-test-episode', { id: 'archive-test-episode', programId: 'archive-test-program',
       title: 'حلقة برنامج بيروت', status: 'DRAFT' }, 0, null);
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const support = await loginAgent(server.app, noMedia.d.email);
     const path = base + '/attachments/news/archive-test-news';
 
@@ -170,9 +170,9 @@ it('saves a signing key from settings without exposing it and connects without a
   const server = await createTestServer({ STORED_SECRETS_KEY: encryptionKey });
   const insecure = await createTestServer();
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const insecureAdmin = await loginAgent(insecure.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const insecureAdmin = await loginAgent(insecure.app, 'admin@madar.tv');
     const endpoint = base + '/settings';
     const save = { origin: remote.baseUrl, privateKey: privatePem };
     await admin.get(base + '/capabilities').expect(200, { enabled: false });
@@ -266,7 +266,7 @@ it('keeps authorized archive media usable across metadata, thumbnails and byte r
   vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
   const server = await createTestServer();
   try {
-    const viewer = await loginAgent(server.app, 'editor@akhbar.tv');
+    const viewer = await loginAgent(server.app, 'editor@madar.tv');
     const items = await viewer.get(base + '/materials').query({ q: 'غزة الا\u0654قصى' }).expect(200);
     expect(items.body).toMatchObject({
       items: [

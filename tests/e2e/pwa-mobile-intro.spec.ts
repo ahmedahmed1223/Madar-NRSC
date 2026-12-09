@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('the mobile offline reminder respects postpone, hide and the guide', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const reminder = page.getByRole('region', { name: 'ثبّت مدار للعمل من الجوال' });
     await expect(reminder).toBeVisible();

@@ -10,12 +10,12 @@ const headers = { 'X-NRCS-Client': 'web' };
 
 test('department heads can return and approve achievements only in their own station scope', async ({ browser }, testInfo) => {
   test.setTimeout(90_000);
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
   const [settings] = collections.settings;
   const departments = [
-    { id: 'review-gaza', stationId: 'gaza', name: 'تحرير محطة غزة', head: 'journalist@akhbar.tv', member: 'reporter@akhbar.tv' },
-    { id: 'review-beirut', stationId: 'beirut', name: 'تحرير محطة بيروت', head: 'producer@akhbar.tv', member: 'media@akhbar.tv' },
+    { id: 'review-gaza', stationId: 'gaza', name: 'تحرير محطة غزة', head: 'journalist@madar.tv', member: 'reporter@madar.tv' },
+    { id: 'review-beirut', stationId: 'beirut', name: 'تحرير محطة بيروت', head: 'producer@madar.tv', member: 'media@madar.tv' },
   ];
   const userRow = (email: string): { id: string; v: number; d: User } =>
     collections.users.find((row: { d: User }) => row.d.email === email);

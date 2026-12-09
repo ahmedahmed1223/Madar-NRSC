@@ -15,7 +15,7 @@ test('empty required fields explain themselves in Arabic', async ({ page }) => {
 });
 
 test('chat lives in the top bar; panels close with Esc and when the screen changes', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   const chatButton = page.locator('header button[aria-label^="المحادثة الداخلية"]');
   await chatButton.click();
   const drawer = page.getByRole('dialog', { name: 'المحادثة الداخلية بين الأقسام' });
@@ -37,8 +37,8 @@ test('chat lives in the top bar; panels close with Esc and when the screen chang
 });
 
 test('the mobile messages screen opens the department drawer and sends to its chosen channel', async ({ browser }) => {
-  const sender = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 }, bypassCSP: true });
-  const receiver = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 1440, height: 900 }, bypassCSP: true });
+  const sender = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 }, bypassCSP: true });
+  const receiver = await signIn(browser, 'producer@madar.tv', { viewport: { width: 1440, height: 900 }, bypassCSP: true });
   const text = `رسالة تجريبية بين الأقسام ${Date.now()}`;
   try {
     await openNav(sender.page, 'المراسلات');
@@ -100,7 +100,7 @@ test('the mobile messages screen opens the department drawer and sends to its ch
 });
 
 test('a public message opens an editable task and a verified task retains its exact origin', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const text = `متابعة بلاغ ${Date.now()}`;
   try {
     await page.goto('/messages/general');
@@ -127,7 +127,7 @@ test('a public message opens an editable task and a verified task retains its ex
 });
 
 test('reduce motion stops pulsing; badges never blink when the device asks for less motion', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await page.getByRole('button', { name: /^المظهر/ }).click();
   await page.getByRole('menuitemcheckbox', { name: /تقليل الحركة/ }).click();
   await expect(page.locator('html')).toHaveClass(/reduce-motion/);
@@ -159,7 +159,7 @@ test('reduce motion stops pulsing; badges never blink when the device asks for l
 });
 
 test('news status tabs: one bar with counts, arrow keys move between statuses', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   const tabs = page.getByRole('tablist', { name: 'تصفية الأخبار حسب الحالة' });
   await expect(tabs.getByRole('tab', { name: /الكل/ })).toHaveAttribute('aria-selected', 'true');

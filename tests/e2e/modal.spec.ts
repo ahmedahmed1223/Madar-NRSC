@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 for (const width of [1440, 390]) {
   test(`shared modal keeps focus and fits a ${width}px viewport`, async ({ browser }) => {
-    const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', {
+    const { page, close, errors } = await signIn(browser, 'editor@madar.tv', {
       viewport: { width, height: 844 },
     });
     await page.locator('main').click({ position: { x: 10, y: 10 } });

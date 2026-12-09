@@ -5,7 +5,7 @@ const endpoint = '/api/v1/admin/permissions';
 const web = { 'X-NRCS-Client': 'web' };
 
 test('account exception-only save works for a legacy employee without a job title', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const name = 'موظف مونتاج تجريبي بلا مسمى';
@@ -33,7 +33,7 @@ test('account exception-only save works for a legacy employee without a job titl
 });
 
 test('exception save rejects a stale account and leaves the draft visible without overwriting the other admin', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
   });
   try {
@@ -63,12 +63,12 @@ test('exception save rejects a stale account and leaves the draft visible withou
 });
 
 test('a scoped roles manager can save exceptions without being given profile editing authority', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const admin = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   let targetId = '';
   const name = 'موظف استثناء مدير مخول';
   try {
     const snapshot = (await (await admin.page.request.get('/api/v1/data')).json()).collections;
-    const producer = snapshot.users.find((row: { d: { email: string } }) => row.d.email === 'producer@akhbar.tv');
+    const producer = snapshot.users.find((row: { d: { email: string } }) => row.d.email === 'producer@madar.tv');
     expect(producer).toBeTruthy();
     const save = await admin.page.request.post('/api/v1/data/sync', { headers: web, data: { ops: [{
       c: 'users', op: 'upsert', id: producer.id, baseV: producer.v,
@@ -83,7 +83,7 @@ test('a scoped roles manager can save exceptions without being given profile edi
     targetId = (await created.json()).row.id;
   } finally { await admin.page.context().close(); }
 
-  const { page } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'producer@madar.tv', { serviceWorkers: 'block' });
   try {
     const identity = (await (await page.request.get('/api/v1/auth/me')).json()).permissions;
     expect(identity).toContain('users.manage_roles_permissions');

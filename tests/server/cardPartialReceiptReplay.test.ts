@@ -30,9 +30,9 @@ it('replays an exact partial-card append without another revision, and rejects I
   try{
     expect(db.engine).toBe('sqlite');
     await new Promise<void>((resolve,reject)=>transport.once('error',reject).listen(0,'127.0.0.1',resolve));
-    const admin=await loginAgent(app,'admin@akhbar.tv');
-    const worker=await loginAgent(app,'journalist@akhbar.tv');
-    const other=await loginAgent(app,'reporter@akhbar.tv');
+    const admin=await loginAgent(app,'admin@madar.tv');
+    const worker=await loginAgent(app,'journalist@madar.tv');
+    const other=await loginAgent(app,'reporter@madar.tv');
     expect(await save(admin,op({title:'مخرجات تجربة معزولة',kind:'PROGRAM',priority:'NORMAL',status:'OPEN',
       steps:[{id:'copy',type:'edit',status:'IN_PROGRESS',complexity:1,assigneeId:'usr-3'}]}))).toMatchObject({ok:true});
     const base=db.getRow('productionCards',cardId)!;
@@ -40,7 +40,7 @@ it('replays an exact partial-card append without another revision, and rejects I
     const append=(e:object)=>({...base.d,log:[...base.d.log,e]});
     const planned=op(append(entry),base.v,requestId());
     const socketAgent=(await import('supertest')).default.agent(transport);
-    await socketAgent.post('/api/v1/auth/login').set(web).send({email:'journalist@akhbar.tv',password:DEMO_PASSWORD}).expect(200);
+    await socketAgent.post('/api/v1/auth/login').set(web).send({email:'journalist@madar.tv',password:DEMO_PASSWORD}).expect(200);
     armed=true;
     await expect(post(socketAgent,planned).then(res=>res.status)).rejects.toMatchObject({code:'ECONNRESET'});
     expect(lost).toBe(true);

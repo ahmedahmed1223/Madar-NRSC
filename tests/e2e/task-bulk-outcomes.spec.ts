@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('bulk task priority gives each task an honest outcome and retries only the rejected task', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const specs = [
     { id: 'bulk-outcome-first', title: 'اختبار نتيجة المهمة الأولى', priority: 'NORMAL' },
     { id: 'bulk-outcome-retry', title: 'اختبار نتيجة المهمة الثانية', priority: 'NORMAL' },
@@ -62,7 +62,7 @@ test('bulk task priority gives each task an honest outcome and retries only the 
 });
 
 test('bulk task status explains an unmet requirement without writing or offering retry', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 } });
   const id = 'bulk-outcome-blocked-requirement';
   const title = 'اختبار سبب تعطل المهمة';
   try {
@@ -108,7 +108,7 @@ test('bulk task status explains an unmet requirement without writing or offering
 });
 
 for (const committedBeforeLoss of [true, false]) test(`reviews ten statuses, bounds changes, and verifies loss ${committedBeforeLoss ? 'after commit' : 'before sending'} without writing`, async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const segment = committedBeforeLoss ? 'بعد الحفظ' : 'قبل الحفظ';
   const prefix = 'اختبار معاينة جماعية ' + segment;
   const specs = Array.from({ length: 10 }, (_, i) => ({
@@ -197,8 +197,8 @@ for (const committedBeforeLoss of [true, false]) test(`reviews ten statuses, bou
 });
 
 test('removes reviewed task titles when real station permission is revoked before confirmation', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const producer = await signIn(browser, 'producer@madar.tv', { viewport: { width: 1440, height: 900 } });
   const page = producer.page;
   const id = 'bulk-review-revoked';
   const title = 'عنوان مهمة يفقد نطاقها أثناء المعاينة';
@@ -263,7 +263,7 @@ test('removes reviewed task titles when real station permission is revoked befor
 });
 
 test('SPA navigation during a pending bulk status send stops later rows', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const specs = ['a', 'b'].map(suffix => ({ id: 'bulk-nav-' + suffix, title: 'معاينة مغادرة الدفعة ' + suffix }));
   let release = () => {};
   try {
@@ -314,7 +314,7 @@ test('SPA navigation during a pending bulk status send stops later rows', async 
 });
 
 test('a status filter does not hide bulk receipts or prevent a confirmed replay', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   const prefix = 'نتائج دفعة حالة مفلترة';
   const tasks = [
     { id: 'bulk-filter-receipt', title: prefix + ' أ' },

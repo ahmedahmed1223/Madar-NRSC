@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
-for (const [email, width] of [['editor@akhbar.tv', 1440], ['producer@akhbar.tv', 390]] as const) {
+for (const [email, width] of [['editor@madar.tv', 1440], ['producer@madar.tv', 390]] as const) {
   test(`W08 writing position and inline help survive focus mode for ${email} at ${width}px`, async ({ browser }) => {
     const { page, errors } = await signIn(browser, email, { viewport: { width, height: 844 }, serviceWorkers: 'block' });
     const toggle = page.getByRole('button', { name: 'وضع التركيز', exact: true });

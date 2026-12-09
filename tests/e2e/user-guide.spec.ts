@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('mobile guide reads work journeys and downloads the actual PDF', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/guide/work-journeys');
     await expect(page.getByRole('heading', { name: 'رحلات العمل حسب الدور', exact: true })).toBeVisible();

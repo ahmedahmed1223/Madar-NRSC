@@ -17,7 +17,7 @@ const target = { kind: 'news', id: 'news-c1', title: 'خبر للنقاش' };
 
 describe('team comments', () => {
   it('stamps the author, keeps only real mentions and notifies mentioned colleagues and the story author', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv'); // usr-2
+    const editor = await loginAgent(server.app, 'editor@madar.tv'); // usr-2
     const res = await sync(editor, [
       put({ id: 'cm-1', target, text: '  راجع الفقرة الثانية @محمد  ', mentions: ['usr-7', 'usr-2', 'usr-ghost'], authorId: 'usr-9', authorName: 'مزيف' }),
     ]);
@@ -35,8 +35,8 @@ describe('team comments', () => {
   });
 
   it('comments cannot be edited, only their author deletes them, and bad input is refused', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const edit = await sync(editor, [put({ ...row('cm-1').d, text: 'نص معدل' }, row('cm-1').v)]);
     expect(edit.body.results[0].code).toBe('FORBIDDEN');
 

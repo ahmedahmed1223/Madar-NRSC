@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('news search survives editing and reload with author and date filters', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   const search = page.getByRole('searchbox', { name: 'البحث في الأخبار' });
   await search.fill('القمة');
@@ -26,7 +26,7 @@ test('news search survives editing and reload with author and date filters', asy
 });
 
 test('confirmed review advances to the next item from the filtered queue', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const me = await (await page.request.get('/api/v1/auth/me')).json();
   const ids = [`review-queue-a-${Date.now()}`, `review-queue-b-${Date.now()}`];
@@ -50,7 +50,7 @@ test('confirmed review advances to the next item from the filtered queue', async
 });
 
 test('return from a breaking story keeps the originating desk', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const item = data.collections.news.find((row: any) => row.d.status === 'PUBLISHED' && !row.d.deletedAt);
   expect(item).toBeTruthy();
@@ -67,7 +67,7 @@ test('return from a breaking story keeps the originating desk', async ({ browser
 });
 
 test('cancelling browser reload keeps the editing lease alive', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   const id = new URL(page.url()).pathname.split('/').pop();
@@ -93,7 +93,7 @@ test('cancelling browser reload keeps the editing lease alive', async ({ browser
 });
 
 test('failed save offers retry and compact actions remain reachable on mobile', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   await openNav(page, 'الأخبار');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   await page.locator('#news-headline-input').fill('اختبار إعادة محاولة الحفظ');
@@ -131,7 +131,7 @@ test('failed save offers retry and compact actions remain reachable on mobile', 
 });
 
 test('failed bulk action lists every failure and offers retry', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('checkbox', { name: /^تحديد الخبر:/ }).first().check();
   const data = await (await page.request.get('/api/v1/data')).json();
@@ -150,7 +150,7 @@ test('failed bulk action lists every failure and offers retry', async ({ browser
 });
 
 test('review queue and episode blockers expose actionable destinations', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close } = await signIn(browser, 'editor@madar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('tab', { name: /قيد المراجعة/ }).first().click();
   await expect(page.getByRole('region', { name: 'طابور مراجعة الأخبار' })).toBeVisible();

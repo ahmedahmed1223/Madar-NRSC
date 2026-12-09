@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('opt-in task details leave desktop filters active and fall back to a modal on a narrow screen', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const { page, errors } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 } });
   const first = { id: 'split-task-first', title: 'معاينة تجريبية للوردية الأولى' };
   const second = { id: 'split-task-second', title: 'معاينة تجريبية للوردية الثانية' };
   try {

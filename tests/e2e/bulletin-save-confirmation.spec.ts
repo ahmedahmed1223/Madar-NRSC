@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('rejected story save keeps script open', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const row = data.collections.bulletins[0];
   const story = data.collections.bulletinStories.find((r: any) => r.d.bulletinId === row.id);
@@ -28,7 +28,7 @@ test('rejected story save keeps script open', async ({ browser }) => {
 });
 
 test('rejected bulletin metadata keeps fields open and retry saves on the server', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@madar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const row = data.collections.bulletins.find((r: any) => r.d.title.startsWith('نشرة الثامنة'));
   await openNav(page, 'النشرات');
@@ -59,7 +59,7 @@ test('rejected bulletin metadata keeps fields open and retry saves on the server
 
 for (const collection of ['bulletinFormats', 'bulletinStories']) {
   test(`rejected ${collection} write does not announce success`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+    const { page, close } = await signIn(browser, 'producer@madar.tv');
     let data = await (await page.request.get('/api/v1/data')).json();
     const news = data.collections.news.find((item: { id: string }) => item.id === 'nws-1')?.d;
     let row = data.collections.bulletins[0];

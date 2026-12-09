@@ -43,7 +43,7 @@ function requireRemoteCopy(id: string) {
 it('acknowledges an ordinary NAS upload after remote commit without a local copy, and serves ranges', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', share);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const upload = await admin.post('/api/v1/media/upload').set(H).type(payload.mimeType)
     .set('X-File-Name', payload.name).send(bytes);
   expect(upload.status).toBe(201);
@@ -56,8 +56,8 @@ it('acknowledges an ordinary NAS upload after remote commit without a local copy
 it('records the uploader and explicit downloader without logging preview ranges', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', share);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const { body } = await admin.post('/api/v1/media/upload').set(H).type(payload.mimeType)
     .set('X-File-Name', 'audit-clip.mp4').send(bytes).expect(201);
   const { id, url } = body.data;
@@ -86,7 +86,7 @@ it('records the uploader and explicit downloader without logging preview ranges'
 it('does not materialize a remote-primary file through the legacy bridge cache', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', share);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const { body } = await admin.post('/api/v1/media/upload').set(H).type(payload.mimeType)
     .set('X-File-Name', payload.name).send(bytes).expect(201);
   const { id, url } = body.data;
@@ -104,7 +104,7 @@ it('does not materialize a remote-primary file through the legacy bridge cache',
 it('does not accept an ordinary upload locally when the configured mount is unavailable', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', path.join(share, 'missing-mount'));
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const upload = await admin.post('/api/v1/media/upload').set(H).type(payload.mimeType)
     .set('X-File-Name', payload.name).send(bytes);
   expect(upload.status).toBe(503);
@@ -117,7 +117,7 @@ it('rejects a configured NAS location inside the server data directory', async (
   const localDirectory = path.join(server.dir, 'not-a-remote-volume');
   fs.mkdirSync(localDirectory);
   vi.stubEnv('SHARE_DIRECTORY', localDirectory);
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const before = server.db.uploadsSummary();
   await admin.post('/api/v1/media/upload').set(H).type(payload.mimeType)
     .set('X-File-Name', payload.name).send(bytes).expect(503);
@@ -128,7 +128,7 @@ it('rejects a configured NAS location inside the server data directory', async (
 it('keeps a resumable upload retryable until the primary destination confirms it', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', path.join(share, 'missing-mount'));
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const prefix = '/api/v1/media/resumable';
   const created = await admin.post(prefix).set(H).send(payload);
   expect(created.status).toBe(201);
@@ -151,7 +151,7 @@ it('keeps a resumable upload retryable until the primary destination confirms it
 it('keeps a one-time contributor link usable until the primary destination confirms its file', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', path.join(share, 'missing-mount'));
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const prefix = '/api/v1/external-intake';
   const issued = await admin.post(`${prefix}/links`).set(H).send({ kind: 'upload' }).expect(200);
   const token = issued.body.data.path.split('#')[1];

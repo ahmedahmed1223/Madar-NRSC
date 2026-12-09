@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('system navigation, contextual trash, role-aware tours and private pinned notes', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv');
   try {
     const { page } = admin;
     await page.goto('/help');

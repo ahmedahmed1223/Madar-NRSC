@@ -151,7 +151,7 @@ async function main() {
       }, 200 + i, null);
     }
 
-    const benchmarkHash = db.getCredentialsByEmail('admin@akhbar.tv')!.passwordHash;
+    const benchmarkHash = db.getCredentialsByEmail('admin@madar.tv')!.passwordHash;
     for (let i = 0; i < 50; i++) db.setPassword(`usr-bench-${i}`, `bench.user.${i}@akhbar.tv`, benchmarkHash, false);
 
     // 4. 5,000 archived news (180..540 days ago)
@@ -244,7 +244,7 @@ async function main() {
     const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: CSRF_HEADERS,
-      body: JSON.stringify({ email: 'admin@akhbar.tv', password: DEMO_PASSWORD }),
+      body: JSON.stringify({ email: 'admin@madar.tv', password: DEMO_PASSWORD }),
     });
     if (!loginRes.ok) {
       throw new Error(`Admin login failed: ${loginRes.status} ${await loginRes.text()}`);

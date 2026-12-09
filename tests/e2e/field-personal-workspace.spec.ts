@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('personal tasks and pinned notes survive offline reopening and sync once with conflict review', async ({ browser }) => {
-  const account = 'journalist@akhbar.tv';
+  const account = 'journalist@madar.tv';
   const employee = await signIn(browser, account, { viewport: { width: 390, height: 800 } });
   const { page } = employee;
   const context = page.context();
@@ -79,7 +79,7 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
 });
 
 test('a new offline note appears in online My Notes after a confirmed write even without realtime updates', async ({ browser }) => {
-  const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 800 } });
+  const employee = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 800 } });
   const { page } = employee;
   const context = page.context();
   const title = 'ملاحظة جديدة دون اتصال · فحص العودة';

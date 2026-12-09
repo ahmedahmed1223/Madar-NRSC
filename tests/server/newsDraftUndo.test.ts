@@ -34,7 +34,7 @@ const audits = (id: string) => server.db.listCollection('auditLogs').filter(row 
   row.d.actionType === 'NEWS_DRAFT_TITLE_UNDONE' && row.d.targetId === id);
 
 it('inspects own title eligibility without reserving a receipt, taking a lock or changing data', async () => {
-  const agent = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const agent = await loginAgent(server.app, 'journalist@madar.tv');
   const { id, previous, current } = await seed(agent);
   const { db } = server;
   const author = buildAuthContext(db, db.getRow('users', 'usr-3')!.d, 'fixture-read');
@@ -60,7 +60,7 @@ it('inspects own title eligibility without reserving a receipt, taking a lock or
 });
 
 it('compensates the caller’s exact title-only edit with one visible revision and immutable audit after a lost response', async () => {
-  const actor = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const actor = await loginAgent(server.app, 'journalist@madar.tv');
   const { id, previous, current } = await seed(actor);
   const notifications = server.db.listCollection('notifications');
   const requestId = randomUUID();
@@ -87,7 +87,7 @@ it('compensates the caller’s exact title-only edit with one visible revision a
 });
 
 it('refuses linked drafts, active foreign locks and elapsed reversal windows without audit or mutation', async () => {
-  const author = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const author = await loginAgent(server.app, 'journalist@madar.tv');
   const linked = await seed(author);
   server.db.writeRow('bulletinStories', 'linked-undo-fixture', { id: 'linked-undo-fixture', newsId: linked.id, status: 'DRAFT' }, 0, null);
   expect((await undo(author, linked.id, linked.current.v, linked.previous.v)).status).toBe(409);
@@ -124,8 +124,8 @@ it('refuses linked drafts, active foreign locks and elapsed reversal windows wit
 });
 
 it('denies disabled, non-owner/revoked, stale and mixed dependent changes', async () => {
-  const author = await loginAgent(server.app, 'journalist@akhbar.tv');
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const author = await loginAgent(server.app, 'journalist@madar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const { id, previous, current } = await seed(author);
   const requestId = randomUUID();
   vi.stubEnv('MADAR_NEWS_DRAFT_UNDO', '0');

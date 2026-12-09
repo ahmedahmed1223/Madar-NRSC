@@ -90,13 +90,13 @@ describe('wire ingestion', () => {
     expect(status.ok).toBe(false);
     expect(status.message).toContain('عنوان داخلي');
 
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const res = await admin.post('/api/v1/wires/test').set(H).send({ url: 'http://169.254.169.254/latest/meta-data' });
     expect(res.status).toBe(422);
   });
 
   it('wires are read-only for clients', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const res = await editor.post('/api/v1/data/sync').set(H).send({ ops: [{ c: 'wires', op: 'upsert', id: 'wire-x', d: { id: 'wire-x', title: 'fake' } }] });
     expect(res.body.results[0].code).toBe('FORBIDDEN');
     const data = await editor.get('/api/v1/data');
@@ -115,7 +115,7 @@ it('detects content changes without treating clocks or scripts as updates', () =
 });
 
 it('routes matched source updates to the selected recipient once', () => {
-  const user = server.db.getCredentialsByEmail('editor@akhbar.tv')!;
+  const user = server.db.getCredentialsByEmail('editor@madar.tv')!;
   const source = { id: 'watch-rule-test', name: 'رصد تجريبي', monitorRule: { recipient: 'user' as const, id: user.userId, keywords: ['تغطية'] } };
   const feed = { title: source.name, items: [{ guid: 'first', title: 'تغطية جديدة', summary: '', categories: [] }] };
   const config = { pollMinutes: 5, retentionDays: 3, allowPrivateHosts: false };

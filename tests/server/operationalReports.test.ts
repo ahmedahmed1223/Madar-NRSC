@@ -23,7 +23,7 @@ it("counts every permitted work record beyond bootstrap pagination and protects 
 				index + 1000,
 				null,
 			);
-		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const admin = await loginAgent(server.app, "admin@madar.tv");
 		const bootstrap = await admin.get("/api/v1/data");
 		expect(bootstrap.body.collections.tasks.length).toBeLessThan(121);
 		const result = await admin.get(
@@ -42,7 +42,7 @@ it("counts every permitted work record beyond bootstrap pagination and protects 
 			user.p,
 			null,
 		);
-		const reporter = await loginAgent(server.app, "journalist@akhbar.tv");
+		const reporter = await loginAgent(server.app, "journalist@madar.tv");
 		const scoped = await reporter.get(
 			"/api/v1/data/operational-summary?days=&category=task:summary-fixture",
 		);
@@ -175,8 +175,8 @@ it("counts current production steps once per authorized card and track, never as
 			null,
 		);
 
-		const reporter = await loginAgent(server.app, "journalist@akhbar.tv");
-		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const reporter = await loginAgent(server.app, "journalist@madar.tv");
+		const admin = await loginAgent(server.app, "admin@madar.tv");
 		const summary =
 			"/api/v1/data/operational-summary?days=7&department=newsroom";
 		const limited = (await reporter.get(summary).expect(200)).body.data

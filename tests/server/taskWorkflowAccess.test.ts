@@ -20,7 +20,7 @@ async function driver() {
 
 it('lets support staff view and progress only their named work, and removes it on reassignment', async () => {
   const { user, agent } = await driver();
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
   const empty = (await agent.get('/api/v1/data')).body;
   expect(empty.collections.tasks).toEqual([]);
   expect(empty.collections.news).toEqual([]);
@@ -62,7 +62,7 @@ it('lets support staff view and progress only their named work, and removes it o
 
 it('validates the task workflow on the server, and rejects client-written timing or completion by the assignee', async () => {
   const { user, agent } = await driver();
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
   const settings = server.db.getRow('settings', 'singleton')!;
   expect((await send(manager, 'settings', settings.id, { ...settings.d,
     taskWorkflow: { requireReview: true, requireBlockedReason: true, reopenManagersOnly: true },
@@ -88,7 +88,7 @@ it('validates the task workflow on the server, and rejects client-written timing
 
 it('canonicalizes DONE to COMPLETED and strips legacy assignedToId/assignedToName on server write', async () => {
   const { user } = await driver();
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
   const created = await send(manager, 'tasks', 'legacy-write-task', {
     id: 'legacy-write-task',
     title: 'مهمة قديمة',
@@ -140,7 +140,7 @@ async function regularStaff(id: string, email: string, departmentId: string) {
 
 it('enforces checklist completion, deliveryNote/deliverables, and custom field gates on the server', async () => {
   const { user, agent } = await regularStaff('usr-gate-staff', 'gate@example.test', 'newsroom');
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
   const settings = server.db.getRow('settings', 'singleton')!;
   const updatedSettings = await send(manager, 'settings', settings.id, {
     ...settings.d,
@@ -231,7 +231,7 @@ it('enforces allowSelfClaim and allowAssigneeCreateOwn while keeping work.assign
   const { user: newsStaff, agent: newsAgent } = await regularStaff('usr-pool-news', 'pool-news@example.test', 'newsroom');
   const { agent: montageAgent } = await regularStaff('usr-pool-montage', 'pool-montage@example.test', 'montage');
   const { user: assignedOnlyUser, agent: assignedOnlyAgent } = await driver();
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
 
   const settings = server.db.getRow('settings', 'singleton')!;
   const updated = await send(manager, 'settings', settings.id, {
@@ -310,7 +310,7 @@ it('enforces allowSelfClaim and allowAssigneeCreateOwn while keeping work.assign
 
 it('blocks claiming soft-deleted or closed pool tasks and blocks non-managers from restoring soft-deleted tasks', async () => {
   const { user: newsStaff, agent: newsAgent } = await regularStaff('usr-del-news', 'del-news@example.test', 'newsroom');
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
 
   const settings = server.db.getRow('settings', 'singleton')!;
   expect((await send(manager, 'settings', settings.id, {
@@ -384,7 +384,7 @@ it('blocks claiming soft-deleted or closed pool tasks and blocks non-managers fr
 
 
 it('records a task lifecycle using the authenticated actor, server clock and current deliverable references', async () => {
-  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const manager = await loginAgent(server.app, 'admin@madar.tv');
   const { user, agent } = await driver();
   const actor = server.db.getRow('users', 'usr-1')!.d;
   const outsiderUser = { ...user, id: 'usr-driver-outsider', email: 'timeline-outsider@example.test', stationId: 'station-2' };

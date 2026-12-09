@@ -28,8 +28,8 @@ async function openTimeline(page: Page, story: NewsItem) {
 }
 
 test('a saved draft, its submission, and a return note appear as separate events', async ({ browser }) => {
-  const writer = await signIn(browser, 'journalist@akhbar.tv');
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const writer = await signIn(browser, 'journalist@madar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   const title = 'تغطية ميدانية حُفظت مسودة ' + Date.now();
   const note = 'يرجى توثيق مصدر الرقم المذكور في النص.';
   try {
@@ -66,7 +66,7 @@ test('a saved draft, its submission, and a return note appear as separate events
 });
 
 test('save and send records a single creation in review without a draft transition', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   const title = 'تغطية ميدانية أُرسلت مباشرة ' + Date.now();
   try {
     await startStory(page, title);

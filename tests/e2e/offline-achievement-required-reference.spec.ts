@@ -5,7 +5,7 @@ const api = '/api/v1/work-log';
 const web = { 'X-NRCS-Client': 'web' };
 
 test('an offline achievement with a required attachment stays a draft until its owner completes it', async ({ browser }) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const manager = await signIn(browser, 'admin@madar.tv', { serviceWorkers: 'block' });
   const templateId = 'offline-required-evidence';
   const attachment = 'المرفق المطلوب';
   const subject = 'إنجاز ميداني محفوظ قبل إضافة المرفق';
@@ -23,7 +23,7 @@ test('an offline achievement with a required attachment stays a draft until its 
       }],
     } });
     expect(configured.status()).toBe(200);
-    staff = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    staff = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     const { page } = staff;
     const context = page.context();
     const prepared = await page.request.get(api + '?metadataOnly=1&offlineReferences=1');

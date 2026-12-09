@@ -4,7 +4,7 @@ import { DEMO_PASSWORD, signIn } from './helpers';
 for (const width of [390, 1440]) test(`offers and explicitly accepts a single handover task at ${width}px`, async ({ browser, baseURL }, testInfo) => {
   test.skip(process.env.MADAR_HANDOVER_TASK_TRANSFER !== '1', 'Run the isolated opt-in fixture with MADAR_HANDOVER_TASK_TRANSFER=1.');
   test.setTimeout(75_000);
-  const issuer = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 } });
+  const issuer = await signIn(browser, 'admin@madar.tv', { viewport: { width, height: 900 } });
   const source = await request.newContext({ baseURL });
   const sibling = await request.newContext({ baseURL });
   let recipient: Awaited<ReturnType<typeof signIn>> | undefined;
@@ -15,7 +15,7 @@ for (const width of [390, 1440]) test(`offers and explicitly accepts a single ha
   const taskTitle = `إعداد الخبر ${width}`;
   const publicationTitle = `تسليم اختبار ${width}`;
   try {
-    for (const [client, email] of [[source, 'journalist@akhbar.tv'], [sibling, 'editor@akhbar.tv']] as const) {
+    for (const [client, email] of [[source, 'journalist@madar.tv'], [sibling, 'editor@madar.tv']] as const) {
       expect((await post(client, '/api/v1/auth/login', { email, password: DEMO_PASSWORD })).ok()).toBe(true);
     }
     const data = await (await issuer.page.request.get('/api/v1/data')).json();
@@ -67,7 +67,7 @@ for (const width of [390, 1440]) test(`offers and explicitly accepts a single ha
     await authorPanel.getByRole('button', { name: 'حفظ عرض المسؤولية' }).click();
     await expect(authorPanel.getByText('بانتظار قبول المستلم')).toBeVisible();
     await authorPanel.screenshot({ path: testInfo.outputPath(`manager-${width}.png`) });
-    recipient = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width, height: 900 } });
+    recipient = await signIn(browser, 'reporter@madar.tv', { viewport: { width, height: 900 } });
     const namedPanel = await open(recipient);
     await expect(namedPanel.getByRole('button', { name: 'اقبل المسؤولية', exact: true })).toBeVisible();
     const taskSummary = recipient.page.getByRole('listitem')

@@ -12,8 +12,8 @@ const visible = async (agent: request.Agent, collection: string) => ((await agen
 const upload = (agent: request.Agent, name: string, type: string, body: string | Buffer) => agent.post('/api/v1/chat/upload').set(H).set('Content-Type', type).set('X-File-Name', encodeURIComponent(name)).send(typeof body === 'string' ? Buffer.from(body) : body);
 
 it('shares public announcement pins and prevents changing them outside the authorized channel', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@madar.tv');
   const messageId = 'msg-public-announcement';
   expect((await send(admin, messageId, { channel: 'general', text: 'تحديث موعد المناوبة' })).body.results[0].ok).toBe(true);
   const pin = (agent: request.Agent, channel: string, remove = false) => agent.post('/api/v1/chat/pin').set(H).send({ channel, messageId, remove });
@@ -32,10 +32,10 @@ let viewer: request.Agent; // usr-9
 
 beforeAll(async () => {
   server = await createTestServer();
-  editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-  reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
-  viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
+  editor = await loginAgent(server.app, 'editor@madar.tv');
+  journalist = await loginAgent(server.app, 'journalist@madar.tv');
+  reporter = await loginAgent(server.app, 'reporter@madar.tv');
+  viewer = await loginAgent(server.app, 'trainee@madar.tv');
 });
 afterAll(() => server.close());
 
@@ -299,7 +299,7 @@ it('loads only saved messages the authenticated colleague may read', async () =>
 });
 
 it('calculates presence from authenticated activity, keeps last seen after logout, and honors privacy', async () => {
-  const peer = await loginAgent(server.app, 'producer@akhbar.tv');
+  const peer = await loginAgent(server.app, 'producer@madar.tv');
   const myself = (await peer.get('/api/v1/auth/me')).body.user.id as string;
   const get = () => editor.get('/api/v1/chat/presence').query({ users: myself });
   await peer.post('/api/v1/chat/presence/heartbeat').set(H).send({ userId: 'usr-2' }).expect(204);

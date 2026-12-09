@@ -4,7 +4,7 @@ import { enterWorkspace, signIn } from './helpers';
 test.use({ actionTimeout: 15_000, navigationTimeout: 15_000 });
 
 test('prepares through UI and cancels logout before purging local work', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   let viewer: import('@playwright/test').Page | null = null;
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
@@ -73,7 +73,7 @@ test('prepares through UI and cancels logout before purging local work', async (
       return store.listPacketMetadata();
     });
     expect(records).toEqual([]);
-    await page.fill('#login-email', 'admin@akhbar.tv');
+    await page.fill('#login-email', 'admin@madar.tv');
     await page.fill('#login-password', 'Madar@Demo2026');
     await page.click('button[type=submit]');
     await enterWorkspace(page);

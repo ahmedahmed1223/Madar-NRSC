@@ -29,9 +29,9 @@ it.skipIf(keys.every(key=>process.env[key]===undefined))("isolated real HTTP sea
 	try {
 		await pg.connect();
 		await pg.query('SET search_path TO "'+db.postgresSchema+'"');
-		const who = db.listCollection("users").find(row=>row.d.email==="reporter@akhbar.tv")!;
-		const adminId = db.listCollection("users").find(row=>row.d.email==="admin@akhbar.tv")!.id;
-		const peer = db.listCollection("users").find(row=>row.d.email==="journalist@akhbar.tv")!;
+		const who = db.listCollection("users").find(row=>row.d.email==="reporter@madar.tv")!;
+		const adminId = db.listCollection("users").find(row=>row.d.email==="admin@madar.tv")!.id;
+		const peer = db.listCollection("users").find(row=>row.d.email==="journalist@madar.tv")!;
 		const settings = db.getRow("settings","singleton")!;
 		db.writeRow("settings",settings.id,{...settings.d,stations:[{id:"gaza",name:"غزة",linkedIds:[]}],moduleAccess:{}},settings.p,null);
 		db.writeRow("users",who.id,{...who.d,stationId:"gaza",customPermissions:["work.assigned_only","tasks.view","!tasks.create_assign","!cards.manage"]},who.p,null);
@@ -52,9 +52,9 @@ it.skipIf(keys.every(key=>process.env[key]===undefined))("isolated real HTTP sea
 			async beforeRead() { if (hold) { entered?.finish(); await hold.promise; } },
 		});
 		const assigned = await loginAgent(appWithTestRoute,who.d.email);
-		const ordinary = await loginAgent(appWithTestRoute,"admin@akhbar.tv");
+		const ordinary = await loginAgent(appWithTestRoute,"admin@madar.tv");
 		const canonicalAssigned = await loginAgent(app,who.d.email);
-		const canonicalOrdinary = await loginAgent(app,"admin@akhbar.tv");
+		const canonicalOrdinary = await loginAgent(app,"admin@madar.tv");
 		const body = (id:string, query:string) => ({ scope:{userId:id,dbId:db.dbId},query });
 		const run = (agent: typeof assigned,id:string,query:string)=>agent.post(route).set(header).send(body(id,query));
 		expect((await request(appWithTestRoute).post(route).set(header).send(body(who.id,"متابعة الخبر"))).status).toBe(401);

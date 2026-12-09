@@ -5,7 +5,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { DEMO_PASSWORD, enterWorkspace } from './helpers';
 
-const user = 'journalist@akhbar.tv';
+const user = 'journalist@madar.tv';
 const api = '/api/v1/work-log';
 
 async function unusedLoopbackPort() {

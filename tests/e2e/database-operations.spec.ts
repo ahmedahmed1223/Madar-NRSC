@@ -5,7 +5,7 @@ import fs from 'fs';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 test('database manager creates, verifies and downloads a selected snapshot and safe diagnostics', async ({ browser }) => {
   test.setTimeout(120000);
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { bypassCSP: true });
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv', { bypassCSP: true });
   try {
     await page.goto('/database');
     await expect(page.getByRole('button', { name: 'نسخة احتياطية كاملة الآن', exact: true })).toBeVisible();

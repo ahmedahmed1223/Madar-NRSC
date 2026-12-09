@@ -5,7 +5,7 @@ import { runTaskScheduling } from "../../src/server/taskScheduling";
 it("creates scheduled tasks once with reset execution and respects a disabled task module", async () => {
 	const server = await createTestServer();
 	try {
-		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const admin = await loginAgent(server.app, "admin@madar.tv");
 		const response = await admin
 			.post("/api/v1/data/sync")
 			.set("X-NRCS-Client", "web")
@@ -68,7 +68,7 @@ it("creates scheduled tasks once with reset execution and respects a disabled ta
 it("enforces dependencies on the server and deduplicates escalation to an authorized department head", async () => {
 	const server = await createTestServer();
 	try {
-		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const admin = await loginAgent(server.app, "admin@madar.tv");
 		const upsert = async (id: string, d: object, baseV?: number) => {
 			const res = await admin
 				.post("/api/v1/data/sync")
@@ -187,7 +187,7 @@ it("does not allow self-creation rights to bypass manager-only scheduling contro
 			settings.p,
 			null,
 		);
-		const reporter = await loginAgent(server.app, "reporter@akhbar.tv");
+		const reporter = await loginAgent(server.app, "reporter@madar.tv");
 		const res = await reporter
 			.post("/api/v1/data/sync")
 			.set("X-NRCS-Client", "web")

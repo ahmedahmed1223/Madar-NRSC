@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('the system administrator can change their own station while role and department are locked', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const station = user.stationId === 'beirut' ? 'istanbul' : 'beirut';
@@ -19,7 +19,7 @@ test('the system administrator can change their own station while role and depar
 });
 
 test('department permission drafts, full review, save, conflict and cancellation work', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv');
+  const session = await signIn(browser, 'admin@madar.tv');
   const { page } = session;
   const headers = { 'X-NRCS-Client': 'web' };
   try {
@@ -73,7 +73,7 @@ test('department permission drafts, full review, save, conflict and cancellation
 
 
 test('a background permissions refresh preserves a new draft and its original version', async ({ browser }) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = await signIn(browser, 'admin@madar.tv');
   const endpoint = '/api/v1/admin/permissions';
   const pattern = '**' + endpoint;
   const headers = { 'X-NRCS-Client': 'web' };
@@ -148,7 +148,7 @@ test('a background permissions refresh preserves a new draft and its original ve
 });
 
 test('phone editor blocks administrative department grants and guards unsaved navigation', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 402, height: 874 } });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 402, height: 874 } });
   const { page } = session;
   try {
     await openNav(page, 'المستخدمون والصلاحيات');
@@ -174,7 +174,7 @@ test('phone editor blocks administrative department grants and guards unsaved na
 });
 
 test('an individual grant visibly remains blocked by an inherited department denial', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv');
+  const session = await signIn(browser, 'admin@madar.tv');
   const { page } = session;
   const headers = { 'X-NRCS-Client': 'web' };
   let original: any;
@@ -219,7 +219,7 @@ test('an individual grant visibly remains blocked by an inherited department den
 });
 
 test('custom role creation, permission editing, metadata updates and deletion remain available', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv');
+  const session = await signIn(browser, 'admin@madar.tv');
   const { page } = session;
   try {
     await openNav(page, 'المستخدمون والصلاحيات');
@@ -255,7 +255,7 @@ test('custom role creation, permission editing, metadata updates and deletion re
 });
 
 test('protected role shows automatic grants even with an outdated stored permission list', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const endpoint = '/api/v1/admin/permissions';
   const examples = ['cg.view', 'cg.edit', 'cg.capture', 'cg.air', 'announcements.publish', 'news.monitor_manage'];
   const legacyGrants = ['workload.view', '!cg.view'];

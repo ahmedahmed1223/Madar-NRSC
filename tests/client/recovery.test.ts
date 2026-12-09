@@ -64,7 +64,7 @@ describe('answers from another or older database', () => {
     const originalIdentity = b.db.dbId;
     b.db.setMeta('db_id', a.db.dbId);
     try {
-      const client = balancedClient('editor@akhbar.tv');
+      const client = balancedClient('editor@madar.tv');
       const { user } = await client.login();
       const store = new DataStore(client.transport, false);
       const events: DataStoreEvent[] = [];
@@ -89,7 +89,7 @@ describe('answers from another or older database', () => {
       expect(store.get<any[]>(GUESTS, []).some((g) => g.id === 'gst-rewind-1')).toBe(true);
 
       // Instance B now holds them too.
-      const other = balancedClient('director@akhbar.tv');
+      const other = balancedClient('director@madar.tv');
       await other.switchTo(httpB.baseUrl);
       const viewer = new DataStore(other.transport, false);
       await viewer.start((await other.login()).user.id);
@@ -101,7 +101,7 @@ describe('answers from another or older database', () => {
   });
 
   it('keeps recent confirmations in their original database when the identity changes', async () => {
-    const client = balancedClient('editor@akhbar.tv');
+    const client = balancedClient('editor@madar.tv');
     const store = new DataStore(client.transport, false);
     const events: DataStoreEvent[] = [];
     store.subscribe(event => events.push(event));
@@ -120,7 +120,7 @@ describe('answers from another or older database', () => {
   });
 
   it('does nothing when the same database answers', async () => {
-    const client = balancedClient('editor@akhbar.tv');
+    const client = balancedClient('editor@madar.tv');
     const { user } = await client.login();
     const store = new DataStore(client.transport, false);
     const events: DataStoreEvent[] = [];

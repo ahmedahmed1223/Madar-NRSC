@@ -3,7 +3,7 @@ import { createTestServer, loginAgent } from '../helpers';
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); }); afterEach(() => server.close());
 it('requires an owned lock and base version and changes only script through ordinary policy', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const me = (await admin.get('/api/v1/auth/me')).body.user;
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', 'singleton', { ...settings.d, allowOfflineScriptEdits: true }, 0, me.id);

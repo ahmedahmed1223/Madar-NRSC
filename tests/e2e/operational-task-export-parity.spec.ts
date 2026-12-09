@@ -15,7 +15,7 @@ const stages = [
 
 for (const reader of ['admin', 'journalist']) {
 	test('CSV and print match the reviewed operational report: ' + reader, async ({ browser }) => {
-		const { page, close } = await signIn(browser, reader + '@akhbar.tv', {
+		const { page, close } = await signIn(browser, reader + '@madar.tv', {
 			viewport: reader === 'admin' ? { width: 1440, height: 900 } : { width: 390, height: 844 },
 			serviceWorkers: 'block',
 		});

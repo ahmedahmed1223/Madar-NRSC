@@ -75,7 +75,7 @@ it('restores a verified complete bundle and serves an episode, its assignment an
     expect(restored.countCollection('users')).toBe(expectedCounts.users);
     expect(restored.getRow('tasks', 'tsk-recovery-probe')?.d.relatedEntityId).toBe(episode.id);
     const { app } = createApp(restored, { ...server.config, dataDir: restoredPath });
-    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@madar.tv');
     const data = await admin.get('/api/v1/data');
     expect(data.status).toBe(200);
     expect(data.body.collections.episodes).toContainEqual(expect.objectContaining({ id: episode.id }));
@@ -157,7 +157,7 @@ it('does not call a bundle complete when a referenced upload exists only in its 
   const created = await createFullBackup(server.db, config);
   expect(created.filesKeptElsewhere).toBe(1);
   expect(lastVerifiedExternalBackup(server.db, config)).toBeNull();
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const response = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: created.file.fileName });
   expect(response.status).toBe(200);
   expect(response.body.data.mediaVerified).toBe(false);
@@ -170,7 +170,7 @@ it('checks the full bundle during a rehearsal and rejects same-size media corrup
   server.db.insertUpload({ id: 'report', storedName: 'report.txt', originalName: 'report.txt', mimeType: 'text/plain',
     sizeBytes: 5, uploadedBy: 'usr-1', createdAt: new Date().toISOString() });
   const backup = await createFullBackup(server.db, { backupRetention: 2 });
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const rehearse = () => admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: backup.file.fileName });
 
   const good = await rehearse();

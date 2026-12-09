@@ -3,8 +3,8 @@ import { stepTypesOf } from '../../src/shared/productionCards';
 import { openNav, signIn } from './helpers';
 
 test('support staff see and progress their assigned work across periods on a phone', async ({ browser }) => {
-  const staff = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const staff = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { user } = await (await staff.page.request.get('/api/v1/auth/me')).json();
   const adminData = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections;
   const collections = await adminData();

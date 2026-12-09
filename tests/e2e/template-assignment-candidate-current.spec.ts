@@ -24,8 +24,8 @@ async function upsert(api: APIRequestContext, c: string, id: string, d: object, 
 }
 
 test('the template explains scoped duty and does not save a previously eligible pick after its appointment grant changes', async ({ browser }) => {
-  const picker = await signIn(browser, 'admin@akhbar.tv', { timezoneId: 'UTC' });
-  const authority = await signIn(browser, 'admin@akhbar.tv', { timezoneId: 'UTC' });
+  const picker = await signIn(browser, 'admin@madar.tv', { timezoneId: 'UTC' });
+  const authority = await signIn(browser, 'admin@madar.tv', { timezoneId: 'UTC' });
   const { page } = picker;
   const writer = authority.page.request;
   const appointment = new Date(Date.now() + 3 * 86_400_000);

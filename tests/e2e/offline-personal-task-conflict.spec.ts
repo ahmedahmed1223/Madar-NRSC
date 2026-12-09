@@ -7,8 +7,8 @@ import { DEMO_PASSWORD, enterWorkspace } from './helpers';
 const headers = { 'X-NRCS-Client': 'web' };
 const panel = (page: Page) => page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
 const tab = (page: Page) => panel(page).getByRole('combobox', { name: 'أقسام العمل دون اتصال' });
-const owner = 'journalist@akhbar.tv';
-const other = 'reporter@akhbar.tv';
+const owner = 'journalist@madar.tv';
+const other = 'reporter@madar.tv';
 
 async function loginPage(page: Page, email: string) {
   await page.locator('#login-email').fill(email);

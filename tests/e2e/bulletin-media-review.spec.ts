@@ -6,7 +6,7 @@ const video = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZ
 const headers = { 'X-NRCS-Client': 'web' };
 
 test('the bulletin editor can stop the initial preview and manually review a replacement', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   let editor: Awaited<ReturnType<typeof signIn>> | undefined;
   try {
     test.skip(!await admin.page.evaluate(() => Boolean(document.createElement('video').canPlayType('video/webm; codecs="vp8"'))), 'This browser cannot preview the VP8 fixture');
@@ -32,7 +32,7 @@ test('the bulletin editor can stop the initial preview and manually review a rep
     ] } });
     expect((await setup.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
 
-    editor = await signIn(browser, 'editor@akhbar.tv');
+    editor = await signIn(browser, 'editor@madar.tv');
     const { page } = editor;
     await page.goto(`/bulletins/${id}`);
     const openStory = () => page.getByRole('button', { name: `فتح ${slug}`, exact: true }).click();

@@ -27,9 +27,9 @@ async function trackCueTones(page: Page) {
 const cueTones = (page: Page) => page.evaluate(() => (window as Window & { cueTestToneCount?: number }).cueTestToneCount);
 
 test('director instructions reach fullscreen prompter and studio independently', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const presenter = await signIn(browser, 'presenter@akhbar.tv');
-  const studio = await signIn(browser, 'crew@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const presenter = await signIn(browser, 'presenter@madar.tv');
+  const studio = await signIn(browser, 'crew@madar.tv');
   try {
     const mirror = await admin.page.context().newPage();
     await trackCueTones(presenter.page);

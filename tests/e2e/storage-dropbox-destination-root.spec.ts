@@ -4,7 +4,7 @@ import { openSettingsSection, signIn } from './helpers';
 const endpoint = '**/api/v1/storage/destinations/configuration';
 
 test('uses the Dropbox service root on mobile and only requests folder creation when explicitly saving', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const session = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
   const remote = 'madar-account-dropbox-fixture';
   let saved = false;

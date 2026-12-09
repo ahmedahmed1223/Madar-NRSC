@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('each colleague sets their own alerts: channels, watch words, quiet hours', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv');
   await page.getByRole('button', { name: /^الإشعارات/ }).click();
   await page.getByRole('button', { name: 'كل الإشعارات وإعدادات التنبيه' }).click();
   await expect(page.getByRole('heading', { name: 'تنبيهاتي' })).toBeVisible();
@@ -15,7 +15,7 @@ test('each colleague sets their own alerts: channels, watch words, quiet hours',
   await page.getByRole('button', { name: 'حفظ الإعدادات' }).click();
   await expect(page.getByText('حُفظت إعدادات تنبيهاتك')).toBeVisible();
   // Saved on the server: still there after signing in again elsewhere.
-  const again = await signIn(browser, 'journalist@akhbar.tv');
+  const again = await signIn(browser, 'journalist@madar.tv');
   await again.page.getByRole('button', { name: /^الإشعارات/ }).click();
   await again.page.getByRole('button', { name: 'كل الإشعارات وإعدادات التنبيه' }).click();
   await expect(again.page.getByRole('button', { name: 'حذف أوبك' })).toBeVisible();
@@ -26,8 +26,8 @@ test('each colleague sets their own alerts: channels, watch words, quiet hours',
 });
 
 test('تنبيهاتي shows read, unread and older notifications only to their recipient', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const editor = await signIn(browser, 'editor@madar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 900 } });
   try {
     const { user } = await (await reporter.page.request.get('/api/v1/auth/me')).json();
     const now = Date.now();
@@ -86,7 +86,7 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
 });
 
 test('manages personal notifications on mobile with confirmation, durable deletion and an updated bell count', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const { page, errors, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 900 } });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const titles = ['تنبيه للحذف الفردي', 'تنبيه للحذف الجماعي الأول', 'تنبيه للحذف الجماعي الثاني', 'تنبيه عاجل للإقرار'];

@@ -22,7 +22,7 @@ const overflows = (page: Page) => page.evaluate(() => document.documentElement.s
 test.describe.configure({ mode: 'serial' });
 
 test('colleagues write to each other, attach a file and point at a story; nobody else reads it', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1600, height: 900 } });
+  const editor = await signIn(browser, 'editor@madar.tv', { viewport: { width: 1600, height: 900 } });
   await openNav(editor.page, 'المراسلات');
   await editor.page.getByRole('button', { name: 'رسالة جديدة' }).click();
   await editor.page.getByRole('searchbox', { name: 'بحث عن زميل' }).fill('طارق');
@@ -62,7 +62,7 @@ test('colleagues write to each other, attach a file and point at a story; nobody
   expect(editor.errors).toEqual([]);
 
   // The journalist is told while working elsewhere, opens it from the toast and follows the reference.
-  const journalist = await signIn(browser, 'journalist@akhbar.tv');
+  const journalist = await signIn(browser, 'journalist@madar.tv');
   await expect(journalist.page.getByRole('button', { name: /^المراسلات/ })).toContainText('1');
   await openNav(journalist.page, 'المراسلات');
   const unreadOnly = journalist.page.getByRole('button', { name: /^غير مقروءة/ });
@@ -92,7 +92,7 @@ test('colleagues write to each other, attach a file and point at a story; nobody
   await journalist.close();
 
   // A third colleague sees neither the conversation nor the file.
-  const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const reporter = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 } });
   await reporter.page.goto('/messages');
   await expect(reporter.page.getByText('لا محادثات بعد')).toBeVisible();
   const data = await (await reporter.page.request.get('/api/v1/data')).json();
@@ -105,7 +105,7 @@ test('colleagues write to each other, attach a file and point at a story; nobody
 });
 
 test('a group and the open channels work from a phone, by day and by night', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   await openNav(editor.page, 'المراسلات');
   await editor.page.getByRole('button', { name: 'مجموعة جديدة' }).click();
   await editor.page.getByLabel('اسم المجموعة *').fill('تغطية غزة — فريق المساء');
@@ -122,7 +122,7 @@ test('a group and the open channels work from a phone, by day and by night', asy
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme, bypassCSP: true });
     const page = await context.newPage();
     await page.goto('/');
-    await page.fill('#login-email', 'reporter@akhbar.tv');
+    await page.fill('#login-email', 'reporter@madar.tv');
     await page.fill('#login-password', 'Madar@Demo2026');
     await page.click('button[type=submit]');
     await expect(page.locator('main')).toBeVisible();
@@ -155,7 +155,7 @@ test('a group and the open channels work from a phone, by day and by night', asy
 });
 
 test('a role opens only the screens of its job', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   // The media colleague becomes a montage editor; the role comes with its own screens.
   const users = (await (await admin.page.request.get('/api/v1/data')).json()).collections.users;
   const media = users.find((u: any) => u.id === 'usr-7');
@@ -174,7 +174,7 @@ test('a role opens only the screens of its job', async ({ browser }) => {
     expect(montage.d.screens).not.toContain('guests');
     expect(admin.errors).toEqual([]);
 
-    const editorRole = await signIn(browser, 'media@akhbar.tv');
+    const editorRole = await signIn(browser, 'media@madar.tv');
     const nav = editorRole.page.locator('aside nav');
     await expect(nav.getByRole('button', { name: /مكتبة الوسائط/ })).toBeVisible();
     await expect(nav.getByRole('button', { name: /طلبات الأقسام/ })).toBeVisible();
@@ -213,8 +213,8 @@ test('a role opens only the screens of its job', async ({ browser }) => {
 });
 
 test('the administrator follows the system and ends a colleague\'s sessions', async ({ browser }) => {
-  const reporter = await signIn(browser, 'reporter@akhbar.tv');
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const reporter = await signIn(browser, 'reporter@madar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   await admin.page.goto('/settings');
   await openSettingsSection(admin.page, 'مراقبة النظام');
   const monitor = admin.page.getByRole('region', { name: 'مراقبة النظام' });
@@ -234,7 +234,7 @@ test('the administrator follows the system and ends a colleague\'s sessions', as
 });
 
 test('each colleague chooses the text size of their device', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   const rootSize = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   const family = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
   expect(family).toContain('IBM Plex Sans Arabic');

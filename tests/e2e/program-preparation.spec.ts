@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('creates a programme and starts a new episode from its confirmed template', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const name = `برنامج المناوبة ${Date.now()}`;
   const syncPath = '**/api/v1/data/sync';
   const collections = async () => (await (await page.request.get('/api/v1/data')).json()).collections;

@@ -25,7 +25,7 @@ describe('authentication', () => {
 
   it('rejects bad credentials without revealing whether the account exists', async () => {
     const unknown = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'nobody@x.tv', password: 'wrong' });
-    const wrong = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'editor@akhbar.tv', password: 'wrong' });
+    const wrong = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'editor@madar.tv', password: 'wrong' });
     expect(unknown.status).toBe(401);
     expect(wrong.status).toBe(401);
     expect(unknown.body.error).toBe(wrong.body.error);
@@ -35,7 +35,7 @@ describe('authentication', () => {
     const res = await request(server.app)
       .post('/api/v1/auth/login')
       .set(H)
-      .send({ email: 'editor@akhbar.tv', password: DEMO_PASSWORD });
+      .send({ email: 'editor@madar.tv', password: DEMO_PASSWORD });
     expect(res.status).toBe(200);
     const cookie = res.headers['set-cookie'][0];
     expect(cookie).toMatch(/HttpOnly/i);
@@ -46,43 +46,43 @@ describe('authentication', () => {
 
   it('locks the account after repeated failures', async () => {
     for (let i = 0; i < 5; i++) {
-      await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'trainee@akhbar.tv', password: 'bad-password-1' });
+      await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'trainee@madar.tv', password: 'bad-password-1' });
     }
-    const res = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'trainee@akhbar.tv', password: DEMO_PASSWORD });
+    const res = await request(server.app).post('/api/v1/auth/login').set(H).send({ email: 'trainee@madar.tv', password: DEMO_PASSWORD });
     expect(res.status).toBe(423);
   });
 
   it('invalidates the session on logout', async () => {
-    const agent = await loginAgent(server.app, 'producer@akhbar.tv');
+    const agent = await loginAgent(server.app, 'producer@madar.tv');
     expect((await agent.get('/api/v1/auth/me')).status).toBe(200);
     await agent.post('/api/v1/auth/logout').set(H);
     expect((await agent.get('/api/v1/auth/me')).status).toBe(401);
   });
 
   it('changes password, revoking other sessions', async () => {
-    const first = await loginAgent(server.app, 'media@akhbar.tv');
-    const second = await loginAgent(server.app, 'media@akhbar.tv');
+    const first = await loginAgent(server.app, 'media@madar.tv');
+    const second = await loginAgent(server.app, 'media@madar.tv');
     const weak = await first.post('/api/v1/auth/change-password').set(H).send({ currentPassword: DEMO_PASSWORD, newPassword: 'short' });
     expect(weak.status).toBe(400);
     const ok = await first.post('/api/v1/auth/change-password').set(H).send({ currentPassword: DEMO_PASSWORD, newPassword: 'NewMedia2026pass' });
     expect(ok.status).toBe(200);
     expect((await first.get('/api/v1/auth/me')).status).toBe(200);
     expect((await second.get('/api/v1/auth/me')).status).toBe(401);
-    await loginAgent(server.app, 'media@akhbar.tv', 'NewMedia2026pass');
+    await loginAgent(server.app, 'media@madar.tv', 'NewMedia2026pass');
   });
 
   it('forces a password change after an administrator reset', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const res = await admin.post('/api/v1/users/usr-6/password').set(H).send({ password: 'Temporary2026x' });
     expect(res.status).toBe(200);
-    const user = await loginAgent(server.app, 'reporter@akhbar.tv', 'Temporary2026x');
+    const user = await loginAgent(server.app, 'reporter@madar.tv', 'Temporary2026x');
     expect((await user.get('/api/v1/auth/me')).body.mustChangePassword).toBe(true);
   });
 });
 
 describe('CSRF protection', () => {
   it('refuses state-changing requests without the client header', async () => {
-    const agent = await loginAgent(server.app, 'editor@akhbar.tv');
+    const agent = await loginAgent(server.app, 'editor@madar.tv');
     const res = await agent.post('/api/v1/data/sync').send({ ops: [] });
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('CSRF');
@@ -91,8 +91,8 @@ describe('CSRF protection', () => {
 
 describe('data sync and concurrency', () => {
   it('detects concurrent edits instead of silently overwriting (optimistic locking)', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const director = await loginAgent(server.app, 'director@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const director = await loginAgent(server.app, 'director@madar.tv');
     const row = await rowOf(editor, 'news', 'nws-2');
 
     const first = await editor.post('/api/v1/data/sync').set(H).send({
@@ -108,8 +108,8 @@ describe('data sync and concurrency', () => {
   });
 
   it('streams changes to other users through the change feed', async () => {
-    const a = await loginAgent(server.app, 'editor@akhbar.tv');
-    const b = await loginAgent(server.app, 'director@akhbar.tv');
+    const a = await loginAgent(server.app, 'editor@madar.tv');
+    const b = await loginAgent(server.app, 'director@madar.tv');
     const { rev } = (await b.get('/api/v1/data')).body;
     await a.post('/api/v1/data/sync').set(H).send({
       ops: [{ c: 'guests', op: 'upsert', id: 'gst-feed-1', d: { fullName: 'ضيف جديد', organization: 'x' } }],
@@ -121,7 +121,7 @@ describe('data sync and concurrency', () => {
   });
 
   it('propagates deletions as tombstones', async () => {
-    const a = await loginAgent(server.app, 'editor@akhbar.tv');
+    const a = await loginAgent(server.app, 'editor@madar.tv');
     const { rev } = (await a.get('/api/v1/data')).body;
     await a.post('/api/v1/data/sync').set(H).send({ ops: [{ c: 'guests', op: 'delete', id: 'gst-feed-1' }] });
     const feed = await a.get(`/api/v1/data/changes?since=${rev}`);
@@ -129,13 +129,13 @@ describe('data sync and concurrency', () => {
   });
 
   it('asks clients to re-bootstrap when they are ahead of or behind the retained history', async () => {
-    const a = await loginAgent(server.app, 'editor@akhbar.tv');
+    const a = await loginAgent(server.app, 'editor@madar.tv');
     const res = await a.get('/api/v1/data/changes?since=99999999');
     expect(res.body.reset).toBe(true);
   });
 
   it('rejects malformed ids and oversized payloads', async () => {
-    const a = await loginAgent(server.app, 'editor@akhbar.tv');
+    const a = await loginAgent(server.app, 'editor@madar.tv');
     const res = await a.post('/api/v1/data/sync').set(H).send({
       ops: [
         { c: 'guests', op: 'upsert', id: '../etc/passwd', d: {} },
@@ -149,7 +149,7 @@ describe('data sync and concurrency', () => {
 
 describe('server-side authorization', () => {
   it('prevents a journalist from publishing by calling the API directly', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const row = await rowOf(journalist, 'news', 'nws-5'); // own draft
     const res = await journalist.post('/api/v1/data/sync').set(H).send({
       ops: [{ c: 'news', op: 'upsert', id: 'nws-5', d: { ...row.d, status: 'PUBLISHED' }, baseV: row.v }],
@@ -158,7 +158,7 @@ describe('server-side authorization', () => {
   });
 
   it('lets authors edit their drafts but not change stories that are already on air', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const draft = await rowOf(journalist, 'news', 'nws-5');
     const okEdit = await journalist.post('/api/v1/data/sync').set(H).send({
       ops: [{ c: 'news', op: 'upsert', id: 'nws-5', d: { ...draft.d, summary: 'تحديث المسودة' }, baseV: draft.v }],
@@ -173,7 +173,7 @@ describe('server-side authorization', () => {
   });
 
   it('prevents users from escalating their own role', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const row = await rowOf(editor, 'users', 'usr-2');
     const res = await editor.post('/api/v1/data/sync').set(H).send({
       ops: [{ c: 'users', op: 'upsert', id: 'usr-2', d: { ...row.d, role: 'SUPER_ADMIN' }, baseV: row.v }],
@@ -182,16 +182,16 @@ describe('server-side authorization', () => {
   });
 
   it('rejects duplicate e-mail addresses across accounts', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const res = await admin.post('/api/v1/data/sync').set(H).send({
-      ops: [{ c: 'users', op: 'upsert', id: 'usr-dup', d: { fullName: 'نسخة', email: 'EDITOR@akhbar.tv', role: 'VIEWER', isActive: true } }],
+      ops: [{ c: 'users', op: 'upsert', id: 'usr-dup', d: { fullName: 'نسخة', email: 'EDITOR@madar.tv', role: 'VIEWER', isActive: true } }],
     });
     expect(res.body.results[0]).toMatchObject({ ok: false, code: 'INVALID' });
   });
 
   it('lets only the server write the audit trail', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     for (const agent of [journalist, admin]) {
       const res = await agent.post('/api/v1/data/sync').set(H).send({
         ops: [{ c: 'auditLogs', op: 'upsert', id: 'aud-forged', d: { actionType: 'DB_RESTORE', severity: 'SECURITY', userId: 'usr-1', userName: 'مزور', details: 'x', ipAddress: '1.2.3.4' } }],
@@ -202,13 +202,13 @@ describe('server-side authorization', () => {
   });
 
   it('hides audit logs from users without audit.view', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const res = await journalist.get('/api/v1/data');
     expect(res.body.collections.auditLogs).toEqual([]);
   });
 
   it('restricts database administration to authorised users', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     expect((await editor.get('/api/v1/db/stats')).status).toBe(403);
     expect((await editor.post('/api/v1/db/export').set(H).send({})).status).toBe(403);
     expect((await editor.post('/api/v1/db/query').set(H).send({ query: 'SELECT 1' })).status).toBe(403);
@@ -217,7 +217,7 @@ describe('server-side authorization', () => {
 
 describe('SQL console', () => {
   it('only runs read-only statements and hides credentials', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const select = await admin.post('/api/v1/db/query').set(H).send({ query: "SELECT COUNT(*) AS n FROM entities WHERE collection = 'news'" });
     expect(select.body.success).toBe(true);
     expect(select.body.data.values[0][0]).toBeGreaterThan(0);
@@ -236,7 +236,7 @@ describe('SQL console', () => {
   it('is disabled when ENABLE_SQL_CONSOLE is off', async () => {
     const prod = await createTestServer({ ENABLE_SQL_CONSOLE: 'false', ALLOW_DB_RESET: 'false' });
     try {
-      const admin = await loginAgent(prod.app, 'admin@akhbar.tv');
+      const admin = await loginAgent(prod.app, 'admin@madar.tv');
       expect((await admin.post('/api/v1/db/query').set(H).send({ query: 'SELECT 1' })).status).toBe(403);
       expect((await admin.post('/api/v1/db/reset').set(H)).status).toBe(403);
     } finally {
@@ -247,7 +247,7 @@ describe('SQL console', () => {
 
 describe('backups', () => {
   it('creates, lists and restores a backup, and refuses path traversal', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const created = await admin.post('/api/v1/db/backups').set(H);
     expect(created.status).toBe(200);
     const fileName = created.body.data.fileName;
@@ -271,7 +271,7 @@ describe('backups', () => {
 
 describe('exports and infrastructure', () => {
   it('exports MOS XML with escaped content', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
     const row = await rowOf(producer, 'episodes', 'ep-101');
     const rundown = [{ ...(row.d.rundown?.[0] || {}), id: 'seg-x', title: '<script>alert(1)</script> & "quotes"', durationSeconds: 60 }];
     await producer.post('/api/v1/data/sync').set(H).send({ ops: [{ c: 'episodes', op: 'upsert', id: 'ep-101', d: { ...row.d, rundown }, baseV: row.v }] });
@@ -287,7 +287,7 @@ describe('exports and infrastructure', () => {
   });
 
   it('returns 503 from the AI endpoint when Gemini is not configured', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const res = await editor.post('/api/v1/ai/copilot').set(H).send({ mode: 'HEADLINES', title: 'x' });
     expect(res.status).toBe(503);
     expect(res.body.code).toBe('AI_NOT_CONFIGURED');
@@ -328,7 +328,7 @@ describe('first run without demo data', () => {
 });
 
 it('keeps queued writes bound to their original database and authenticated account', async () => {
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const note = { c: 'personalNotes', id: 'scoped-queue-test-note', op: 'upsert', d: { title: 'مسودة', body: '', pinned: false } };
   const submit = (syncScope: object) => editor.post('/api/v1/data/sync').set(H).send({ syncScope, ops: [note] });
   for (const scope of [{ dbId: server.db.dbId, userId: 'usr-1' }, { dbId: 'another-database', userId: 'usr-2' }]) {

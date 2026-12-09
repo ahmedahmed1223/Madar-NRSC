@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
   // Authenticate without mounting a preliminary page. Each test opens its target
   // directly so navigation cannot cancel unrelated WebKit startup requests.
   const login = await page.request.post('/api/v1/auth/login', {
-    headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD },
+    headers, data: { email: 'admin@madar.tv', password: DEMO_PASSWORD },
   });
   expect(login.ok()).toBe(true);
 });
@@ -85,8 +85,8 @@ test('personal task copy and combined open/overdue/search filters in a restricte
 
 test('team tasks intersect every filter and reset restores excluded records', async ({ page }) => {
   const data = (await (await page.request.get('/api/v1/data')).json()).collections;
-  const me = data.users.find((row: any) => row.d.email === 'admin@akhbar.tv').id;
-  const other = data.users.find((row: any) => row.d.email === 'editor@akhbar.tv').id;
+  const me = data.users.find((row: any) => row.d.email === 'admin@madar.tv').id;
+  const other = data.users.find((row: any) => row.d.email === 'editor@madar.tv').id;
   const prefix = `team-${test.info().project.name}`;
   // Search includes identifiers, so the control row must match neither the title nor the ID.
   const excludedId = 'unrelated-' + test.info().project.name;
@@ -226,7 +226,7 @@ for (const scenario of [
 
 test('notes dock stays available, restores a draft and opens two pinned notes', async ({ page }) => {
   const login = await page.request.post('/api/v1/auth/login', {
-    headers, data: { email: 'reporter@akhbar.tv', password: DEMO_PASSWORD },
+    headers, data: { email: 'reporter@madar.tv', password: DEMO_PASSWORD },
   });
   expect(login.ok()).toBe(true);
   const suffix = test.info().project.name;

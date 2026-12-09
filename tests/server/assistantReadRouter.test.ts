@@ -13,7 +13,7 @@ it("advertises disabled without opening the answer endpoint by default", async (
 	const { app, close } = await createTestServer();
 	try {
 		await request(app).get(endpoint).expect(401);
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const availability = await editor
 			.get(endpoint)
 			.expect(200)
@@ -31,7 +31,7 @@ it("guards the enabled endpoint with session, CSRF and password middleware", asy
 	});
 	try {
 		await withWeb(request(app), askTasks).expect(401);
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		await editor
 			.post(endpoint)
 			.send(askTasks)
@@ -58,8 +58,8 @@ it("answers from the authenticated account only and rejects cross-account input"
 		WORKSPACE_ASSISTANT_ENABLED: "true",
 	});
 	try {
-		const editor = await loginAgent(app, "editor@akhbar.tv");
-		const journalist = await loginAgent(app, "journalist@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
+		const journalist = await loginAgent(app, "journalist@madar.tv");
 		const editorId = (await editor.get("/api/v1/auth/me")).body.user.id;
 		const journalistId = (await journalist.get("/api/v1/auth/me")).body.user.id;
 		for (const [id, assigneeId] of [
@@ -109,8 +109,8 @@ it("keeps unavailable handovers indistinguishable from guessed references", asyn
 		WORKSPACE_ASSISTANT_ENABLED: "true",
 	});
 	try {
-		const editor = await loginAgent(app, "editor@akhbar.tv");
-		const crew = await loginAgent(app, "crew@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
+		const crew = await loginAgent(app, "crew@madar.tv");
 		const id = "assistant-handover-router";
 		db.writeRow(
 			"shiftHandovers",
@@ -148,8 +148,8 @@ it("limits assistant reads by employee without blocking a colleague", async () =
 		WORKSPACE_ASSISTANT_ENABLED: "true",
 	});
 	try {
-		const editor = await loginAgent(app, "editor@akhbar.tv");
-		const journalist = await loginAgent(app, "journalist@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
+		const journalist = await loginAgent(app, "journalist@madar.tv");
 		for (let i = 0; i < 20; i++) await withWeb(editor, askTasks).expect(200);
 		await withWeb(editor, askTasks)
 			.expect(429)
@@ -167,7 +167,7 @@ it("advertises availability only to authenticated users on an enabled server", a
 	});
 	try {
 		await request(app).get(endpoint).expect(401);
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const response = await editor
 			.get(endpoint)
 			.expect(200)
@@ -183,7 +183,7 @@ it("binds a scoped assistant response to the current actor/database and rechecks
 		WORKSPACE_ASSISTANT_ENABLED: "true",
 	});
 	try {
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const actor = (await editor.get("/api/v1/auth/me")).body.user;
 		const id = "assistant-r12-shift-preview";
 		const publishedAt = "2026-12-07T23:59:59.125+02:00";

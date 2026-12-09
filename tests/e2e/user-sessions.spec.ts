@@ -2,12 +2,12 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('authorized staff can filter and review sessions on a narrow screen', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const calls: URLSearchParams[] = [];
     const ended: string[] = [];
     const { collections } = await (await page.request.get('/api/v1/data')).json();
-    const colleague = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@akhbar.tv').d;
+    const colleague = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@madar.tv').d;
     await page.route('**/api/v1/admin/sessions/revoke', async route => {
       ended.push(route.request().postDataJSON().userId);
       return route.fulfill({ json: { success: true } });
@@ -64,7 +64,7 @@ test('authorized staff can filter and review sessions on a narrow screen', async
 
 
 test('a staff account without audit access cannot open the sessions directory', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { serviceWorkers: 'block' });
   try {
     await page.goto('/users/sessions');
     await expect(page.locator('#app-main')).toBeVisible();

@@ -18,7 +18,7 @@ function draft(id: string, title: string, categoryId?: string) {
 }
 
 test('a saved parent category includes its descendant stories after reload', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'تصنيفات الأخبار');
@@ -75,7 +75,7 @@ test('a saved parent category includes its descendant stories after reload', asy
 });
 
 test('a saved news keyword opens the incoming story from the bell', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/alerts');
     const keyword = page.getByRole('textbox', { name: 'كلمة لمتابعة الأخبار', exact: true });
@@ -100,7 +100,7 @@ test('a saved news keyword opens the incoming story from the bell', async ({ bro
 });
 
 test('an editor can apply the stylebook and approve the saved digital package', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'الأخبار والتحرير');

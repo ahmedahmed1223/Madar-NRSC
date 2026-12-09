@@ -33,7 +33,7 @@ it('gates automated production deployment on a checksum-verified external full b
     BACKUP_DIRECTORY: destination,
   });
   try {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const fetch = vi.fn(async (url: string) => url.endsWith('/releases/latest')
       ? Response.json({ tag_name: 'v99.0.0', draft: false, prerelease: false }) : new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetch);

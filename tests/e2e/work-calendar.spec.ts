@@ -27,7 +27,7 @@ async function audit(page: Page) {
 test("work calendar day/week/month, manager planning, drag deadline and private ICS export use station time", async ({
 	browser,
 }) => {
-	const session = await signIn(browser, "admin@akhbar.tv", {
+	const session = await signIn(browser, "admin@madar.tv", {
 		timezoneId: "America/Los_Angeles",
 		serviceWorkers: "block",
 		bypassCSP: true,
@@ -149,7 +149,7 @@ test("work calendar day/week/month, manager planning, drag deadline and private 
 test("unified approvals preview approves a review task and returns another with a required note", async ({
 	browser,
 }) => {
-	const session = await signIn(browser, "admin@akhbar.tv", {
+	const session = await signIn(browser, "admin@madar.tv", {
 		serviceWorkers: "block",
 		bypassCSP: true,
 	});
@@ -158,7 +158,7 @@ test("unified approvals preview approves a review task and returns another with 
 		const data = (await (await page.request.get("/api/v1/data")).json())
 			.collections;
 		const me = data.users.find(
-			(row: any) => row.d.email === "admin@akhbar.tv",
+			(row: any) => row.d.email === "admin@madar.tv",
 		).id;
 		await sync(
 			page,
@@ -247,7 +247,7 @@ test("unified approvals preview approves a review task and returns another with 
 test("assigned-only colleague opens Work calendar without department scope or another persons private events", async ({
 	browser,
 }) => {
-	const admin = await signIn(browser, "admin@akhbar.tv", {
+	const admin = await signIn(browser, "admin@madar.tv", {
 		serviceWorkers: "block",
 		bypassCSP: true,
 	});
@@ -256,7 +256,7 @@ test("assigned-only colleague opens Work calendar without department scope or an
 		const data = (await (await admin.page.request.get("/api/v1/data")).json())
 			.collections;
 		const reporter = data.users.find(
-			(row: any) => row.d.email === "reporter@akhbar.tv",
+			(row: any) => row.d.email === "reporter@madar.tv",
 		);
 		const role = {
 			id: "calendar-work-role",
@@ -319,7 +319,7 @@ test("assigned-only colleague opens Work calendar without department scope or an
 				},
 			},
 		]);
-		limited = await signIn(browser, "reporter@akhbar.tv", {
+		limited = await signIn(browser, "reporter@madar.tv", {
 			viewport: { width: 390, height: 844 },
 			timezoneId: "America/Los_Angeles",
 			serviceWorkers: "block",
@@ -361,7 +361,7 @@ test("assigned-only colleague opens Work calendar without department scope or an
 test("palette opens private note and visible media folder results and working task quick-create forms", async ({
 	browser,
 }) => {
-	const session = await signIn(browser, "admin@akhbar.tv", {
+	const session = await signIn(browser, "admin@madar.tv", {
 		serviceWorkers: "block",
 		bypassCSP: true,
 	});

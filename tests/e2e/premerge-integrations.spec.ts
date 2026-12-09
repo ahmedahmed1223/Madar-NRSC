@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('pins a public announcement and follows a news statistic to its source records', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   const messageId = `pin-proof-${Date.now()}`;
   const title = `بلاغ مناوبة ${messageId}`;
   try {
@@ -28,8 +28,8 @@ test('pins a public announcement and follows a news statistic to its source reco
 });
 
 test('proposes an alternate deadline and confirms it from the requester session', async ({ browser }) => {
-  const requester = await signIn(browser, 'journalist@akhbar.tv');
-  const desk = await signIn(browser, 'media@akhbar.tv');
+  const requester = await signIn(browser, 'journalist@madar.tv');
+  const desk = await signIn(browser, 'media@madar.tv');
   const id = `deadline-proof-${Date.now()}`;
   const dueAt = new Date(Date.now() + 3600_000).toISOString();
   try {

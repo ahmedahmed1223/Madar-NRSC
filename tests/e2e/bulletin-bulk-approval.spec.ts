@@ -4,7 +4,7 @@ import type { EntityRow } from '../../src/shared/collections';
 import { signIn } from './helpers';
 
 test('approves only selected rows, then all ready stories throughout the bulletin', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const bulletinId = 'batch-approval-bulletin';
   const choices = [
     ['selected-a', 'التغطية الأولى', 'READY', false],

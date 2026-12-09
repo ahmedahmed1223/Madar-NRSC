@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 import { sync } from './work-controls-helpers';
 
 test('bookings share the station day and keep the exact repeated-hour slot on save', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page, close } = await signIn(browser, 'admin@madar.tv', {
     timezoneId: 'America/Los_Angeles', viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   try {

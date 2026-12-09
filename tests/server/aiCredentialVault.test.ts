@@ -34,7 +34,7 @@ function rawBackup(file:string,key:string){
 it('denies unencrypted writes even below the dormant admin service',async()=>{
   const f=await fixture();
   try {
-    const admin=f.identity('admin@akhbar.tv');
+    const admin=f.identity('admin@madar.tv');
     const version=ready(readAiVaultMetadata(f.db,admin,optIn)).version;
     expect(changeAiVault(f.db,admin,optIn,{action:'create',expectedVersion:version,provider:'openai',secret:value()})).toEqual({kind:'encryption-required'});
     expect(()=>f.db.setMeta(AI_VAULT_CREDENTIALS,value())).toThrow();
@@ -47,7 +47,7 @@ it('gates writes by current authenticated actor and explicit grant and rotates/r
   const f=await fixture(master());
   const deniedFetch=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No provider requests'));
   try {
-    const admin=f.identity('admin@akhbar.tv'), ordinary=f.identity('editor@akhbar.tv');
+    const admin=f.identity('admin@madar.tv'), ordinary=f.identity('editor@madar.tv');
     const draft={action:'create',expectedVersion:'bad',provider:'openai',secret:value()};
     expect(changeAiVault(f.db,ordinary,optIn,draft)).toEqual({kind:'forbidden'});
     expect(changeAiVault(f.db,admin,undefined,draft)).toEqual({kind:'forbidden'});
@@ -92,7 +92,7 @@ it('isolates same-provider credentials across rotation and revocation and keeps 
   const key=master(), f=await fixture(key);
   const blockedFetch=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No provider requests'));
   try {
-    const operator=f.identity('admin@akhbar.tv');
+    const operator=f.identity('admin@madar.tv');
     const inspectOnly:NonNullable<Parameters<typeof readAiVaultMetadata>[2]>=(_actor,action)=>action==='inspect';
     const firstSecret=value(), siblingSecret=value(), replacement=value();
     const initial=ready(readAiVaultMetadata(f.db,operator,inspectOnly));
@@ -134,7 +134,7 @@ it('isolates same-provider credentials across rotation and revocation and keeps 
 it('backup and restore preserve ciphertext, reject a different master key, and invalidate pre-restore CAS and cross-install metadata',async()=>{
   const key=master(), f=await fixture(key), wrong=await fixture(master()), foreign=await fixture(key);
   try {
-    const admin=f.identity('admin@akhbar.tv');
+    const admin=f.identity('admin@madar.tv');
     const initial=ready(readAiVaultMetadata(f.db,admin,optIn));
     const secret=value();
     const created=ready(changeAiVault(f.db,admin,optIn,{action:'create',expectedVersion:initial.version,provider:'openai',secret}));
@@ -158,13 +158,13 @@ it('backup and restore preserve ciphertext, reject a different master key, and i
     try {raw.prepare('UPDATE meta SET value=? WHERE key=?').run(value(),AI_VAULT_CREDENTIALS);}
     finally {raw.close();}
     await expect(foreign.db.restoreBackup(copied.fileName)).rejects.toThrow();
-    const beforeForeign=foreign.identity('admin@akhbar.tv');
+    const beforeForeign=foreign.identity('admin@madar.tv');
     expect(ready(readAiVaultMetadata(foreign.db,beforeForeign,optIn)).profiles).toEqual([]);
 
     const id=created.profiles[0].id;
     ready(changeAiVault(f.db,admin,optIn,{action:'rotate',id,expectedVersion:created.version,secret:value()}));
     await f.db.restoreBackup(copied.fileName);
-    const restoredAdmin=f.identity('admin@akhbar.tv');
+    const restoredAdmin=f.identity('admin@madar.tv');
     const restored=ready(readAiVaultMetadata(f.db,restoredAdmin,optIn));
     expect(restored.profiles).toEqual(created.profiles);
     expect(restored.version).not.toBe(created.version);
@@ -175,7 +175,7 @@ it('backup and restore preserve ciphertext, reject a different master key, and i
     const oldDbId=foreign.db.dbId;
     await foreign.db.restoreBackup(copied.fileName);
     expect(foreign.db.dbId).toBe(oldDbId);
-    const foreignAdmin=foreign.identity('admin@akhbar.tv');
+    const foreignAdmin=foreign.identity('admin@madar.tv');
     expect(readAiVaultMetadata(foreign.db,foreignAdmin,optIn)).toEqual({kind:'unavailable'});
     expect(changeAiVault(foreign.db,foreignAdmin,optIn,{action:'revoke',id,expectedVersion:created.version})).toEqual({kind:'unavailable'});
   } finally{f.close();wrong.close();foreign.close();}
@@ -185,7 +185,7 @@ it('uses the canonical previous master key rotation on the exact protected vault
   const key=master(), next=master(), f=await fixture(key);
   let reopened:NewsroomDatabase|undefined;
   try{
-    const admin=f.identity('admin@akhbar.tv');
+    const admin=f.identity('admin@madar.tv');
     const current=ready(readAiVaultMetadata(f.db,admin,optIn));
     const secret=value();
     const created=ready(changeAiVault(f.db,admin,optIn,{action:'create',expectedVersion:current.version,provider:'gemini',secret}));
@@ -209,7 +209,7 @@ it('requires a default-off, exact per-use grant before handing the current profi
   const port=vi.fn((_pin:Parameters<Parameters<typeof authorizeManagedAiModelLookup>[4]>[0])=>true as const);
   const noNetwork=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No provider requests'));
   try {
-    const admin=f.identity('admin@akhbar.tv'), editor=f.identity('editor@akhbar.tv');
+    const admin=f.identity('admin@madar.tv'), editor=f.identity('editor@madar.tv');
     const initial=ready(readAiVaultMetadata(f.db,admin,optIn));
     const create={action:'create',provider:'openai',secret:value(),expectedVersion:initial.version};
     const first=ready(changeAiVault(f.db,admin,optIn,create));

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('administrators see what demo data is left and must confirm before removing it', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   await openNav(page, 'الإعدادات');
   // Settings are grouped in sections; the choice is remembered.
   const sections = page.getByRole('navigation', { name: 'أقسام الإعدادات' });
@@ -24,7 +24,7 @@ test('administrators see what demo data is left and must confirm before removing
 });
 
 test('the setup wizard stays open and Back returns to its launching screen', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, errors, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const wizard = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
     await openNav(page, 'المساعدة');
@@ -68,7 +68,7 @@ test('the setup wizard stays open and Back returns to its launching screen', asy
 });
 
 test('mobile settings search supports Arabic aliases and keeps unsaved input when navigation is cancelled', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/settings');
     await openSettingsSection(page, 'المؤسسة والفريق');
@@ -99,7 +99,7 @@ test('mobile settings search supports Arabic aliases and keeps unsaved input whe
 });
 
 test('settings detail links open their panels by keyboard without changing section', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/settings');
     await openSettingsSection(page, 'الأخبار والتحرير');
@@ -115,7 +115,7 @@ test('settings detail links open their panels by keyboard without changing secti
 });
 
 test('graphics connection edits survive cancelling a station switch', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/settings');
     await openSettingsSection(page, 'إدارة الجرافيك');

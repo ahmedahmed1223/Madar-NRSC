@@ -6,7 +6,7 @@ import { stationTimeZone } from '../../src/shared/dates';
 import { stationWall } from '../../src/shared/stationTime';
 
 test('retains work-log settings drafts across scopes and saves the keyboard order', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { page } = account;
     await page.goto('/settings');
@@ -60,7 +60,7 @@ test('retains work-log settings drafts across scopes and saves the keyboard orde
 });
 
 test('a department-model editor saves a handoff field with permitted colleagues', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = account;
   try {
     await page.goto('/settings');
@@ -71,7 +71,7 @@ test('a department-model editor saves a handoff field with permitted colleagues'
     expect(departmentId).toBeTruthy();
     await scope.selectOption(departmentId!);
     const snapshot = (await (await page.request.get('/api/v1/data')).json()).collections;
-    const colleague = snapshot.users.find((row: { d: { email: string } }) => row.d.email === 'media@akhbar.tv');
+    const colleague = snapshot.users.find((row: { d: { email: string } }) => row.d.email === 'media@madar.tv');
     const settings = snapshot.settings[0].d;
     const stationId = stationsOf(settings)[0].id;
     const department = departmentsOf(settings).find(item => !item.stationIds?.length || item.stationIds.includes(stationId))!;
@@ -112,13 +112,13 @@ test('a department-model editor saves a handoff field with permitted colleagues'
 });
 
 test('employee sees pending credit and the decision after a manager approves it', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const staff = await signIn(browser, 'journalist@madar.tv');
   try {
     const data = (await (await admin.page.request.get('/api/v1/data')).json()).collections;
     const settings = data.settings[0].d;
     const department = departmentIdOf(data.users.find((row: { d: { email: string } }) =>
-      row.d.email === 'journalist@akhbar.tv').d, departmentsOf(settings));
+      row.d.email === 'journalist@madar.tv').d, departmentsOf(settings));
     const format = {
       departmentId: department, graceDays: 2, requireApproval: true,
       templates: [{ id: 'reviewed-work-log', title: 'سجل التحقق', reviewRequired: false,
@@ -154,7 +154,7 @@ test('employee sees pending credit and the decision after a manager approves it'
 });
 
 test('reuses a saved reference and clones scoped templates with independent IDs', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const account = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { page } = account;
     await page.goto('/settings');

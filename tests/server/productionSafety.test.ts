@@ -13,15 +13,15 @@ it('health checks remain available after the network quota is exhausted', async 
 });
 
 it('colleagues behind one IP have independent authenticated quotas', async () => {
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-  const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
+  const producer = await loginAgent(server.app, 'producer@madar.tv');
   for (let i = 0; i < 10; i++) await editor.get('/api/v1/auth/me');
   expect((await editor.get('/api/v1/auth/me')).status).toBe(429);
   expect((await producer.get('/api/v1/auth/me')).status).toBe(200);
 });
 
 it('draining disables readiness and rejects new writes without touching data', async () => {
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   server.app.locals.beginShutdown();
   expect((await request(server.app).get('/api/ready')).status).toBe(503);
   expect((await request(server.app).get('/api/health')).status).toBe(200);

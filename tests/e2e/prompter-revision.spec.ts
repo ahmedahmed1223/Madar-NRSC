@@ -4,7 +4,7 @@ import { signIn } from './helpers';
 test.use({ actionTimeout: 10_000 });
 
 test('an earlier correction keeps the same line visible in the prompter', async ({ browser }) => {
-  const readerSession = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const readerSession = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 } });
   const { page } = readerSession;
   const id = `prompter-revision-${Date.now()}`;
   const storyId = `${id}-story`;
@@ -14,7 +14,7 @@ test('an earlier correction keeps the same line visible in the prompter', async 
   const correction = 'مقدمة أضيفت بعد بدء قراءة النص.';
   const correctedScript = `${Array.from({ length: 7 }, () => correction).join('\n')}\n${script}`;
   const headers = { 'X-NRCS-Client': 'web' };
-  const editor = await signIn(browser, 'admin@akhbar.tv');
+  const editor = await signIn(browser, 'admin@madar.tv');
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
     const seed = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [

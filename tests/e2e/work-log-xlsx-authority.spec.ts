@@ -10,8 +10,8 @@ const headers = { 'X-NRCS-Client': 'web' };
 type Row = { id: string; v: number; d: Record<string, unknown> };
 
 test('manager XLSX matches the applied work-log filters and counts a shared delivery once', async ({ browser }) => {
-  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-  const staff = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
+  const manager = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const staff = await signIn(browser, 'journalist@madar.tv', { serviceWorkers: 'block' });
   const page = manager.page;
   try {
     const meta = await staff.page.request.get(api + '?metadataOnly=1');

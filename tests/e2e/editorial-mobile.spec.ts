@@ -7,7 +7,7 @@ const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-co
 test.use({ actionTimeout: 15_000 });
 for (const width of [390, 768, 1440]) {
   test(`story recovery and editorial controls fit at ${width}px`, async ({ browser }) => {
-    const { page, close, errors } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width, height: 844 } });
+    const { page, close, errors } = await signIn(browser, 'producer@madar.tv', { viewport: { width, height: 844 } });
     const data = await (await page.request.get('/api/v1/data')).json();
     const bulletin = data.collections.bulletins.find((r: any) => r.id === 'bul-demo-main');
     const story = data.collections.bulletinStories.find((r: any) => r.d.bulletinId === bulletin.id && !r.d.killed && !r.d.floated);
@@ -48,7 +48,7 @@ test('review and assignment surfaces pass axe in light and dark', async ({ brows
   const context = await browser.newContext({ bypassCSP: true });
   const page = await context.newPage();
   await page.goto('/');
-  await page.fill('#login-email', 'producer@akhbar.tv');
+  await page.fill('#login-email', 'producer@madar.tv');
   await page.fill('#login-password', 'Madar@Demo2026');
   await page.click('button[type=submit]');
   await expect(page.locator('main')).toBeVisible();
@@ -66,9 +66,9 @@ test('review and assignment surfaces pass axe in light and dark', async ({ brows
 });
 
 test('a mobile approver can take over an existing review from additional actions', async ({ browser }) => {
-  const writer = await signIn(browser, 'journalist@akhbar.tv');
-  const reviewer = await signIn(browser, 'editor@akhbar.tv');
-  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const writer = await signIn(browser, 'journalist@madar.tv');
+  const reviewer = await signIn(browser, 'editor@madar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     const { collections } = await (await writer.page.request.get('/api/v1/data')).json();
     const { user } = await (await writer.page.request.get('/api/v1/auth/me')).json();
@@ -102,7 +102,7 @@ test('a mobile approver can take over an existing review from additional actions
 });
 
 test('the bulletin workspace opens review and readiness in the existing rundown', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     const workspace = page.getByRole('region', { name: 'مساحة عمل مدير النشرة' });
     const tab = page.getByRole('tab', { name: 'مساحة العمل', exact: true });

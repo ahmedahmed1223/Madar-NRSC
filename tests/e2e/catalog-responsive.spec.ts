@@ -5,7 +5,7 @@ const phone = { width: 320, height: 900 };
 const desktop = { width: 1440, height: 900 };
 
 test('media types keep their selection across layouts and legacy PDFs are discoverable', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     const id = 'media-responsive-pdf';
     const title = 'وثيقة اختبار من الأرشيف';
@@ -41,7 +41,7 @@ test('media types keep their selection across layouts and legacy PDFs are discov
 });
 
 test('guest contacts and editing remain available after filtering and resizing', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone });
   try {
     await page.goto('/guests');
     const card = page.getByRole('article').filter({ has: page.getByRole('link', { name: /^اتصال بـ/ }) }).first();
@@ -66,7 +66,7 @@ test('guest contacts and editing remain available after filtering and resizing',
 });
 
 test('coverage diary shows the chosen day on a phone and the whole week on desktop', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone, timezoneId: 'UTC' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: phone, timezoneId: 'UTC' });
   try {
     await page.clock.setFixedTime(new Date('2026-11-27T22:30:00Z'));
     await page.goto('/diary');
@@ -106,7 +106,7 @@ test('coverage diary shows the chosen day on a phone and the whole week on deskt
 });
 
 test('the media catalog retries a failed search without clearing the query', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/media');
     const search = page.getByRole('searchbox', { name: 'البحث في مكتبة الوسائط' });

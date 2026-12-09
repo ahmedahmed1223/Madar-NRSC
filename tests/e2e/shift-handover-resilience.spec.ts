@@ -5,7 +5,7 @@ import { signIn } from './helpers';
 const axe = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`handover draft preserves fields and keyboard focus ${width} ${theme}`, async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 }, bypassCSP: true });
+  const { page, close, errors } = await signIn(browser, 'journalist@madar.tv', { viewport: { width, height: 900 }, bypassCSP: true });
   try {
     await page.evaluate(t => localStorage.setItem('nrcs-theme', t), theme);
     await page.goto('/roster?tab=handover');
@@ -50,7 +50,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`ha
 });
 
 test('stopped waiting retains draft and reconciles a committed lost response without duplicate', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/roster?tab=handover');
     await page.getByRole('button', { name: 'إنشاء تسليم' }).click();
@@ -75,7 +75,7 @@ test('stopped waiting retains draft and reconciles a committed lost response wit
 });
 
 test('offline reconnect never queues a handover mutation', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/roster?tab=handover');
     await page.getByRole('button', { name: 'إنشاء تسليم' }).click();
@@ -93,7 +93,7 @@ test('offline reconnect never queues a handover mutation', async ({ browser }) =
 });
 
 test('edits after an uncertain save are never marked as confirmed', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/roster/handover');
     await page.getByRole('button', { name: 'إنشاء تسليم' }).click();
@@ -115,7 +115,7 @@ test('edits after an uncertain save are never marked as confirmed', async ({ bro
   } finally { await close(); }
 });
 test('blocked recovery storage keeps current fields usable and warns explicitly', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/roster/handover');
     await page.evaluate(() => { const original = Storage.prototype.setItem; Storage.prototype.setItem = function(key, value) { if (key.startsWith('madar-form-draft:v1:handover:')) throw new Error('blocked'); return original.call(this, key, value); }; });
@@ -129,11 +129,11 @@ test('blocked recovery storage keeps current fields usable and warns explicitly'
 });
 
 test('incoming summary opens the handover tab and a revoked permission cannot acknowledge', async ({ browser }) => {
-  const administrator = await signIn(browser, 'admin@akhbar.tv');
-  const incoming = await signIn(browser, 'journalist@akhbar.tv');
+  const administrator = await signIn(browser, 'admin@madar.tv');
+  const incoming = await signIn(browser, 'journalist@madar.tv');
   try {
     const data = await (await administrator.page.request.get('/api/v1/data')).json();
-    const original = data.collections.users.find((r: any) => r.d.email === 'journalist@akhbar.tv');
+    const original = data.collections.users.find((r: any) => r.d.email === 'journalist@madar.tv');
     const id = `2026-10-11:newsroom:EVENING:${original.id}`;
     await administrator.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'roster', op: 'upsert', id, d: { id, date: '2026-10-11', departmentId: 'newsroom', shift: 'EVENING', userId: original.id, userName: original.d.fullName } }] } });
     const created = await administrator.page.request.post('/api/v1/shift-handovers', { headers: { 'X-NRCS-Client': 'web' }, data: { id: 'incoming-summary-test', schemaVersion: 1, departmentId: 'newsroom', sourceDate: '2026-10-11', sourceShift: 'MORNING', recipientDate: '2026-10-11', recipientShift: 'EVENING', title: 'Summary handover', note: '', references: [] } });
@@ -156,7 +156,7 @@ test('incoming summary opens the handover tab and a revoked permission cannot ac
   } finally { await administrator.close(); await incoming.close(); }
 });
 test('switching accounts does not restore another author draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/roster/handover');
     await page.getByRole('button', { name: 'إنشاء تسليم' }).click();
@@ -164,7 +164,7 @@ test('switching accounts does not restore another author draft', async ({ browse
     await page.keyboard.press('Escape');
     await page.request.post('/api/v1/auth/logout', { headers: { 'X-NRCS-Client': 'web' } });
     await page.reload();
-    await page.fill('#login-email', 'editor@akhbar.tv');
+    await page.fill('#login-email', 'editor@madar.tv');
     await page.fill('#login-password', 'Madar@Demo2026');
     await page.click('button[type=submit]');
     await expect(page.locator('main')).toBeVisible();
@@ -174,7 +174,7 @@ test('switching accounts does not restore another author draft', async ({ browse
   } finally { await close(); }
 });
 test('a lost create response can be reconciled after refreshing the browser', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     await page.goto('/roster/handover');
     await page.getByRole('button', { name: 'إنشاء تسليم' }).click();
@@ -197,7 +197,7 @@ test('a lost create response can be reconciled after refreshing the browser', as
   } finally { await close(); }
 });
 test('a restored create conflict can explicitly load the current server version', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
+  const { page, close } = await signIn(browser, 'journalist@madar.tv');
   try {
     const user = (await (await page.request.get('/api/v1/auth/me')).json()).user;
     const draft = { id: 'restored-conflict', schemaVersion: 1, departmentId: 'newsroom', sourceDate: '2026-10-11', sourceShift: 'MORNING', recipientDate: '2026-10-11', recipientShift: 'EVENING', title: 'Restored conflict', note: 'Local note', references: [] };
@@ -215,8 +215,8 @@ test('a restored create conflict can explicitly load the current server version'
 });
 
 test('source-only author can confirm a lost publication response without resending', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const author = await signIn(browser, 'journalist@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const author = await signIn(browser, 'journalist@madar.tv');
   const { page } = author;
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();

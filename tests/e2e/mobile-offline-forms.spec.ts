@@ -12,7 +12,7 @@ async function expectInViewport(button: Locator) {
 }
 
 test('mobile task stays actionable offline and the queued write reaches the server once', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 } });
   const title = 'مهمة تحرير في شبكة منقطعة';
   try {
     await page.goto('/tasks');
@@ -74,7 +74,7 @@ test('mobile task stays actionable offline and the queued write reaches the serv
 });
 
 test('work log and handover actions are visible on compact screens', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 844, height: 390 } });
+  const { page, close } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 844, height: 390 } });
   try {
     await page.goto('/work-log');
     const add = page.getByRole('button', { name: 'إضافة إنجاز', exact: true });
@@ -94,7 +94,7 @@ test('work log and handover actions are visible on compact screens', async ({ br
 });
 
 test('install guidance reaches a narrow screen and opens the browser install dialog on request', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const { page, close } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 360, height: 800 } });
   try {
     await page.evaluate(() => {
       localStorage.removeItem('madar:pwa-install-notice');
@@ -117,10 +117,10 @@ test('a remembered employee records an achievement after reopening offline and r
   const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
   const page = await context.newPage();
   const secret = 'offline-test-vault-2026';
-  const manager = await signIn(browser, 'admin@akhbar.tv');
+  const manager = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/');
-    await page.locator('#login-email').fill('journalist@akhbar.tv');
+    await page.locator('#login-email').fill('journalist@madar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.getByRole('checkbox', { name: 'تذكّرني على هذا الجهاز' }).check();
     await page.getByRole('checkbox', { name: /جهاز مشترك/ }).check();
@@ -247,7 +247,7 @@ test('a remembered employee records an achievement after reopening offline and r
 });
 
 test('mobile menu switches between simple and professional and remembers the choice', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 360, height: 800 } });
   const open = () => page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
   const menu = page.getByRole('group', { name: 'وضع واجهة الجوال' });
   try {
@@ -264,7 +264,7 @@ test('mobile menu switches between simple and professional and remembers the cho
 });
 
 test('desktop remembers its own navigation choice and shows install help when a native prompt is unavailable', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   const sidebar = page.locator('#workspace-navigation');
   const modes = sidebar.getByRole('group', { name: 'وضع قائمة سطح المكتب' });
   try {
@@ -288,7 +288,7 @@ test('desktop remembers its own navigation choice and shows install help when a 
 });
 
 test('device-protected Work Log reopens only for its eligible browser session and retains local drafts', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 360, height: 800 } });
   const context = page.context();
   const open = () => page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
   const reopen = () => page.getByRole('button', { name: 'فتح سجل العمل دون اتصال', exact: true }).click();
@@ -331,7 +331,7 @@ test('device-protected Work Log reopens only for its eligible browser session an
     await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
     await context.setOffline(false);
     await page.reload();
-    await page.locator('#login-email').fill('editor@akhbar.tv');
+    await page.locator('#login-email').fill('editor@madar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.locator('button[type=submit]').click();
     await enterWorkspace(page);
@@ -344,7 +344,7 @@ test('device-protected Work Log reopens only for its eligible browser session an
     // The original owner can verify a new session online without overwriting the local vault.
     await context.clearCookies();
     await page.reload();
-    await page.locator('#login-email').fill('journalist@akhbar.tv');
+    await page.locator('#login-email').fill('journalist@madar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.locator('button[type=submit]').click();
     await enterWorkspace(page);
@@ -363,7 +363,7 @@ test('device-protected Work Log reopens only for its eligible browser session an
 });
 
 test('prepares the workspace at sign-in and opens the matching section after an offline reload', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 360, height: 800 } });
   const context = page.context();
   try {
     await page.goto('/personal-tasks');
@@ -377,7 +377,7 @@ test('prepares the workspace at sign-in and opens the matching section after an 
 });
 
 test('work log retries a lost first receipt without blocking or merging a second offline achievement', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const context = page.context();
   const api = '/api/v1/work-log';
   const title = 'إنجاز ميداني مكرر عمدًا';

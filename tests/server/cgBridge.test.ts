@@ -322,9 +322,9 @@ it('lets the department head edit graphics task details and preserves them when 
   try {
     const headers = { 'X-NRCS-Client': 'web' };
     const settings = db.getRow('settings', 'singleton')!;
-    const manager = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
-    const employee = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
-    const outsider = db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+    const manager = db.listCollection('users').find(row => row.d.email === 'journalist@madar.tv')!;
+    const employee = db.listCollection('users').find(row => row.d.email === 'reporter@madar.tv')!;
+    const outsider = db.listCollection('users').find(row => row.d.email === 'producer@madar.tv')!;
     const desks = [
       { id: 'graphics-test', name: 'الجرافيك', headUserId: manager.id, stationIds: ['gaza'] },
       { id: 'graphics-other', name: 'قسم آخر', headUserId: outsider.id, stationIds: ['gaza'] },

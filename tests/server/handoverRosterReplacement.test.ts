@@ -14,10 +14,10 @@ const post = (agent: Agent, path: string, data: Record<string, unknown>) =>
 it('roster replacement gets a new receipt without receiving an out-of-scope historic identity', async () => {
   const server = await createTestServer();
   try {
-    const author = await loginAgent(server.app, 'editor@akhbar.tv');
-    const manager = await loginAgent(server.app, 'admin@akhbar.tv');
-    const past = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const substitute = await loginAgent(server.app, 'crew@akhbar.tv');
+    const author = await loginAgent(server.app, 'editor@madar.tv');
+    const manager = await loginAgent(server.app, 'admin@madar.tv');
+    const past = await loginAgent(server.app, 'journalist@madar.tv');
+    const substitute = await loginAgent(server.app, 'crew@madar.tv');
     const authorId = (await author.get('/api/v1/auth/me')).body.user.id;
     const pastId = (await past.get('/api/v1/auth/me')).body.user.id;
     const substituteId = (await substitute.get('/api/v1/auth/me')).body.user.id;

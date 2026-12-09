@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('administrator controls module access in settings and connected workspaces update', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const producer = await signIn(browser, 'producer@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const producer = await signIn(browser, 'producer@madar.tv');
   const denied = producer.page.getByRole('heading', { name: 'هذه الوحدة غير متاحة لهذا الحساب' });
   try {
     await producer.page.goto('/programs');
@@ -22,8 +22,8 @@ test('administrator controls module access in settings and connected workspaces 
     const programmePreview = controls.locator('dt').filter({ hasText: 'البرامج والحلقات' }).locator('..').locator('dd');
     await expect(programmePreview).toContainText('البرامج');
     await programmes.selectOption('selected');
-    await controls.getByRole('searchbox', { name: 'البحث عن مستخدم' }).fill('producer@akhbar.tv');
-    const selectedUser = controls.getByRole('checkbox', { name: /producer@akhbar\.tv/ });
+    await controls.getByRole('searchbox', { name: 'البحث عن مستخدم' }).fill('producer@madar.tv');
+    const selectedUser = controls.getByRole('checkbox', { name: /producer@madar\.tv/ });
     await expect(programmePreview).toHaveText('محجوبة بإعداد إتاحة الوحدة');
     await selectedUser.check();
     await expect(programmePreview).toContainText('البرامج');
@@ -53,8 +53,8 @@ test('administrator controls module access in settings and connected workspaces 
 });
 
 test('a scoped feature can be stopped and restored from the administrative history', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   try {
     const { user } = await (await editor.page.request.get('/api/v1/auth/me')).json();
     await openNav(admin.page, 'الإعدادات');

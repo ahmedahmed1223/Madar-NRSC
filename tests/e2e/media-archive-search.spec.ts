@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('archive Arabic suggestions keep the active filter and only search after an explicit action', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const materialSearches: Array<{ state: string | null; query: string }> = [];
     const material = { materialId: 'id:interview', title: 'مقابلة إسعاف', tags: ['الميدان'], state: 'active', canPlay: false };

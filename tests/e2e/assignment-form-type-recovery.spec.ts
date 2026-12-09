@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('free assignment keeps work across types and focuses its missing title before creating anything', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   const readCards = async () => (await (await page.request.get('/api/v1/data')).json()).collections.productionCards as { id: string; d: { title: string; kind: string; brief?: string } }[];
   try {
     await openNav(page, 'التكليفات');

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('home switches between operational charts and loads the appropriate work-log scope', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   try {
     await page.route('**/api/v1/work-log/mine?*', route => route.fulfill({ json: { totals: { recorded: 3, approved: 2, pending: 1, returned: 0 } } }));

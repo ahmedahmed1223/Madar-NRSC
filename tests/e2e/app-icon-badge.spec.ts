@@ -40,12 +40,12 @@ for (const mode of ['full', 'set-only', 'unsupported'] as const) {
     await page.goto('/');
     await expect(page.locator('#login-email')).toBeVisible();
     if (mode !== 'unsupported') await expect.poll(() => badge(page)).toBe(0);
-    await login(page, 'editor@akhbar.tv');
+    await login(page, 'editor@madar.tv');
     await expect(page.getByRole('button', { name: /الإشعارات.*غير مقروء/ })).toBeVisible();
     if (mode !== 'unsupported') await expect.poll(() => badge(page)).toBe(1);
     await logout(page);
     if (mode !== 'unsupported') await expect.poll(() => badge(page), { message: 'No previous account count may survive logout' }).toBe(0);
-    await login(page, 'media@akhbar.tv');
+    await login(page, 'media@madar.tv');
     const bell = page.getByRole('button', { name: /الإشعارات.*غير مقروء/ });
     await expect(bell).toBeVisible();
     if (mode !== 'unsupported') await expect.poll(() => badge(page)).toBe(1);
@@ -68,7 +68,7 @@ test('an in-flight old account icon write cannot outlast the logout clear', asyn
     Object.defineProperty(navigator, 'clearAppBadge', { value: async () => { probe.fixtureBadge = 0; } });
   });
   await page.goto('/');
-  await login(page, 'editor@akhbar.tv');
+  await login(page, 'editor@madar.tv');
   await expect.poll(() => page.evaluate(() => Boolean((window as unknown as BadgeWindow).finishOldSet))).toBe(true);
   await logout(page);
   await page.evaluate(() => (window as unknown as BadgeWindow).finishOldSet?.());

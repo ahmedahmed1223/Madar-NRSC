@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('formats a list, previews it and reopens the saved note', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv');
+  const { page, close, errors } = await signIn(browser, 'editor@madar.tv');
   try {
     await page.goto('/personal-notes/new');
     await page.getByRole('textbox', { name: 'العنوان', exact: true }).fill('متابعة التقرير');

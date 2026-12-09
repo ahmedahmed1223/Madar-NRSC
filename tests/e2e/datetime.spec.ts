@@ -10,7 +10,7 @@ test('the sign-in screen shows the station clock and date', async ({ page }) => 
 });
 
 test('date and time are set once for the whole station and apply to everyone', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   await openNav(admin.page, 'الإعدادات');
   await admin.page.getByRole('navigation', { name: 'أقسام الإعدادات' }).getByRole('button', { name: /التاريخ والوقت/ }).click();
   await admin.page.getByRole('radio', { name: /توقيت المحطة الموحد/ }).click();
@@ -21,7 +21,7 @@ test('date and time are set once for the whole station and apply to everyone', a
   await expect(adminToolbar.getByText('بتوقيت المحطة', { exact: true })).toBeVisible();
 
   // Another colleague, another browser: the same conventions without doing anything.
-  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const editor = await signIn(browser, 'editor@madar.tv');
   const editorToolbar = editor.page.getByRole('banner');
   await expect(editorToolbar.getByText('بتوقيت المحطة', { exact: true })).toBeVisible();
   await expect(editorToolbar.getByText(/\d{2}:\d{2}(?::\d{2})?\s*[صم]/)).toBeVisible();

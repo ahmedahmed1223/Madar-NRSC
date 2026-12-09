@@ -12,7 +12,7 @@ async function setup() {
 	const user = (role: string) =>
 		db
 			.listCollection("users")
-			.find((row) => row.d.email === `${role}@akhbar.tv`)!;
+			.find((row) => row.d.email === `${role}@madar.tv`)!;
 	const ask = (question: string, role = "editor") =>
 		answerMadarAssistant(
 			db,
@@ -101,7 +101,7 @@ it("never indexes admin or on-air procedures even for an elevated role", async (
 			expect(ask("دليل " + subject, "editor")).toEqual(notFound);
 			expect(ask("دليل " + subject, "admin")).toEqual(notFound);
 		}
-		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const editor = await loginAgent(app, "editor@madar.tv");
 		const result = await editor
 			.post("/api/v1/workspace-assistant")
 			.set("X-NRCS-Client", "web")

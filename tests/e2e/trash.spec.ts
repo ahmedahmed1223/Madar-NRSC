@@ -3,7 +3,7 @@ import { openNav, openSettingsSection, signIn } from './helpers';
 import type { Guest, Program } from '../../src/types';
 
 test('administrator opens distinct program and guest bins and restores their records', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const fixtures = [
     { collection: 'programs', section: 'البرامج', field: 'name', title: 'برنامج اختبار الاستعادة' },
@@ -83,7 +83,7 @@ test('administrator opens distinct program and guest bins and restores their rec
 
 
 test('news, program preparation, assignments and both task areas link to their own recycle bins', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   try {
     for (const [path, label] of [
@@ -109,7 +109,7 @@ test('news, program preparation, assignments and both task areas link to their o
 });
 
 test('administrator saves a separate retention period for each record type', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const settings = async () => (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
   const before = await settings();

@@ -14,7 +14,7 @@ const row = (c: string, id: string) => server.db.getRow(c as any, id)!;
 
 describe('privilege escalation is blocked', () => {
   it('an ADMIN cannot grant their own role database rights', async () => {
-    const director = await loginAgent(server.app, 'director@akhbar.tv'); // ADMIN
+    const director = await loginAgent(server.app, 'director@madar.tv'); // ADMIN
     const adminRole = server.db.listCollection('roles').find((r) => r.d.roleCode === 'ADMIN')!;
     const res = await sync(director, [
       { c: 'roles', op: 'upsert', id: adminRole.id, d: { ...adminRole.d, permissions: [...adminRole.d.permissions, 'system.database_manage'] }, baseV: adminRole.v },
@@ -23,7 +23,7 @@ describe('privilege escalation is blocked', () => {
   });
 
   it('an ADMIN cannot grant permissions they do not hold to another role', async () => {
-    const director = await loginAgent(server.app, 'director@akhbar.tv');
+    const director = await loginAgent(server.app, 'director@madar.tv');
     const editorRole = server.db.listCollection('roles').find((r) => r.d.roleCode === 'EDITOR')!;
     const res = await sync(director, [
       { c: 'roles', op: 'upsert', id: editorRole.id, d: { ...editorRole.d, permissions: [...editorRole.d.permissions, 'system.database_manage'] }, baseV: editorRole.v },
@@ -36,7 +36,7 @@ describe('privilege escalation is blocked', () => {
   });
 
   it('new roles cannot hijack a system role code, and system roles cannot be deleted', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const dup = await sync(admin, [{ c: 'roles', op: 'upsert', id: 'role-fake', d: { id: 'role-fake', roleCode: 'EDITOR', permissions: [] } }]);
     expect(dup.body.results[0].code).toBe('FORBIDDEN');
     const sys = server.db.listCollection('roles').find((r) => r.d.roleCode === 'VIEWER')!;
@@ -45,7 +45,7 @@ describe('privilege escalation is blocked', () => {
   });
 
   it('an ADMIN cannot delete a SUPER_ADMIN or change their e-mail', async () => {
-    const director = await loginAgent(server.app, 'director@akhbar.tv');
+    const director = await loginAgent(server.app, 'director@madar.tv');
     const del = await sync(director, [{ c: 'users', op: 'delete', id: 'usr-1' }]);
     expect(del.body.results[0].code).toBe('FORBIDDEN');
     const su = row('users', 'usr-1');
@@ -54,7 +54,7 @@ describe('privilege escalation is blocked', () => {
   });
 
   it('creating an account with an admin role needs role-management rights', async () => {
-    const director = await loginAgent(server.app, 'director@akhbar.tv');
+    const director = await loginAgent(server.app, 'director@madar.tv');
     const ok = await sync(director, [
       { c: 'users', op: 'upsert', id: 'usr-new-admin', d: { id: 'usr-new-admin', fullName: 'مدير', email: 'new.admin@x.tv', role: 'ADMIN', isActive: true } },
     ]);
@@ -68,7 +68,7 @@ describe('privilege escalation is blocked', () => {
 
 describe('category renames', () => {
   it('propagate to stories on the server, including trashed and locked ones', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const story = row('news', 'nws-2');
     server.db.writeRow('news', 'nws-2', { ...story.d, deletedAt: new Date().toISOString() }, story.p, null);
     const cat = row('categories', story.d.categoryId);
@@ -81,7 +81,7 @@ describe('category renames', () => {
 
 describe('reference data in use', () => {
   it('categories and sources referenced by active news cannot be deleted', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const active = server.db.listCollection('news').find((r) => !r.d.deletedAt && r.d.categoryId && r.d.sourceId)!;
     const cat = await sync(admin, [{ c: 'categories', op: 'delete', id: active.d.categoryId }]);
     expect(cat.body.results[0].code).toBe('FORBIDDEN');
@@ -105,9 +105,9 @@ describe('episode edit locks', () => {
   });
 
   it('blocks colleagues from saving an episode while its rundown is being edited', async () => {
-    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
-    const presenter = await loginAgent(server.app, 'presenter@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@madar.tv');
+    const presenter = await loginAgent(server.app, 'presenter@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const ep = server.db.listCollection('episodes').find((r) => !r.d.deletedAt)!;
 
     const acquired = await sync(producer, [epLock(ep.id)]);

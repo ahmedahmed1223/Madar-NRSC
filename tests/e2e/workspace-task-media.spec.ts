@@ -5,7 +5,7 @@ import { sync } from "./work-controls-helpers";
 test("edits template and field category scopes and preserves an unsaved delivery note on field save", async ({
 	browser,
 }) => {
-	const { page, close } = await signIn(browser, "admin@akhbar.tv");
+	const { page, close } = await signIn(browser, "admin@madar.tv");
 	const bootstrap = async () => (await page.request.get("/api/v1/data")).json();
 	const initial = await bootstrap();
 	const settings = initial.collections.settings[0];
@@ -119,7 +119,7 @@ test("edits template and field category scopes and preserves an unsaved delivery
 test("counts folder contents and drops native draggable media onto folders and root breadcrumbs", async ({
 	browser,
 }) => {
-	const { page, close } = await signIn(browser, "admin@akhbar.tv");
+	const { page, close } = await signIn(browser, "admin@madar.tv");
 	const bootstrap = async () => (await page.request.get("/api/v1/data")).json();
 	const me = (await (await page.request.get("/api/v1/auth/me")).json()).user;
 	const id = `folder-drop-${Date.now()}`;

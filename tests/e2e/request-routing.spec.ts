@@ -27,7 +27,7 @@ async function audit(page: Page) {
 test("named department request is routed, claimed, returned with a review note and accepted after redelivery", async ({
 	browser,
 }) => {
-	const admin = await signIn(browser, "admin@akhbar.tv", {
+	const admin = await signIn(browser, "admin@madar.tv", {
 		serviceWorkers: "block",
 		bypassCSP: true,
 	});
@@ -38,7 +38,7 @@ test("named department request is routed, claimed, returned with a review note a
 			.collections;
 		await sync(
 			admin.page,
-			["journalist@akhbar.tv", "media@akhbar.tv"].map((email) => {
+			["journalist@madar.tv", "media@madar.tv"].map((email) => {
 				const row = data.users.find((row: any) => row.d.email === email);
 				return {
 					c: "users",
@@ -49,12 +49,12 @@ test("named department request is routed, claimed, returned with a review note a
 				};
 			}),
 		);
-		sender = await signIn(browser, "journalist@akhbar.tv", {
+		sender = await signIn(browser, "journalist@madar.tv", {
 			viewport: { width: 390, height: 844 },
 			serviceWorkers: "block",
 			bypassCSP: true,
 		});
-		receiver = await signIn(browser, "media@akhbar.tv", {
+		receiver = await signIn(browser, "media@madar.tv", {
 			serviceWorkers: "block",
 			bypassCSP: true,
 		});

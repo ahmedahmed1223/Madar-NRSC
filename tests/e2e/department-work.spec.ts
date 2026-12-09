@@ -4,14 +4,14 @@ import { stepTypesOf } from '../../src/shared/productionCards';
 import { openNav, signIn } from './helpers';
 
 test('a department head can follow staff tasks and card steps on a phone', async ({ browser }) => {
-  const head = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const head = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
+  const admin = await signIn(browser, 'admin@madar.tv');
   const data = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections;
   const write = async (ops: object[]) => (await (await admin.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops } })).json()).results;
   const { settings: [settings], users } = await data();
   const { user } = await (await head.page.request.get('/api/v1/auth/me')).json();
-  const driver = users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv');
-  const other = users.find((row: { d: { email: string } }) => row.d.email === 'producer@akhbar.tv');
+  const driver = users.find((row: { d: { email: string } }) => row.d.email === 'reporter@madar.tv');
+  const other = users.find((row: { d: { email: string } }) => row.d.email === 'producer@madar.tv');
   const id = Date.now();
   const departmentId = `transport-${id}`;
   const dueAt = new Date(id).toISOString();

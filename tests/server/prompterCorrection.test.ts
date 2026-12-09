@@ -7,9 +7,9 @@ beforeAll(async () => { server = await createTestServer(); });
 afterAll(() => server.close());
 
 it('limits an already-read correction to the live presenter and alerts the operator once for the current copy', async () => {
-  const presenter = await loginAgent(server.app, 'presenter@akhbar.tv');
-  const director = await loginAgent(server.app, 'director@akhbar.tv');
-  const colleague = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const presenter = await loginAgent(server.app, 'presenter@madar.tv');
+  const director = await loginAgent(server.app, 'director@madar.tv');
+  const colleague = await loginAgent(server.app, 'journalist@madar.tv');
   const directorId = (await director.get('/api/v1/auth/me')).body.user.id;
   const episode = server.db.getRow('episodes', 'ep-101')!;
   const first = episode.d.rundown[0];

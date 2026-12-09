@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('Dropbox approval opens directly and a rejected code can be corrected without re-entering the application keys', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   try {
     const status = (await (await page.request.get('/api/v1/storage/status')).json()).data;
@@ -57,7 +57,7 @@ test('Dropbox approval opens directly and a rejected code can be corrected witho
 });
 
 test('administrator checks Dropbox and restores a media upload from trash', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const title = `مادة اختبار التخزين ${Date.now()}`;
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=', 'base64');
@@ -112,7 +112,7 @@ test('administrator checks Dropbox and restores a media upload from trash', asyn
 });
 
 test('administrator configures the per-user limit and expiry of contributor links', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   const settings = async () => (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
   const before = await settings();
@@ -166,7 +166,7 @@ test('administrator configures the per-user limit and expiry of contributor link
 
 
 test('explains empty station destinations and shows stored copy failures from settings', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   try {
     const status = (await (await page.request.get('/api/v1/storage/status')).json()).data;
@@ -199,7 +199,7 @@ test('explains empty station destinations and shows stored copy failures from se
 
 
 test('registers a Drive refresh token in settings and exposes the account for destination selection', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const { page } = admin;
   let accounts: object[] = [];
   try {

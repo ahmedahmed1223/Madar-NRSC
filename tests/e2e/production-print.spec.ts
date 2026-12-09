@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('bulletin preparation and autocue keep draft copy and reserve stories in the correct document', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/bulletins/bul-demo-main');
     await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
@@ -31,7 +31,7 @@ test('bulletin preparation and autocue keep draft copy and reserve stories in th
 });
 
 test('episode documents open from the workspace and the introduction prints the current draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/episodes/ep-101');
     await page.getByRole('button', { name: 'تصدير وطباعة', exact: true }).first().click();

@@ -172,7 +172,7 @@ describe("task-only operational report", () => {
 						.query({ ...range, station: "ops-gaza" })
 				).status,
 			).toBe(401);
-			const member = await loginAgent(server.app, "journalist@akhbar.tv");
+			const member = await loginAgent(server.app, "journalist@madar.tv");
 			const beforeReport = server.db.currentRev();
 			const report = await member
 				.get(path)
@@ -240,7 +240,7 @@ describe("task-only operational report", () => {
 			expect(other.status).toBe(404);
 			expect(other.body).toEqual(missing.body);
 
-			const manager = await loginAgent(server.app, "admin@akhbar.tv");
+			const manager = await loginAgent(server.app, "admin@madar.tv");
 			const broad = await manager
 				.get(path)
 				.query({ ...range, station: "ops-gaza" });

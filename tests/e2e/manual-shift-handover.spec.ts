@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('hands an open assignment to a named colleague outside the roster', async ({ browser }) => {
-  const outgoing = await signIn(browser, 'journalist@akhbar.tv');
-  const incoming = await signIn(browser, 'editor@akhbar.tv');
+  const outgoing = await signIn(browser, 'journalist@madar.tv');
+  const incoming = await signIn(browser, 'editor@madar.tv');
   try {
     const { page } = incoming;
     const recipientId = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;

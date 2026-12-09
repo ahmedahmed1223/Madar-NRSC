@@ -21,8 +21,8 @@ const rosterOp = (userId: string, extra: Record<string, any> = {}) => {
 
 describe('duty roster on the server', () => {
   it('only roster managers can assign shifts, and names come from the server', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const denied = await sync(journalist, [rosterOp('usr-3')]);
     expect(denied.body.results[0].code).toBe('FORBIDDEN');
 
@@ -46,8 +46,8 @@ describe('duty roster on the server', () => {
     db.writeRow('settings', 'singleton', { ...settings.d, departments }, settings.p, null);
     db.writeRow('users', oldMember.id, { ...oldMember.d, departmentId: 'control', stationId: 'gaza' }, oldMember.p, null);
     try {
-      const head = await loginAgent(server.app, 'journalist@akhbar.tv');
-      const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+      const head = await loginAgent(server.app, 'journalist@madar.tv');
+      const editor = await loginAgent(server.app, 'editor@madar.tv');
       const allowed = rosterOp(oldMember.id, { date: '2026-10-04' });
       expect((await sync(head, [allowed])).body.results[0].ok).toBe(true);
       const outside = rosterOp(oldMember.id, { date: '2026-10-04', departmentId: 'montage' });
@@ -94,7 +94,7 @@ describe('departments migration', () => {
 });
 
 it('persists parallel desks and routes a new card only to the selected station and department id', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const row = () => server.db.getRow('settings', 'singleton')!;
   const write = async (departments: Department[]) => {
     const current = row();
@@ -118,7 +118,7 @@ it('persists parallel desks and routes a new card only to the selected station a
 });
 
 it('reassigns a removed station without turning its local department into a global department', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const row = server.db.getRow('settings', 'singleton')!;
   const desks = [
     { id: 'east', stationIds: ['beirut'], name: 'المكتب المحلي' },

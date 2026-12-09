@@ -19,18 +19,18 @@ async function change(agent: Agent, op: object) {
 }
 
 it('keeps personal tasks and their deletions within the owner account, including support staff', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const crew = await loginAgent(server.app, 'crew@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const crew = await loginAgent(server.app, 'crew@madar.tv');
   const crewUser = (await crew.get('/api/v1/auth/me')).body.user;
   const crewRow = server.db.getRow('users', crewUser.id)!;
   server.db.writeRow('users', crewUser.id, { ...crewRow.d, role: 'SUPPORT_SERVICES' }, crewRow.p, null);
-  const owner = await loginAgent(server.app, 'crew@akhbar.tv');
+  const owner = await loginAgent(server.app, 'crew@madar.tv');
   const input = { id: 'private-task', op: 'upsert', d: { ...draft, ownerId: 'another-user', reminderSentFor: soon } };
   expect(await change(owner, { ...input, d: { ...draft, reminderAt: 'tomorrow' } })).toMatchObject({ ok: false, code: 'INVALID' });
   const saved = await change(owner, input);
   expect(saved).toMatchObject({ ok: true, row: { d: { ...draft, ownerId: crewUser.id, reminderSentFor: null } } });
 
-  const sameAccount = await loginAgent(server.app, 'crew@akhbar.tv');
+  const sameAccount = await loginAgent(server.app, 'crew@madar.tv');
   const ownerView = (await sameAccount.get('/api/v1/data')).body;
   const adminView = (await admin.get('/api/v1/data')).body;
   expect(ownerView.collections.personalTasks.map(({ id }: { id: string }) => id)).toEqual([input.id]);
@@ -48,7 +48,7 @@ it('keeps personal tasks and their deletions within the owner account, including
 });
 
 it('delivers one reminder per scheduled time, skips completed and deleted tasks, and catches up', async () => {
-  const owner = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const owner = await loginAgent(server.app, 'reporter@madar.tv');
   const ownerId = (await owner.get('/api/v1/auth/me')).body.user.id;
   const add = async (id: string, input = draft) => {
     const saved = await change(owner, { id, op: 'upsert', d: input });

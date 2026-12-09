@@ -19,7 +19,7 @@ import { DEMO_PASSWORD, loginAgent } from '../helpers';
 const enabled = process.env.MADAR_POSTGRES_REHEARSAL === '1';
 const clientHeaders = { 'X-NRCS-Client': 'web' };
 const historicalDate = '2026-06-01T09:00:00.000Z';
-const adminEmail = 'admin@akhbar.tv';
+const adminEmail = 'admin@madar.tv';
 const archivedPassword = 'Madar@Recovery2026';
 const newsCount = 5_000;
 const taskCount = 2_000;

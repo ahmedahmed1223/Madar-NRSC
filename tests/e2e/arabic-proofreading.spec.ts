@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('mobile proofreading applies only the visible findings and keeps the ignored spelling', async ({ browser }) => {
-  const { page } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = await signIn(browser, 'editor@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/news/new');
     const body = page.getByRole('textbox', { name: 'محتوى الخبر', exact: true });

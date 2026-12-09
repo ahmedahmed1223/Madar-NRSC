@@ -13,7 +13,7 @@ async function openWorkspace(page: Page, tab: string) {
 }
 
 test('Offline Workspace upload retains the confirmed upload ID after its final library reply is lost', async ({ browser }) => {
-  const { page } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const ctx = page.context();
   const stamp = crypto.randomUUID();
   const name = 'footage-receipt-' + stamp + '.mp3';
@@ -73,14 +73,14 @@ test('Offline Workspace upload retains the confirmed upload ID after its final l
 });
 
 test('Offline Workspace refreshes a saved roster after reconnect without submitting any roster change', async ({ browser }) => {
-  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = await signIn(browser, 'journalist@madar.tv', { viewport: { width: 390, height: 844 } });
   const ctx = page.context();
   const admin = await requestContext.newContext({ baseURL: new URL(page.url()).origin });
   const writes: string[] = [];
   const refreshes: string[] = [];
   let resumed = false;
   try {
-    const signInAdmin = await admin.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } });
+    const signInAdmin = await admin.post('/api/v1/auth/login', { headers, data: { email: 'admin@madar.tv', password: DEMO_PASSWORD } });
     expect(signInAdmin.ok()).toBe(true);
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const date = await stationDay(page);
@@ -135,7 +135,7 @@ test('Offline Workspace refreshes a saved roster after reconnect without submitt
 });
 
 test('field uploads explain local quota before queueing and retain another queued file', async ({ browser }) => {
-  const { page } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const ctx = page.context();
   const stamp = crypto.randomUUID();
   const saved = 'queued-before-quota-' + stamp + '.mp3';

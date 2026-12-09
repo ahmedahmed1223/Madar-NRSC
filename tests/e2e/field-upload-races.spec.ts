@@ -40,7 +40,7 @@ function queue(page: Page) { return page.getByRole('region', { name: 'الرفع
 
 for (const action of ['cancel', 'replace'] as const) {
   test(action + ' in another tab invalidates an older copy without leaving or overwriting encrypted chunks', async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+    const { page, close } = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
     const context = page.context();
     const second = await context.newPage();
     const name = 'held-' + action + '-' + crypto.randomUUID() + '.mp4';
@@ -106,7 +106,7 @@ function deferred<T>() {
 }
 
 test('a sender whose local claim has expired cannot overwrite a confirmed upload in another tab', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'reporter@madar.tv', { serviceWorkers: 'block' });
   const context = page.context();
   const second = await context.newPage();
   const name = 'stale-completed-field-' + crypto.randomUUID() + '.mp4';

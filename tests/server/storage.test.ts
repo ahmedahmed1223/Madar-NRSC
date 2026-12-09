@@ -265,8 +265,8 @@ describe('storage helpers', () => {
 
 describe('media trash', () => {
   it('hides managed files while trashed and restores the same bytes through the central trash', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const bytes = mp4Fixture('recoverable local clip');
     const uploadId = await uploadToLibrary(editor, 'لقطة مستعادة.mp4', bytes);
     const id = `med-${uploadId}`;
@@ -313,7 +313,7 @@ describe('media trash', () => {
   });
 
   it('keeps a retained media alias readable when a different row for its upload is permanently deleted', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const uploadId = await uploadToLibrary(editor, 'لقطة مشتركة.mp4', mp4Fixture('shared file'));
     const id = `med-${uploadId}`;
     const row = server.db.getRow('media', id)!;
@@ -330,8 +330,8 @@ describe('media trash', () => {
 
 describe('Dropbox', () => {
   it('verifies saved credentials, root and grants without changing Dropbox files', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const check = (agent: typeof admin, check: 'connection' | 'permissions') => agent.post('/api/v1/storage/dropbox/verify').set(H).send({ check });
     expect((await check(editor, 'connection')).status).toBe(403);
     expect((await check(admin, 'connection')).body.data).toMatchObject({ credentials: 'not_configured' });
@@ -365,7 +365,7 @@ describe('Dropbox', () => {
   });
 
   it('reports local and remote locations only for accessible library files', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const id = await uploadToLibrary(editor, 'نسخة الخادم.mp4', mp4Fixture('server copy'));
     const location = (id: string) => `/api/v1/storage/locations/${id}`;
     const result = await editor.get(location(id));
@@ -381,7 +381,7 @@ describe('Dropbox', () => {
   });
 
   it('explains Dropbox code, app credential, offline grant and connectivity failures before saving', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const bad = await admin.post('/api/v1/storage/dropbox/connect').set(H).send({ appKey: 'abcde12345', appSecret: 's', code: 'wrong' });
     expect(bad.status).toBe(400);
     expect(bad.body.error).toMatch(/رمز جديد/);
@@ -396,8 +396,8 @@ describe('Dropbox', () => {
   });
 
   it('only saves a verified existing refresh token, preserves a working connection and never returns its secrets', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const url = '/api/v1/storage/dropbox/connect';
     const keys = { appKey: 'abcde12345', appSecret: 'workstation-secret' };
     const refreshToken = 'existing-private-refresh-token';
@@ -421,7 +421,7 @@ describe('Dropbox', () => {
   });
 
   it('saves Dropbox authorization before the configured media folder is created', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     await saveSettings(admin, s => ({ ...s, storage: { dropbox: { enabled: false, rootPath: '/missing' } } }));
     try {
       const connected = await admin.post('/api/v1/storage/dropbox/connect').set(H).send({ appKey: 'samplekey', appSecret: 's', refreshToken: 'rt' }).expect(200);
@@ -435,7 +435,7 @@ describe('Dropbox', () => {
   });
 
   it('connects with a code, copies attached uploads, frees the server copy and still serves the file', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const ok = await admin.post('/api/v1/storage/dropbox/connect').set(H).send({ appKey: 'abcde12345', appSecret: 's', code: 'good-code' });
     expect(ok.status).toBe(200);
     expect(ok.body.data.dropbox).toMatchObject({ connected: true, account: 'غرفة الأخبار' });
@@ -443,7 +443,7 @@ describe('Dropbox', () => {
     expect(JSON.stringify((await admin.get('/api/v1/data')).body)).not.toContain('"rt"');
 
     await saveSettings(admin, (s) => ({ ...s, storage: { keepLocalCopy: false, dropbox: { enabled: true, rootPath: '/مدار' } } }));
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const small = mp4Fixture('small clip');
     const big = sizedMp4Fixture(17 * 1024 * 1024 + 123, 7);
     const smallId = await uploadToLibrary(editor, 'لقطة قصيرة.mp4', small);
@@ -472,7 +472,7 @@ describe('Dropbox', () => {
   });
 
   it('searches the station folder and brings a file in without copying it', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const found = await editor.get('/api/v1/storage/dropbox/search').query({ q: 'لقطة' });
     expect(found.status).toBe(200);
     expect(found.body.data[0]).toMatchObject({ name: 'لقطة قصيرة.mp4', supported: true });
@@ -483,7 +483,7 @@ describe('Dropbox', () => {
     expect((await editor.get(`/api/v1/storage/locations/${imported.body.data.id}`)).body.data).toMatchObject({ local: false, copies: [{ target: 'dropbox', state: 'DONE' }] });
     const file = await editor.get(imported.body.data.url);
     expect(file.status).toBe(200);
-    const viewer = await loginAgent(server.app, 'trainee@akhbar.tv');
+    const viewer = await loginAgent(server.app, 'trainee@madar.tv');
     expect((await viewer.post('/api/v1/storage/dropbox/import').set(H).send({ ref: found.body.data[0].ref })).status).toBe(403);
 
     const { id: uploadId, url } = imported.body.data;
@@ -502,7 +502,7 @@ describe('Dropbox', () => {
 });
 
 it('browses nested Dropbox folders, hides sibling roots, and respects server-only selection', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
   const previous = (await admin.get('/api/v1/data')).body.collections.settings[0].d.storage;
   const root = '/مدار-المكتبة';
   const nested = root + '/النشرات';
@@ -535,8 +535,8 @@ it('browses nested Dropbox folders, hides sibling roots, and respects server-onl
 
 describe('Google Drive', () => {
   it('connects by signed service identity and limits the library to its configured folder', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     cloud.drive.set('legacy-video', { name: 'legacy.mp4', data: Buffer.from('historical'), parents: ['otherDrive'] });
     server.db.setMeta('storage.gdrive.credentials', JSON.stringify({ creds: { clientId: 'legacy', clientSecret: 's', refreshToken: 'g-rt' } }));
     const historical = await editor.post('/api/v1/storage/gdrive/import').set(H).send({ ref: 'legacy-video' });
@@ -580,13 +580,13 @@ describe('Google Drive', () => {
 
   it('uploads in resumable chunks into dated folders and serves the file back', async () => {
     server.db.setMeta('storage.gdrive.credentials', JSON.stringify({ creds: { clientId: 'x.apps.googleusercontent.com', clientSecret: 's', refreshToken: 'g-rt' }, account: 'أرشيف المحطة' }));
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     await saveSettings(admin, (s) => ({ ...s, storage: { keepLocalCopy: true, gdrive: { enabled: true, rootName: 'مدار', rootFolderId: '' } } }));
     const url = await admin.post('/api/v1/storage/gdrive/authorize-url').set(H).send({ clientId: 'x.apps.googleusercontent.com', clientSecret: 's' });
     expect(url.body.data.url).toContain('access_type=offline');
     expect(url.body.data.redirectUri).toMatch(/\/api\/v1\/storage\/gdrive\/callback$/);
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const body = sizedMp4Fixture(9 * 1024 * 1024 + 5, 3);
     const id = await uploadToLibrary(editor, 'مقابلة.mp4', body);
     expect(await runStorageSync(server.db, server.config)).toBeGreaterThanOrEqual(1);
@@ -604,7 +604,7 @@ describe('Google Drive', () => {
 
 describe('primary cloud media storage', () => {
   it.each(['dropbox', 'gdrive'] as const)('commits to %s before acknowledging and reads the remote bytes', async (provider) => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const oldSettings = (await admin.get('/api/v1/data')).body.collections.settings[0].d.storage;
     const key = `storage.${provider}.credentials`;
     const oldCredentials = server.db.getMeta(key);
@@ -662,9 +662,9 @@ describe('primary cloud media storage', () => {
 describe('shared folder', () => {
   it('copies a local colleague\'s upload when asked, directly into a mounted share', async () => {
     process.env.SHARE_DIRECTORY = shareDir;
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     await saveSettings(admin, (s) => ({ ...s, storage: { keepLocalCopy: true, share: { enabled: true, displayPath: '\\\\fileserver\\news', localNetworks: ['127.0.0.0/8', '::1/128'], copyByDefault: true } } }));
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const status = await editor.get('/api/v1/storage/status');
     expect(status.body.data.isLocal).toBe(true);
     expect(status.body.data.share.mode).toBe('direct');
@@ -679,12 +679,12 @@ describe('shared folder', () => {
   });
 
   it('works through «جسر مدار»: copies, indexing, search and fetching a file for someone online', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     expect((await admin.post('/api/v1/bridge/heartbeat').set(H).set('Authorization', 'Bearer nope').send({})).status).toBe(401);
     const token = (await admin.post('/api/v1/storage/bridge/token').set(H).send({})).body.data.token as string;
     expect(token).toMatch(/^mdb_/);
 
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const id = await uploadToLibrary(editor, 'عبر الجسر.mp4', mp4Fixture('via bridge'), { 'X-Storage-Share': '1' });
     fs.mkdirSync(path.join(shareDir, 'أرشيف'), { recursive: true });
     fs.writeFileSync(path.join(shareDir, 'أرشيف', 'مؤتمر صحفي.mp4'), mp4Fixture('archive clip'));
@@ -722,8 +722,8 @@ describe('shared folder', () => {
 
 
 it('connects two native Drive accounts and Dropbox, transfers bytes and guards credential rotation', async () => {
-  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@madar.tv');
+  const editor = await loginAgent(server.app, 'editor@madar.tv');
   const route = '/api/v1/storage/destinations';
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', settings.id, {
@@ -812,7 +812,7 @@ it('rejects an over-limit chunked bridge transfer and allows a clean retry', asy
   const fixture = await createTestServer();
   const live = await listen(fixture.app);
   try {
-    const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(fixture.app, 'admin@madar.tv');
     const { body } = await admin.post('/api/v1/storage/bridge/token').set(H).send({}).expect(200);
     const id = 'bridge-size-regression';
     const file = mp4Fixture('bridged');

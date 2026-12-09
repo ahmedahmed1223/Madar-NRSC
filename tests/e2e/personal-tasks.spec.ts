@@ -5,7 +5,7 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
   test.setTimeout(120_000);
   const title = 'مراجعة الموعد الشخصي قبل المناوبة';
   const notes = 'ملاحظات خاصة بحساب صاحب المهمة';
-  const first = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 375, height: 812 } });
+  const first = await signIn(browser, 'reporter@madar.tv', { viewport: { width: 375, height: 812 } });
   const { page } = first;
   await openNav(page, 'مهامي الشخصية');
   await expect(page).toHaveURL(/\/personal-tasks$/);
@@ -28,7 +28,7 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
   // Wait for the server's reminder job with the user's browser closed.
   const login = await request.post('/api/v1/auth/login', {
     headers: { 'X-NRCS-Client': 'web' },
-    data: { email: 'reporter@akhbar.tv', password: DEMO_PASSWORD },
+    data: { email: 'reporter@madar.tv', password: DEMO_PASSWORD },
   });
   expect(login.ok()).toBe(true);
   await expect.poll(async () => {
@@ -37,7 +37,7 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
     return synced.collections.notifications.filter((row: { d: { linkUrl: string } }) => row.d.linkUrl === `/personal-tasks/${task.id}`).length;
   }, { timeout: 45_000 }).toBe(1);
 
-  const second = await signIn(browser, 'reporter@akhbar.tv');
+  const second = await signIn(browser, 'reporter@madar.tv');
   try {
     await second.page.getByRole('button', { name: /^الإشعارات/ }).click();
     await second.page.getByRole('button', { name: 'تذكير بمهمة شخصية', exact: true }).click();
@@ -68,7 +68,7 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
     await second.close();
   }
 
-  const other = await signIn(browser, 'admin@akhbar.tv');
+  const other = await signIn(browser, 'admin@madar.tv');
   try {
     await other.page.goto(`/personal-tasks/${task.id}`);
     await expect(other.page.getByText('هذه المهمة غير متاحة في حسابك.')).toBeVisible();

@@ -35,7 +35,7 @@ describe('Privileged operations and scoped server routes', () => {
       expect(revokeRes.status).toBe(403);
 
       // SUPER_ADMIN can still act on ADMIN
-      const superAdmin = await loginAgent(server.app, 'admin@akhbar.tv');
+      const superAdmin = await loginAgent(server.app, 'admin@madar.tv');
       expect((await superAdmin.post('/api/v1/admin/sessions/revoke').set(H).send({ userId: adminRow.id })).status).toBe(200);
     } finally {
       server.db.writeRow('users', adminRow.id, adminRow.d, adminRow.p, null);
@@ -51,7 +51,7 @@ describe('Privileged operations and scoped server routes', () => {
     try {
       const publisherA = await loginAgent(server.app, editorRow.d.email);
       const publisherB = await loginAgent(server.app, journalistRow.d.email);
-      const superAdmin = await loginAgent(server.app, 'admin@akhbar.tv');
+      const superAdmin = await loginAgent(server.app, 'admin@madar.tv');
 
       const created = await publisherA.post('/api/v1/announcements').set(H).send({ title: 'تعميم خاص بالناشر أ', body: 'محتوى تجريبي' });
       expect(created.status).toBe(200);
@@ -83,7 +83,7 @@ describe('Privileged operations and scoped server routes', () => {
         id, date: '2026-12-03', userId: user.id, userName: user.name, departmentId: 'newsroom', stationId: user.stationId, shift,
       }, -10, null);
     }
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const res = await journalist.get('/api/v1/my-roster?from=2026-12-01&to=2026-12-07');
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
@@ -105,7 +105,7 @@ describe('Privileged operations and scoped server routes', () => {
   });
 
   it('P2-1: excludes soft-deleted tasks from CG work review', async () => {
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@madar.tv');
     const taskId = 'tsk-cg-deleted-test';
     server.db.writeRow('tasks', taskId, {
       id: taskId,

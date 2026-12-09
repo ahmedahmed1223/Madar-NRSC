@@ -2,12 +2,12 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a scoped reporter confirms receipt and records a partial delivery visible to the manager', async ({ browser }, testInfo) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   const headers = { 'X-NRCS-Client': 'web' };
   const userPage = admin.page;
   try {
     await userPage.goto('/users');
-    await userPage.getByPlaceholder(/ابحث بالاسم/).fill('reporter@akhbar.tv');
+    await userPage.getByPlaceholder(/ابحث بالاسم/).fill('reporter@madar.tv');
     await userPage.getByTitle('تعديل المستخدم').first().click();
     const form = userPage.getByRole('region', { name: /تعديل حساب/ });
     await form.getByRole('checkbox', { name: 'تخصيص دور مستقل لكل مسار' }).check();
@@ -18,8 +18,8 @@ test('a scoped reporter confirms receipt and records a partial delivery visible 
       return collections.users.find((row: { id: string }) => row.id === 'usr-6')?.d.workflowRoles;
     }).toEqual({ news: 'PREPARER' });
 
-    const editor = await signIn(browser, 'editor@akhbar.tv');
-    const reporter = await signIn(browser, 'reporter@akhbar.tv');
+    const editor = await signIn(browser, 'editor@madar.tv');
+    const reporter = await signIn(browser, 'reporter@madar.tv');
     const read = async () => (await (await editor.page.request.get('/api/v1/data')).json()).collections;
     try {
       const otherMedia = (await read()).media[0];

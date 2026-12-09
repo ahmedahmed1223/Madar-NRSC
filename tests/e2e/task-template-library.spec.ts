@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('creates an assignment in free mode and keeps the draft when reviewing it', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/tasks');
     const wizard = page.getByRole('button', { name: 'معالج التكليف', exact: true });
@@ -33,7 +33,7 @@ test('creates an assignment in free mode and keeps the draft when reviewing it',
 });
 
 test('prefills the program in its assignment wizard and recovers the draft for that program', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@madar.tv');
   try {
     await page.goto('/programs/prg-1');
     const program = await (await page.request.get('/api/v1/data')).json().then(data =>
@@ -62,7 +62,7 @@ test('prefills the program in its assignment wizard and recovers the draft for t
 });
 
 test('finds and applies a photography task template in the mobile assignment form', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/tasks');
     await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
@@ -83,7 +83,7 @@ test('finds and applies a photography task template in the mobile assignment for
 });
 
 test('assigns a recurring broadcast monitoring task from a preset and saves its edited schedule', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/tasks');
     await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
@@ -107,7 +107,7 @@ test('assigns a recurring broadcast monitoring task from a preset and saves its 
 });
 
 test('cancels a contextual assignment after confirmation and discards its recovery draft', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@madar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/programs/prg-1');
     const add = page.getByRole('button', { name: 'معالج التكليف', exact: true });

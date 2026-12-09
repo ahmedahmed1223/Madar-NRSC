@@ -30,9 +30,9 @@ const lockOp = (entityId: string, baseV?: number, explicit = false) => ({
 
 describe('story edit locks', () => {
   it('lets only one person hold a story and blocks others from saving it', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
 
     const acquired = await sync(journalist, [lockOp('nws-5')]);
     expect(acquired.body.results[0].ok).toBe(true);
@@ -70,8 +70,8 @@ describe('story edit locks', () => {
   });
 
   it('treats expired locks as free', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const reporter = await loginAgent(server.app, 'reporter@madar.tv');
     const got = await sync(journalist, [lockOp('nws-4')]);
     const lockRow = got.body.results[0].row;
     // Simulate an abandoned editor (browser closed without releasing).
@@ -83,7 +83,7 @@ describe('story edit locks', () => {
   });
 
   it('rejects malformed lock ids', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const res = await sync(journalist, [{ c: 'editLocks', op: 'upsert', id: 'news:x', d: { id: 'news:x', collection: 'news', entityId: 'y' } }]);
     expect(res.body.results[0].code).toBe('FORBIDDEN');
   });
@@ -91,7 +91,7 @@ describe('story edit locks', () => {
 
 describe('revision history', () => {
   it('keeps every previous version of a story with who changed it', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     let story = await row(editor, 'news', 'nws-3');
     const originalTitle = story.d.title;
     for (const title of ['نسخة أولى', 'نسخة ثانية']) {
@@ -107,15 +107,15 @@ describe('revision history', () => {
   });
 
   it('is limited to supported collections', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     expect((await editor.get('/api/v1/history/users/usr-1')).status).toBe(404);
   });
 });
 
 describe('trash', () => {
   it('only users with news.delete can restore a deleted story', async () => {
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     let story = await row(editor, 'news', 'nws-2');
     const del = await sync(editor, [{ c: 'news', op: 'upsert', id: 'nws-2', d: { ...story.d, deletedAt: new Date().toISOString() }, baseV: story.v }]);
     story = del.body.results[0].row;
@@ -130,7 +130,7 @@ describe('trash', () => {
 
 describe('journalist workflow end to end', () => {
   it('creates a draft (breaking off), edits it, submits it, and cannot flag breaking', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const base = { title: 'خبر صحفي جديد', status: 'DRAFT', authorId: 'usr-3', isBreaking: false, keywords: [], content: '<p>نص خبر اختبار كامل يحتوي على أكثر من عشر كلمات حتى يمر من قاعدة المحتوى الإلزامي.</p>' };
     const created = await sync(journalist, [{ c: 'news', op: 'upsert', id: 'nws-j-1', d: base }]);
     expect(created.body.results[0].ok).toBe(true);
@@ -153,8 +153,8 @@ describe('journalist workflow end to end', () => {
 describe('scheduled publishing', () => {
   it('publishes due SCHEDULED stories on the server, with log, audit and history', async () => {
     const { publishDueScheduledNews } = await import('../../src/server/scheduler');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
     const base = { title: 'خبر مجدول', content: '<p>نص خبر اختبار كامل يحتوي على أكثر من عشر كلمات حتى يمر من قاعدة المحتوى الإلزامي.</p>', status: 'DRAFT', authorId: 'usr-3', isBreaking: false, keywords: [], workflowLogs: [] };
     let r = (await sync(journalist, [{ c: 'news', op: 'upsert', id: 'nws-sched', d: base }])).body.results[0].row;
     r = (await sync(journalist, [{ c: 'news', op: 'upsert', id: 'nws-sched', d: { ...r.d, status: 'UNDER_REVIEW' }, baseV: r.v }])).body.results[0].row;
@@ -180,8 +180,8 @@ describe('scheduled publishing', () => {
 
 describe('releasing edit locks on page unload', () => {
   it('releases only the caller’s own lock', async () => {
-    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const journalist = await loginAgent(server.app, 'journalist@madar.tv');
+    const editor = await loginAgent(server.app, 'editor@madar.tv');
     const release = (agent: request.Agent, id: string) => agent.post('/api/v1/data/locks/release').set(H).send({ id });
 
     expect((await sync(journalist, [lockOp('nws-1')])).body.results[0].ok).toBe(true);
