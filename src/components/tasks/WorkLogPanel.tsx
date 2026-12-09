@@ -14,7 +14,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { DraftStatus } from '../common/DraftStatus';
-import { WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
+import { rememberWorkLogRecipient, workLogRecipientScope, WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
 import { WorkLogEntryEditor } from './WorkLogEntryEditor';
 import { DepartmentWorkPanel } from '../workload/DepartmentWorkPanel';
 import { WorkLogTabs, type WorkLogTab } from './WorkLogTabs';
@@ -39,6 +39,10 @@ import type { WorkLogReportTemplate, WorkLogReviewStatus, workLogReport } from '
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const initialReportFilter = { from: '', to: '', departmentId: '', templateId: '', fieldId: '', employeeId: '', stationId: '', q: '', timeFrom: '', timeTo: '' };
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
+function currentRecipientScope() {
+  try { return workLogRecipientScope(apiService.getCurrentUser()); }
+  catch { return null; }
+}
 export type Config = WorkLogConfig;
 type EditableEntry = WorkLogDraftEntry & { key: number };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; departmentId?: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
@@ -70,6 +74,9 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
 export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
   useLiveData(['users', 'roles', 'settings']);
   const account = apiService.getCurrentUser();
+  const recipientScope = workLogRecipientScope(account);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const settings = apiService.getSettings();
   const labelDepartment = createDepartmentLabeler();
   const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
@@ -83,7 +90,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [showAssignments, setShowAssignments] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [delegated, setDelegated] = useState(false);
-  const [recipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config } | null>(null);
+  const [selectedRecipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config; scope: string | null } | null>(null);
+  const recipient = selectedRecipient?.scope === recipientScope ? selectedRecipient : null;
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState(() => stationWall(Date.now(), zone).date);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
@@ -163,17 +171,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       window.clearTimeout(timer);
     };
   }, [dataQuery, isOnline, reportOnly]);
-  const run = async (action: () => Promise<unknown>, success: string) => {
+  const run = async (action: () => Promise<unknown>, success: string, isCurrent = () => true) => {
     setBusy(true); setMessage(''); setError('');
     try {
       const result = await action();
+      if (!isCurrent()) return;
       setMessage(typeof result === 'string' ? result : success);
       try {
         await refresh();
       } catch {
-        setLoadError('حُفظ التغيير على الخادم. تعذّر تحديث القائمة.');
+        if (isCurrent()) setLoadError('حُفظ التغيير على الخادم. تعذّر تحديث القائمة.');
       }
-    } catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
+    } catch (err) { if (isCurrent()) setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
     finally { setBusy(false); }
   };
   const configuration = delegated ? recipient?.config : data?.configuration;
@@ -192,13 +201,16 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
 
   async function changeBeneficiary(next?: WorkLogRecipient) {
     if (busy || switching || (next && next.id === recipient?.employee.id)) return;
+    const openedScope = currentRecipientScope();
     setSwitching(true);
     setError('');
     try {
       if (entries.length && draftStatus.error && !await confirmDialog('تعذّر حفظ مسودة الدفعة على هذا الجهاز. هل تريد تغيير صاحب الإنجاز وفقد المسودة؟')) return;
+      if (!mounted.current || currentRecipientScope() !== openedScope) return;
       if (next) {
-        const result = await request<{ configuration: Config }>('/recipients/' + encodeURIComponent(next.id));
-        setRecipient({ employee: next, config: result.configuration });
+        const result = await request<{ configuration: Config; recipient?: WorkLogRecipient }>('/recipients/' + encodeURIComponent(next.id));
+        if (!mounted.current || currentRecipientScope() !== openedScope) return;
+        setRecipient({ employee: result.recipient?.id === next.id ? result.recipient : next, config: result.configuration, scope: openedScope });
       } else {
         setDelegated(value => !value);
         setRecipient(null);
@@ -207,7 +219,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setDate(stationWall(Date.now(), zone).date);
       setMessage('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّر تحميل نموذج الموظف.');
+      if (mounted.current && currentRecipientScope() === openedScope) {
+        setError(err instanceof Error ? err.message : 'تعذّر تحميل نموذج الموظف.');
+      }
     } finally {
       setSwitching(false);
     }
@@ -231,10 +245,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setError(validationError);
       return;
     }
-    void run(async () => { const result = await request<{ pendingCount?: number }>('/entries', { workDate: date,
+    const delegatedId = delegated ? recipient?.employee.id : undefined;
+    const isCurrentSave = () => !delegatedId || (mounted.current && recipientScope === currentRecipientScope());
+    void run(async () => { const result = await request<{ batchId?: string; entryIds?: string[]; pendingCount?: number }>('/entries', { workDate: date,
       ...(delegated && recipient && { employeeId: recipient.employee.id }),
       entries: draft,
     });
+      if (!isCurrentSave()) return;
+      if (delegatedId && recipientScope &&
+          typeof result.batchId === 'string' && result.batchId && Array.isArray(result.entryIds) &&
+          result.entryIds.length === draft.length && result.entryIds.every(id => typeof id === 'string' && id)) {
+        rememberWorkLogRecipient(recipientScope, delegatedId);
+      }
       const nextDate = stationWall(Date.now(), zone).date;
       draftStatus.clearDraft({ date: nextDate, entries: [] });
       setEntries([]);
@@ -242,7 +264,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setListingDate(date);
       setTab('history');
       return result.pendingCount ? 'حُفظت الدفعة. بانتظار اعتماد مدير القسم: ' + result.pendingCount + '.' : undefined;
-    }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
+    }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.', isCurrentSave);
   };
   const cardScreen = RbacService.canOpenScreen(account, 'cards');
   const canConfigureWorkLog = RbacService.canOpenScreen(account, 'work-log-settings');
@@ -420,8 +442,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             onClick={() => { if (!delegated) void changeBeneficiary(); }}>إنجاز لموظف</button>
         </div>
       </div>
-      {delegated && <WorkLogRecipientPicker selected={recipient?.employee ?? null} disabled={busy || switching}
-        onSelect={employee => void changeBeneficiary(employee)} />}
+      {delegated && <WorkLogRecipientPicker currentScope={currentRecipientScope} online={isOnline} selected={recipient?.employee ?? null}
+        disabled={busy || switching} onSelect={changeBeneficiary} />}
     </section>}
     {!reportOnly && !delegated && data && !configuration && (
       <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">

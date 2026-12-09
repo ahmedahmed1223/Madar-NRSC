@@ -239,6 +239,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       !moduleAllowed(auth, 'tasks', stationId) || !moduleAllowedForUser(db, 'tasks', employee.id, stationId)) return null;
     return { employee, department, stationId };
   }
+  function recipientSummary(match: NonNullable<ReturnType<typeof recipient>>, stationName?: string) {
+    return { id: match.employee.id, name: match.employee.fullName, departmentName: match.department.name, stationName };
+  }
   const mayLink = (auth: AuthContext, employeeAuth: AuthContext, collection: CollectionName, record: { deletedAt?: string } | undefined) =>
     !!record && !record.deletedAt && canRead(auth, collection, record, lookup) &&
     (employeeAuth === auth || canRead(employeeAuth, collection, record, lookup));
@@ -766,18 +769,20 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const { department } = match;
       const stationName = match.stationId ? stationNames.get(match.stationId) : undefined;
       if (!matchesQuery(term, employee.fullName, department.name, stationName)) continue;
-      rows.push({ id: employee.id, name: employee.fullName, departmentName: department.name, stationName });
+      rows.push(recipientSummary(match, stationName));
       if (rows.length === 30) break;
     }
     res.json({ rows });
   });
   router.get('/recipients/:id', (req, res) => {
+    res.set('Cache-Control', 'no-store');
     const employeeId = id.safeParse(req.params.id);
     const settings = settingsForWork();
     const match = employeeId.success && recipient(req.auth!, lookup('users', employeeId.data),
       departmentsOf(settings), settings);
     if (!match) { res.status(404).json({ error: 'الموظف غير متاح للتسجيل بالنيابة.' }); return; }
-    res.json({ configuration: formConfig(match.department) });
+    const stationName = match.stationId ? stationsOf(settings).find(station => station.id === match.stationId)?.name : undefined;
+    res.json({ configuration: formConfig(match.department), recipient: recipientSummary(match, stationName) });
   });
   router.get('/sources', (req, res) => {
     const auth = req.auth!;
