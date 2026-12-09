@@ -22,7 +22,7 @@
 ## الإصدارات والتوثيق
 
 - [الإصدارات المنشورة](https://github.com/ahmedahmed1223/Madar-NRSC/releases) هي مرجع النسخ المتاحة للتنزيل.
-- **7.4.0 قيد التطوير في [مسودة التجميع #126](https://github.com/ahmedahmed1223/Madar-NRSC/pull/126).** راجع [خطة 7.4.0](docs/MADAR-7.4.0-CONSOLIDATED-CHECKLIST.md) و[مصفوفة القبول](docs/MADAR-7.4.0-EXACT-ACCEPTANCE-MATRIX.md) للتمييز بين ما اختُبر وما لم يُعتمد بعد. لا يُعدّ نجاح الفحوص العامة تصريحًا بالنشر.
+- **7.4.0 قيد التطوير في [مسودة التجميع #126](https://github.com/ahmedahmed1223/Madar-NRSC/pull/126).** [ملاحظات الإصدار 7.4.0](docs/releases/7.4.0.md) تُحدَّث ضمن المسودة. راجع [خطة 7.4.0](docs/MADAR-7.4.0-CONSOLIDATED-CHECKLIST.md) و[مصفوفة القبول](docs/MADAR-7.4.0-EXACT-ACCEPTANCE-MATRIX.md) للتمييز بين ما اختُبر وما لم يُعتمد بعد. لا يُعدّ نجاح الفحوص العامة تصريحًا بالنشر.
 - [دليل الاستخدام](docs/USER_GUIDE.md) · [دليل التشغيل](docs/PRODUCTION_OPERATIONS.md)
 
 ## التشغيل محلياً (بيئة التطوير)
