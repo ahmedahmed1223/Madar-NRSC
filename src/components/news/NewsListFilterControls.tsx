@@ -1,7 +1,7 @@
 import React from 'react';
 import { Filter, RotateCcw } from 'lucide-react';
 import type { Category, NewsSource } from '../../types';
-import { NEWS_COLUMNS, type NewsColumn, type NewsListPreferences } from '../../shared/newsListPreferences';
+import { NEWS_COLUMNS, isNewsListDensity, type NewsColumn, type NewsListDensity, type NewsListPreferences } from '../../shared/newsListPreferences';
 
 type CategoryOption = { category: Category; path: string; depth: number };
 
@@ -26,6 +26,7 @@ interface NewsListFilterControlsProps {
   onPriorityChange: (priority: string) => void;
   preferences: NewsListPreferences;
   onPageSizeChange: (size: number) => void;
+  onDensityChange: (density: NewsListDensity) => void;
   onColumnChange: (column: NewsColumn, checked: boolean) => void;
   onResetPreferences: () => void;
 }
@@ -48,7 +49,7 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
   fromDate, toDate, onFromDateChange, onToDateChange, categoryOptions,
   selectedCategory, onCategoryChange, sources, selectedSource, onSourceChange,
   selectedPriority, onPriorityChange, preferences, onPageSizeChange,
-  onColumnChange, onResetPreferences,
+  onDensityChange, onColumnChange, onResetPreferences,
 }) => (
   <div className="flex flex-wrap items-center gap-2.5">
     <button type="button" aria-expanded={expanded} aria-controls="news-advanced-filters" onClick={() => onExpandedChange(!expanded)} className={`min-h-11 px-3 inline-flex items-center gap-2 border rounded-lg text-sm font-semibold ${expanded || activeFilterCount ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}><Filter className="w-4 h-4" aria-hidden="true" />الفلاتر{activeFilterCount ? <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold tabular-nums leading-5">{activeFilterCount}</span> : null}</button>
@@ -92,6 +93,15 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 py-2">
           <label htmlFor="news-page-size" className="text-sm">نتائج الصفحة</label>
           <select id="news-page-size" value={preferences.pageSize} onChange={e => onPageSizeChange(Number(e.target.value))} className="min-h-11 px-3 border border-slate-300 rounded-lg">{[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}</select>
+          <label className="flex flex-wrap items-center gap-2 text-sm">
+            كثافة قائمة الأخبار
+            <select value={preferences.density ?? 'standard'}
+              onChange={event => { if (isNewsListDensity(event.target.value)) onDensityChange(event.target.value); }}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-500 sm:text-sm">
+              <option value="standard">عادية</option>
+              <option value="compact">مضغوطة</option>
+            </select>
+          </label>
           <fieldset aria-label="أعمدة الأخبار الاختيارية" className="flex flex-wrap gap-x-4 gap-y-2">
             {NEWS_COLUMNS.map(column => <label key={column} className="inline-flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" checked={preferences.columns.includes(column)} onChange={e => onColumnChange(column, e.target.checked)} />{columnLabels[column]}</label>)}
           </fieldset>

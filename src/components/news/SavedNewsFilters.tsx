@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bookmark, Pencil, Save, Settings2, Trash2, RefreshCw } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiService } from '../../services/api';
+import { dataStore } from '../../services/dataStore';
+import { readNewsViewDensity, rememberNewsViewDensity, type NewsListDensity } from '../../shared/newsListPreferences';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
@@ -12,7 +14,10 @@ import { sameNewsFilterDefinition, savedNewsFilterError, type SavedNewsFilterDef
 interface Props {
   userId: string;
   definition: SavedNewsFilterDefinition;
-  onApply: (definition: SavedNewsFilterDefinition) => void;
+  density: NewsListDensity;
+  selectedId: string;
+  onSelectionChange: (id: string) => void;
+  onApply: (definition: SavedNewsFilterDefinition, density?: NewsListDensity) => void;
 }
 
 const control = 'min-h-11 px-3 border border-slate-300 rounded-lg bg-white text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50';
@@ -20,16 +25,24 @@ const control = 'min-h-11 px-3 border border-slate-300 rounded-lg bg-white text-
 let confirmedCache: { userId: string; rows: SavedNewsFilterRow[] } | null = null;
 const validRows = (rows: SavedNewsFilterRow[], userId: string) => rows.filter(row => row.d?.ownerId === userId && row.id === row.d.id && Number.isInteger(row.v) && row.v > 0 && !savedNewsFilterError(row.d)).slice(0, 30);
 
-export function SavedNewsFilters({ userId, definition, onApply }: Props) {
+export function SavedNewsFilters({ userId, definition, density, selectedId, onSelectionChange, onApply }: Props) {
   const { isOnline } = useOnlineStatus();
   const [rows, setRows] = useState<SavedNewsFilterRow[]>(() => {
     if (confirmedCache?.userId === userId) return validRows(confirmedCache.rows, userId);
     confirmedCache = null;
     return [];
   });
-  const [selected, setSelected] = useState('');
   const [manage, setManage] = useState(false);
   const [draft, setDraft] = useState<SavedNewsFilterInput | null>(null);
+  const draftViewDensity = useRef<{ dbId: string; density: NewsListDensity } | null>(null);
+  const scope = () => {
+    const dbId = dataStore.workspaceDatabase(userId);
+    return dbId ? { userId, dbId } : null;
+  };
+  const captureDensity = () => {
+    const workspace = scope();
+    draftViewDensity.current = workspace ? { dbId: workspace.dbId, density } : null;
+  };
   const [baseV, setBaseV] = useState<number | undefined>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -81,6 +94,8 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
     setManage(false);
     setError('');
     setBaseV(row?.v);
+    if (row) draftViewDensity.current = null;
+    else captureDensity();
     setDraft(row ? { id: row.id, schemaVersion: 1, name: row.d.name, definition: { ...row.d.definition }, pinned: row.d.pinned }
       : { id: newId('filter'), schemaVersion: 1, name: '', definition: { ...definition }, pinned: false });
   };
@@ -92,6 +107,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
     ++loadGeneration.current;
     const controller = new AbortController(); mutation.current = controller;
     const key = `save:${draft.id}`;
+    const pendingDensity = draftViewDensity.current;
     try {
       let row: SavedNewsFilterRow | undefined;
       if (unknown.current.has(key)) {
@@ -106,7 +122,11 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       rememberRows([...rows.filter(item => item.id !== row.id), row]);
       unknown.current.delete(key);
       setDraft(null);
-      notify({ message: 'حُفظ الفلتر', type: 'success' });
+      const workspace = scope();
+      if (pendingDensity && workspace?.dbId === pendingDensity.dbId &&
+          !rememberNewsViewDensity(workspace, row.id, pendingDensity.density)) {
+        notify({ message: 'حُفظ الفلتر، لكن تعذّر حفظ كثافة القائمة على هذا الجهاز.', type: 'warning' });
+      } else notify({ message: 'حُفظ الفلتر', type: 'success' });
     } catch (e) {
       if (e instanceof SavedFilterUnknownOutcome) unknown.current.add(key);
       if (mounted.current) setError(`${e instanceof Error ? e.message : 'تعذر الحفظ'}. احتفظنا بالتعديل؛ عند تعارض النسخ أغلق النافذة وأعد تحميل الفلاتر ثم راجع النسخة الحالية.`);
@@ -119,6 +139,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
     setPending(true); setError(''); ++loadGeneration.current;
     const controller = new AbortController(); mutation.current = controller;
     const key = `delete:${row.id}`;
+    const previousScope = scope();
     try {
       let alreadyDeleted = false;
       if (unknown.current.has(key)) {
@@ -130,8 +151,9 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       if (!mounted.current) return;
       ++loadGeneration.current;
       rememberRows(rows.filter(item => item.id !== row.id));
+      if (previousScope && scope()?.dbId === previousScope.dbId) rememberNewsViewDensity(previousScope, row.id);
       unknown.current.delete(key);
-      if (selected === row.id) setSelected('');
+      if (selectedId === row.id) onSelectionChange('');
       notify({ message: 'حُذف الفلتر', type: 'success' });
     } catch (e) { if (e instanceof SavedFilterUnknownOutcome) unknown.current.add(key); if (mounted.current) setError(e instanceof Error ? e.message : 'تعذر حذف الفلتر'); }
     finally { mutation.current = null; if (mounted.current) { setPending(false); setLoading(false); } }
@@ -142,10 +164,11 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
     <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:flex sm:flex-wrap">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <label htmlFor="saved-news-filter" className="text-xs text-slate-700 max-sm:sr-only">الفلاتر المحفوظة</label>
-        <select id="saved-news-filter" value={selected} disabled={loading && !rows.length} className={`${control} min-w-0 w-full sm:w-auto sm:max-w-52`} onChange={e => {
-          setSelected(e.target.value);
+        <select id="saved-news-filter" value={selectedId} disabled={loading && !rows.length} className={`${control} min-w-0 w-full sm:w-auto sm:max-w-52`} onChange={e => {
+          onSelectionChange(e.target.value);
           const row = rows.find(item => item.id === e.target.value);
-          if (row) onApply({ ...row.d.definition });
+          const workspace = scope();
+          if (row) onApply({ ...row.d.definition }, workspace ? readNewsViewDensity(workspace, row.id) : undefined);
         }}>
           <option value="">{loading ? 'جارٍ التحميل…' : 'اختر فلترًا محفوظًا'}</option>
           {sorted.map(row => <option key={row.id} value={row.id}>{row.d.name}</option>)}
@@ -162,10 +185,10 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       {error && <p role="alert" className="text-sm text-rose-700 mb-3">{error}</p>}
       {offlineReason && <p role="status" className="text-xs text-amber-700 mb-3">{offlineReason}</p>}
       {draft ? <form className="space-y-4" onSubmit={e => { e.preventDefault(); void save(); }}>
-        <p className="text-xs text-slate-600">يحفظ الفلتر خيارات التصفية وترتيب القائمة والأعمدة الظاهرة. تبقى أولوية طابور المراجعة حسب مواعيده.</p>
+        <p className="text-xs text-slate-600">يحفظ الفلتر خيارات التصفية وترتيب القائمة والأعمدة الظاهرة. تُحفظ كثافة الصفوف على هذا الجهاز فقط. تبقى أولوية طابور المراجعة حسب مواعيده.</p>
         <label className="block text-sm">اسم الفلتر<input ref={nameInput} autoFocus aria-label="اسم الفلتر" required maxLength={80} disabled={pending} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} className="mt-2 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white" /></label>
         <label className="flex items-center gap-2 text-sm min-h-11"><input type="checkbox" checked={draft.pinned} disabled={pending} onChange={e => setDraft({ ...draft, pinned: e.target.checked })} />تثبيت الفلتر</label>
-        {baseV !== undefined && <button type="button" className={control} disabled={pending} onClick={() => setDraft({ ...draft, definition: { ...definition } })}>استخدام الفلاتر الحالية</button>}
+        {baseV !== undefined && <button type="button" className={control} disabled={pending} onClick={() => { captureDensity(); setDraft({ ...draft, definition: { ...definition } }); }}>استخدام الفلاتر الحالية</button>}
         <div className="flex gap-2"><button type="submit" className="min-h-11 px-3 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50" disabled={!isOnline || pending}>{pending ? 'جارٍ الحفظ…' : 'حفظ'}</button><button type="button" className={control} disabled={pending} onClick={closeModal}>إلغاء</button></div>
       </form> : <div className="space-y-3">
         <button ref={reloadButton} type="button" className={control} disabled={!isOnline || loading || pending} onClick={() => void reload()}><RefreshCw size={16} />إعادة تحميل الفلاتر</button>

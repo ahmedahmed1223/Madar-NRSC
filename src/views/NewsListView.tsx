@@ -98,6 +98,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   useLiveData(['bulletins', 'bulletinStories', 'episodes', 'settings'], 60_000);
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
   const PAGE_SIZE = listPreferences.pageSize;
+  const density = listPreferences.density ?? 'standard';
+  const [selectedSavedFilterId, setSelectedSavedFilterId] = useState('');
   const showColumn = (key: typeof NEWS_COLUMNS[number]) => listPreferences.columns.includes(key);
   const { context: savedContext, save: saveContext } = useWorkContext(currentUser.id, initialTab);
   const textValue = (key: string, fallback = '') => typeof savedContext.definition[key] === 'string' ? savedContext.definition[key] : fallback;
@@ -532,8 +534,15 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             onPriorityChange={setSelectedPriority}
             preferences={listPreferences}
             onPageSizeChange={size => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: size }); setPage(0); }}
+            onDensityChange={density => saveListPreferences({ ...listPreferences, density })}
             onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
-            onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
+            onResetPreferences={() => {
+              anchorRef.current = undefined;
+              saveListPreferences(sanitizeNewsListPreferences(null));
+              setSelectedSavedFilterId('');
+              setSort(DEFAULT_NEWS_SORT);
+              setPage(0);
+            }}
           />
           {anyFilter && (
             <button type="button" onClick={resetFilters} className="min-h-11 px-3 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors">
@@ -554,8 +563,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
       <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
         <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={{ ...listDefinition, columns: listPreferences.columns }}
-        onApply={filter => {
+        selectedId={selectedSavedFilterId} onSelectionChange={setSelectedSavedFilterId}
+        density={density} definition={{ ...listDefinition, columns: listPreferences.columns }}
+        onApply={(filter, savedDensity) => {
           setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
           setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
           setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
@@ -563,7 +573,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           setFromDate(filter.fromDate); setToDate(filter.toDate);
           const savedSort = newsSortOf(filter);
           if (savedSort) setSort(savedSort);
-          if (filter.columns !== undefined) saveListPreferences({ ...listPreferences, columns: filter.columns });
+          if (filter.columns !== undefined || savedDensity !== undefined) saveListPreferences({
+            ...listPreferences, columns: filter.columns ?? listPreferences.columns, density: savedDensity ?? listPreferences.density,
+          });
           setPage(0); setSelectedIds([]); anchorRef.current = undefined;
         }} />
           <ExportMenu
@@ -747,7 +759,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" min={120} /></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-800">
+            <tbody className={'divide-y divide-slate-100 text-slate-800' +
+              (density === 'compact' ? ' [&>tr>td:not([colspan])]:py-1.5!' : '')}>
               {filteredNews.length === 0 ? (
                 <tr>
                   <td colSpan={4 + listPreferences.columns.length} className="py-12 text-center text-slate-500">
