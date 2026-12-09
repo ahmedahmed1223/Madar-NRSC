@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  server-checks:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -65,26 +65,38 @@ jobs:
         env:
           POSTGRES_BENCH_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
         run: npm run bench:gate -- --postgres
+      - name: Smoke test production build
+        env:
+          NODE_ENV: production
+          DATA_DIR: ${{ runner.temp }}/nrcs-data
+          ADMIN_EMAIL: ci-admin@example.com
+          ADMIN_PASSWORD: CiAdminPassword2026
+          COOKIE_SECURE: 'false'
+          PORT: '3100'
+        run: |
+          node dist-server/server.cjs &
+          smoke_pid=$!
+          trap 'kill "$smoke_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3100/api/ready && break; sleep 1; done
+          curl -sf http://127.0.0.1:3100/api/ready
+          curl -sf http://127.0.0.1:3100/ | grep -q '<div id="root">'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'X-NRCS-Client: web' \
+            -d '{"email":"ci-admin@example.com","password":"CiAdminPassword2026"}' http://127.0.0.1:3100/api/v1/auth/login)
+          test "$code" = "200"
+
+  browser-newsroom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
-      - name: Department work-log approval across stations on PostgreSQL
-        env:
-          DATABASE_ENGINE: postgresql
-          POSTGRES_SCHEMA: madar_work_log_browser
-          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
-        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-department-review.spec.ts
-      - name: Employee transfer and work-log correction on PostgreSQL
-        env:
-          DATABASE_ENGINE: postgresql
-          POSTGRES_SCHEMA: madar_work_log_correction_browser
-          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
-        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-correction.spec.ts
-      - name: Department hierarchy and direct field-point placement on PostgreSQL
-        env:
-          DATABASE_ENGINE: postgresql
-          POSTGRES_SCHEMA: madar_department_chart_browser
-          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
-        run: node tests/e2e/run-isolated.mjs tests/e2e/department-chart.spec.ts
       - name: Work controls across Chromium and WebKit on desktop and mobile
         run: npm run test:e2e:work-controls
       - name: Upload work controls failure evidence
@@ -112,6 +124,71 @@ jobs:
         run: node tests/e2e/run-isolated.mjs daily-work daily-role saved-news-filters shift-handovers shift-handover-resilience production-work-queues field-media-upload editorial-ai app-updates personal-tasks work-reminders
       - name: Multi-station production and CSV exports
         run: node tests/e2e/run-isolated.mjs production-cards
+      - name: Bulletin assembly and programme templates
+        run: node tests/e2e/run-isolated.mjs bulletin-copy bulletin-types program-preparation
+      - name: Workspace navigation and responsive route coverage
+        run: node tests/e2e/run-isolated.mjs tests/e2e/workspace-shell.spec.ts tests/e2e/website-transformation.spec.ts tests/e2e/personal-workspace.spec.ts tests/e2e/navigation-tour-and-setup.spec.ts
+      - name: Newsroom editing, intake and studio workflows
+        run: node tests/e2e/run-isolated.mjs tests/e2e/news-taxonomy.spec.ts tests/e2e/news-corrections.spec.ts tests/e2e/planning.spec.ts tests/e2e/presenter-instructions.spec.ts tests/e2e/walk-up-upload-and-wallboard.spec.ts
+      - name: PWA installation, browser push and service worker updates
+        run: node tests/e2e/run-isolated.mjs tests/e2e/pwa-notifications.spec.ts tests/e2e/service-worker-update.spec.ts
+      - name: Recover an in-flight editor lock after navigation
+        run: node tests/e2e/run-isolated.mjs lock-unload lock-reload-leave
+      - name: Verify accessibility in both themes and on phones
+        run: node tests/e2e/run-isolated.mjs accessibility.spec.ts
+      - name: Preserve browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-newsroom-test-results
+          path: test-results/
+          retention-days: 7
+
+  browser-operations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_ci
+          POSTGRES_USER: madar_ci
+          POSTGRES_PASSWORD: madar_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_ci -d madar_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Install browsers for workflow tests
+        run: npx playwright install --with-deps chromium webkit
+      - name: Department work-log approval across stations on PostgreSQL
+        env:
+          DATABASE_ENGINE: postgresql
+          POSTGRES_SCHEMA: madar_work_log_browser
+          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-department-review.spec.ts
+      - name: Employee transfer and work-log correction on PostgreSQL
+        env:
+          DATABASE_ENGINE: postgresql
+          POSTGRES_SCHEMA: madar_work_log_correction_browser
+          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-correction.spec.ts
+      - name: Department hierarchy and direct field-point placement on PostgreSQL
+        env:
+          DATABASE_ENGINE: postgresql
+          POSTGRES_SCHEMA: madar_department_chart_browser
+          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: node tests/e2e/run-isolated.mjs tests/e2e/department-chart.spec.ts
       - name: Department hierarchy, assignment routing and print previews
         run: >-
           node tests/e2e/run-isolated.mjs tests/e2e/department-chart.spec.ts tests/e2e/assignment-routing.spec.ts
@@ -119,45 +196,15 @@ jobs:
           tests/e2e/org-structure-map.spec.ts tests/e2e/workflow-flowchart.spec.ts tests/e2e/workflow-publication.spec.ts
       - name: Recycle bin, archive, media projects and storage diagnostics
         run: node tests/e2e/run-isolated.mjs trash.spec.ts storage-diagnostics.spec.ts media-archive.spec.ts media-projects.spec.ts
-      - name: Bulletin assembly and programme templates
-        run: node tests/e2e/run-isolated.mjs bulletin-copy bulletin-types program-preparation
       - name: Desktop and mobile planning and production layouts
         run: node tests/e2e/run-isolated.mjs tests/e2e/catalog-responsive.spec.ts tests/e2e/planning-responsive.spec.ts tests/e2e/production-mobile.spec.ts tests/e2e/ux.spec.ts
-      - name: Workspace navigation and responsive route coverage
-        run: node tests/e2e/run-isolated.mjs tests/e2e/workspace-shell.spec.ts tests/e2e/website-transformation.spec.ts tests/e2e/personal-workspace.spec.ts tests/e2e/navigation-tour-and-setup.spec.ts
-      - name: Newsroom editing, intake and studio workflows
-        run: node tests/e2e/run-isolated.mjs tests/e2e/news-taxonomy.spec.ts tests/e2e/news-corrections.spec.ts tests/e2e/planning.spec.ts tests/e2e/presenter-instructions.spec.ts tests/e2e/walk-up-upload-and-wallboard.spec.ts
       - name: Work log, roster, CG bridge, announcements and standalone workflows
         run: >-
           node tests/e2e/run-isolated.mjs tests/e2e/work-log.spec.ts tests/e2e/my-roster.spec.ts
           tests/e2e/recurring-roster.spec.ts tests/e2e/cg-newsroom.spec.ts tests/e2e/bulletin-import.spec.ts
           tests/e2e/announcements.spec.ts tests/e2e/standalone-work-system.spec.ts tests/e2e/permissions-workspace.spec.ts
-      - name: Smoke test production build
-        env:
-          NODE_ENV: production
-          DATA_DIR: ${{ runner.temp }}/nrcs-data
-          ADMIN_EMAIL: ci-admin@example.com
-          ADMIN_PASSWORD: CiAdminPassword2026
-          COOKIE_SECURE: 'false'
-          PORT: '3100'
-        run: |
-          node dist-server/server.cjs &
-          smoke_pid=$!
-          trap 'kill "$smoke_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3100/api/ready && break; sleep 1; done
-          curl -sf http://127.0.0.1:3100/api/ready
-          curl -sf http://127.0.0.1:3100/ | grep -q '<div id="root">'
-          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'X-NRCS-Client: web' \
-            -d '{"email":"ci-admin@example.com","password":"CiAdminPassword2026"}' http://127.0.0.1:3100/api/v1/auth/login)
-          test "$code" = "200"
-      - name: PWA installation, browser push and service worker updates
-        run: node tests/e2e/run-isolated.mjs tests/e2e/pwa-notifications.spec.ts tests/e2e/service-worker-update.spec.ts
       - name: Offline air and prompter workflows
         run: node tests/e2e/run-isolated.mjs tests/e2e/offline-air-preparation.spec.ts tests/e2e/offline-air-shell.spec.ts tests/e2e/offline-air-store.spec.ts tests/e2e/offline-air-drafts.spec.ts tests/e2e/prompter-controls.spec.ts tests/e2e/production-lists-settings.spec.ts tests/e2e/production-name-fields.spec.ts tests/e2e/air-text-display.spec.ts
-      - name: Recover an in-flight editor lock after navigation
-        run: node tests/e2e/run-isolated.mjs lock-unload lock-reload-leave
-      - name: Verify accessibility in both themes and on phones
-        run: node tests/e2e/run-isolated.mjs accessibility.spec.ts
       - name: Database administration workflows
         env:
           POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
@@ -167,9 +214,25 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-test-results
+          name: browser-operations-test-results
           path: test-results/
           retention-days: 7
+
+  # Keep the existing required CI check name and require every lane to succeed.
+  check:
+    needs: [server-checks, browser-newsroom, browser-operations]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every test lane to succeed
+        env:
+          SERVER_CHECKS: ${{ needs.server-checks.result }}
+          BROWSER_NEWSROOM: ${{ needs.browser-newsroom.result }}
+          BROWSER_OPERATIONS: ${{ needs.browser-operations.result }}
+        run: |
+          test "$SERVER_CHECKS" = success
+          test "$BROWSER_NEWSROOM" = success
+          test "$BROWSER_OPERATIONS" = success
 
   container:
     runs-on: ubuntu-latest
