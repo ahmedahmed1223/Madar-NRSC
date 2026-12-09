@@ -82,7 +82,7 @@ function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):
   return scope.size===1&&scope.has(user.stationId);
 }
 
-async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext;row:PrincipalRow}|null> {
+async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext;row:PrincipalRow;stationConfigured:boolean}|null> {
   const [row]=await s.all<PrincipalRow>(`SELECT e.data::text,current_schema() AS schema,
     (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
     ses.expires_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
@@ -103,7 +103,7 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext
   // With no per-station module conditions, canonical assigned-only task reads
   // are determined by ownership, not site assignment. The owner expression
   // must not omit an authorized assigned task merely because its site differs.
-  return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row}:null;
+  return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row,stationConfigured:settings?.stations?.some(site=>site.id===user.stationId)===true}:null;
 }
 async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthContext):Promise<Result> {
   const auth=known ?? (await principal(s,b))?.auth;
@@ -136,33 +136,56 @@ async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthCon
   return unavailable;
 }
 
+function validSnapshotBinding(bound: SnapshotBinding): boolean {
+  return bound.isCurrentGeneration() && Number.isSafeInteger(bound.generation) && bound.generation >= 0 &&
+    typeof bound.stationId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(bound.stationId);
+}
+
+async function readStampedPrincipal(s: AsyncReadSession, bound: SnapshotBinding): Promise<{
+  auth: AuthContext; stamp: LauncherStamp;
+} | undefined> {
+  if (!validSnapshotBinding(bound)) return undefined;
+  const established = await principal(s, bound);
+  if (!established?.stationConfigured || !bound.isCurrentGeneration()) return undefined;
+  const { auth, row } = established;
+  const expiresAtMs = Date.parse(row.expires_at);
+  const { stationId } = auth.user;
+  if (row.schema !== bound.schema || row.db_id !== bound.databaseId ||
+      row.user_id !== bound.userId || row.session_id !== bound.sessionId ||
+      stationId !== bound.stationId || auth.user.isActive !== true ||
+      row.credential_present !== true || row.must_change_password !== 0 ||
+      !Number.isFinite(row.now_ms) || !Number.isFinite(expiresAtMs) || expiresAtMs <= row.now_ms ||
+      new Date(expiresAtMs).toISOString() !== row.expires_at ||
+      typeof row.revision !== 'string' || !row.revision || /[^0-9]/.test(row.revision) ||
+      (row.revision !== '0' && row.revision[0] === '0')) return undefined;
+  return { auth, stamp: {
+    schema: row.schema, databaseId: row.db_id, generation: bound.generation,
+    userId: row.user_id, sessionId: row.session_id, stationId, revision: row.revision,
+    expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false,
+  } };
+}
+
+/** Unmounted authority read. Start a distinct read-only RR transaction in the
+ * caller's existing, already attested pool. No prior stamp, hit query, or row
+ * lock is used. Consumers must honor both result and admission drain. */
+export function readFreshAssignedTaskAuthority(
+  pool: Pick<PostgresReadPool, 'readBefore'>, bound: SnapshotBinding, deadlineAt: number,
+): { result: Promise<LauncherStamp | undefined>; drained: Promise<void> } {
+  return pool.readBefore(async session => (await readStampedPrincipal(session, bound))?.stamp, deadlineAt);
+}
+
 /** Capture the matched actor and candidate rows in the caller's same RR transaction.
  * This is in-process evidence only; it does not authorize a response or accept a client stamp. */
 export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: SnapshotBinding, query: string): Promise<LauncherSnapshot> {
-  if (!bound.isCurrentGeneration() || !Number.isSafeInteger(bound.generation) || bound.generation < 0 ||
-      typeof bound.stationId !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(bound.stationId) ||
+  if (!validSnapshotBinding(bound) ||
       typeof query !== 'string' || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH ||
       query !== query.trim()) return unavailable;
   try {
-    const established = await principal(s, bound);
-    if (!established || !bound.isCurrentGeneration()) return unavailable;
-    const { auth, row } = established;
-    const expiresAtMs = Date.parse(row.expires_at);
-    const { stationId } = auth.user;
-    if (row.schema !== bound.schema || row.db_id !== bound.databaseId ||
-        row.user_id !== bound.userId || row.session_id !== bound.sessionId ||
-        stationId !== bound.stationId || auth.user.isActive !== true ||
-        row.credential_present !== true || row.must_change_password !== 0 ||
-        !Number.isFinite(row.now_ms) || !Number.isFinite(expiresAtMs) || expiresAtMs <= row.now_ms ||
-        new Date(expiresAtMs).toISOString() !== row.expires_at ||
-        typeof row.revision !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(row.revision)) return unavailable;
-    const result = await readOnce(s, bound, query, auth);
+    const established = await readStampedPrincipal(s, bound);
+    if (!established) return unavailable;
+    const result = await readOnce(s, bound, query, established.auth);
     if (result.kind !== 'complete' || !bound.isCurrentGeneration()) return unavailable;
-    return { kind: 'complete', hits: result.hits, stamp: {
-      schema: row.schema, databaseId: row.db_id, generation: bound.generation,
-      userId: row.user_id, sessionId: row.session_id, stationId, revision: row.revision,
-      expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false,
-    } };
+    return { kind: 'complete', hits: result.hits, stamp: established.stamp };
   } catch {
     return unavailable;
   }

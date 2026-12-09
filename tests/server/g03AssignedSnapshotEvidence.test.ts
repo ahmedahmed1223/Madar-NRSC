@@ -79,11 +79,40 @@ it.skipIf(keys.every(key => process.env[key] === undefined))('binds assigned-tas
     if(moved.kind !== 'complete') throw Error('Expected new authority evidence');
     expect(releaseTaskLauncherSearch(bound, first, second, moved.stamp, Date.now(), true)).toEqual({kind:'unavailable'});
 
+    const nextRevision = '9007199254740994';
+    const fresh = async (binding = bound) => {
+      const read = candidate.readFreshAssignedTaskAuthority(reader, binding, performance.now() + 1000);
+      // Keep the shared pool slot until physical checkout/cleanup has settled.
+      try { return await read.result; } finally { await read.drained; }
+    };
+    // Same-revision station drift alone invalidates the original binding.
+    expect(await fresh()).toBeUndefined();
+    expect(await fresh({ ...bound, stationId: 'beirut' })).toMatchObject({ revision: exactRevision, stationId: 'beirut' });
+    await writer.query('BEGIN');
+    await writer.query(`UPDATE entities SET data=CASE
+      WHEN collection='users' THEN jsonb_set(data::jsonb,'{stationId}',to_jsonb('gaza'::text))
+      ELSE data::jsonb - 'assigneeId' END
+      WHERE (collection='users' AND id=$1) OR (collection='tasks' AND id=$2)`, [user.id,id]);
+    await writer.query("UPDATE meta SET value=$1 WHERE key='rev'", [nextRevision]);
+    await writer.query('COMMIT');
+    await writer.query('DROP INDEX '+candidate.assignedTaskSearchIndexName);
+    await writer.query('BEGIN');
+    try {
+      // Fresh authorization is non-locking even while the original revision
+      // row is held by a writer: no rev FOR UPDATE, no search/index required.
+      await writer.query("SELECT value FROM meta WHERE key='rev' FOR UPDATE");
+      const now = await fresh();
+      expect(now).toMatchObject({ revision: nextRevision, stationId: 'gaza' });
+      expect(releaseTaskLauncherSearch(bound, first, second, now, Date.now(), true)).toEqual({kind:'unavailable'});
+    } finally { await writer.query('ROLLBACK'); }
+    await writer.query("DELETE FROM meta WHERE key='rev'");
+    expect(await fresh()).toBeUndefined();
+    await writer.query("INSERT INTO meta(key,value) VALUES ('rev',$1)", [nextRevision]);
     await writer.query("UPDATE sessions SET expires_at='zz-invalid' WHERE id=$1", [sessionId]);
-    expect(await read({ ...bound, stationId: 'beirut' })).toEqual({kind:'unavailable'});
+    expect(await fresh()).toBeUndefined();
     await writer.query('UPDATE sessions SET expires_at=$2 WHERE id=$1', [sessionId, expires_at]);
     await writer.query('DELETE FROM user_credentials WHERE user_id=$1', [user.id]);
-    expect(await read({ ...bound, stationId: 'beirut' })).toEqual({kind:'unavailable'});
+    expect(await fresh()).toBeUndefined();
   } finally {
     await reader.close();
     close();

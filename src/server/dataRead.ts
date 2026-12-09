@@ -1,5 +1,5 @@
 import { assignedWorkOnly } from "../shared/assignedWork";
-import { TASK_LAUNCHER_QUERY_LENGTH } from "../shared/taskLauncherSearch";
+import { TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
 import { requireAuth } from "./auth";
@@ -18,6 +18,11 @@ export type TaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
 	deadlineAt: number;
 }>) => Promise<void | { first: LauncherSnapshot; second: LauncherSnapshot }>;
 export type TaskLauncherTestAuthority = (input: TaskLauncherInput) => LauncherStamp | undefined;
+export type NativeTaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
+	stationId: string;
+	signal: AbortSignal;
+	deadlineAt: number;
+}>) => Promise<TaskLauncherHit[] | undefined>;
 const TASK_LAUNCHER_TEST_BUDGET_MS = 1200;
 
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
@@ -29,6 +34,7 @@ export function dataReadRouter(
 	checkPasswordChange?: RequestHandler,
 	taskLauncherTestReader?: TaskLauncherTestReader,
 	taskLauncherTestAuthority?: TaskLauncherTestAuthority,
+	nativeTestReader?: NativeTaskLauncherTestReader,
 ) {
 	const router = Router();
 	let testReaderOccupied = false;
@@ -98,7 +104,7 @@ export function dataReadRouter(
 			throw error(400, "عبارة البحث غير صالحة");
 		const auth = req.auth!;
 		if (
-			taskLauncherTestReader &&
+			(nativeTestReader || taskLauncherTestReader) &&
 			assignedWorkOnly(auth.can) &&
 			auth.can("tasks.view") &&
 			auth.moduleAllowed?.("tasks") === true &&
@@ -116,11 +122,29 @@ export function dataReadRouter(
 			const disconnect = () => controller.abort();
 			res.once("close", disconnect);
 			try {
+				if (nativeTestReader) {
+					const stationId = auth.user.stationId;
+					if (!stationId) return unavailable();
+					testReaderOccupied = true;
+					const nativeWork = Promise.resolve().then(() =>
+						nativeTestReader({ ...input, stationId, signal: controller.signal, deadlineAt }));
+					// Rejection means drain could not be certified; keep admission closed.
+					const hits = await Promise.race([
+						nativeWork.then(value => { testReaderOccupied = false; return value; }),
+						new Promise<undefined>(resolve => {
+							timer = setTimeout(() => { controller.abort(); resolve(undefined); },
+								Math.max(0, deadlineAt - performance.now()));
+						}),
+					]);
+					if (hits === undefined || controller.signal.aborted || req.aborted || res.destroyed ||
+						performance.now() >= deadlineAt) return unavailable();
+					return res.json({ success: true, scope, query, hits });
+				}
 				const initial = taskLauncherTestAuthority?.(input);
 				if (!initial) return unavailable();
 				testReaderOccupied = true;
 				const work = Promise.resolve().then(() =>
-					taskLauncherTestReader({ ...input, signal: controller.signal, deadlineAt }));
+					taskLauncherTestReader!({ ...input, signal: controller.signal, deadlineAt }));
 				// Don't release admission on response timeout. A stalled adapter still owns the slot.
 				const drained = work.then(
 					(value) => { testReaderOccupied = false; return value; },
