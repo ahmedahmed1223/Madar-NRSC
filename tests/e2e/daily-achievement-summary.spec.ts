@@ -189,3 +189,76 @@ test('a supervisor correction invalidates a rendered personal suggestion without
     expect(audits(await snapshot())).toEqual(audits(after));
   } finally { await employee.close(); await supervisor.close(); }
 });
+
+test('keyboard rejection restores focus when the next animation frame is deferred', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const title = 'إنجاز لاختبار استعادة التركيز';
+    await record(page, await stationDay(page), title);
+    await page.goto('/work-log');
+    const panel = page.getByRole('region', { name: 'اقتراح ملخص إنجاز اليوم' });
+    const generate = panel.getByRole('button', { name: 'اقتراح ملخص اليوم' });
+    const editor = panel.getByRole('textbox', { name: 'نص الملخص المقترح' });
+    await generate.click();
+    await expect(editor).toHaveValue(new RegExp(title));
+    const reject = panel.getByRole('button', { name: 'رفض الاقتراح' });
+    await reject.focus();
+    await expect(reject).toBeFocused();
+    // Keep animation callbacks pending without delaying network or React commits.
+    // A returning button must receive focus even if no paint has occurred yet.
+    const resumeFrames = await page.evaluateHandle(() => {
+      const requestFrame = window.requestAnimationFrame;
+      const cancelFrame = window.cancelAnimationFrame;
+      const held = new Map<number, FrameRequestCallback>();
+      let id = 0;
+      window.requestAnimationFrame = callback => { held.set(--id, callback); return id; };
+      window.cancelAnimationFrame = handle => {
+        if (handle < 0) held.delete(handle);
+        else cancelFrame.call(window, handle);
+      };
+      return () => {
+        window.requestAnimationFrame = requestFrame;
+        window.cancelAnimationFrame = cancelFrame;
+        held.forEach(callback => requestFrame.call(window, callback));
+      };
+    });
+    try {
+      const acknowledged = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/work-log/daily-summary'
+        && response.request().method() === 'POST');
+      await reject.press('Enter');
+      expect((await acknowledged).ok()).toBe(true);
+      await expect(editor).toHaveCount(0);
+      await expect(panel.getByRole('status')).toContainText('لم يُسجّل أي إنجاز');
+      await expect(generate).toBeFocused();
+    } finally {
+      await resumeFrames.evaluate(resume => resume());
+      await resumeFrames.dispose();
+    }
+
+    await generate.click();
+    await expect(editor).toBeVisible();
+    let releaseReceipt = () => {};
+    const heldReceipt = new Promise<void>(resolve => { releaseReceipt = resolve; });
+    let saved = false;
+    await page.route('**/api/v1/work-log/daily-summary', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      saved = response.ok();
+      await heldReceipt;
+      return route.fulfill({ response });
+    });
+    try {
+      await reject.click();
+      await expect.poll(() => saved).toBe(true);
+      const add = page.getByRole('button', { name: 'إضافة إنجاز', exact: true });
+      await add.focus();
+      await expect(add).toBeFocused();
+      releaseReceipt();
+      await expect(editor).toHaveCount(0);
+      await expect(add).toBeFocused();
+    } finally {
+      releaseReceipt();
+      await page.unroute('**/api/v1/work-log/daily-summary');
+    }
+  } finally { await close(); }
+});

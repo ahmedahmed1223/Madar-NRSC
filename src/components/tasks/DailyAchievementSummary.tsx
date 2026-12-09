@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import { apiFetch } from '../../services/http';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { dailyAchievementText, type DailyAchievementFact } from '../../shared/dailyAchievementSummary';
@@ -12,7 +12,9 @@ type Action = 'accepted' | 'edited' | 'rejected';
 export function DailyAchievementSummary() {
   const label = useId();
   const editor = useRef<HTMLTextAreaElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const generateButton = useRef<HTMLButtonElement>(null);
+  const restoreFocusOnClose = useRef(false);
   const active = useRef<AbortController | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -23,6 +25,13 @@ export function DailyAchievementSummary() {
   const hasSummary = summary !== null;
   useEffect(() => {
     if (hasSummary) editor.current?.focus();
+  }, [hasSummary]);
+  useLayoutEffect(() => {
+    if (hasSummary || !restoreFocusOnClose.current) return;
+    restoreFocusOnClose.current = false;
+    // The button now exists. Preserve focus if the employee moved elsewhere while saving.
+    const focused = document.activeElement;
+    if (focused === document.body || panel.current?.contains(focused)) generateButton.current?.focus();
   }, [hasSummary]);
 
   async function generate() {
@@ -49,10 +58,10 @@ export function DailyAchievementSummary() {
   }
 
   function close(message: string) {
+    restoreFocusOnClose.current = true;
     setSummary(null);
     setError('');
     setMessage(message);
-    requestAnimationFrame(() => generateButton.current?.focus());
   }
 
   async function decide(action: Action, trigger?: HTMLButtonElement) {
@@ -78,7 +87,7 @@ export function DailyAchievementSummary() {
     }
   }
 
-  return <section className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4" aria-labelledby={label}>
+  return <section ref={panel} className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4" aria-labelledby={label}>
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div className="grid min-w-0 gap-1">
         <h2 id={label} className="text-base font-semibold">اقتراح ملخص إنجاز اليوم</h2>
