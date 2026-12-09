@@ -1,6 +1,9 @@
 import { Pool, types, type PoolClient } from "pg";
 import { PostgresCommandTimeout, withPostgresDeadline } from "./deadline";
 import { compilePostgresStatement } from "./statements";
+import { acquireTaskLauncherConnection } from "./taskLauncherAcquisition";
+
+class ReadPoolDrainError extends Error {}
 
 export interface AsyncReadSession {
 	checkpoint?: () => void;
@@ -13,6 +16,7 @@ export interface AsyncReadSession {
 /** Dedicated, bounded read connections; never used inside synchronous write transactions. */
 export class PostgresReadPool {
 	private readonly pool: Pool;
+	private absoluteReadPending = false;
 	constructor(
 		connectionString: string,
 		private readonly schema: string,
@@ -49,10 +53,49 @@ export class PostgresReadPool {
 
 	async read<T>(read: (session: AsyncReadSession) => Promise<T>, totalTimeoutMs?: number): Promise<T> {
 		const client = await this.pool.connect();
-		let broken = false;
 		const until = totalTimeoutMs === undefined ? Infinity : performance.now() + totalTimeoutMs;
+		return this.readClient(client, read, until, false);
+	}
+
+	/** Opt-in adapter for already attested fixtures. The caller must retain its
+	 * admission until drained, even if result settles first. No default caller uses it. */
+	readBefore<T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number): {
+		result: Promise<T>;
+		drained: Promise<void>;
+	} {
+		if (this.absoluteReadPending) return {
+			result: Promise.reject(new Error("Absolute-budget read already pending")),
+			drained: Promise.resolve(),
+		};
+		if (!Number.isFinite(deadlineAt) || performance.now() >= deadlineAt) return {
+			result: Promise.reject(new PostgresCommandTimeout()),
+			drained: Promise.resolve(),
+		};
+		this.absoluteReadPending = true;
+		const attempt = acquireTaskLauncherConnection(() => this.pool.connect(), deadlineAt);
+		const work = attempt.result.then(client => this.readClient(client, read, deadlineAt, true));
+		const settled = work.then(() => undefined, (failure: unknown) => {
+			if (failure instanceof ReadPoolDrainError) throw failure;
+		});
+		const drained = Promise.all([attempt.drained, settled]).then(([checkout]) => {
+			if (checkout === "release-failed") throw new Error("Late read checkout could not be released");
+			this.absoluteReadPending = false;
+		});
+		const result = withPostgresDeadline(() => work, deadlineAt - performance.now()).then(value => {
+			if (performance.now() >= deadlineAt) throw new PostgresCommandTimeout();
+			return value;
+		});
+		return { result, drained };
+	}
+
+	private async readClient<T>(client: PoolClient, read: (session: AsyncReadSession) => Promise<T>, until: number, absolute: boolean): Promise<T> {
+		let broken = false;
+		let closed = false;
 		const run = async <V>(execute: () => Promise<V>) => {
-			try { return await withPostgresDeadline(execute, Math.min(12_000, until - performance.now())); }
+			try { return await withPostgresDeadline(() => {
+				if (absolute && (closed || performance.now() >= until)) throw new PostgresCommandTimeout();
+				return execute();
+			}, Math.min(12_000, until - performance.now())); }
 			catch (error) {
 				if (error instanceof PostgresCommandTimeout) broken = true;
 				throw error;
@@ -66,18 +109,37 @@ export class PostgresReadPool {
 			));
 			const session = this.session(client, run);
 			session.checkpoint = () => { if (performance.now() >= until) throw new PostgresCommandTimeout(); };
-			const result = await read(session);
+			const result = absolute ? await run(() => read(session)) : await read(session);
 			await run(() => client.query("COMMIT"));
 			return result;
 		} catch (error) {
 			try {
-				if (!broken) await withPostgresDeadline(() => client.query("ROLLBACK"), 12_000);
+				if (absolute && performance.now() >= until) broken = true;
+				if (!broken) await withPostgresDeadline(() => client.query("ROLLBACK"),
+					absolute ? Math.min(12_000, until - performance.now()) : 12_000);
 			} catch {
 				broken = true;
 			}
 			throw error;
 		} finally {
-			client.release(broken);
+			closed = true;
+			if (absolute && broken) {
+				// Wait for pg-pool to remove the physical connection, not merely for
+				// the caller's promise to have timed out.
+				await new Promise<void>((resolve, reject) => {
+					const removed = (value: PoolClient) => {
+						if (value !== client) return;
+						this.pool.off("remove", removed);
+						resolve();
+					};
+					this.pool.on("remove", removed);
+					try { client.release(true); }
+					catch {
+						this.pool.off("remove", removed);
+						reject(new ReadPoolDrainError("Timed-out read connection could not be removed"));
+					}
+				});
+			} else client.release(broken);
 		}
 	}
 

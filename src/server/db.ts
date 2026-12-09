@@ -186,6 +186,13 @@ function toEntityRow(raw: RawEntityRow): EntityRow {
  * Durable newsroom store for one active application instance. Both engines preserve
  * the synchronous transaction boundary used by sync, authentication and scheduled jobs.
  */
+/** Only issued after an in-process disposable test fixture has attested the attached source. */
+export type NativeTaskLauncherFixture = Pick<PostgresReadPool, 'readBefore'> & {
+  readonly schema: string;
+  readonly generation: number;
+  isCurrent(): boolean;
+};
+
 export class NewsroomDatabase {
   readonly maintenance = new DatabaseMaintenance();
   readonly dataDir: string;
@@ -812,6 +819,42 @@ export class NewsroomDatabase {
       };
     });
     return { total, items };
+  }
+
+  private nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
+
+  async attestNativeTaskLauncherFixture(
+    mode: Readonly<{ isTest: boolean; isProduction: boolean }>, url: string, attest: () => Promise<void>,
+  ): Promise<NativeTaskLauncherFixture> {
+    const source = this.readPool;
+    const schema = this.postgresSchema;
+    if (!mode.isTest || mode.isProduction || !source || !schema || !/^madar_test_[a-f0-9]{12}$/.test(schema) ||
+        !url.startsWith('postgresql://agent@127.0.0.1:') || url !== this.postgresUrl)
+      throw new Error('Native task launcher requires an owned test fixture');
+    const generation = this.generation;
+    await attest();
+    const sameSource = () => this.generation === generation && this.readPool === source && !this.maintenance.paused;
+    if (!sameSource()) throw new Error('Native task launcher fixture source changed');
+    const current = (): boolean => sameSource() && this.nativeTaskLauncherFixture === fixture;
+    const fixture: NativeTaskLauncherFixture = Object.freeze({
+      schema, generation, isCurrent: current,
+      readBefore: <T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number) => {
+        if (!current()) return {
+          result: Promise.reject<T>(new Error('Native task launcher fixture source changed')), drained: Promise.resolve(),
+        };
+        const work = source.readBefore(read, deadlineAt);
+        return { ...work, result: work.result.then(value => {
+          if (!current()) throw new Error('Native task launcher fixture source changed');
+          return value;
+        }) };
+      },
+    });
+    this.nativeTaskLauncherFixture = fixture;
+    return fixture;
+  }
+
+  ownsNativeTaskLauncherFixture(fixture: NativeTaskLauncherFixture): boolean {
+    return this.nativeTaskLauncherFixture === fixture && fixture.isCurrent();
   }
 
   private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>, timeoutMs?: number): Promise<T> {

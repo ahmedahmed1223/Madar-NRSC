@@ -1,3 +1,5 @@
+import { readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
+import { releaseTaskLauncherSearch } from './taskLauncherReadFence';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -10,7 +12,7 @@ import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
-import { dataReadRouter, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
+import { dataReadRouter, type NativeTaskLauncherTestReader, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
 import { stationsOf } from '../shared/stations';
 import { assistantReadRouter } from './assistantReadRouter';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
@@ -26,7 +28,7 @@ import compression from 'compression';
 import crypto from 'crypto';
 import type { Episode, User } from '../types/index';
 import { AI_PROVIDERS, type AiProvider, type AppConfig } from './config';
-import type { NewsroomDatabase } from './db';
+import type { NativeTaskLauncherFixture, NewsroomDatabase } from './db';
 import { logger } from './logger';
 import { withRequestCorrelation, currentCorrelationId } from './requestCorrelation';
 import { createRateLimiter } from './rateLimit';
@@ -156,7 +158,7 @@ function securityHeaders(config: AppConfig) {
   };
 }
 
-export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { taskLauncherTestReader?: TaskLauncherTestReader }) {
+export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { taskLauncherTestReader?: TaskLauncherTestReader; nativeTaskLauncherFixture?: NativeTaskLauncherFixture }) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
@@ -584,8 +586,30 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     return { schema: 'sqlite_fixture', databaseId: dbId, generation: db.generation, userId, sessionId,
       stationId, revision, expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false };
   } : undefined;
+  const nativeFixture = options?.nativeTaskLauncherFixture;
+  const nativeTestReader: NativeTaskLauncherTestReader | undefined =
+    config.isTest && !config.isProduction && nativeFixture && db.ownsNativeTaskLauncherFixture(nativeFixture)
+      ? async ({ userId, sessionId, dbId, stationId, query, deadlineAt, signal }) => {
+        const isCurrentGeneration = () => nativeFixture.isCurrent() && !signal.aborted && performance.now() < deadlineAt;
+        const bound = { userId, sessionId, databaseId: dbId, stationId, schema: nativeFixture.schema,
+          generation: nativeFixture.generation, isCurrentGeneration };
+        const afterDrain = async <T,>(work: { result: Promise<T>; drained: Promise<void> }) => {
+          // Timeout may settle result first, but cannot release request admission.
+          try { return await work.result.catch(() => undefined); }
+          finally { await work.drained; }
+        };
+        const scan = () => afterDrain(nativeFixture.readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt));
+        if (!isCurrentGeneration()) return;
+        const first = await scan();
+        if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
+        const second = await scan();
+        if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
+        const final = await afterDrain(readFreshAssignedTaskAuthority(nativeFixture, bound, deadlineAt));
+        const accepted = releaseTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration());
+        return accepted.kind === 'complete' ? accepted.hits : undefined;
+      } : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
-    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority));
+    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
