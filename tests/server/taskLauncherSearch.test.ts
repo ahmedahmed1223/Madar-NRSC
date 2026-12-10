@@ -1,5 +1,11 @@
-import { expect, it } from 'vitest';
-import { TASK_LAUNCHER_LIMIT } from '../../src/shared/taskLauncherSearch';
+import { Client } from 'pg';
+import { expect, it, vi } from 'vitest';
+import { matchesQuery } from '../../src/shared/search';
+import { TASK_LAUNCHER_LIMIT, taskLauncherHit } from '../../src/shared/taskLauncherSearch';
+import { currentBusinessActor } from '../../src/server/auth';
+import { canRead } from '../../src/server/policy';
+import { assignedTaskSearchCandidateDDL } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { assignedTaskLauncherCandidatesSql } from '../../src/server/postgres/taskAssignmentSql';
 import { createTestServer, loginAgent } from '../helpers';
 
 const headers = { 'X-NRCS-Client': 'web' };
@@ -100,3 +106,104 @@ it('searches two catalog sources without creating a shared cursor or returning a
     server.close();
   }
 });
+
+it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')(
+  'filters assigned launcher candidates in native PostgreSQL without the staged index and preserves the full collection oracle',
+  async () => {
+    const { app, db, close } = await createTestServer();
+    const pg = new Client({ connectionString: process.env.POSTGRES_TEST_URL });
+    await pg.connect();
+    try {
+      await pg.query('SET search_path TO "' + db.postgresSchema + '"');
+      expect((await pg.query("SELECT to_regclass('idx_g03_assigned_task_seek') AS staged")).rows[0].staged).toBeNull();
+      const admin = await loginAgent(app, 'admin@akhbar.tv');
+      const reporterAccount = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+      db.writeRow('users', reporterAccount.id, {
+        ...reporterAccount.d, customPermissions: ['work.assigned_only', 'tasks.view', '!tasks.create_assign', '!cards.manage'],
+      }, reporterAccount.p, null);
+      const reporter = await loginAgent(app, 'reporter@akhbar.tv');
+      const userId = (await reporter.get('/api/v1/auth/me').expect(200)).body.user.id;
+      const other = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+      const settings = db.getRow('settings', 'singleton')!;
+      db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: { ...settings.d.moduleAccess, tasks: {
+        mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'selected', audiences: [{ userIds: [other] }] }],
+      } } }, settings.p, null);
+
+      const query = 'متابعة نبراس';
+      const own = JSON.stringify(userId);
+      const peer = JSON.stringify(other);
+      const boundary = 5n ** 1075n;
+      const atHalf = '0.' + String(boundary).padStart(1075, '0');
+      const aboveHalf = '0.' + String(boundary + 1n).padStart(1075, '0');
+      const samples = [
+        ['canonical', `"assigneeId":${own}`, true],
+        ['legacy', `"assignedToId":${own},"assignedToName":"اسم قديم"`, true],
+        ['null', `"assigneeId":null,"assignedToId":${own}`, true],
+        ['blank', `"assigneeId":"","assignedToId":${own}`, true],
+        ['false', `"assigneeId":false,"assignedToId":${own},"deletedAt":false`, true],
+        ['zero', `"assigneeId":-0,"assignedToId":${own},"deletedAt":0`, true],
+        ['underflow', `"assigneeId":-1e-700,"assignedToId":${own}`, true],
+        ['half', `"assigneeId":-${atHalf},"assignedToId":${own},"deletedAt":${atHalf}`, true],
+        ['above-half', `"assigneeId":${aboveHalf},"assignedToId":${own}`, false],
+        ['true', `"assigneeId":true,"assignedToId":${own}`, false],
+        ['array', `"assigneeId":[${own}],"assignedToId":${own}`, false],
+        ['object', `"assigneeId":{},"assignedToId":${own}`, false],
+        ['shadowed', `"assigneeId":${peer},"assignedToId":${own}`, false],
+        ['soft-deleted', `"assigneeId":${own},"deletedAt":{}`, false],
+        ['numeric-delete', `"assigneeId":${own},"deletedAt":${aboveHalf}`, false],
+        ['deleted', `"assigneeId":${own}`, false],
+        ['hidden-station', `"assigneeId":${own},"stationId":"beirut"`, false],
+        ['other-visible-station', `"assigneeId":${own},"stationId":"istanbul"`, true],
+      ] as const;
+      const taskId = (label: string) => 'g03-sql-' + label;
+      for (const [label, fields] of samples) {
+        const id = taskId(label);
+        const data = `{"id":"${id}","title":"مُتابَعَة نِبْراس ${label}","status":"TODO",${fields}}`;
+        await pg.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+          VALUES('tasks',$1,$2,30,10000,$3,'fixture','fixture')`, [id, data, label === 'deleted' ? 1 : 0]);
+      }
+      await pg.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+        SELECT 'tasks', id, jsonb_build_object('id',id,'assigneeId',$1::text,'title','تحضير مادة','status','TODO'),
+          10,15000+i,0,'fixture','fixture'
+        FROM generate_series(1,125) i CROSS JOIN LATERAL (SELECT 'g03-sql-nomatch-'||i AS id) named`, [userId]);
+
+      const { rows: [session] } = await pg.query('SELECT id FROM sessions WHERE user_id=$1', [userId]);
+      const auth = currentBusinessActor(db, { userId, sessionId: session.id })!;
+      const oracle = db.listCollection('tasks').flatMap(row => {
+        if (!row.d || row.deleted || row.d.deletedAt ||
+            !canRead(auth, row.c, row.d, (collection, id) => db.getRow(collection, id)?.d)) return [];
+        const hit = taskLauncherHit(row.d);
+        return hit && matchesQuery(query, hit.title, hit.assignee) ? [hit] : [];
+      }).slice(0, TASK_LAUNCHER_LIMIT);
+      expect(oracle.map(row => row.id)).toEqual(samples.filter(sample => sample[2]).map(sample => taskId(sample[0])).sort());
+      expect(oracle.find(row => row.id === taskId('legacy'))?.assignee).toBe('اسم قديم');
+
+      const fullRead = vi.spyOn(db, 'listCollection');
+      const lookup = (account: typeof reporter, actor: string) =>
+        account.post(endpoint).set(headers).send({ query, scope: { userId: actor, dbId: db.dbId } });
+      const result = await lookup(reporter, userId).expect(200);
+      expect(result.body.hits).toEqual(oracle);
+      expect(fullRead.mock.calls.filter(([collection]) => collection === 'tasks')).toHaveLength(0);
+      const supervisory = await lookup(admin, other).expect(200);
+      expect(supervisory.body.hits.map((hit: { id: string }) => hit.id)).toContain(taskId('shadowed'));
+      expect(fullRead.mock.calls.filter(([collection]) => collection === 'tasks')).toHaveLength(1);
+
+      await pg.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+        SELECT 'tasks', id, jsonb_build_object('id',id,'assigneeId',$1::text,'title','مُتابَعَة نِبْراس','status','TODO'),
+          90,30000+i,0,'fixture','fixture'
+        FROM generate_series(1,8000) i CROSS JOIN LATERAL (SELECT 'g03-sql-peer-'||i AS id) named`, [other]);
+      const candidates = await pg.query(assignedTaskLauncherCandidatesSql, [userId]);
+      expect(candidates.rows.some(row => row.id.startsWith('g03-sql-peer-'))).toBe(false);
+      expect(candidates.rows.some(row => row.id === taskId('hidden-station'))).toBe(true);
+      await pg.query(assignedTaskSearchCandidateDDL(false));
+      await pg.query('ANALYZE entities');
+      const plan = (await pg.query('EXPLAIN ' + assignedTaskLauncherCandidatesSql, [userId])).rows
+        .map(row => row['QUERY PLAN']).join('\n');
+      expect(plan).toContain('idx_g03_assigned_task_seek');
+      expect((await lookup(reporter, userId).expect(200)).body.hits).toEqual(oracle);
+    } finally {
+      await pg.end();
+      close();
+    }
+  },
+);

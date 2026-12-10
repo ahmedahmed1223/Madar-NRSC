@@ -25,6 +25,7 @@ import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { DatabaseTarget } from './databaseEngineState';
 import { streamPostgresSnapshot, transferDatabase, type TransferStore } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
+import { assignedTaskLauncherCandidatesSql } from './postgres/taskAssignmentSql';
 import { PostgresWritePool } from './postgres/writePool';
 import { commitPostgresLogin } from './postgres/login';
 import type { PersonalMutation } from './personalSyncMutation';
@@ -569,6 +570,13 @@ export class NewsroomDatabase {
     const stmt = this.db.prepare(sql);
     const rows = (opts.limit ? stmt.all(collection, opts.limit) : stmt.all(collection)) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
+  }
+
+  /** Narrow assigned-only searches before fetching. Full rows still pass the caller's read policy. */
+  listTaskLauncherCandidates(assigneeId?: string): EntityRow[] {
+    const database = this.db;
+    if (assigneeId === undefined || !(database instanceof PostgresDatabase)) return this.listCollection('tasks');
+    return database.query<RawEntityRow>(assignedTaskLauncherCandidatesSql, [assigneeId]).rows.map(this.decodeEntityRow);
   }
 
   workLogEntriesForFocusField(focusId: string): EntityRow[] {

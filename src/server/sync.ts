@@ -547,7 +547,8 @@ export class SyncService {
   searchTaskLauncher(auth: AuthContext, query: string): TaskLauncherHit[] | null {
     if (!this.canPageCollection(auth, 'tasks')) return null;
     const hits: TaskLauncherHit[] = [];
-    for (const row of this.db.listCollection('tasks')) {
+    const onlyAssignedTo = assignedWorkOnly(auth.can) ? auth.user.id : undefined;
+    for (const row of this.db.listTaskLauncherCandidates(onlyAssignedTo)) {
       if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
       const hit = taskLauncherHit(this.readableRow(auth, row).d);
       if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);

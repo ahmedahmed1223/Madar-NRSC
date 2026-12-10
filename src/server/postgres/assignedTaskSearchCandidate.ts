@@ -9,19 +9,8 @@ import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type Ta
 import type { AsyncReadSession,PostgresReadPool } from './readPool';
 import { PostgresCommandTimeout } from './deadline';
 import type { LauncherSnapshot, LauncherStamp } from '../taskLauncherReadFence';
+import { activeTaskSql as live, assignedTaskOwnerSql as owner } from './taskAssignmentSql';
 
-// PostgreSQL numeric is exact, while JS JSON.parse rounds to binary64.
-// 2^-1075 is the round-to-even boundary at which a number still becomes ±0.
-const halfSubnormal=(5n**1075n).toString().padStart(1075,'0');
-const falsy=(field:'assigneeId'|'deletedAt')=>`(CASE jsonb_typeof(data::jsonb->'${field}')
- WHEN 'number' THEN abs((data::jsonb->>'${field}')::numeric)<=0.${halfSubnormal}
- WHEN 'string' THEN data::jsonb->>'${field}'=''
- WHEN 'boolean' THEN data::jsonb->>'${field}'='false'
- WHEN 'null' THEN TRUE ELSE data::jsonb->'${field}' IS NULL END)`;
-const owner=`(CASE WHEN ${falsy('assigneeId')} THEN
- CASE WHEN jsonb_typeof(data::jsonb->'assignedToId')='string' THEN data::jsonb->>'assignedToId' END
- WHEN jsonb_typeof(data::jsonb->'assigneeId')='string' THEN data::jsonb->>'assigneeId' END) COLLATE "C"`;
-const live=`collection='tasks' AND deleted=0 AND ${falsy('deletedAt')}`;
 export const indexedTaskLauncherConcurrency = 3;
 export const assignedTaskSearchIndexName='idx_g03_assigned_task_seek';
 export const assignedTaskSearchReplacementIndexName='idx_g03_assigned_task_seek_replacement';
