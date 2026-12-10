@@ -108,7 +108,7 @@ export function StudioConversation({ workspace, userId, selectedTitle }: {
   return (
     <section aria-labelledby="studio-assistant" className="min-w-0 rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-4">
-        <h2 id="studio-assistant" className="flex items-center gap-2 font-bold text-slate-900"><MessageSquareText size={18} aria-hidden="true" />المحادثة مع المساعد</h2>
+        <h2 id="studio-assistant" tabIndex={-1} className="flex items-center gap-2 font-bold text-slate-900"><MessageSquareText size={18} aria-hidden="true" />المحادثة مع المساعد</h2>
         {status && status.providers.length > 0 && <label className="min-w-0">
           <span className="sr-only">مزوّد المساعد</span>
           <select className={control + ' max-w-full'} disabled={busy} value={provider} onChange={event => setProvider(event.target.value as AiProviderId)}>

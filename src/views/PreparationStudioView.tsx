@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ArrowUpLeft, FileText, MessageSquareText, Search, Sparkles, Tv } from 'lucide-react';
+import { ArrowUpLeft, FileText, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
@@ -40,6 +40,7 @@ type Props = {
   episodes: Episode[];
   programs: Program[];
   onNavigate: (href: string) => void;
+  onCreateEpisode: () => void;
 };
 
 const panels: { id: Panel; label: string }[] = [
@@ -82,7 +83,7 @@ export function PreparationStudioView(props: Props) {
   return <Studio key={key} {...props} resumeKey={databaseId ? `madar:preparation:${key}` : null} />;
 }
 
-function Studio({ kind, resumeKey, user, news, stories, wires, episodes, programs, onNavigate }: Props & { resumeKey: string | null }) {
+function Studio({ kind, resumeKey, user, news, stories, wires, episodes, programs, onNavigate, onCreateEpisode }: Props & { resumeKey: string | null }) {
   const [restored] = useState(() => restoredContext(resumeKey));
   const [selection, setSelection] = useState(restored.selection);
   const [scope, setScope] = useState<QueueScope>(restored.scope);
@@ -92,8 +93,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
+  const [shortcut, setShortcut] = useState('');
   const [page, setPage] = useState(0);
-  const [activePanel, setActivePanel] = useState<Panel>(restored.selection ? 'record' : 'queue');
+  const [activePanel, setActivePanel] = useState<Panel>('record');
   const [conversationVisited, setConversationVisited] = useState(false);
   const [ideaWireId, setIdeaWireId] = useState<string | null>(null);
   const [assistant, setAssistant] = useState<{ id: string; mode: Mode; revision: number } | null>(null);
@@ -103,9 +105,10 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const can = (permission: string) => RbacService.hasPermission(user, permission);
   const opens = (screen: string) => RbacService.canOpenScreen(user, screen);
   const canStartConversation = (newsroom ? ['news.create', 'news.edit_any', 'news.edit_own'] : ['episodes.create', 'episodes.edit']).some(can);
-  const openPanel = (value: Panel) => {
+  const openPanel = (value: Panel, focusTarget?: string) => {
     setActivePanel(value);
     if (value === 'assistant') setConversationVisited(true);
+    if (focusTarget) window.requestAnimationFrame(() => document.getElementById(focusTarget)?.focus());
   };
   const records = useMemo((): WorkRecord[] => {
     if (newsroom) return news.filter(item => !closedNews.has(item.status)).map(item => ({
@@ -135,10 +138,28 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const queue = records.filter(item => canSeeStation(item.stationId) && (scope === 'available' || item.mine));
   const collection = newsroom ? 'news' : 'episodes';
   const today = localDateString();
-  const todayCount = queue.filter(item => item.day === today && (!stationId || item.stationId === stationId)).length;
-  const statuses = [...new Map(queue.map(item => [item.status, item.statusLabel]))];
-  const filtered = queue.filter(item => (!todayOnly || item.day === today) &&
-    (!stationId || item.stationId === stationId) && (!status || item.status === status) && matchesQuery(query, item.title, item.detail, item.statusLabel));
+  const atStation = queue.filter(item => !stationId || item.stationId === stationId);
+  const todayCount = atStation.filter(item => item.day === today).length;
+  const statuses = [...new Map(atStation.map(item => [item.status, item.statusLabel]))];
+  const episodeById = useMemo(() => new Map(episodes.map(item => [item.id, item])), [episodes]);
+  const shortcuts = newsroom ? [
+    { id: 'DRAFT', label: 'مسودات الأخبار', test: (item: WorkRecord) => item.status === 'DRAFT' },
+    { id: 'UNDER_REVIEW', label: 'قيد المراجعة', test: (item: WorkRecord) => item.status === 'UNDER_REVIEW' },
+    { id: 'NEEDS_REVISION', label: 'معادة للتعديل', test: (item: WorkRecord) => item.status === 'NEEDS_REVISION' },
+  ] : [
+    { id: 'today', label: 'حلقات اليوم', test: (item: WorkRecord) => item.day === today },
+    { id: 'brief', label: 'بحاجة إلى موجز', test: (item: WorkRecord) => {
+      const value = episodeById.get(item.id);
+      return !value?.brief?.idea?.trim() && !value?.description?.trim();
+    } },
+    { id: 'rundown', label: 'بدون رانداون', test: (item: WorkRecord) => {
+      const value = episodeById.get(item.id);
+      return !(value?.rundown ?? value?.rundownSegments)?.length;
+    } },
+  ];
+  const shortcutFilter = shortcuts.find(item => item.id === shortcut)?.test;
+  const filtered = atStation.filter(item => (!todayOnly || item.day === today) && (!shortcutFilter || shortcutFilter(item)) &&
+    (!status || item.status === status) && matchesQuery(query, item.title, item.detail, item.statusLabel));
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
   const selected = queue.find(item => item.id === selection);
@@ -207,7 +228,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
         <div className="flex flex-wrap items-center gap-2">
           {canStartConversation && <div className="hidden lg:block">
             <button type="button" className={button} aria-pressed={activePanel === 'assistant'}
-              onClick={() => openPanel(activePanel === 'assistant' ? 'record' : 'assistant')}>
+              onClick={() => activePanel === 'assistant' ? openPanel('record', 'prep-record') : openPanel('assistant', 'studio-assistant')}>
               <MessageSquareText size={17} aria-hidden="true" />{activePanel === 'assistant' ? 'العودة للمراجعة' : 'تحدث مع المساعد'}
             </button>
           </div>}
@@ -218,9 +239,23 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
         {panels.filter(item => item.id !== 'assistant' || canStartConversation).map(item => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
           onClick={() => openPanel(item.id)}
           className={`min-h-11 rounded-lg px-1 text-xs font-semibold sm:text-sm ${item.id === activePanel ? 'bg-blue-700 text-white' : 'text-slate-700'}`}>
-          {item.label}
+          {item.id === 'record' && !selected ? 'البداية' : item.label}
         </button>)}
       </nav>
+      <section aria-label="ملخص العمل" className="rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 px-3 pt-3 text-xs text-slate-600">
+          <h2 className="font-semibold text-slate-800">ملخص العمل</h2>
+          <span>{scope === 'mine' ? 'عملي' : 'العمل المتاح لي'}{dataStore.collectionHasMore(collection) ? ' · السجلات المحمّلة' : ''}</span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 p-2.5 sm:gap-2">
+          {shortcuts.map(item => <button key={item.id} type="button" aria-pressed={shortcut === item.id}
+            onClick={() => { setShortcut(shortcut === item.id ? '' : item.id); setQuery(''); setStatus(''); setTodayOnly(false); setPage(0); openPanel('queue'); }}
+            className="flex min-h-14 min-w-0 flex-col items-start justify-center gap-0.5 rounded-lg border border-slate-200 px-2 text-start text-xs text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-500 aria-pressed:bg-blue-50 sm:flex-row sm:items-center sm:justify-between sm:px-3">
+            <span className="wrap-anywhere font-semibold">{item.label}</span>
+            <span className="text-base font-bold tabular-nums text-slate-900">{atStation.filter(item.test).length}</span>
+          </button>)}
+        </div>
+      </section>
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.4fr)] xl:grid-cols-[minmax(16rem,0.95fr)_minmax(0,1.55fr)_minmax(12rem,0.7fr)]">
         <section className={`${panel} ${visible('queue')}`} aria-labelledby="prep-queue">
           <div className="space-y-3 border-b border-slate-200 p-3">
@@ -232,7 +267,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                 {value === 'mine' ? 'عملي' : 'العمل المتاح لي'}
               </button>)}
             </div>
-            <button type="button" aria-pressed={todayOnly} onClick={() => { setTodayOnly(value => !value); setPage(0); }}
+            <button type="button" aria-pressed={todayOnly} onClick={() => { setTodayOnly(value => !value); setShortcut(''); setPage(0); }}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-2 text-start text-xs text-slate-700 hover:bg-slate-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">
               {newsroom ? 'تحديثات اليوم' : 'حلقات اليوم'}<Badge size="sm">{todayCount}</Badge>
             </button>
@@ -251,7 +286,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             </label>}
             <label className="grid gap-1 text-xs font-semibold text-slate-700">
               حالة العمل
-              <select className={input} value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}>
+              <select className={input} value={status} onChange={e => { setStatus(e.target.value); setShortcut(''); setPage(0); }}>
                 <option value="">جميع الحالات</option>
                 {statuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
@@ -270,7 +305,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                 </button>
               </li>
             ))}
-          </ul> : <p className="p-4 text-sm text-slate-600">{query || status || stationId || todayOnly ? 'لا توجد نتائج مطابقة. غيّر البحث أو عوامل التصفية.' : 'لا توجد أعمال مفتوحة في هذا النطاق.'}</p>}
+          </ul> : <p className="p-4 text-sm text-slate-600">{query || status || stationId || todayOnly || shortcut ? 'لا توجد نتائج مطابقة. غيّر البحث أو عوامل التصفية.' : 'لا توجد أعمال مفتوحة في هذا النطاق.'}</p>}
           {lastPage > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-3 text-xs">
             <button type="button" className={`${button} disabled:opacity-50`} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>السابق</button>
             <span aria-live="polite">{currentPage + 1} / {lastPage + 1}</span>
@@ -338,14 +373,32 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               currentContent={article?.content} currentShortTitle={article?.shortTitle}
               readinessDraftId={savedDraft ? article.id : undefined} readinessSavedAt={savedDraft ? article.updatedAt : undefined} />}
           </div> : (
-            <div className="grid min-h-56 place-content-center justify-items-center gap-2 p-5 text-center text-sm text-slate-700">
-              {newsroom ? <FileText size={24} className="text-blue-700" aria-hidden="true" /> : <Tv size={24} className="text-blue-700" aria-hidden="true" />}
-              <p>{newsroom ? 'اختر خبرًا لمراجعة ملخصه ومصادره.' : 'اختر حلقة لمراجعة موجزها ومكوّنات الإعداد.'}</p>
+            <div className="space-y-4 p-4">
+              <div className="space-y-1">
+                {newsroom ? <FileText size={22} className="text-blue-700" aria-hidden="true" /> : <Tv size={22} className="text-blue-700" aria-hidden="true" />}
+                <h3 className="text-lg font-bold text-slate-900">{newsroom ? 'من أين تبدأ التغطية؟' : 'من أين تبدأ الحلقة؟'}</h3>
+                <p className="text-sm text-slate-700">
+                  {newsroom ? 'اختر خبرًا لمتابعته، أو ابدأ من مادة واردة أو فكرة جديدة.' : 'اختر حلقة لمتابعة إعدادها، أو ابدأ بموضوع تريد استكشافه.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {canStartConversation && <button className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800" type="button"
+                  onClick={() => openPanel('assistant', 'studio-assistant')}>
+                  <Sparkles size={16} aria-hidden="true" />{newsroom ? 'ساعدني في إيجاد زاوية' : 'ساعدني في إيجاد فكرة حلقة'}
+                </button>}
+                {newsroom && opens('wires') && <button type="button" className={button} onClick={() => openPanel('sources', 'prep-sources')}>
+                  <Radio size={16} aria-hidden="true" />ابدأ من مادة واردة
+                </button>}
+                {(newsroom ? can('news.create') : can('episodes.create')) && <button type="button" className={button}
+                  onClick={() => newsroom ? onNavigate('/news/new') : onCreateEpisode()}>
+                  <Plus size={16} aria-hidden="true" />{newsroom ? 'إنشاء مسودة خبر' : 'إعداد حلقة جديدة'}
+                </button>}
+              </div>
             </div>
           )}
         </section>
         <aside aria-labelledby="prep-sources" className={`${panel} ${activePanel === 'sources' ? '' : 'hidden'} lg:col-span-2 lg:block xl:col-span-1`}>
-          <h2 id="prep-sources" className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{newsroom ? 'المصادر والسياق' : 'مراجع الإعداد'}</h2>
+          <h2 id="prep-sources" tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{newsroom ? 'المصادر والسياق' : 'مراجع الإعداد'}</h2>
           <div className="space-y-3 p-3">
             {related.some(Boolean) ? <ul className="space-y-1">
               {related.map(item => item && <li key={item.href}>

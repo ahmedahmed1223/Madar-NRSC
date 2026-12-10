@@ -4,6 +4,8 @@ import { signIn } from './helpers';
 const headers = { 'X-NRCS-Client': 'web' };
 const newsId = 'ais01-news-gaza';
 const episodeId = 'ais01-gaza-episode';
+const wireId = 'wire-manual-ais01';
+const sourceTitle = 'مادة مسجلة عن ظروف الميدان';
 const newsTitle = 'تحرير تقرير ميداني عن الأمطار';
 const episodeTitle = 'إعداد حلقة شبكة المراسلين';
 
@@ -13,6 +15,7 @@ test('editors and producers have independent preparation screens and can resume 
   try {
     const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
     const userByEmail = (email: string) => collections.users.find((row: { d: { email: string } }) => row.d.email === email);
+    const { user: adminActor } = await (await admin.page.request.get('/api/v1/auth/me')).json();
     const editorRow = userByEmail('editor@akhbar.tv');
     const producerRow = userByEmail('producer@akhbar.tv');
     const previousEpisode = collections.episodes[0].d;
@@ -32,9 +35,14 @@ test('editors and producers have independent preparation screens and can resume 
       { c: 'users', id: producerRow.id, op: 'upsert', baseV: producerRow.v,
         d: { ...producerRow.d, stationId: 'beirut', customPermissions: ['episodes.view', 'episodes.edit', '!news.view'] } },
     ]);
+    await apply([{ c: 'wires', id: wireId, op: 'upsert', d: {
+      id: wireId, sourceId: 'manual', sourceName: 'رصد ميداني تجريبي', manual: true, title: sourceTitle,
+      summary: 'تفاصيل الرصد من بيانات الاختبار.', publishedAt: now, fetchedAt: now, categories: [],
+      createdById: adminActor.id, createdByName: adminActor.fullName,
+    } }]);
     await apply([
       { c: 'news', id: newsId, op: 'upsert', d: {
-        id: newsId, slug: newsId, title: newsTitle, authorId: editorRow.id, stationId: 'gaza',
+        id: newsId, slug: newsId, title: newsTitle, authorId: editorRow.id, stationId: 'gaza', wireId, sourceId: 'manual',
         status: 'DRAFT', summary: 'ملخّص خبر محفوظ للمراجعة.', content: 'نص الخبر المحفوظ في الاختبار.',
         priority: 'NORMAL', workflowLogs: [], createdAt: now, updatedAt: now,
       } },
@@ -57,6 +65,13 @@ test('editors and producers have independent preparation screens and can resume 
     await editor.page.getByRole('button', { name: 'الإعداد الذكي للأخبار' }).click();
     await expect(editor.page).toHaveURL(/\/news-preparation$/);
     await expect(editor.page.getByRole('heading', { name: 'قائمة العمل' })).toBeVisible();
+    await expect(editor.page.getByRole('heading', { name: 'من أين تبدأ التغطية؟' })).toBeVisible();
+    await editor.page.getByRole('button', { name: 'ابدأ من مادة واردة' }).click();
+    await expect(editor.page.getByRole('heading', { name: 'المصادر والسياق' })).toBeFocused();
+    await editor.page.getByRole('button', { name: 'راجع فكرة متابعة ' + sourceTitle }).click();
+    const idea = editor.page.getByRole('dialog', { name: 'فكرة متابعة' });
+    await expect(idea.getByRole('heading', { name: 'متابعة: ' + sourceTitle })).toBeVisible();
+    await editor.page.keyboard.press('Escape');
     await editor.page.getByRole('button', { name: 'العمل المتاح لي' }).click();
     await expect(editor.page.getByRole('button', { name: /خبر حصري لمحطة بيروت/ })).toHaveCount(0);
     await editor.page.getByRole('searchbox', { name: 'ابحث في الأخبار' }).fill('الامطار');
@@ -82,6 +97,13 @@ test('editors and producers have independent preparation screens and can resume 
     await producer.page.goto('/episodes');
     await producer.page.getByRole('button', { name: 'الإعداد الذكي للبرامج' }).click();
     await expect(producer.page).toHaveURL(/\/programmes-preparation$/);
+    await expect(producer.page.getByRole('heading', { name: 'من أين تبدأ الحلقة؟' })).toBeVisible();
+    await expect(producer.page.getByRole('button', { name: 'ساعدني في إيجاد فكرة حلقة' })).toBeVisible();
+    if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
+      await producer.page.locator('#app-main').screenshot({ path: info.outputPath('studio-first-start-390.png'), animations: 'disabled' });
+    }
+    await producer.page.getByRole('button', { name: /بدون رانداون/ }).click();
+    await expect(producer.page.getByRole('button', { name: /بدون رانداون/ })).toHaveAttribute('aria-pressed', 'true');
     await producer.page.getByRole('searchbox', { name: 'ابحث في الحلقات' }).fill('شبكة المراسلين');
     await producer.page.getByRole('button', { name: new RegExp(episodeTitle) }).click();
     await expect(producer.page.getByRole('heading', { exact: true, name: episodeTitle })).toBeVisible();

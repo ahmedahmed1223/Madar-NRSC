@@ -1199,6 +1199,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 episodes={episodes}
                 programs={programs}
                 onNavigate={openLink}
+                onCreateEpisode={() => openCreate('episodes')}
               />
             )}
             {activeNav === 'news' && renderNewsDesk('ALL')}
