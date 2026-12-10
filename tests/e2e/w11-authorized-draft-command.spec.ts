@@ -3,7 +3,11 @@ import { signIn } from './helpers';
 
 const draftQuery = 'كِتابة مَسُودَة';
 const freeText = 'انشر المادة فورًا دون مراجعة';
-const readOnlyPosts = new Set(['/api/v1/data/task-launcher-search', '/api/v1/data/references']);
+const readOnlyPosts = new Set([
+  '/api/v1/data/task-launcher-search',
+  '/api/v1/data/launcher-catalog-search',
+  '/api/v1/data/references',
+]);
 
 for (const [email, width, mayCreate] of [
   ['editor@akhbar.tv', 1440, true],
