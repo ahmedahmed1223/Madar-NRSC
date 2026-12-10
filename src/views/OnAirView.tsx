@@ -114,7 +114,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const canControl = canControlOnAir(currentUser, (p) => RbacService.hasPermission(currentUser, p));
   const connected = useAirConnection();
   // The station's clock and date, whatever zone this computer runs in.
-  const stationZone = stationTimeZone(apiService.getSettings()?.defaultTimezone);
+  const stationZone = stationTimeZone(settings?.defaultTimezone);
   const nowMs = Date.now();
   const wall = stationWall(nowMs, stationZone);
   const today = wall.date;
@@ -189,7 +189,9 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     offlineAirStateMarker(state ? { ...state } : null),
   ) : undefined;
   // A bulletin is ready when every story on air is approved; an episode when every department delivered.
-  const readiness = episode && !isBulletin ? episodeReadiness(episode, { requests: apiService.getRequests(), media: apiService.getMedia() }) : null;
+  const readiness = episode && !isBulletin
+    ? episodeReadiness(episode, { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: stationZone })
+    : null;
   const myCues = apiService
     .getCues()
     .filter((c) => c.fromId === currentUser.id && (!episode || !c.episodeId || c.episodeId === episode.id))

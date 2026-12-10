@@ -109,3 +109,91 @@ test('a producer previews timing without writing and a reviewer distinguishes pl
     await admin.close();
   }
 });
+
+test('episode approval, air desk and dashboards use the station time for a media rights deadline', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv', { timezoneId: 'UTC', serviceWorkers: 'block' });
+  let viewer: Awaited<ReturnType<typeof signIn>> | undefined;
+  const { page } = admin;
+  try {
+    const data = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
+    const { episodes, users, settings: [settings] } = await data();
+    const producer = users.find((row: { d: { email: string } }) => row.d.email === 'producer@akhbar.tv');
+    const sample = episodes.find((row: { id: string }) => row.id === 'ep-101').d;
+    const episodeId = 'episode-station-rights-fixture';
+    const mediaId = 'episode-station-rights-media';
+    const title = 'حلقة فحص توقيت الحقوق';
+    const segmentTitle = 'فقرة بتصريح محدد المدة';
+    const day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const expiresAt = day + 'T22:00:00.000Z';
+    const result = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
+        { c: 'settings', id: settings.id, op: 'upsert', baseV: settings.v,
+          d: { ...settings.d, defaultTimezone: 'America/New_York', dateTime: { ...settings.d.dateTime, timeBasis: 'device' } } },
+        { c: 'media', id: mediaId, op: 'upsert', d: {
+          id: mediaId, title: 'مادة بترخيص مؤقت', fileName: 'timed-license.mp4', url: '/timed-license.mp4',
+          mediaType: 'VIDEO', videoStatus: 'READY', rights: { status: 'CLEARED', origin: 'STATION' }, tags: [],
+        } },
+        { c: 'episodes', id: episodeId, op: 'upsert', d: {
+          ...sample, id: episodeId, title, status: 'PLANNING', broadcastDate: day, startTime: '20:00', endTime: '20:30',
+          guests: [], questions: [], rundown: [{
+            ...sample.rundown[0], id: 'timed-license-intro', episodeId, title: segmentTitle, segmentType: 'INTRO',
+            startTimeOffset: '00:00:00', scriptText: 'النص جاهز للبث.', mediaIds: [mediaId], guestId: undefined, guests: [],
+          }],
+        } },
+        { c: 'users', id: producer.id, op: 'upsert', baseV: producer.v, d: {
+          ...producer.d, customPermissions: ['episodes.view', '!episodes.edit', '!rundown.edit',
+            '!rundown.reorder', '!rundown.presenter_teleprompter', '!onair.control'],
+        } },
+      ] },
+    });
+    expect(result.ok()).toBe(true);
+    const created = (await result.json()).results;
+    expect(created).toMatchObject([{ ok: true }, { ok: true }, { ok: true }, { ok: true }]);
+    const savedMedia = created[1].row;
+    const shorter = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{
+        c: 'media', id: mediaId, op: 'upsert', baseV: savedMedia.v,
+        d: { ...savedMedia.d, rights: { ...savedMedia.d.rights, expiresAt } },
+      }] },
+    });
+    expect(shorter.ok()).toBe(true);
+    expect((await shorter.json()).results).toMatchObject([{ ok: true }]);
+    const before = await data();
+    const episodeRow = before.episodes.find((row: { id: string }) => row.id === episodeId);
+    const reason = 'تنتهي صلاحية حقوق البث قبل موعد الاستخدام';
+    const approval = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{
+        c: 'episodes', id: episodeId, op: 'upsert', baseV: episodeRow.v,
+        d: { ...episodeRow.d, status: 'READY_FOR_BROADCAST' },
+      }] },
+    });
+    const [decision] = (await approval.json()).results;
+    expect(decision).toMatchObject({ ok: false });
+    expect(JSON.stringify(decision)).toContain(reason);
+
+    viewer = await signIn(browser, 'producer@akhbar.tv', { timezoneId: 'UTC', serviceWorkers: 'block' });
+    const reader = viewer.page;
+    const reference = new Date(day + 'T12:00:00.000Z');
+    await reader.clock.setFixedTime(reference);
+    await reader.goto('/episodes/' + episodeId + '?stage=rundown');
+    const prep = reader.getByRole('region', { name: 'قائمة تحضير الحلقة' });
+    await prep.getByRole('button', { name: 'عرض النواقص' }).click();
+    await expect(prep.getByText(reason, { exact: false })).toBeVisible();
+
+    await reader.goto('/on-air/' + episodeId);
+    await expect(reader.getByRole('region', { name: 'جاهزية الحلقة' })).toContainText(reason);
+
+    await page.clock.setFixedTime(reference);
+    await page.goto('/');
+    await expect(page.getByTestId('today-status').getByRole('button', { name: new RegExp(title) })).toContainText('مانع واحد');
+    const myEpisode = page.getByTestId('my-episodes').getByRole('button', { name: new RegExp(title) });
+    await expect(myEpisode).not.toContainText(' · جاهزة');
+    await expect(myEpisode).toContainText(/0\/1 جاهزة|نواقص على قسمك/);
+    const after = await data();
+    expect(after.episodes).toEqual(before.episodes);
+    expect(after.onAir).toEqual(before.onAir);
+  } finally {
+    await viewer?.page.context().close();
+    await admin.close();
+  }
+});
