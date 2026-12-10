@@ -139,7 +139,14 @@ export class PostgresReadPool {
 						reject(new ReadPoolDrainError("Timed-out read connection could not be removed"));
 					}
 				});
-			} else client.release(broken);
+			} else {
+				try { client.release(broken); }
+				catch (error) {
+					// A failed return cannot certify release of an absolute-read admission.
+					if (absolute) throw new ReadPoolDrainError("Read connection could not be returned to the pool");
+					throw error;
+				}
+			}
 		}
 	}
 
