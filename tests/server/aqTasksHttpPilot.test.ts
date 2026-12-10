@@ -19,9 +19,11 @@ const publicKey = (key: typeof a.publicKey) => key.export({ format: 'pem', type:
 const aId = 'training-a';
 const bId = 'training-b';
 const item = { itemId, kind: 'montage_task', occurredAt: timestamp, employee: { aqUserId: 57 }, department: { aqId: 9 },
-  title: 'مادة تدريبية فقط', link: origin + '/?open=task:89', metrics: { plannedSec: 0, actualSec: 8, delaySec: 2 } };
+  title: 'مادة تدريبية فقط', link: origin + '/?open=ep:89', metrics: { plannedSec: 0, actualSec: 8, delaySec: 2 } };
 const badItem = { ...item, itemId: 'aqi_montage_task_invalid_metric', metrics: { plannedSec: 0 } };
-const encode = (items: unknown[] = [item, badItem]) => JSON.stringify({ contract: 'aq-madar/v1', batchId, sentAt: timestamp, items });
+const unknownItem = { ...item, itemId: 'aqi_desk_item_written_unknown_17', kind: 'desk_item_written',
+  employee: { aqUserId: 999 }, link: origin + '/?open=desk:17', metrics: { readSec: 4, videoSec: 0 } };
+const encode = (items: unknown[] = [item, badItem, unknownItem], id = batchId) => JSON.stringify({ contract: 'aq-madar/v1', batchId: id, sentAt: timestamp, items });
 function signed(keyId = aId, key = a.privateKey, body = encode(), time = timestamp) {
   const digest = createHash('sha256').update(body).digest('hex');
   const message = ['aq-madar/v1', keyId, 'POST', PATH, time, digest].join('\n');
@@ -44,6 +46,14 @@ async function run(engine: 'sqlite' | 'postgresql') {
   try {
     pilot = await startAqHttpPilot({ ...options, failReceiptOnce: true, dropFirstReply: true });
     const address = pilot.address;
+    // The producer saves these exact bytes before changing address; no old receiver sees them.
+    const neverArrivedId = 'aqb_01M9AS87D034KV5Q631FBFAXY9';
+    const neverArrivedItem = { ...item, itemId: 'aqi_news_montage_ready_17', kind: 'news_montage_ready',
+      link: origin + '/?open=xl:17', metrics: { videoSec: 0 } };
+    const neverArrived = encode([neverArrivedItem], neverArrivedId);
+    expect(await pilot.inspect(['pilot-a'], neverArrivedId, neverArrivedItem.itemId)).toEqual({ itemEmployees: [null], receipts: [null] });
+    const ambiguous = encode([item, { ...badItem, itemId }]);
+    expect((await fetch(address + PATH, signed(aId, a.privateKey, ambiguous))).status).toBe(400);
     expect((await fetch(address + PATH, signed(aId, b.privateKey))).status).toBe(401);
     expect(await pilot.inspect(['pilot-a', 'pilot-b'], batchId, itemId)).toEqual({ itemEmployees: [null, null], receipts: [null, null] });
     expect((await fetch(address + PATH, signed())).status).toBe(503);
@@ -51,7 +61,7 @@ async function run(engine: 'sqlite' | 'postgresql') {
     await expect(fetch(address + PATH, signed())).rejects.toThrow();
     const before = await pilot.inspect(['pilot-a', 'pilot-b'], batchId, itemId);
     expect(before.itemEmployees).toEqual(['fixture-a', null]);
-    expect(before.receipts[0]).toMatchObject({ accepted: 1, duplicate: 0, rejected: [{ index: 1, code: 'invalid_metrics' }] });
+    expect(before.receipts[0]).toMatchObject({ accepted: 1, duplicate: 0, rejected: [{ index: 1, code: 'invalid_metrics' }, { index: 2, code: 'unknown_employee' }] });
     await pilot.close();
     pilot = undefined;
 
@@ -59,11 +69,18 @@ async function run(engine: 'sqlite' | 'postgresql') {
     const restartUrl = pilot.address + PATH;
     const retry = await fetch(restartUrl, signed(aId, a.privateKey, encode(), '2026-12-08T12:16:00Z'));
     expect(retry.status).toBe(200);
-    expect(await retry.json()).toEqual(before.receipts[0]);
+    const official = { batchId, accepted: 1, duplicates: 0, rejected: [{ itemId: badItem.itemId, reason: 'invalid_metrics' }, { itemId: unknownItem.itemId, reason: 'unknown_employee' }] };
+    expect(await retry.json()).toEqual(official);
+    const carried = await fetch(restartUrl, signed(aId, a.privateKey, neverArrived, '2026-12-08T12:16:00Z'));
+    expect(carried.status).toBe(200);
+    expect(await carried.json()).toEqual({ batchId: neverArrivedId, accepted: 1, duplicates: 0, rejected: [] });
+    const freshId = 'aqb_01M9AS87D034KV5Q631FBFAXY8';
+    const fresh = await fetch(restartUrl, signed(aId, a.privateKey, encode([item], freshId)));
+    expect(await fresh.json()).toEqual({ batchId: freshId, accepted: 0, duplicates: 1, rejected: [] });
     expect((await fetch(restartUrl, signed(aId, a.privateKey, encode([{ ...item, title: 'عنوان مختلف' }])))).status).toBe(409);
     const bReply = await fetch(restartUrl, signed(bId, b.privateKey));
     expect(bReply.status).toBe(200);
-    expect((await bReply.json())).toEqual(before.receipts[0]);
+    expect(await bReply.json()).toEqual(official);
     const after = await pilot.inspect(['pilot-a', 'pilot-b'], batchId, itemId);
     expect(after.itemEmployees).toEqual(['fixture-a', 'fixture-b']);
     expect(after.receipts).toEqual([before.receipts[0], before.receipts[0]]);

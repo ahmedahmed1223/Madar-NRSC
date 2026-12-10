@@ -14,7 +14,7 @@ const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const policy = { publicKey, keyId: 'test-key', enabled: true, connectionId: 'ist-test', origin: 'https://aq.test' };
 const batchId = (number: number) => 'aqb_01M9AS87D034KV5Q631FBFAXY' + number;
 const item = { itemId: 'aqi_montage_task_demo', title: 'تجربة', kind: 'montage_task', occurredAt: timestamp,
-  employee: { aqUserId: 57 }, department: { aqId: 3 }, link: policy.origin + '/?open=task:1',
+  employee: { aqUserId: 57 }, department: { aqId: 3 }, link: policy.origin + '/?open=ep:1',
   metrics: { plannedSec: 0, actualSec: 8, delaySec: 2 } };
 function request(number: number, items: unknown[] = [item], time = timestamp) {
   const body = Buffer.from(JSON.stringify({ contract: 'aq-madar/v1', batchId: batchId(number), sentAt: timestamp, items }));
@@ -81,13 +81,17 @@ test('unmatched employee is retried only in a new batch; duplicates and changed 
   const f = fixture();
   f.link('unrelated-connection');
   const old = receiveAqBatch(request(1), policy, f.store, now);
-  assert.equal(old.rejected[0].code, 'unknown_employee');
+  assert.equal(old.rejected[0].reason, 'unknown_employee');
   f.link();
   assert.deepEqual(receiveAqBatch(request(1), policy, f.store, now), old);
-  const result = receiveAqBatch(request(2, [item, {...item, metrics: {actualSec: 8, delaySec: 2, plannedSec: 0}}, {...item, title: 'changed'}]), policy, f.store, now);
-  assert.deepEqual([result.accepted, result.duplicate, ...result.rejected.map(entry => entry.code)], [1, 1, 'item_conflict']);
+  const result = receiveAqBatch(request(2), policy, f.store, now);
+  assert.equal(result.accepted, 1);
+  const repeated = receiveAqBatch(request(3, [{...item, metrics: {actualSec: 8, delaySec: 2, plannedSec: 0}}]), policy, f.store, now);
+  assert.equal(repeated.duplicates, 1);
+  const conflict = receiveAqBatch(request(4, [{...item, title: 'changed'}]), policy, f.store, now);
+  assert.deepEqual(conflict.rejected, [{ itemId: item.itemId, reason: 'item_conflict' }]);
   assert.equal(f.rows('achievements').length, 1);
-  assert.equal(f.rows('receipts').length, 2);
+  assert.equal(f.rows('receipts').length, 4);
 });
 test('a failed receipt rolls back inserted achievements; invalid signatures never start a transaction', () => {
   const f = fixture();
@@ -118,10 +122,10 @@ test('waiting-for-link survives database reopen and replay; only B is credited a
       assert.deepEqual(receiveAqBatch(request(1, [item, b]), policy, reopened.store, now), first);
       assert.deepEqual(fixturePending(reopened.db), [{id: b.itemId, aqUserId: 64}]);
       const stillPending = receiveAqBatch(request(2, [b]), policy, reopened.store, now);
-      assert.equal(stillPending.rejected[0].code, 'unknown_employee');
+      assert.equal(stillPending.rejected[0].reason, 'unknown_employee');
       assert.deepEqual(reopened.rows('pending'), [{id: b.itemId}]);
       const reassigned = receiveAqBatch(request(4, [{...b, employee: {aqUserId: 57}}]), policy, reopened.store, now);
-      assert.equal(reassigned.rejected[0].code, 'item_conflict');
+      assert.equal(reassigned.rejected[0].reason, 'item_conflict');
       assert.deepEqual(fixturePending(reopened.db), [{id: b.itemId, aqUserId: 64}]);
       reopened.link(policy.connectionId, 64);
       const credited = receiveAqBatch(request(3, [b]), policy, reopened.store, now);
@@ -145,11 +149,51 @@ test('rejects only items with missing declared metrics and accepts a real zero',
   f.link();
   const result = receiveAqBatch(request(1, [
     {...item, metrics: {plannedSec: 0, actualSec: 8, delaySec: 0}},
-    {...item, itemId: 'aqi_news_montage_ready_test', kind: 'news_montage_ready', metrics: {}},
-    {...item, itemId: 'aqi_desk_item_written_test', kind: 'desk_item_written', metrics: {readSec: 40}},
+    {...item, itemId: 'aqi_news_montage_ready_test', kind: 'news_montage_ready', link: policy.origin + '/?open=xl:17', metrics: {}},
+    {...item, itemId: 'aqi_desk_item_written_test', kind: 'desk_item_written', link: policy.origin + '/?open=desk:17', metrics: {readSec: 40}},
   ]), policy, f.store, now);
-  assert.deepEqual(result.rejected, [{index: 1, code: 'invalid_metrics'}, {index: 2, code: 'invalid_metrics'}]);
+  assert.deepEqual(result.rejected, [{itemId: 'aqi_news_montage_ready_test', reason: 'invalid_metrics'}, {itemId: 'aqi_desk_item_written_test', reason: 'invalid_metrics'}]);
   assert.equal(result.accepted, 1);
   assert.equal(f.rows('achievements').length, 1);
   assert.equal(f.rows('pending').length, 0);
+});
+
+test('speaks the exact AQ partner wire receipt and fails closed on an ambiguous item identity before writes', () => {
+  const f = fixture();
+  try {
+    f.link();
+    const a = { ...item, link: policy.origin + '/?open=ep:912' };
+    const b = { ...item, itemId: 'aqi_desk_item_written_d41_20261208T101500Z', kind: 'desk_item_written',
+      employee: { aqUserId: 999 }, link: policy.origin + '/?open=desk:17', metrics: { readSec: 4, videoSec: 0 } };
+    const montage = { ...item, itemId: 'aqi_news_montage_ready_xl_17', kind: 'news_montage_ready',
+      link: policy.origin + '/?open=xl:17', metrics: { videoSec: 1 } };
+    assert.throws(() => receiveAqBatch(request(1, [a, { ...b, itemId: a.itemId }]), policy, f.store, now), { code: 'invalid_batch' });
+    assert.throws(() => receiveAqBatch(request(1, [a, { ...b, itemId: null }]), policy, f.store, now), { code: 'invalid_batch' });
+    assert.equal(f.opened(), 0);
+    const first = receiveAqBatch(request(1, [a, b, montage]), policy, f.store, now);
+    assert.deepEqual(first, { batchId: batchId(1), accepted: 2, duplicates: 0,
+      rejected: [{ itemId: b.itemId, reason: 'unknown_employee' }] });
+    assert.deepEqual(receiveAqBatch(request(1, [a, b, montage]), policy, f.store, now), first);
+    const wrong = { ...b, link: policy.origin + '/?open=xl:17' };
+    assert.deepEqual(receiveAqBatch(request(2, [a, wrong]), policy, f.store, now), {
+      batchId: batchId(2), accepted: 0, duplicates: 1, rejected: [{ itemId: b.itemId, reason: 'invalid_item' }],
+    });
+  } finally { f.db.close(); }
+});
+
+test('projects an already persisted pre-adapter receipt only for its exact original bytes', () => {
+  const f = fixture();
+  try {
+    const oldItem = { ...item, link: policy.origin + '/?open=task:89' };
+    const input = request(1, [oldItem]);
+    f.db.prepare('INSERT INTO receipts VALUES(?,?,?)').run(policy.connectionId, batchId(1), JSON.stringify({
+      fingerprint: createHash('sha256').update(input.body).digest('hex'),
+      receipt: { batchId: batchId(1), accepted: 0, duplicate: 0, rejected: [{ index: 0, code: 'unknown_employee' }] },
+    }));
+    assert.deepEqual(receiveAqBatch(input, policy, f.store, now), {
+      batchId: batchId(1), accepted: 0, duplicates: 0, rejected: [{ itemId: oldItem.itemId, reason: 'unknown_employee' }],
+    });
+    assert.throws(() => receiveAqBatch(request(1), policy, f.store, now), { code: 'batch_conflict' });
+    assert.equal(f.rows('achievements').length, 0);
+  } finally { f.db.close(); }
 });

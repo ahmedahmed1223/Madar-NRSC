@@ -16,7 +16,7 @@ const now = Date.parse(time);
 const keys = generateKeyPairSync('ed25519');
 const policy = { publicKey: keys.publicKey, keyId: 'aq-proof-key', enabled: true, connectionId: 'ist-fixture-A', origin: 'https://aq.test' };
 const item = { itemId: 'aqi_montage_task_fixture', kind: 'montage_task', occurredAt: time, employee: { aqUserId: 57 },
-  department: { aqId: 73 }, title: 'عنوان تدريبي', link: policy.origin + '/?open=task:1',
+  department: { aqId: 73 }, title: 'عنوان تدريبي', link: policy.origin + '/?open=ep:1',
   metrics: { plannedSec: 0, actualSec: 8, delaySec: 2 } };
 const batchId = (number: number) => 'aqb_01M9AS87D034KV5Q631FBFAXY' + number;
 function request(number: number, items: unknown[] = [item], timestamp = time) {
@@ -54,8 +54,8 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
     expect(db.listMetadataWithPrefix('aq-tasks.phase1.')).toEqual([]);
     const original = request(1, [item, unknown, invalid]);
     const receipt = receiveAqBatch(original, policy, make(db, mappings), now);
-    expect(receipt).toMatchObject({ accepted: 1, duplicate: 0, rejected: [
-      { index: 1, code: 'unknown_employee' }, { index: 2, code: 'invalid_metrics' },
+    expect(receipt).toMatchObject({ accepted: 1, duplicates: 0, rejected: [
+      { itemId: unknown.itemId, reason: 'unknown_employee' }, { itemId: invalid.itemId, reason: 'invalid_metrics' },
     ] });
     const beforeMapping = db.listMetadataWithPrefix('aq-tasks.phase1.');
     expect(beforeMapping.find(row => row.key.includes('.pending.'))?.value).toBe('{"aqUserId":58}');
@@ -67,8 +67,10 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
     const wronglyRebound = createAqDatabaseReceiptStore(reopened, { connectionId: policy.connectionId,
       stationId: 'elsewhere', resolveConfirmedEmployee: id => mappings.get(id) });
     expect(() => receiveAqBatch(original, policy, wronglyRebound, now)).toThrow('aq_invalid_storage_scope');
-    expect(receiveAqBatch(request(2, [item, { ...item, title: 'رفض تغيير إنجاز مثبت' }]), policy, store, now))
-      .toMatchObject({ accepted: 0, duplicate: 1, rejected: [{ index: 1, code: 'item_conflict' }] });
+    expect(receiveAqBatch(request(2, [item]), policy, store, now))
+      .toMatchObject({ accepted: 0, duplicates: 1, rejected: [] });
+    expect(receiveAqBatch(request(9, [{ ...item, title: 'رفض تغيير إنجاز مثبت' }]), policy, store, now))
+      .toMatchObject({ accepted: 0, duplicates: 0, rejected: [{ itemId: item.itemId, reason: 'item_conflict' }] });
 
     const alternate = { ...policy, connectionId: 'ist-fixture-B' };
     expect(() => receiveAqBatch(request(1), alternate, store, now)).toThrow();
@@ -76,7 +78,7 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
     const unlinked = reopened.getRow('users', 'employee-b')!;
     reopened.writeRow('users', unlinked.id, { ...unlinked.d, stationId: 'ist-fixture' }, unlinked.p, null);
     expect(receiveAqBatch(original, policy, store, now)).toEqual(receipt);
-    expect(receiveAqBatch(request(3, [unknown]), policy, store, now)).toMatchObject({ accepted: 1, duplicate: 0 });
+    expect(receiveAqBatch(request(3, [unknown]), policy, store, now)).toMatchObject({ accepted: 1, duplicates: 0 });
     const rows = reopened.listMetadataWithPrefix('aq-tasks.phase1.');
     const data = rows.map(row => row.value).join('\n');
     expect(rows.filter(row => row.key.includes('.item.'))).toHaveLength(3);
@@ -111,7 +113,7 @@ it('rolls back a late receipt write failure including accepted item and pending 
     expect(db.listMetadataWithPrefix('aq-tasks.phase1.')).toEqual([]);
     db.setMeta = set;
     expect(receiveAqBatch(request(4, [item, unknown]), policy, store, now))
-      .toMatchObject({ accepted: 1, rejected: [{ index: 1, code: 'unknown_employee' }] });
+      .toMatchObject({ accepted: 1, rejected: [{ itemId: unknown.itemId, reason: 'unknown_employee' }] });
   } finally { fixture.finish(); }
 });
 
@@ -161,7 +163,7 @@ it('serializes the same batch across two independent SQLite writer connections',
       });
     }));
     const [first, second] = await Promise.all(results);
-    expect(first).toMatchObject({ accepted: 1, duplicate: 0 });
+    expect(first).toMatchObject({ accepted: 1, duplicates: 0 });
     expect(second).toEqual(first);
     const entries = fixture.db.listMetadataWithPrefix('aq-tasks.phase1.');
     expect(entries.filter(row => row.key.includes('.item.'))).toHaveLength(1);
@@ -204,7 +206,7 @@ it.skipIf(!postgresUrl)('persists the AQ connection lock and receipt on native P
     expect([lock, storedItem, storedPending, storedReceipt].map(key => existing.getMeta(key))).toEqual([null, null, null, null]);
     existing.setMeta = originalSet;
     const accepted = receiveAqBatch(incoming, policy, make(existing, mappings), now);
-    expect(accepted).toMatchObject({ accepted: 1, duplicate: 0, rejected: [{ index: 1, code: 'unknown_employee' }] });
+    expect(accepted).toMatchObject({ accepted: 1, duplicates: 0, rejected: [{ itemId: pending.itemId, reason: 'unknown_employee' }] });
     expect(existing.getMeta(lock)).toBe('ist-fixture');
     const itemRow = existing.getMeta(storedItem);
     const receiptRow = existing.getMeta(storedReceipt);

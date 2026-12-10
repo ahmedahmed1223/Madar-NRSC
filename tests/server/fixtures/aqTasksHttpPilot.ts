@@ -21,7 +21,8 @@ export type PilotOptions = {
 export type PilotInput =
   { kind: 'ingest'; input: Ingest } |
   { kind: 'inspect'; connections: string[]; batchId: string; itemId: string };
-type Inspect = { itemEmployees: (string | null)[]; receipts: (Receipt | null)[] };
+type StoredReceipt = { batchId: string; accepted: number; duplicate: number; rejected: { index: number; code: string }[] };
+type Inspect = { itemEmployees: (string | null)[]; receipts: (StoredReceipt | null)[] };
 
 export function pilotPostgresUrl(): string {
   const service = process.env.POSTGRES_TEST_URL;

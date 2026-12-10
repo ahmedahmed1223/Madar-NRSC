@@ -3,13 +3,37 @@ import { authenticateBatch, parseBatch, parseItem, validateItem } from './aqTask
 
 type Achievement = NonNullable<ReturnType<typeof parseItem>>;
 type RejectReason = 'invalid_item' | 'invalid_metrics' | 'unknown_employee' | 'item_conflict';
-type Receipt = Readonly<{
+type PersistedReceipt = Readonly<{
   batchId: string;
   accepted: number;
   duplicate: number;
   rejected: ReadonlyArray<{ index: number; code: RejectReason }>;
 }>;
-type StoredReceipt = { fingerprint: string; receipt: Receipt };
+type StoredReceipt = { fingerprint: string; receipt: PersistedReceipt };
+type WireReceipt = Readonly<{
+  batchId: string;
+  accepted: number;
+  duplicates: number;
+  rejected: ReadonlyArray<{ itemId: string; reason: RejectReason }>;
+}>;
+
+const reasons: ReadonlySet<RejectReason> = new Set(['invalid_item', 'invalid_metrics', 'unknown_employee', 'item_conflict']);
+
+function wireReceipt(stored: PersistedReceipt, batchId: string, itemIds: readonly string[]): WireReceipt {
+  if (!stored || stored.batchId !== batchId || !Number.isSafeInteger(stored.accepted) || stored.accepted < 0 ||
+    !Number.isSafeInteger(stored.duplicate) || stored.duplicate < 0 || !Array.isArray(stored.rejected) ||
+    stored.accepted + stored.duplicate + stored.rejected.length !== itemIds.length)
+    throw Error('aq_invalid_persisted_receipt');
+  const rejected: {itemId: string; reason: RejectReason}[] = [];
+  const claimed = new Set<number>();
+  for (const entry of stored.rejected) {
+    if (!entry || !Number.isSafeInteger(entry.index) || !itemIds[entry.index] ||
+      claimed.has(entry.index) || !reasons.has(entry.code)) throw Error('aq_invalid_persisted_receipt');
+    claimed.add(entry.index);
+    rejected.push({ itemId: itemIds[entry.index], reason: entry.code });
+  }
+  return { batchId, accepted: stored.accepted, duplicates: stored.duplicate, rejected };
+}
 
 type ReceiptTransaction = {
   getReceipt(batchId: string): StoredReceipt | undefined;
@@ -54,15 +78,16 @@ export function receiveAqBatch(
   policy: Policy,
   store: AqReceiptStore,
   now: number = Date.now(),
-): Receipt {
+): WireReceipt {
   const fingerprint = authenticateBatch(request, policy, now);
-  const { batchId, items } = parseBatch(request.body);
+  const { batchId, items, itemIds } = parseBatch(request.body);
   const validated = items.map(item => validateItem(item, policy.origin));
   return store.transact(policy.connectionId, transaction => {
     const existing = transaction.getReceipt(batchId);
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new AqBatchConflict();
-      return existing.receipt;
+      // Reproject old index-based storage only against the exact authenticated original bytes.
+      return wireReceipt(existing.receipt, batchId, itemIds);
     }
 
     let accepted = 0;
@@ -96,8 +121,8 @@ export function receiveAqBatch(
       if (pendingEmployee !== undefined) transaction.clearPending(item.itemId);
       accepted++;
     });
-    const receipt: Receipt = {batchId, accepted, duplicate, rejected};
+    const receipt: PersistedReceipt = {batchId, accepted, duplicate, rejected};
     transaction.insertReceipt(batchId, {fingerprint, receipt});
-    return receipt;
+    return wireReceipt(receipt, batchId, itemIds);
   });
 }
