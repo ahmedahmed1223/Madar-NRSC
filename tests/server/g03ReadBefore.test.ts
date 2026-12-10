@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { Pool, type PoolClient } from 'pg';
+import { expect, it, vi } from 'vitest';
 import { PostgresCommandTimeout } from '../../src/server/postgres/deadline';
 import { PostgresReadPool } from '../../src/server/postgres/readPool';
 import { assertOwnedCluster, fixtureOptIn } from './g03DomainGuard';
@@ -67,3 +68,48 @@ it.skipIf(keys.every(key => process.env[key] === undefined))('uses one absolute 
     } finally { commandMayStart.open(); await slow.drained; }
   } finally { occupying.open(); commandMayStart.open(); await reader.close(); }
 }, 10000);
+
+const unusedUrl = 'postgresql://unused:unused@127.0.0.1:1/unused';
+
+it('keeps absolute admission occupied when normal connection return is not certified', async () => {
+  const release = vi.fn(() => { throw new Error('synthetic pool return failure'); });
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  const client = { query, release } as unknown as PoolClient;
+  const checkout = vi.spyOn(Pool.prototype, 'connect').mockImplementation(() => Promise.resolve(client));
+  const reader = new PostgresReadPool(unusedUrl, 'public', 1);
+  const read = vi.fn().mockResolvedValue('read complete');
+  try {
+    const first = reader.readBefore(read, performance.now()+1000);
+    const [result, drained] = await Promise.allSettled([first.result, first.drained]);
+    expect(query.mock.calls.at(-1)).toEqual(['COMMIT']);
+    expect(release.mock.calls).toEqual([[false]]);
+    expect(drained).toMatchObject({ status: 'rejected', reason: { message: 'Read connection could not be returned to the pool' } });
+    expect(result).toMatchObject({ status: 'rejected', reason: { message: 'Read connection could not be returned to the pool' } });
+    const second = reader.readBefore(read, performance.now()+1000);
+    await expect(second.result).rejects.toThrow('Absolute-budget read already pending');
+    await second.drained;
+    expect(checkout).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally { checkout.mockRestore(); await reader.close(); }
+});
+
+it('reuses admission after a certified return, including an ordinary read error', async () => {
+  const release = vi.fn();
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  const client = { query, release } as unknown as PoolClient;
+  const checkout = vi.spyOn(Pool.prototype, 'connect').mockImplementation(() => Promise.resolve(client));
+  const reader = new PostgresReadPool(unusedUrl, 'public', 1);
+  const queryFailure = new Error('synthetic read callback failure');
+  try {
+    const first = reader.readBefore(async () => { throw queryFailure; }, performance.now()+1000);
+    await expect(first.result).rejects.toBe(queryFailure);
+    await first.drained;
+    expect(query.mock.calls.at(-1)).toEqual(['ROLLBACK']);
+    const next = reader.readBefore(async () => 'next', performance.now()+1000);
+    await expect(next.result).resolves.toBe('next');
+    await next.drained;
+    expect(query.mock.calls.at(-1)).toEqual(['COMMIT']);
+    expect(checkout).toHaveBeenCalledTimes(2);
+    expect(release.mock.calls).toEqual([[false], [false]]);
+  } finally { checkout.mockRestore(); await reader.close(); }
+});
