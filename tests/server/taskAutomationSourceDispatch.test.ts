@@ -11,7 +11,9 @@ const probe = (db: NewsroomDatabase) =>
 		.listCollection("auditLogs")
 		.filter((r) => r.d.actionType === "TASK_AUTOMATION_ESCALATION_AUDIT");
 const journal = (db: NewsroomDatabase) =>
-	db.listMetadataWithPrefix("task_rule_source_dispatch:v1:");
+	db
+		.listMetadataWithPrefix("task_rule_source_dispatch:v1:")
+		.sort((left, right) => left.key.localeCompare(right.key));
 
 async function fixture(server: Awaited<ReturnType<typeof createTestServer>>) {
 	const { db, app } = server;
