@@ -18,6 +18,7 @@ import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
+import { chatEntriesRouter } from './chatEntriesRouter';
 import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
@@ -47,7 +48,6 @@ import { createRateLimiter } from './rateLimit';
 import { changeBus, createRevCoalescer, MAX_OPS_PER_REQUEST, SyncService } from './sync';
 import { canRead } from './policy';
 import { assignedWorkOnly } from '../shared/assignedWork';
-import { canPinAnnouncement, canonicalMessageChannel } from '../shared/chat';
 import { departmentsOf } from '../shared/departments';
 import { generateBulletinMosXml, generateEpisodeMosXml } from './mos';
 import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
@@ -122,7 +122,7 @@ import { canOpenScreen } from '../shared/screens';
 import { findUserRole } from '../shared/rbac';
 import { createAppUpdates } from './appUpdates';
 import { isNewerVersion, type AppUpdateStatus } from '../shared/appUpdates';
-import { CHAT_UPLOAD_TYPES, canReadMessage, isInlineChatType, parseChannel } from '../shared/chat';
+import { CHAT_UPLOAD_TYPES, canReadMessage, isInlineChatType, messageChannelVariants, parseChannel } from '../shared/chat';
 import type { CollectionName, SyncOp } from '../shared/collections';
 import { mayManageTemplate, publishedWorkflow, type PublishedWorkflow } from '../shared/workflowPublication';
 import { CardMergeError, cardMergeCandidates } from './cardConsolidation';
@@ -610,35 +610,20 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     if (assignedWorkOnly(req.auth!.can)) throw new HttpError(403, 'المراسلات غير متاحة لهذا الحساب');
     const channel = String(req.query.channel || '');
     const before = String(req.query.before || '');
-    if (!parseChannel(channel) || !Number.isFinite(Date.parse(before))) throw new HttpError(400, 'طلب غير صالح');
-    const messages = db.messagesBefore(channel, before, 60).filter((m) => canReadMessage(m, req.auth!.user.id));
+    const beforeId = typeof req.query.beforeId === 'string' ? req.query.beforeId : '';
+    const parsed = parseChannel(channel, departmentsOf(db.getRow('settings', 'singleton')?.d));
+    if (!parsed || !Number.isFinite(Date.parse(before)) || (beforeId && !ENTITY_ID_PATTERN.test(beforeId))) throw new HttpError(400, 'طلب غير صالح');
+    const me = req.auth!.user.id;
+    const messages = parsed.kind === 'dm' && !parsed.userIds.includes(me) ? [] :
+      db.chatSearchRows(messageChannelVariants(channel), { timestamp: before, id: beforeId }, 60,
+        parsed.kind === 'group' ? me : undefined).filter(m => canReadMessage(m, me));
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, data: messages.reverse() });
   });
 
   app.use('/api/v1/chat', chatSearchRouter(db, (status, message) => new HttpError(status, message)));
 
-  app.post('/api/v1/chat/pin', requireAuth, requireModule('messaging'), (req, res) => {
-    const auth = req.auth!;
-    const { channel, messageId, remove } = req.body ?? {};
-    if (typeof channel !== 'string' || typeof messageId !== 'string' || typeof remove !== 'boolean') throw new HttpError(400, 'طلب تثبيت غير صالح');
-    const departmentList = departmentsOf(db.getRow('settings', 'singleton')?.d);
-    if (assignedWorkOnly(auth.can) || !canPinAnnouncement(channel, auth.user.id, departmentList, auth.can('tasks.intercom_broadcast') || auth.can('system.settings'))) {
-      throw new HttpError(403, 'صلاحياتك لا تسمح بتثبيت بلاغات هذه القناة');
-    }
-    const current = db.getRow('chatPins', channel);
-    if (remove) {
-      if (current?.d.messageId !== messageId) throw new HttpError(409, 'تغيّر البلاغ المثبّت');
-      db.deleteRow('chatPins', channel, auth.user.id);
-    } else {
-      const message = db.getRow('messages', messageId)?.d;
-      if (!message || canonicalMessageChannel(message.channel) !== channel || !canReadMessage(message, auth.user.id)) throw new HttpError(404, 'رسالة القناة غير متاحة');
-      const excerpt = (message.text || message.ref?.title || message.attachments?.[0]?.name || 'رسالة').slice(0, 350);
-      db.writeRow('chatPins', channel, { id: channel, messageId, excerpt }, 0, auth.user.id);
-    }
-    changeBus.emit('rev', db.currentRev());
-    res.json({ success: true });
-  });
+  app.use('/api/v1/chat', chatEntriesRouter(db, () => changeBus.emit('rev', db.currentRev()), (status, message) => new HttpError(status, message)));
 
   // --- Data synchronisation -------------------------------------------------
 

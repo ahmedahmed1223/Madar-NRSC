@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { splitMessageFocus } from '../../src/shared/chat';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from '../../src/services/router';
 
 describe('screen ⇄ address mapping', () => {
+  it('round-trips precise private and group message notification targets', () => {
+    for (const channel of ['dm:usr-2:usr-3', 'grp:desk-night', 'desk-local-custom']) {
+      const focusId = channel + '/entry/msg-assigned-1';
+      const path = '/messages/' + encodeURIComponent(channel) + '/entry/msg-assigned-1';
+      expect(parsePath(path)).toEqual({ view: 'messages', id: focusId });
+      expect(routeToPath({ nav: 'messages', focusId })).toBe(path);
+    }
+    expect(parsePath('/messages/dm%3Ausr-2%3Ausr-3/entry/%2Fprivate').id).toBe('dm:usr-2:usr-3');
+    expect(splitMessageFocus('dm:usr-2:usr-3/entry/msg-assigned-1').messageId).toBeUndefined();
+  });
   it('gives every screen and item its own address', () => {
     expect(routeToPath({ nav: 'dashboard' })).toBe('/');
     expect(routeToPath({ nav: 'settings' })).toBe('/settings');

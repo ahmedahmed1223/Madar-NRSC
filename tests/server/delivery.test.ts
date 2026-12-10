@@ -105,15 +105,20 @@ describe('notification delivery', () => {
         message: 'Private message', linkUrl, urgent, category: 'message',
       });
       const path = '/messages/grp%3Adelivery-test';
+      const target = path + '/entry/known-group-message';
+      server.db.writeRow('messages', 'known-group-message', {
+        id: 'known-group-message', channel: 'grp:delivery-test', userId: 'usr-1', to: ['usr-1', 'usr-6'], text: 'Private message',
+      }, 0, 'usr-1');
       const first = add('usr-6', path);
       expect((await deliverPending(server.db, server.config)).push).toBe(1);
-      const ids = [first, add('usr-6', path), add('usr-1', path),
+      const ids = [first, add('usr-6', target), add('usr-1', path),
         add('usr-6', '/messages/dm%3Ausr-1%3Ausr-6'), add('usr-6', path, true),
         add('usr-6', path + '/entry/item'), add('usr-6', '/messages/dm%3Ausr-1%3Ausr-2')];
       expect(await deliverPending(server.db, server.config)).toMatchObject({ push: ids.length - 3, skipped: 2 });
       const payloads = push.mock.calls.map(call => JSON.parse(call[1] as string));
       expect(payloads[0]).toMatchObject({ grouped: true, url: '/?open=' + encodeURIComponent(path) });
       expect(payloads[0].tag).toBe(payloads[1].tag);
+      expect(payloads[1].url).toBe('/?open=' + encodeURIComponent(target));
       expect(payloads[2].tag).not.toBe(payloads[0].tag);
       expect(payloads[3].tag).not.toBe(payloads[0].tag);
       expect(payloads[3].grouped).toBe(true);

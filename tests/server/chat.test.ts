@@ -2,7 +2,7 @@ import { pngFixture } from '../uploadFixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
-import { dmChannel, groupChannel, stationChannel } from '../../src/shared/chat';
+import { dmChannel, groupChannel, messageEntryPath, stationChannel } from '../../src/shared/chat';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 const H = { 'X-NRCS-Client': 'web' };
@@ -39,6 +39,64 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 
+it('opens older private messages independently and shares reactions and pins only with participants', async () => {
+  const channel = dmChannel('usr-3', 'usr-6');
+  const messageIds = ['msg-night-01', 'msg-night-02', 'msg-night-03'];
+  for (const id of messageIds) {
+    server.db.writeRow('messages', id, {
+      id, channel, text: 'متابعة مناوبة سابقة', userId: 'usr-3', to: ['usr-3', 'usr-6'],
+      timestamp: '2026-11-25T08:00:00.000Z',
+    }, 0, 'usr-3');
+  }
+  const entry = (agent: request.Agent, id: string) => agent.get('/api/v1/chat/entry/' + id).query({ channel });
+  for (const id of messageIds) {
+    const response = await entry(reporter, id).expect(200);
+    expect(response.body.data.map((message: { id: string }) => message.id)).toEqual(messageIds);
+    expect(response.headers['cache-control']).toContain('no-store');
+  }
+  await entry(editor, messageIds[1]).expect(404);
+  const reaction = (agent: request.Agent, value: string | null) =>
+    agent.put('/api/v1/chat/entry/' + messageIds[1] + '/reaction').set(H).send({ channel, reaction: value });
+  await reaction(editor, 'like').expect(404);
+  await reaction(reporter, 'unknown').expect(400);
+  await reaction(reporter, 'like').expect(200);
+  await reaction(reporter, 'like').expect(200);
+  await reaction(journalist, 'heart').expect(200);
+  expect((await entry(reporter, messageIds[1])).body.data[1].reactions).toEqual({ 'usr-3': 'heart', 'usr-6': 'like' });
+  await reaction(reporter, null).expect(200);
+  expect((await entry(journalist, messageIds[1])).body.data[1].reactions).toEqual({ 'usr-3': 'heart' });
+
+  const pin = (agent: request.Agent, id: string, remove = false) =>
+    agent.post('/api/v1/chat/pin').set(H).send({ channel, messageId: id, remove });
+  await pin(editor, messageIds[1]).expect(404);
+  await pin(reporter, messageIds[1]).expect(200);
+  expect(await visible(journalist, 'chatPins')).toEqual(expect.arrayContaining([expect.objectContaining({ id: channel, messageId: messageIds[1] })]));
+  expect((await visible(editor, 'chatPins')).some((row: { id: string }) => row.id === channel)).toBe(false);
+  const since = (await editor.get('/api/v1/data')).body.rev;
+  await pin(journalist, messageIds[2]).expect(200);
+  await pin(reporter, messageIds[1], true).expect(409);
+  const participantRev = (await reporter.get('/api/v1/data')).body.rev;
+  await pin(journalist, messageIds[2], true).expect(200);
+  const participant = (await reporter.get('/api/v1/data/changes').query({ since: participantRev }).expect(200)).body;
+  const unpinned = participant.changes.find((row: { c: string; id: string }) => row.c === 'chatPins' && row.id === channel);
+  expect(unpinned).toMatchObject({ deleted: true });
+  expect(unpinned.d).toBeUndefined();
+  const observer = (await editor.get('/api/v1/data/changes').query({ since }).expect(200)).body;
+  expect(observer.changes.some((row: { c: string; id: string }) => row.c === 'chatPins' && row.id === channel)).toBe(false);
+});
+
+it('accepts a local sticker and refuses forged reactions or unregistered stickers', async () => {
+  const ok = (await send(journalist, 'msg-sticker-handoff', {
+    channel: dmChannel('usr-3', 'usr-9'), text: '', stickerId: 'received', reactions: { 'usr-9': 'like' },
+  })).body.results[0];
+  expect(ok.ok).toBe(true);
+  expect(server.db.getRow('messages', 'msg-sticker-handoff')?.d).toMatchObject({ stickerId: 'received' });
+  expect(server.db.getRow('messages', 'msg-sticker-handoff')?.d.reactions).toBeUndefined();
+  expect((await send(journalist, 'msg-sticker-unregistered', {
+    channel: 'general', text: '', stickerId: 'https://example.test/arbitrary-file',
+  })).body.results[0].ok).toBe(false);
+});
+
 describe('direct messages', () => {
   const channel = dmChannel('usr-2', 'usr-3');
 
@@ -65,16 +123,17 @@ describe('direct messages', () => {
   });
 
   it('notify the other person once per conversation until they read it', async () => {
-    const mine = () => server.db.listCollection('notifications').map((r) => r.d).filter((n) => n.userId === 'usr-3' && n.linkUrl === `/messages/${encodeURIComponent(channel)}`);
+    const mine = () => server.db.listCollection('notifications').map((r) => r.d).filter((n) =>
+      n.userId === 'usr-3' && n.linkUrl.startsWith('/messages/' + encodeURIComponent(channel) + '/entry/'));
     expect(mine()).toHaveLength(1);
-    expect(mine()[0]).toMatchObject({ category: 'message' });
+    expect(mine()[0]).toMatchObject({ category: 'message', linkUrl: messageEntryPath(channel, 'msg-dm-1') });
     expect(mine()[0].title).toContain('رسالة من');
     await send(editor, 'msg-dm-3', { channel, text: 'رسالة ثانية' });
     expect(mine()).toHaveLength(1);
     // An urgent message always gets through.
     await send(editor, 'msg-dm-urgent', { channel, text: 'الضيف اعتذر', isUrgent: true });
     expect(mine()).toHaveLength(2);
-    expect(mine().some((n) => n.urgent)).toBe(true);
+    expect(mine().some((n) => n.urgent && n.linkUrl === messageEntryPath(channel, 'msg-dm-urgent'))).toBe(true);
   });
 
   it('stay immutable', async () => {
@@ -116,6 +175,10 @@ describe('groups', () => {
     expect((await send(reporter, 'msg-g-x', { channel, text: 'لست عضواً' })).body.results[0].ok).toBe(false);
     expect((await send(journalist, 'msg-g-1', { channel, text: 'قبل انضمام المراسلة' })).body.results[0].ok).toBe(true);
     expect(server.db.getRow('messages', 'msg-g-1')!.d.to).toEqual(['usr-2', 'usr-3']);
+    const pin = (agent: request.Agent, remove = false) => agent.post('/api/v1/chat/pin').set(H).send({ channel, messageId: 'msg-g-1', remove });
+    await pin(journalist).expect(403);
+    await pin(editor).expect(200);
+    expect((await visible(journalist, 'chatPins')).some((item: { id: string }) => item.id === channel)).toBe(true);
 
     // The owner adds the reporter: she reads what comes next, not what came before.
     const row = server.db.getRow('conversations', 'cnv-1')!;
@@ -124,6 +187,9 @@ describe('groups', () => {
     await send(editor, 'msg-g-2', { channel, text: 'أهلاً بالمراسلة' });
     const hers = (await visible(reporter, 'messages')).filter((m: any) => m.channel === channel).map((m: any) => m.id);
     expect(hers).toEqual(['msg-g-2']);
+    expect((await visible(reporter, 'chatPins')).some((item: { id: string }) => item.id === channel)).toBe(false);
+    await reporter.get('/api/v1/chat/entry/msg-g-1').query({ channel }).expect(404);
+    await pin(editor, true).expect(200);
     const note = server.db.listCollection('notifications').map((r) => r.d).find((n) => n.userId === 'usr-6' && String(n.linkUrl).startsWith('/messages/'));
     expect(note.title).toContain('تغطية غزة');
   });

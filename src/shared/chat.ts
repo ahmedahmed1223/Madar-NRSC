@@ -50,6 +50,8 @@ export interface ChatPin {
   id: string;
   messageId: string;
   excerpt: string;
+  /** Audience retained from the source message for a shared private pin. */
+  to?: string[];
 }
 
 export function canPinAnnouncement(channel: string, userId: string, departments: readonly Department[], canBroadcast: boolean): boolean {
@@ -62,11 +64,42 @@ export function publicMessageOrigin(channel: string, id: string) {
   return (kind === 'general' || kind === 'department' || kind === 'station') && ENTITY_ID_PATTERN.test(id);
 }
 
-export const messageEntryPath = (channel: string, id: string) => `/messages/${encodeURIComponent(channel)}/entry/${encodeURIComponent(id)}`;
+/** Syntax only. The server authorizes the conversation and source message. */
+export const isMessageEntryAddress = (channel: string, id: string) =>
+  /^[A-Za-z0-9_.:-]{1,250}$/.test(channel) && channel !== '.' && channel !== '..' &&
+  ENTITY_ID_PATTERN.test(id) && id !== '.' && id !== '..';
+export const messageThreadPath = (channel: string) => `/messages/${encodeURIComponent(channel)}`;
+export const messageEntryPath = (channel: string, id: string) => `${messageThreadPath(channel)}/entry/${encodeURIComponent(id)}`;
 
-export function splitMessageFocus(focus: string | null | undefined) {
+export function isMessageThreadLink(path: unknown, channel: string): boolean {
+  const thread = messageThreadPath(channel);
+  return typeof path === 'string' && (path === thread || path.startsWith(thread + '/entry/'));
+}
+
+export const CHAT_REACTIONS = {
+  like: 'إعجاب', heart: 'أحببتها', thanks: 'شكرًا', applaud: 'تصفيق', laugh: 'ضحك',
+} as const;
+export type ChatReaction = keyof typeof CHAT_REACTIONS;
+export const isChatReaction = (value: unknown): value is ChatReaction =>
+  typeof value === 'string' && Object.hasOwn(CHAT_REACTIONS, value);
+
+export const CHAT_STICKERS = {
+  received: 'وصلت', great: 'عمل رائع', thanks: 'شكرًا', following: 'أتابع', done: 'تم', onIt: 'عليها الآن',
+} as const;
+export type ChatSticker = keyof typeof CHAT_STICKERS;
+export const isChatSticker = (value: unknown): value is ChatSticker =>
+  typeof value === 'string' && Object.hasOwn(CHAT_STICKERS, value);
+export const chatStickerLabel = (value: unknown) => isChatSticker(value) ? CHAT_STICKERS[value] : '';
+
+export function splitChatEntryFocus(focus: string | null | undefined) {
   const [channel, target, ...rest] = focus?.split('/entry/') ?? [];
-  return { channel, messageId: target && !rest.length && publicMessageOrigin(channel, target) ? target : undefined };
+  return { channel, messageId: target && !rest.length && isMessageEntryAddress(channel, target) ? target : undefined };
+}
+
+/** Public source links can be persisted in shared tasks; private notification links stay in chat. */
+export function splitMessageFocus(focus: string | null | undefined) {
+  const { channel, messageId } = splitChatEntryFocus(focus);
+  return { channel, messageId: messageId && publicMessageOrigin(channel, messageId) ? messageId : undefined };
 }
 
 export interface ChatAttachment {
@@ -136,6 +169,9 @@ export interface ChatMessage {
   id: string;
   channel: string;
   text: string;
+  stickerId?: ChatSticker;
+  /** Set through the dedicated endpoint. Each colleague has one reaction per message. */
+  reactions?: Record<string, ChatReaction>;
   attachments?: ChatAttachment[];
   ref?: ChatRef;
   isUrgent?: boolean;
@@ -183,7 +219,8 @@ export function messageError(message: any): string | null {
     if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS) return `الحد الأقصى ${MAX_ATTACHMENTS} مرفقات في الرسالة`;
     if (attachments.some((a) => !a || typeof a.id !== 'string' || !ID.test(a.id)) || new Set(attachments.map((a) => a.id)).size !== attachments.length) return 'مرفق غير صالح';
   }
-  if (!message.text.trim() && !(attachments || []).length) return 'اكتب رسالة أو أرفق ملفاً';
+  if (message.stickerId !== undefined && (!isChatSticker(message.stickerId) || message.text.trim() || attachments?.length || message.ref)) return 'الملصق غير صالح';
+  if (!message.text.trim() && !(attachments || []).length && !message.stickerId) return 'اكتب رسالة أو أرفق ملفاً';
   if (message.ref !== undefined && message.ref !== null) {
     const ref = message.ref;
     if (!ref || !CHAT_REF_KINDS.some((k) => k.id === ref.kind) || typeof ref.id !== 'string' || !/^[A-Za-z0-9_.:\-]{1,128}$/.test(ref.id) || typeof ref.title !== 'string' || !ref.title.trim() || ref.title.length > 300) return 'الإشارة إلى المادة غير صالحة';

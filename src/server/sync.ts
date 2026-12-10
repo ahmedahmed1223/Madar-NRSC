@@ -195,6 +195,7 @@ export class SyncService {
     }
     // A changed assigned-work scope prompts a fresh bootstrap; no hidden IDs travel as tombstones.
     if (row.deleted && assignedWorkOnly(auth.can)) return false;
+    if (row.deleted && row.c === 'chatPins') return canRead(auth, row.c, this.db.chatPinTombstone(row.id), this.lookup);
     if (row.deleted && row.c === 'tasks' && auth.departmentTaskMembers?.()) return false;
     if (row.deleted) {
       const module = moduleForRecord(row.c, row.id, row.d, id => !!this.lookup('episodes', id));

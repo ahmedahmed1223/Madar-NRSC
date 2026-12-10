@@ -44,7 +44,7 @@ import { mayManageTemplate, publishedWorkflow, templateScope } from '../shared/w
 import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
 import { permissionTargetRestriction } from '../shared/permissionsWorkspace';
-import { canReadMessage, chatReadsError, conversationChangeError, sendError, splitMessageFocus } from '../shared/chat';
+import { canReadMessage, chatReadsError, conversationChangeError, parseChannel, sendError, splitMessageFocus } from '../shared/chat';
 import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
 import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
@@ -1589,6 +1589,15 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       if (!publishedWorkflow(data)) return false;
       return scope === 'shared' ? WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view)
         : workflowAccess(auth.user, scope, legacy).view;
+    }
+    case 'chatPins': {
+      const channel = parseChannel(data?.id, departmentsOf(lookup?.('settings', 'singleton')));
+      if (!channel) return false;
+      if (channel.kind === 'group') {
+        const group = lookup?.('conversations', channel.id);
+        if (!group?.memberIds?.includes(auth.user.id) || group.deletedAt) return false;
+      }
+      return canReadMessage({ channel: data.id, to: data.to }, auth.user.id);
     }
     case 'messages':
       return canReadMessage(data, auth.user.id);
