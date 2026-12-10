@@ -141,6 +141,10 @@ jobs:
           POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
+      - name: WebKit offline work log and reconnect
+        run: >-
+          npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts
+          --grep 'remembered employee|prepares the workspace at sign-in'
       - run: npm run test:e2e:work-controls
       - name: Build the release container and verify persistent startup
         env:

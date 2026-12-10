@@ -50,6 +50,11 @@ jobs:
           POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
+      - name: WebKit offline work log and reconnect
+        if: matrix.shard == 1
+        run: >-
+          npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts
+          --grep 'remembered employee|prepares the workspace at sign-in'
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
