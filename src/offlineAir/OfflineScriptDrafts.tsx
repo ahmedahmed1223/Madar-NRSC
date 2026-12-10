@@ -1,20 +1,10 @@
 import { useEffect, useState } from 'react';
 import { OFFLINE_EPISODE_DRAFT_LIMIT, type OfflineAirPacket } from '../shared/offlineAir';
-import { isLockActive, type EntityRow } from '../shared/collections';
+import type { EntityRow } from '../shared/collections';
 import { OfflineLocalStateConflict } from '../services/offlineAirStore';
 import { plainText } from '../shared/bulletins';
+import { acquireOfflineDraftLease, OfflineDraftHttpError, readOfflineDraftTarget, releaseOfflineDraftLease, submitOfflineDraft, type RemoteDraftRow } from './offlineDraftTransport';
 export interface OfflineScriptDraft { segmentId: string; baseline: string; script: string; baseV: number; collection: 'episodes' | 'bulletinStories'; id: string; }
-type RemoteDraftRow = {
-  c: OfflineScriptDraft['collection'];
-  id: string;
-  v: number;
-  d: { script?: string; rundown?: { id: string; scriptText?: string; script?: string }[] };
-};
-
-class OfflineDraftHttpError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
-}
-
 function episodeScript(row: RemoteDraftRow, segmentId: string): string | undefined {
   const segment = row.d.rundown?.find(segment => segment.id === segmentId);
   return segment && (segment.scriptText ?? segment.script ?? '');
@@ -64,33 +54,11 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     setConsent(false);
     setApplied(null);
   }
-  async function request(url: string, body?: unknown) {
-    const response = await fetch(url, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
-      ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body) } : {}),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new OfflineDraftHttpError(result.error || 'تعذر الاتصال بالخادم', response.status);
-    return result;
-  }
-
-  async function readRemoteDraft(collection: OfflineScriptDraft['collection'], id: string): Promise<RemoteDraftRow> {
-    const scope = new URLSearchParams({ userId: packet.userId, dbId: packet.dbId });
-    const result = await request('/api/v1/air-offline/draft-target/' + collection + '/' + encodeURIComponent(id) + '?' + scope);
-    const row = result.row;
-    if (result.dbId !== packet.dbId || result.userId !== packet.userId) throw new Error('تغير المستخدم أو قاعدة البيانات');
-    if (!row || row.c !== collection || row.id !== id || !Number.isSafeInteger(row.v) || !row.d) {
-      throw new Error('تعذر التحقق من نسخة الخادم');
-    }
-    return row;
-  }
-
   async function compare() {
     if (!base || base.collection === 'bulletins' || !candidates.length || oversized) return;
     setBusy(true); setError(''); invalidateComparison();
     try {
-      const row = await readRemoteDraft(base.collection, base.id);
+      const row = await readOfflineDraftTarget(packet, base.collection, base.id);
       if (matchesReviewedEpisodeScripts(row, candidates)) {
         setApplied('verified');
         setSaved(false);
@@ -110,46 +78,21 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     let local: ReturnType<typeof beginEpisodeApply> | undefined;
     try {
       if (isEpisode) local = beginEpisodeApply(comparison.reviewed);
-      await local?.assertCurrent();
-      const lockId = `${first.collection}:${first.id}`;
-      const me = await request('/api/v1/auth/me');
-      if (me.user?.id !== packet.userId) throw new Error('تغير المستخدم أثناء المقارنة؛ لم تطبق المسودة');
-      await local?.assertCurrent();
-      const bootstrap = await request('/api/v1/data');
-      await local?.assertCurrent();
-      if (bootstrap.dbId !== packet.dbId) throw new Error('تغيرت قاعدة البيانات');
-      const existing = bootstrap.collections.editLocks.find((row: any) => row.id === lockId);
-      if (isEpisode && isLockActive(existing?.d)) {
-        throw new Error('الحلقة مفتوحة للتحرير في نافذة أو لدى زميل. أغلق التحرير هناك ثم أعد المقارنة.');
-      }
-      if (!isEpisode && existing?.d.userId !== packet.userId && Date.parse(existing?.d.expiresAt || '') > Date.now()) throw new Error('المادة قيد التحرير لدى زميل؛ لم يتم الاستيلاء على قفله');
-      const locks = await request('/api/v1/data/sync', { syncScope, ops: [{
-        c: 'editLocks', op: 'upsert', id: lockId,
-        ...(isEpisode ? { baseV: existing?.v ?? 0 } : existing ? { baseV: existing.v } : {}),
-        d: { id: lockId, collection: first.collection, entityId: first.id, heartbeat: Date.now() },
-      }] });
-      const acquired = locks.results?.[0];
-      if (!acquired?.ok) throw new Error(acquired?.message || 'تعذر الحصول على قفل التحرير');
-      const returned = acquired.row;
-      if (locks.dbId !== packet.dbId || !returned || returned.id !== lockId || returned.d?.userId !== packet.userId || !Number.isSafeInteger(returned.v)) {
-        throw new Error('لم يؤكد الخادم قفل التحرير');
-      }
-      lease = returned;
+      lease = await acquireOfflineDraftLease(syncScope, first.collection, first.id, local?.assertCurrent);
       await local?.assertCurrent();
       const change = isEpisode ? {
         collection: first.collection, id: first.id, baseV: first.baseV, lockV: lease!.v,
         segments: comparison.reviewed.map(({ segmentId, script }) => ({ segmentId, script })),
       } : first;
       try {
-        const acknowledgement = await request('/api/v1/air-offline/apply-draft', { ...change, ...syncScope });
-        if (acknowledgement?.success !== true || acknowledgement.result?.ok !== true) throw new Error('تعذر تأكيد نتيجة التطبيق');
+        await submitOfflineDraft(syncScope, change);
       } catch (error) {
         if (!isEpisode || (error instanceof OfflineDraftHttpError && error.status < 500)) throw error;
         // A connection failure can occur after commit. Verify by reading, without repeating the write.
         invalidateComparison();
         try {
           await local?.assertCurrent();
-          const row = await readRemoteDraft(first.collection, first.id);
+          const row = await readOfflineDraftTarget(packet, first.collection, first.id);
           await local?.assertCurrent();
           if (matchesReviewedEpisodeScripts(row, comparison.reviewed)) {
             setApplied('verified');
@@ -168,10 +111,7 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     } catch (error: any) { setError(error.message); if (isEpisode) setConsent(false); }
     finally {
       try {
-        if (lease) {
-          const release = await request('/api/v1/data/sync', { syncScope, ops: [{ c: 'editLocks', op: 'delete', id: lease.id, baseV: lease.v }] });
-          if (!release.results?.[0]?.ok) throw new Error();
-        }
+        if (lease) await releaseOfflineDraftLease(syncScope, lease);
       } catch {
         setError(previous => [previous, 'لم يُؤكد رفع القفل. راجع حالة التحرير قبل المحاولة مجددًا.'].filter(Boolean).join(' '));
       } finally {

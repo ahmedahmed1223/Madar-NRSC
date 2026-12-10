@@ -228,7 +228,7 @@ const SETTING_LABELS: Record<string, string> = {
   organizationName: 'اسم المؤسسة', organizationNameEn: 'الاسم بالإنجليزية', primaryChannelName: 'القناة الرئيسية', defaultTimezone: 'المنطقة الزمنية',
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
   breakingDurationHours: 'مدة العاجل', newsTemplates: 'قوالب الأخبار', cardStepTypes: 'أنواع مهام البطاقات', setup: 'الإعداد السريع',
-  storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'التعديل المحلي على الهواء',
+  storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'تعديل النصوص وموجز الحلقة دون اتصال',
   moduleAccess: 'إتاحة الوحدات', colorPalette: 'ألوان الواجهة',
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };

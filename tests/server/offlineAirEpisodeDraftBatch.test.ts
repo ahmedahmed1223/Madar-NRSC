@@ -145,3 +145,63 @@ it('does not disclose the current scripts to a reconciliation from a previous ac
   const current = await target(body.userId, body.dbId).expect(200);
   expect(current.body).toMatchObject({ row: { id: episode.id, v: episode.v }, userId: body.userId, dbId: body.dbId });
 });
+
+
+it('downloads an editable preparation brief and applies only the selected brief fields', async () => {
+  const { admin, db, episode, body, post, acquire } = await prepare();
+  const packet = await admin.get('/api/v1/air-offline/packet/' + episode.id).expect(200);
+  expect(packet.body.packet.episodeBrief).toEqual(episode.d.brief);
+  const { segments: _segments, ...target } = body;
+  const reviewed = { ...target, brief: { idea: 'فكرة محرّرة دون اتصال', sources: 'المصادر التي راجعها المنتج' } };
+  const oldLease = await acquire();
+  const validLease = await acquire();
+  expect((await post({ ...reviewed, lockV: oldLease })).status).toBe(409);
+  expect((await post({ ...reviewed, lockV: validLease, status: 'ON_AIR' })).status).toBe(400);
+  const beforeAir = db.getRow('onAir', episode.id);
+  await post({ ...reviewed, lockV: validLease }).expect(200);
+  const changed = db.getRow('episodes', episode.id)!;
+  expect(changed.d).toEqual({ ...episode.d, brief: { ...episode.d.brief, ...reviewed.brief } });
+  expect(changed.v).toBe(episode.v + 1);
+  expect(db.getRow('onAir', episode.id)).toEqual(beforeAir);
+  await post({ ...reviewed, lockV: validLease }).expect(409);
+});
+
+it('retains the saved brief when the episode revision changed after download', async () => {
+  const { db, episode, body, post, acquire } = await prepare();
+  const { segments: _segments, ...target } = body;
+  const changed = db.writeRow('episodes', episode.id, { ...episode.d, brief: { message: 'رسالة حفظها زميل' } }, episode.p, null);
+  const lockV = await acquire();
+  await post({ ...target, brief: { message: 'مسودة قديمة' }, lockV }).expect(409);
+  expect(db.getRow('episodes', episode.id)).toEqual(changed);
+});
+
+
+it('denies stale preparation authority even if the author can still edit rundown scripts', async () => {
+  const { admin, db, episode, body, post, acquire } = await prepare('usr-4');
+  const producer = db.getRow('users', body.userId)!;
+  db.writeRow('users', producer.id, { ...producer.d, customPermissions: ['episodes.edit', 'rundown.edit'] }, producer.p, null);
+  const packet = () => admin.get('/api/v1/air-offline/packet/' + episode.id).expect(200);
+  expect((await packet()).body.packet.episodeBrief).toBeDefined();
+  const { segments: _segments, ...target } = body;
+  const lockV = await acquire();
+  db.writeRow('users', producer.id, {
+    ...producer.d, customPermissions: ['episodes.view', 'rundown.edit', '!episodes.edit'],
+  }, producer.p, null);
+  const downgraded = (await packet()).body.packet;
+  expect(downgraded.canEdit).toBe(true);
+  expect(downgraded.episodeBrief).toBeUndefined();
+  await post({ ...target, brief: { idea: 'مسودة أُنشئت قبل سحب الصلاحية' }, lockV }).expect(403);
+  expect(db.getRow('episodes', episode.id)).toEqual(episode);
+});
+
+it('refuses a preparation update if the episode is airing at confirmation', async () => {
+  const { admin, db, episode, body, post, acquire } = await prepare();
+  const { segments: _segments, ...target } = body;
+  const lockV = await acquire();
+  const live = db.writeRow('onAir', episode.id, { id: episode.id, episodeId: episode.id, status: 'LIVE' }, 0, null);
+  const packet = await admin.get('/api/v1/air-offline/packet/' + episode.id).expect(200);
+  expect(packet.body.packet.episodeBrief).toBeUndefined();
+  await post({ ...target, brief: { idea: 'موجز لا يطبق أثناء البث' }, lockV }).expect(409);
+  expect(db.getRow('episodes', episode.id)).toEqual(episode);
+  expect(db.getRow('onAir', episode.id)).toEqual(live);
+});

@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Play, Pause, ChevronLeft, ChevronRight, Lock, Download } from 'lucide-react';
 import { listPacketMetadata, unlockPacket, saveLocalState, exportEncryptedPacket, readLocalStateRevision, OfflineLocalStateConflict, type OfflinePacketMetadata } from '../services/offlineAirStore';
 import { createLocalSession, reduceLocalSession, localTiming, offlineClockJump, type OfflineAirSession, type OfflineAirAction } from '../shared/offlineAirSession';
-import type { OfflineAirPacket } from '../shared/offlineAir';
+import { offlineEpisodeBriefSchema, type OfflineAirPacket, type OfflineEpisodeBrief } from '../shared/offlineAir';
+import { OfflineEpisodeBriefEditor } from './OfflineEpisodeBriefEditor';
 import { plainText } from '../shared/bulletins';
 import { OfflineReconnectPanel } from './OfflineReconnectPanel';
 import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
@@ -24,6 +25,7 @@ export function OfflineAirApp() {
   const localRevision = useRef<string | null>(null);
   const [episodeApplying, setEpisodeApplying] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, OfflineScriptDraft>>({});
+  const [briefDraft, setBriefDraft] = useState<OfflineEpisodeBrief | null>(null);
   const [session, setSession] = useState<OfflineAirSession | null>(null);
   const [readingIndex, setReadingIndex] = useState(0);
   const { preferences, update, storageFailed } = useReadingPreferences(unlocked?.packet.userId ?? null);
@@ -32,9 +34,9 @@ export function OfflineAirApp() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
-  async function persist(state: unknown, token: number) {
+  async function persist(state: { session: OfflineAirSession; drafts: Record<string, OfflineScriptDraft>; readingIndex: number; clockHeld: boolean; briefDraft?: OfflineEpisodeBrief | null }, token: number) {
     if (!unlocked || token !== generation.current) throw new Error('تغيّرت جلسة النسخة المحلية');
-    const rev = await saveLocalState(unlocked.packet.packetId, unlocked.key, state, localRevision.current);
+    const rev = await saveLocalState(unlocked.packet.packetId, unlocked.key, { briefDraft, ...state }, localRevision.current);
     if (token === generation.current) localRevision.current = rev;
   }
 
@@ -45,6 +47,12 @@ export function OfflineAirApp() {
     if (current.length !== reviewed.length || current.some((draft, index) => draft !== reviewed[index])) {
       throw new Error('تغيّرت المسودات المحلية. أعد المقارنة قبل التطبيق.');
     }
+    return beginDraftReview();
+  }
+
+  function beginDraftReview() {
+    if (!unlocked || guard.current) throw new Error('هناك عملية محلية أخرى قيد التنفيذ');
+    const { packet } = unlocked;
     const token = generation.current;
     const revision = localRevision.current;
     guard.current = true;
@@ -84,10 +92,10 @@ export function OfflineAirApp() {
       } else if (!clockHeld) setNow(wall);
     }, 250);
     return () => clearInterval(timer);
-  }, [session, unlocked, clockHeld, drafts, readingIndex]);
+  }, [session, unlocked, clockHeld, drafts, briefDraft, readingIndex]);
   useEffect(() => {
     const channel = new BroadcastChannel('madar-offline-air');
-    channel.onmessage = event => { if (event.data?.type === 'logout') { generation.current++; setUnlocked(null); setSession(null); setDrafts({}); setSecret(''); setId(''); setMetadata(rows => rows.filter(row => row.userId !== event.data.userId)); } };
+    channel.onmessage = event => { if (event.data?.type === 'logout') { generation.current++; setUnlocked(null); setSession(null); setDrafts({}); setBriefDraft(null); setSecret(''); setId(''); setMetadata(rows => rows.filter(row => row.userId !== event.data.userId)); } };
     return () => channel.close();
   }, [unlocked?.packet.userId]);
   async function unlock(event: React.FormEvent) {
@@ -97,6 +105,8 @@ export function OfflineAirApp() {
       if (token !== generation.current) return;
       localRevision.current = result.localRevision;
       setDrafts(result.local?.drafts || {});
+      const brief = offlineEpisodeBriefSchema.strict().safeParse(result.local?.briefDraft);
+      setBriefDraft(result.packet.episodeBrief && brief.success && Object.keys(brief.data).length ? brief.data : null);
       const restored = result.local?.session as OfflineAirSession | undefined;
       if (restored && (restored.packetId !== result.packet.packetId || restored.version !== 1)) throw new Error();
       if (restored && (restored.index < 0 || restored.index >= result.packet.show.segments.length || !Array.isArray(restored.events) || restored.events.length > 2000 || JSON.stringify(restored.segments) !== JSON.stringify(createLocalSession(result.packet, Date.now()).segments))) throw new Error('سجل محلي غير صالح');
@@ -165,10 +175,32 @@ export function OfflineAirApp() {
     <label>لون النص<select aria-label="لون النص" value={preferences.color} onChange={event => update({ color: event.target.value as ReadingPreferences['color'] })}><option value="yellow">أصفر</option><option value="white">أبيض</option><option value="cyan">سماوي</option></select></label>
     <button type="button" aria-pressed={preferences.mirrored} onClick={() => update({ mirrored: !preferences.mirrored })}>المرآة</button>
   </>;
+  const briefBaseline = unlocked.packet.episodeBrief;
+  const episodeVersion = unlocked.packet.baseRows.find(row => row.collection === 'episodes' && row.id === unlocked.packet.show.id && !row.segmentId)?.v;
+  const prepareBrief = briefBaseline && episodeVersion && <OfflineEpisodeBriefEditor
+    key={unlocked.packet.packetId}
+    packet={unlocked.packet}
+    baseline={briefBaseline}
+    baseV={episodeVersion}
+    draft={briefDraft}
+    beginReview={reviewed => {
+      if (!briefDraft || reviewed !== briefDraft) throw new Error('تغيّرت المسودة المحلية. أعد المقارنة قبل التطبيق.');
+      return beginDraftReview();
+    }}
+    onSave={async value => {
+      if (guard.current) throw new Error('عملية حفظ أخرى قيد التنفيذ');
+      guard.current = true;
+      try {
+        const token = generation.current;
+        await persist({ session, drafts, readingIndex, clockHeld, briefDraft: value }, token);
+        if (token === generation.current) setBriefDraft(value);
+      } finally { guard.current = false; }
+    }}
+  />;
   const reconnect = <><PronunciationPanel notes={unlocked.packet.pronunciationNotes ?? []} preparedAt={unlocked.packet.preparedAt}/><OfflineReconnectPanel packet={unlocked.packet} session={session}/></>;
   return <main><header><h1>{unlocked.packet.show.title}</h1><span>تشغيل محلي منفصل عن بث الفريق</span>{viewerControls}<button type="button" aria-label="تصدير النسخة المشفرة" title="تصدير النسخة المشفرة" disabled={episodeApplying} onClick={() => void exportLocal()}><Download size={18}/></button><button type="button" disabled={episodeApplying} onClick={() => {
       if (guard.current) return;
-      generation.current++; setUnlocked(null); setSession(null); setDrafts({});
+      generation.current++; setUnlocked(null); setSession(null); setDrafts({}); setBriefDraft(null);
     }}><Lock size={18}/> قفل النسخة</button></header>{freshness}{storageFailed && <p role="status">تعذر حفظ إعدادات القراءة على الجهاز. ستطبق في هذه النافذة.</p>}{error && <p role="alert">{error}</p>}{(clockHeld || timing.clockReview) && <section role="alert"><p>تغير وقت الجهاز؛ راجع الساعة قبل استئناف التوقيت المحلي</p><button type="button" onClick={async () => {
       if (Date.now() < session.checkpointAt) { setError('صحح الساعة أولاً للحفاظ على ترتيب السجل'); return; }
       if (guard.current) return; guard.current = true;
@@ -188,5 +220,5 @@ export function OfflineAirApp() {
         await persist({ session, drafts: next, readingIndex, clockHeld }, token);
         if (token === generation.current) setDrafts(next);
       } finally { guard.current = false; }
-    }}/>{reconnect}</main>;
+    }}/>{prepareBrief}{reconnect}</main>;
 }
