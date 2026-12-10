@@ -1,5 +1,4 @@
 import type { Episode, Guest, MediaFile, NewsItem, RundownSegment, Story } from '../types';
-import { assistantSourceInstant } from './assistantSourceTime';
 import { bulletinTiming, type Bulletin, type BulletinStory } from './bulletins';
 import type { TeamComment } from './comments';
 import { fromLocalInputValue } from './dates';
@@ -8,14 +7,9 @@ import { NEWS_STATUS_LABELS } from './newsWorkflow';
 import type { OnAirState } from './onair';
 import { requestStatusName, type DeptRequest } from './production';
 import type { ProductionCard } from './productionCards';
-import { handoverDate } from './shiftHandovers';
+import { recordedNewsDate, type CoverageNewsDate } from './coverageSourceDate';
 
 export interface CoverageSegment { episode: Episode; segment: RundownSegment }
-
-export interface CoverageNewsDate {
-  value: string;
-  precision: 'day' | 'instant';
-}
 
 interface CoverageNewsDates {
   event?: CoverageNewsDate;
@@ -30,12 +24,6 @@ interface CoverageEvent {
   detail: string;
   link?: string;
   newsDates?: CoverageNewsDates;
-}
-
-function recordedNewsDate(value: unknown): CoverageNewsDate | undefined {
-  if (handoverDate(value)) return { value, precision: 'day' };
-  const instant = assistantSourceInstant(value);
-  if (instant) return { value: instant, precision: 'instant' };
 }
 
 const WORKFLOW_ACTIONS = {

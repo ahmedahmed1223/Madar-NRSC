@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { foldArabic } from '../shared/arabicSearch';
-import { ENTITY_ID_PATTERN, SINGLETON_ID, type CollectionName, type EntityRow } from '../shared/collections';
+import { ENTITY_ID_PATTERN, type EntityRow } from '../shared/collections';
 import { COVERAGE_RELATION_KIND, type CoverageRelation, type CoverageRelations } from '../shared/coverageRelations';
 import type { Story } from '../types';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { canRead } from './policy';
+import { coverageRecordAccess } from './coverageAccess';
 import { BusinessWriteError } from './postgres/businessCommands';
 import type { SyncService } from './sync';
 
@@ -37,11 +37,9 @@ function stale(): never {
 const mayConfirm = (auth: AuthContext) => auth.can('news.create') || auth.can('news.edit_any');
 
 function storyAccess(db: NewsroomDatabase, auth: AuthContext) {
-  const settings = db.getRow('settings', SINGLETON_ID)?.d;
-  const lookup = (collection: CollectionName, id: string) =>
-    collection === 'settings' && id === SINGLETON_ID ? settings : db.getRow(collection, id)?.d;
+  const access = coverageRecordAccess(db, auth);
   return (row: EntityRow | null): row is StoryRow =>
-    !!row && !row.d?.deletedAt && typeof row.d?.title === 'string' && canRead(auth, 'stories', row.d, lookup);
+    access.canRead('stories', row) && typeof row.d?.title === 'string';
 }
 
 function keywordsOf(value: unknown): Map<string, string> {

@@ -1,8 +1,9 @@
 import { Radio, Siren, Users } from 'lucide-react';
 import type { PropsWithChildren } from 'react';
 import { appLocale, formatDay, zoneOptions } from '../../shared/dateFormat';
-import { coverageFieldReporters, coverageTimeline, upcomingBulletinGuests, upcomingCoverageGuests, type CoverageNewsDate, type CoverageSegment } from '../../shared/coverageWarRoom';
+import { coverageFieldReporters, coverageTimeline, upcomingBulletinGuests, upcomingCoverageGuests, type CoverageSegment } from '../../shared/coverageWarRoom';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
+import type { CoverageNewsDate } from '../../shared/coverageSourceDate';
 import { FIELD_SIGNAL_PROVIDERS, FIELD_SIGNAL_STATUSES, bookingStatusName, connectionName } from '../../shared/episodePlan';
 import { isBreakingLive } from '../../shared/newsWorkflow';
 import { isRequestClosed, requestStatusName, type DeptRequest } from '../../shared/production';
@@ -11,6 +12,7 @@ import type { OnAirState } from '../../shared/onair';
 import type { Guest, MediaFile, NewsItem, Story } from '../../types';
 import type { ProductionCard } from '../../shared/productionCards';
 import { CoverageRelationsPanel } from './CoverageRelationsPanel';
+import { CoverageResearchPanel } from './CoverageResearchPanel';
 
 interface Props {
   coverage: Story;
@@ -83,6 +85,9 @@ export function CoverageWarRoom({ coverage, news, media, requests, segments, ses
       </ol> : <p className="text-xs text-slate-600">لا توجد أحداث مسجلة.</p>}
     </RoomPanel>
     <div className="grid min-w-0 gap-4">
+      <RoomPanel title="المراجعة التحريرية">
+        <CoverageResearchPanel storyId={coverage.id} userId={userId} articleIds={news.map(item => item.id)} />
+      </RoomPanel>
       <RoomPanel title="علاقات التغطية">
         <CoverageRelationsPanel storyId={coverage.id} userId={userId} onOpenCoverage={onOpenCoverage} />
       </RoomPanel>
