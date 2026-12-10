@@ -29,7 +29,7 @@ const PLANNING_MODES = [
 type TextMode = typeof TEXT_MODES[number]['id'];
 type PlanningMode = typeof PLANNING_MODES[number]['id'];
 type Mode = TextMode | PlanningMode;
-type Provider = 'gemini' | 'openai' | 'openrouter';
+type Provider = import('../../shared/aiReview').AiProviderId;
 type Budget = {
   limit: number;
   remaining: number;
@@ -57,7 +57,7 @@ const REWRITE_FIELDS = [
 type RewriteField = typeof REWRITE_FIELDS[number]['field'];
 const staleEdit = 'تغيّرت نسخة التحرير. أعد توليد المقترح للنسخة الحالية.';
 
-const PROVIDER_NAMES: Record<Provider, string> = { gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter' };
+const PROVIDER_NAMES: Record<Provider, string> = { gemini: 'Gemini API', openai: 'OpenAI', openrouter: 'OpenRouter', 'google-account': 'Gemini عبر Google' };
 const control = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 disabled:opacity-50';
 const action = 'min-h-11 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50 aria-disabled:opacity-50';
 const resultPanel = 'space-y-3 rounded-xl border border-slate-200 p-3';
@@ -358,7 +358,7 @@ function OpenCopilot({
         <span>مزوّد الذكاء الاصطناعي</span>
         <select aria-label="مزوّد الذكاء الاصطناعي" className={control + ' block max-w-full'} value={provider} disabled={busy || localOnly}
           onChange={event => { setProvider(event.target.value as Provider); clearResult(); }}>
-          {!status.defaultProvider && <option value="" disabled>اختر المزوّد</option>}
+          <option value="" disabled>اختر المزوّد</option>
           {status.providers.map(item => <option key={item.id} value={item.id}>{PROVIDER_NAMES[item.id]} · {item.model}</option>)}
         </select>
       </label>}

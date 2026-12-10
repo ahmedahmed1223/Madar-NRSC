@@ -125,11 +125,15 @@ async function fetchProvider(endpoint: string, authHeaders: Record<string, strin
 /** Managed keys use a fixed destination. The SDK can accept a deployment-wide base URL override. */
 type ObserveUsage = (measurement: CopilotMeasurement) => void;
 
-async function generateManagedGemini(apiKey: string, model: string, prompt: string, observe?: ObserveUsage): Promise<unknown> {
+async function generateManagedGemini(apiKey: string, model: string, prompt: string, observe?: ObserveUsage,
+  projectId?: string): Promise<unknown> {
   const id = managedGeminiModelId(model);
   if (!id) throw new Error('AI_NOT_CONFIGURED');
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + id + ':generateContent';
-  const { value: response, latencyMs } = await fetchProvider(url, { 'x-goog-api-key': apiKey }, {
+  const url = projectId
+    ? 'https://aiplatform.googleapis.com/v1/projects/' + encodeURIComponent(projectId) + '/locations/global/publishers/google/models/' + id + ':generateContent'
+    : 'https://generativelanguage.googleapis.com/v1beta/models/' + id + ':generateContent';
+  const headers: Record<string, string> = projectId ? { Authorization: 'Bearer ' + apiKey } : { 'x-goog-api-key': apiKey };
+  const { value: response, latencyMs } = await fetchProvider(url, headers, {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0.6, maxOutputTokens: MAX_OUTPUT_TOKENS },
@@ -198,13 +202,18 @@ function parseResult(text: unknown): Record<string, unknown> {
 /** Converts provider JSON into the existing editor shapes and bounded plain-text suggestions. */
 export async function runCopilot(config: AppConfig, input: CopilotInput,
   dispatchManaged?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
-  options?: { authorizeOpenAi?: () => void; observeUsage?: ObserveUsage },
+  options?: {
+    authorizeOpenAi?: () => void; observeUsage?: ObserveUsage;
+    googleAccount?: { model: string; projectId: string; authorize: () => Promise<string> };
+  },
 ) {
   const provider = input.provider ?? config.defaultAiProvider;
   if (!provider) throw new Error('AI_NOT_CONFIGURED');
-  const { apiKey, model } = config[provider];
+  const google = provider === 'gemini' ? options?.googleAccount : undefined;
+  const { apiKey } = config[provider];
+  const model = google?.model ?? config[provider].model;
   const managed = !!config.aiCopilotVaultProfiles[provider];
-  if (managed ? !dispatchManaged : !apiKey) throw new Error('AI_NOT_CONFIGURED');
+  if (!google && (managed ? !dispatchManaged : !apiKey)) throw new Error('AI_NOT_CONFIGURED');
 
   const planning = isPlanningMode(input.mode);
   const proofreading = input.mode === 'PROOFREAD';
@@ -225,7 +234,9 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
   ].join('\n');
 
   let output: unknown;
-  if (provider === 'openai') {
+  if (google) {
+    output = await generateManagedGemini(await google.authorize(), model, prompt, options?.observeUsage, google.projectId);
+  } else if (provider === 'openai') {
     output = await generateOpenAiCopilot({
       mode: input.mode, model, instructions: SYSTEM_PROMPT, prompt, maxOutputTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS,
       observe: options?.observeUsage,

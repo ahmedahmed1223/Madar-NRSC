@@ -40,6 +40,7 @@ import { OrgStructureSettings } from '../components/settings/OrgStructureSetting
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
+import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
 import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
@@ -697,6 +698,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
         ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
+        ...(!['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') ||
+          !RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['ai-accounts'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -740,6 +743,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <ProviderConnectionCheck provider="openrouter" availability={runtime.openRouterConnectionCheck} />
         </>}
       </section></SettingsPanelTarget>}
+      {section === 'system' && ['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') &&
+        RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+        <SettingsPanelTarget id="ai-accounts"><GoogleAiSettings /></SettingsPanelTarget>}
       {section === 'system' && !runtimeError && runtime?.aiProviderCatalogAvailable === true &&
         <SettingsPanelTarget id="ai-providers"><AiProviderCatalog /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}

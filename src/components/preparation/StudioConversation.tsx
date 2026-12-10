@@ -4,6 +4,7 @@ import { apiFetch } from '../../services/http';
 import { createCopilotCaller } from '../../services/copilot';
 import { dataStore } from '../../services/dataStore';
 import type { IdeaSeed } from './StudioIdeaBank';
+import { StudioGoogleAccount } from './StudioGoogleAccount';
 import { buildCopilotRequest, type AiProviderId, type CopilotWorkspace } from '../../shared/aiReview';
 
 type Intent = 'IDEAS' | 'QUESTIONS' | 'GUESTS';
@@ -14,7 +15,7 @@ type ProviderStatus = {
   defaultProvider: AiProviderId | null;
   budget?: { remaining: number; blocked?: string };
 };
-const providerNames: Record<AiProviderId, string> = { openai: 'OpenAI', openrouter: 'OpenRouter', gemini: 'Gemini' };
+const providerNames: Record<AiProviderId, string> = { openai: 'OpenAI', openrouter: 'OpenRouter', gemini: 'Gemini API', 'google-account': 'Gemini عبر Google' };
 const prompts: Record<CopilotWorkspace, { intent: Intent; label: string; starter: string }[]> = {
   newsroom: [
     { intent: 'IDEAS', label: 'زوايا التغطية', starter: 'اقترح زوايا لتغطية موضوع' },
@@ -119,6 +120,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
           </select>
         </label>}
       </div>
+      <StudioGoogleAccount workspace={workspace} onDisconnected={() => setReload(value => value + 1)} />
       <div ref={transcript} role="log" aria-label="محادثة الإعداد" tabIndex={0} className="max-h-[min(42vh,28rem)] space-y-4 overflow-auto p-4 text-sm">
         {exchanges.length ? exchanges.map(item => (
           <article key={item.id} className="space-y-2">
