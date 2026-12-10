@@ -252,6 +252,7 @@ export class DataStore {
   private lastErrorAt = 0;
   /** Set when a response came from another database: the next pull reloads everything. */
   private dbSwitched = false;
+  private workspaceGeneration = 0;
   private journal = new Map<string, JournalEntry>();
   private journalDbId: string | null = null;
   private journalRev = 0;
@@ -320,6 +321,7 @@ export class DataStore {
     if (typeof dbId !== 'string' || !dbId) return;
     if (this.dbId && this.dbId !== dbId) {
       this.dbSwitched = true;
+      this.workspaceGeneration++;
       this.invalidateRequestEpisodeReference();
       void this.pull();
       this.emit({
@@ -366,6 +368,12 @@ export class DataStore {
   /** Identifies the hydrated database for local workspace references; never guesses a database. */
   workspaceDatabase(userId: string): string | null {
     return this.ready && !this.dbSwitched && this.userId === userId ? this.dbId : null;
+  }
+
+  /** Identifies this verified entry, not merely the logical DB which a later entry can reuse. */
+  workspaceEntryScope(userId: string): string | null {
+    const dbId = this.workspaceDatabase(userId);
+    return dbId ? JSON.stringify([userId, dbId, this.lifecycle, this.workspaceGeneration]) : null;
   }
 
   /** Versions may be compared with an offline packet only while all source records are synchronized. */

@@ -37,12 +37,15 @@ test('prepared shell opens offline and restores durable local operation after re
     const packet = (await (await page.request.get(`/api/v1/air-offline/packet/${id}`)).json()).packet;
     packet.show.segments.push({ ...packet.show.segments[0], id: 'reading-recovery-test', title: 'فقرة اختبار استعادة القراءة' });
     const onAirBefore = data.collections.onAir;
-    const shell = await page.evaluate(async packet => {
+    const unaffectedPacketId = 'offline-shell-test-unaffected-packet';
+    const shell = await page.evaluate(async ({ packet, unaffectedPacketId }) => {
       const store = await import('/offline-store-test.js' as string);
       const shell = await store.ensureOfflineShell();
       await store.savePacket({ ...packet, shellVersion: shell.version }, 'device-secret');
+      // This other-account synthetic record is only a selector/idle-state control.
+      await store.savePacket({ ...packet, packetId: unaffectedPacketId, userId: 'offline-shell-test-other-user', shellVersion: shell.version }, 'device-secret');
       return shell;
-    }, packet);
+    }, { packet, unaffectedPacketId });
     expect(shell.version).toMatch(/^[a-f0-9]{24}$/);
     expect(shell.version, 'The service worker prepared a different offline-air build').toBe(manifest.version);
     const offlineAssetFailures: string[] = [];
@@ -121,14 +124,23 @@ test('prepared shell opens offline and restores durable local operation after re
     });
     await unlock();
     await expect.poll(() => page.evaluate(() => !!(window as any).derivationStarted)).toBe(true);
-    await page.evaluate(async userId => {
+    const savedPackets = page.getByLabel('النسخة المحفوظة', { exact: true });
+    const openPacket = page.getByRole('button', { name: 'فتح النسخة', exact: true });
+    await page.evaluate(userId => {
       const channel = new BroadcastChannel('madar-offline-air');
       channel.postMessage({ type: 'logout', userId });
-      await new Promise(resolve => setTimeout(resolve, 100));
       channel.close();
-      (window as any).releaseDerivation();
     }, packet.userId);
-    await expect(page.getByRole('button', { name: 'فتح النسخة', exact: true })).toBeEnabled();
+    await expect(savedPackets.locator('option')).toHaveCount(2); // placeholder + unaffected packet
+    await expect(savedPackets.locator(`option[value="${packet.packetId}"]`)).toHaveCount(0);
+    await expect(savedPackets).toHaveValue('');
+    await expect(page.getByLabel('كلمة فتح النسخة', { exact: true })).toHaveValue('');
+    await expect(openPacket).toBeDisabled();
+
+    await page.evaluate(() => (window as any).releaseDerivation());
+    await savedPackets.selectOption(unaffectedPacketId);
+    // The new selection can only enable submit after the cancelled unlock settles.
+    await expect(openPacket).toBeEnabled();
     await expect(page.getByRole('heading', { name: packet.show.title, exact: true })).not.toBeVisible();
     await page.context().setOffline(false);
     const after = await (await page.request.get('/api/v1/data')).json();

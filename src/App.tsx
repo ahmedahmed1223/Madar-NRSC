@@ -692,7 +692,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setActiveNav('episodes');
   };
 
-  const handleSaveEpisode = async (epData: Partial<Episode>): Promise<boolean> => {
+  const handleSaveEpisode = async (epData: Partial<Episode>, scopeIsCurrent?: () => boolean): Promise<boolean> => {
+    if (scopeIsCurrent && !scopeIsCurrent()) return false;
     const old = episodes.find(episode => episode.id === epData.id);
     if (old) {
       const changes = [];
@@ -703,6 +704,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       }
       if (!await confirmNamedChanges(changes)) return false;
     }
+    if (scopeIsCurrent && !scopeIsCurrent()) return false;
     let saved: Episode | null = null;
     if (!attempt('حفظ الحلقة', () => (saved = apiService.saveEpisode(epData, currentUser)))) return false;
     return confirmSaved('episodes', saved!.id, 'حُفظت الحلقة');

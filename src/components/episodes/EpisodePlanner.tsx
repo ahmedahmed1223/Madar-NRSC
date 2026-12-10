@@ -41,6 +41,7 @@ interface EpisodePlannerProps {
   allNews: NewsItem[];
   currentUser: User;
   canEditEpisode: boolean;
+  draftPrefix: string;
   canEditRundown: boolean;
   onSaveEpisode: (data: Partial<Episode>) => boolean | Promise<boolean>;
   onUpdateRundown: (segments: RundownSegment[]) => void;
@@ -89,6 +90,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   allNews,
   currentUser,
   canEditEpisode,
+  draftPrefix,
   canEditRundown,
   onSaveEpisode,
   onUpdateRundown,
@@ -103,7 +105,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   const [briefOpen, setBriefOpen] = useState(!episode.brief?.idea);
   const [brief, setBrief] = useState<EpisodeBrief>(episode.brief || {});
   const briefDirty = JSON.stringify(brief) !== JSON.stringify(episode.brief || {});
-  const briefDraft = useFormDraft(`episode-brief:${currentUser.id}:${episode.id}`, canEditEpisode, brief, setBrief);
+  const briefDraft = useFormDraft(draftPrefix + ':brief', canEditEpisode, brief, setBrief);
   const [savingBrief, setSavingBrief] = useState(false);
   const saveBrief = async () => {
     if (savingBrief) return;
@@ -116,9 +118,9 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   // Topic form
   const [topicForm, setTopicForm] = useState<(EpisodeTopic & { minutes: string }) | null>(null);
   const [newsFilter, setNewsFilter] = useState('');
-  const [topicDraftId, setTopicDraftId] = useState('new');
-  const topicDraft = useFormDraft(`episode-topic:${currentUser.id}:${episode.id}:${topicDraftId}`,
-    !!topicForm, topicForm, setTopicForm);
+  const [topicDraftId, setTopicDraftId] = useState<string | null>(null);
+  const topicDraft = useFormDraft(draftPrefix + ':topic:' + JSON.stringify(topicDraftId),
+    canEditEpisode && !!topicForm, topicForm, setTopicForm);
 
   // Segment form
   const [segmentForm, setSegmentForm] = useState<{ segment: RundownSegment | null; topicId?: string; type?: RundownSegmentType } | null>(null);
@@ -429,7 +431,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
         {canEditEpisode && (
           <button
             type="button"
-            onClick={() => { setTopicDraftId('new'); setTopicForm({ id: newId('topic'), title: '', minutes: '' }); }}
+            onClick={() => { setTopicDraftId(null); setTopicForm({ id: newId('topic'), title: '', minutes: '' }); }}
             className="min-h-10 flex items-center gap-1.5 px-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
           >
             <Plus className="w-4 h-4" /> محور جديد

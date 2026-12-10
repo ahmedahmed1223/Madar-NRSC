@@ -69,3 +69,28 @@ it('keeps two production duties independently assigned inside the same bulletin'
     expect((await create(2, 'unrecognized')).body.results[0]).toMatchObject({ ok: false });
   } finally { server.close(); }
 });
+
+
+it('refuses to release an episode lease from a different database or account', async () => {
+  const server = await createTestServer();
+  const headers = { 'X-NRCS-Client': 'web' };
+  try {
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const entityId = 'ep-101';
+    const id = 'episodes:' + entityId;
+    const reserved = await editor.post('/api/v1/data/sync').set(headers).send({
+      ops: [{ c: 'editLocks', id, op: 'upsert', d: { id, collection: 'episodes', entityId } }],
+    }).expect(200);
+    expect(reserved.body.results[0]).toMatchObject({ ok: true });
+    const lease = reserved.body.results[0].row;
+    const scope = { userId: lease.d.userId, dbId: server.db.dbId };
+    const release = (syncScope: typeof scope) =>
+      editor.post('/api/v1/data/locks/release').set(headers).send({ id, syncScope });
+
+    expect((await release({ ...scope, dbId: 'replaced-workspace' })).status).toBe(409);
+    expect((await release({ ...scope, userId: 'previous-account' })).status).toBe(409);
+    expect(server.db.getRow('editLocks', id)).toMatchObject({ v: lease.v, d: { userId: scope.userId } });
+    expect((await release(scope).expect(200)).body).toMatchObject({ released: true });
+    expect(isLockActive(server.db.getRow('editLocks', id)?.d)).toBe(false);
+  } finally { server.close(); }
+});
