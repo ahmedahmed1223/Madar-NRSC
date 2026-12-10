@@ -106,6 +106,23 @@ it('gives a pending save priority without giving an expired search permission to
   assert.equal(await ready, true);
 });
 
+it('shares the admission window and lets a save in the same burst acquire priority', async () => {
+  const gate = createTaskSearchSaveGate();
+  const burst = gate.yieldAdmission();
+  assert.equal(gate.yieldAdmission(), burst);
+  const finish = gate.startWrite();
+  await burst;
+  const aborted = new AbortController();
+  const scheduledRead = gate.waitUntilIdle(performance.now() + 1000, aborted.signal);
+  aborted.abort();
+  assert.equal(await scheduledRead, false);
+  finish();
+  const next = gate.yieldAdmission();
+  assert.notEqual(next, burst);
+  await next;
+  assert.equal(await gate.waitUntilIdle(performance.now() + 1000), true);
+});
+
 it('ends provisional write priority when synchronous admission rejects without a response event', async () => {
   const gate = createTaskSearchSaveGate();
   const deadlineAt = performance.now() + 1_000;

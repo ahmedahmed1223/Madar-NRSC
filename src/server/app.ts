@@ -1,4 +1,3 @@
-import { setImmediate as yieldToPendingIo } from 'node:timers/promises';
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
 import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
 import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
@@ -319,8 +318,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         if (req.aborted || res.destroyed || performance.now() >= admissionDeadline) return false;
         return !searchSaveGate || await searchSaveGate.waitUntilIdle(admissionDeadline);
       };
-      // Give a save delivered in the same I/O turn a chance to enter its gate.
-      if (searchSaveGate) await yieldToPendingIo();
+      // Let a save delivered in the same request burst enter the gate first.
+      if (searchSaveGate) await searchSaveGate.yieldAdmission();
       if (!await admit()) {
         if (!req.aborted && !res.destroyed) return unavailable();
         return;

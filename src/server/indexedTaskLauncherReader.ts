@@ -7,6 +7,7 @@ export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
   let notifyIdle = () => {};
+  let admissionWindow: Promise<void> | undefined;
   function startWrite() {
     if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
     let released = false;
@@ -21,6 +22,16 @@ export function createTaskSearchSaveGate() {
   }
   return {
     startWrite,
+    // Coalesce readers arriving in the same burst before they contend with a foreground save.
+    yieldAdmission() {
+      admissionWindow ??= new Promise<void>(resolve => {
+        setTimeout(() => {
+          admissionWindow = undefined;
+          resolve();
+        }, 8);
+      });
+      return admissionWindow;
+    },
     duringWriteAdmission(dispatch: () => void) {
       const release = startWrite();
       try { dispatch(); }
