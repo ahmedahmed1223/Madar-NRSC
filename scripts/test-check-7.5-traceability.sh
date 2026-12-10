@@ -108,6 +108,23 @@ if (mode.startsWith('perf-')) {
   if (mode==='perf-other-use-deferred') Object.assign(items['USE-ACL'],{status:'deferred',ownerDecision,reason});
   if (mode==='perf-advertised') items[loadCase].exposure='available';
 }
+if (mode.startsWith('stability-')) {
+  delete manifest.items;
+  manifest.releaseTrack = 'stabilization';
+  const run = id => 'https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/' + id;
+  manifest.stabilization = {
+    ownerDecision:'fixture owner approved the staged update', followUpVersion:'7.6.0',
+    executionRegister:'https://github.com/ahmedahmed1223/Madar-NRSC/pull/131',
+    carriedWork:['broader-hybrid-search','scheduled-ai-usage-export','unaccepted-external-integrations'],
+    technicalRuns:{ci:101,database:102,browser:103},
+  };
+  for (const [key,id] of Object.entries(manifest.stabilization.technicalRuns)) manifest.stabilization.technicalRuns[key]=run(id);
+  manifest.searchPerformanceDeferral={candidate:sha,strictRun:run(9876),ownerDecision:'fixture timing only'};
+  if (mode!=='stability-fake-field')
+    manifest.postDeploymentRehearsal={candidate:sha,version:'7.5.0',status:'required-after-deployment',
+      checks:manifest.postDeploymentRehearsal.checks.map(({id})=>({id,status:'pending'}))};
+  if (mode==='stability-extra-scope') manifest.stabilization.carriedWork.push('authorization');
+}
 console.log(JSON.stringify(manifest));
 JS
 }
@@ -126,9 +143,30 @@ const step = size => ({name:'Measure 50 accounts and verify the save budget',sta
 childProcess.execFileSync = function (tool, args, ...options) {
 if (tool !== 'gh') return exec(tool,args,...options);
 if (args[0] === 'api') {
+  const technical = /\/runs\/(101|102|103)(\/jobs\?|$)/.exec(args[1]);
+  if (technical) {
+    const run = technical[1];
+    const workflows = {101:'ci.yml',102:'database-compatibility.yml',103:'browser-suite.yml'};
+    if (!technical[2]) return JSON.stringify({path:'.github/workflows/'+workflows[run],head_sha:sha,head_branch:'main',
+      event:'push',status:'completed',conclusion:'success'});
+    const success = name => ({name,status:'completed',conclusion:'success'});
+    const job = (name, steps) => ({...success(name),steps:steps.map(success)});
+    const jobs = {
+      101:[job('check',['Audit production dependencies','Tests','50-session performance budgets on PostgreSQL']),
+        job('container',['Build the production container and test its persistent volume'])],
+      102:[job('postgres',['Rehearse PostgreSQL upgrade and recovery from a streamed backup',
+        'Verify indexed search parity and committed saves on PostgreSQL 19','Confirm concurrent saves and privileged change boundaries on PostgreSQL 19']),
+        job('Academy handover and restore on PostgreSQL 19',['Crash and restart an isolated PostgreSQL 19 queue and worker'])],
+      103:[job('browser-shard (1)',['Complete isolated browser file shard','Editor and producer permissions on PostgreSQL 19','WebKit offline work log and reconnect']),
+        ...[2,3,4].map(n=>job('browser-shard ('+n+')',['Complete isolated browser file shard']))],
+    };
+    if (mode==='stability-skip-recovery' && run==='102') jobs[102][1].steps[0].conclusion='skipped';
+    return JSON.stringify({jobs:jobs[run]});
+  }
   if (args[1] === 'repos/ahmedahmed1223/Madar-NRSC/actions/runs/9876') {
     return JSON.stringify({head_sha:mode==='perf-foreign-run' ? 'b'.repeat(40) : sha,
-      path:'.github/workflows/search-rehearsal.yml',status:'completed',conclusion:mode==='perf-all-pass' ? 'success' : 'failure'});
+      head_branch:'main',path:'.github/workflows/search-rehearsal.yml',status:'completed',
+      conclusion:mode==='perf-all-pass' ? 'success' : 'failure'});
   } else if (args[1] === 'repos/ahmedahmed1223/Madar-NRSC/actions/runs/9876/jobs?filter=latest&per_page=100') {
     return JSON.stringify({jobs:sizes.map(size=>({name:'PostgreSQL 19 search load ('+size+' tasks)',
       status:'completed',conclusion:outcome(size),steps:[step(size)]}))});
@@ -149,7 +187,7 @@ if (args[0] === 'api') {
     const result = {actors:50,stations:4,tasks:size,control:save,baseline:sample,candidate:{...sample},
       indexPlan:{firstPage:true,cursorPage:true},verifiedSavedRows:181,warmUpMs:1120,measuredMs:30400,
       resources:{node:'v26.13.1',platform:'linux',logicalProcessors:4},gate:reportPass(size)};
-    if (size===10000 && mode==='perf-loss') result.verifiedSavedRows=180;
+    if (size===10000 && ['perf-loss','stability-loss'].includes(mode)) result.verifiedSavedRows=180;
     if (size===10000 && mode==='perf-wrong') result.candidate.wrong=1;
     if (size===10000 && mode==='perf-missing-index') result.indexPlan.cursorPage=false;
     if (size===10000 && mode==='perf-misreported') result.gate=true;
@@ -251,3 +289,9 @@ check_negative perf-missing-index 'strict load lost or misreported required non-
 check_negative perf-misreported 'strict load timing result disagrees with the configured thresholds'
 check_negative perf-other-failure 'strict load failed outside the timing assertion'
 check_negative perf-all-pass 'strict load deferral requires a measured timing failure'
+v stability-qualified | grep -F '"deploymentCandidateQualified":true' | grep -F '"finalAcceptance":false'
+check_outputs stability-qualified false true
+check_negative stability-fake-field 'first update must carry pending physical and two-station rehearsals'
+check_negative stability-extra-scope 'approved staged release and limited 7.6 handoff'
+check_negative stability-skip-recovery 'missing successful Crash and restart an isolated PostgreSQL 19 queue and worker'
+check_negative stability-loss 'lost or misreported required non-timing evidence'

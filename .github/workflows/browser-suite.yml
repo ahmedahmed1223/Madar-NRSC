@@ -58,7 +58,9 @@ jobs:
         run: >-
           node tests/e2e/run-isolated.mjs
           editorial-ai.spec.ts episode-research-studio.spec.ts ai-admin-usage-report.spec.ts workspace-assistant.spec.ts
-          handover-session-expiry-recovery.spec.ts
+          handover-session-expiry-recovery.spec.ts shift-handover-resilience.spec.ts
+          preparation-studio.spec.ts task-notification-peek.spec.ts shared-list-views.spec.ts
+          cg-bulk-deletion.spec.ts cg-urgent-controls.spec.ts work-context-media-revocation.spec.ts
           --output=test-results/postgres-editorial
       - name: WebKit offline work log and reconnect
         if: matrix.shard == 1

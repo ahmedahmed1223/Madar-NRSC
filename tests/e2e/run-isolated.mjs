@@ -118,7 +118,18 @@ if (args.includes('--list') || args.includes('--help')) {
     process.stderr.write(listing.stderr || listing.stdout || 'Unable to list browser tests.\n');
     process.exitCode = 1;
   } else {
-    let files = testFiles(JSON.parse(listing.stdout)).sort();
+    const report = JSON.parse(listing.stdout);
+    let files = testFiles(report).sort();
+    const requestedFiles = args.filter(arg => /^(?:[\w.-]+[/\\])*[\w.-]+\.spec\.ts$/.test(arg));
+    for (const request of requestedFiles) {
+      const normalized = request.replaceAll('\\', '/').replace(/^\.\//, '');
+      if (!files.some(file => {
+        const fromTestDirectory = file.replaceAll('\\', '/');
+        const fromWorkspace = path.relative(process.cwd(), path.resolve(report.config.rootDir, file)).replaceAll('\\', '/');
+        return fromTestDirectory === normalized || fromWorkspace === normalized ||
+          (!normalized.includes('/') && path.basename(file) === normalized);
+      })) throw new Error('Browser test file was requested but not discovered: ' + request);
+    }
     const shard = process.env.E2E_FILE_SHARD;
     if (shard) {
       const match = /^(\d+)\/(\d+)$/.exec(shard);

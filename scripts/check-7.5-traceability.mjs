@@ -8,6 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {verifyStabilizationRuns} from './verify-7.5-stabilization.mjs';
 const [scopeFile, backlogFile, searchFile, notesFile, packageFile, candidate, ledgerFile] = process.argv.slice(2);
 const read = name => readFileSync(name, 'utf8');
 const json = name => JSON.parse(read(name));
@@ -98,7 +99,7 @@ function covers(record,q,head) {
 const requestedPerformanceDeferral = [searchLoad, searchPerformance].some(id => items[id]?.status === 'deferred');
 const performanceDeferral = ledger.searchPerformanceDeferral;
 const runId = strictRunRef.exec(performanceDeferral?.strictRun ?? '')?.[1];
-if (requestedPerformanceDeferral || performanceDeferral !== undefined) {
+if (ledger.releaseTrack !== 'stabilization' && (requestedPerformanceDeferral || performanceDeferral !== undefined)) {
   if (![searchLoad, searchPerformance].every(id => items[id]?.status === 'deferred'))
     problem('search-performance','both linked timing criteria must be marked deferred');
   if (performanceDeferral?.candidate !== candidate || !runId)
@@ -181,7 +182,7 @@ function exactTrial(trial) {
     validLatency(trial.search,3000) && validLatency(trial.save,60) && trial.save.p95 > 0;
 }
 
-function verifyStrictLoad(run) {
+function verifyStrictLoad(run, { allowAllPassed = false, mainOnly = false } = {}) {
   const fail = message => { throw Error(message); };
   let metadata, jobs, testLines;
   try {
@@ -190,6 +191,8 @@ function verifyStrictLoad(run) {
   } catch { fail('could not read strict load workflow and jobs from GitHub'); }
   if (metadata?.head_sha !== candidate || metadata.path !== searchWorkflow || metadata.status !== 'completed')
     fail('strict load workflow must match the exact candidate and workflow');
+  if (mainOnly && !['main', 'v7.5.0'].includes(metadata.head_branch))
+    fail('strict load workflow must run on main or the pinned release tag');
   if (!Array.isArray(jobs) || jobs.length !== fixtureSizes.length)
     fail('strict load workflow must contain the four matrix jobs');
   const scratch = mkdtempSync(join(tmpdir(),'madar-75-search-load-'));
@@ -250,12 +253,48 @@ function verifyStrictLoad(run) {
         fail('strict load failed outside the timing assertion for '+size);
       failedSizes.push(size);
     }
-    if (!failedSizes.length) fail('strict load deferral requires a measured timing failure');
-    if (metadata.conclusion !== 'failure') fail('strict load workflow failure must remain visible');
+    if (!failedSizes.length && !allowAllPassed) fail('strict load deferral requires a measured timing failure');
+    if (metadata.conclusion !== (failedSizes.length ? 'failure' : 'success'))
+      fail('strict load workflow conclusion must match its measured cases');
     return {runId:run,failedSizes};
   } finally {
     rmSync(scratch,{recursive:true,force:true});
   }
+}
+
+if (ledger.releaseTrack === 'stabilization') {
+  const carriedWork = ['broader-hybrid-search', 'scheduled-ai-usage-export', 'unaccepted-external-integrations'];
+  const handoff = ledger.stabilization;
+  if (!nonempty(handoff?.ownerDecision) ||
+      handoff.executionRegister !== 'https://github.com/ahmedahmed1223/Madar-NRSC/pull/131' ||
+      handoff.followUpVersion !== '7.6.0' ||
+      JSON.stringify(handoff.carriedWork) !== JSON.stringify(carriedWork))
+    problem('stabilization','expected the approved staged release and limited 7.6 handoff');
+  if (rehearsalMode !== 'required-after-deployment')
+    problem('stabilization','the first update must carry pending physical and two-station rehearsals');
+  if (performanceDeferral?.candidate !== candidate || !runId || !nonempty(performanceDeferral.ownerDecision))
+    problem('search-performance','requires exact-candidate search evidence and the approval limited to timing');
+  if (Object.keys(items).length)
+    problem('stabilization','per-feature acceptance belongs to the full manifest and the execution register');
+  if (!releaseLines.length || new Set(releaseLines).size !== releaseLines.length || releaseLines.some(line=>archived.has(line)))
+    problem('release','stabilization notes must describe distinct changes from 7.4');
+
+  let strictLoad;
+  if (!problems.length) {
+    try {
+      verifyStabilizationRuns(handoff.technicalRuns, candidate, (id, part) => JSON.parse(gh([
+        'api', 'repos/'+repo+'/actions/runs/'+id+(part==='jobs' ? '/jobs?filter=latest&per_page=100' : ''),
+      ])));
+      strictLoad = verifyStrictLoad(runId, { allowAllPassed: true, mainOnly: true });
+    } catch (error) { problem('stabilization',error.message); }
+  }
+  const qualified = problems.length === 0;
+  console.log(JSON.stringify({ releaseTrack:'stabilization', deploymentCandidateQualified:qualified,
+    finalAcceptance:false, completeScope:false, strictLoad, carriedWork, postDeploymentChecks }));
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
+    'release_track=stabilization\n'+'deployment_candidate_qualified='+qualified+'\nfinal_acceptance=false\n');
+  if (!qualified) console.error(problems.join('\n'));
+  process.exit(qualified ? 0 : 1);
 }
 
 for (const id of Object.keys(items)) if (!byId.has(id)) problem(id,'unknown ledger ID');

@@ -50,6 +50,14 @@ jobs:
           MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
           POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts
+      - name: Confirm concurrent saves and privileged change boundaries on PostgreSQL 19
+        env:
+          TEST_DATABASE_ENGINE: postgresql
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: >-
+          npm test -- tests/server/twoEditorStaleTaskWrites.test.ts
+          tests/server/databaseDestructiveOperations.test.ts tests/server/moduleAccess.test.ts
+          tests/server/aiCopilotRoutes.test.ts tests/server/googleAiAccount.test.ts
       - name: Full suite with real PostgreSQL fixtures
         env:
           TEST_DATABASE_ENGINE: postgresql
@@ -106,6 +114,13 @@ jobs:
             --env PG19_BIN=/usr/lib/postgresql/19/bin --env PG19_SHARE=/usr/share/postgresql/19 \
             --env PG19_LIB=/usr/lib/postgresql/19/lib --env ACADEMY_DISK_ROOT=/academy-scratch \
             "madar-academy-test:$GITHUB_SHA" bash tools/rehearse-academy-native-recovery.sh | tee academy-recovery.log
+      - name: Crash and restart an isolated PostgreSQL 19 queue and worker
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --env MADAR_G05_PG19_BIN=/usr/lib/postgresql/19/bin \
+            "madar-academy-test:$GITHUB_SHA" npm test -- tests/server/durableJobsPostgresOutage.test.ts \
+            | tee postgres-queue-recovery.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -113,4 +128,5 @@ jobs:
           path: |
             academy-tested-commit.txt
             academy-recovery.log
+            postgres-queue-recovery.log
           retention-days: 14

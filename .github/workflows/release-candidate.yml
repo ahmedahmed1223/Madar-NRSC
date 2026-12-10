@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       acceptance_evidence_commit:
-        description: Exact Git commit containing the 7.5.0 acceptance evidence and post-update rehearsal state
+        description: Exact Git commit containing the 7.5.0 technical or full acceptance evidence and rehearsal state
         type: string
         required: false
 
@@ -115,7 +115,7 @@ jobs:
             docs/releases/7.5.0-backlog.md docs/MADAR-7.5.0-UNIVERSAL-SEARCH.md \
             src/content/whatsNew.ts package.json "$(git rev-parse HEAD)" "$evidence_dir/manifest.json"
           candidate_sha="$(git rev-parse HEAD)"
-          run_ids="$(jq -r '[.items[].evidence[]?.runs[]?, .postDeploymentRehearsal.checks[]?.evidence[]?.runs[]?] | .[] | select(.kind == "workflow") | .ref' "$evidence_dir/manifest.json" |
+          run_ids="$(jq -r '[.items[]?.evidence[]?.runs[]?, .postDeploymentRehearsal.checks[]?.evidence[]?.runs[]?] | .[] | select(.kind == "workflow") | .ref' "$evidence_dir/manifest.json" |
             sed -nE 's@.*/actions/runs/([0-9]+)(/.*)?$@\1@p' | sort -un)"
           for run_id in $run_ids; do
             result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '[.head_sha,.conclusion] | @tsv')"
@@ -171,6 +171,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           FINAL_ACCEPTANCE: ${{ steps.acceptance.outputs.final_acceptance }}
+          RELEASE_TRACK: ${{ steps.acceptance.outputs.release_track }}
           DEPLOYMENT_CANDIDATE_QUALIFIED: ${{ steps.acceptance.outputs.deployment_candidate_qualified }}
         run: |
           set -o pipefail
@@ -185,14 +186,15 @@ jobs:
           else
             state='release-candidate-not-final'
           fi
-          node -e 'const fs=require("node:fs");const [version,candidate,sha,state,scopeSatisfied,fieldPending]=process.argv.slice(1);fs.writeFileSync("madar-container-status.json",JSON.stringify({schemaVersion:1,version,candidate,artifactSha256:sha,status:state,finalAcceptance:false,sourceManifestAcceptanceGateSatisfied:scopeSatisfied==="true",sourceManifestFieldRehearsalPending:fieldPending==="true",requiredPostDeploymentChecks:state==="deployment-candidate-not-final"?["android-pwa-offline-sync","iphone-pwa-offline-sync","multi-station-newsroom-operational-rehearsal"]:[]},null,2)+"\n")' \
-            "$RELEASE_VERSION" "$candidate_sha" "$artifact_sha" "$state" "$FINAL_ACCEPTANCE" "$DEPLOYMENT_CANDIDATE_QUALIFIED"
+          node -e 'const fs=require("node:fs");const [version,candidate,sha,state,scopeSatisfied,fieldPending,track]=process.argv.slice(1);fs.writeFileSync("madar-container-status.json",JSON.stringify({schemaVersion:1,version,candidate,artifactSha256:sha,status:state,releaseTrack:track||"full",finalAcceptance:false,sourceManifestAcceptanceGateSatisfied:scopeSatisfied==="true",sourceManifestFieldRehearsalPending:fieldPending==="true",requiredPostDeploymentChecks:state==="deployment-candidate-not-final"?["android-pwa-offline-sync","iphone-pwa-offline-sync","multi-station-newsroom-operational-rehearsal"]:[]},null,2)+"\n")' \
+            "$RELEASE_VERSION" "$candidate_sha" "$artifact_sha" "$state" "$FINAL_ACCEPTANCE" "$DEPLOYMENT_CANDIDATE_QUALIFIED" "$RELEASE_TRACK"
           echo "status=$state" >> "$GITHUB_OUTPUT"
           echo "artifact_label=$state" >> "$GITHUB_OUTPUT"
           {
             echo '### Release artifact classification'
             echo "- Container artifact: \`$state\`"
             echo '- Final acceptance of this newly built container: **false**'
+            echo "- Release track: **${RELEASE_TRACK:-full}**"
             echo "- Final-acceptance gate for the source manifest: **$FINAL_ACCEPTANCE**"
             if [[ "$RELEASE_VERSION" == '7.5.0' ]]; then
               echo '- Required post-update rehearsal: Android, iPhone, and two-station newsroom workflow'
