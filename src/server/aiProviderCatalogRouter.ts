@@ -124,7 +124,7 @@ function reviewTarget(catalog: Catalog, input: Intent) {
   return { provider: profile.provider, profile, fingerprint };
 }
 
-export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig) {
+export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig, resolveConfig = () => config) {
   const router = Router();
   // As with other in-process review receipts, a restart invalidates pending previews.
   const reviewKey = randomBytes(32);
@@ -137,7 +137,7 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig)
   }
 
   function previewOperation(initial: AuthContext, input: Intent) {
-    const current = db.transaction(() => snapshot(db, config, initial));
+    const current = db.transaction(() => snapshot(db, resolveConfig(), initial));
     if (current.kind === 'forbidden') return { code: 'FORBIDDEN' } as const;
     if (current.kind !== 'ready') return { code: 'AI_PROVIDER_CATALOG_UNAVAILABLE' } as const;
     if (input.action !== 'revoke' && current.data.storageEncryption !== 'configured') {
@@ -156,7 +156,7 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig)
   }
 
   function applyOperation(initial: AuthContext, input: Confirmation) {
-    const current = snapshot(db, config, initial);
+    const current = snapshot(db, resolveConfig(), initial);
     if (current.kind === 'forbidden') return { code: 'FORBIDDEN' } as const;
     if (current.kind !== 'ready') return { code: 'AI_PROVIDER_CATALOG_UNAVAILABLE' } as const;
 
@@ -213,7 +213,7 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig)
 
   router.get('/', ...guard, (req, res) => {
     if (Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
-    const current = db.transaction(() => snapshot(db, config, req.auth!));
+    const current = db.transaction(() => snapshot(db, resolveConfig(), req.auth!));
     if (current.kind === 'forbidden') return fail(res, 'FORBIDDEN');
     if (current.kind !== 'ready') return fail(res, 'AI_PROVIDER_CATALOG_UNAVAILABLE');
     return res.json({ success: true, data: current.data });

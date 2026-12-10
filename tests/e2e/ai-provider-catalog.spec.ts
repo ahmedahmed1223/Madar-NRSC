@@ -124,7 +124,9 @@ test('producer has no provider controls or catalog requests', async ({ browser }
 test('the real server advertises the admin catalog only when enabled', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
-    const advertised = process.env.AI_PROVIDER_CATALOG_ENABLED === 'true';
+    const advertised = process.env.AI_PROVIDER_CATALOG_ENABLED !== undefined
+      ? ['1','true','yes','on'].includes(process.env.AI_PROVIDER_CATALOG_ENABLED.toLowerCase())
+      : false;
     const responses: number[] = [];
     page.on('response', response => {
       if (new URL(response.url()).pathname === endpoint) responses.push(response.status());
