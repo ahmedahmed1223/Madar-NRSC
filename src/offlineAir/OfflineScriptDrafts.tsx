@@ -5,32 +5,41 @@ import { OfflineLocalStateConflict } from '../services/offlineAirStore';
 import { plainText } from '../shared/bulletins';
 import { acquireOfflineDraftLease, OfflineDraftHttpError, readOfflineDraftTarget, releaseOfflineDraftLease, submitOfflineDraft, type RemoteDraftRow } from './offlineDraftTransport';
 export interface OfflineScriptDraft { segmentId: string; baseline: string; script: string; baseV: number; collection: 'episodes' | 'bulletinStories'; id: string; }
-function episodeScript(row: RemoteDraftRow, segmentId: string): string | undefined {
+export function episodeScript(row: RemoteDraftRow, segmentId: string): string | undefined {
   const segment = row.d.rundown?.find(segment => segment.id === segmentId);
   return segment && (segment.scriptText ?? segment.script ?? '');
 }
 
-function matchesReviewedEpisodeScripts(row: RemoteDraftRow, drafts: readonly OfflineScriptDraft[]) {
+export function matchesReviewedEpisodeScripts(row: RemoteDraftRow, drafts: readonly OfflineScriptDraft[]) {
   return row.c === 'episodes' && drafts.every(draft =>
     row.v > draft.baseV && episodeScript(row, draft.segmentId) === draft.script);
 }
 
 export function reviewedEpisodeDrafts(packet: OfflineAirPacket, segmentId: string, drafts: Readonly<Record<string, OfflineScriptDraft>>) {
   const base = packet.baseRows.find(row => row.segmentId === segmentId);
-  return base?.collection === 'episodes' ? packet.baseRows.flatMap(source => {
-    const local = source.segmentId ? drafts[source.segmentId] : undefined;
-    return local?.collection === 'episodes' && source.collection === 'episodes' &&
-      local.segmentId === source.segmentId && local.id === source.id && local.id === base.id &&
-      local.baseV === source.v && source.v === base.v ? [local] : [];
-  }) : [];
+  return base?.collection === 'episodes' ? episodeScriptsAtVersion(packet, base.v, drafts) : [];
 }
 
-export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApply, onSave }: {
+export function episodeScriptsAtVersion(packet: OfflineAirPacket, version: number, drafts: Readonly<Record<string, OfflineScriptDraft>>) {
+  return packet.baseRows.flatMap(source => {
+    if (!source.segmentId || source.collection !== 'episodes' || source.id !== packet.show.id || source.v !== version) return [];
+    const local = drafts[source.segmentId];
+    return local?.collection === 'episodes' && local.segmentId === source.segmentId &&
+      local.id === source.id && local.baseV === version ? [local] : [];
+  });
+}
+
+export function sameEpisodeScriptDrafts(first: readonly OfflineScriptDraft[], second: readonly OfflineScriptDraft[]) {
+  return first.length === second.length && first.every((draft, index) => draft === second[index]);
+}
+
+export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApply, reviewWithBrief, onSave }: {
   packet: OfflineAirPacket;
   segmentId: string;
   drafts: Readonly<Record<string, OfflineScriptDraft>>;
   beginEpisodeApply: (reviewed: readonly OfflineScriptDraft[]) => { assertCurrent: () => Promise<void>; finish: () => void };
   onSave: (value: OfflineScriptDraft | null) => Promise<void>;
+  reviewWithBrief?: () => void;
 }) {
   const draft = drafts[segmentId];
   const segment = packet.show.segments.find(row => row.id === segmentId)!;
@@ -68,7 +77,7 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     } catch (error: any) { setError(error.message); } finally { setBusy(false); }
   }
   async function apply() {
-    if (!comparison || !consent || conflict || oversized) return;
+    if (!comparison || !consent || conflict || oversized || reviewWithBrief) return;
     const [first] = comparison.reviewed;
     const grouped = comparison.reviewed.length > 1;
     const isEpisode = first.collection === 'episodes';
@@ -147,10 +156,12 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     {applied === 'single' && <p role="status">طُبقت المسودة على الخادم.</p>}
     {applied === 'batch' && <p role="status">طُبقت مسودات الحلقة على الخادم دون اعتماد أو بث.</p>}
     {oversized && <p role="alert">هناك أكثر من {OFFLINE_EPISODE_DRAFT_LIMIT} مسودة. لن يُطبّق جزء منها وحده. صدّر نسخة مشفرة لحفظها قبل متابعة المراجعة.</p>}
-    {candidates.length > 0 && <button disabled={busy || oversized || (draft ? text !== draft.script : text !== plainText(segment.script))} onClick={() => void compare()}>
-      {batch ? 'مقارنة مسودات الحلقة' : 'مقارنة نسخة الخادم'}
-    </button>}
-    {comparison && (comparison.reviewed.length > 1 ? <section aria-label="مقارنة مسودات الحلقة">
+    {candidates.length > 0 && (reviewWithBrief
+      ? <button type="button" onClick={reviewWithBrief}>مراجعة الموجز والنصوص معًا</button>
+      : <button disabled={busy || oversized || (draft ? text !== draft.script : text !== plainText(segment.script))} onClick={() => void compare()}>
+        {batch ? 'مقارنة مسودات الحلقة' : 'مقارنة نسخة الخادم'}
+      </button>)}
+    {!reviewWithBrief && comparison && (comparison.reviewed.length > 1 ? <section aria-label="مقارنة مسودات الحلقة">
       <h3>مقارنة مسودات الحلقة ({comparison.reviewed.length})</h3>
       {comparison.reviewed.map(local => <article key={local.segmentId}>
         <h4>{packet.show.segments.find(row => row.id === local.segmentId)?.title}</h4>

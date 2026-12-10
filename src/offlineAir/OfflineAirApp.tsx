@@ -9,7 +9,7 @@ import { OfflineReconnectPanel } from './OfflineReconnectPanel';
 import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { OfflineViewerControls } from './OfflineViewerControls';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
-import { OfflineScriptDrafts, reviewedEpisodeDrafts, type OfflineScriptDraft } from './OfflineScriptDrafts';
+import { episodeScriptsAtVersion, OfflineScriptDrafts, reviewedEpisodeDrafts, sameEpisodeScriptDrafts, type OfflineScriptDraft } from './OfflineScriptDrafts';
 import { useReadingPreferences } from '../hooks/useReadingPreferences';
 import { READING_FONT_MIN, READING_FONT_MAX, type ReadingPreferences } from '../services/readingPreferences';
 
@@ -23,6 +23,7 @@ export function OfflineAirApp() {
   const generation = useRef(0);
   const guard = useRef(false);
   const localRevision = useRef<string | null>(null);
+  const briefDetails = useRef<HTMLDetailsElement>(null);
   const [episodeApplying, setEpisodeApplying] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, OfflineScriptDraft>>({});
   const [briefDraft, setBriefDraft] = useState<OfflineEpisodeBrief | null>(null);
@@ -44,7 +45,7 @@ export function OfflineAirApp() {
     if (!unlocked || guard.current || !reviewed[0]) throw new Error('هناك عملية محلية أخرى قيد التنفيذ');
     const { packet } = unlocked;
     const current = reviewedEpisodeDrafts(packet, reviewed[0].segmentId, drafts);
-    if (current.length !== reviewed.length || current.some((draft, index) => draft !== reviewed[index])) {
+    if (briefDraft || !sameEpisodeScriptDrafts(current, reviewed)) {
       throw new Error('تغيّرت المسودات المحلية. أعد المقارنة قبل التطبيق.');
     }
     return beginDraftReview();
@@ -177,14 +178,25 @@ export function OfflineAirApp() {
   </>;
   const briefBaseline = unlocked.packet.episodeBrief;
   const episodeVersion = unlocked.packet.baseRows.find(row => row.collection === 'episodes' && row.id === unlocked.packet.show.id && !row.segmentId)?.v;
+  const scriptDrafts = briefDraft && episodeVersion ? episodeScriptsAtVersion(unlocked.packet, episodeVersion, drafts) : [];
+  function reviewTogether() {
+    const panel = briefDetails.current;
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector('summary')?.focus();
+  }
   const prepareBrief = briefBaseline && episodeVersion && <OfflineEpisodeBriefEditor
     key={unlocked.packet.packetId}
     packet={unlocked.packet}
     baseline={briefBaseline}
     baseV={episodeVersion}
     draft={briefDraft}
-    beginReview={reviewed => {
-      if (!briefDraft || reviewed !== briefDraft) throw new Error('تغيّرت المسودة المحلية. أعد المقارنة قبل التطبيق.');
+    scriptDrafts={scriptDrafts}
+    detailsRef={briefDetails}
+    beginReview={(reviewed, scripts) => {
+      if (!briefDraft || reviewed !== briefDraft || !sameEpisodeScriptDrafts(scriptDrafts, scripts)) {
+        throw new Error('تغيّرت المسودات المحلية. أعد المقارنة قبل التطبيق.');
+      }
       return beginDraftReview();
     }}
     onSave={async value => {
@@ -211,7 +223,7 @@ export function OfflineAirApp() {
         await persist({ session: next, drafts, readingIndex, clockHeld: false }, token);
         if (token === generation.current) { setSession(next); setClockHeld(false); }
       } catch { setError('تعذر حفظ مراجعة الساعة'); } finally { guard.current = false; }
-    }}>راجعت ساعة الجهاز</button></section>}<nav aria-label="فقرات الحلقة"><button type="button" aria-label="الفقرة السابقة" disabled={episodeApplying || !readingIndex} onClick={() => void selectReading(readingIndex - 1)}><ChevronRight/></button><select aria-label="الفقرة المعروضة" disabled={episodeApplying} value={readingIndex} onChange={event => void selectReading(Number(event.target.value))}>{unlocked.packet.show.segments.map((row, index) => <option key={row.id} value={index}>{index + 1}. {row.title}</option>)}</select><button type="button" aria-label="الفقرة التالية" disabled={episodeApplying || readingIndex >= unlocked.packet.show.segments.length - 1} onClick={() => void selectReading(readingIndex + 1)}><ChevronLeft/></button>{readingControls}</nav><h2>{segment?.title}</h2><article tabIndex={0} aria-label="نص الحلقة المحلي" style={{ fontSize: preferences.fontSize, color: textColors[preferences.color], transform: preferences.mirrored ? 'scaleX(-1)' : undefined }}>{(drafts[segment?.id]?.script ?? segment?.script) ? plainText(drafts[segment?.id]?.script ?? segment.script) : 'لا يوجد نص معتمد لهذه الفقرة'}</article>{segment?.notes && <aside>{segment.notes}</aside>}{unlocked.packet.canOperate && <footer><output data-status={session.status}>{OFFLINE_STATUS_AR[session.status] || session.status} · {Math.floor(timing.elapsed)} ثانية</output><button type="button" disabled={busy || episodeApplying || !['READY','PAUSED'].includes(session.status)} onClick={() => void operate(session.status === 'READY' ? 'START' : 'RESUME')}><Play size={18}/> تشغيل محلي</button><button type="button" disabled={busy || episodeApplying || session.status !== 'RUNNING'} onClick={() => void operate('PAUSE')}><Pause size={18}/> إيقاف مؤقت</button><button type="button" disabled={busy || episodeApplying || session.index >= session.segments.length - 1} onClick={() => void operate('NEXT')}>الفقرة التالية محلياً</button><button type="button" disabled={busy || episodeApplying || session.status === 'READY' || session.status === 'ENDED'} onClick={() => void operate('END')}>إنهاء محلي</button></footer>}<OfflineScriptDrafts key={segment.id} packet={unlocked.packet} segmentId={segment.id} drafts={drafts} beginEpisodeApply={beginEpisodeApply} onSave={async value => {
+    }}>راجعت ساعة الجهاز</button></section>}<nav aria-label="فقرات الحلقة"><button type="button" aria-label="الفقرة السابقة" disabled={episodeApplying || !readingIndex} onClick={() => void selectReading(readingIndex - 1)}><ChevronRight/></button><select aria-label="الفقرة المعروضة" disabled={episodeApplying} value={readingIndex} onChange={event => void selectReading(Number(event.target.value))}>{unlocked.packet.show.segments.map((row, index) => <option key={row.id} value={index}>{index + 1}. {row.title}</option>)}</select><button type="button" aria-label="الفقرة التالية" disabled={episodeApplying || readingIndex >= unlocked.packet.show.segments.length - 1} onClick={() => void selectReading(readingIndex + 1)}><ChevronLeft/></button>{readingControls}</nav><h2>{segment?.title}</h2><article tabIndex={0} aria-label="نص الحلقة المحلي" style={{ fontSize: preferences.fontSize, color: textColors[preferences.color], transform: preferences.mirrored ? 'scaleX(-1)' : undefined }}>{(drafts[segment?.id]?.script ?? segment?.script) ? plainText(drafts[segment?.id]?.script ?? segment.script) : 'لا يوجد نص معتمد لهذه الفقرة'}</article>{segment?.notes && <aside>{segment.notes}</aside>}{unlocked.packet.canOperate && <footer><output data-status={session.status}>{OFFLINE_STATUS_AR[session.status] || session.status} · {Math.floor(timing.elapsed)} ثانية</output><button type="button" disabled={busy || episodeApplying || !['READY','PAUSED'].includes(session.status)} onClick={() => void operate(session.status === 'READY' ? 'START' : 'RESUME')}><Play size={18}/> تشغيل محلي</button><button type="button" disabled={busy || episodeApplying || session.status !== 'RUNNING'} onClick={() => void operate('PAUSE')}><Pause size={18}/> إيقاف مؤقت</button><button type="button" disabled={busy || episodeApplying || session.index >= session.segments.length - 1} onClick={() => void operate('NEXT')}>الفقرة التالية محلياً</button><button type="button" disabled={busy || episodeApplying || session.status === 'READY' || session.status === 'ENDED'} onClick={() => void operate('END')}>إنهاء محلي</button></footer>}<OfflineScriptDrafts key={segment.id} packet={unlocked.packet} segmentId={segment.id} drafts={drafts} beginEpisodeApply={beginEpisodeApply} reviewWithBrief={scriptDrafts.length ? reviewTogether : undefined} onSave={async value => {
       if (guard.current) throw new Error('عملية حفظ أخرى قيد التنفيذ');
       guard.current = true;
       try {

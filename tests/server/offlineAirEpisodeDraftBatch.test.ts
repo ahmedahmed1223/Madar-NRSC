@@ -205,3 +205,35 @@ it('refuses a preparation update if the episode is airing at confirmation', asyn
   expect(db.getRow('episodes', episode.id)).toEqual(episode);
   expect(db.getRow('onAir', episode.id)).toEqual(live);
 });
+
+
+it('commits scripts and a preparation brief from the same review as one episode revision', async () => {
+  const { db, episode, body, post, acquire } = await prepare();
+  const beforeAir = db.getRow('onAir', episode.id);
+  const brief = { ...episode.d.brief, idea: 'فكرة ونصوص في مراجعة واحدة' };
+  await acquire();
+  await post({ ...body, brief: { idea: brief.idea } }).expect(200);
+  const result = db.getRow('episodes', episode.id)!;
+  expect(result.v).toBe(episode.v + 1);
+  expect(result.d).toEqual({
+    ...episode.d, brief,
+    rundown: episode.d.rundown.map((segment: { id: string }) => {
+      const draft = body.segments.find(item => item.segmentId === segment.id);
+      return draft ? { ...segment, scriptText: draft.script } : segment;
+    }),
+  });
+  expect(db.getRow('onAir', episode.id)).toEqual(beforeAir);
+  await post({ ...body, brief: { idea: brief.idea } }).expect(409);
+  expect(db.getRow('episodes', episode.id)).toEqual(result);
+});
+
+it('does not save either part of a preparation review with a missing segment', async () => {
+  const { db, episode, body, post, acquire } = await prepare();
+  await acquire();
+  await post({
+    ...body,
+    brief: { idea: 'يجب ألا تُحفظ هذه الفكرة' },
+    segments: [...body.segments, { segmentId: 'segment-no-longer-in-episode', script: 'فقرة غير موجودة' }],
+  }).expect(400);
+  expect(db.getRow('episodes', episode.id)).toEqual(episode);
+});
