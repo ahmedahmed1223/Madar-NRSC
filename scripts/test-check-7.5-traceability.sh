@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Run from the pinned candidate checkout; synthetic tests are checker fixtures only.
+set -eo pipefail
 d="${1:-.}"
-scope="$d/docs/releases/7.4.0-scope.json"; backlog="$d/docs/releases/7.5.0-backlog.md"; search="$d/docs/MADAR-7.5.0-UNIVERSAL-SEARCH.md"; notes="$d/src/content/whatsNew.ts"; pkg="$d/package.json"; candidate=d4909e5abac143adb29f0c59002bfc4d4920b2d3
+scratch="$(mktemp -d)"
+trap 'rm -f -- "$scratch/backlog.md" "$scratch/notes.ts" "$scratch/package.json" "$scratch/ledger.json"; rmdir -- "$scratch"' EXIT
+scope="$d/docs/releases/7.4.0-scope.json"; backlog="$d/docs/releases/7.5.0-backlog.md"; search="$d/docs/MADAR-7.5.0-UNIVERSAL-SEARCH.md"; pkg="$d/package.json"; candidate=d4909e5abac143adb29f0c59002bfc4d4920b2d3
 f() { node --input-type=commonjs -e 'const fs=require("node:fs");
 const [scope,search,sha,mode]=process.argv.slice(1);
 const s=JSON.parse(fs.readFileSync(scope));const items={};
@@ -32,9 +35,19 @@ b() {
 }
 v() {
   local mode="$1"
-  node "$d/scripts/check-7.5-traceability.mjs" "$scope" <(b "$mode") "$search" <(awk '/version: .7.4.0./ && !emitted { print "    version: \0477.5.0\047,\n    items: [{ kind: \047new\047, text: \047fixture in test-screen after test-mode\047 }]"; emitted=1 } {print}' "$notes") <(sed 's/"version": "7.4.0"/"version": "7.5.0"/' "$pkg") "$candidate" <(f "$mode")
+  b "$mode" >"$scratch/backlog.md"
+  # Use two synthetic notes. The fixture must also run after the version bump.
+  cat >"$scratch/notes.ts" <<'EOF'
+    version: '7.5.0',
+    items: [{ kind: 'new', text: 'fixture in test-screen after test-mode' }]
+    version: '7.4.0',
+    items: [{ kind: 'new', text: 'separate historical note' }]
+EOF
+  sed -E 's/"version": "[0-9]+\.[0-9]+\.[0-9]+"/"version": "7.5.0"/' "$pkg" >"$scratch/package.json"
+  f "$mode" >"$scratch/ledger.json"
+  node "$d/scripts/check-7.5-traceability.mjs" "$scope" "$scratch/backlog.md" "$search" \
+    "$scratch/notes.ts" "$scratch/package.json" "$candidate" "$scratch/ledger.json"
 }
-set -eo pipefail
 check_negative() { local out; out=$(v "$1" 2>&1) && { echo "ERROR succeeded $1"; exit 1; }; grep -F "$2" <<<"$out"; }
 v green | grep -F '"completeScope":true'
 check_negative deferred 'scope: deferred items do not satisfy complete 7.5 acceptance'
