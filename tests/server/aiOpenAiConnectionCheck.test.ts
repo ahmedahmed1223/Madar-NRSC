@@ -1,3 +1,6 @@
+import { randomBytes } from 'node:crypto';
+import { changeAiVault, readAiVaultMetadata } from '../../src/server/aiCredentialVault';
+import { createApp } from '../../src/server/app';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -108,5 +111,97 @@ it('caps administrative checks without invoking the provider for the ninth reque
     for (let i = 0; i < 8; i++) expect((await operator.post(endpoint).set(headers).send({})).status).toBe(200);
     expect((await operator.post(endpoint).set(headers).send({})).status).toBe(429);
     expect(fetch).toHaveBeenCalledTimes(8);
+  } finally { server.close(); }
+});
+
+it('checks only a reviewed OpenAI vault credential and rejects stale or cross-session reviews', async () => {
+  const vaultSecret = 'synthetic-fixture-vault-secret';
+  const replacement = 'synthetic-fixture-replacement';
+  const server = await createTestServer({
+    ...fixtureSettings, AI_OPENAI_CONNECTION_CHECK_ENABLED: 'true', STORED_SECRETS_KEY: randomBytes(32).toString('hex'),
+  });
+  const outbound = vi.fn(async (_target: string, _init: RequestInit) =>
+    Response.json({ object: 'model', id: model, extra: 'synthetic-private-provider-result' }));
+  vi.stubGlobal('fetch', outbound);
+  try {
+    await loginAgent(server.app, 'admin@akhbar.tv');
+    const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const binding = { userId: session.userId, sessionId: session.id, databaseId: server.db.dbId };
+    const initial = readAiVaultMetadata(server.db, binding, () => true);
+    if (initial.kind !== 'ready') throw new Error('Test vault unavailable');
+    const installed = changeAiVault(server.db, binding, () => true, {
+      action: 'create', provider: 'openai', expectedVersion: initial.version, secret: vaultSecret,
+    });
+    if (installed.kind !== 'ready') throw new Error('Test profile missing');
+    const [profile] = installed.profiles;
+    const config = { ...server.config, aiCopilotVaultProfiles: { openai: profile.id } };
+    const app = createApp(server.db, config).app;
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const sessionsBefore = new Set(server.db.listSessions(new Date().toISOString()).map(item => item.id));
+    const other = await loginAgent(app, 'admin@akhbar.tv');
+    const otherSession = server.db.listSessions(new Date().toISOString()).find(item => !sessionsBefore.has(item.id))!;
+    const editor = await loginAgent(app, 'editor@akhbar.tv');
+    const preview = endpoint + '-review';
+    const runtime = await admin.get('/api/v1/admin/runtime').expect(200);
+    expect(runtime.body.data).toMatchObject({ openAiConnectionCheck: 'available', openAiConnectionCheckReviewRequired: true });
+    expect(runtime.text).not.toContain(profile.id);
+    await editor.post(preview).set(headers).send({}).expect(403);
+    await admin.post(endpoint).set(headers).send({}).expect(409);
+    const first = await admin.post(preview).set(headers).send({}).expect(200);
+    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.body.data).toMatchObject({ provider: 'openai', capability: 'model-lookup', model, profile: { id: profile.id, revision: 1 } });
+    expect(first.text).not.toContain(vaultSecret);
+    expect(outbound).not.toHaveBeenCalled();
+    await other.post(endpoint).set(headers).send({ review: first.body.data.review }).expect(409);
+    const verified = await admin.post(endpoint).set(headers).send({ review: first.body.data.review }).expect(200);
+    expect(verified.body.check).toEqual({ provider: 'openai', capability: 'model-lookup', state: 'verified' });
+    expect(verified.text).not.toMatch(/synthetic|fixture/);
+    expect(outbound.mock.calls[0][0]).toBe('https://api.openai.com/v1/models/' + model);
+    expect(outbound.mock.calls[0][1]).toMatchObject({ method: 'GET', redirect: 'error', headers: { Authorization: 'Bearer ' + vaultSecret } });
+    expect(outbound.mock.calls[0][1].body).toBeUndefined();
+    await admin.post(endpoint).set(headers).send({ review: first.body.data.review }).expect(409);
+    const stale = (await admin.post(preview).set(headers).send({}).expect(200)).body.data.review;
+    const rotated = changeAiVault(server.db, binding, () => true, {
+      action: 'rotate', id: profile.id, expectedVersion: installed.version, secret: replacement,
+    });
+    if (rotated.kind !== 'ready') throw new Error('Could not rotate test profile');
+    await admin.post(endpoint).set(headers).send({ review: stale }).expect(409);
+    expect(outbound).toHaveBeenCalledTimes(1);
+
+    const updated = (await admin.post(preview).set(headers).send({}).expect(200)).body.data;
+    expect(updated.profile.revision).toBe(2);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(updated.review.expiresAt);
+    try { await admin.post(endpoint).set(headers).send({ review: updated.review }).expect(409); }
+    finally { clock.mockRestore(); }
+    expect(outbound).toHaveBeenCalledTimes(1);
+
+    const during = (await other.post(preview).set(headers).send({}).expect(200)).body.data.review;
+    let start!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    outbound.mockImplementationOnce(async () => {
+      start();
+      await waiting;
+      return Response.json({ object: 'model', id: model, extra: 'synthetic-private-provider-result' });
+    });
+    const checking = other.post(endpoint).set(headers).send({ review: during }).then(response => response);
+    try {
+      await Promise.race([started, checking.then(() => { throw new Error('Expected pending synthetic lookup'); })]);
+      server.db.deleteSession(otherSession.id);
+    } finally { release(); }
+    const refusedResult = await checking;
+    expect(refusedResult.status).toBe(403);
+    expect(refusedResult.body).not.toHaveProperty('check');
+    expect(outbound.mock.calls[1][1].headers).toMatchObject({ Authorization: 'Bearer ' + replacement });
+    expect(changeAiVault(server.db, binding, () => true, {
+      action: 'revoke', id: profile.id, expectedVersion: rotated.version,
+    }).kind).toBe('ready');
+    await admin.post(endpoint).set(headers).send({ review: updated.review }).expect(409);
+    expect(outbound).toHaveBeenCalledTimes(2);
+    expect(server.db.getMeta('ai_daily_request_budget')).toBeNull();
+    const audit = server.db.listCollection('auditLogs').filter(row => row.d.actionType === 'AI_CREDENTIAL_CHECK');
+    expect(audit.map(row => [row.d.targetId, row.d.userId])).toEqual([[profile.id, session.userId], [profile.id, session.userId]]);
+    expect(JSON.stringify(audit)).not.toMatch(/synthetic-fixture|synthetic-key|private-provider/);
   } finally { server.close(); }
 });

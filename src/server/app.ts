@@ -50,7 +50,7 @@ import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from './aiCredentialVault';
-import { checkOpenAiConnection } from './aiProviderConnectionCheck';
+import { openAiConnectionCheckRouter, openAiConnectionCheckStatus } from './openAiConnectionCheckRouter';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
 import { moduleAllowed, requireModule } from './moduleAccess';
@@ -400,8 +400,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       backupIntervalHours: config.backupIntervalHours, backupRetention: config.backupRetention,
       externalBackup: !!config.backupDirectory, cloudBackup: !!config.backupRemote, secureCookie: config.cookieSecure,
       ...(providerAdmin && config.aiProviderCatalogEnabled ? { aiProviderCatalogAvailable: true } : {}),
-      ...(providerAdmin ? { openAiConnectionCheck: !config.openAiConnectionCheckEnabled ? 'disabled' :
-        config.openai.apiKey ? 'available' : 'not-configured' } : {}),
+      ...(providerAdmin ? openAiConnectionCheckStatus(db, config) : {}),
     } });
   });
 
@@ -1178,28 +1177,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
 
   if (config.aiProviderCatalogEnabled) app.use('/api/v1/admin/ai/providers', aiProviderCatalogRouter(db, config));
 
-  // Administrative, explicitly enabled connection probe, separate from editorial generation.
-  const aiConnectionCheckLimiter = createRateLimiter({
-    windowMs: 60_000,
-    max: 8,
-    key: () => 'openai-connection-check',
-    message: 'تم تجاوز حدّ فحص اتصال المزوّد، حاول بعد دقيقة',
-  });
-  app.post('/api/v1/admin/ai/providers/openai/check', requirePermission('system.settings'), (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const { user } = req.auth!;
-    if (user.isActive === false || user.deletedAt || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN'))
-      return next(new HttpError(403, 'لا تملك صلاحية فحص اتصال المزوّد', 'FORBIDDEN'));
-    const body: unknown = req.body;
-    const hasBody = req.get('transfer-encoding') !== undefined || Number(req.get('content-length') || 0) > 0;
-    const unparsedBody = hasBody && !req.is('application/json');
-    if (unparsedBody || (body !== undefined && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0)) ||
-        Object.keys(req.query).length > 0)
-      return next(new HttpError(400, 'فحص الاتصال لا يقبل بيانات مرسلة', 'AI_PROVIDER_CHECK_INVALID'));
-    next();
-  }, aiConnectionCheckLimiter, wrap(async (_req, res) => {
-    res.json({ success: true, check: await checkOpenAiConnection(config) });
-  }));
+  app.use(openAiConnectionCheckRouter(db, config));
 
   if (config.aiPersonalUsageSummaryEnabled) app.use('/api/v1/ai/usage', aiPersonalUsageRouter(db));
 

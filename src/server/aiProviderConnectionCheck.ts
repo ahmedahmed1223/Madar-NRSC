@@ -2,6 +2,7 @@ import type { AppConfig } from './config';
 
 const openAiModels = 'https://api.openai.com/v1/models/';
 const safeModelId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+export const isOpenAiLookupModel = (model: string) => safeModelId.test(model);
 const maxResponseBytes = 64 * 1024;
 const timeoutMs = 4_000;
 
@@ -37,7 +38,11 @@ export async function checkOpenAiConnection(config: Pick<AppConfig, 'openai' | '
   if (config.openAiConnectionCheckEnabled !== true) return result('disabled');
   const { apiKey, model } = config.openai;
   if (!apiKey) return result('not-configured');
-  if (!safeModelId.test(model)) return result('unavailable');
+  return lookupOpenAiModel(model, apiKey);
+}
+
+export async function lookupOpenAiModel(model: string, apiKey: string) {
+  if (!isOpenAiLookupModel(model)) return result('unavailable');
   const signal = AbortSignal.timeout(timeoutMs);
   try {
     const response = await fetch(openAiModels + encodeURIComponent(model), {

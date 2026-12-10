@@ -5,12 +5,13 @@ const endpoint = '**/api/v1/admin/ai/providers/openai/check';
 const title = 'فحص اتصال OpenAI';
 const action = 'فحص الاتصال';
 
-async function simulateRuntime(page: Page, advertised?: string) {
+async function simulateRuntime(page: Page, advertised?: string, reviewRequired = false) {
   await page.route('**/api/v1/admin/runtime', async route => {
     const response = await route.fetch();
     const body = await response.json();
     if (advertised === undefined) delete body.data.openAiConnectionCheck;
     else body.data.openAiConnectionCheck = advertised;
+    body.data.openAiConnectionCheckReviewRequired = reviewRequired;
     await route.fulfill({ response, json: body });
   });
   await page.goto('/settings');
@@ -78,5 +79,60 @@ test('admin explicitly triggers a metadata-only check and sees safe timeout, rea
     await expect(button).toHaveCount(0);
     await expect(panel).not.toContainText('internal detail');
     expect(submissions).toHaveLength(4);
+  } finally { await close(); }
+});
+
+test('protected OpenAI probe waits for confirmation and replaces a stale review without sending content', async ({ browser }, info) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const profileId = '9a9dac9c-15b1-4aca-8884-c41d99db328b';
+    let revision = 1;
+    let previews = 0;
+    const confirmations: unknown[] = [];
+    await page.route(endpoint + '-review', route => {
+      expect(route.request().postDataJSON()).toEqual({});
+      previews++;
+      return route.fulfill({ json: { success: true, data: {
+        provider: 'openai', capability: 'model-lookup', model: 'fixture-model',
+        profile: { id: profileId, revision },
+        review: { expiresAt: Date.now() + 120_000, nonce: 'a'.repeat(32), proof: String(previews).repeat(64) },
+      } } });
+    });
+    await page.route(endpoint, route => {
+      confirmations.push(route.request().postDataJSON());
+      if (confirmations.length === 1) {
+        revision++;
+        return route.fulfill({ status: 409, json: { success: false, code: 'AI_PROVIDER_CHECK_REVIEW_INVALID', error: 'private-fixture' } });
+      }
+      return route.fulfill({ json: { success: true, check: { provider: 'openai', capability: 'model-lookup', state: 'verified' } } });
+    });
+    await simulateRuntime(page, 'available', true);
+    const panel = page.getByRole('region', { name: title });
+    const review = panel.getByRole('button', { name: 'مراجعة الفحص' });
+    const dialog = page.getByRole('dialog', { name: 'مراجعة فحص OpenAI' });
+    await review.focus();
+    await page.keyboard.press('Space');
+    await expect(dialog.getByRole('button', { name: 'إلغاء' })).toBeFocused();
+    await expect(dialog.getByText(profileId, { exact: true })).toBeVisible();
+    await expect(dialog.getByText('fixture-model', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('١', { exact: true })).toBeVisible();
+    await dialog.screenshot({ path: info.outputPath('openai-vault-review-390.png') });
+    await page.keyboard.press('Escape');
+    await expect(review).toBeFocused();
+    expect(confirmations).toEqual([]);
+
+    await review.click();
+    await dialog.getByRole('button', { name: 'تأكيد الفحص' }).click();
+    await expect(panel.getByRole('status')).toContainText('انتهت المراجعة أو تغيّر المرجع');
+    await expect(panel).not.toContainText('private-fixture');
+    await review.click();
+    await expect(dialog.getByText('٢', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'تأكيد الفحص' }).click();
+    await expect(panel.getByRole('status')).toContainText('استجاب OpenAI للنموذج المضبوط');
+    expect(previews).toBe(3);
+    expect(confirmations).toEqual(['2', '3'].map(value => ({
+      review: { nonce: 'a'.repeat(32), proof: value.repeat(64), expiresAt: expect.any(Number) },
+    })));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } finally { await close(); }
 });

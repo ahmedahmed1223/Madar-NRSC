@@ -202,14 +202,13 @@ export function matchesCopilotVaultPin(db: NewsroomDatabase, pin: CopilotVaultPi
     current.credentialRevision === pin.credentialRevision;
 }
 
-/** Initiate the pinned provider adapter under the same lock as rotation and revocation.
- * The attempt budget has already committed. The lock is released before awaiting the network.
- */
-export function dispatchVaultCopilot(
+/** Start a pinned credential use under the rotation/revocation lock and release it before awaiting the network. */
+function dispatchVaultCredential<T>(
   db: NewsroomDatabase,
   pin: CopilotVaultPin,
   authorize: () => AuthContext | undefined,
-  start: (secret: string) => Promise<unknown>,
+  start: (secret: string) => Promise<T>,
+  operation: {action: 'AI_CREDENTIAL_USE' | 'AI_CREDENTIAL_CHECK'; details: string},
 ) {
   try {
     return db.transaction(() => {
@@ -220,13 +219,8 @@ export function dispatchVaultCopilot(
       return db[readAiVaultEnvelope](plain => {
         const secret = envelope(plain, locked).secrets[pin.profileId];
         if (!secret) return { kind: 'unavailable' } as const;
-        recordAuditEntry(db, actor.user, 'AI_CREDENTIAL_USE', 'aiCredentialProfile', pin.profileId, 'INFO',
-          'محاولة استخدام مرجع مزوّد في المساعد التحريري');
-        const response = start(secret).then(result => {
-          const escaped = JSON.stringify(secret).slice(1, -1);
-          if (typeof result === 'string' && (result.includes(secret) || result.includes(escaped))) throw new Error('AI_BAD_RESPONSE');
-          return result;
-        });
+        recordAuditEntry(db, actor.user, operation.action, 'aiCredentialProfile', pin.profileId, 'INFO', operation.details);
+        const response = start(secret);
         // Keep a late adapter failure observed even if acknowledging the launch transaction fails.
         void response.catch(() => {});
         return { kind: 'started', response } as const;
@@ -235,4 +229,30 @@ export function dispatchVaultCopilot(
   } catch {
     return { kind: 'unavailable' } as const;
   }
+}
+
+/** The attempt budget has already committed before the editorial adapter may use the key. */
+export function dispatchVaultCopilot(
+  db: NewsroomDatabase,
+  pin: CopilotVaultPin,
+  authorize: () => AuthContext | undefined,
+  start: (secret: string) => Promise<unknown>,
+) {
+  return dispatchVaultCredential(db, pin, authorize, secret => start(secret).then(result => {
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    if (typeof result === 'string' && (result.includes(secret) || result.includes(escaped))) throw new Error('AI_BAD_RESPONSE');
+    return result;
+  }), { action: 'AI_CREDENTIAL_USE', details: 'محاولة استخدام مرجع مزوّد في المساعد التحريري' });
+}
+
+export function dispatchOpenAiVaultLookup<T>(
+  db: NewsroomDatabase,
+  pin: CopilotVaultPin,
+  authorize: () => AuthContext | undefined,
+  start: (secret: string) => Promise<T>,
+) {
+  if (pin.provider !== 'openai') return { kind: 'stale' } as const;
+  return dispatchVaultCredential(db, pin, authorize, start, {
+    action: 'AI_CREDENTIAL_CHECK', details: 'محاولة فحص بيانات النموذج لمرجع OpenAI',
+  });
 }
