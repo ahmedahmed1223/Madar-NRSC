@@ -58,33 +58,44 @@ assert.deepEqual(prime.hits, references[1][0]);
 await save('prime', 0);
 
 const saveOnly = [];
-for (let round = 0; round < rounds; round++) saveOnly.push(await save('save-only', round));
+const trial = () => ({ reads: [], writes: [], matched: 0, wrong: 0, unavailable: 0 });
+const baseline = trial();
+const candidate = trial();
 
-async function mixed(phase, url) {
-  const reads = [];
-  const writes = [];
-  let matched = 0;
-  let wrong = 0;
-  let unavailable = 0;
-  for (let round = 0; round < rounds; round++) {
-    const queryIndex = round % queries.length;
-    await Promise.all([
-      ...actors.map(async (actor, i) => {
-        const result = await search(url, actor, queries[queryIndex]);
-        reads.push(result.ms);
-        if (result.status !== 200) unavailable++;
-        else if (JSON.stringify(result.hits) !== JSON.stringify(references[queryIndex][i])) wrong++;
-        else matched++;
-      }),
-      save(phase, round, url).then(ms => { writes.push(ms); }),
-    ]);
-  }
-  return { search: distribution(reads), save: distribution(writes), matched, wrong, unavailable };
+async function mixedRound(sample, phase, url, round) {
+  const queryIndex = round % queries.length;
+  await Promise.all([
+    ...actors.map(async (actor, i) => {
+      const result = await search(url, actor, queries[queryIndex]);
+      sample.reads.push(result.ms);
+      if (result.status !== 200) sample.unavailable++;
+      else if (JSON.stringify(result.hits) !== JSON.stringify(references[queryIndex][i])) sample.wrong++;
+      else sample.matched++;
+    }),
+    save(phase, round, url).then(ms => { sample.writes.push(ms); }),
+  ]);
 }
 
+// Interleave controls and alternate load order to account for thermal, CPU and
+// background-task drift during the same fixture run.
+for (let round = 0; round < rounds; round++) {
+  saveOnly.push(await save('save-only', round));
+  const compareBaseline = () => mixedRound(baseline, 'incumbent', baselineUrl, round);
+  const compareCandidate = () => mixedRound(candidate, 'indexed', candidateUrl, round);
+  if (round % 2 === 0) {
+    await compareBaseline();
+    await compareCandidate();
+  } else {
+    await compareCandidate();
+    await compareBaseline();
+  }
+}
+function summarize({ reads, writes, ...counts }) {
+  return { search: distribution(reads), save: distribution(writes), ...counts };
+}
 parentPort.postMessage({
-  baseline: await mixed('incumbent', baselineUrl),
-  candidate: await mixed('indexed', candidateUrl),
+  baseline: summarize(baseline),
+  candidate: summarize(candidate),
   control: distribution(saveOnly),
   sample: { firstRare: references[1][0][0], thirdCommon: references[0][2] },
 });
