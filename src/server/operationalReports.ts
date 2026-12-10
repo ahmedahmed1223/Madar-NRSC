@@ -7,11 +7,12 @@ import {
 	summarizeOperationalWork,
 	summarizeProductionStages,
 } from "../shared/operationalReports";
-import { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
+import { parseRecordedTaskInstant, summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
 import type { EditorialTask, SystemSettings } from "../types";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { stationGroupsOf, stationsOf } from "../shared/stations";
+import { stationWall } from "../shared/stationTime";
 import { findUserRole } from "../shared/rbac";
 import { cardWorkflowTrack, workflowAccess } from "../shared/workflowAccess";
 import type { WorkflowTrack } from "../shared/workflowTracks";
@@ -19,6 +20,7 @@ import { moduleAllowed } from "./moduleAccess";
 import { stationBindingVisible } from "./policy";
 import { taskQueueAges } from "./taskQueueAgeMetrics";
 import { evaluateStationTaskWarnings, isStationTaskThresholds } from "../shared/taskReportThresholds";
+import { taskWorkloadForecast } from "../shared/taskWorkloadForecast";
 
 export function operationalReport(
 	db: NewsroomDatabase,
@@ -167,9 +169,10 @@ export function operationalTaskReport(
 	const settings = db.getRow("settings", "singleton");
 	const configuredZone = stationTimeZone(settings?.d.defaultTimezone);
 	// No inferred station from current assignee: transfers must not reattribute older work.
-	const stationTasks = db.listCollection("tasks").filter(
-		(row) => !row.deleted && row.d?.stationId === station && !row.d.deletedAt,
+	const allStationTasks = db.listCollection("tasks").filter(
+		(row) => !row.deleted && row.d?.stationId === station,
 	);
+	const stationTasks = allStationTasks.filter((row) => !row.d.deletedAt);
 	const tasks = stationTasks.flatMap((row) => {
 		const task = project(row);
 		return task ? [{ ...task, id: row.id }] : [];
@@ -181,6 +184,28 @@ export function operationalTaskReport(
 	const canEdit = !!actor && !!settings && canEditStationTaskThresholds(actor, station, settings.d);
 	const scopeComplete = (aggregateAllowed || canEdit) && stationTasks.length === tasks.length;
 	const warnings = evaluateStationTaskWarnings(tasks, asOf, configured, scopeComplete);
+	const forecastZone = configuredZone || "UTC";
+	const trashedRecordsAffectWindow = allStationTasks.some((row) => {
+		if (!row.d.deletedAt) return false;
+		const affectsWindow = (value: unknown) => {
+			const timestamp = typeof value === "string" ? parseRecordedTaskInstant(value) : null;
+			if (timestamp === null) return true;
+			const day = stationWall(timestamp, forecastZone).date;
+			return from <= day && day <= to;
+		};
+		if (affectsWindow(row.d.createdAt)) return true;
+		if (!Array.isArray(row.d.statusHistory) || row.d.statusHistory.length >= 100) return true;
+		return row.d.statusHistory.some((event: { at?: unknown }) => affectsWindow(event?.at));
+	});
+	const forecast = taskWorkloadForecast(tasks, {
+		from,
+		to,
+		asOf,
+		timeZone: configuredZone || "UTC",
+		registeredTimeZone: !!configuredZone,
+		aggregateAllowed: aggregateAllowed || canEdit,
+		sourceComplete: scopeComplete && !trashedRecordsAffectWindow,
+	});
 	return {
 		scope: {
 			stationId: station,
@@ -193,7 +218,7 @@ export function operationalTaskReport(
 		queueAges: taskQueueAges(tasks, asOf),
 		stationWarnings: {
 			thresholds: configured, thresholdsValid, version: settings?.v ?? 0, canEdit, ...warnings,
-			forecast: { status: "insufficient" as const },
+			forecast,
 		},
 		report: summarizeOperationalTasks(tasks, {
 			asOf,

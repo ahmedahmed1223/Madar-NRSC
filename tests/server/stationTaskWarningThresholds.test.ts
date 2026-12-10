@@ -72,7 +72,7 @@ it('allows scoped managers to configure only their station at the current revisi
     expect(report.body.data.stationWarnings).toMatchObject({
       thresholds, version: version + 1, canEdit: true,
       deadline: { status: 'breached', verifiedBreaches: 1, unknownCutoffs: 1 },
-      capacity: { status: 'breached', openTasks: 2 }, forecast: { status: 'insufficient' },
+      capacity: { status: 'breached', openTasks: 2 }, forecast: { status: 'insufficient', reason: 'closed-four-week-window-required' },
     });
     expect(report.text).not.toContain(otherTask);
     expect(db.listCollection('tasks')).toEqual(before);

@@ -224,14 +224,29 @@ it("exports station warning evidence and withholds stale snapshots when a thresh
 		canEdit: true,
 		deadline: { status: "breached", verifiedBreaches: 2, unknownCutoffs: 1 },
 		capacity: { status: "insufficient", openTasks: null },
-		forecast: { status: "insufficient" },
+		forecast: { status: "insufficient", reason: "insufficient-sample" },
 	} satisfies NonNullable<TaskReportData["stationWarnings"]>;
 	const data = { ...report, stationWarnings };
 	const csv = toCsv(taskExportRows(data, "غزة"));
 	expect(csv).toContain('"تجاوز الموعد بالدقائق","تجاوز الحد","30","مهام ثبت تجاوزها 2"');
 	expect(csv).toContain('"عدد المهام المفتوحة","بيانات غير كافية","6",""');
-	expect(csv).toContain('"توقّع العبء القادم","بيانات غير كافية","",""');
+	expect(csv).toContain('"الحالة","بيانات غير كافية"');
+	expect(csv).toContain('"سبب نقص البيانات","يلزم تسجيل ١٠ مهام واردة و١٠ إتمامات على الأقل، موزعة على ثلاثة أيام لكل منهما."');
 	expect(renderHtml(taskExportDocument(data, "غزة"))).toContain("حدود متابعة المحطة");
+	const observed = {
+		status: "observed" as const,
+		window: { from: "2026-11-30", to: "2026-12-27" },
+		horizonDays: 7 as const,
+		currentOpenTasks: 12,
+		sample: { incomingTasks: 24, completedTasks: 20, incomingDays: 14, completionDays: 12 },
+		weekly: { incoming: [5, 6, 7, 6], completed: [4, 5, 6, 5] },
+		projectedOpenTasks: { minimum: 11, maximum: 15 },
+	};
+	const observedData = { ...data, stationWarnings: { ...stationWarnings, forecast: observed } };
+	const observedCsv = toCsv(taskExportRows(observedData, "غزة"));
+	expect(observedCsv).toContain('"العبء المتوقع بعد ٧ أيام","11 – 15 مهمة"');
+	expect(observedCsv).toContain('"الوارد المرصود أسبوعيًا","5، 6، 7، 6"');
+	expect(renderHtml(taskExportDocument(observedData, "غزة"))).toContain("11 – 15 مهمة");
 	expect(sameTaskExportScope(data, { ...data, stationWarnings: { ...stationWarnings, version: 5 } })).toBe(true);
 	expect(sameTaskExportScope(data, {
 		...data, stationWarnings: { ...stationWarnings, thresholds: { ...stationWarnings.thresholds, maxOpenTasks: 7 } },
@@ -239,4 +254,8 @@ it("exports station warning evidence and withholds stale snapshots when a thresh
 	expect(sameTaskExportScope(data, {
 		...data, stationWarnings: { ...stationWarnings, deadline: { ...stationWarnings.deadline, verifiedBreaches: 3 } },
 	})).toBe(false);
+	expect(sameTaskExportScope(data, {
+		...data, stationWarnings: { ...stationWarnings, forecast: { ...stationWarnings.forecast, reason: "incomplete-source" } },
+	})).toBe(false);
+	expect(sameTaskExportScope(data, observedData)).toBe(false);
 });

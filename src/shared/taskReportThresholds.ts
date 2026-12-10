@@ -17,10 +17,11 @@ export function isStationTaskThresholds(value: unknown): value is StationTaskThr
 export const stationTaskWarningLabels = {
 	unconfigured: "الحد غير مضبوط",
 	insufficient: "بيانات غير كافية",
+	observed: "تقدير مرصود",
 	clear: "ضمن الحد",
 	breached: "تجاوز الحد",
 } as const;
-type Status = keyof typeof stationTaskWarningLabels;
+type Status = Exclude<keyof typeof stationTaskWarningLabels, "observed">;
 const open = new Set(["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED"]);
 const closed = new Set(["DONE", "COMPLETED", "CANCELLED"]);
 

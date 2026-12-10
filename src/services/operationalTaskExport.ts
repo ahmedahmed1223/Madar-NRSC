@@ -5,6 +5,7 @@ import {
 } from "../shared/taskHistoricalCompletion";
 import { TASK_STATUS_LABELS } from "../shared/labels";
 import { stationTaskWarningLabels } from "../shared/taskReportThresholds";
+import { taskWorkloadForecastNote, taskWorkloadForecastRows } from "../shared/taskWorkloadForecast";
 import { type DocSpec, fileNameOf } from "./documents/model";
 import type { TaskReportData } from "./operationalTaskReport";
 
@@ -216,13 +217,22 @@ function sections(
 				warning.thresholds.maxOpenTasks === undefined ? "" : number(warning.thresholds.maxOpenTasks),
 				warning.capacity.openTasks === null ? "" : number(warning.capacity.openTasks),
 			],
-			["توقّع العبء القادم", stationTaskWarningLabels[warning.forecast.status], "", ""],
 		],
 		note: warning.deadline.unknownCutoffs > 0
 			? "مهام بلا وقت موعد موثّق " + number(warning.deadline.unknownCutoffs) + "."
 			: undefined,
 	}] : [];
-	return [period, stages, ...history, ...warningSection, ...ageSection, exceptions, measurements];
+	const forecastSection: ReportSection[] = warning ? [{
+		heading: "توقّع العبء القادم",
+		head: ["البيان", "القيمة"],
+		rows: [
+			["الحالة", stationTaskWarningLabels[warning.forecast.status === "observed" ? "observed" : "insufficient"]],
+			...taskWorkloadForecastRows(warning.forecast).map(([label, value]) => [label,
+				typeof value === "number" ? number(value) : value] as Cell[]),
+		],
+		note: taskWorkloadForecastNote,
+	}] : [];
+	return [period, stages, ...history, ...warningSection, ...forecastSection, ...ageSection, exceptions, measurements];
 }
 
 /** Existing CSV writer quotes and adds BOM. Also neutralize formulas hidden behind spacing,

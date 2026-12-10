@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { saveStationTaskThresholds, type TaskReportData } from "../../services/operationalTaskReport";
 import { stationTaskWarningLabels as states } from "../../shared/taskReportThresholds";
+import { taskWorkloadForecastNote, taskWorkloadForecastRows } from "../../shared/taskWorkloadForecast";
 
 type Warnings = NonNullable<TaskReportData["stationWarnings"]>;
 const number = new Intl.NumberFormat("ar");
@@ -51,7 +52,12 @@ export function StationTaskWarnings({ warning, station, onSaved }: {
 					<dt className="font-semibold text-slate-900">توقّع العبء القادم</dt>
 					<dd className="min-w-0 text-slate-700">
 						<strong className="text-slate-900">{states[forecast.status]}</strong>
-						<p>يلزم سجل مكتمل للمهام الواردة وطاقة العمل على امتداد الفترة.</p>
+						<div className="mt-1 space-y-1">
+							{taskWorkloadForecastRows(forecast).map(([label, value]) =>
+								<p key={label}><span className="font-medium">{label}:</span> {typeof value === "number" ? number.format(value) : value}</p>
+							)}
+						</div>
+						<p className="mt-1 text-xs text-slate-600">{taskWorkloadForecastNote}</p>
 					</dd>
 				</div>
 			</dl>
