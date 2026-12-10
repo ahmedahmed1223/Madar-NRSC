@@ -178,7 +178,7 @@ test('episode recovery keeps a missing required date and unsaved description fro
 });
 
 test('episode details draft remains in its verified database when actor and episode ids match', async ({ browser }) => {
-  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
     const episode = await openEditableEpisode(page);
     const original = await (await page.request.get('/api/v1/data')).json();
@@ -291,6 +291,8 @@ test('episode details draft remains in its verified database when actor and epis
     expect(await page.evaluate(key => localStorage.getItem(key), unscoped)).toBe(legacy);
     expect(errors).toEqual([]);
   } finally {
-    await page.context().close();
+    // Restore the live fixture transport before waiting for the editor's lease release.
+    await page.unrouteAll({ behavior: 'wait' });
+    await close();
   }
 });

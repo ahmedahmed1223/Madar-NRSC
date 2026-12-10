@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import pg from 'pg';
 import { DEMO_PASSWORD, enterWorkspace, signIn } from './helpers';
 
 // The verification uses a fixture session cookie; do not record network traces for it.
@@ -22,9 +23,50 @@ function fixtureDatabase(baseURL: string, fixtureDir: string) {
       dirname(fixture) !== realpathSync(resolve('.e2e-fixtures')) || !basename(fixture).startsWith(url.port + '-')) {
     throw new Error('Session expiry requires a verified isolated browser database fixture');
   }
-  const db = join(fixture, 'newsroom.sqlite');
-  if (!lstatSync(db).isFile() || realpathSync(db) !== db) throw new Error('The isolated SQLite file is not a regular fixture file');
-  return db;
+  return fixture;
+}
+
+type ExpiryInput = { dbId: string; sid: string; ownerId: string };
+
+async function expireFixtureSession(fixture: string, { dbId, sid, ownerId }: ExpiryInput) {
+  const now = new Date();
+  const expired = new Date(now.getTime() - 1_000).toISOString();
+  if (process.env.DATABASE_ENGINE === 'postgresql') {
+    const schema = process.env.POSTGRES_SCHEMA;
+    const configured = process.env.POSTGRES_URL;
+    if (!configured || !schema || !/^madar_e2e_[a-f0-9]{20}$/.test(schema)) {
+      throw new Error('Session expiry requires a disposable PostgreSQL schema created by the isolated browser runner');
+    }
+    const url = new URL(configured);
+    if (!['postgresql:', 'postgres:'].includes(url.protocol) || !['127.0.0.1', 'localhost'].includes(url.hostname) || url.search) {
+      throw new Error('The PostgreSQL fixture requires an explicit loopback connection');
+    }
+    const db = new pg.Client({ connectionString: configured });
+    await db.connect();
+    try {
+      await db.query('BEGIN');
+      const identity = await db.query(`SELECT value, current_setting('server_version_num') AS version
+        FROM "${schema}".meta WHERE key = 'db_id' FOR SHARE`);
+      if (identity.rows[0]?.value !== dbId || !/^19\d{4}$/.test(identity.rows[0].version)) {
+        throw new Error('The browser is not connected to the isolated PostgreSQL 19 fixture');
+      }
+      const result = await db.query(`UPDATE "${schema}".sessions SET expires_at = $1
+        WHERE id = $2 AND user_id = $3 AND expires_at > $4`, [expired, sid, ownerId, now.toISOString()]);
+      if (result.rowCount !== 1) throw new Error('The isolated owner session was not uniquely expired');
+      await db.query('COMMIT');
+    } finally { await db.end(); }
+    return;
+  }
+  const dbFile = join(fixture, 'newsroom.sqlite');
+  if (!lstatSync(dbFile).isFile() || realpathSync(dbFile) !== dbFile) throw new Error('The isolated SQLite file is not a regular fixture file');
+  const db = new Database(dbFile, { fileMustExist: true, timeout: 2_000 });
+  try {
+    const metadata = db.prepare("SELECT value FROM meta WHERE key = 'db_id'").get() as { value: string } | undefined;
+    if (metadata?.value !== dbId) throw new Error('The browser is not connected to the isolated SQLite fixture');
+    const result = db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ? AND user_id = ? AND expires_at > ?')
+      .run(expired, sid, ownerId, now.toISOString());
+    if (result.changes !== 1) throw new Error('The isolated owner session was not uniquely expired');
+  } finally { db.close(); }
 }
 
 async function loginAs(page: Page, email: string) {
@@ -41,8 +83,8 @@ async function loginAs(page: Page, email: string) {
 
 test('a real session expiry keeps an unsaved handover private and recoverable only for its author', async ({ browser, baseURL }) => {
   test.skip(!baseURL || !process.env.E2E_TEST_DATA_DIR || process.env.E2E_EXTERNAL_SERVER !== 'true',
-    'This test needs a disposable SQLite data directory created by the isolated browser runner');
-  const dbFile = fixtureDatabase(baseURL!, process.env.E2E_TEST_DATA_DIR!);
+    'This test needs a disposable database created by the isolated browser runner');
+  const fixture = fixtureDatabase(baseURL!, process.env.E2E_TEST_DATA_DIR!);
   const author = await signIn(browser, ownerEmail, { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const { page } = author;
   const context = page.context();
@@ -78,15 +120,7 @@ test('a real session expiry keeps an unsaved handover private and recoverable on
       if (!attempts.length) {
         // Trigger the real server expiry path just as the Save reaches the HTTP boundary.
         // The browser's cookie is unchanged, and no session or token is written to logs.
-        const db = new Database(dbFile, { fileMustExist: true, timeout: 2_000 });
-        try {
-          const metadata = db.prepare("SELECT value FROM meta WHERE key = 'db_id'").get() as { value: string } | undefined;
-          if (metadata?.value !== dbId) throw new Error('The browser is not connected to the isolated SQLite fixture');
-          const now = new Date();
-          const result = db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ? AND user_id = ? AND expires_at > ?')
-            .run(new Date(now.getTime() - 1_000).toISOString(), sid, ownerId, now.toISOString());
-          if (result.changes !== 1) throw new Error('The isolated owner session was not uniquely expired');
-        } finally { db.close(); }
+        await expireFixtureSession(fixture, { dbId, sid, ownerId });
       }
       const response = await route.fetch();
       attempts.push({ id: requested.id, status: response.status() });
