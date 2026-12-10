@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildAuthContext } from '../../src/server/auth';
 import { emptyEditorialPublishing } from '../../src/shared/editorialStylebook';
 import { inspectNewsDraftTitleUndo } from '../../src/server/newsDraftUndo';
+import { makeNewsSlug } from '../../src/shared/newsWorkflow';
 import { createTestServer, loginAgent } from '../helpers';
 
 const web = { 'X-NRCS-Client': 'web' };
@@ -85,6 +86,19 @@ it('compensates the caller’s exact title-only edit with one visible revision a
   }] });
   expect(alter.body.results[0]).toMatchObject({ ok: false });
   expect(audits(id)).toHaveLength(1);
+});
+
+it.each([true, false])('accepts a slug change only when derived from the edited title (derived: %s)', async (derived) => {
+  const actor = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const { id, current } = await seed(actor);
+  const title = 'عنوان جديد من المحرر';
+  const edited = await save(actor, id, { ...current.d, title,
+    slug: derived ? makeNewsSlug(title, id) : 'independently-changed-slug' }, current.v);
+  expect((await undo(actor, id, edited.v, current.v)).status).toBe(derived ? 200 : 409);
+  expect(server.db.getRow('news', id)!.d).toMatchObject(
+    derived ? { title: current.d.title, slug: current.d.slug } : { title, slug: edited.d.slug },
+  );
+  expect(audits(id)).toHaveLength(derived ? 1 : 0);
 });
 
 it('refuses linked drafts, active foreign locks and elapsed reversal windows without audit or mutation', async () => {

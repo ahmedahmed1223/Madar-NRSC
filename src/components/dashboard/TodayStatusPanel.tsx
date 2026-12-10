@@ -88,7 +88,7 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
         if (live.has(b.id)) chips.push({ text: 'على الهواء', tone: 'red' });
         chips.push(blockers ? { text: countLabel(blockers, AR.blocker), tone: 'red' } : { text: 'بلا موانع', tone: 'emerald' });
         if (delta.state !== 'ON_TIME') chips.push({ text: delta.text, tone: delta.state === 'OVER' ? 'red' : 'amber' });
-        return { id: b.id, kind: 'bulletin', time: b.startTime, title: b.title, chips, open: () => openBulletin(b.id) };
+        return { id: b.id, kind: 'bulletin', time: b.startTime || '', title: b.title, chips, open: () => openBulletin(b.id) };
       }),
     ...episodes
       .filter((e) => live.has(e.id) || e.status === 'ON_AIR' || ((e.broadcastDate || '').slice(0, 10) === today && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(e.status)))

@@ -6,6 +6,7 @@ import { ENTITY_ID_PATTERN, isLockActive, lockIdFor, SINGLETON_ID, type Collecti
 import type { AuthContext } from './auth';
 import { currentBusinessActor, requireAuth } from './auth';
 import { NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES, NEWS_DRAFT_TITLE_UNDO_MAX_MINUTES } from '../shared/editorialStylebook';
+import { makeNewsSlug } from '../shared/newsWorkflow';
 import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
@@ -38,11 +39,15 @@ function undoPolicy(db: NewsroomDatabase) {
 }
 const unavailable = (): never => { throw new BusinessWriteError(404, 'التراجع عن عنوان هذه المسودة غير متاح'); };
 const conflict = (): never => { throw new BusinessWriteError(409, 'لا يمكن التراجع عن هذا التعديل؛ راجع النسخة الحالية للمسودة', 'DRAFT_UNDO_CONFLICT'); };
-const titleOnly = (before: Record<string, unknown>, after: Record<string, unknown>) => {
-  const { title: a, updatedAt: _previousTime, ...previous } = before;
-  const { title: b, updatedAt: _currentTime, ...current } = after;
-  return typeof a === 'string' && a.trim().length > 0 && typeof b === 'string' && a !== b && isDeepStrictEqual(previous, current);
-};
+function titleRestoration(newsId: string, before: Record<string, unknown>, after: Record<string, unknown>) {
+  const { title: previousTitle, slug: previousSlug, updatedAt: _previousTime, ...previous } = before;
+  const { title: currentTitle, slug: currentSlug, updatedAt: _currentTime, ...current } = after;
+  if (typeof previousTitle !== 'string' || !previousTitle.trim() || typeof currentTitle !== 'string' ||
+    previousTitle === currentTitle || !isDeepStrictEqual(previous, current)) return null;
+  if (currentSlug === previousSlug) return { title: previousTitle };
+  if (currentSlug !== makeNewsSlug(currentTitle, newsId)) return null;
+  return { title: previousTitle, slug: previousSlug };
+}
 const isolatedDraft = (value: Record<string, unknown>) => value.status === 'DRAFT' && !value.deletedAt &&
   !value.publishDate && !value.publishedById && !value.scheduledDate && !value.approvedAt && !value.approvedById &&
   !value.isBreaking && !value.breakingRequest && !value.storyId && !value.messageOrigin;
@@ -72,8 +77,9 @@ function eligibleTitleCompensation(db: NewsroomDatabase, auth: AuthContext, inpu
   // Require an unbroken, never-published history; if older revisions were pruned, fail closed.
   if (!prior || prior.version !== sourceRevision || prior.changedBy !== auth.user.id ||
     history.length !== sourceRevision || history.some((version, index) =>
-      version.version !== sourceRevision - index || !isolatedDraft(version.data)) ||
-    !titleOnly(prior.data, row.d)) return conflict();
+      version.version !== sourceRevision - index || !isolatedDraft(version.data))) return conflict();
+  const restore = titleRestoration(newsId, prior.data, row.d);
+  if (!restore) return conflict();
   const changedAt = Date.parse(prior.changedAt);
   const expiresAt = changedAt + undoPolicy(db).windowMs;
   if (!Number.isFinite(changedAt) || changedAt > now.getTime() || now.getTime() > expiresAt) return conflict();
@@ -82,7 +88,7 @@ function eligibleTitleCompensation(db: NewsroomDatabase, auth: AuthContext, inpu
       item.d.rundown.some((segment: { newsId?: string }) => segment?.newsId === newsId))) return conflict();
 
   const compensatedAt = now.toISOString();
-  const after = { ...row.d, title: prior.data.title, updatedAt: compensatedAt };
+  const after = { ...row.d, ...restore, updatedAt: compensatedAt };
   if (POLICIES.news({ auth, collection: 'news', kind: 'update', before: row.d, after })) return unavailable();
   return { after, compensatedAt, lineageKey, expiresAt: new Date(expiresAt).toISOString() };
 }

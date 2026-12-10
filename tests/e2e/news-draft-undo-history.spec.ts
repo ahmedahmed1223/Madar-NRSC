@@ -161,7 +161,6 @@ for (const width of [390, 1440]) {
     const administrator = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 } });
     const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
     const { page } = writer;
-    const id = 'news-draft-restoration-' + width;
     const previous = oldTitle + ' ' + width;
     const edited = currentTitle + ' ' + width;
     try {
@@ -178,21 +177,29 @@ for (const width of [390, 1440]) {
         (await (await settings.request.get('/api/v1/data')).json()).collections.settings[0].d.editorialPublishing.draftTitleUndo
       ).toEqual({ enabled: true, windowMinutes: width === 390 ? 20 : 25 });
 
-      const actor = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;
-      const save = async (d: object, baseV?: number) => {
-        const response = await page.request.post('/api/v1/data/sync', { headers: web, data: {
-          ops: [{ c: 'news', id, op: 'upsert', d, baseV }],
-        } });
-        expect((await response.json()).results[0]).toMatchObject({ ok: true });
-      };
-      await save({ id, authorId: actor, title: previous, shortTitle: 'عنوان مختصر ثابت', slug: id,
-        content: '<p>نص ثابت بعد الاستعادة.</p>', summary: '', sourceId: '', categoryId: 'cat-1',
-        priority: 'NORMAL', status: 'DRAFT', keywords: [] });
+      const text = 'يواصل فريق التحرير متابعة العمل ضمن تجربة الحفظ بعد مراجعة البيانات والتحقق من التفاصيل قبل التسليم.';
+      await page.goto('/news/new');
+      await page.locator('#news-headline-input').fill(previous);
+      await page.locator('#news-short-title-input').fill('عنوان مختصر ثابت');
+      await page.locator('#news-summary-textarea').fill(text);
+      await page.locator('[contenteditable="true"]').first().fill(text);
+      const created = page.waitForResponse(response => response.url().endsWith('/api/v1/data/sync') &&
+        response.request().method() === 'POST' && response.request().postDataJSON()?.ops?.some(
+          (op: { c: string; d?: { title?: string } }) => op.c === 'news' && op.d?.title === previous));
+      await page.getByRole('button', { name: 'حفظ كمسودة', exact: true }).click();
+      const createdResult = (await (await created).json()).results[0];
+      expect(createdResult).toMatchObject({ ok: true });
+      const id: string = createdResult.row.id;
+      await expect(page).toHaveURL(url => url.pathname === '/news/' + id);
       const before = await readFixture(page, id);
-      await save({ ...before.d, title: edited }, before.v);
-      const saved = await readFixture(page, id);
-      await page.goto('/news/' + id);
       const title = page.getByLabel(/العنوان الرئيسي للمادة الصحفية/);
+      await expect(title).toHaveValue(previous);
+      await title.fill(edited);
+      await page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).click();
+      await expect.poll(async () => (await readFixture(page, id)).d.title).toBe(edited);
+      const saved = await readFixture(page, id);
+      expect(saved.v).toBe(before.v + 1);
+      expect(saved.d.slug).not.toBe(before.d.slug);
       await expect(title).toHaveValue(edited);
       const dialog = page.getByRole('dialog', { name: 'سجل نسخ الخبر', exact: true });
       const openHistory = page.getByRole('button', { name: 'سجل النسخ', exact: true }).filter({ visible: true });
@@ -213,7 +220,7 @@ for (const width of [390, 1440]) {
       await expect(title).toHaveValue(previous);
       const restored = await readFixture(page, id);
       expect(restored.v).toBe(saved.v + 1);
-      expect(restored.d).toMatchObject({ status: 'DRAFT', title: previous, content: saved.d.content });
+      expect(restored.d).toMatchObject({ status: 'DRAFT', title: previous, slug: before.d.slug, content: saved.d.content });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally {
       await Promise.all([administrator.close(), writer.close()]);
