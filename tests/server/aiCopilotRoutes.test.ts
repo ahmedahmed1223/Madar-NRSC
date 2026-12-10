@@ -114,6 +114,90 @@ describe('AI copilot API', () => {
     } finally { owned.close(); }
   });
 
+  it('rejects a withdrawn session at reservation without charging or calling the provider', async () => {
+    const owned = await createTestServer({
+      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+    });
+    try {
+      const account = await loginAgent(owned.app, 'producer@akhbar.tv');
+      const [session] = owned.db.listSessions(new Date().toISOString());
+      expect(session).toBeDefined();
+      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+      vi.stubGlobal('fetch', fetch);
+      const transact = owned.db.transaction.bind(owned.db);
+      const pending = vi.spyOn(owned.db, 'transaction').mockImplementationOnce(work => {
+        owned.db.deleteSession(session.id);
+        return transact(work);
+      });
+      try {
+        const response = await account.post(copilot).set(headers).send({ mode: 'QUESTIONS', content: 'سؤال تجريبي' });
+        expect(response.status).toBe(403);
+        expect(response.body.code).toBe('AI_ACCESS_CHANGED');
+        expect(pending).toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(owned.db.getMeta('ai_daily_request_budget')).toBeNull();
+      } finally { pending.mockRestore(); }
+    } finally { owned.close(); }
+  });
+
+  it('withholds provider dispatch when a post-commit role change invalidates the reservation', async () => {
+    const owned = await createTestServer({
+      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+      AI_DAILY_REQUESTS_BY_ROLE: '{"EDITOR":0}',
+    });
+    try {
+      const account = await loginAgent(owned.app, 'producer@akhbar.tv');
+      const [session] = owned.db.listSessions(new Date().toISOString());
+      expect(session).toBeDefined();
+      const actor = owned.db.getRow('users', session.userId)!;
+      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+      vi.stubGlobal('fetch', fetch);
+      const persist = owned.db.setMeta.bind(owned.db);
+      const reservation = vi.spyOn(owned.db, 'setMeta').mockImplementation((key, value) => {
+        persist(key, value);
+        if (key === 'ai_daily_request_budget') {
+          owned.db.afterCommit(() => {
+            owned.db.writeRow('users', actor.id, { ...actor.d, role: 'EDITOR', customRoleId: undefined }, actor.p, null);
+          });
+        }
+      });
+      try {
+        const response = await account.post(copilot).set(headers).send({ mode: 'QUESTIONS', content: 'سؤال تجريبي' });
+        expect(owned.db.getRow('users', actor.id)?.d.role).toBe('EDITOR');
+        expect(response.status).toBe(403);
+        expect(response.body.code).toBe('AI_ACCESS_CHANGED');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(JSON.parse(owned.db.getMeta('ai_daily_request_budget')!).counts).toEqual({ [actor.id]: 1 });
+      } finally { reservation.mockRestore(); }
+    } finally { owned.close(); }
+  });
+
+  it('withholds a generated result when the station changes during the provider attempt', async () => {
+    const owned = await createTestServer({
+      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+    });
+    try {
+      const account = await loginAgent(owned.app, 'producer@akhbar.tv');
+      const [session] = owned.db.listSessions(new Date().toISOString());
+      expect(session).toBeDefined();
+      const actor = owned.db.getRow('users', session.userId)!;
+      const marker = 'synthetic generated suggestion';
+      const fetch = vi.fn(async () => {
+        owned.db.writeRow('users', actor.id, { ...actor.d, stationId: 'synthetic-other-station' }, actor.p, null);
+        return Response.json({ status: 'completed', output: [
+          { type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ suggestions: [{ title: marker, reason: 'fixture' }] }) }] },
+        ] });
+      });
+      vi.stubGlobal('fetch', fetch);
+      const response = await account.post(copilot).set(headers).send({ mode: 'QUESTIONS', content: 'سؤال تجريبي' });
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('AI_ACCESS_CHANGED');
+      expect(response.text).not.toContain(marker);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect((await account.get('/api/v1/ai/status')).body.budget).toMatchObject({ limit: 1, remaining: 0 });
+    } finally { owned.close(); }
+  });
+
   it('does not reset unreadable quota before contacting the provider', async () => {
     const key = 'ai_daily_request_budget';
     const original = server.db.getMeta(key);

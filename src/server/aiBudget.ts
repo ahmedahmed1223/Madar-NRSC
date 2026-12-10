@@ -3,6 +3,8 @@ import type { NewsroomDatabase } from './db';
 
 type Store = Pick<NewsroomDatabase, 'getMeta' | 'setMeta' | 'transaction'>;
 type BudgetStatus = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' };
+type Reservation = { allowed: boolean; budget: BudgetStatus; accessChanged?: true };
+type ReservationOptions = { now?: number; reauthorize?: () => string | undefined };
 const DAY_MS = 86_400_000;
 const LEDGER_KEY = 'ai_daily_request_budget';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -48,10 +50,15 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
 
   return {
     status: (userId: string, roleCode: string, now = Date.now()) => read(userId, roleCode, now).budget,
-    take: (userId: string, roleCode: string, now = Date.now()) => {
+    take: (userId: string, roleCode: string, { now = Date.now(), reauthorize }: ReservationOptions = {}): Reservation => {
       try {
         return store.transaction(() => {
-          const { day, counts, count, budget } = read(userId, roleCode, now);
+          const currentRole = reauthorize ? reauthorize() : roleCode;
+          if (currentRole === undefined) {
+            const { limit, resetsAt } = bounds(roleCode, now);
+            return { allowed: false, budget: { limit, remaining: 0, resetsAt }, accessChanged: true };
+          }
+          const { day, counts, count, budget } = read(userId, currentRole, now);
           if (budget.remaining === 0) return { allowed: false, budget };
           store.setMeta(LEDGER_KEY, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 } }));
           return { allowed: true, budget: { ...budget, remaining: budget.remaining - 1 } };

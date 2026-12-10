@@ -13,11 +13,11 @@ describe('AI request budget', () => {
     };
     const at = Date.parse('2026-11-21T20:00:00Z');
     const first = createAiBudget(store, config.aiUsage);
-    expect(first.take('reporter-1', 'PRODUCER', at)).toEqual({ allowed: true, budget: { limit: 1, remaining: 0, resetsAt: '2026-11-22T00:00:00.000Z' } });
+    expect(first.take('reporter-1', 'PRODUCER', { now: at })).toEqual({ allowed: true, budget: { limit: 1, remaining: 0, resetsAt: '2026-11-22T00:00:00.000Z' } });
     const reloaded = createAiBudget(store, config.aiUsage);
-    expect(reloaded.take('reporter-1', 'PRODUCER', at).allowed).toBe(false);
+    expect(reloaded.take('reporter-1', 'PRODUCER', { now: at }).allowed).toBe(false);
     expect(reloaded.status('reporter-2', 'PRODUCER', at).remaining).toBe(1);
-    expect(reloaded.take('elsewhere', 'SEALED_DESK', at).allowed).toBe(false);
+    expect(reloaded.take('elsewhere', 'SEALED_DESK', { now: at }).allowed).toBe(false);
     expect(reloaded.status('reporter-1', 'SUPER_ADMIN', at).remaining).toBe(2);
     expect(reloaded.status('reporter-1', 'PRODUCER', Date.parse('2026-11-22T00:00:00Z')).remaining).toBe(1);
   });
@@ -30,7 +30,7 @@ describe('AI request budget', () => {
       setMeta: () => { saved++; },
       transaction: <T>(work: () => T) => work(),
     }, config.aiUsage);
-    const result = budget.take('producer', 'PRODUCER', Date.parse('2026-11-21T20:00:00Z'));
+    const result = budget.take('producer', 'PRODUCER', { now: Date.parse('2026-11-21T20:00:00Z') });
     expect(result).toMatchObject({ allowed: false, budget: { remaining: 0, blocked: 'unverified-ledger' } });
     expect(JSON.stringify(result)).not.toContain('private storage diagnostic');
     expect(saved).toBe(0);
@@ -52,7 +52,7 @@ describe('AI request budget', () => {
       },
     }, config.aiUsage);
 
-    expect(budget.take('producer', 'PRODUCER', at)).toEqual({
+    expect(budget.take('producer', 'PRODUCER', { now: at })).toEqual({
       allowed: false, budget: { limit: 1, remaining: 0, resetsAt: '2026-11-22T00:00:00.000Z', blocked: 'unverified-ledger' },
     });
     expect({ transactions, writes }).toEqual({ transactions: 1, writes: 1 });
