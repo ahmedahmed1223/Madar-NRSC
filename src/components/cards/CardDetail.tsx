@@ -7,6 +7,7 @@ import { apiFetch } from '../../services/http';
 import type { TaskDeliverable } from '../../shared/workContext';
 import { dataStore } from '../../services/dataStore';
 import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
 import { RELATED_ENTITY_LABELS } from '../../services/taskBoard';
 import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAccess';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
@@ -101,6 +102,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const stations = stationsOf(settings);
   const stepTypes = stepTypesOf(settings);
   const actor = apiService.cardActor(card);
+  const canViewMedia = RbacService.hasPermission(apiService.getCurrentUser(), 'media.view');
   const [message, setMessage] = useState<ActionFeedback | null>(null);
   const inFlight = useRef(false);
   const [actionPending, setActionPending] = useState(false);
@@ -188,8 +190,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const eligibility = assignmentScope(apiService.getCurrentUser(), settings);
   const eligiblePeople = new Set(apiService.getUsers().filter(user => !eligibility.errorFor(user)).map(user => user.id));
 
-  const library = useMemo(() => apiService.getMedia().filter((m: any) => !m.deletedAt), [card.mediaIds]);
-  const attached = (card.mediaIds || []).map((id) => ({ id, item: library.find((m) => m.id === id) }));
+  const library = useMemo(() => canViewMedia ? apiService.getMedia().filter((m: any) => !m.deletedAt) : [], [card.mediaIds, canViewMedia]);
+  const attached = canViewMedia ? (card.mediaIds || []).map((id) => ({ id, item: library.find((m) => m.id === id) })) : [];
   const mediaMatches = useMemo(() => {
     const q = mediaQuery.trim();
     return library
@@ -911,7 +913,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
 
         <section className="space-y-2" aria-labelledby="card-material">
           <h2 id="card-material" className="font-bold text-slate-800 text-sm">المواد والروابط</h2>
-          {canEditMaterial && <ExternalLinkPanel key={`drop-${card.id}`} kind="work" targetCollection="productionCards" targetId={card.id} />}
+          {canEditMaterial && canViewMedia && <ExternalLinkPanel key={`drop-${card.id}`} kind="work" targetCollection="productionCards" targetId={card.id} />}
           {(card.deliverables || []).length > 0 && <ul className="space-y-2" aria-label="ملفات تسليم التكليف">
             {(card.deliverables || []).map(file => <li key={file.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
               <a className="min-h-11 inline-flex items-center gap-2 font-bold text-blue-700" href={file.url} target="_blank" rel="noopener noreferrer"><Paperclip className="h-4 w-4" />{file.name}</a>
@@ -920,7 +922,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             </li>)}
           </ul>}
           {canEditMaterial && <VoiceNoteRecorder key={`voice-${card.id}`} disabled={uploadingDeliverable || (card.deliverables || []).length >= 20} onRecorded={uploadVoiceNote} />}
-          {attached.length === 0 && !(card.links || []).length && !(card.deliverables || []).length && <p className="text-slate-500">لا مواد مرفقة بعد.{canEditMaterial ? ' أرفق ملفاً من المكتبة أو أضف رابطاً للقطات والمقابلات.' : ''}</p>}
+          {attached.length === 0 && !(card.links || []).length && !(card.deliverables || []).length && <p className="text-slate-500">لا مواد مرفقة بعد.{canEditMaterial ? canViewMedia ? ' أرفق ملفاً من المكتبة أو أضف رابطاً للقطات والمقابلات.' : ' أضف رابطاً أو اطلب صلاحية عرض الوسائط لإرفاق مواد المكتبة.' : ''}</p>}
           {attached.length > 0 && (
             <ul className="space-y-1.5">
               {attached.map(({ id, item }) => (
@@ -976,7 +978,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                 <input id="card-link-url" type="url" dir="ltr" maxLength={2000} value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://" className={INPUT} />
                 <button type="submit" disabled={!linkUrl.trim()} className={`${BTN} bg-blue-600 text-white disabled:opacity-50`}>إضافة الرابط</button>
               </form>
-              <div className="space-y-2 p-3 rounded-xl border border-slate-200 bg-slate-50/60">
+              {canViewMedia && <div className="space-y-2 p-3 rounded-xl border border-slate-200 bg-slate-50/60">
                 <p className="font-bold text-slate-700 flex items-center gap-1.5"><Paperclip className="w-3.5 h-3.5" />إرفاق من مكتبة الوسائط</p>
                 <label htmlFor="card-media-search" className="sr-only">بحث في المكتبة</label>
                 <input id="card-media-search" type="search" value={mediaQuery} onChange={(e) => setMediaQuery(e.target.value)} placeholder="ابحث بالعنوان أو الوسم…" className={INPUT} />
@@ -988,7 +990,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   ))}
                 </select>
                 <button type="button" disabled={!mediaPick} onClick={attachMedia} className={`${BTN} bg-blue-600 text-white disabled:opacity-50`}>إرفاق بالتكليف</button>
-              </div>
+              </div>}
             </div>
           )}
         </section>

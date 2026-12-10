@@ -211,6 +211,24 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'productionCards' && row.d && !auth.can('media.view')) {
+      // A card's assignment access does not grant access to its linked library assets.
+      // Strip IDs and titles from the card payload, including the append-only audit entries,
+      // so a revoked media permission cannot be bypassed through a still-visible work card.
+      const log = Array.isArray(row.d.log) ? row.d.log.map((entry: any) => {
+        const { mediaIds: _mediaIds, ...safeEntry } = entry;
+        const text = typeof entry?.text === 'string' && entry.text.startsWith('أُرفق من المكتبة:')
+          ? 'أُرفق مرفق من مكتبة الوسائط'
+          : entry.text;
+        if (safeEntry.partial?.range) {
+          const { range: _range, ...partial } = safeEntry.partial;
+          safeEntry.partial = partial;
+        }
+        return { ...safeEntry, ...(text !== undefined ? { text } : {}) };
+      }) : row.d.log;
+      const { mediaIds: _mediaIds, ...safeCard } = row.d;
+      return { ...row, d: { ...safeCard, ...(log !== undefined ? { log } : {}) } };
+    }
     if (row.c === 'notifications' && row.d && !row.deleted) {
       // The inbox may legitimately outlive a task assignment. Only the scoped task reference may expose its current name.
       const generic = taskNoticeSnapshot(row.d);
