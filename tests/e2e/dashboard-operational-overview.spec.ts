@@ -7,7 +7,6 @@ test('home switches between operational charts and loads the appropriate work-lo
   try {
     await page.route('**/api/v1/work-log/mine?*', route => route.fulfill({ json: { totals: { recorded: 3, approved: 2, pending: 1, returned: 0 } } }));
     await page.route('**/api/v1/work-log?*includeRows=0', route => route.fulfill({ json: { report: { totals: { recorded: 6, approved: 4, pending: 3, returned: 1 } } } }));
-    await page.goto('/');
     const overview = page.getByRole('region', { name: 'نظرة على العمل' });
     for (const [tab, legend] of [['المهام', 'متأخرة'], ['التكليفات', 'تكليفات جارية'], ['النشرات', 'قيد الإعداد اليوم'], ['البرامج', 'نشطة']]) {
       await overview.getByRole('button', { name: tab, exact: true }).click();
