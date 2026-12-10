@@ -111,6 +111,10 @@ EOF
   read_rollback_probe before-upgrade
   read_rollback_probe after-upgrade
   echo 'Verified both files on the unchanged candidate database and volume.'
+  if [[ "$projected" != true ]]; then
+    echo 'Restoring the pre-upgrade snapshot alone does not pass the write-preserving rollback gate.' >&2
+    return 1
+  fi
 }
 
 assert_rollback_image() {
