@@ -1,12 +1,21 @@
+import { createHash } from 'node:crypto';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
 type Store = Pick<NewsroomDatabase, 'getMeta' | 'setMeta' | 'transaction'>;
 type BudgetStatus = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' };
-type Reservation = { allowed: boolean; budget: BudgetStatus; accessChanged?: true };
-type ReservationOptions = { now?: number; reauthorize?: () => string | undefined };
+type Reservation = {
+  allowed: boolean;
+  budget: BudgetStatus;
+  denial?: 'access-changed' | 'request-expired' | 'request-repeated';
+};
+type ReservationOptions = { now?: number; reauthorize?: () => string | undefined; requestKey?: string };
 const DAY_MS = 86_400_000;
+const CLOCK_SKEW_MS = 60_000;
 const LEDGER_KEY = 'ai_daily_request_budget';
+export const AI_COPILOT_REQUEST_PREFIX = 'ai_copilot_request:';
+export const isCopilotRequestKey = (key: string): boolean =>
+  /^\d{13}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const validDay = (date: unknown): date is string => {
@@ -50,17 +59,34 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
 
   return {
     status: (userId: string, roleCode: string, now = Date.now()) => read(userId, roleCode, now).budget,
-    take: (userId: string, roleCode: string, { now = Date.now(), reauthorize }: ReservationOptions = {}): Reservation => {
+    take: (userId: string, roleCode: string, options: ReservationOptions = {}): Reservation => {
+      const { now = Date.now(), reauthorize, requestKey } = options;
       try {
         return store.transaction(() => {
           const currentRole = reauthorize ? reauthorize() : roleCode;
           if (currentRole === undefined) {
             const { limit, resetsAt } = bounds(roleCode, now);
-            return { allowed: false, budget: { limit, remaining: 0, resetsAt }, accessChanged: true };
+            return { allowed: false, budget: { limit, remaining: 0, resetsAt }, denial: 'access-changed' };
           }
           const { day, counts, count, budget } = read(userId, currentRole, now);
+          if (budget.blocked) return { allowed: false, budget };
+
+          let receipt: { key: string; expiresAt: string } | undefined;
+          if (requestKey !== undefined) {
+            const issuedAt = Number(requestKey.slice(0, 13));
+            const expiresAt = issuedAt + DAY_MS;
+            if (!isCopilotRequestKey(requestKey) || issuedAt > now + CLOCK_SKEW_MS || expiresAt <= now) {
+              return { allowed: false, budget, denial: 'request-expired' };
+            }
+            const digest = createHash('sha256').update(JSON.stringify([userId, requestKey])).digest('hex');
+            const key = AI_COPILOT_REQUEST_PREFIX + digest;
+            if (store.getMeta(key) != null) return { allowed: false, budget, denial: 'request-repeated' };
+            receipt = { key, expiresAt: new Date(expiresAt).toISOString() };
+          }
+
           if (budget.remaining === 0) return { allowed: false, budget };
           store.setMeta(LEDGER_KEY, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 } }));
+          if (receipt) store.setMeta(receipt.key, JSON.stringify({ expiresAt: receipt.expiresAt }));
           return { allowed: true, budget: { ...budget, remaining: budget.remaining - 1 } };
         });
       } catch {

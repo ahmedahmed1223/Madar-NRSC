@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -114,9 +115,44 @@ describe('AI copilot API', () => {
     } finally { owned.close(); }
   });
 
+  it('blocks a concurrent replay and keeps the same reservation after an ambiguous provider result', async () => {
+    const owned = await createTestServer({ OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '2' });
+    try {
+      const account = await loginAgent(owned.app, 'producer@akhbar.tv');
+      const other = await loginAgent(owned.app, 'editor@akhbar.tv');
+      const marker = 'synthetic confidential prompt';
+      const body = { mode: 'QUESTIONS', content: marker };
+      const key = Date.now() + '.' + randomUUID();
+      const fetch = vi.fn(async () => { throw new Error('synthetic provider timeout'); });
+      vi.stubGlobal('fetch', fetch);
+      const submit = (actor: request.Agent, requestKey = key, content = marker) => actor.post(copilot)
+        .set({ ...headers, 'Idempotency-Key': requestKey }).send({ ...body, content });
+
+      const responses = await Promise.all([submit(account), submit(account)]);
+      expect(responses.map(response => response.status).sort()).toEqual([409, 502]);
+      expect(responses.find(response => response.status === 409)?.body.code).toBe('AI_REQUEST_ALREADY_RESERVED');
+      const replay = await submit(account, key, 'changed request with the same key');
+      expect(replay.status).toBe(409);
+      expect(replay.body.code).toBe('AI_REQUEST_ALREADY_RESERVED');
+      expect(fetch).toHaveBeenCalledOnce();
+      expect((await account.get('/api/v1/ai/status')).body.budget.remaining).toBe(1);
+      expect((await submit(account, (Date.now() - 86_400_000 - 1000) + '.' + randomUUID())).body.code).toBe('AI_REQUEST_KEY_EXPIRED');
+      expect((await submit(account, 'not-a-valid-key')).body.code).toBe('AI_REQUEST_KEY_INVALID');
+      expect(fetch).toHaveBeenCalledOnce();
+
+      expect((await submit(other)).status).toBe(502);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      const receipts = owned.db.listMetadataWithPrefix('ai_copilot_request:');
+      expect(receipts).toHaveLength(2);
+      expect(receipts.every(({ value }) => Object.keys(JSON.parse(value)).join() === 'expiresAt')).toBe(true);
+      expect(JSON.stringify(receipts)).not.toContain(marker);
+      expect(JSON.stringify(receipts)).not.toContain(key);
+    } finally { owned.close(); }
+  });
+
   it('rejects a withdrawn session at reservation without charging or calling the provider', async () => {
     const owned = await createTestServer({
-      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+      OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
     });
     try {
       const account = await loginAgent(owned.app, 'producer@akhbar.tv');
@@ -142,7 +178,7 @@ describe('AI copilot API', () => {
 
   it('withholds provider dispatch when a post-commit role change invalidates the reservation', async () => {
     const owned = await createTestServer({
-      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+      OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
       AI_DAILY_REQUESTS_BY_ROLE: '{"EDITOR":0}',
     });
     try {
@@ -174,7 +210,7 @@ describe('AI copilot API', () => {
 
   it('withholds a generated result when the station changes during the provider attempt', async () => {
     const owned = await createTestServer({
-      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+      OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
     });
     try {
       const account = await loginAgent(owned.app, 'producer@akhbar.tv');

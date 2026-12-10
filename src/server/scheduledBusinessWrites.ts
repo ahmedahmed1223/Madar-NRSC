@@ -1,3 +1,4 @@
+import { AI_COPILOT_REQUEST_PREFIX } from './aiBudget';
 import { approveDueBulletinMedia } from './bulletinMediaReview';
 import type { NewsroomDatabase } from './db';
 import { sendDuePersonalTaskReminders } from './personalTaskReminders';
@@ -31,7 +32,11 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       db.purgeExpiredSessions();
       runRetention(db, db.dataDir, request.retention);
       db.purgeTombstones(30 * day);
-      if (db.engine === 'postgresql') db.transaction(() => db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, new Date().toISOString()));
+      db.transaction(() => {
+        const now = new Date().toISOString();
+        db.pruneExpiringMetadata(AI_COPILOT_REQUEST_PREFIX, now);
+        if (db.engine === 'postgresql') db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, now);
+      });
       // Attachments may be sent while housekeeping runs. Select and remove each batch under the same lock.
       const batchSize = 250;
       for (let remaining = 1000; remaining > 0; remaining -= batchSize) {

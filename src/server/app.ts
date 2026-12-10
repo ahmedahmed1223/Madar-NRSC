@@ -45,7 +45,7 @@ import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
-import { createAiBudget } from './aiBudget';
+import { createAiBudget, isCopilotRequestKey } from './aiBudget';
 import { OfflineAirError, prepareOfflinePacket } from './offlineAir';
 import { importOfflineSession } from './offlineAirSessions';
 import { offlineDraftTarget } from './offlineAirDrafts';
@@ -1128,6 +1128,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       if (provider !== undefined && !AI_PROVIDERS.includes(provider)) throw new HttpError(400, 'خدمة ذكاء اصطناعي غير معروفة');
       if (req.body?.model !== undefined) throw new HttpError(400, 'يُحدَّد نموذج الذكاء الاصطناعي في إعدادات الخادم');
       if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
+      const requestKey = req.get('Idempotency-Key');
+      if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
+        throw new HttpError(400, 'معرّف طلب المساعد غير صالح.', 'AI_REQUEST_KEY_INVALID');
+      }
       const text = (value: unknown) => typeof value === 'string' ? value : undefined;
       try {
         const status = getAiStatus(config);
@@ -1152,13 +1156,20 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
           if (role === undefined || role !== reservedRole) throw accessChanged();
         };
 
-        const { allowed, budget, accessChanged: withdrawn } = aiBudget.take(auth.user.id, aiRole(auth), {
+        const { allowed, budget, denial } = aiBudget.take(auth.user.id, aiRole(auth), {
+          requestKey,
           reauthorize: () => {
             reservedRole = resolveCurrentRole();
             return reservedRole;
           },
         });
-        if (withdrawn) throw accessChanged();
+        if (denial === 'access-changed') throw accessChanged();
+        if (denial === 'request-expired') {
+          throw new HttpError(409, 'انتهت صلاحية معرّف الطلب. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_KEY_EXPIRED');
+        }
+        if (denial === 'request-repeated') {
+          throw new HttpError(409, 'سُجّل هذا الطلب سابقًا ولم يُرسل مرة أخرى. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_ALREADY_RESERVED');
+        }
         if (!allowed) {
           if (budget.blocked === 'unverified-ledger') {
             throw new HttpError(503, 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.', 'AI_BUDGET_UNVERIFIED');

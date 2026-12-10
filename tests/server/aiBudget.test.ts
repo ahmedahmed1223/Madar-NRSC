@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { createAiBudget } from '../../src/server/aiBudget';
 import { loadConfig } from '../../src/server/config';
@@ -58,6 +59,34 @@ describe('AI request budget', () => {
     expect({ transactions, writes }).toEqual({ transactions: 1, writes: 1 });
     expect(ledger).toBe('{"day":"2026-11-21","counts":{"producer":1}}');
     expect(budget.status('producer', 'PRODUCER', at).remaining).toBe(0);
+  });
+
+  it('refuses replay after an uncertain acknowledgement across the UTC reset and key expiry', () => {
+    const config = loadConfig({ NODE_ENV: 'test', AI_DAILY_REQUESTS: '1' });
+    const values = new Map<string, string>();
+    const storage = {
+      getMeta: (name: string) => values.get(name),
+      setMeta: (name: string, value: string) => { values.set(name, value); },
+      transaction: <T>(work: () => T) => work(),
+    };
+    const at = Date.parse('2026-12-10T23:59:59Z');
+    const requestKey = at + '.' + randomUUID();
+    const uncertain = createAiBudget({ ...storage, transaction: <T>(work: () => T): T => {
+      work();
+      throw new Error('synthetic lost acknowledgement');
+    } }, config.aiUsage);
+    expect(uncertain.take('producer', 'PRODUCER', { now: at, requestKey })).toMatchObject({
+      allowed: false, budget: { blocked: 'unverified-ledger' },
+    });
+
+    const reopened = createAiBudget(storage, config.aiUsage);
+    expect(reopened.take('producer', 'PRODUCER', { now: at + 2000, requestKey })).toMatchObject({
+      allowed: false, denial: 'request-repeated', budget: { remaining: 1 },
+    });
+    expect(reopened.take('producer', 'PRODUCER', { now: at + 86_400_000, requestKey })).toMatchObject({
+      allowed: false, denial: 'request-expired', budget: { remaining: 1 },
+    });
+    expect(values.size).toBe(2);
   });
 
   it('rejects a malformed override without exposing its input', () => {
