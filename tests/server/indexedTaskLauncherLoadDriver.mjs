@@ -42,6 +42,7 @@ async function save(phase, index, url = candidateUrl) {
   return performance.now() - start;
 }
 
+const warmUpStart = performance.now();
 const references = await Promise.all(queries.map(async (query, kind) => {
   const results = [];
   for (const actor of actors) {
@@ -56,6 +57,7 @@ const prime = await search(candidateUrl, actors[0], queries[1]);
 assert.equal(prime.status, 200);
 assert.deepEqual(prime.hits, references[1][0]);
 await save('prime', 0);
+const measuredStart = performance.now();
 
 const saveOnly = [];
 const trial = () => ({ reads: [], writes: [], matched: 0, wrong: 0, unavailable: 0 });
@@ -97,5 +99,7 @@ parentPort.postMessage({
   baseline: summarize(baseline),
   candidate: summarize(candidate),
   control: distribution(saveOnly),
+  warmUpMs: Math.round(measuredStart - warmUpStart),
+  measuredMs: Math.round(performance.now() - measuredStart),
   sample: { firstRare: references[1][0][0], thirdCommon: references[0][2] },
 });

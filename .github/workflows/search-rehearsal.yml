@@ -1,0 +1,80 @@
+name: Search load rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/search-rehearsal.yml'
+      - 'src/server/app.ts'
+      - 'src/server/auth.ts'
+      - 'src/server/dataRead.ts'
+      - 'src/server/db.ts'
+      - 'src/server/indexedTaskLauncherReader.ts'
+      - 'src/server/postgres/**'
+      - 'src/server/taskLauncherReadFence.ts'
+      - 'src/shared/arabicSearch.ts'
+      - 'src/shared/taskLauncherSearch.ts'
+      - 'tests/server/indexedTaskLauncher*.mjs'
+      - 'tests/server/indexedTaskLauncher*.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-rehearsal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: PostgreSQL 19 search load (${{ matrix.tasks }} tasks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tasks: [10000, 50000, 100000, 500000]
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_search
+          POSTGRES_USER: madar_search
+          POSTGRES_PASSWORD: madar_search
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_search -d madar_search"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - name: Measure 50 accounts and verify the save budget
+        env:
+          MADAR_SEARCH_REHEARSAL: '1'
+          MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
+          MADAR_SEARCH_ENFORCE_BUDGET: '1'
+          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee tested-commit.txt
+          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
+          npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee search-rehearsal.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: search-load-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            tested-commit.txt
+            search-rehearsal.txt
+          retention-days: 14
+

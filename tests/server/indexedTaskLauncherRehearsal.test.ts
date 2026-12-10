@@ -1,10 +1,13 @@
+import { availableParallelism } from 'node:os';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Worker } from 'node:worker_threads';
 import { Client } from 'pg';
 import { expect, it } from 'vitest';
 import { createApp } from '../../src/server/app';
 import { hashPassword } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
-import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { compilePostgresStatement } from '../../src/server/postgres/statements';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 
 const searchRoute = '/api/v1/data/task-launcher-search';
@@ -21,6 +24,8 @@ type Trial = {
 };
 type LoadResult = {
   baseline: Trial; candidate: Trial; control: Trial['save'];
+  warmUpMs: number;
+  measuredMs: number;
   sample: { firstRare: { id: string }; thirdCommon: unknown[] };
 };
 
@@ -78,6 +83,17 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       const indexMs = Math.round(performance.now() - indexStart);
       const indexBytes = Number((await sql.query('SELECT pg_relation_size($1::regclass) AS size', [assignedTaskSearchIndexName])).rows[0].size);
       await sql.query('ANALYZE entities');
+      const candidatePlan = async (seek: boolean) => {
+        const statement = compilePostgresStatement(assignedTaskSearchPageSQL(seek));
+        const parameters = seek ? [people[0].id, 0, 'search-load-1', 64] : [people[0].id, 64];
+        const [result] = (await sql.query('EXPLAIN (FORMAT JSON) ' + statement.text, statement.bind(parameters))).rows;
+        type PlanNode = { 'Index Name'?: string; Plans?: PlanNode[] };
+        const usesIndex = (plan?: PlanNode): boolean =>
+          plan?.['Index Name'] === assignedTaskSearchIndexName || plan?.Plans?.some(usesIndex) === true;
+        return usesIndex(result?.['QUERY PLAN']?.[0]?.Plan);
+      };
+      const indexPlan = { firstPage: await candidatePlan(false), cursorPage: await candidatePlan(true) };
+      expect(indexPlan).toEqual({ firstPage: true, cursorPage: true });
 
       const canonical = await listen(fixture.app);
       listeners.push(canonical);
@@ -108,6 +124,9 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       }
       // Generate the traffic in an independent event loop. Both HTTP paths
       // run in the same application fixture and use the same database/accounts.
+      const eventLoop = monitorEventLoopDelay({ resolution: 10 });
+      const cpuStart = process.cpuUsage();
+      eventLoop.enable();
       const driver = new Worker(new URL('./indexedTaskLauncherLoadDriver.mjs', import.meta.url), {
         workerData: {
           baselineUrl: canonical.baseUrl, candidateUrl: indexed.baseUrl, scopeId: db.dbId,
@@ -122,18 +141,47 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
           driver.once('exit', code => reject(new Error(`Search load driver exited without reporting results (${code})`)));
         });
       } finally {
+        eventLoop.disable();
         await driver.terminate();
       }
-      const { baseline, candidate, control, sample } = results;
-      const writeOverhead = Math.round(1000 * (candidate.save.p95 / control.p95 - 1)) / 10;
-      const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && writeOverhead <= 10 &&
+      const { baseline, candidate, control, sample, warmUpMs, measuredMs } = results;
+      const cpu = process.cpuUsage(cpuStart);
+      const resources = {
+        node: process.version, platform: process.platform, arch: process.arch,
+        logicalProcessors: availableParallelism(), processCpuMs: Math.round((cpu.user + cpu.system) / 1000),
+        rssMiB: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+        eventLoopP95Ms: Math.round(eventLoop.percentile(95) / 100_000) / 10,
+        eventLoopMaxMs: Math.round(eventLoop.max / 100_000) / 10,
+      };
+      const saveRatio = candidate.save.p95 / control.p95;
+      const writeOverhead = Math.round(1000 * (saveRatio - 1)) / 10;
+      // Validate the committed rows after measurement so the verifier cannot distort either control.
+      const saved = await sql.query<{ id: string }>(`SELECT id FROM entities
+        WHERE collection='tasks' AND deleted=0 AND id LIKE 'search-save-%' ORDER BY id`);
+      const expectedSaveIds = ['search-save-prime-0', ...['save-only', 'incumbent', 'indexed'].flatMap(
+        phase => Array.from({ length: rounds }, (_, round) => `search-save-${phase}-${round}`),
+      )].sort();
+      expect(saved.rows.map(row => row.id).sort()).toEqual(expectedSaveIds);
+      const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       console.log('Indexed search rehearsal:', JSON.stringify({
         actors: actors.length, stations: stations.length, tasks: fixtureSize, indexMs, indexBytes,
-        control, baseline, candidate, writeOverhead, gate,
+        control, baseline, candidate, writeOverhead, warmUpMs, measuredMs, resources, indexPlan,
+        verifiedSavedRows: saved.rowCount, gate,
       }));
       expect(baseline).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
       expect(candidate.wrong).toBe(0);
+      // A live rebuild must preserve both the available index and the authorized results.
+      const [, duringRebuild] = await Promise.all([
+        sql.query('REINDEX INDEX CONCURRENTLY ' + assignedTaskSearchIndexName),
+        Promise.all(Array.from({ length: 8 }, () => search(indexed.baseUrl, actors[0], queries[1]))),
+      ]);
+      for (const result of duringRebuild) {
+        expect(result).toMatchObject({ status: 200, hits: [sample.firstRare] });
+      }
+      expect(await search(indexed.baseUrl, actors[0], queries[1])).toMatchObject({
+        status: 200, hits: [sample.firstRare],
+      });
       // Changing ownership is observable on the next authorized read.
       const hit = sample.firstRare;
       const changed = db.getRow('tasks', hit.id)!;
