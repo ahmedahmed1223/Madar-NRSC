@@ -102,3 +102,65 @@ test('episode stage links preserve history, segment focus, and existing read-onl
     for (const account of accounts.reverse()) await account.page.context().close();
   }
 });
+
+test('episode review flags text repetitions without changing readiness or saving', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  let reader: Awaited<ReturnType<typeof signIn>> | undefined;
+  try {
+    const snapshot = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections;
+    const initial = await snapshot();
+    const sample = initial.episodes.find((entry: { id: string }) => entry.id === 'ep-101');
+    const producer = initial.users.find((entry: { d: { email: string } }) => entry.d.email === 'producer@akhbar.tv');
+    const id = 'episode-editorial-review-fixture';
+    const question = (index: number, questionText: string) =>
+      ({ id: 'review-question-' + index, episodeId: id, questionText, orderIndex: index, isAsked: false });
+    const save = await admin.page.request.post('/api/v1/data/sync', { headers: webHeaders, data: { ops: [
+      { c: 'users', id: producer.id, op: 'upsert', baseV: producer.v, d: {
+        ...producer.d, customPermissions: ['episodes.view', '!episodes.edit', '!rundown.edit', '!rundown.reorder', '!rundown.presenter_teleprompter'],
+      } },
+      { c: 'episodes', id, op: 'upsert', d: {
+        ...sample.d, id, title: 'حلقة مراجعة التكرار', status: 'PLANNING', producerId: producer.id,
+        topics: [
+          { id: 'review-topic-1', title: 'أثرُ أسعار النقل' },
+          { id: 'review-topic-2', title: 'اثر أسعار النقل!' },
+          { id: 'review-topic-3', title: 'أثر أسعار الوقود' },
+        ],
+        questions: [question(1, 'كيف تأثر النشاط؟'), question(2, 'كيف تَأثّر النشاط?'), question(3, 'متى تأثر النشاط؟')],
+        guests: [], rundown: [{ ...sample.d.rundown[0], id: 'review-segment', episodeId: id,
+          title: 'مرجع اكتمال الفقرة', segmentType: 'READER', scriptText: 'مقدمة جاهزة للتقديم.', guests: [], guestId: undefined }],
+      } },
+    ] } });
+    expect(save.ok()).toBe(true);
+    expect((await save.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
+    const beforeReview = await snapshot();
+
+    reader = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    const { page } = reader;
+    await page.goto('/episodes/' + id + '?stage=rundown');
+    const preparation = page.getByRole('region', { name: 'قائمة تحضير الحلقة' });
+    await expect(preparation.getByText('كل الأقسام سلّمت المواد المطلوبة.')).toBeVisible();
+    const review = preparation.getByRole('group', { name: 'مراجعة تكرار المحاور والأسئلة' });
+    await expect(review).toBeVisible({ timeout: 5000 });
+    await review.locator('summary').press('Enter');
+    await expect(review.getByText('أثرُ أسعار النقل', { exact: true })).toBeVisible();
+    await expect(review.getByText('كيف تأثر النشاط؟', { exact: true })).toBeVisible();
+    await expect(review.getByText('أثر أسعار الوقود', { exact: true })).toHaveCount(0);
+    await expect(review.getByText('متى تأثر النشاط؟', { exact: true })).toHaveCount(0);
+    await review.getByRole('button', { name: 'مراجعة المحاور' }).click();
+    await expect(page.locator('#episode-tab-PLAN')).toBeFocused();
+    await expect(page.locator('#episode-tab-PLAN')).toHaveAttribute('aria-pressed', 'true');
+    const planReview = page.getByRole('region', { name: 'قائمة تحضير الحلقة' }).getByRole('group', { name: 'مراجعة تكرار المحاور والأسئلة' });
+    if (!await planReview.getByRole('button', { name: 'مراجعة الأسئلة' }).isVisible()) {
+      await planReview.locator('summary').press('Enter');
+    }
+    await planReview.getByRole('button', { name: 'مراجعة الأسئلة' }).click();
+    await expect(page.locator('#episode-tab-QUESTIONS')).toBeFocused();
+    await expect(page.locator('#episode-tab-QUESTIONS')).toHaveAttribute('aria-pressed', 'true');
+    const afterReview = await snapshot();
+    expect(afterReview.episodes).toEqual(beforeReview.episodes);
+    expect(afterReview.onAir).toEqual(beforeReview.onAir);
+  } finally {
+    await reader?.page.context().close();
+    await admin.page.context().close();
+  }
+});

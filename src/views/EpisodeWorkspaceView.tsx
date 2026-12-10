@@ -28,6 +28,7 @@ import { navigateTo } from '../services/uiEvents';
 import type { EpisodeStage, EpisodeWorkspaceRoute } from '../services/router';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
+import { EpisodeEditorialReview } from '../components/episodes/EpisodeEditorialReview';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
 import { EpisodeDetailsEditor } from '../components/episodes/EpisodeDetailsEditor';
@@ -365,6 +366,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
           </ul>
         )}
         </li>
+        <EpisodeEditorialReview episode={episode} onOpen={openPreparationTab} />
         <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
           <div>
             <h3 className="font-bold text-slate-800">خطة الوقت</h3>
