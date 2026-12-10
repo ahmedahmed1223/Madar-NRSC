@@ -22,6 +22,7 @@ const owner=`(CASE WHEN ${falsy('assigneeId')} THEN
  CASE WHEN jsonb_typeof(data::jsonb->'assignedToId')='string' THEN data::jsonb->>'assignedToId' END
  WHEN jsonb_typeof(data::jsonb->'assigneeId')='string' THEN data::jsonb->>'assigneeId' END) COLLATE "C"`;
 const live=`collection='tasks' AND deleted=0 AND ${falsy('deletedAt')}`;
+export const indexedTaskLauncherConcurrency = 3;
 export const assignedTaskSearchIndexName='idx_g03_assigned_task_seek';
 // Reviewed PostgreSQL 19 deparse. An unfamiliar definition is not an indexed
 // answer: fail closed rather than falling back to a broad scan under this name.

@@ -16,17 +16,20 @@ export interface AsyncReadSession {
 /** Dedicated, bounded read connections; never used inside synchronous write transactions. */
 export class PostgresReadPool {
 	private readonly pool: Pool;
-	private absoluteReadPending = false;
+	private absoluteReadsPending = 0;
 	constructor(
 		connectionString: string,
 		private readonly schema: string,
 		max = 4,
+		private readonly maxAbsoluteReads = 1,
 	) {
 		if (
 			!/^[a-z_][a-z0-9_]{0,62}$/.test(schema) ||
 			/^(pg_|information_schema$)/.test(schema)
 		)
 			throw new Error("Invalid PostgreSQL read schema");
+		if (!Number.isSafeInteger(maxAbsoluteReads) || maxAbsoluteReads < 1 || maxAbsoluteReads > max)
+			throw new Error("Invalid PostgreSQL absolute read capacity");
 		this.pool = new Pool({
 			connectionString,
 			max,
@@ -57,13 +60,12 @@ export class PostgresReadPool {
 		return this.readClient(client, read, until, false);
 	}
 
-	/** Opt-in adapter for already attested fixtures. The caller must retain its
-	 * admission until drained, even if result settles first. No default caller uses it. */
+	/** Bounded absolute-budget read. Retain admission until drained, even if the result settles first. */
 	readBefore<T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number): {
 		result: Promise<T>;
 		drained: Promise<void>;
 	} {
-		if (this.absoluteReadPending) return {
+		if (this.absoluteReadsPending >= this.maxAbsoluteReads) return {
 			result: Promise.reject(new Error("Absolute-budget read already pending")),
 			drained: Promise.resolve(),
 		};
@@ -71,7 +73,7 @@ export class PostgresReadPool {
 			result: Promise.reject(new PostgresCommandTimeout()),
 			drained: Promise.resolve(),
 		};
-		this.absoluteReadPending = true;
+		this.absoluteReadsPending++;
 		const attempt = acquireTaskLauncherConnection(() => this.pool.connect(), deadlineAt);
 		const work = attempt.result.then(client => this.readClient(client, read, deadlineAt, true));
 		const settled = work.then(() => undefined, (failure: unknown) => {
@@ -79,7 +81,7 @@ export class PostgresReadPool {
 		});
 		const drained = Promise.all([attempt.drained, settled]).then(([checkout]) => {
 			if (checkout === "release-failed") throw new Error("Late read checkout could not be released");
-			this.absoluteReadPending = false;
+			this.absoluteReadsPending--;
 		});
 		const result = withPostgresDeadline(() => work, deadlineAt - performance.now()).then(value => {
 			if (performance.now() >= deadlineAt) throw new PostgresCommandTimeout();

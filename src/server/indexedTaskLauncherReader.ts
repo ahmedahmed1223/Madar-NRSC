@@ -1,4 +1,4 @@
-import { readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
+import { indexedTaskLauncherConcurrency, readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
 import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import type { NativeTaskLauncherFixture } from './db';
 import type { NativeTaskLauncherTestReader } from './dataRead';
@@ -37,22 +37,26 @@ export function createIndexedTaskLauncherReader(
 }
 
 /**
- * Queue only a bounded number of proofs on the dedicated absolute-budget reader.
- * Expired requests never acquire a connection. A failed drain closes admission.
+ * Queue a bounded number of proofs in dedicated reader slots. Expired requests
+ * never acquire a connection. An uncertified drain retires that slot.
  */
 export function queueIndexedTaskLauncherReads(read: NativeTaskLauncherTestReader): NativeTaskLauncherTestReader {
   const maxPending = 50;
-  let pending = 0;
-  let drain: Promise<void> = Promise.resolve();
+  const slots = Array.from({ length: indexedTaskLauncherConcurrency }, () => ({
+    pending: 0, retired: false, drain: Promise.resolve(),
+  }));
   return input => {
-    if (pending >= maxPending) return Promise.resolve(undefined);
-    pending++;
-    const result = drain.then(() => {
-      if (!input.signal.aborted && performance.now() < input.deadlineAt) return read(input);
+    if (slots.reduce((total, slot) => total + slot.pending, 0) >= maxPending) return Promise.resolve(undefined);
+    const slot = slots.filter(item => !item.retired).sort((a, b) => a.pending - b.pending)[0];
+    if (!slot) return Promise.resolve(undefined);
+    slot.pending++;
+    const result = slot.drain.then(() => {
+      if (!slot.retired && !input.signal.aborted && performance.now() < input.deadlineAt) return read(input);
     });
-    drain = result.finally(() => { pending--; }).then(() => undefined);
-    // A rejected drain must remain rejected for callers that arrive later.
-    void drain.catch(() => undefined);
+    slot.drain = result.then(
+      () => { slot.pending--; },
+      () => { slot.pending--; slot.retired = true; },
+    );
     return result;
   };
 }

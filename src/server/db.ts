@@ -8,6 +8,7 @@ import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
+import { indexedTaskLauncherConcurrency } from './postgres/assignedTaskSearchCandidate';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
@@ -225,6 +226,7 @@ export class NewsroomDatabase {
 
   generation = 0;
   private readPool?: PostgresReadPool;
+  private indexedTaskPool?: PostgresReadPool;
   private writePool?: PostgresWritePool;
   private readonly dispatchers = new Map<'business' | 'scheduled' | 'housekeeping', PostgresBusinessDispatcher>();
   private transactionDepth = 0;
@@ -338,6 +340,8 @@ export class NewsroomDatabase {
     this.closeDispatchers();
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
+    void this.indexedTaskPool?.close().catch(() => {});
+    this.indexedTaskPool = undefined;
     void this.writePool?.close().catch(() => {});
     this.writePool = undefined;
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
@@ -824,13 +828,16 @@ export class NewsroomDatabase {
   private nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
 
   indexedTaskLauncherSource(): NativeTaskLauncherFixture | undefined {
-    const pool = this.readPool;
     const schema = this.postgresSchema;
     const generation = this.generation;
-    if (!pool || !schema || this.maintenance.paused) return;
+    if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
+    // Keep the ordinary archive/report read pool available during search bursts.
+    const pool = this.indexedTaskPool ??= new PostgresReadPool(
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency, indexedTaskLauncherConcurrency,
+    );
     return {
       schema, generation,
-      isCurrent: () => this.readPool === pool && this.generation === generation && !this.maintenance.paused,
+      isCurrent: () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused,
       readBefore: (read, deadlineAt) => pool.readBefore(read, deadlineAt),
     };
   }
