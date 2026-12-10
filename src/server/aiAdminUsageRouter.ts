@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_PERMISSION, aiUsageCsvFilename, aiUsageWindow, type AiAdminUsageReport } from '../shared/aiAdminUsageReport';
 import { aiAdminUsageCsv } from './aiAdminUsageCsv';
@@ -119,7 +119,8 @@ export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean) {
     if (report.kind !== 'complete') return res.status(503).json(incompleteReport);
     return res.json({ success: true, data: report.data, exportFingerprint: report.exportFingerprint });
   });
-  router.post('/export.csv', ...guard, requirePermission(AI_USAGE_EXPORT_PERMISSION), async (req, res) => {
+  const exportGuard = [...guard, requirePermission(AI_USAGE_EXPORT_PERMISSION)];
+  const authorizedExport = (send: (res: Response, data: AiAdminUsageReport) => void): RequestHandler => async (req, res) => {
     const filter = exportRequest.safeParse(req.body);
     const dates = filter.success ? filter.data : null;
     const window = dates && aiUsageWindow(dates.from, dates.until);
@@ -128,17 +129,24 @@ export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean) {
     if (report.kind === 'forbidden') return res.status(403).json(accessDenied);
     if (report.kind !== 'complete') return res.status(503).json(incompleteReport);
     if (report.exportFingerprint !== dates.fingerprint) return res.status(409).json({
-      success: false, code: 'AI_USAGE_REPORT_CHANGED', error: 'تغيّر التقرير. حدّث العرض قبل تصدير CSV.',
+      success: false, code: 'AI_USAGE_REPORT_CHANGED', error: 'تغيّر التقرير. حدّث العرض قبل التصدير.',
     });
-    const csv = aiAdminUsageCsv(report.data);
+    send(res, report.data);
+  };
+  router.post('/export.csv', ...exportGuard, authorizedExport((res, data) => {
+    const csv = aiAdminUsageCsv(data);
     res.set({
       'Cache-Control': 'private, no-store, max-age=0',
       'Pragma': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="' + aiUsageCsvFilename(report.data) + '"',
+      'Content-Disposition': 'attachment; filename="' + aiUsageCsvFilename(data) + '"',
     });
-    return res.end(csv);
-  });
+    res.end(csv);
+  }));
+  router.post('/export.pdf/authorize', ...exportGuard, authorizedExport(res => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.status(204).end();
+  }));
   return router;
 }

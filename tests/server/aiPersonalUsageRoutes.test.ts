@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import { Client } from 'pg';
 import request from 'supertest';
-import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION } from '../../src/shared/aiAdminUsageReport';
+import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_PDF_CHECK_ENDPOINT, AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION } from '../../src/shared/aiAdminUsageReport';
 import { departmentsOf } from '../../src/shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
@@ -201,6 +201,7 @@ it('keeps the administrative aggregate opt-in, separately from personal metering
       await request(server.app).get(availabilityEndpoint).expect(401);
       await admin.get(adminEndpoint + period).expect(404);
       await admin.post(AI_USAGE_CSV_ENDPOINT).set('X-NRCS-Client', 'web').send({}).expect(404);
+      await admin.post(AI_USAGE_PDF_CHECK_ENDPOINT).set('X-NRCS-Client', 'web').send({}).expect(404);
       const availability = await admin.get(availabilityEndpoint).expect(200, unavailableReport);
       expect(availability.headers['cache-control']).toBe('no-store');
     } finally { server.close(); }
@@ -557,7 +558,7 @@ it('classifies trustworthy connector signals, preserves uncertain reservations, 
 });
 
 
-it('exports exactly the viewed, scoped report as private CSV and rechecks the separate grant after reading', async () => {
+it('authorizes CSV and PDF from the same scoped view and rechecks the separate grant after reading', async () => {
   const server = await fixture(true, true);
   const ledger = await recordedLedger(server);
   const noOutbound = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('CSV fixture forbids outbound requests'));
@@ -612,11 +613,15 @@ it('exports exactly the viewed, scoped report as private CSV and rechecks the se
 
     const requestCsv = (account: typeof admin, fingerprint: string, filters: Record<string, string> = {}) => account
       .post(AI_USAGE_CSV_ENDPOINT).set('X-NRCS-Client', 'web').send({ ...dates, fingerprint, ...filters });
+    const requestPdf = (account: typeof admin, fingerprint: string, filters: Record<string, string> = {}) => account
+      .post(AI_USAGE_PDF_CHECK_ENDPOINT).set('X-NRCS-Client', 'web').send({ ...dates, fingerprint, ...filters });
     const adminView = (await admin.get(reportUrl).expect(200)).body;
     expect(adminView.exportFingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect((await reader.get(reportUrl).expect(200)).body.exportFingerprint).toBeUndefined();
     await requestCsv(reader, adminView.exportFingerprint).expect(403);
     await requestCsv(exportWithoutRead, adminView.exportFingerprint).expect(403);
+    await requestPdf(reader, adminView.exportFingerprint).expect(403);
+    await requestPdf(exportWithoutRead, adminView.exportFingerprint).expect(403);
     await exportWithoutRead.get(reportUrl).expect(403);
     await setPermission([AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION]);
     const visible = (await reader.get(reportUrl).expect(200)).body;
@@ -626,9 +631,17 @@ it('exports exactly the viewed, scoped report as private CSV and rechecks the se
     await requestCsv(reader, visible.exportFingerprint, { departmentId: 'production' }).expect(403);
     await requestCsv(reader, visible.exportFingerprint, { stationId: 'beirut' }).expect(403);
     await requestCsv(reader, visible.exportFingerprint, { until: '2027-01-20' }).expect(400);
+    await requestPdf(reader, adminView.exportFingerprint).expect(409);
+    await requestPdf(reader, visible.exportFingerprint, { departmentId: 'production' }).expect(403);
+    await requestPdf(reader, visible.exportFingerprint, { stationId: 'beirut' }).expect(403);
+    await requestPdf(reader, visible.exportFingerprint, { until: '2027-01-20' }).expect(400);
 
     const rev = db.currentRev();
     const response = await requestCsv(reader, visible.exportFingerprint).buffer(true).expect(200);
+    const pdfCheck = await requestPdf(reader, visible.exportFingerprint).expect(204);
+    expect(pdfCheck.headers['cache-control']).toBe('private, no-store, max-age=0');
+    expect(pdfCheck.text).toBe('');
+    expect(pdfCheck.headers['content-disposition']).toBeUndefined();
     expect(db.currentRev()).toBe(rev);
     expect(response.headers['content-type']).toBe('text/csv; charset=utf-8');
     expect(response.headers['content-disposition']).toBe('attachment; filename="madar-ai-usage-2026-12-08-2026-12-10.csv"');
@@ -663,22 +676,26 @@ it('exports exactly the viewed, scoped report as private CSV and rechecks the se
     const stale = await requestCsv(reader, visible.exportFingerprint).expect(409);
     expect(stale.body.code).toBe('AI_USAGE_REPORT_CHANGED');
     expect(stale.headers['content-disposition']).toBeUndefined();
+    expect((await requestPdf(reader, visible.exportFingerprint).expect(409)).body.code).toBe('AI_USAGE_REPORT_CHANGED');
 
-    const fresh = (await reader.get(reportUrl).expect(200)).body;
     const read = db.readAiAdminUsageFacts.bind(db);
-    const revoke = vi.spyOn(db, 'readAiAdminUsageFacts').mockImplementationOnce(async (...args) => {
-      expect(args[4]).toBe(5001);
-      const result = await read(...args);
-      await setPermission([AI_USAGE_REPORT_PERMISSION]);
-      return result;
-    });
-    try {
-      const denied = await requestCsv(reader, fresh.exportFingerprint).expect(403);
-      expect(revoke).toHaveBeenCalledOnce();
-      expect(denied.headers['content-disposition']).toBeUndefined();
-      expect(denied.text).not.toMatch(/12345|9007199|csv-private/);
-    } finally { revoke.mockRestore(); }
-    expect((await reader.get(reportUrl).expect(200)).body.exportFingerprint).toBeUndefined();
+    for (const requestExport of [requestCsv, requestPdf]) {
+      await setPermission([AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION]);
+      const fresh = (await reader.get(reportUrl).expect(200)).body;
+      const revoke = vi.spyOn(db, 'readAiAdminUsageFacts').mockImplementationOnce(async (...args) => {
+        expect(args[4]).toBe(5001);
+        const result = await read(...args);
+        await setPermission([AI_USAGE_REPORT_PERMISSION]);
+        return result;
+      });
+      try {
+        const denied = await requestExport(reader, fresh.exportFingerprint).expect(403);
+        expect(revoke).toHaveBeenCalledOnce();
+        expect(denied.headers['content-disposition']).toBeUndefined();
+        expect(denied.text).not.toMatch(/12345|9007199|csv-private/);
+      } finally { revoke.mockRestore(); }
+      expect((await reader.get(reportUrl).expect(200)).body.exportFingerprint).toBeUndefined();
+    }
     expect(noOutbound).not.toHaveBeenCalled();
   } finally { noOutbound.mockRestore(); await ledger.close(); server.close(); }
 });

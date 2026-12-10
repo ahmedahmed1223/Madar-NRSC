@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { expect, test } from '@playwright/test';
-import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION, type AiAdminUsageReport } from '../../src/shared/aiAdminUsageReport';
+import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_PDF_CHECK_ENDPOINT, AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION, type AiAdminUsageReport } from '../../src/shared/aiAdminUsageReport';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { openNav, signIn } from './helpers';
 
@@ -150,7 +150,7 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
 });
 
 
-test('downloads the current scoped CSV and refuses a previously offered download after revocation', async ({ browser }, info) => {
+test('exports the current scoped CSV and PDF and refuses both after revocation', async ({ browser }, info) => {
   test.skip(process.env.AI_ADMIN_USAGE_REPORT_ENABLED !== 'true' || process.env.AI_PERSONAL_USAGE_SUMMARY_ENABLED !== 'true',
     'Exercise the native local export route only with the report and ledger fixture enabled.');
   const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -200,9 +200,53 @@ test('downloads the current scoped CSV and refuses a previously offered download
     expect(csv).toContain('"attempts","","0"');
     expect(csv).not.toContain(report.exportFingerprint);
 
-    let extraDownloads = 0;
-    page.on('download', () => extraDownloads++);
-    await page.route('**' + AI_USAGE_CSV_ENDPOINT, async route => {
+    const pdfExporter = panel.getByRole('button', { name: 'تصدير PDF' });
+    const dialog = page.getByRole('dialog', { name: 'معاينة الطباعة' });
+    const save = dialog.getByRole('button', { name: 'متابعة إلى حفظ PDF' });
+    const frame = dialog.getByTitle(/^معاينة المستند — تقرير استخدام المساعد/);
+    const nextPdfCheck = () => page.waitForResponse(response => new URL(response.url()).pathname === AI_USAGE_PDF_CHECK_ENDPOINT);
+    const openPdf = async () => {
+      const checked = nextPdfCheck();
+      await pdfExporter.click();
+      const response = await checked;
+      expect(response.status()).toBe(204);
+      expect(response.request().postDataJSON()).toEqual({ ...dates, fingerprint: report.exportFingerprint });
+      await expect(save).toBeEnabled();
+      await frame.evaluate(element => {
+        const frame = element as HTMLIFrameElement;
+        const target = frame.contentWindow;
+        if (!target) throw new Error('Missing print document');
+        const trace = window as Window & { usagePrintedHtml?: string };
+        delete trace.usagePrintedHtml;
+        target.print = () => { trace.usagePrintedHtml = frame.contentDocument?.documentElement.outerHTML; };
+      });
+    };
+
+    await openPdf();
+    const confirmed = nextPdfCheck();
+    await save.click();
+    expect((await confirmed).status()).toBe(204);
+    const printed = () => page.evaluate(() => (window as Window & { usagePrintedHtml?: string }).usagePrintedHtml);
+    await expect.poll(printed).toContain('تقرير استخدام المساعد');
+    const html = await printed();
+    expect(html).toContain('dir="rtl"');
+    expect(html).toContain('٨ ديسمبر ٢٠٢٦');
+    expect(html).toContain('المحاولات المسجّلة');
+    expect(html).not.toContain(report.exportFingerprint);
+
+    // The authentic desktop Save As dialog is outside headless Chromium.
+    const renderer = await page.context().newPage();
+    try {
+      await renderer.setContent('<!doctype html>' + html);
+      await renderer.evaluate(() => document.fonts.ready.then(() => undefined));
+      const pdf = await renderer.pdf({ path: info.outputPath('ai-usage.pdf'), preferCSSPageSize: true, printBackground: true });
+      expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    } finally { await renderer.close(); }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    await openPdf();
+    await page.route('**' + AI_USAGE_PDF_CHECK_ENDPOINT, async route => {
       const snapshot = (await (await admin.page.request.get('/api/v1/admin/permissions')).json()).data;
       const policy = await admin.page.request.put('/api/v1/admin/permissions', { headers, data: {
         version: snapshot.version, kind: 'role', id: roleId, permissions: [AI_USAGE_REPORT_PERMISSION],
@@ -213,11 +257,19 @@ test('downloads the current scoped CSV and refuses a previously offered download
       expect(response.headers()['content-disposition']).toBeUndefined();
       await route.fulfill({ response });
     }, { times: 1 });
-    const denied = page.waitForResponse(response => new URL(response.url()).pathname === AI_USAGE_CSV_ENDPOINT);
-    await exporter.click();
+    const denied = nextPdfCheck();
+    await save.click();
     expect((await denied).status()).toBe(403);
+    await expect(dialog).toHaveCount(0);
+    await expect(panel.getByRole('alert')).toContainText('ضمن صلاحيات حسابك');
+    expect(await printed()).toBeUndefined();
     await expect(exporter).toHaveCount(0);
-    expect(extraDownloads).toBe(0);
+    await expect(pdfExporter).toHaveCount(0);
+    const deniedCsv = await page.request.post(AI_USAGE_CSV_ENDPOINT, {
+      headers, data: { ...dates, fingerprint: report.exportFingerprint },
+    });
+    expect(deniedCsv.status()).toBe(403);
+    expect(deniedCsv.headers()['content-disposition']).toBeUndefined();
     expect(errors).toEqual([]);
   } finally { await delegated?.close(); await admin.close(); }
 });

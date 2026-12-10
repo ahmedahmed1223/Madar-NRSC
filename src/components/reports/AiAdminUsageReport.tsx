@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_MAX_DAYS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageCsvFilename, aiUsageWindow, type AiAdminUsageReport as UsageReport, type AiAttemptClassification } from '../../shared/aiAdminUsageReport';
+import {
+  AI_USAGE_CLASSIFICATION_LABELS, AI_USAGE_CSV_ENDPOINT, AI_USAGE_MAX_DAYS, AI_USAGE_PDF_CHECK_ENDPOINT,
+  AI_USAGE_PROVIDER_LABELS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageCsvFilename, aiUsageWindow,
+  type AiAdminUsageReport as UsageReport, type AiAttemptClassification,
+} from '../../shared/aiAdminUsageReport';
+import { aiUsageDocument } from '../../services/documents/aiUsageDocument';
+import { exportDocument } from '../../services/documents/exportDoc';
 import { ApiError, apiFetch, downloadReportFile } from '../../services/http';
 
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
@@ -7,21 +13,6 @@ const cell = 'border-b border-slate-200 px-2 py-2 text-start align-top';
 const title = 'استخدام المساعد';
 const count = new Intl.NumberFormat('ar');
 const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
-const providerNames: Record<string, string> = {
-  anthropic: 'Anthropic', deepseek: 'DeepSeek', gemini: 'Gemini', ollama: 'Ollama',
-  openai: 'OpenAI', openrouter: 'OpenRouter', custom: 'مزوّد مخصّص',
-};
-
-const classificationLabels = {
-  completed: 'رد مكتمل',
-  'valid-empty': 'رد صالح بلا اقتراحات',
-  'rate-limited': 'حدّ طلبات المزوّد (429)',
-  'upstream-timeout': 'انتهت مهلة الاتصال',
-  'provider-failure': 'فشل المزوّد',
-  'provider-invalid': 'رد غير صالح',
-  'delivery-unknown': 'التسليم غير مؤكّد',
-} satisfies Record<AiAttemptClassification, string>;
-
 function Amount({ value }: { value: string | null }) {
   return value === null ? <span className="text-slate-600">غير متاح</span>
     : <bdi dir="ltr" className="break-all font-mono text-xs tabular-nums">{value}</bdi>;
@@ -66,7 +57,7 @@ function UsageResults({ report }: { report: UsageReport }) {
         <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">تصنيف نتائج المحاولات</summary>
         <p className="pb-2 text-xs text-slate-600">المحاولات المصنّفة {count.format(classifications?.classified ?? 0)} من {count.format(attempts)}.</p>
         <dl className="max-w-lg divide-y divide-slate-200 text-sm">
-          {classifications && Object.entries(classificationLabels).map(([id, label]) => <div key={id} className="flex justify-between gap-4 px-2 py-2">
+          {classifications && Object.entries(AI_USAGE_CLASSIFICATION_LABELS).map(([id, label]) => <div key={id} className="flex justify-between gap-4 px-2 py-2">
             <dt>{label}</dt>
             <dd className="font-semibold tabular-nums">{count.format(classifications.counts[id as AiAttemptClassification])}</dd>
           </div>)}
@@ -89,7 +80,7 @@ function UsageResults({ report }: { report: UsageReport }) {
               <th scope="col" className={cell}>المئين ٩٥</th>
             </tr></thead>
             <tbody>{[{ name: 'الإجمالي', latency: totals.latency }, ...providers.map(row => ({
-              name: providerNames[row.provider] ?? 'مزوّد آخر', latency: row.totals.latency,
+              name: AI_USAGE_PROVIDER_LABELS[row.provider] ?? 'مزوّد آخر', latency: row.totals.latency,
             }))].map(({ name, latency }) => <tr key={name}>
               <th scope="row" className={cell}><bdi className="break-words">{name}</bdi></th>
               <td className={cell}>{latency ? count.format(latency.measured) + ' من ' +
@@ -127,7 +118,7 @@ function UsageResults({ report }: { report: UsageReport }) {
             <th scope="col" className={cell}>فاشلة</th>
           </tr></thead>
           <tbody>{providers.map(({ provider, totals: result }) => <tr key={provider}>
-            <th scope="row" className={cell}><bdi>{providerNames[provider] ?? 'مزوّد آخر'}</bdi></th>
+            <th scope="row" className={cell}><bdi>{AI_USAGE_PROVIDER_LABELS[provider] ?? 'مزوّد آخر'}</bdi></th>
             <td className={cell}>{count.format(result.attempts)}</td>
             <td className={cell}>{count.format(result.outcomes.success)}</td>
             <td className={cell}>{count.format(result.outcomes.failure)}</td>
@@ -151,36 +142,61 @@ export function AiAdminUsageReport() {
   const [exportError, setExportError] = useState('');
   const pending = useRef<AbortController | null>(null);
   const exportPending = useRef<AbortController | null>(null);
+  const printScope = useRef<AbortController | null>(null);
   useEffect(() => () => {
     pending.current?.abort();
     exportPending.current?.abort();
+    printScope.current?.abort();
   }, []);
 
   function cancelExport() {
     exportPending.current?.abort();
     exportPending.current = null;
+    printScope.current?.abort();
+    printScope.current = null;
     setExporting(false);
     setExportError('');
   }
 
-  async function exportCsv({ report, exportFingerprint }: Extract<ReportState, { kind: 'loaded' }>) {
+  async function exportReport(format: 'csv' | 'pdf', { report, exportFingerprint }: Extract<ReportState, { kind: 'loaded' }>) {
     if (exportPending.current || !exportFingerprint) return;
+    printScope.current?.abort();
+    printScope.current = null;
     const controller = new AbortController();
     exportPending.current = controller;
+    const payload = { from: report.from, until: report.until, fingerprint: exportFingerprint };
     setExportError('');
     setExporting(true);
-    try {
-      await downloadReportFile(AI_USAGE_CSV_ENDPOINT, {
-        from: report.from, until: report.until, fingerprint: exportFingerprint,
-      }, aiUsageCsvFilename(report), controller.signal);
-    } catch (error) {
-      if (controller.signal.aborted) return;
+
+    const showFailure = (error: unknown) => {
       if (error instanceof ApiError && (error.status === 403 || error.code === 'AI_USAGE_REPORT_CHANGED')) {
         setState({ kind: 'loaded', report });
         setExportError(error.status === 403
           ? 'تصدير تقرير الاستخدام غير متاح ضمن صلاحيات حسابك.'
-          : 'تغيّر التقرير. حدّث العرض قبل تصدير CSV.');
-      } else setExportError('تعذّر تجهيز ملف CSV. جرّب تصدير التقرير مرة أخرى.');
+          : 'تغيّر التقرير. حدّث العرض قبل التصدير.');
+      } else setExportError('تعذّر تجهيز الملف. جرّب تصدير التقرير مرة أخرى.');
+    };
+
+    const authorizePrint = async (signal: AbortSignal) => {
+      if (controller.signal.aborted || signal.aborted) return false;
+      try {
+        await apiFetch(AI_USAGE_PDF_CHECK_ENDPOINT, { method: 'POST', json: payload, cache: 'no-store', signal });
+        return !controller.signal.aborted && !signal.aborted;
+      } catch (error) {
+        if (!controller.signal.aborted && !signal.aborted) showFailure(error);
+        return false;
+      }
+    };
+
+    try {
+      if (format === 'csv') {
+        await downloadReportFile(AI_USAGE_CSV_ENDPOINT, payload, aiUsageCsvFilename(report), controller.signal);
+      } else if (await authorizePrint(controller.signal)) {
+        printScope.current = controller;
+        await exportDocument(aiUsageDocument(report), 'pdf', authorizePrint);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) showFailure(error);
     } finally {
       if (exportPending.current === controller) {
         exportPending.current = null;
@@ -246,10 +262,14 @@ export function AiAdminUsageReport() {
     {state.kind === 'loading' && <p role="status" className="text-sm text-slate-700">جارٍ تحميل التقرير…</p>}
     {state.kind === 'error' && <p role="alert" className="text-sm text-rose-700">{state.message}</p>}
     {state.kind === 'loaded' && <>
-      {state.exportFingerprint && <button type="button" disabled={exporting} onClick={() => void exportCsv(state)}
-        className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60">
-        {exporting ? 'جارٍ تجهيز CSV…' : 'تصدير CSV'}
-      </button>}
+      {state.exportFingerprint && <div className="flex flex-wrap items-center gap-2">
+        {(['csv', 'pdf'] as const).map(format => <button key={format} type="button" disabled={exporting}
+          onClick={() => void exportReport(format, state)}
+          className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60">
+          تصدير {format.toUpperCase()}
+        </button>)}
+        {exporting && <span role="status" className="text-sm text-slate-600">جارٍ التحقق من التقرير…</span>}
+      </div>}
       {exportError && <p role="alert" className="text-sm text-rose-700">{exportError}</p>}
       <UsageResults report={state.report} />
     </>}

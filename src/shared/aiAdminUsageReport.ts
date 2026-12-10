@@ -2,6 +2,7 @@ export const AI_USAGE_REPORT_PERMISSION = 'reports.ai_usage_read';
 export const AI_USAGE_EXPORT_PERMISSION = 'reports.ai_usage_export';
 export const AI_USAGE_REPORT_ENDPOINT = '/api/v1/reports/ai-usage';
 export const AI_USAGE_CSV_ENDPOINT = AI_USAGE_REPORT_ENDPOINT + '/export.csv';
+export const AI_USAGE_PDF_CHECK_ENDPOINT = AI_USAGE_REPORT_ENDPOINT + '/export.pdf/authorize';
 export const AI_USAGE_MAX_DAYS = 31;
 export const AI_ATTEMPT_OUTCOMES = {
   completed: 'success',
@@ -14,6 +15,19 @@ export const AI_ATTEMPT_OUTCOMES = {
 } as const;
 export type AiAttemptClassification = keyof typeof AI_ATTEMPT_OUTCOMES;
 export type AiAttemptFailure = Exclude<AiAttemptClassification, 'completed' | 'valid-empty'>;
+export const AI_USAGE_CLASSIFICATION_LABELS = {
+  completed: 'رد مكتمل',
+  'valid-empty': 'رد صالح بلا اقتراحات',
+  'rate-limited': 'حدّ طلبات المزوّد (429)',
+  'upstream-timeout': 'انتهت مهلة الاتصال',
+  'provider-failure': 'فشل المزوّد',
+  'provider-invalid': 'رد غير صالح',
+  'delivery-unknown': 'التسليم غير مؤكّد',
+} satisfies Record<AiAttemptClassification, string>;
+export const AI_USAGE_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  anthropic: 'Anthropic', deepseek: 'DeepSeek', gemini: 'Gemini', ollama: 'Ollama',
+  openai: 'OpenAI', openrouter: 'OpenRouter', custom: 'مزوّد مخصّص',
+};
 export const UTC_DAY_MS = 86_400_000;
 
 export function aiUsageWindow(from: string, until: string) {
@@ -54,8 +68,12 @@ interface UsageTotals {
   };
 }
 
-export function aiUsageCsvFilename({ from, until }: Pick<AiAdminUsageReport, 'from' | 'until'>): string {
-  return 'madar-ai-usage-' + from + '-' + until + '.csv';
+export function aiUsageReportFileStem({ from, until }: Pick<AiAdminUsageReport, 'from' | 'until'>): string {
+  return 'madar-ai-usage-' + from + '-' + until;
+}
+
+export function aiUsageCsvFilename(report: Pick<AiAdminUsageReport, 'from' | 'until'>): string {
+  return aiUsageReportFileStem(report) + '.csv';
 }
 
 export interface AiAdminUsageReport {
