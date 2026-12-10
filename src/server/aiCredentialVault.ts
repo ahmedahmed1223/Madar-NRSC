@@ -245,14 +245,15 @@ export function dispatchVaultCopilot(
   }), { action: 'AI_CREDENTIAL_USE', details: 'محاولة استخدام مرجع مزوّد في المساعد التحريري' });
 }
 
-export function dispatchOpenAiVaultLookup<T>(
+export function dispatchVaultLookup<T>(
   db: NewsroomDatabase,
+  provider: AiProvider,
   pin: CopilotVaultPin,
   authorize: () => AuthContext | undefined,
   start: (secret: string) => Promise<T>,
 ) {
-  if (pin.provider !== 'openai') return { kind: 'stale' } as const;
+  if (pin.provider !== provider) return { kind: 'stale' } as const;
   return dispatchVaultCredential(db, pin, authorize, start, {
-    action: 'AI_CREDENTIAL_CHECK', details: 'محاولة فحص بيانات النموذج لمرجع OpenAI',
+    action: 'AI_CREDENTIAL_CHECK', details: 'محاولة فحص مرجع اتصال المزوّد',
   });
 }

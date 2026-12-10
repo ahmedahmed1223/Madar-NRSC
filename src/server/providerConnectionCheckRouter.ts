@@ -1,14 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { checkOpenAiConnection, isOpenAiLookupModel, lookupOpenAiModel } from './aiProviderConnectionCheck';
-import { dispatchOpenAiVaultLookup, getCopilotVaultPin, matchesCopilotVaultPin, type CopilotVaultPin } from './aiCredentialVault';
+import { checkOpenAiConnection, disabledProviderProbe, providerProbePolicy } from './aiProviderConnectionCheck';
+import { dispatchVaultLookup, getCopilotVaultPin, matchesCopilotVaultPin, type CopilotVaultPin } from './aiCredentialVault';
 import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
-import type { AppConfig } from './config';
+import type { AiProvider, AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import { createRateLimiter } from './rateLimit';
 
-const path = '/api/v1/admin/ai/providers/openai/check';
 const reviewTtl = 120_000;
 const confirmation = z.strictObject({
   review: z.strictObject({
@@ -23,7 +22,7 @@ const errors = {
   AI_PROVIDER_CHECK_INVALID: [400, 'بيانات فحص الاتصال غير صالحة.'],
   AI_PROVIDER_CHECK_REVIEW_REQUIRED: [409, 'راجع المرجع المحدّد قبل الفحص.'],
   AI_PROVIDER_CHECK_REVIEW_INVALID: [409, 'انتهت المراجعة أو تغيّر المرجع. افتح مراجعة جديدة.'],
-  AI_PROVIDER_CHECK_UNAVAILABLE: [503, 'تعذّر التحقق من مرجع OpenAI المحدّد.'],
+  AI_PROVIDER_CHECK_UNAVAILABLE: [503, 'تعذّر التحقق من مرجع المزوّد المحدّد.'],
 } as const;
 
 function fail(res: Response, code: keyof typeof errors) {
@@ -43,23 +42,29 @@ function allowed(auth: AuthContext) {
     (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN') && auth.can('system.settings');
 }
 
-export function openAiConnectionCheckStatus(db: NewsroomDatabase, config: AppConfig) {
-  if (!config.openAiConnectionCheckEnabled) return { openAiConnectionCheck: 'disabled' as const };
-  const profileId = config.aiCopilotVaultProfiles.openai;
-  if (!profileId) {
-    return { openAiConnectionCheck: config.openai.apiKey ? 'available' as const : 'not-configured' as const };
-  }
-  const ready = isOpenAiLookupModel(config.openai.model) && getCopilotVaultPin(db, 'openai', profileId);
+function availability(db: NewsroomDatabase, config: AppConfig, provider: AiProvider) {
+  const policy = providerProbePolicy(config, provider);
+  if (!policy.enabled) return 'disabled' as const;
+  const profileId = config.aiCopilotVaultProfiles[provider];
+  if (!profileId) return provider === 'openai' && config.openai.apiKey ? 'available' as const : 'not-configured' as const;
+  return policy.canProbe && getCopilotVaultPin(db, provider, profileId) ? 'available' as const : 'credential-unavailable' as const;
+}
+
+export function providerConnectionCheckStatus(db: NewsroomDatabase, config: AppConfig) {
   return {
-    openAiConnectionCheck: ready ? 'available' as const : 'credential-unavailable' as const,
-    openAiConnectionCheckReviewRequired: true,
+    openAiConnectionCheck: availability(db, config, 'openai'),
+    ...(config.openAiConnectionCheckEnabled && config.aiCopilotVaultProfiles.openai && { openAiConnectionCheckReviewRequired: true }),
+    ...(config.geminiConnectionCheckEnabled && { geminiConnectionCheck: availability(db, config, 'gemini') }),
+    ...(config.openRouterConnectionCheckEnabled && { openRouterConnectionCheck: availability(db, config, 'openrouter') }),
   };
 }
 
-export function openAiConnectionCheckRouter(db: NewsroomDatabase, config: AppConfig) {
+export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppConfig, provider: AiProvider) {
   const router = Router();
-  const profileId = config.aiCopilotVaultProfiles.openai;
-  const model = config.openai.model;
+  const path = '/api/v1/admin/ai/providers/' + provider + '/check';
+  const profileId = config.aiCopilotVaultProfiles[provider];
+  const policy = providerProbePolicy(config, provider);
+  const managed = !!profileId && policy.enabled;
   const proofKey = randomBytes(32);
   const consumed = new Map<string, number>();
   const guard: RequestHandler[] = [
@@ -82,22 +87,22 @@ export function openAiConnectionCheckRouter(db: NewsroomDatabase, config: AppCon
   function readCurrent(initial: AuthContext) {
     return db.transaction(() => {
       const actor = currentAdmin(initial, true);
-      return { actor, pin: actor && getCopilotVaultPin(db, 'openai', profileId) };
+      return { actor, pin: actor && getCopilotVaultPin(db, provider, profileId) };
     });
   }
 
   function sign(actor: AuthContext, pin: CopilotVaultPin, nonce: string, expiresAt: number) {
     return createHmac('sha256', proofKey).update(JSON.stringify([
-      'madar-openai-vault-model-lookup-v1', actor.sessionId, actor.user.id, actor.user.role,
+      'madar-vault-provider-probe-v1', provider, policy.capability, actor.sessionId, actor.user.id, actor.user.role,
       actor.user.stationId ?? null, actor.user.departmentId ?? null,
-      pin.databaseId, pin.profileId, pin.credentialRevision, pin.tombstoneFloor, model, nonce, expiresAt,
+      pin.databaseId, pin.profileId, pin.credentialRevision, pin.tombstoneFloor, policy.model ?? null, nonce, expiresAt,
     ])).digest('hex');
   }
 
-  router.post(path + '-review', ...guard, limiter('openai-connection-check-review', 12), (req, res) => {
+  router.post(path + '-review', ...guard, limiter(provider + '-connection-check-review', 12), (req, res) => {
     const initial = req.auth!;
     if (!trustedBody(req) || !empty.safeParse(req.body).success) return fail(res, 'AI_PROVIDER_CHECK_INVALID');
-    if (!profileId || !config.openAiConnectionCheckEnabled || !isOpenAiLookupModel(model)) return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
+    if (!managed || !policy.canProbe) return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
     try {
       const { actor, pin } = readCurrent(initial);
       if (!actor) return fail(res, 'FORBIDDEN');
@@ -105,7 +110,7 @@ export function openAiConnectionCheckRouter(db: NewsroomDatabase, config: AppCon
       const nonce = randomBytes(16).toString('hex');
       const expiresAt = Date.now() + reviewTtl;
       return res.json({ success: true, data: {
-        provider: 'openai', capability: 'model-lookup', model,
+        provider, capability: policy.capability, ...(policy.model && { model: policy.model }),
         profile: { id: pin.profileId, revision: pin.credentialRevision },
         review: { nonce, expiresAt, proof: sign(actor, pin, nonce, expiresAt) },
       } });
@@ -115,23 +120,23 @@ export function openAiConnectionCheckRouter(db: NewsroomDatabase, config: AppCon
   });
 
   router.post(path, ...guard, (req, res, next) => {
-    // Preserve the empty-body legacy check when the vault or probe is disabled.
-    const managed = profileId && config.openAiConnectionCheckEnabled;
     const body = managed ? confirmation.safeParse(req.body) : empty.safeParse(req.body);
     if (!trustedBody(req)) return fail(res, 'AI_PROVIDER_CHECK_INVALID');
     if (!body.success) return fail(res, managed && empty.safeParse(req.body).success
       ? 'AI_PROVIDER_CHECK_REVIEW_REQUIRED' : 'AI_PROVIDER_CHECK_INVALID');
     next();
-  }, limiter('openai-connection-check', 8), async (req, res) => {
-    if (!profileId || !config.openAiConnectionCheckEnabled) {
-      return res.json({ success: true, check: await checkOpenAiConnection(config) });
+  }, limiter(provider + '-connection-check', 8), async (req, res) => {
+    if (!managed) {
+      const check = provider === 'openai' ? await checkOpenAiConnection(config) :
+        disabledProviderProbe(provider, policy.capability, policy.enabled);
+      return res.json({ success: true, check });
     }
     const initial = req.auth!;
     const { review } = confirmation.parse(req.body);
     try {
       const { actor, pin } = readCurrent(initial);
       if (!actor) return fail(res, 'FORBIDDEN');
-      if (!pin || !isOpenAiLookupModel(model)) return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
+      if (!pin || !policy.canProbe) return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
 
       const now = Date.now();
       for (const [proof, expiry] of consumed) if (expiry <= now) consumed.delete(proof);
@@ -144,10 +149,10 @@ export function openAiConnectionCheckRouter(db: NewsroomDatabase, config: AppCon
       }
       consumed.set(review.proof, review.expiresAt);
       let expired = false;
-      const lookup = dispatchOpenAiVaultLookup(db, pin, () => {
+      const lookup = dispatchVaultLookup(db, provider, pin, () => {
         if (Date.now() >= review.expiresAt) { expired = true; return; }
         return currentAdmin(initial, true);
-      }, secret => lookupOpenAiModel(model, secret));
+      }, policy.lookup);
       if (expired || lookup.kind === 'stale') return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
       if (lookup.kind === 'forbidden') return fail(res, 'FORBIDDEN');
       if (lookup.kind !== 'started') return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');

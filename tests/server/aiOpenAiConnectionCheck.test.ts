@@ -205,3 +205,75 @@ it('checks only a reviewed OpenAI vault credential and rejects stale or cross-se
     expect(JSON.stringify(audit)).not.toMatch(/synthetic-fixture|synthetic-key|private-provider/);
   } finally { server.close(); }
 });
+
+it.each([
+  { provider: 'gemini', flag: 'AI_GEMINI_CONNECTION_CHECK_ENABLED', statusKey: 'geminiConnectionCheck', capability: 'model-lookup',
+    expectedState: 'verified', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-fixture', header: 'x-goog-api-key' },
+  { provider: 'openrouter', flag: 'AI_OPENROUTER_CONNECTION_CHECK_ENABLED', statusKey: 'openRouterConnectionCheck', capability: 'key-authentication',
+    expectedState: 'key-accepted', endpoint: 'https://openrouter.ai/api/v1/key', header: 'authorization' },
+] as const)('reviews $provider with a limited probe to a fixed destination and rejects a stale reference', async fixture => {
+  const server = await createTestServer({
+    [fixture.flag]: 'true', GEMINI_MODEL: 'models/gemini-fixture', STORED_SECRETS_KEY: randomBytes(32).toString('hex'),
+  });
+  const secret = 'synthetic-' + fixture.provider + '-vault-secret';
+  const outbound = vi.fn(async (_url: string, _options: RequestInit) => Response.json(fixture.provider === 'gemini'
+    ? { name: 'models/gemini-fixture', supportedGenerationMethods: ['embedContent'], extra: 'private-fixture' }
+    : { data: { label: 'private-fixture', usage: 123.45, limit_remaining: 0, is_free_tier: false } }));
+  vi.stubGlobal('fetch', outbound);
+  try {
+    const seedAdmin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const seedSession = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const binding = { userId: seedSession.userId, sessionId: seedSession.id, databaseId: server.db.dbId };
+    const selected = (await seedAdmin.get('/api/v1/admin/runtime').expect(200)).body.data;
+    expect(selected[fixture.statusKey]).toBe('not-configured');
+    const initial = readAiVaultMetadata(server.db, binding, () => true);
+    if (initial.kind !== 'ready') throw new Error('Fixture vault unavailable');
+    const installed = changeAiVault(server.db, binding, () => true, {
+      action: 'create', provider: fixture.provider, expectedVersion: initial.version, secret,
+    });
+    if (installed.kind !== 'ready') throw new Error('Fixture vault could not be seeded');
+    const [profile] = installed.profiles;
+    const app = createApp(server.db, { ...server.config, aiCopilotVaultProfiles: { [fixture.provider]: profile.id } }).app;
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const editor = await loginAgent(app, 'editor@akhbar.tv');
+    const check = '/api/v1/admin/ai/providers/' + fixture.provider + '/check';
+    const preview = check + '-review';
+    expect((await admin.get('/api/v1/admin/runtime').expect(200)).body.data[fixture.statusKey]).toBe('available');
+    await editor.post(preview).set(headers).send({}).expect(403);
+    await admin.post(preview).set(headers).send({ model: 'client-selected' }).expect(400);
+    await admin.post(check).set(headers).send({}).expect(409);
+    const first = await admin.post(preview).set(headers).send({}).expect(200);
+    expect(first.body.data).toMatchObject({ provider: fixture.provider, capability: fixture.capability,
+      profile: { id: profile.id, revision: 1 } });
+    if (fixture.provider === 'gemini') expect(first.body.data.model).toBe('gemini-fixture');
+    else expect(first.body.data).not.toHaveProperty('model');
+    expect(first.text).not.toContain(secret);
+    expect(outbound).not.toHaveBeenCalled();
+    const applied = await admin.post(check).set(headers).send({ review: first.body.data.review }).expect(200);
+    expect(applied.body.check).toEqual({ provider: fixture.provider, capability: fixture.capability, state: fixture.expectedState });
+    expect(applied.text).not.toMatch(/fixture|123\.45|limit_remaining|supportedGenerationMethods/);
+    expect(outbound).toHaveBeenCalledOnce();
+    const [destination, options] = outbound.mock.calls[0];
+    expect(destination).toBe(fixture.endpoint);
+    expect(options.method).toBe('GET');
+    expect(options.redirect).toBe('error');
+    expect(options.body).toBeUndefined();
+    expect(new Headers(options.headers).get(fixture.header)).toBe(fixture.provider === 'gemini' ? secret : 'Bearer ' + secret);
+    await admin.post(check).set(headers).send({ review: first.body.data.review }).expect(409);
+    const unexpected = (await admin.post(preview).set(headers).send({}).expect(200)).body.data.review;
+    outbound.mockImplementationOnce(async () => Response.json(fixture.provider === 'gemini'
+      ? { name: 'models/unexpected-model', supportedGenerationMethods: ['generateContent'] }
+      : { data: { model: 'unexpected-model', limit_remaining: 12 } }));
+    await admin.post(check).set(headers).send({ review: unexpected }).expect(200).expect(res => {
+      expect(res.body.check).toEqual({ provider: fixture.provider, capability: fixture.capability, state: 'unavailable' });
+    });
+    const stale = (await admin.post(preview).set(headers).send({}).expect(200)).body.data.review;
+    expect(changeAiVault(server.db, binding, () => true, { action: 'revoke', id: profile.id, expectedVersion: installed.version }).kind).toBe('ready');
+    await admin.post(check).set(headers).send({ review: stale }).expect(409);
+    expect(outbound).toHaveBeenCalledTimes(2);
+    const audit = server.db.listCollection('auditLogs').filter(row => row.d.actionType === 'AI_CREDENTIAL_CHECK');
+    expect(audit.map(row => row.d.targetId)).toEqual([profile.id, profile.id]);
+    expect(JSON.stringify(audit)).not.toContain(secret);
+    expect(server.db.getMeta('ai_daily_request_budget')).toBeNull();
+  } finally { server.close(); }
+});

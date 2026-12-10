@@ -1,17 +1,20 @@
-import type { AppConfig } from './config';
+import { managedGeminiModelId, type AiProvider, type AppConfig } from './config';
 
 const openAiModels = 'https://api.openai.com/v1/models/';
+const geminiModels = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const openRouterKey = 'https://openrouter.ai/api/v1/key';
 const safeModelId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
-export const isOpenAiLookupModel = (model: string) => safeModelId.test(model);
 const maxResponseBytes = 64 * 1024;
 const timeoutMs = 4_000;
 
-type State = 'disabled' | 'not-configured' | 'verified' | 'authentication-failed' | 'rate-limited' | 'timeout' | 'unavailable';
-const result = (state: State) => ({ provider: 'openai' as const, capability: 'model-lookup' as const, state });
+type State = 'disabled' | 'not-configured' | 'verified' | 'key-accepted' | 'authentication-failed' | 'rate-limited' | 'timeout' | 'unavailable';
+type Capability = 'model-lookup' | 'key-authentication';
+type ProbeResult = { provider: AiProvider; capability: Capability; state: State };
+const result = (provider: AiProvider, capability: Capability, state: State): ProbeResult => ({ provider, capability, state });
 const cancel = (body: ReadableStream<Uint8Array> | null) => { void body?.cancel().catch(() => {}); };
 
-async function containsModel(body: ReadableStream<Uint8Array> | null, model: string) {
-  if (!body) return false;
+async function boundedJson(body: ReadableStream<Uint8Array> | null): Promise<unknown> {
+  if (!body) return;
   const reader = body.getReader();
   const text = new TextDecoder('utf-8', { fatal: true });
   let size = 0, payload = '';
@@ -21,42 +24,108 @@ async function containsModel(body: ReadableStream<Uint8Array> | null, model: str
       const { value, done } = await reader.read();
       if (done) { complete = true; break; }
       size += value.byteLength;
-      if (size > maxResponseBytes) return false;
+      if (size > maxResponseBytes) return;
       payload += text.decode(value, { stream: true });
     }
-    const candidate: unknown = JSON.parse(payload + text.decode());
-    if (!candidate || typeof candidate !== 'object') return false;
-    return 'object' in candidate && candidate.object === 'model' && 'id' in candidate && candidate.id === model;
+    return JSON.parse(payload + text.decode());
   } finally {
     if (!complete) void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
 
-/** One authenticated model metadata lookup; not text generation or a capability guarantee. */
-export async function checkOpenAiConnection(config: Pick<AppConfig, 'openai' | 'openAiConnectionCheckEnabled'>) {
-  if (config.openAiConnectionCheckEnabled !== true) return result('disabled');
-  const { apiKey, model } = config.openai;
-  if (!apiKey) return result('not-configured');
-  return lookupOpenAiModel(model, apiKey);
-}
+type ProbeTarget = {
+  provider: AiProvider;
+  capability: Capability;
+  destination: string;
+  headers: Record<string, string>;
+  accepted: 'verified' | 'key-accepted';
+  matches: (body: unknown) => boolean;
+};
 
-export async function lookupOpenAiModel(model: string, apiKey: string) {
-  if (!isOpenAiLookupModel(model)) return result('unavailable');
+async function probe(target: ProbeTarget): Promise<ProbeResult> {
   const signal = AbortSignal.timeout(timeoutMs);
+  const reply = (state: State) => result(target.provider, target.capability, state);
   try {
-    const response = await fetch(openAiModels + encodeURIComponent(model), {
-      method: 'GET', headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' },
+    const response = await fetch(target.destination, {
+      method: 'GET', headers: { ...target.headers, Accept: 'application/json' },
       redirect: 'error', cache: 'no-store', signal,
     });
     if (!response.ok) {
       cancel(response.body);
-      if (response.status === 401 || response.status === 403) return result('authentication-failed');
-      if (response.status === 429) return result('rate-limited');
-      return result('unavailable');
+      if (response.status === 401 || response.status === 403) return reply('authentication-failed');
+      if (response.status === 429) return reply('rate-limited');
+      return reply('unavailable');
     }
-    return result(await containsModel(response.body, model) ? 'verified' : 'unavailable');
+    if (response.status !== 200) { cancel(response.body); return reply('unavailable'); }
+    return reply(target.matches(await boundedJson(response.body)) ? target.accepted : 'unavailable');
   } catch (error) {
-    return result(signal.aborted || (error instanceof DOMException && error.name === 'TimeoutError') ? 'timeout' : 'unavailable');
+    return reply(signal.aborted || (error instanceof DOMException && error.name === 'TimeoutError') ? 'timeout' : 'unavailable');
   }
+}
+
+const object = (body: unknown): body is Record<string, unknown> => !!body && typeof body === 'object' && !Array.isArray(body);
+
+async function lookupOpenAiModel(model: string, apiKey: string) {
+  if (!safeModelId.test(model)) return result('openai', 'model-lookup', 'unavailable');
+  return probe({
+    provider: 'openai', capability: 'model-lookup', destination: openAiModels + encodeURIComponent(model),
+    headers: { Authorization: 'Bearer ' + apiKey }, accepted: 'verified',
+    matches: body => object(body) && body.object === 'model' && body.id === model,
+  });
+}
+
+async function lookupGeminiModel(id: string | undefined, apiKey: string) {
+  if (!id) return result('gemini', 'model-lookup', 'unavailable');
+  return probe({
+    provider: 'gemini', capability: 'model-lookup', destination: geminiModels + encodeURIComponent(id),
+    headers: { 'x-goog-api-key': apiKey }, accepted: 'verified',
+    matches: body => object(body) && body.name === 'models/' + id,
+  });
+}
+
+function lookupOpenRouterKey(apiKey: string) {
+  return probe({
+    provider: 'openrouter', capability: 'key-authentication', destination: openRouterKey,
+    headers: { Authorization: 'Bearer ' + apiKey }, accepted: 'key-accepted',
+    matches: body => object(body) && object(body.data) &&
+      typeof body.data.label === 'string' && typeof body.data.is_free_tier === 'boolean',
+  });
+}
+
+export function providerProbePolicy(config: AppConfig, provider: AiProvider) {
+  switch (provider) {
+    case 'openai': {
+      const model = config.openai.model;
+      return {
+        enabled: config.openAiConnectionCheckEnabled, capability: 'model-lookup' as const,
+        model: safeModelId.test(model) ? model : undefined,
+        canProbe: safeModelId.test(model), lookup: (secret: string) => lookupOpenAiModel(model, secret),
+      };
+    }
+    case 'gemini': {
+      const model = managedGeminiModelId(config.gemini.model);
+      return {
+        enabled: config.geminiConnectionCheckEnabled, capability: 'model-lookup' as const,
+        model, canProbe: !!model, lookup: (secret: string) => lookupGeminiModel(model, secret),
+      };
+    }
+    case 'openrouter':
+      return {
+        enabled: config.openRouterConnectionCheckEnabled, capability: 'key-authentication' as const,
+        model: undefined, canProbe: true, lookup: lookupOpenRouterKey,
+      };
+  }
+}
+
+export function disabledProviderProbe(provider: AiProvider, capability: Capability, enabled: boolean) {
+  return result(provider, capability, enabled ? 'not-configured' : 'disabled');
+}
+
+/** Legacy administrative OpenAI check, when no vault reference is selected. */
+export async function checkOpenAiConnection(config: Pick<AppConfig, 'openai' | 'openAiConnectionCheckEnabled'>) {
+  if (!config.openAiConnectionCheckEnabled || !config.openai.apiKey) {
+    return disabledProviderProbe('openai', 'model-lookup', config.openAiConnectionCheckEnabled);
+  }
+  return lookupOpenAiModel(config.openai.model, config.openai.apiKey);
 }

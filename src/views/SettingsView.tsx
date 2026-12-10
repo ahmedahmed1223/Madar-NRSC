@@ -40,7 +40,7 @@ import { OrgStructureSettings } from '../components/settings/OrgStructureSetting
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
-import { OpenAiConnectionCheck } from '../components/settings/OpenAiConnectionCheck';
+import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { StorageSettings } from '../components/settings/StorageSettings';
@@ -733,8 +733,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['كوكي الاتصال الآمن', runtime.secureCookie ? 'مفعلة' : 'غير مفعلة', !runtime.secureCookie],
           ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-end">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
         </dl>}
-        {!!runtime && !runtimeError && <OpenAiConnectionCheck availability={runtime.openAiConnectionCheck}
-          reviewRequired={runtime.openAiConnectionCheckReviewRequired === true} />}
+        {!!runtime && !runtimeError && <>
+          <ProviderConnectionCheck provider="openai" availability={runtime.openAiConnectionCheck}
+            reviewRequired={runtime.openAiConnectionCheckReviewRequired === true} />
+          <ProviderConnectionCheck provider="gemini" availability={runtime.geminiConnectionCheck} />
+          <ProviderConnectionCheck provider="openrouter" availability={runtime.openRouterConnectionCheck} />
+        </>}
       </section></SettingsPanelTarget>}
       {section === 'system' && !runtimeError && runtime?.aiProviderCatalogAvailable === true &&
         <SettingsPanelTarget id="ai-providers"><AiProviderCatalog /></SettingsPanelTarget>}

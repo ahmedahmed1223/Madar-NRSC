@@ -51,7 +51,7 @@ import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from './aiCredentialVault';
-import { openAiConnectionCheckRouter, openAiConnectionCheckStatus } from './openAiConnectionCheckRouter';
+import { providerConnectionCheckRouter, providerConnectionCheckStatus } from './providerConnectionCheckRouter';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
 import { prepareCopilotAccounting } from './aiCopilotAccounting';
@@ -414,7 +414,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       backupIntervalHours: config.backupIntervalHours, backupRetention: config.backupRetention,
       externalBackup: !!config.backupDirectory, cloudBackup: !!config.backupRemote, secureCookie: config.cookieSecure,
       ...(providerAdmin && config.aiProviderCatalogEnabled ? { aiProviderCatalogAvailable: true } : {}),
-      ...(providerAdmin ? openAiConnectionCheckStatus(db, config) : {}),
+      ...(providerAdmin ? providerConnectionCheckStatus(db, config) : {}),
     } });
   });
 
@@ -1191,7 +1191,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
 
   if (config.aiProviderCatalogEnabled) app.use('/api/v1/admin/ai/providers', aiProviderCatalogRouter(db, config));
 
-  app.use(openAiConnectionCheckRouter(db, config));
+  for (const provider of AI_PROVIDERS) app.use(providerConnectionCheckRouter(db, config, provider));
 
   if (config.aiPersonalUsageSummaryEnabled) app.use('/api/v1/ai/usage', aiPersonalUsageRouter(db));
 
