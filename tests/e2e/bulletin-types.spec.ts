@@ -5,6 +5,13 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
   const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = session;
   try {
+    // The initial setup view acknowledges its review through the database writer.
+    // Wait for that response to persist before a full navigation can cancel it.
+    await expect.poll(async () => {
+      const result = await page.request.get('/api/v1/auth/me');
+      expect(result.ok()).toBe(true);
+      return (await result.json()).setupReviewId;
+    }).toBeUndefined();
     await page.goto('/settings/bulletins');
     const types = page.getByRole('region', { name: 'أنواع النشرات', exact: true });
     await types.getByRole('textbox', { name: 'اسم نوع النشرة' }).fill('نشرة محلية صباحية');
