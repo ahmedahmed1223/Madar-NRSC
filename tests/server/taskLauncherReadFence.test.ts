@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
-import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
+import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
 
 const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1', stationId: 'gaza' };
 const stamp: LauncherStamp = { ...binding, revision: '9007199254740993', expiresAtMs: 2000,
@@ -72,4 +72,17 @@ it('withholds a station-changed or stationless actor at the same exact revision'
   const missing = { ...stamp, stationId: '' };
   const missingSnapshot = { ...result, stamp: missing };
   assert.deepEqual(releaseTaskLauncherSearch({ ...binding, stationId: '' }, missingSnapshot, missingSnapshot, missing, 1000, true), unavailable);
+});
+
+
+it('restarts a discarded proof when a commit advances between reads without releasing older hits', () => {
+  const next = { ...stamp, revision: '9007199254740994' };
+  const previous: LauncherSnapshot = { ...empty, hits: [{ id: 'task', title: 'نسخة قديمة', status: 'TODO', assignee: '' }] };
+  const changed = { ...empty, stamp: next };
+  assert.deepEqual(classifyTaskLauncherSearch(binding, previous, changed, next, 1000, true),
+    { kind: 'retry-revision', revision: next.revision });
+  assert.deepEqual(classifyTaskLauncherSearch(binding, changed, previous, next, 1000, true), unavailable);
+  assert.deepEqual(classifyTaskLauncherSearch(binding, previous, previous, stamp, 1000, true, next.revision), unavailable);
+  assert.deepEqual(classifyTaskLauncherSearch(binding, changed, changed, next, 1000, true, next.revision),
+    { kind: 'complete', hits: [] });
 });

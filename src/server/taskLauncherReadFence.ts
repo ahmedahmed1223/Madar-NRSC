@@ -55,12 +55,21 @@ export function classifyTaskLauncherSearch(
   if (requestCurrent !== true || !Number.isFinite(nowMs) || !validBinding(bound) ||
     first?.kind !== 'complete' || second?.kind !== 'complete' ||
     !isCurrent(first.stamp, bound, nowMs) || !isCurrent(second.stamp, bound, nowMs) || !isCurrent(final, bound, nowMs) ||
-    first.stamp.revision !== second.stamp.revision ||
-    (minimumRevision !== undefined && revisionFollows(first.stamp.revision, minimumRevision)) ||
+    (minimumRevision !== undefined && first.stamp.revision !== minimumRevision) ||
     first.stamp.expiresAtMs !== final.expiresAtMs || second.stamp.expiresAtMs !== final.expiresAtMs ||
     !Array.isArray(first.hits) || !Array.isArray(second.hits) ||
-    first.hits.length !== second.hits.length || second.hits.length > TASK_LAUNCHER_LIMIT) return unavailable;
+    first.hits.length > TASK_LAUNCHER_LIMIT || second.hits.length > TASK_LAUNCHER_LIMIT) return unavailable;
 
+  if (first.stamp.revision !== second.stamp.revision) {
+    // Nothing from either scan can be released. Allow one fresh proof when a
+    // concurrent commit advanced the same live source between the scans.
+    const movedForward = revisionFollows(first.stamp.revision, second.stamp.revision);
+    const finalIsCurrent = final.revision === second.stamp.revision ||
+      revisionFollows(second.stamp.revision, final.revision);
+    return movedForward && finalIsCurrent ? { kind: 'retry-revision', revision: final.revision } : unavailable;
+  }
+
+  if (first.hits.length !== second.hits.length) return unavailable;
   const hits: TaskLauncherHit[] = [];
   for (const [i, hit] of second.hits.entries()) {
     const prior = first.hits[i];
