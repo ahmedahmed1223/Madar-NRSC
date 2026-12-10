@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createTestServer } from '../helpers';
+import { createTestServer, loginAgent } from '../helpers';
 import type { AiUsageAttempt } from '../../src/server/aiUsageRollup';
 import { AI_COPILOT_REQUEST_PREFIX } from '../../src/server/aiBudget';
 import { aiUsageRequestScope } from '../../src/server/aiUsageRollup';
@@ -170,6 +170,71 @@ it.skipIf(!postgresUrl)('settles and prunes on isolated PostgreSQL 19 through th
       rmSync(dataDir, { recursive: true, force: true });
     }
   }
+});
+
+it.skipIf(!postgresUrl)('keeps ordinary saves intact while pruning a large PostgreSQL ledger in bounded batches', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
+  const sql = new Client({ connectionString: postgresUrl! });
+  try {
+    const schema = server.config.database.postgresSchema;
+    expect(schema).toMatch(/^madar_test_[a-f0-9]{12}$/);
+    await sql.connect();
+    await sql.query('SET search_path TO "' + schema + '"');
+    const now = Date.parse('2026-12-10T12:00:00.000Z');
+    const old = now - 400 * DAY;
+    await sql.query(`INSERT INTO ai_usage_request_scopes (request_id, scope)
+      SELECT 'bench-request-' || i, '["fixture","station-1","department-1"]' FROM generate_series(1,10000) i`);
+    await sql.query(`INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, state, occurred_at)
+      SELECT 'bench-attempt-' || i, 'bench-request-' || i, json_build_object('at', $1::bigint)::text,
+        'settled', $1::bigint FROM generate_series(1,10000) i`, [old]);
+
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const accounts = [editor, producer];
+    const headers = { 'X-NRCS-Client': 'web' };
+    const samples: Record<string, number[]> = { control: [], concurrent: [] };
+    const save = async (phase: keyof typeof samples, index: number) => {
+      const id = 'retention-' + phase + '-' + index;
+      const title = 'اختبار حفظ مع سجل المساعد ' + id;
+      const started = performance.now();
+      const reply = await accounts[index % 2].post('/api/v1/data/sync').set(headers).send({
+        ops: [{ c: 'personalTasks', id, op: 'upsert',
+          d: { title, notes: '', dueAt: null, reminderAt: null, completed: false } }],
+      });
+      samples[phase].push(performance.now() - started);
+      expect(reply.status).toBe(200);
+      expect(reply.body.results).toHaveLength(1);
+      expect(reply.body.results[0]).toMatchObject({ ok: true, row: { id, v: 1, d: { title } } });
+    };
+    const count = 24;
+    for (let start = 0; start < count; start += 4) {
+      await Promise.all(Array.from({ length: 4 }, (_, offset) => save('control', start + offset)));
+    }
+    const cleanups: Array<{ deleted: number; elapsedMs: number }> = [];
+    for (let start = 0; start < count; start += 4) {
+      const jobs = Array.from({ length: 4 }, (_, offset) => save('concurrent', start + offset));
+      const result = runScheduledWrites(server.db, { job: 'aiUsageRetention', retentionDays: 365, now, batchSize: 250 })
+        .then(result => cleanups.push(result as { deleted: number; elapsedMs: number }));
+      await Promise.all([...jobs, result]);
+    }
+
+    expect(cleanups.map(job => job.deleted)).toEqual(Array(6).fill(250));
+    const first = await editor.get('/api/v1/data').expect(200);
+    const second = await producer.get('/api/v1/data').expect(200);
+    const writtenIds = [first, second].flatMap(result => result.body.collections.personalTasks.map((row: { id: string }) => row.id))
+      .filter(id => id.startsWith('retention-'));
+    expect(writtenIds).toHaveLength(count * 2);
+    expect(new Set(writtenIds).size).toBe(count * 2);
+    expect((await sql.query('SELECT count(*)::int AS n FROM ai_usage_attempt_facts')).rows[0].n).toBe(8500);
+
+    if (process.env.AI_USAGE_RETENTION_TEST_METRICS === '1') {
+      const p95 = (values: number[]) => Number(values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1].toFixed(2));
+      process.stdout.write('PostgreSQL AI retention under save load: ' + JSON.stringify({
+        inputRows: 10_000, deleted: 1500, savesPerLeg: count, controlP95Ms: p95(samples.control),
+        concurrentP95Ms: p95(samples.concurrent), maxCleanupMs: Math.max(...cleanups.map(job => job.elapsedMs)),
+      }) + '\n');
+    }
+  } finally { await sql.end(); server.close(); }
 });
 
 it('marks report periods before the retention floor unavailable instead of returning misleading zero totals', async () => {
