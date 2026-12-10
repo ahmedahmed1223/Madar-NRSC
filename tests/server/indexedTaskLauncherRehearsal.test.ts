@@ -173,7 +173,7 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
         verifiedSavedRows: saved.rowCount, gate,
       }));
       expect(baseline).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
-      expect(candidate.wrong).toBe(0);
+      expect(candidate).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
       // Keep an attested version present throughout the rebuild and rollover.
       const verifyWhileChangingIndex = async (statement: string) => {
         const [, results] = await Promise.all([

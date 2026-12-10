@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-/* Madar v7.5 companion check for scripts/check-7.4-scope.mjs. Design proof; does not fetch/authenticate evidence.
+/* Madar v7.5 companion check for scripts/check-7.4-scope.mjs. Ordinary proof is structural. A scoped timing deferral also verifies the strict GitHub run and artifacts.
 Usage: node check.mjs <immutable-scope.json> <backlog.md> <search-plan.md> <candidate-whatsNew.ts> <candidate-package.json> <sha> [external-ledger.json]
 Use `git show <verified-commit>:<path>` for each input. Pin the 7.4 baseline inventory independently; keep the
 ledger external to its candidate, so the manifest can truthfully refer to the exact candidate SHA.
 */
-import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const [scopeFile, backlogFile, searchFile, notesFile, packageFile, candidate, ledgerFile] = process.argv.slice(2);
 const read = name => readFileSync(name, 'utf8');
 const json = name => JSON.parse(read(name));
@@ -13,6 +16,15 @@ const sha = /^[a-f0-9]{40}$/;
 const digest = /^(?!0{64}$)[a-f0-9]{64}$/;
 const token = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const dimensions = ['roles','engines','devices','partners'];
+const searchLoad = 'G03-typed-task-search-P0-load';
+const searchPerformance = 'USE-PERF';
+const timingBudget = 'routed-pg19-task-launcher-scaled-no-hit-and-writer-budget';
+const fixtureSizes = [10000, 50000, 100000, 500000];
+const repo = 'ahmedahmed1223/Madar-NRSC';
+const searchWorkflow = '.github/workflows/search-rehearsal.yml';
+const searchTest = 'tests/server/indexedTaskLauncherRehearsal.test.ts';
+const strictRunRef = /^https:\/\/github\.com\/ahmedahmed1223\/Madar-NRSC\/actions\/runs\/([1-9]\d*)$/;
+
 if (!sha.test(candidate ?? '')) throw Error('Exact candidate commit SHA required');
 const scope = json(scopeFile);
 const pinned = [...scope.requiredCaseGroups.flatMap(g => g.cases), ...scope.additional];
@@ -73,6 +85,130 @@ function covers(record,q,head) {
     (q.pointers??[]).every(kind=>record.runs.some(p=>p.kind===kind)) &&
     dimensions.every(k=>(q[k]??[]).every(v=>record[k]?.includes(v)));
 }
+const requestedPerformanceDeferral = [searchLoad, searchPerformance].some(id => items[id]?.status === 'deferred');
+const performanceDeferral = ledger.searchPerformanceDeferral;
+const runId = strictRunRef.exec(performanceDeferral?.strictRun ?? '')?.[1];
+if (requestedPerformanceDeferral || performanceDeferral !== undefined) {
+  if (![searchLoad, searchPerformance].every(id => items[id]?.status === 'deferred'))
+    problem('search-performance','both linked timing criteria must be marked deferred');
+  if (performanceDeferral?.candidate !== candidate || !runId)
+    problem('search-performance','deferral needs an exact-candidate strict load workflow link');
+  if (items[searchLoad]?.ownerDecision !== items[searchPerformance]?.ownerDecision)
+    problem('search-performance','linked timing criteria must cite the same owner decision');
+}
+
+function needsEvidence(id, row, requirement) {
+  if (!(row.evidence??[]).some(record=>covers(record,requirement,candidate)))
+    problem(id,'missing exact-candidate evidence: '+requirement.id);
+}
+
+function checkTimingDeferral(id, row, scopeItem) {
+  const waived = id === searchLoad ? timingBudget : searchPerformance;
+  if ((row.evidence??[]).some(record=>record.caseId===waived && record.candidate===candidate && record.status==='pass'))
+    problem(id,'cannot claim a deferred timing criterion as passed');
+  if (id === searchLoad) {
+    const budget = scopeItem.requirements.find(requirement=>requirement.id===timingBudget);
+    for (const requirement of scopeItem.requirements)
+      if (requirement.id !== timingBudget) needsEvidence(id,row,requirement);
+    needsEvidence(id,row,{...budget,id:'routed-pg19-task-launcher-scaled-no-hit-and-save-integrity'});
+    needsEvidence(id,row,{id:'routed-pg19-task-launcher-production-disabled',engines:['postgresql-19'],pointers:['local-log']});
+  } else {
+    needsEvidence(id,row,{id:'USE-PERF-non-timing-parity-save-rollover-and-recovery',
+      engines:['postgresql-19'],pointers:['local-log']});
+  }
+}
+
+function gh(args) {
+  return execFileSync('gh', args, {encoding:'utf8',timeout:60_000,stdio:['ignore','pipe','pipe']});
+}
+
+function validLatency(sample, count) {
+  return sample?.n === count &&
+    [sample.p50,sample.p95,sample.p99].every(value=>Number.isFinite(value) && value >= 0) &&
+    sample.p50 <= sample.p95 && sample.p95 <= sample.p99;
+}
+function exactTrial(trial) {
+  return trial?.matched === 3000 && trial.wrong === 0 && trial.unavailable === 0 &&
+    validLatency(trial.search,3000) && validLatency(trial.save,60) && trial.save.p95 > 0;
+}
+
+function verifyStrictLoad(run) {
+  const fail = message => { throw Error(message); };
+  let metadata, jobs, testLines;
+  try {
+    metadata = JSON.parse(gh(['api','repos/'+repo+'/actions/runs/'+run]));
+    jobs = JSON.parse(gh(['api','repos/'+repo+'/actions/runs/'+run+'/jobs?filter=latest&per_page=100'])).jobs;
+  } catch { fail('could not read strict load workflow and jobs from GitHub'); }
+  if (metadata?.head_sha !== candidate || metadata.path !== searchWorkflow || metadata.status !== 'completed')
+    fail('strict load workflow must match the exact candidate and workflow');
+  if (!Array.isArray(jobs) || jobs.length !== fixtureSizes.length)
+    fail('strict load workflow must contain the four matrix jobs');
+  const scratch = mkdtempSync(join(tmpdir(),'madar-75-search-load-'));
+  try {
+    try {
+      gh(['run','download',run,'--repo',repo,'--pattern','search-load-*-'+candidate,'--dir',scratch]);
+    } catch { fail('could not download strict load artifacts from GitHub'); }
+    const failedSizes = [];
+    for (const size of fixtureSizes) {
+      const found = jobs.filter(job=>job.name === 'PostgreSQL 19 search load ('+size+' tasks)');
+      if (found.length !== 1 || found[0].status !== 'completed')
+        fail('missing or unfinished strict load job for '+size);
+      const directory = join(scratch,'search-load-'+size+'-'+candidate);
+      if (read(join(directory,'tested-commit.txt')).trim() !== candidate)
+        fail('strict load artifact has the wrong tested commit for '+size);
+      const log = read(join(directory,'search-rehearsal.txt')).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
+      const reports = [...log.matchAll(/^[ \t]*Indexed search rehearsal:[ \t]*(\{[^\r\n]*\})[ \t]*$/gm)];
+      if (reports.length !== 1) fail('strict load artifact must contain one measured report for '+size);
+      const result = JSON.parse(reports[0][1]);
+      if (result?.tasks !== size || result.actors !== 50 || result.stations !== 4 || result.verifiedSavedRows !== 181 ||
+          !exactTrial(result.baseline) || !exactTrial(result.candidate) ||
+          !validLatency(result.control,60) || result.control.p95 <= 0 ||
+          result.indexPlan?.firstPage !== true || result.indexPlan.cursorPage !== true ||
+          !Number.isSafeInteger(result.warmUpMs) || result.warmUpMs < 0 ||
+          !Number.isSafeInteger(result.measuredMs) || result.measuredMs <= 0 ||
+          result.resources?.platform !== 'linux' || !nonempty(result.resources.node) ||
+          !Number.isSafeInteger(result.resources.logicalProcessors) || result.resources.logicalProcessors < 1)
+        fail('strict load lost or misreported required non-timing evidence for '+size);
+      const passed = result.candidate.search.p95 < 500 && result.candidate.search.p99 < 1000 &&
+        result.candidate.save.p95 / result.control.p95 <= 1.1;
+      const outcome = passed ? 'success' : 'failure';
+      const measure = found[0].steps?.find(step=>step.name === 'Measure 50 accounts and verify the save budget');
+      if (result.gate !== passed || found[0].conclusion !== outcome ||
+          measure?.status !== 'completed' || measure.conclusion !== outcome)
+        fail('strict load timing result disagrees with the configured thresholds for '+size);
+      if (passed) {
+        if (!/^[ \t]*Tests[ \t]+1 passed \(1\)[ \t]*$/m.test(log))
+          fail('strict load artifact has no passing test result for '+size);
+        continue;
+      }
+      // The measurements are printed before rollover, revocation and fallback
+      // assertions. Only a failure at the final timing assertion can be deferred.
+      const annotation = log.match(/^::error file=[^,\r\n]*\/tests\/server\/indexedTaskLauncherRehearsal\.test\.ts,[^\r\n]+,line=(\d+),column=\d+::AssertionError: expected false to be true\b/m);
+      const frame = /^[ \t]*AssertionError: expected false to be true\b/m.test(log) &&
+        log.match(/^[ \t]*❯[ \t]+tests\/server\/indexedTaskLauncherRehearsal\.test\.ts:(\d+):\d+[ \t]*$/m);
+      const location = Number((annotation || frame)?.[1]);
+      if (!testLines) {
+        try {
+          // GitHub's archived reporter may include only an annotation, not
+          // the displayed source frame. Check its line against the exact head.
+          testLines = gh(['api','--method','GET','repos/'+repo+'/contents/'+searchTest,
+            '-H','Accept: application/vnd.github.raw+json','-f','ref='+candidate]).split(/\r?\n/);
+        } catch { fail('could not verify the timing assertion at the candidate source'); }
+      }
+      if (testLines[location-1]?.trim() !== 'expect(gate).toBe(true);' ||
+          !/^[ \t]*Test Files[ \t]+1 failed \(1\)[ \t]*$/m.test(log) ||
+          !/^[ \t]*Tests[ \t]+1 failed \(1\)[ \t]*$/m.test(log))
+        fail('strict load failed outside the timing assertion for '+size);
+      failedSizes.push(size);
+    }
+    if (!failedSizes.length) fail('strict load deferral requires a measured timing failure');
+    if (metadata.conclusion !== 'failure') fail('strict load workflow failure must remain visible');
+    return {runId:run,failedSizes};
+  } finally {
+    rmSync(scratch,{recursive:true,force:true});
+  }
+}
+
 for (const id of Object.keys(items)) if (!byId.has(id)) problem(id,'unknown ledger ID');
 for (const [id,p] of byId) {
   const row = items[id];
@@ -82,6 +218,7 @@ for (const [id,p] of byId) {
   else if (row.status==='deferred') {
     deferredCount++;
     if (!nonempty(row.ownerDecision) || !nonempty(row.reason)) problem(id,'deferral needs explicit owner decision and reason');
+    if (id === searchLoad || id === searchPerformance) checkTimingDeferral(id,row,p);
   } else if (!accepted.has(row.status)) problem(id,'unknown status');
   if (accepted.has(row.status)) {
     let req = p.requirements;
@@ -97,7 +234,7 @@ for (const [id,p] of byId) {
     // Previously accepted items still need proof they are retained on current candidate.
     if (row.status==='accepted-previously' && (!sha.test(row.previousCandidate??'') || !nonempty(row.previousEvidence)))
       problem(id,'missing pinned previous acceptance reference');
-    for (const q of req) if (!(row.evidence??[]).some(rec=>covers(rec,q,candidate))) problem(id,'missing exact-candidate evidence: '+q.id);
+    for (const q of req) needsEvidence(id,row,q);
   }
   const exposure = row.exposure;
   if (!['available','optional','historical-7.4','not-shown','internal'].includes(exposure)) problem(id,'missing/unknown exposure');
@@ -112,8 +249,17 @@ for (const [id,p] of byId) {
   } else if (row.noteText) problem(id,'historical/internal/blocked items must not cite a current release note');
 }
 for (const line of releaseLines) if (!matchedNotes.has(line)) problem('release','unmapped current note: '+line);
+let strictLoad;
+if (requestedPerformanceDeferral && !problems.length && deferredCount === 2) {
+  try { strictLoad = verifyStrictLoad(runId); }
+  catch (error) { problem('search-performance',error.message); }
+}
+const performanceDeferredCount = strictLoad ? 2 : 0;
 const completeScope = problems.length === 0 && deferredCount === 0;
-console.log(JSON.stringify({ structuralChecksPassed: problems.length === 0, completeScope, deferredCount }));
+const releaseScopeSatisfied = problems.length === 0 && deferredCount === performanceDeferredCount;
+console.log(JSON.stringify({ structuralChecksPassed: problems.length === 0, completeScope, releaseScopeSatisfied,
+  deferredCount, performanceDeferredCount, strictLoad }));
 if (problems.length) console.error(problems.join('\n'));
-if (deferredCount) console.error('scope: deferred items do not satisfy complete 7.5 acceptance');
-if (!completeScope) process.exit(1);
+if (deferredCount > performanceDeferredCount) console.error('scope: deferred items do not satisfy complete 7.5 acceptance');
+if (strictLoad) console.log('scope: recorded owner timing deferral; strict load failures retained for '+strictLoad.failedSizes.join(', '));
+if (!releaseScopeSatisfied) process.exit(1);

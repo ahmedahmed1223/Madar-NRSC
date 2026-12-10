@@ -40,6 +40,8 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Type check
         run: npm run lint
+      - name: Verify Madar 7.5 release evidence rules
+        run: bash scripts/test-check-7.5-traceability.sh
       - name: Tests
         env:
           POSTGRES_TEST_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
