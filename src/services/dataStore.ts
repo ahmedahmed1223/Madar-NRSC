@@ -1,4 +1,4 @@
-import { LAUNCHER_CATALOG_SOURCES, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { EXTENDED_LAUNCHER_RESULT_LIMIT, LAUNCHER_CATALOG_SOURCES, type ExtendedLauncherResults, type ExtendedLauncherSource, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
@@ -483,6 +483,29 @@ export class DataStore {
         : [],
     );
     this.mergeSearchRows(rows);
+  }
+
+  /** Search beyond the loaded list without adding results or their text to persisted caches. */
+  async searchLauncherSource(
+    source: ExtendedLauncherSource, query: string, signal: AbortSignal,
+  ): Promise<ExtendedLauncherResults | null> {
+    const userId = this.userId;
+    if (!userId || signal.aborted || !this.connectivity.isOnline()) return null;
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId) return null;
+    const lifecycle = this.lifecycle;
+    const access = this.accessRevision;
+    const result = await this.request<{
+      success: boolean; scope?: SyncScope; source?: string; query?: string;
+    } & Partial<ExtendedLauncherResults>>('/api/v1/data/launcher-source-search', {
+      method: 'POST', json: { scope: { userId, dbId }, source, query }, signal, cache: 'no-store',
+    });
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        access !== this.accessRevision || this.workspaceDatabase(userId) !== dbId ||
+        result.scope?.userId !== userId || result.scope.dbId !== dbId || result.source !== source || result.query !== query ||
+        typeof result.incomplete !== 'boolean' || !Array.isArray(result.hits) || result.hits.length > EXTENDED_LAUNCHER_RESULT_LIMIT ||
+        !result.hits.every(hit => hit && ENTITY_ID_PATTERN.test(hit.id) && typeof hit.title === 'string' && hit.title.trim())) return null;
+    return { hits: result.hits, incomplete: result.incomplete };
   }
 
   /** Typed launcher results are ephemeral, with no insertion into generic task caches. */

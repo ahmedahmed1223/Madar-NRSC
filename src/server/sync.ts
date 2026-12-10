@@ -1,4 +1,4 @@
-import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { EXTENDED_LAUNCHER_RESULT_LIMIT, TASK_LAUNCHER_LIMIT, taskLauncherHit, type ExtendedLauncherResults, type ExtendedLauncherSource, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
@@ -561,6 +561,34 @@ export class SyncService {
     if (!this.canPageCollection(auth, collection)) return null;
     if (cursor !== null && !isValidCollectionPageCursor(cursor)) return null;
     return this.readCollectionPage(auth, collection, cursor, limit, query);
+  }
+
+  /** Older paginated records are searchable without loading the full collection or projecting private fields. */
+  searchLauncherSource(auth: AuthContext, source: ExtendedLauncherSource, query: string): ExtendedLauncherResults | null {
+    return this.withReadCache(() => {
+      if (!this.canPageCollection(auth, source) || (source === 'media' && !moduleAllowed(auth, 'media'))) return null;
+      const hits: ExtendedLauncherResults['hits'] = [];
+      const deadline = performance.now() + 150;
+      const rowsPerPage = 50;
+      const maxPages = 16;
+      let cursor: CollectionPagePosition | null = null;
+      for (let page = 0; page < maxPages && performance.now() < deadline; page++) {
+        const rows = this.db.listCollectionPageAfter(source, cursor, rowsPerPage);
+        for (const row of rows) {
+          if (performance.now() >= deadline) return { hits, incomplete: true };
+          if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
+          const data = this.readableRow(auth, row).d;
+          const title = data.title || (source === 'media' ? data.fileName : undefined);
+          if (typeof title !== 'string' || !title.trim() || !this.matchesCollectionSearch(auth, source, data, query)) continue;
+          if (hits.length === EXTENDED_LAUNCHER_RESULT_LIMIT) return { hits, incomplete: true };
+          hits.push({ id: row.id, title });
+        }
+        if (rows.length < rowsPerPage) return { hits, incomplete: false };
+        const last = rows[rows.length - 1];
+        cursor = { position: last.p, id: last.id };
+      }
+      return { hits, incomplete: true };
+    });
   }
 
   /** Only task metadata already authorized for this actor may match or be returned. */

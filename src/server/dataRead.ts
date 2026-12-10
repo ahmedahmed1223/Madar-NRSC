@@ -1,5 +1,5 @@
 import { assignedWorkOnly } from "../shared/assignedWork";
-import { LAUNCHER_CATALOG_SOURCES, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { isExtendedLauncherSource, LAUNCHER_CATALOG_SOURCES, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
 import { requireAuth, type AuthContext } from "./auth";
@@ -35,7 +35,7 @@ const TASK_LAUNCHER_BUDGET_MS = 1200;
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "operationalTaskSummary" | "workloadSummary" | "personalWorkspace" | "searchTaskLauncher">,
+	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "operationalTaskSummary" | "workloadSummary" | "personalWorkspace" | "searchTaskLauncher" | "searchLauncherSource">,
 	error: (status: number, message: string) => Error,
 	refreshAuthentication?: RequestHandler,
 	checkPasswordChange?: RequestHandler,
@@ -201,6 +201,20 @@ export function dataReadRouter(
 			return page ? [{ collection, rows: page.rows, hasMore: page.hasMore }] : [];
 		});
 		res.json({ success: true, scope, query, sources });
+	});
+	router.post("/launcher-source-search", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		const auth = req.auth!;
+		const scope = { userId: auth.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
+			throw error(409, "سياق البحث غير متاح");
+		const source: unknown = req.body?.source;
+		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+		if (!isExtendedLauncherSource(source) || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
+			throw error(400, "المصدر أو عبارة البحث غير صالحة");
+		const results = sync.searchLauncherSource(auth, source, query);
+		if (!results) throw error(403, "سياق البحث غير متاح");
+		res.json({ success: true, scope, source, query, ...results });
 	});
 	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;

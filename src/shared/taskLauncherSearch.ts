@@ -3,6 +3,20 @@ import { ENTITY_ID_PATTERN } from "./collections";
 
 export const LAUNCHER_CATALOG_SOURCES = ['episodes', 'guests'] as const;
 
+export const EXTENDED_LAUNCHER_SOURCES = {
+  bulletins: { group: 'النشرات', screen: 'bulletins' },
+  productionCards: { group: 'التكليفات', screen: 'cards' },
+  media: { group: 'الوسائط', screen: 'media' },
+} as const;
+export type ExtendedLauncherSource = keyof typeof EXTENDED_LAUNCHER_SOURCES;
+export type ExtendedLauncherHit = { id: string; title: string };
+export type ExtendedLauncherResults = { hits: ExtendedLauncherHit[]; incomplete: boolean };
+export const EXTENDED_LAUNCHER_RESULT_LIMIT = 40;
+
+export function isExtendedLauncherSource(value: unknown): value is ExtendedLauncherSource {
+  return typeof value === 'string' && Object.hasOwn(EXTENDED_LAUNCHER_SOURCES, value);
+}
+
 export const TASK_LAUNCHER_LIMIT = 100;
 export const TASK_LAUNCHER_QUERY_LENGTH = 120;
 export type TaskLauncherHit = {

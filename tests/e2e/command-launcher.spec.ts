@@ -37,6 +37,35 @@ test('launcher pins a screen, restores it after reload and opens it using the ke
   }
 });
 
+test('launcher searches a selected source and explains when the server search is incomplete', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const received: string[] = [];
+    await page.route('**/api/v1/data/launcher-source-search', async route => {
+      const { scope, source, query } = route.request().postDataJSON();
+      received.push(source);
+      await route.fulfill({ json: {
+        success: true, scope, query, source,
+        hits: query === 'احمد عفيفه' ? [{ id: 'extended-search-fixture', title: 'تغطية أحمد عفيفة' }] : [],
+        incomplete: query !== 'احمد عفيفه',
+      } });
+    });
+    await page.keyboard.press('Control+k');
+    const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+    const search = launcher.getByRole('combobox', { name: 'بحث في الأخبار والبرامج والحلقات والضيوف والمهام' });
+    await launcher.getByRole('combobox', { name: 'نوع نتائج البحث' }).selectOption('الوسائط');
+    await search.fill('احمد عفيفه');
+    await expect(launcher.getByRole('option', { name: 'تغطية أحمد عفيفة' })).toBeVisible();
+    await search.fill('كلمة لا تطابق');
+    await expect(launcher.getByText('عُرض جزء من نتائج المصدر.', { exact: false })).toBeVisible();
+    await expect(launcher.getByRole('option', { name: 'تغطية أحمد عفيفة' })).toHaveCount(0);
+    expect(received.length).toBeGreaterThanOrEqual(2);
+    expect(received.every(source => source === 'media')).toBe(true);
+  } finally {
+    await close();
+  }
+});
+
 test('launcher does not display stale or other-user pins the signed-in role cannot use', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {

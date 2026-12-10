@@ -154,6 +154,39 @@ it('searches two catalog sources without creating a shared cursor or returning a
   }
 });
 
+it('searches an explicitly selected catalog source and checks station scope before projecting results', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const reporterRow = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+    db.writeRow('users', reporterRow.id, { ...reporterRow.d, stationId: 'gaza', customPermissions: ['media.view'] }, reporterRow.p, null);
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: { ...settings.d.moduleAccess, media: {
+      mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'disabled' }],
+    } } }, settings.p, null);
+    const reporter = await loginAgent(app, reporterRow.d.email);
+    const scope = { userId: reporterRow.id, dbId: db.dbId };
+    const run = (input: object) =>
+      reporter.post('/api/v1/data/launcher-source-search').set(headers).send({ scope, source: 'media', query: 'احمد عفيفه', ...input });
+    db.writeRow('media', 'catalog-media-gaza', { id: 'catalog-media-gaza', stationId: 'gaza', title: 'إحمد عفيفة',
+      fileName: 'source-material.mov', description: 'Fixture notes', fileUrl: 'fixture-internal-file' }, 200, null);
+    db.writeRow('media', 'catalog-media-other', { id: 'catalog-media-other', stationId: 'beirut', title: 'أحمد عفيفة سرّي',
+      fileName: 'other-material.mov' }, 201, null);
+    const result = await run({}).expect(200);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.body).toEqual({ success: true, scope, source: 'media', query: 'احمد عفيفه',
+      hits: [{ id: 'catalog-media-gaza', title: 'إحمد عفيفة' }], incomplete: false });
+    expect(result.text).not.toMatch(/fixture-internal-file|Fixture notes|other-material|سرّي/);
+    await run({ source: 'users' }).expect(400);
+    await run({ scope: { ...scope, dbId: 'other-database' } }).expect(409);
+
+    const updated = db.getRow('users', reporterRow.id)!;
+    db.writeRow('users', updated.id, { ...updated.d, customPermissions: ['!media.view', '!media.upload'] }, updated.p, null);
+    const denied = await run({}).expect(403);
+    expect(denied.text).not.toMatch(/hits|gaza|عفيفة/);
+  } finally { server.close(); }
+});
+
 it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')(
   'filters assigned launcher candidates in native PostgreSQL without the staged index and preserves the full collection oracle',
   async () => {
