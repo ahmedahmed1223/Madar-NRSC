@@ -85,6 +85,35 @@ describe('AI copilot API', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it('returns budget unverified and does not call a provider after a reservation rollback', async () => {
+    const owned = await createTestServer({
+      DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
+    });
+    try {
+      const account = await loginAgent(owned.app, 'producer@akhbar.tv');
+      const key = 'ai_daily_request_budget';
+      const original = JSON.stringify({ day: new Date().toISOString().slice(0, 10), counts: { 'separate-fixture': 1 } });
+      const persist = owned.db.setMeta.bind(owned.db);
+      persist(key, original);
+      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+      vi.stubGlobal('fetch', fetch);
+      const failure = vi.spyOn(owned.db, 'setMeta').mockImplementation((name, value) => {
+        persist(name, value);
+        if (name === key) throw Error('private synthetic ledger diagnostic');
+      });
+      try {
+        const response = await account.post(copilot).set(headers).send({ mode: 'QUESTIONS', content: 'تحضير مقابلة' });
+        expect(response.status).toBe(503);
+        expect(response.body.code).toBe('AI_BUDGET_UNVERIFIED');
+        expect(response.headers['retry-after']).toBeUndefined();
+        expect(response.text).not.toContain('private synthetic ledger diagnostic');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(owned.db.getMeta(key)).toBe(original);
+      } finally { failure.mockRestore(); }
+      expect((await account.get('/api/v1/ai/status')).body.budget).toMatchObject({ limit: 1, remaining: 1 });
+    } finally { owned.close(); }
+  });
+
   it('does not reset unreadable quota before contacting the provider', async () => {
     const key = 'ai_daily_request_budget';
     const original = server.db.getMeta(key);

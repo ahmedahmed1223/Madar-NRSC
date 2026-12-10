@@ -36,6 +36,30 @@ describe('AI request budget', () => {
     expect(saved).toBe(0);
   });
 
+  it('denies an uncertain reservation without repeating or refunding a recorded count', () => {
+    const config = loadConfig({ NODE_ENV: 'test', AI_DAILY_REQUESTS: '1' });
+    let ledger: string | undefined;
+    let transactions = 0;
+    let writes = 0;
+    const at = Date.parse('2026-11-21T20:00:00Z');
+    const budget = createAiBudget({
+      getMeta: () => ledger,
+      setMeta: (_key, value) => { ledger = value; writes++; },
+      transaction: <T>(work: () => T): T => {
+        transactions++;
+        work();
+        throw Error('private acknowledgement diagnostic');
+      },
+    }, config.aiUsage);
+
+    expect(budget.take('producer', 'PRODUCER', at)).toEqual({
+      allowed: false, budget: { limit: 1, remaining: 0, resetsAt: '2026-11-22T00:00:00.000Z', blocked: 'unverified-ledger' },
+    });
+    expect({ transactions, writes }).toEqual({ transactions: 1, writes: 1 });
+    expect(ledger).toBe('{"day":"2026-11-21","counts":{"producer":1}}');
+    expect(budget.status('producer', 'PRODUCER', at).remaining).toBe(0);
+  });
+
   it('rejects a malformed override without exposing its input', () => {
     expect(() => loadConfig({ NODE_ENV: 'test', AI_DAILY_REQUESTS_BY_ROLE: '{"PRODUCER":-1}' })).toThrow(/AI_DAILY_REQUESTS_BY_ROLE/);
   });
