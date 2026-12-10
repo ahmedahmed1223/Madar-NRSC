@@ -7,6 +7,10 @@ on:
         description: Version of the candidate tag, for example 4.7.0
         type: string
         required: true
+      acceptance_evidence_commit:
+        description: Exact Git commit containing the completed external 7.5.0 acceptance manifest
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -86,6 +90,36 @@ jobs:
             test "$conclusion" = success
           done
           echo "Verified tagged commit $sha"
+      - name: Enforce exact Madar 7.5 acceptance before building
+        if: steps.release.outputs.version == '7.5.0'
+        env:
+          ACCEPTANCE_EVIDENCE_COMMIT: ${{ inputs.acceptance_evidence_commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ACCEPTANCE_EVIDENCE_COMMIT:-}" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "7.5.0 requires an immutable commit containing the completed acceptance evidence." >&2
+            exit 1
+          fi
+          evidence_dir="$(mktemp -d)"
+          trap 'rm -f -- "$evidence_dir/inherited.json" "$evidence_dir/manifest.json"; rmdir -- "$evidence_dir"' EXIT
+          git show aa4bccc95edaf69a03092c6f5c1130cfecb1243e:docs/releases/7.4.0-scope.json >"$evidence_dir/inherited.json"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/contents/docs/releases/7.5.0-acceptance.json" \
+            -H 'Accept: application/vnd.github.raw+json' -f "ref=$ACCEPTANCE_EVIDENCE_COMMIT" >"$evidence_dir/manifest.json"
+          node scripts/check-7.5-traceability.mjs "$evidence_dir/inherited.json" \
+            docs/releases/7.5.0-backlog.md docs/MADAR-7.5.0-UNIVERSAL-SEARCH.md \
+            src/content/whatsNew.ts package.json "$(git rev-parse HEAD)" "$evidence_dir/manifest.json"
+          candidate_sha="$(git rev-parse HEAD)"
+          run_ids="$(jq -r '.items[].evidence[]?.runs[]? | select(.kind == "workflow") | .ref' "$evidence_dir/manifest.json" |
+            sed -nE 's@.*/actions/runs/([0-9]+)(/.*)?$@\1@p' | sort -un)"
+          for run_id in $run_ids; do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '[.head_sha,.conclusion] | @tsv')"
+            IFS=$'\t' read -r tested_sha conclusion <<<"$result"
+            if [[ "$tested_sha" != "$candidate_sha" || "$conclusion" != success ]]; then
+              echo "Acceptance workflow $run_id did not succeed on the candidate commit." >&2
+              exit 1
+            fi
+          done
       - run: npm ci
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
