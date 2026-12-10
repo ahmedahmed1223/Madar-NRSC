@@ -29,6 +29,7 @@ import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
+import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
@@ -738,6 +739,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'news' && !after.deletedAt) {
           notifyNewsWorkflow(context.db, before, after, auth);
           alertForNewsKeywords(context.db, before, row.d);
+          if (!restore) alertCoverageFollowers(context.db, before, row);
         }
         if (collection === 'diary' && !after.deletedAt) notifyDiary(context.db, before, after, auth);
         if (collection === 'bookings' && !after.deletedAt) notifyBooking(context.db, before, after, auth);

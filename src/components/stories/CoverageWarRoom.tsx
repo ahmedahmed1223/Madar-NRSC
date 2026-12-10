@@ -11,6 +11,7 @@ import type { TeamComment } from '../../shared/comments';
 import type { OnAirState } from '../../shared/onair';
 import type { Guest, MediaFile, NewsItem, Story } from '../../types';
 import type { ProductionCard } from '../../shared/productionCards';
+import { CoverageFollowUpPanel } from './CoverageFollowUpPanel';
 import { CoverageRelationsPanel } from './CoverageRelationsPanel';
 import { CoverageResearchPanel } from './CoverageResearchPanel';
 
@@ -85,6 +86,9 @@ export function CoverageWarRoom({ coverage, news, media, requests, segments, ses
       </ol> : <p className="text-xs text-slate-600">لا توجد أحداث مسجلة.</p>}
     </RoomPanel>
     <div className="grid min-w-0 gap-4">
+      <RoomPanel title="متابعة التغطية">
+        <CoverageFollowUpPanel storyId={coverage.id} userId={userId} zone={zone} />
+      </RoomPanel>
       <RoomPanel title="المراجعة التحريرية">
         <CoverageResearchPanel storyId={coverage.id} userId={userId} articleIds={news.map(item => item.id)} />
       </RoomPanel>
