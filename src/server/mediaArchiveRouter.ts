@@ -380,17 +380,17 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     const visible = new Set<string>();
     const signal = AbortSignal.timeout(20_000);
     try {
-      // Verify each distinct material with the current reader. The old reference and its timing stay private.
+      // Apply source read grants. Existing references can be visible to readers without play permission.
       for (let i = 0; i < materials.length; i += 5) {
         await Promise.all(materials.slice(i, i + 5).map(async materialId => {
-          const availability = await call(req, '/materials/' + encodeURIComponent(materialId) + '/availability', connection, signal);
-          if (!availability.ok) {
-            await availability.body?.cancel();
-            if ([403, 404].includes(availability.status)) return;
-            throw new Error('Archive availability check failed');
+          const material = await call(req, '/materials/' + encodeURIComponent(materialId), connection, signal);
+          if (!material.ok) {
+            await material.body?.cancel();
+            if ([403, 404].includes(material.status)) return;
+            throw new Error('Archive material read failed');
           }
-          const claims = await availability.json();
-          if (claims?.canPlay === true) visible.add(materialId);
+          if ((await material.json())?.materialId !== materialId) throw new Error('Incorrect archive material');
+          visible.add(materialId);
         }));
       }
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
