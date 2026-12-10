@@ -6,7 +6,8 @@ import { expect, it } from 'vitest';
 import { createApp } from '../../src/server/app';
 import { hashPassword } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
-import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL,
+  assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 
@@ -171,14 +172,16 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       }));
       expect(baseline).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
       expect(candidate.wrong).toBe(0);
-      // A live rebuild must preserve both the available index and the authorized results.
-      const [, duringRebuild] = await Promise.all([
-        sql.query('REINDEX INDEX CONCURRENTLY ' + assignedTaskSearchIndexName),
-        Promise.all(Array.from({ length: 8 }, () => search(indexed.baseUrl, actors[0], queries[1]))),
-      ]);
-      for (const result of duringRebuild) {
-        expect(result).toMatchObject({ status: 200, hits: [sample.firstRare] });
-      }
+      // Keep an attested version present throughout the rebuild and rollover.
+      const verifyWhileChangingIndex = async (statement: string) => {
+        const [, results] = await Promise.all([
+          sql.query(statement),
+          Promise.all(Array.from({ length: 8 }, () => search(indexed.baseUrl, actors[0], queries[1]))),
+        ]);
+        for (const result of results) expect(result).toMatchObject({ status: 200, hits: [sample.firstRare] });
+      };
+      await verifyWhileChangingIndex(assignedTaskSearchCandidateDDL(true, assignedTaskSearchReplacementIndexName));
+      await verifyWhileChangingIndex('DROP INDEX CONCURRENTLY ' + assignedTaskSearchIndexName);
       expect(await search(indexed.baseUrl, actors[0], queries[1])).toMatchObject({
         status: 200, hits: [sample.firstRare],
       });
@@ -197,7 +200,7 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       expect(await search(indexed.baseUrl, actors[3], queries[0])).toMatchObject({ status: 403, hits: undefined });
 
       // A missing index is an explicit unavailable result, never a silent scan.
-      await sql.query('DROP INDEX ' + assignedTaskSearchIndexName);
+      await sql.query('DROP INDEX ' + assignedTaskSearchReplacementIndexName);
       expect(await search(indexed.baseUrl, actors[2], queries[0])).toMatchObject({ status: 503, hits: undefined });
       expect((await search(canonical.baseUrl, actors[2], queries[0])).hits).toEqual(sample.thirdCommon);
       if (process.env.MADAR_SEARCH_ENFORCE_BUDGET === '1') {

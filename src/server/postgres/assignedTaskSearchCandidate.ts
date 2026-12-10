@@ -24,23 +24,28 @@ const owner=`(CASE WHEN ${falsy('assigneeId')} THEN
 const live=`collection='tasks' AND deleted=0 AND ${falsy('deletedAt')}`;
 export const indexedTaskLauncherConcurrency = 3;
 export const assignedTaskSearchIndexName='idx_g03_assigned_task_seek';
+export const assignedTaskSearchReplacementIndexName='idx_g03_assigned_task_seek_replacement';
+type IndexName = typeof assignedTaskSearchIndexName | typeof assignedTaskSearchReplacementIndexName;
 // Reviewed PostgreSQL 19 deparse. An unfamiliar definition is not an indexed
 // answer: fail closed rather than falling back to a broad scan under this name.
 const postgres19IndexDefinitionSha256='6575d7110d5ae906f150bf02adafa59f7696733ff60de24961089a18d5bbe6d0';
-export function assignedTaskSearchIndexFingerprint(definition:string, qualifiedRelation:string):string {
-  const prefix=`CREATE INDEX ${assignedTaskSearchIndexName} ON ${qualifiedRelation} USING `;
-  // pg_get_indexdef may qualify the owning relation depending on search_path.
-  // Strip only that one exact qualification, never expression/predicate text.
-  const normalized=definition.startsWith(prefix)
-    ? `CREATE INDEX ${assignedTaskSearchIndexName} ON entities USING `+definition.slice(prefix.length)
+export function assignedTaskSearchIndexFingerprint(definition: string, qualifiedRelation: string,
+  name: IndexName = assignedTaskSearchIndexName,
+): string {
+  // Normalize the two approved index names and exact relation qualification only.
+  const prefix = [qualifiedRelation, 'entities'].map(relation => `CREATE INDEX ${name} ON ${relation} USING `)
+    .find(value => definition.startsWith(value));
+  const normalized = prefix
+    ? `CREATE INDEX ${assignedTaskSearchIndexName} ON entities USING ` + definition.slice(prefix.length)
     : definition;
   return createHash('sha256').update(normalized).digest('hex');
 }
-const indexDDL=`CREATE INDEX ${assignedTaskSearchIndexName} ON entities ((${owner}),position,id) WHERE ${live}`;
 /** The caller must own an isolated schema/search_path. Never called at startup.
- * CONCURRENTLY belongs outside a transaction; expose separate inspect/drop instructions, not IF NOT EXISTS.
+ * CONCURRENTLY belongs outside a transaction; attest the replacement before retiring the old index.
  */
-export const assignedTaskSearchCandidateDDL=(concurrently:boolean)=>concurrently?indexDDL.replace('CREATE INDEX ','CREATE INDEX CONCURRENTLY '):indexDDL;
+export function assignedTaskSearchCandidateDDL(concurrently: boolean, name: IndexName = assignedTaskSearchIndexName): string {
+  return `CREATE INDEX ${concurrently ? 'CONCURRENTLY ' : ''}${name} ON entities ((${owner}),position,id) WHERE ${live}`;
+}
 export const assignedTaskSearchPageSQL=(seek:boolean)=>`SELECT id,position,
  jsonb_build_object('id',data::jsonb->'id','title',data::jsonb->'title','status',data::jsonb->'status',
   'assigneeId',data::jsonb->'assigneeId','assignedToId',data::jsonb->'assignedToId',
@@ -127,13 +132,16 @@ export async function readIndexedTaskLauncherAuth(
 async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthContext):Promise<Result> {
   const auth=known ?? (await principal(s,b))?.auth;
   if(!auth)return unsupported;
-  const [index]=await s.all<{definition:string; qualified_relation:string}>(`SELECT pg_get_indexdef(i.indexrelid) AS definition,
-    format('%I.%I', ns.nspname, t.relname) AS qualified_relation
+  const indexes = await s.all<{name: IndexName; definition: string; qualified_relation: string}>(`
+    SELECT n.relname AS name, pg_get_indexdef(i.indexrelid) AS definition,
+      format('%I.%I', ns.nspname, t.relname) AS qualified_relation
     FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
     JOIN pg_namespace ns ON ns.oid=t.relnamespace
-    WHERE i.indrelid='entities'::regclass AND n.relname=? AND i.indisready AND i.indisvalid AND i.indislive
-      AND current_setting('server_version_num')::integer / 10000 = 19`,assignedTaskSearchIndexName);
-  if(!index||assignedTaskSearchIndexFingerprint(index.definition,index.qualified_relation)!==postgres19IndexDefinitionSha256)return unavailable;
+    WHERE i.indrelid='entities'::regclass AND n.relname IN (?, ?) AND i.indisready AND i.indisvalid AND i.indislive
+      AND current_setting('server_version_num')::integer / 10000 = 19`,
+    assignedTaskSearchIndexName, assignedTaskSearchReplacementIndexName);
+  if (!indexes.some(index => assignedTaskSearchIndexFingerprint(index.definition, index.qualified_relation, index.name)
+    === postgres19IndexDefinitionSha256)) return unavailable;
   let seek:Row|undefined;
   const hits:TaskLauncherHit[]=[];
   for(let n=0;n<=ROW_BUDGET;){
