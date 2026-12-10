@@ -7,7 +7,7 @@ import { createApp } from '../../src/server/app';
 import { hashPassword } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL,
-  assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+  assignedTaskSearchPageSize, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 
@@ -86,7 +86,9 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       await sql.query('ANALYZE entities');
       const candidatePlan = async (seek: boolean) => {
         const statement = compilePostgresStatement(assignedTaskSearchPageSQL(seek));
-        const parameters = seek ? [people[0].id, 0, 'search-load-1', 64] : [people[0].id, 64];
+        const parameters = seek
+          ? [people[0].id, 0, 'search-load-1', assignedTaskSearchPageSize]
+          : [people[0].id, assignedTaskSearchPageSize];
         const [result] = (await sql.query('EXPLAIN (FORMAT JSON) ' + statement.text, statement.bind(parameters))).rows;
         type PlanNode = { 'Index Name'?: string; Plans?: PlanNode[] };
         const usesIndex = (plan?: PlanNode): boolean =>

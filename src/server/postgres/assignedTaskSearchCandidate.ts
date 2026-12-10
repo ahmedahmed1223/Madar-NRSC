@@ -53,7 +53,9 @@ type PrincipalRow = {
   user_id: string; session_id: string; expires_at: string; last_seen_at: string; now_ms: number;
   credential_present: boolean; must_change_password: number; settings_data: string | null; roles_data: string;
 };
-const ROW_BUDGET=256, PAGE=64, TIME_BUDGET_MS=1200;
+const ROW_BUDGET = 256;
+export const assignedTaskSearchPageSize = 128;
+const TIME_BUDGET_MS = 1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
 export function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
@@ -136,7 +138,7 @@ async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthCon
   for(let n=0;n<=ROW_BUDGET;){
     s.checkpoint?.();
     // The extra row distinguishes a full last page from unexamined valid candidates.
-    const limit=Math.min(PAGE,ROW_BUDGET+1-n);
+    const limit = Math.min(assignedTaskSearchPageSize, ROW_BUDGET + 1 - n);
     const page:Row[]=await s.all<Row>(assignedTaskSearchPageSQL(!!seek),...seek?[b.userId,seek.position,seek.id,limit]:[b.userId,limit]);
     for(const r of page){
       if(++n>ROW_BUDGET||!Number.isFinite(r.position))return unavailable;
