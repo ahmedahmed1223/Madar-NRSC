@@ -24,13 +24,14 @@ interface CoverageHubProps {
   onOpenNews?: (id: string) => void;
   onCreateNews?: () => void;
   onOpenEpisode?: (id: string) => void;
+  onOpenCoverage?: (id: string) => void;
   onEdit: () => void;
 }
 
 const STORY_STATUS_LABELS: Record<string, string> = { ACTIVE: 'نشطة', RESOLVED: 'مغلقة', ARCHIVED: 'مؤرشفة' };
 
 /** Everything about one coverage in one place: stories, media, requests, episodes and discussion. */
-export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, currentUser, canCreateNews, canManage, onOpenNews, onCreateNews, onOpenEpisode, onEdit }) => {
+export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, currentUser, canCreateNews, canManage, onOpenNews, onCreateNews, onOpenEpisode, onOpenCoverage, onEdit }) => {
   useLiveData(['requests', 'media', 'episodes', 'comments', 'onAir', 'settings', 'productionCards', 'bulletins', 'bulletinStories', 'guests'], 30_000);
   const [tab, setTab] = useState<'file' | 'room'>('file');
   const items = newsList.filter((n) => !n.deletedAt && n.storyId === story.id);
@@ -81,7 +82,7 @@ export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, curre
       {tab === 'room' ? <CoverageWarRoom coverage={story} news={items} media={media} requests={requests} segments={segments} sessions={apiService.getOnAirStates()}
         comments={apiService.getComments({ kind: 'story', id: story.id })} cards={cards} zone={stationTimeZone(apiService.getSettings().defaultTimezone)}
         bulletins={apiService.getBulletins().filter(bulletin => bulletinIds.has(bulletin.id))} bulletinStories={bulletinStories.filter(story => bulletinIds.has(story.bulletinId))}
-        guestDirectory={apiService.getGuests()} /> :
+        guestDirectory={apiService.getGuests()} userId={currentUser.id} onOpenCoverage={onOpenCoverage} /> :
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Section
           icon={FileText}

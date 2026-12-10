@@ -10,6 +10,7 @@ import type { TeamComment } from '../../shared/comments';
 import type { OnAirState } from '../../shared/onair';
 import type { Guest, MediaFile, NewsItem, Story } from '../../types';
 import type { ProductionCard } from '../../shared/productionCards';
+import { CoverageRelationsPanel } from './CoverageRelationsPanel';
 
 interface Props {
   coverage: Story;
@@ -24,6 +25,8 @@ interface Props {
   bulletinStories: BulletinStory[];
   guestDirectory: Guest[];
   zone?: string;
+  userId: string;
+  onOpenCoverage?: (id: string) => void;
 }
 
 const linkStyle = 'font-semibold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-blue-600 break-words';
@@ -43,7 +46,7 @@ function RoomPanel({ title, children }: PropsWithChildren<{ title: string }>) {
   </section>;
 }
 
-export function CoverageWarRoom({ coverage, news, media, requests, segments, sessions, comments, cards, bulletins, bulletinStories, guestDirectory, zone }: Props) {
+export function CoverageWarRoom({ coverage, news, media, requests, segments, sessions, comments, cards, bulletins, bulletinStories, guestDirectory, zone, userId, onOpenCoverage }: Props) {
   const now = Date.now();
   const episodes = [...new Map(segments.map(({ episode }) => [episode.id, episode])).values()];
   const guests = [
@@ -79,7 +82,10 @@ export function CoverageWarRoom({ coverage, news, media, requests, segments, ses
         </li>)}
       </ol> : <p className="text-xs text-slate-600">لا توجد أحداث مسجلة.</p>}
     </RoomPanel>
-    <div className="grid gap-4">
+    <div className="grid min-w-0 gap-4">
+      <RoomPanel title="علاقات التغطية">
+        <CoverageRelationsPanel storyId={coverage.id} userId={userId} onOpenCoverage={onOpenCoverage} />
+      </RoomPanel>
       <RoomPanel title="المواد العاجلة المرتبطة">
         {urgentNews.length || urgentRequests.length || urgentCards.length ? <ul className="space-y-2 text-xs">
           {urgentNews.map(item => <li key={item.id} className="flex items-start gap-2"><Siren aria-hidden="true" className="size-4 shrink-0 text-rose-700" />

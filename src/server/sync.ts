@@ -187,7 +187,7 @@ export class SyncService {
     if (row.c === 'media' && !moduleAllowed(auth, 'media')) {
       return row.deleted ? auth.can('media.view') && linkedMediaIds(this.db, auth).has(row.id) : !!linkedMediaAsset(this.db, auth, row.id);
     }
-    if (row.c === 'shiftHandovers' || row.c === 'handoverReceipts') return false;
+    if (row.c === 'storyRelations' || row.c === 'shiftHandovers' || row.c === 'handoverReceipts') return false;
     if (isPrivateRecord(row.c) && row.deleted) return this.db.privateRecordOwner(row.c, row.id) === auth.user.id;
     if (row.c === 'notifications' && row.deleted) {
       const recipient = this.db.notificationTombstoneRecipient(row.id);
@@ -458,7 +458,7 @@ export class SyncService {
     const collections: Partial<Record<CollectionName, EntityRow[]>> = {};
     const windows: Partial<Record<CollectionName, { cursor: string | null; hasMore: boolean }>> = {};
     for (const name of COLLECTION_NAMES) {
-      if (name === 'shiftHandovers' || name === 'handoverReceipts') {
+      if (name === 'storyRelations' || name === 'shiftHandovers' || name === 'handoverReceipts') {
         collections[name] = [];
         continue;
       }
