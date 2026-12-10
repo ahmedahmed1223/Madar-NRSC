@@ -57,9 +57,15 @@ test('programme research shows only authorised linked evidence and separate sour
       })),
       { c: 'episodes', id: episodeId, op: 'upsert', d: {
         ...episode, id: episodeId, stationId: 'gaza', producerId: producerRow.id, status: 'PLANNING', title: episodeTitle,
+        broadcastDate: '2026-12-10', episodeNumber: 91,
         brief: { idea: 'تغطية أثر الطرق على السكان', angle: 'تتبّع أثر التغييرات على التنقل اليومي.' },
         topics: [{ id: 'episode-research-topic', title: 'المواصلات', newsIds: [localId] }],
         linkedNewsIds: [localId, 'episode-research-hidden'], questions: [], rundown: [], guests: [],
+      } },
+      { c: 'episodes', id: 'episode-research-previous', op: 'upsert', d: {
+        ...episode, id: 'episode-research-previous', stationId: 'gaza', producerId: producerRow.id, status: 'PLANNING',
+        title: 'المواصلات في حلقة سابقة', broadcastDate: '2026-12-04', episodeNumber: 90,
+        topics: [], linkedNewsIds: [], questions: [], rundown: [], guests: [],
       } },
     ]);
 
@@ -77,6 +83,7 @@ test('programme research shows only authorised linked evidence and separate sour
     await research.getByRole('button', { name: 'راجع المصادر المرتبطة' }).click();
     await expect(research.getByRole('link', { name: localTitle })).toHaveAttribute('href', '/news/' + localId);
     await expect(research.getByRole('link', { name: agencyTitle })).toHaveAttribute('href', '/wires/' + wireId);
+    await expect(research.getByRole('link', { name: 'المواصلات في حلقة سابقة' })).toHaveAttribute('href', '/episodes/episode-research-previous');
     for (const value of ['تاريخ الحدث', 'تاريخ نشر الخبر', 'تاريخ رصد المصدر', 'المواصلات']) {
       await expect(research.getByText(value, { exact: true })).toBeVisible();
     }

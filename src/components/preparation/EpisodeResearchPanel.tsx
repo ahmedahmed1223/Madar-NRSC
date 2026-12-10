@@ -106,6 +106,22 @@ export function EpisodeResearchPanel({ episodeId, userId, onNavigate }: {
       {feedback && <p className="text-sm text-slate-700" role="status">{feedback}</p>}
       {summary && <div className="space-y-3">
         {summary.episode.brief?.angle && <p className="whitespace-pre-line wrap-anywhere text-sm text-slate-800">{summary.episode.brief.angle}</p>}
+        {summary.episodeHistoryUnavailable && <p role="status" className="text-sm text-slate-700">تعذّر تحديث الحلقات السابقة. بقية مراجع الحلقة متاحة.</p>}
+        {summary.previousEpisodes?.length > 0 && (
+          <section aria-label="حلقات سابقة من البرنامج" className="space-y-1 border-b border-slate-200 pb-2">
+            <h5 className="text-sm font-semibold text-slate-900">حلقات سابقة من البرنامج</h5>
+            <ul className="divide-y divide-slate-200">
+              {summary.previousEpisodes.map(episode => (
+                <li key={episode.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  {link(episode.path, episode.title)}
+                  <time dateTime={episode.broadcastDate.value} className="text-xs text-slate-600">
+                    {formatDay(episode.broadcastDate.value.slice(0, 10))}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {!summary.newsAccess && <p className="text-sm text-slate-700">تتطلب قراءة الأخبار المرتبطة صلاحية عرض الأخبار.</p>}
         {summary.articles.length > 0 && <ul className="divide-y divide-slate-200">
           {summary.articles.map(article => <li key={article.id} className="space-y-2 py-2">

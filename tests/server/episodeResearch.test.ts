@@ -41,7 +41,13 @@ beforeAll(async () => {
     ],
   };
   // One older episode gets its station from its programme.
-  db.writeRow('episodes', ep, episode, 0, null);
+  db.writeRow('episodes', ep, { ...episode, broadcastDate: '2026-11-25' }, 0, null);
+  db.writeRow('episodes', 'research-prior-local', { id: 'research-prior-local', title: 'المواصلات في اللقاء السابق',
+    programId: program, stationId: 'gaza', broadcastDate: '2026-11-20', brief: { idea: 'نص من الحلقة السابقة' } }, 0, null);
+  db.writeRow('episodes', 'research-prior-outside', { id: 'research-prior-outside', title: 'حلقة من محطة أخرى',
+    programId: program, stationId: 'beirut', broadcastDate: '2026-11-21' }, 0, null);
+  db.writeRow('episodes', 'research-later-local', { id: 'research-later-local', title: 'حلقة مستقبلية',
+    programId: program, stationId: 'gaza', broadcastDate: '2026-11-28' }, 0, null);
   db.writeRow('episodes', 'ais14-conflicting-stations', { ...episode, id: 'ais14-conflicting-stations', stationId: 'beirut' }, 0, null);
   const archived = [{ id: 'ais14-secret-attachment', materialId: 'ais14-secret-material', startMs: 1200, endMs: 4800 }];
   db.setMeta('media_archive:v1:episodes:' + ep, JSON.stringify(archived));
@@ -73,6 +79,10 @@ it('uses stored linked news and dates only, suppresses protected details, and ma
       scope: { userId: 'usr-4', dbId: server.db.dbId },
       episode: { id: ep, title: texts.title, path: '/episodes/' + ep, version: 1, brief: { idea: texts.idea, angle: texts.angle } },
       archive: 'separate-rights-check', newsAccess: true,
+      previousEpisodes: [{
+        id: 'research-prior-local', title: 'المواصلات في اللقاء السابق', path: '/episodes/research-prior-local',
+        broadcastDate: { value: '2026-11-20', precision: 'day' },
+      }],
       topics: [{ id: 'ais14-topic-with-news', articleIds: [primary, topicOnly] }, { id: 'ais14-topic-empty', articleIds: [] }],
       articles: [
         { id: primary, title: 'رصد اجتماع المجلس', path: '/news/' + primary, eventDate: { value: '2026-11-17', precision: 'day' },
@@ -90,7 +100,7 @@ it('uses stored linked news and dates only, suppresses protected details, and ma
       ]),
     });
     expect(result.body.data.articles[1]).not.toHaveProperty('publicationDate');
-    expect(JSON.stringify(result.body)).not.toMatch(/ais14-secret|ais14-restricted|ais14-owner-station-only|ais14-unrelated|ais14-news-deleted|مادة محجوبة|جسم الخبر|ملاحظات غير معروضة|نص المصدر/);
+    expect(JSON.stringify(result.body)).not.toMatch(/ais14-secret|ais14-restricted|ais14-owner-station-only|ais14-unrelated|ais14-news-deleted|مادة محجوبة|جسم الخبر|ملاحظات غير معروضة|نص المصدر|research-prior-outside|research-later-local|نص من الحلقة السابقة/);
     await local.get(path(ep) + '?articleIds=' + unscoped).expect(400);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -134,6 +144,33 @@ it('rechecks programme scope, screen access, and changing newsroom and wire perm
     expect((await local.get(path(ep)).expect(200)).body.data.articles[0]).not.toHaveProperty('source');
   } finally {
     db.writeRow('wires', wire, sourceRow.d, sourceRow.p, null);
+  }
+});
+
+it('checks the current station after reading older episode references and can still show local evidence on read failure', async () => {
+  const { db } = server;
+  const previous = db.previousProgrammeEpisodeIds.bind(db);
+  const user = db.getRow('users', 'usr-4')!;
+  const read = vi.spyOn(db, 'previousProgrammeEpisodeIds');
+  try {
+    read.mockImplementationOnce(async (...args) => {
+      const rows = await previous(...args);
+      db.writeRow('users', user.id, { ...user.d, stationId: 'beirut' }, user.p, null);
+      return rows;
+    });
+    const denied = await local.get(path(ep)).expect(404);
+    expect(denied.text).not.toMatch(/research-prior-local|المواصلات في اللقاء السابق/);
+    db.writeRow('users', user.id, user.d, user.p, null);
+
+    read.mockRejectedValueOnce(new Error('Synthetic history read failure'));
+    const available = await local.get(path(ep)).expect(200);
+    expect(available.body.data).toMatchObject({
+      episodeHistoryUnavailable: true, previousEpisodes: [], articles: expect.arrayContaining([expect.objectContaining({ id: primary })]),
+    });
+    expect(available.text).not.toContain('Synthetic history read failure');
+  } finally {
+    read.mockRestore();
+    db.writeRow('users', user.id, user.d, user.p, null);
   }
 });
 

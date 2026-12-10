@@ -696,6 +696,18 @@ export class NewsroomDatabase {
     return found;
   }
 
+  async previousProgrammeEpisodeIds(programId: string, beforeDate: string) {
+    const broadcast = "json_extract(data, '$.broadcastDate')";
+    const sql = `SELECT id FROM entities WHERE collection = 'episodes' AND deleted = 0
+      AND json_extract(data, '$.programId') = ? AND ${broadcast} < ?
+      ORDER BY ${broadcast} DESC, id LIMIT 48`;
+    type Reference = { id: string };
+    const rows = this.engine === 'postgresql'
+      ? await this.readSnapshot(session => session.all<Reference>(sql, programId, beforeDate), 600)
+      : this.db.prepare(sql).all(programId, beforeDate) as Reference[];
+    return rows.map(row => row.id);
+  }
+
   listBulletinStories(bulletinId: string): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'bulletinStories' AND deleted = 0 AND json_extract(data, '$.bulletinId') = ?
