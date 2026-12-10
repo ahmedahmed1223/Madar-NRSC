@@ -86,6 +86,7 @@ test('editors and producers have independent preparation screens and can resume 
     await producer.page.getByRole('button', { name: new RegExp(episodeTitle) }).click();
     await expect(producer.page.getByRole('heading', { exact: true, name: episodeTitle })).toBeVisible();
     await expect(producer.page.getByRole('link', { name: 'فتح مساحة الحلقة' })).toHaveAttribute('href', '/episodes/' + episodeId);
+    await expect(producer.page.getByRole('link', { name: 'نص المقدّم' })).toHaveAttribute('href', '/episodes/' + episodeId + '?stage=script');
     await producer.page.getByRole('button', { name: 'اقتراح أسئلة' }).click();
     await expect(producer.page.getByRole('dialog', { name: 'المساعد الذكي لإعداد الحلقة' })).toBeVisible();
     await expect(producer.page.getByRole('dialog').getByRole('button', { name: 'الصياغة التلفزيونية' })).toHaveCount(0);

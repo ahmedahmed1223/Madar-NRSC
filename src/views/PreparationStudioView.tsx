@@ -7,6 +7,7 @@ import { StudioConversation } from '../components/preparation/StudioConversation
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
+import { routeToPath, type EpisodeStage } from '../services/router';
 import { RbacService } from '../services/rbacService';
 import { arabicDate, localDateString } from '../shared/dates';
 import { canEditNewsContent, NEWS_STATUS_LABELS, plainText } from '../shared/newsWorkflow';
@@ -48,6 +49,13 @@ const panels: { id: Panel; label: string }[] = [
 const closedNews = new Set(['PUBLISHED', 'ARCHIVED', 'REJECTED']);
 const closedEpisodes = new Set(['BROADCASTED', 'ARCHIVED', 'CANCELLED']);
 const pageSize = 12;
+const stages: { id: EpisodeStage; label: string; detail: (episode: Episode) => string | number }[] = [
+  { id: 'plan', label: 'فكرة الحلقة', detail: episode => episode.brief?.idea ? 'مسجّلة' : 'بحاجة إلى إعداد' },
+  { id: 'guests', label: 'الضيوف', detail: episode => episode.guests?.length || 0 },
+  { id: 'questions', label: 'الأسئلة', detail: episode => episode.questions?.length || 0 },
+  { id: 'script', label: 'نص المقدّم', detail: episode => episode.introScript?.trim() ? 'مسجّل' : 'بحاجة إلى إعداد' },
+  { id: 'rundown', label: 'الرانداون', detail: episode => (episode.rundown ?? episode.rundownSegments)?.length || 0 },
+];
 function recordDay(date: string | undefined) {
   if (!date) return undefined;
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
@@ -296,14 +304,18 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                 {articleText.slice(0, 2400)}{articleText.length > 2400 ? '…' : ''}
               </p>
             </details>}
-            {episode && <dl className="flex flex-wrap gap-4 border-y border-slate-200 py-3 text-sm">
-              {[['الضيوف', episode.guests?.length || 0], ['الأسئلة', episode.questions?.length || 0],
-                ['فقرات الرانداون', (episode.rundown ?? episode.rundownSegments)?.length || 0]].map(([label, count]) => (
-                <div key={label} className="min-w-20">
-                  <dt className="text-xs text-slate-600">{label}</dt><dd className="font-semibold tabular-nums text-slate-900">{count}</dd>
-                </div>
-              ))}
-            </dl>}
+            {episode && <div className="space-y-1">
+              <h4 id="studio-episode-stages" className="text-sm font-bold text-slate-900">مراحل إعداد الحلقة</h4>
+              <ul aria-labelledby="studio-episode-stages" className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+                {stages.map(({ id, label, detail }) => <li key={id} className="flex min-h-11 items-center justify-between gap-2 px-3">
+                  {canOpenSelected
+                    ? link(routeToPath({ nav: 'episode-workspace', episodeId: episode.id, episodeStage: id }), label,
+                      'inline-flex min-h-11 min-w-0 items-center gap-2 text-sm font-semibold text-blue-700 hover:underline')
+                    : <span className="text-sm font-semibold text-slate-700">{label}</span>}
+                  <Badge size="sm">{detail(episode)}</Badge>
+                </li>)}
+              </ul>
+            </div>}
             <div className="flex flex-wrap gap-2">
               {canOpenSelected && link(selected.href, newsroom ? 'فتح محرر الخبر' : 'فتح مساحة الحلقة', 'inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800')}
               {canAsk && (article ? [{ mode: 'IDEAS', label: 'اقتراح زوايا' }, { mode: 'PROOFREAD', label: 'مراجعة النص' }]
