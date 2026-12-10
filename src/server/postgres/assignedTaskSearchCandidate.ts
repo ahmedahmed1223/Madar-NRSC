@@ -61,7 +61,7 @@ type PrincipalRow = {
 const ROW_BUDGET=256, PAGE=32, TIME_BUDGET_MS=1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
-function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
+export function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
   const stations=settings?.stations;
   if (!Array.isArray(stations)||stations.length===0||stations.length>MAX_STATIONS) return false;
   if (stations.length===1) {

@@ -44,6 +44,11 @@ jobs:
         run: |
           node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
           npm test -- tests/server/postgresProductionRehearsal.test.ts
+      - name: Measure indexed product search and a matched save control
+        env:
+          MADAR_SEARCH_REHEARSAL: '1'
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts
       - name: Full suite with real PostgreSQL fixtures
         env:
           TEST_DATABASE_ENGINE: postgresql

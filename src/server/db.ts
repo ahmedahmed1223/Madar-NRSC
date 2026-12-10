@@ -186,7 +186,7 @@ function toEntityRow(raw: RawEntityRow): EntityRow {
  * Durable newsroom store for one active application instance. Both engines preserve
  * the synchronous transaction boundary used by sync, authentication and scheduled jobs.
  */
-/** Only issued after an in-process disposable test fixture has attested the attached source. */
+/** Scoped identity and deadline-aware reads for an attached PostgreSQL source. */
 export type NativeTaskLauncherFixture = Pick<PostgresReadPool, 'readBefore'> & {
   readonly schema: string;
   readonly generation: number;
@@ -822,6 +822,18 @@ export class NewsroomDatabase {
   }
 
   private nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
+
+  indexedTaskLauncherSource(): NativeTaskLauncherFixture | undefined {
+    const pool = this.readPool;
+    const schema = this.postgresSchema;
+    const generation = this.generation;
+    if (!pool || !schema || this.maintenance.paused) return;
+    return {
+      schema, generation,
+      isCurrent: () => this.readPool === pool && this.generation === generation && !this.maintenance.paused,
+      readBefore: (read, deadlineAt) => pool.readBefore(read, deadlineAt),
+    };
+  }
 
   async attestNativeTaskLauncherFixture(
     mode: Readonly<{ isTest: boolean; isProduction: boolean }>, url: string, attest: () => Promise<void>,

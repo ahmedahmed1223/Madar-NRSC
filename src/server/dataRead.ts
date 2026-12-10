@@ -2,7 +2,7 @@ import { assignedWorkOnly } from "../shared/assignedWork";
 import { TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
-import { requireAuth } from "./auth";
+import { requireAuth, type AuthContext } from "./auth";
 import { requireModule } from "./moduleAccess";
 import { isValidCollectionPageCursor, type SyncService } from "./sync";
 import {
@@ -23,7 +23,11 @@ export type NativeTaskLauncherTestReader = (input: TaskLauncherInput & Readonly<
 	signal: AbortSignal;
 	deadlineAt: number;
 }>) => Promise<TaskLauncherHit[] | undefined>;
-const TASK_LAUNCHER_TEST_BUDGET_MS = 1200;
+type IndexedTaskLauncherReader = {
+  appliesTo(auth: AuthContext): boolean;
+  search: NativeTaskLauncherTestReader;
+};
+const TASK_LAUNCHER_BUDGET_MS = 1200;
 
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
@@ -35,6 +39,7 @@ export function dataReadRouter(
 	taskLauncherTestReader?: TaskLauncherTestReader,
 	taskLauncherTestAuthority?: TaskLauncherTestAuthority,
 	nativeTestReader?: NativeTaskLauncherTestReader,
+	indexedReader?: IndexedTaskLauncherReader,
 ) {
 	const router = Router();
 	let testReaderOccupied = false;
@@ -104,7 +109,7 @@ export function dataReadRouter(
 			throw error(400, "عبارة البحث غير صالحة");
 		const auth = req.auth!;
 		if (
-			(nativeTestReader || taskLauncherTestReader) &&
+			(nativeTestReader || taskLauncherTestReader || indexedReader?.appliesTo(auth)) &&
 			assignedWorkOnly(auth.can) &&
 			auth.can("tasks.view") &&
 			auth.moduleAllowed?.("tasks") === true &&
@@ -114,23 +119,25 @@ export function dataReadRouter(
 				if (!req.aborted && !res.destroyed)
 					res.status(503).json({ success: false, code: "TASK_LAUNCHER_SEARCH_UNAVAILABLE" });
 			};
-			if (testReaderOccupied) return unavailable();
-			const deadlineAt = performance.now() + TASK_LAUNCHER_TEST_BUDGET_MS;
+			const nativeReader = nativeTestReader ?? indexedReader?.search;
+			const isolatedTest = !!(nativeTestReader || taskLauncherTestReader);
+			if (isolatedTest && testReaderOccupied) return unavailable();
+			const deadlineAt = performance.now() + TASK_LAUNCHER_BUDGET_MS;
 			const input = { ...scope, sessionId: auth.sessionId, query };
 			const controller = new AbortController();
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			const disconnect = () => controller.abort();
 			res.once("close", disconnect);
 			try {
-				if (nativeTestReader) {
+				if (nativeReader) {
 					const stationId = auth.user.stationId;
 					if (!stationId) return unavailable();
-					testReaderOccupied = true;
+					if (isolatedTest) testReaderOccupied = true;
 					const nativeWork = Promise.resolve().then(() =>
-						nativeTestReader({ ...input, stationId, signal: controller.signal, deadlineAt }));
+						nativeReader({ ...input, stationId, signal: controller.signal, deadlineAt }));
 					// Rejection means drain could not be certified; keep admission closed.
 					const hits = await Promise.race([
-						nativeWork.then(value => { testReaderOccupied = false; return value; }),
+						nativeWork.then(value => { if (isolatedTest) testReaderOccupied = false; return value; }),
 						new Promise<undefined>(resolve => {
 							timer = setTimeout(() => { controller.abort(); resolve(undefined); },
 								Math.max(0, deadlineAt - performance.now()));

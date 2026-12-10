@@ -1,5 +1,5 @@
-import { readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
-import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
+import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
+import { createIndexedTaskLauncherReader, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -12,7 +12,7 @@ import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
-import { dataReadRouter, type NativeTaskLauncherTestReader, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
+import { dataReadRouter, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
 import { stationsOf } from '../shared/stations';
 import { assistantReadRouter } from './assistantReadRouter';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
@@ -75,6 +75,7 @@ import {
   CSRF_HEADER,
   buildAuthContext,
   csrfGuard,
+  type AuthContext,
   loadRoles,
   parseCookies,
   passwordChangeGuard,
@@ -587,34 +588,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       stationId, revision, expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false };
   } : undefined;
   const nativeFixture = options?.nativeTaskLauncherFixture;
-  const nativeTestReader: NativeTaskLauncherTestReader | undefined =
-    config.isTest && !config.isProduction && nativeFixture && db.ownsNativeTaskLauncherFixture(nativeFixture)
-      ? async ({ userId, sessionId, dbId, stationId, query, deadlineAt, signal }) => {
-        const isCurrentGeneration = () => nativeFixture.isCurrent() && !signal.aborted && performance.now() < deadlineAt;
-        const bound = { userId, sessionId, databaseId: dbId, stationId, schema: nativeFixture.schema,
-          generation: nativeFixture.generation, isCurrentGeneration };
-        const afterDrain = async <T,>(work: { result: Promise<T>; drained: Promise<void> }) => {
-          // Timeout may settle result first, but cannot release request admission.
-          try { return await work.result.catch(() => undefined); }
-          finally { await work.drained; }
-        };
-        const scan = () => afterDrain(nativeFixture.readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt));
-        let minimumRevision: string | undefined;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          if (!isCurrentGeneration()) return;
-          const first = await scan();
-          if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
-          const second = await scan();
-          if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
-          const final = await afterDrain(readFreshAssignedTaskAuthority(nativeFixture, bound, deadlineAt));
-          const proof = classifyTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration(), minimumRevision);
-          if (proof.kind === 'complete') return proof.hits;
-          if (proof.kind !== 'retry-revision') return;
-          minimumRevision = proof.revision;
-        }
-      } : undefined;
+  const nativeTestReader = config.isTest && !config.isProduction && nativeFixture && db.ownsNativeTaskLauncherFixture(nativeFixture)
+    ? createIndexedTaskLauncherReader(() => nativeFixture)
+    : undefined;
+  const indexedReader = config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !nativeTestReader && !testReader ? {
+    appliesTo: (auth: AuthContext) => topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
+    search: queueIndexedTaskLauncherReads(createIndexedTaskLauncherReader(() => db.indexedTaskLauncherSource())),
+  } : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
-    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader));
+    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader, indexedReader));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
