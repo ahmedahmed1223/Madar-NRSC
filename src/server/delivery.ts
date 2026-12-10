@@ -8,6 +8,8 @@ import { Agent } from 'node:https';
 import { createHash } from 'node:crypto';
 import { parseChannel } from '../shared/chat';
 import { taskAssignedTo } from '../shared/assignedWork';
+import { isTaskClosed } from '../shared/taskWorkflow';
+import { isTaskEscalationRecipient, taskEscalationContext, taskEscalationNoticeId, taskEscalationNoticeKey } from './taskEscalation';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { departmentsOf } from '../shared/departments';
 import type { User } from '../types';
@@ -103,7 +105,7 @@ export async function sendEmail(config: AppConfig, to: string, content: { subjec
   await t.sendMail({ from: config.mail.from, to, subject: content.subject, html: content.html, text: content.text });
 }
 
-type PushOptions = { endpoint?: string; expiresAt?: number };
+type PushOptions = { endpoint?: string; expiresAt?: number; stillAllowed?: () => boolean };
 /** Sends to the user's devices, or only an exact subscription when requested. */
 export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options?: PushOptions & { endpoint?: undefined }): Promise<number>;
 export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options: PushOptions & { endpoint: string }): Promise<number | null>;
@@ -115,7 +117,7 @@ export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: 
   let sent = 0;
   for (const s of subs) {
     const ttl = Math.min(3600, Math.floor((expiresAt - Date.now()) / 1000));
-    if (ttl <= 0) break;
+    if (ttl <= 0 || options.stillAllowed?.() === false) break;
     // Do not use a snapshot if a device changed account or rotated its keys while this send was waiting.
     if (!db.listPushSubscriptions(userId).some(current => current.endpoint === s.endpoint && current.auth === s.auth && current.p256dh === s.p256dh)) continue;
     // Old subscriptions may predate the endpoint policy.
@@ -283,6 +285,32 @@ function quietDigestTargetAllowed(db: NewsroomDatabase, user: User, notice: { li
   return !!collection && !!row && !row.deletedAt && canRead(auth, collection, row, lookup);
 }
 
+/** Restrict only notices backed by the scheduler's durable SLA marker. */
+function staleSlaAllowed(db: NewsroomDatabase, id: string, recipientId: string, now: number): boolean {
+  if (!/^sla-[a-f0-9]{32}$/.test(id) || !db.getMeta(taskEscalationNoticeKey(id))) return true;
+  const n = db.getRow('notifications', id)?.d;
+  const user = db.getRow('users', recipientId)?.d as User | undefined;
+  if (!n || n.userId !== recipientId || n.isRead || n.inAppOnly || n.category !== 'assignment-reminder' || n.type !== 'TASK' ||
+      !user || user.deletedAt || user.isActive === false || !moduleAllowedForUser(db, 'tasks', recipientId)) return false;
+  const match = /^\/tasks\/([^/?#]+)$/.exec(n.linkUrl || '');
+  if (!match) return false;
+  let taskId: string;
+  try { taskId = decodeURIComponent(match[1]); } catch { return false; }
+  if (!ENTITY_ID_PATTERN.test(taskId)) return false;
+  const task = db.getRow('tasks', taskId)?.d;
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const due = Date.parse(task?.dueDate || '');
+  const delay = settings?.taskWorkflow?.escalationMinutes;
+  if (!task || task.deletedAt || isTaskClosed(task.status) || !['URGENT', 'CRITICAL'].includes(task.priority) ||
+      !Number.isFinite(due) || !Number.isSafeInteger(delay) || delay < 1 || now < due + delay * 60_000 ||
+      taskEscalationNoticeId(taskId, task.dueDate, recipientId) !== id) return false;
+  const scope = taskEscalationContext(task, departmentsOf(settings), key => {
+    const candidate = db.getRow('users', key)?.d;
+    return candidate && !candidate.deletedAt && candidate.isActive !== false ? candidate : undefined;
+  });
+  return scope.override === undefined && isTaskEscalationRecipient(user, scope) && protectedPushAllowed(db, user, n);
+}
+
 /** Recheck original recipient, unread state, permissions and current preferences at release time. */
 async function deliverQuietPushDigests(db: NewsroomDatabase, config: AppConfig, now: number): Promise<number> {
   const timestamp = new Date(now).toISOString();
@@ -300,7 +328,7 @@ async function deliverQuietPushDigests(db: NewsroomDatabase, config: AppConfig, 
       const n = db.getRow('notifications', id)?.d;
       if (!n || n.userId !== userId || n.isRead || n.urgent || n.inAppOnly === true || !wantsDelivery(prefs, n.category, 'push')) return false;
       const module = moduleForLink(n.linkUrl);
-      return (!module || moduleAllowedForUser(db, module, userId)) && quietDigestTargetAllowed(db, user, n);
+      return (!module || moduleAllowedForUser(db, module, userId)) && quietDigestTargetAllowed(db, user, n) && staleSlaAllowed(db, id, userId, now);
     });
     if (!eligible.length) continue;
     const eventId = 'madar-digest-' + createHash('sha256').update(JSON.stringify([userId, eligible.sort()])).digest('hex');
@@ -340,7 +368,8 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
         const user = db.getRow('users', n.userId)?.d;
         if (!user || user.isActive === false || user.deletedAt) continue;
         const module = moduleForLink(n.linkUrl);
-        if ((module && !moduleAllowedForUser(db, module, n.userId)) || !protectedPushAllowed(db, user, n)) {
+        const stillAllowed = () => staleSlaAllowed(db, row.id, n.userId, now);
+        if ((module && !moduleAllowedForUser(db, module, n.userId)) || !protectedPushAllowed(db, user, n) || !stillAllowed()) {
           stats.skipped++;
           continue;
         }
@@ -364,11 +393,11 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
             ...(group ? { grouped: true } : {}),
             urgent: !!n.urgent,
             eventId: n.id,
-          }, { expiresAt: Math.min(created, now) + MAX_AGE_MS }).catch(() => 0);
+          }, { expiresAt: Math.min(created, now) + MAX_AGE_MS, stillAllowed }).catch(() => 0);
           stats.push += sent;
           if (!sent) failed.push('إشعار الجهاز');
         }
-        if (config.mail && user.email && wantsDelivery(prefs, n.category, 'email')) {
+        if (config.mail && user.email && wantsDelivery(prefs, n.category, 'email') && stillAllowed()) {
           try {
             await sendEmail(config, user.email, notificationEmail(n, config));
             stats.email++;
