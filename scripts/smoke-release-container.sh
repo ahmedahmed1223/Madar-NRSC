@@ -19,6 +19,10 @@ compose() {
 }
 
 cleanup() {
+  compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml)
+  if [[ -f "$fixture/rollback-restore.yml" ]]; then
+    compose_files+=(-f "$fixture/rollback-restore.yml")
+  fi
   project="$name-pg" compose down --volumes >/dev/null 2>&1 || true
   compose_files=(-f docker-compose.yml)
   project="$name-sqlite" compose down --volumes >/dev/null 2>&1 || true

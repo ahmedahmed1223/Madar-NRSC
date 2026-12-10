@@ -1,6 +1,7 @@
 import path from 'path';
 import { z } from 'zod';
 import { parseAiRequestLimits } from './aiScopedRequestLimits';
+import { parseAiTextTariffs } from './aiUsagePricing';
 import { storedSecretKeyFormat } from './storedSecrets';
 
 export const AI_PROVIDERS = ['gemini', 'openai', 'openrouter'] as const;
@@ -125,6 +126,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_COPILOT_GEMINI_VAULT_PROFILE_ID: vaultProfileId,
     AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: vaultProfileId,
     AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(false),
+    AI_USAGE_TEXT_TARIFFS: z.string().optional(),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
     MEDIA_TRANSCRIPTION_FFMPEG: z.string().trim().optional(),
@@ -270,6 +272,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
     aiCopilotVaultProfiles,
     aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
     aiUsage: {
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
       scopedRequestLimits: parseAiRequestLimits(c.AI_REQUEST_LIMITS),

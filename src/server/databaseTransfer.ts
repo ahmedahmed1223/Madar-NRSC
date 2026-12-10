@@ -18,6 +18,8 @@ const TABLE_KEYS = {
   work_reminders: ['collection', 'entity_id', 'slot', 'kind'],
   work_uploads: ['id'],
   task_blocked_ledger: ['version'],
+  ai_usage_request_scopes: ['request_id'],
+  ai_usage_attempt_facts: ['attempt_id'],
 } as const;
 
 export const TRANSFER_TABLES = Object.keys(TABLE_KEYS) as (keyof typeof TABLE_KEYS)[];

@@ -3,7 +3,7 @@ import { aiUsageRequestScope, type AiUsageAttempt, canonicalAiUsageAttempt } fro
 
 type AttemptIdentity = Pick<AiUsageAttempt,
   'requestId' | 'attemptId' | 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId'> & { databaseId: string };
-/** Supplied only by a future canonical gateway, from a live actor and its exact reservation. */
+/** Supplied by a trusted writer from a live actor and the exact attempt. */
 export type AiAttemptAdmission = AttemptIdentity & { active: boolean; pricing?: AiTokenTariff };
 type FactCandidate = AiUsageAttempt & { databaseId: string };
 type Outcome = { kind: 'unavailable' | 'recorded' | 'duplicate' | 'conflict' };
@@ -25,9 +25,9 @@ const databaseIdPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 const identityFields = ['requestId', 'attemptId', 'actorId', 'stationId', 'departmentId', 'provider', 'modelId'] as const;
 
 /**
- * Dormant immutable meter transaction. Tables are provisioned only by a separate
- * reviewed schema installer (currently synthetic fixtures); no route, provider,
- * retention, quota or migration is mounted. The identities must be app-generated.
+ * Record a terminal fact atomically. The live Copilot first reserves a fact and
+ * uses the database's one-time settlement operation. This entry point handles
+ * sources that already have a terminal fact. Identities must be app-generated.
  */
 export async function recordAiUsageAttempt(
   store: AiAttemptDatabase,

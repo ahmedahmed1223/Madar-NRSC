@@ -2,6 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai';
 import { z } from 'zod';
 import type { CopilotMode } from './ai';
+import { copilotMeasurement, type CopilotMeasurement } from './copilotMeasurement';
 
 const baseURL = 'https://api.openai.com/v1';
 const responsesURL = baseURL + '/responses';
@@ -29,6 +30,7 @@ export async function generateOpenAiCopilot(options: {
   maxOutputTokens: number;
   timeoutMs: number;
   transport: OpenAiTransport;
+  observe?: (measurement: CopilotMeasurement) => void;
 }) {
   let used = false;
   let launchFailure: unknown;
@@ -63,6 +65,7 @@ export async function generateOpenAiCopilot(options: {
           throw new Error('AI_UPSTREAM_ERROR');
         }));
         if (typeof body !== 'string') throw new Error('AI_UPSTREAM_ERROR');
+        if (options.observe) options.observe(copilotMeasurement('openai', JSON.parse(body)?.usage));
         return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       } catch (error) {
         launchFailure = error;

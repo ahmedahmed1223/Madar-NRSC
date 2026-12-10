@@ -44,7 +44,7 @@ function readPersonalUsage(db: NewsroomDatabase, initial: AuthContext, filter: {
       return { kind: 'complete', totals: report.totals, providers: report.providers } as const;
     });
   } catch {
-    // The canonical meter is not installed by this read path.
+    // A missing or invalid ledger is distinct from an empty recorded period.
     return unavailable;
   }
 }

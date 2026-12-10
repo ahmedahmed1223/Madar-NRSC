@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { generateOpenAiCopilot } from './aiOpenAiCopilot';
+import { copilotMeasurement, type CopilotMeasurement } from './copilotMeasurement';
 import { AI_PROVIDERS, managedGeminiModelId, type AiProvider, type AppConfig } from './config';
 
 const PLANNING_MODES = ['IDEAS', 'QUESTIONS', 'GUESTS'] as const;
@@ -111,7 +112,9 @@ async function fetchProvider(endpoint: string, authHeaders: Record<string, strin
 }
 
 /** Managed keys use a fixed destination. The SDK can accept a deployment-wide base URL override. */
-async function generateManagedGemini(apiKey: string, model: string, prompt: string): Promise<unknown> {
+type ObserveUsage = (measurement: CopilotMeasurement) => void;
+
+async function generateManagedGemini(apiKey: string, model: string, prompt: string, observe?: ObserveUsage): Promise<unknown> {
   const id = managedGeminiModelId(model);
   if (!id) throw new Error('AI_NOT_CONFIGURED');
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + id + ':generateContent';
@@ -120,16 +123,19 @@ async function generateManagedGemini(apiKey: string, model: string, prompt: stri
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0.6, maxOutputTokens: MAX_OUTPUT_TOKENS },
   });
+  observe?.(copilotMeasurement('gemini', response?.usageMetadata));
   const candidate = response?.candidates?.[0];
   if (candidate?.finishReason !== 'STOP' || !Array.isArray(candidate.content?.parts)) return undefined;
   return candidate.content.parts.filter((part: { text?: string; thought?: boolean } | null) =>
     part && typeof part.text === 'string' && part.thought !== true).map((part: {text: string}) => part.text).join('');
 }
 
-async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: string, model: string, prompt: string, managed = false): Promise<unknown> {
+async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: string, model: string,
+  prompt: string, managed: boolean, observe?: ObserveUsage,
+): Promise<unknown> {
   switch (provider) {
     case 'gemini': {
-      if (managed) return generateManagedGemini(apiKey, model, prompt);
+      if (managed) return generateManagedGemini(apiKey, model, prompt, observe);
       try {
         const client = new GoogleGenAI({ apiKey });
         const response = await client.models.generateContent({
@@ -140,9 +146,11 @@ async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: str
             temperature: 0.6,
             systemInstruction: SYSTEM_PROMPT,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
+            httpOptions: { retryOptions: { attempts: 1 } },
             abortSignal: AbortSignal.timeout(TIMEOUT_MS),
           },
         });
+        observe?.(copilotMeasurement('gemini', response.usageMetadata));
         return response.text;
       } catch {
         throw new Error('AI_UPSTREAM_ERROR');
@@ -154,6 +162,7 @@ async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: str
         response_format: { type: 'json_object' }, max_completion_tokens: MAX_OUTPUT_TOKENS,
         provider: { allow_fallbacks: false, require_parameters: true },
       });
+      observe?.(copilotMeasurement('openrouter', response?.usage));
       const choice = response?.choices?.[0];
       return choice?.finish_reason === 'stop' ? choice.message?.content : undefined;
     }
@@ -174,7 +183,7 @@ function parseResult(text: unknown): Record<string, unknown> {
 /** Converts provider JSON into the existing editor shapes and bounded plain-text suggestions. */
 export async function runCopilot(config: AppConfig, input: CopilotInput,
   dispatchManaged?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
-  authorizeOpenAi?: () => void,
+  options?: { authorizeOpenAi?: () => void; observeUsage?: ObserveUsage },
 ) {
   const provider = input.provider ?? config.defaultAiProvider;
   if (!provider) throw new Error('AI_NOT_CONFIGURED');
@@ -204,15 +213,16 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
   if (provider === 'openai') {
     output = await generateOpenAiCopilot({
       mode: input.mode, model, instructions: SYSTEM_PROMPT, prompt, maxOutputTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS,
+      observe: options?.observeUsage,
       transport: managed ? dispatchManaged! : send => {
-        authorizeOpenAi?.();
+        options?.authorizeOpenAi?.();
         return send(apiKey!);
       },
     });
   } else {
     output = managed
-      ? await dispatchManaged!(secret => generateText(provider, secret, model, prompt, true))
-      : await generateText(provider, apiKey!, model, prompt);
+      ? await dispatchManaged!(secret => generateText(provider, secret, model, prompt, true, options?.observeUsage))
+      : await generateText(provider, apiKey!, model, prompt, false, options?.observeUsage);
   }
   const data = parseResult(output);
 

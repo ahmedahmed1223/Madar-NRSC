@@ -11,7 +11,13 @@ type Reservation = {
   denial?: 'access-changed' | 'request-expired' | 'request-repeated' | 'scope-exhausted';
   retryAt?: string;
 };
-type ReservationOptions = { now?: number; reauthorize?: () => string | undefined; requestKey?: string; scope?: AiRequestScope };
+type ReservationOptions = {
+  now?: number;
+  reauthorize?: () => string | undefined;
+  requestKey?: string;
+  scope?: AiRequestScope;
+  recordAdmission?: () => void;
+};
 const DAY_MS = 86_400_000;
 const CLOCK_SKEW_MS = 60_000;
 const LEDGER_KEY = 'ai_daily_request_budget';
@@ -69,7 +75,7 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
   return {
     status: (userId: string, roleCode: string, now = Date.now()) => read(userId, roleCode, now).budget,
     take: (userId: string, roleCode: string, options: ReservationOptions = {}): Reservation => {
-      const { now = Date.now(), reauthorize, requestKey, scope } = options;
+      const { now = Date.now(), reauthorize, requestKey, scope, recordAdmission } = options;
       try {
         return store.transaction(() => {
           const currentRole = reauthorize ? reauthorize() : roleCode;
@@ -103,6 +109,7 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
             ...(next ? { scoped: { daily: next.daily, monthly: next.monthly } } : {}),
           }));
           if (receipt) store.setMeta(receipt.key, JSON.stringify({ expiresAt: receipt.expiresAt }));
+          recordAdmission?.();
           return { allowed: true, budget: { ...budget, remaining: budget.remaining - 1 } };
         });
       } catch {

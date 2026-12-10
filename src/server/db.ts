@@ -4,6 +4,7 @@ import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence 
 import type { ChatSearchCursor } from '../shared/chatSearch';
 import type { Operations } from './postgres/businessOperations';
 import { BusinessWriteError, type PostgresWork, type PostgresWriterLease } from './postgres/businessCommands';
+import { aiUsageRequestScope, canonicalAiUsageAttempt, type AiUsageAttempt } from './aiUsageRollup';
 import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
@@ -55,6 +56,8 @@ function archiveScopeSql(filters: NewsArchiveFilters) {
        WHERE author.collection = 'users' AND author.id = json_extract(e.data, '$.authorId')), '') = @station`,
   ].filter(Boolean).join(' ');
 }
+
+type AiUsageReservationFence = { dbId: string; floor: string; generation: number };
 
 export interface DbBackupFileInfo {
   fileName: string;
@@ -1122,6 +1125,38 @@ export class NewsroomDatabase {
     return connection instanceof PostgresDatabase && connection.open && this.writePool
       ? { schema: connection.schema, writer: this.writePool }
       : undefined;
+  }
+
+  /** Record an admission together with the caller's quota and idempotency receipt. */
+  reserveAiUsageAttempt(attempt: AiUsageAttempt) {
+    const fact = canonicalAiUsageAttempt(attempt);
+    if (!this.transactionDepth || !fact || fact.outcome !== 'unknown' || fact.cost.kind !== 'unknown' ||
+        Object.keys(fact.usage).length) throw new Error('Invalid AI usage admission');
+    this.db.prepare('INSERT INTO ai_usage_request_scopes (request_id, scope) VALUES (?, ?)')
+      .run(fact.requestId, aiUsageRequestScope(fact));
+    this.db.prepare('INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, state) VALUES (?, ?, ?, ?)')
+      .run(fact.attemptId, fact.requestId, JSON.stringify(fact), 'reserved');
+    return { dbId: this.dbId, floor: this.getMeta('tombstone_floor') ?? '0', generation: this.generation };
+  }
+
+  /** Complete a reservation once. A lost acknowledgement is never permission to resend a provider call. */
+  async settleAiUsageAttempt(fence: AiUsageReservationFence, reserved: AiUsageAttempt,
+    completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost'>,
+  ) {
+    const previous = canonicalAiUsageAttempt(reserved);
+    const next = canonicalAiUsageAttempt({ ...reserved, ...completed });
+    if (!previous || !next) throw new Error('Invalid AI usage outcome');
+    if (this.generation !== fence.generation || this.dbId !== fence.dbId) return false;
+    const context = this.postgresWriteContext();
+    const schema = context ? '"' + context.schema + '".' : '';
+    const update = `UPDATE ${schema}ai_usage_attempt_facts SET fact = @next, state = 'settled'
+      WHERE attempt_id = @attemptId AND request_id = @requestId AND state = 'reserved' AND fact = @previous
+        AND (SELECT value FROM ${schema}meta WHERE key = 'db_id') = @dbId
+        AND COALESCE((SELECT value FROM ${schema}meta WHERE key = 'tombstone_floor'), '0') = @floor
+      RETURNING attempt_id`;
+    const args = { attemptId: reserved.attemptId, requestId: reserved.requestId, dbId: fence.dbId, floor: fence.floor,
+      previous: JSON.stringify(previous), next: JSON.stringify(next) };
+    return context ? !!await context.writer.command(update, args) : !!this.db.prepare(update).get(args);
   }
 
   /** Compare the authorization snapshot and publish the revision and row in one PostgreSQL command. */

@@ -54,6 +54,7 @@ import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from
 import { openAiConnectionCheckRouter, openAiConnectionCheckStatus } from './openAiConnectionCheckRouter';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
+import { prepareCopilotAccounting } from './aiCopilotAccounting';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
@@ -1275,10 +1276,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (role === undefined || role !== reservedRole) throw accessChanged();
         };
 
+        const accounting = config.aiPersonalUsageSummaryEnabled ? prepareCopilotAccounting(db, {
+          actorId: actor.userId, stationId: auth.user.stationId ?? null, departmentId: auth.user.departmentId ?? null,
+          feature: mode, provider: selected, modelId: config[selected].model,
+        }, config.aiUsageTextTariffs) : undefined;
         let staleCredential = false;
         const { allowed, budget, denial, retryAt } = aiBudget.take(auth.user.id, aiRole(auth), {
           requestKey,
           scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
+          recordAdmission: accounting?.reserve,
           reauthorize: () => {
             reservedRole = resolveCurrentRole();
             if (reservedRole !== undefined && pin && !matchesCopilotVaultPin(db, pin)) {
@@ -1329,7 +1335,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (outcome.kind === 'stale') throw credentialChanged();
           if (outcome.kind !== 'started') throw credentialUnavailable();
           return outcome.response;
-        } : undefined, requireCurrentAccess);
+        } : undefined, { authorizeOpenAi: requireCurrentAccess, observeUsage: accounting?.observe }).then(async result => {
+          await accounting?.finish(true);
+          return result;
+        }, async error => {
+          await accounting?.finish(false);
+          throw error;
+        });
         res.setHeader('Cache-Control', 'no-store');
         requireCurrentAccess();
         res.json({ success: true, data: result, budget });

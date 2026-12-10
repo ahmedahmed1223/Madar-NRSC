@@ -12,16 +12,7 @@ import { createTestServer, loginAgent } from '../helpers';
 const endpoint = '/api/v1/ai/usage/me';
 const period = '?from=2026-12-08&until=2026-12-10';
 const optInPg = process.env.MADAR_AI_USAGE_READ_PG === '1';
-const tables = `
-  CREATE TABLE ai_usage_request_scopes (request_id TEXT PRIMARY KEY, scope TEXT NOT NULL);
-  CREATE INDEX idx_ai_usage_request_scope ON ai_usage_request_scopes (scope, request_id);
-  CREATE TABLE ai_usage_attempt_facts (
-    attempt_id TEXT PRIMARY KEY,
-    request_id TEXT NOT NULL REFERENCES ai_usage_request_scopes(request_id),
-    fact TEXT NOT NULL
-  );
-  CREATE INDEX idx_ai_usage_attempt_request ON ai_usage_attempt_facts (request_id);
-`;
+
 
 async function fixture(enabled = true) {
   if (optInPg) {
@@ -70,8 +61,6 @@ async function recordedLedger(server: Awaited<ReturnType<typeof fixture>>) {
     query = async (sql, args = []) => sqlite.prepare(sql).all(...args) as Record<string, unknown>[];
   }
 
-  try { await execute(tables); }
-  catch (error) { await close(); throw error; }
   const store: AiAttemptDatabase = { transaction: async work => {
     await execute('BEGIN');
     try {
@@ -88,13 +77,17 @@ it('keeps personal usage off by default and distinguishes absent ledger from an 
     const server = await fixture(enabled);
     try {
       const account = await loginAgent(server.app, 'editor@akhbar.tv');
-      const response = await account.get(endpoint + period).expect(enabled ? 503 : 404);
-      if (enabled) {
-        expect(response.body.code).toBe('AI_USAGE_UNAVAILABLE');
-        expect(response.body.data).toBeUndefined();
-        expect(response.headers['cache-control']).toBe('no-store');
-        expect(response.text).not.toMatch(/ai_usage_attempt_facts|sqlite|postgres/);
+      if (!enabled) {
+        await account.get(endpoint + period).expect(404);
+        continue;
       }
+      expect((await account.get(endpoint + period).expect(200)).body.data.totals.attempts).toBe(0);
+      vi.spyOn(server.db, 'readAiUsageFacts').mockImplementationOnce(() => { throw new Error('synthetic ledger failure'); });
+      const response = await account.get(endpoint + period).expect(503);
+      expect(response.body.code).toBe('AI_USAGE_UNAVAILABLE');
+      expect(response.body.data).toBeUndefined();
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.text).not.toMatch(/ledger failure|ai_usage_attempt_facts|sqlite|postgres/);
     } finally { server.close(); }
   }
 });

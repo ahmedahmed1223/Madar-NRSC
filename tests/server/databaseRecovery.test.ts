@@ -47,6 +47,8 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP TRIGGER work_log_field_insert;
       DROP TRIGGER work_log_field_update;
       DROP TRIGGER work_log_field_delete;
+      DROP TABLE ai_usage_attempt_facts;
+      DROP TABLE ai_usage_request_scopes;
       DROP TABLE work_log_field_index;
       DROP TABLE task_blocked_ledger;
       DROP TRIGGER work_reminders_tombstone;
@@ -109,6 +111,8 @@ it('upgrades a version 20 SQLite backup and preserves its blocked-task ledger wi
   const probe = new Database(source);
   try {
     probe.exec(`
+      DROP TABLE ai_usage_attempt_facts;
+      DROP TABLE ai_usage_request_scopes;
       DROP TABLE push_digest_queue;
       DELETE FROM schema_migrations WHERE version >= 21;
       INSERT INTO task_blocked_ledger(version, task_id, task_version, station_id, actor_id, occurred_at)
@@ -120,7 +124,7 @@ it('upgrades a version 20 SQLite backup and preserves its blocked-task ledger wi
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const rehearsal = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName }).expect(200);
   await server.db.restoreBackup(snapshot.fileName, 20, rehearsal.body.data.sha256);
-  const targetVersion = server.db.engine === 'postgresql' ? 13 : 21;
+  const targetVersion = server.db.engine === 'postgresql' ? 14 : 22;
   expect(server.db['db'].prepare('SELECT max(version) AS version FROM schema_migrations').get()).toEqual({ version: targetVersion });
   expect(server.db['db'].prepare('SELECT task_id FROM task_blocked_ledger').all()).toEqual([{ task_id: 'known-task' }]);
   expect(server.db.pendingQuietPushUsers('2026-12-08T01:00:00Z')).toEqual([]);

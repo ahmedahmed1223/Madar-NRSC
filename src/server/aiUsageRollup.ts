@@ -21,6 +21,7 @@ export interface AiUsageAttempt {
   at: number;
   provider: UsageProvider;
   modelId: string;
+  feature?: string;
   outcome: Outcome;
   usage: Partial<Record<TokenField, number>>;
   cost: Cost;
@@ -78,7 +79,8 @@ function reportingScope(authority: AiUsageAuthority) {
 export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | null {
   if (!validTime(row.at) || !validId(row.attemptId) || !validId(row.requestId) || !validId(row.actorId) ||
       (row.stationId !== null && !validId(row.stationId)) || (row.departmentId !== null && !validId(row.departmentId)) ||
-      !isProvider(row.provider) || !validModel(row.modelId) || !outcomes.includes(row.outcome) ||
+      !isProvider(row.provider) || !validModel(row.modelId) || (row.feature !== undefined && !validId(row.feature)) ||
+      !outcomes.includes(row.outcome) ||
       !row.usage || typeof row.usage !== 'object' || Array.isArray(row.usage) || !row.cost) return null;
   const usage: AiUsageAttempt['usage'] = {};
   for (const field of tokenFields) {
@@ -100,7 +102,8 @@ export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | n
     else return null;
   }
   const { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model, outcome } = row;
-  return { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model, outcome, usage, cost };
+  return { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model,
+    ...(row.feature === undefined ? {} : { feature: row.feature }), outcome, usage, cost };
 }
 
 function totals(rows: readonly AiUsageAttempt[]) {
