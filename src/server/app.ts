@@ -21,6 +21,7 @@ import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
 import { dataReadRouter, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
 import { stationsOf } from '../shared/stations';
+import { assistantArchiveSourceRouter } from './assistantArchiveSourceRouter';
 import { assistantReadRouter } from './assistantReadRouter';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
 import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
@@ -691,6 +692,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     res.json({ success: true, available: config.workspaceAssistantEnabled });
   });
   if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled));
+  if (config.workspaceAssistantEnabled && config.workspaceAssistantClassifiedPreviewEnabled) {
+    app.use('/api/v1/workspace-assistant/archive-source', assistantArchiveSourceRouter(db));
+  }
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');

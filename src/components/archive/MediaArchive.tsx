@@ -8,6 +8,7 @@ import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMe
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArchiveFocusLink } from './ArchiveFocusLink';
 import { ArchiveAchievements } from './ArchiveAchievements';
+import { ArchiveAssistantSource } from './ArchiveAssistantSource';
 import { ArchiveSearch } from './ArchiveSearch';
 import { createArchiveAttachmentRequests } from './archiveAttachmentPeek';
 import { archiveSearchRequest, archiveSearchSample, mergeArchiveSearchSample, type ArchiveSearchMode } from './archiveSearchSupport';
@@ -726,6 +727,8 @@ function AttachmentSection({ type, recordId }: { type: Target; recordId: string 
           <a className={button} href={base + streamPath} target="_blank" rel="noreferrer">فتح ملف المصدر في تبويب جديد</a>
         </>
         : <p className="text-sm text-slate-700">تفاصيل فقط. تشغيل ملف المصدر غير متاح لهذا المرفق.</p>)}
+      {peek.state === 'ready' && (type === 'news' || type === 'episodes') &&
+        <ArchiveAssistantSource key={peek.item.id} target={type} targetId={recordId} attachmentId={peek.item.id} actionClass={button} />}
     </section>}
     <dialog ref={dialog} aria-label="إرفاق من أرشيف MediaDB" dir="rtl" className="m-auto max-h-[90dvh] w-[min(95vw,60rem)] overflow-auto rounded-xl bg-white p-4 text-slate-900 backdrop:bg-slate-950/60"
       onClose={() => { setOpen(false); trigger.current?.focus(); }}>
