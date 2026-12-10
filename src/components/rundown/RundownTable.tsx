@@ -34,6 +34,7 @@ interface RundownTableProps {
   segments: RundownSegment[];
   plannedDurationMinutes: number;
   onUpdateRundown: (segments: RundownSegment[]) => void;
+  timingReview?: React.ReactNode;
   guests: Guest[];
   newsList: NewsItem[];
   defaultPresenter?: string;
@@ -48,6 +49,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
   segments,
   plannedDurationMinutes,
   onUpdateRundown,
+  timingReview,
   guests,
   newsList,
   defaultPresenter = '',
@@ -265,6 +267,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
 
         {/* Action buttons */}
         <div className="flex items-center flex-wrap gap-2">
+          {timingReview}
           {syncStatusMsg && (
             <span className="text-2xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
               {syncStatusMsg}

@@ -13,6 +13,7 @@ import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from '../bullet
 import { CardMergeError } from '../cardConsolidation';
 import { OfflineAirError } from '../offlineAir';
 import { applyOfflineDraft } from '../offlineAirDrafts';
+import { applyEpisodeTimingReview } from '../episodeTimingReview';
 import { addBroadcastCorrectionRequest } from '../broadcastCorrectionRequests';
 import { approveCgWork } from '../cgWorkReview';
 import { commitCgWork } from '../cgWorkLog';
@@ -129,6 +130,8 @@ const operations = {
       throw error;
     }
   },
+  episodeTimingReview: ({ db, sync, auth, ip }: Context, { id, body }: { id: string; body: unknown }) =>
+    applyEpisodeTimingReview(db, sync, auth, id, body, ip),
   offlineDraft: ({ db, sync, auth, ip }: Context, { body }: { body: unknown }) => {
     try { return applyOfflineDraft(db, sync, auth, body, ip); }
     catch (error) {

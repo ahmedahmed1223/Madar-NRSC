@@ -3,6 +3,7 @@ import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexed
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
+import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
@@ -907,6 +908,16 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     const subject = record ?? history[0]?.data;
     if (subject && !canRead(req.auth!, collection, subject)) throw new HttpError(403, MODULE_UNAVAILABLE);
     res.json({ success: true, data: history });
+  });
+
+  app.get('/api/v1/episodes/:id/rundown-timing', requireAuth, requireModule('programmes'), (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: readEpisodeTimingReview(db, req.auth!, req.params.id) });
+  });
+  app.post('/api/v1/episodes/:id/rundown-timing', requireAuth, requireModule('programmes'), async (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await sync.runBusiness(req.auth!, { kind: 'episodeTimingReview', input: { id: req.params.id, body: req.body } }, req.ip);
+    res.json({ success: true, data });
   });
 
   // --- Broadcast exports ----------------------------------------------------

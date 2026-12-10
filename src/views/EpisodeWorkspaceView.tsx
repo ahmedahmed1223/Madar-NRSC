@@ -40,6 +40,7 @@ import { FormSaveBar } from '../components/common/FormSaveBar';
 import { DraftStatus } from '../components/common/DraftStatus';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { RundownTable } from '../components/rundown/RundownTable';
+import { EpisodeTimingReview } from '../components/rundown/EpisodeTimingReview';
 import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { matchingPronunciations } from '../shared/pronunciation';
@@ -592,6 +593,10 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
               segments={episode.rundown || []}
               plannedDurationMinutes={episode.durationMinutes}
               onUpdateRundown={onUpdateRundown}
+              timingReview={(mayEditEpisode || can('rundown.edit')) && (
+                <EpisodeTimingReview episodeId={episode.id} userId={currentUser.id}
+                  entryIsCurrent={entryIsCurrent} canReview={lock.status === 'held'} />
+              )}
               guests={allGuests}
               newsList={allNews}
               defaultPresenter={episode.presenterName}
