@@ -1,4 +1,4 @@
-import { sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { LAUNCHER_CATALOG_SOURCES, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
@@ -457,6 +457,34 @@ export class DataStore {
     }
     return rows;
   }
+  /** Load authorized catalog matches without replacing the source screen's search cursor. */
+  async prefetchLauncherCatalog(query: string, signal: AbortSignal): Promise<void> {
+    const userId = this.userId;
+    if (!userId) return;
+    const dbId = this.workspaceDatabase(userId);
+    const lifecycle = this.lifecycle;
+    const text = query.trim();
+    if (!dbId || signal.aborted || !this.connectivity.isOnline() ||
+        text.length < 2 || text.length > TASK_LAUNCHER_QUERY_LENGTH) return;
+    const result = await this.request<{
+      success: boolean;
+      scope?: SyncScope;
+      query?: string;
+      sources?: { collection: typeof LAUNCHER_CATALOG_SOURCES[number]; rows: EntityRow[]; hasMore: boolean }[];
+    }>('/api/v1/data/launcher-catalog-search', {
+      method: 'POST', json: { scope: { userId, dbId }, query: text }, signal, cache: 'no-store',
+    });
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        result.query !== text || !Array.isArray(result.sources)) return;
+    const rows = result.sources.flatMap(source =>
+      LAUNCHER_CATALOG_SOURCES.includes(source.collection) && Array.isArray(source.rows) && source.rows.length <= 100
+        ? source.rows.filter(row => row.c === source.collection && ENTITY_ID_PATTERN.test(row.id))
+        : [],
+    );
+    this.mergeSearchRows(rows);
+  }
+
   /** Typed launcher results are ephemeral, with no insertion into generic task caches. */
   async searchTasksForLauncher(userId: string, query: string, signal: AbortSignal): Promise<TaskLauncherHit[]> {
     const dbId = this.workspaceDatabase(userId);

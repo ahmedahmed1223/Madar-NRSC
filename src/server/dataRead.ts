@@ -1,5 +1,5 @@
 import { assignedWorkOnly } from "../shared/assignedWork";
-import { TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { LAUNCHER_CATALOG_SOURCES, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
 import { requireAuth, type AuthContext } from "./auth";
@@ -184,6 +184,20 @@ export function dataReadRouter(
 		const hits = sync.searchTaskLauncher(auth, query);
 		if (!hits) throw error(403, "سياق البحث غير متاح");
 		res.json({ success: true, scope, query, hits });
+	});
+	router.post("/launcher-catalog-search", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		const scope = { userId: req.auth!.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
+			throw error(409, "سياق البحث غير متاح");
+		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
+			throw error(400, "عبارة البحث غير صالحة");
+		const sources = LAUNCHER_CATALOG_SOURCES.flatMap(collection => {
+			const page = sync.collectionPage(req.auth!, collection, null, 100, query);
+			return page ? [{ collection, rows: page.rows, hasMore: page.hasMore }] : [];
+		});
+		res.json({ success: true, scope, query, sources });
 	});
 	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;

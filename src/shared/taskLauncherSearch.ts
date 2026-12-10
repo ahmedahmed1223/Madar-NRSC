@@ -1,6 +1,8 @@
 import type { EditorialTask } from "../types";
 import { ENTITY_ID_PATTERN } from "./collections";
 
+export const LAUNCHER_CATALOG_SOURCES = ['episodes', 'guests'] as const;
+
 export const TASK_LAUNCHER_LIMIT = 100;
 export const TASK_LAUNCHER_QUERY_LENGTH = 120;
 export type TaskLauncherHit = {

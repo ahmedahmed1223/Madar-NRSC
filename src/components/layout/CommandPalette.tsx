@@ -161,14 +161,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (!isOpen || !searchTerm.trim()) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void Promise.allSettled(
-        (['episodes', 'guests'] as const).map(collection =>
-          dataStore.searchCollection(collection, searchTerm, controller.signal)
-        )
-      );
+      void dataStore.prefetchLauncherCatalog(searchTerm, controller.signal).catch(() => {});
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [isOpen, searchTerm]);
+  }, [isOpen, searchTerm, userId, recentDatabaseId]);
 
   useEffect(() => {
     if (!isOpen) return;

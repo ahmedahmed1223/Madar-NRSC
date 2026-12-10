@@ -74,3 +74,29 @@ it('bounds authorized response rows without treating the limit as a work budget'
     expect(result.body).not.toHaveProperty('total');
   } finally { server.close(); }
 });
+
+
+it('searches two catalog sources without creating a shared cursor or returning a refused scope', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const actor = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+    const scope = { userId: actor, dbId: db.dbId };
+    const query = 'مرجان دليل البروفة';
+    db.writeRow('guests', 'catalog-hit', { id: 'catalog-hit', fullName: query }, 0, null);
+    const search = (binding: typeof scope = scope) =>
+      admin.post('/api/v1/data/launcher-catalog-search').set(headers).send({ scope: binding, query });
+    const result = await search().expect(200);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.body).toMatchObject({ scope, query, sources: [
+      { collection: 'episodes', rows: [], hasMore: false },
+      { collection: 'guests', rows: [{ id: 'catalog-hit' }], hasMore: false },
+    ] });
+    const refused = await search({ ...scope, dbId: 'other-fixture' }).expect(409);
+    expect(refused.body).not.toHaveProperty('sources');
+    expect(refused.text).not.toContain(query);
+  } finally {
+    server.close();
+  }
+});

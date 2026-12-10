@@ -50,6 +50,44 @@ it('loads paged workspace history and merges server-filtered search results', as
   }
 });
 
+it('keeps a source screen search cursor while another query runs in the launcher', async () => {
+  const screenHit = { c: 'guests' as const, id: 'guest-first', v: 1, p: 1, d: { id: 'guest-first', fullName: 'ضيف القائمة الأول' } };
+  const screenNext = { c: 'guests' as const, id: 'guest-next', v: 1, p: 2, d: { id: 'guest-next', fullName: 'ضيف القائمة التالي' } };
+  const launcherHit = { c: 'guests' as const, id: 'guest-launcher', v: 1, p: 3, d: { id: 'guest-launcher', fullName: 'ضيف البحث العام' } };
+  let respond: ((result: unknown) => void) | undefined;
+  const transport = (async (url: string) => {
+    if (url === '/api/v1/data') return { rev: 1, dbId: 'catalog-db', collections: { guests: [] } };
+    if (url === '/api/v1/data/launcher-catalog-search') return new Promise(resolve => { respond = resolve; });
+    if (url.includes('cursor=1%7Eguest-first')) return { rows: [screenNext], cursor: null, hasMore: false };
+    if (url.includes('/collections/guests')) return { rows: [screenHit], cursor: '1~guest-first', hasMore: true };
+    throw new Error('Unexpected request: ' + url);
+  }) as Transport;
+  const store = new DataStore(transport, false);
+  const controller = new AbortController();
+  try {
+    await store.start('editor');
+    await store.searchCollection('guests', 'القائمة');
+    const lookup = store.prefetchLauncherCatalog('البحث العام', controller.signal);
+    respond?.({ success: true, scope: { userId: 'editor', dbId: 'catalog-db' }, query: 'البحث العام',
+      sources: [{ collection: 'guests', rows: [launcherHit], hasMore: false }] });
+    await lookup;
+    expect(store.collectionSearchHasMore('guests', 'القائمة')).toBe(true);
+    expect(store.collectionSearchHasMore('guests', 'البحث العام')).toBe(false);
+    await expect(store.loadMoreSearchCollection('guests', 'القائمة')).resolves.toBe(true);
+    expect(store.get<{ id: string }[]>(GUESTS, []).map(guest => guest.id))
+      .toEqual(expect.arrayContaining([screenHit.id, screenNext.id, launcherHit.id]));
+
+    const oldScope = store.prefetchLauncherCatalog('البحث العام', controller.signal);
+    await store.start('other-editor');
+    respond?.({ success: true, scope: { userId: 'editor', dbId: 'catalog-db' }, query: 'البحث العام',
+      sources: [{ collection: 'guests', rows: [launcherHit], hasMore: false }] });
+    await oldScope;
+    expect(store.get<{ id: string }[]>(GUESTS, []).map(guest => guest.id)).not.toContain(launcherHit.id);
+  } finally {
+    store.stop();
+  }
+});
+
 it('emits changed reference/context rows once and batches context media references', async () => {
   const mediaIds = Array.from({ length: 205 }, (_, index) => `med-context-${index}`);
   const parent = { c: 'bulletins' as const, id: 'bul-context', v: 1, p: 0, d: { id: 'bul-context', title: 'نشرة سياق' } };
