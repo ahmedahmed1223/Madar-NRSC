@@ -312,7 +312,8 @@ it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('recovers an attested receipt acros
   } finally { db.close(); }
 });
 
-it('does not acknowledge or disclose a committed audit when independent approval is withdrawn before pointer acknowledgement', async () => {
+it.each(['before acknowledgement', 'after pointer lock', 'after pointer write', 'receipt unavailable', 'invalid session expiry'] as const)(
+  'preserves a committed audit and pending pointer when acknowledgement cannot finish: %s', async phase => {
   const server = await createTestServer({ DATABASE_ENGINE: 'sqlite', EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true' });
   try {
     const { app, db } = server;
@@ -361,42 +362,74 @@ it('does not acknowledge or disclose a committed audit when independent approval
 
     const journalPrefix = 'task_rule_source_dispatch:v1:';
     const persist = db.setMeta.bind(db);
+    const lockMeta = db.lockMeta.bind(db);
+    const getRow = db.getRow.bind(db);
+    const getSession = db.getSession.bind(db);
+    let receiptAvailable = true;
+    let invalidExpiry = false;
     const onRecord = vi.spyOn(db, 'setMeta').mockImplementation((key, value) => {
       persist(key, value);
-      if (key.startsWith(journalPrefix) && JSON.parse(value)?.state === 'recorded') {
-        // Model the outside witness changing between the two real SQL transactions.
-        // A rolled back effect cannot trigger this withdrawal.
+      if (phase === 'before acknowledgement' && key.startsWith(journalPrefix) &&
+          JSON.parse(value)?.state === 'recorded') {
+        // The independent witness is withdrawn after the audit transaction commits.
         db.afterCommit(() => { active = undefined; });
       }
+      if (phase === 'after pointer write' && key === staged[0].key) active = undefined;
+    });
+    const onLock = vi.spyOn(db, 'lockMeta').mockImplementation((key, ...args) => {
+      const value = lockMeta(key, ...args);
+      if (key === staged[0].key) {
+        if (phase === 'after pointer lock') active = undefined;
+        if (phase === 'receipt unavailable') receiptAvailable = false;
+        if (phase === 'invalid session expiry') invalidExpiry = true;
+      }
+      return value;
+    });
+    const onRead = vi.spyOn(db, 'getRow').mockImplementation((collection, key, ...args) =>
+      !receiptAvailable && collection === 'auditLogs' ? null : getRow(collection, key, ...args));
+    const onSession = vi.spyOn(db, 'getSession').mockImplementation((id, ...args) => {
+      const current = getSession(id, ...args);
+      // Model an invalid stored session expiry returned at the acknowledgement boundary.
+      return current && id === actor.sessionId && invalidExpiry ? { ...current, expiresAt: 'invalid' } : current;
     });
     try { expect(worker.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' }); }
-    finally { onRecord.mockRestore(); }
+    finally { onSession.mockRestore(); onRead.mockRestore(); onLock.mockRestore(); onRecord.mockRestore(); }
 
-    expect(active).toBeUndefined();
+    if (phase !== 'receipt unavailable' && phase !== 'invalid session expiry') expect(active).toBeUndefined();
+    active = undefined;
     const audit = receipts(db);
     const journal = db.listMetadataWithPrefix(journalPrefix);
     expect(audit).toMatchObject([{ d: { targetId: taskId } }]);
     expect(journal.some(item => JSON.parse(item.value).receiptId === audit[0].id)).toBe(true);
     expect(db.listMetadataWithPrefix(pointerPrefix)).toEqual(staged);
+    if (phase === 'invalid session expiry') db.deleteSession(actor.sessionId);
     db.close();
     const reopened = new NewsroomDatabase(server.dir, undefined, undefined, undefined, server.config.database.storedSecrets);
     try {
       const restarted = createTaskAutomationInternalWorker(reopened, config);
-      expect(reopened.getSession(actor.sessionId)).not.toBeNull();
-      expect(restarted.drainOne(actor)).toEqual({ code: 'DISABLED' });
+      let recoveryActor = actor;
+      if (phase === 'invalid session expiry') {
+        expect(reopened.getSession(actor.sessionId)).toBeNull();
+        active = approval;
+        expect(restarted.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' });
+        const valid = reopened.createSession(randomUUID(), actor.userId, 60_000, undefined, undefined);
+        recoveryActor = { ...actor, sessionId: valid.id };
+        active = undefined;
+      } else expect(reopened.getSession(actor.sessionId)).not.toBeNull();
+      expect(restarted.drainOne(recoveryActor)).toEqual({ code: 'DISABLED' });
       expect(reopened.listMetadataWithPrefix(pointerPrefix)).toEqual(staged);
       expect(reopened.listMetadataWithPrefix(journalPrefix)).toEqual(journal);
       expect(receipts(reopened)).toEqual(audit);
       // A newly issued witness does not inherit or release the withdrawn approval's pointer.
       active = { ...approval, approvalId: randomUUID() };
-      expect(restarted.drainOne(actor)).toEqual({ state: 'idle' });
+      expect(restarted.drainOne(recoveryActor)).toEqual({ state: 'idle' });
       expect(reopened.listMetadataWithPrefix(pointerPrefix)).toEqual(staged);
       expect(reopened.listMetadataWithPrefix(journalPrefix)).toEqual(journal);
       expect(receipts(reopened)).toEqual(audit);
       // Present the same independently held approval only in this synthetic rehearsal.
       active = approval;
-      expect(restarted.drainOne(actor)).toMatchObject({ state: 'recorded', receiptId: audit[0].id });
-      expect(restarted.drainOne(actor)).toEqual({ state: 'idle' });
+      expect(restarted.drainOne(recoveryActor)).toMatchObject({ state: 'recorded', receiptId: audit[0].id });
+      expect(restarted.drainOne(recoveryActor)).toEqual({ state: 'idle' });
       expect(reopened.listMetadataWithPrefix(journalPrefix)).toEqual(journal);
       expect(receipts(reopened)).toEqual(audit);
       expect(reopened.listCollection('notifications')).toEqual(notifications);
