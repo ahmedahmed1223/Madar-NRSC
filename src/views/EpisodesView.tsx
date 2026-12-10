@@ -10,6 +10,7 @@ import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
 import { EpisodeResumePanel, useEpisodeResume } from '../components/episodes/EpisodeResumePanel';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
 import { EpisodeDetailsFields } from '../components/episodes/EpisodeDetailsFields';
 import { EpisodeDetailsEditor } from '../components/episodes/EpisodeDetailsEditor';
 import { EPISODE_STATUS_INFO, episodeEndTime, episodeStatusInfo, type EpisodeDetailsValues } from '../components/episodes/episodeDetails';
@@ -21,7 +22,7 @@ import { bulletinSlotsAround } from '../components/episodes/airSlots';
 import { arabicDate, localDateString } from '../shared/dates';
 import { RbacService } from '../services/rbacService';
 import React, { useEffect, useState } from 'react';
-import { Plus, Search, ChevronLeft, ListOrdered, Users, Trash2, X, Edit2, Pin } from 'lucide-react';
+import { Plus, Search, ChevronLeft, ListOrdered, Users, Trash2, X, Edit2, Pin, Sparkles } from 'lucide-react';
 import { Episode, Program, User } from '../types';
 import { newId } from '../shared/ids';
 import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
@@ -248,6 +249,11 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        {RbacService.canOpenScreen(currentUser, 'programmes-preparation') && (
+          <button type="button" onClick={() => navigateTo.emit('/programmes-preparation')} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-slate-50">
+            <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للبرامج
+          </button>
+        )}
         <ExportMenu
           items={[
             {

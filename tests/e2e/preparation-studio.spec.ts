@@ -1,0 +1,113 @@
+import { expect, test } from '@playwright/test';
+import { signIn } from './helpers';
+
+const headers = { 'X-NRCS-Client': 'web' };
+const newsId = 'ais01-news-gaza';
+const episodeId = 'ais01-gaza-episode';
+const newsTitle = 'تحرير تقرير ميداني عن الأمطار';
+const episodeTitle = 'إعداد حلقة شبكة المراسلين';
+
+test('editors and producers have independent preparation screens and can resume a selected record', async ({ browser }, info) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const accounts = [admin];
+  try {
+    const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+    const userByEmail = (email: string) => collections.users.find((row: { d: { email: string } }) => row.d.email === email);
+    const editorRow = userByEmail('editor@akhbar.tv');
+    const producerRow = userByEmail('producer@akhbar.tv');
+    const previousEpisode = collections.episodes[0].d;
+    const now = new Date().toISOString();
+    const settingsRow = collections.settings[0];
+    const apply = async (ops: object[]) => {
+      const response = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops } });
+      expect(response.ok(), await response.text()).toBe(true);
+      for (const result of (await response.json()).results) expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    };
+    await apply([
+      { c: 'settings', id: settingsRow.id, baseV: settingsRow.v, op: 'upsert', d: { ...settingsRow.d, stations: [
+        { id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] },
+      ] } },
+      { c: 'users', id: editorRow.id, op: 'upsert', baseV: editorRow.v,
+        d: { ...editorRow.d, stationId: 'gaza', customPermissions: ['!episodes.view', '!episodes.edit', '!episodes.create', '!programs.view', '!rundown.view'] } },
+      { c: 'users', id: producerRow.id, op: 'upsert', baseV: producerRow.v,
+        d: { ...producerRow.d, stationId: 'beirut', customPermissions: ['episodes.view', 'episodes.edit', '!news.view'] } },
+    ]);
+    await apply([
+      { c: 'news', id: newsId, op: 'upsert', d: {
+        id: newsId, slug: newsId, title: newsTitle, authorId: editorRow.id, stationId: 'gaza',
+        status: 'DRAFT', summary: 'ملخّص خبر محفوظ للمراجعة.', content: 'نص الخبر المحفوظ في الاختبار.',
+        priority: 'NORMAL', workflowLogs: [], createdAt: now, updatedAt: now,
+      } },
+      { c: 'news', id: 'ais01-other-station', op: 'upsert', d: {
+        id: 'ais01-other-station', slug: 'ais01-other-station', title: 'تحضير خبر حصري لمحطة بيروت',
+        authorId: editorRow.id, stationId: 'beirut', status: 'DRAFT', summary: 'خبر من محطة أخرى.',
+        content: 'مادة تجريبية من محطة أخرى.', priority: 'NORMAL', workflowLogs: [], createdAt: now, updatedAt: now,
+      } },
+      { c: 'episodes', id: episodeId, op: 'upsert', d: {
+        ...previousEpisode, id: episodeId, status: 'PLANNING', title: episodeTitle, producerId: producerRow.id, stationId: 'beirut',
+        description: 'موجز حلقة عن تجارب العمل الميداني.', questions: [], guests: [], rundown: [],
+      } },
+    ]);
+
+    const editor = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+    accounts.push(editor);
+    await editor.page.goto('/programmes-preparation');
+    await expect(editor.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك' })).toBeVisible();
+    await editor.page.goto('/news');
+    await editor.page.getByRole('button', { name: 'الإعداد الذكي للأخبار' }).click();
+    await expect(editor.page).toHaveURL(/\/news-preparation$/);
+    await expect(editor.page.getByRole('heading', { name: 'قائمة العمل' })).toBeVisible();
+    await editor.page.getByRole('button', { name: 'العمل المتاح لي' }).click();
+    await expect(editor.page.getByRole('button', { name: /خبر حصري لمحطة بيروت/ })).toHaveCount(0);
+    await editor.page.getByRole('searchbox', { name: 'ابحث في الأخبار' }).fill('الامطار');
+    await editor.page.getByRole('button', { name: new RegExp(newsTitle) }).press('Enter');
+    await expect(editor.page.getByRole('heading', { exact: true, name: newsTitle })).toBeVisible();
+    await expect(editor.page.getByRole('link', { name: 'فتح محرر الخبر' })).toHaveAttribute('href', '/news/' + newsId);
+    await editor.page.getByRole('button', { name: 'مراجعة النص' }).click();
+    await expect(editor.page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' })).toBeVisible();
+    await editor.page.keyboard.press('Escape');
+    await editor.page.reload();
+    await expect(editor.page.getByRole('heading', { exact: true, name: newsTitle })).toBeVisible();
+
+    const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    accounts.push(producer);
+    await producer.page.goto('/news-preparation');
+    await expect(producer.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك' })).toBeVisible();
+    await producer.page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await producer.page.goto('/episodes');
+    await producer.page.getByRole('button', { name: 'الإعداد الذكي للبرامج' }).click();
+    await expect(producer.page).toHaveURL(/\/programmes-preparation$/);
+    await producer.page.getByRole('searchbox', { name: 'ابحث في الحلقات' }).fill('شبكة المراسلين');
+    await producer.page.getByRole('button', { name: new RegExp(episodeTitle) }).click();
+    await expect(producer.page.getByRole('heading', { exact: true, name: episodeTitle })).toBeVisible();
+    await expect(producer.page.getByRole('link', { name: 'فتح مساحة الحلقة' })).toHaveAttribute('href', '/episodes/' + episodeId);
+    await producer.page.getByRole('button', { name: 'اقتراح أسئلة' }).click();
+    await expect(producer.page.getByRole('dialog', { name: 'المساعد الذكي لإعداد الحلقة' })).toBeVisible();
+    await expect(producer.page.getByRole('dialog').getByRole('button', { name: 'الصياغة التلفزيونية' })).toHaveCount(0);
+    await producer.page.keyboard.press('Escape');
+    await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المصادر' }).click();
+    await expect(producer.page.getByRole('heading', { name: 'مراجع الإعداد' })).toBeVisible();
+
+    for (const [account, width] of [[editor, 1440], [producer, 390]] as const) {
+      expect(await account.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(account.errors).toEqual([]);
+      if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
+        await account.page.locator('#app-main').screenshot({ path: info.outputPath('studio-' + width + '.png'), animations: 'disabled' });
+      }
+    }
+    await admin.page.goto('/news-preparation');
+    await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للأخبار' })).toBeVisible();
+    await admin.page.goto('/programmes-preparation');
+    await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للبرامج' })).toBeVisible();
+    const freshSettings = (await (await admin.page.request.get('/api/v1/data')).json()).collections.settings[0];
+    await apply([{ c: 'settings', id: freshSettings.id, baseV: freshSettings.v, op: 'upsert',
+      d: { ...freshSettings.d, moduleAccess: { ...freshSettings.d.moduleAccess, editorialAi: { mode: 'disabled' } } } }]);
+    await editor.page.reload();
+    await expect(editor.page.getByRole('heading', { name: 'هذه الوحدة غير متاحة لهذا الحساب' })).toBeVisible();
+    await expect(editor.page.getByText(newsTitle, { exact: true })).toHaveCount(0);
+    await expect(producer.page.getByRole('heading', { name: 'الإعداد الذكي للبرامج' })).toBeVisible();
+  } finally {
+    for (const account of accounts.reverse()) await account.close();
+  }
+});
+

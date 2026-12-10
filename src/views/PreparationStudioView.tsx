@@ -1,0 +1,334 @@
+import { useMemo, useRef, useState } from 'react';
+import { ArrowUpLeft, FileText, Search, Sparkles, Tv } from 'lucide-react';
+import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
+import { episodeStatusInfo } from '../components/episodes/episodeDetails';
+import { Badge } from '../components/common/Badge';
+import { dataStore } from '../services/dataStore';
+import { apiService } from '../services/api';
+import { RbacService } from '../services/rbacService';
+import { arabicDate, localDateString } from '../shared/dates';
+import { canEditNewsContent, NEWS_STATUS_LABELS, plainText } from '../shared/newsWorkflow';
+import { matchesQuery } from '../shared/search';
+import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
+import type { Episode, NewsItem, Program, Story, User, WireItem } from '../types';
+
+type Kind = 'news' | 'programmes';
+type Panel = 'queue' | 'record' | 'sources';
+type QueueScope = 'mine' | 'available';
+type Mode = 'IDEAS' | 'QUESTIONS' | 'GUESTS' | 'PROOFREAD';
+type WorkRecord = {
+  id: string;
+  title: string;
+  detail?: string;
+  status: string;
+  statusLabel: string;
+  day?: string;
+  stationId?: string;
+  mine: boolean;
+  href: string;
+};
+type Props = {
+  kind: Kind;
+  databaseId: string | null;
+  user: User;
+  news: NewsItem[];
+  stories: Story[];
+  wires: WireItem[];
+  episodes: Episode[];
+  programs: Program[];
+  onNavigate: (href: string) => void;
+};
+
+const panels: { id: Panel; label: string }[] = [
+  { id: 'queue', label: 'قائمة العمل' }, { id: 'record', label: 'المراجعة' }, { id: 'sources', label: 'المصادر' },
+];
+const closedNews = new Set(['PUBLISHED', 'ARCHIVED', 'REJECTED']);
+const closedEpisodes = new Set(['BROADCASTED', 'ARCHIVED', 'CANCELLED']);
+const pageSize = 12;
+function recordDay(date: string | undefined) {
+  if (!date) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  const parsed = new Date(date);
+  return Number.isFinite(parsed.getTime()) ? localDateString(parsed) : undefined;
+}
+const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-800';
+const panel = 'min-w-0 rounded-xl border border-slate-200 bg-white';
+const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50';
+
+function restoredContext(key: string | null): { selection: string; scope: QueueScope } {
+  const fallback = { selection: '', scope: 'mine' as const };
+  if (!key) return fallback;
+  try {
+    const stored = JSON.parse(window.sessionStorage.getItem(key) || 'null');
+    return typeof stored?.selection === 'string' && ['mine', 'available'].includes(stored.scope)
+      ? { selection: stored.selection, scope: stored.scope } : fallback;
+  } catch { return fallback; }
+}
+
+export function PreparationStudioView(props: Props) {
+  const { user, databaseId, kind } = props;
+  const key = JSON.stringify([kind, databaseId, user.id, user.stationId, user.departmentId, user.customRoleId, user.role]);
+  return <Studio key={key} {...props} resumeKey={databaseId ? `madar:preparation:${key}` : null} />;
+}
+
+function Studio({ kind, resumeKey, user, news, stories, wires, episodes, programs, onNavigate }: Props & { resumeKey: string | null }) {
+  const [restored] = useState(() => restoredContext(resumeKey));
+  const [selection, setSelection] = useState(restored.selection);
+  const [scope, setScope] = useState<QueueScope>(restored.scope);
+  const [todayOnly, setTodayOnly] = useState(false);
+  const [stationId, setStationId] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(0);
+  const [activePanel, setActivePanel] = useState<Panel>('queue');
+  const [assistant, setAssistant] = useState<{ id: string; mode: Mode; revision: number } | null>(null);
+  const reviewTitle = useRef<HTMLHeadingElement>(null);
+  const newsroom = kind === 'news';
+  const title = newsroom ? 'الإعداد الذكي للأخبار' : 'الإعداد الذكي للبرامج';
+  const can = (permission: string) => RbacService.hasPermission(user, permission);
+  const opens = (screen: string) => RbacService.canOpenScreen(user, screen);
+  const records = useMemo((): WorkRecord[] => {
+    if (newsroom) return news.filter(item => !closedNews.has(item.status)).map(item => ({
+      id: item.id, title: item.title, detail: item.categoryName,
+      status: item.status, statusLabel: NEWS_STATUS_LABELS[item.status] || 'غير محددة',
+      day: recordDay(item.updatedAt), stationId: item.stationId, mine: item.authorId === user.id || item.editorId === user.id,
+      href: `/news/${encodeURIComponent(item.id)}`,
+    })).sort((a, b) => (b.day || '').localeCompare(a.day || ''));
+    const programById = new Map(programs.map(program => [program.id, program]));
+    return episodes.filter(item => !closedEpisodes.has(item.status)).map(item => {
+      const program = programById.get(item.programId);
+      return {
+        id: item.id, title: item.title, detail: program?.name || item.programName,
+        status: item.status, statusLabel: episodeStatusInfo(item.status).label, day: recordDay(item.broadcastDate),
+        stationId: item.stationId || program?.stationId,
+        mine: [item.producerId, item.presenterId, program?.producerId, program?.presenterId].includes(user.id)
+          || (program?.teamMembers || []).includes(user.id),
+        href: `/episodes/${encodeURIComponent(item.id)}`,
+      };
+    }).sort((a, b) => (a.day || '9999').localeCompare(b.day || '9999'));
+  }, [news, episodes, programs, newsroom, user.id]);
+  const settings = apiService.getSettings();
+  const stations = stationsOf(settings);
+  const stationIds = stationScope(stations, user, stationGroupsOf(settings));
+  const canSeeStation = (id?: string) => !id || can('system.settings') || stationIds.has(id);
+  const stationOptions = stations.filter(station => canSeeStation(station.id));
+  const queue = records.filter(item => canSeeStation(item.stationId) && (scope === 'available' || item.mine));
+  const collection = newsroom ? 'news' : 'episodes';
+  const today = localDateString();
+  const todayCount = queue.filter(item => item.day === today && (!stationId || item.stationId === stationId)).length;
+  const statuses = [...new Map(queue.map(item => [item.status, item.statusLabel]))];
+  const filtered = queue.filter(item => (!todayOnly || item.day === today) &&
+    (!stationId || item.stationId === stationId) && (!status || item.status === status) && matchesQuery(query, item.title, item.detail, item.statusLabel));
+  const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const selected = queue.find(item => item.id === selection);
+  const article = selected && newsroom ? news.find(item => item.id === selected.id) : undefined;
+  const episode = selected && !newsroom ? episodes.find(item => item.id === selected.id) : undefined;
+  const primaryPath = newsroom ? '/news' : '/episodes';
+  const saved = selected ? dataStore.confirmedRow(collection, selected.id) : null;
+  const savedDraft = article && saved?.d.status === 'DRAFT' && saved.d.updatedAt === article.updatedAt;
+  const canAsk = Boolean(saved && (article
+    ? canEditNewsContent(can, user.id, article)
+    : episode && can('episodes.edit') && (selected?.mine || can('programs.manage'))));
+  const canOpenSelected = opens(newsroom ? 'news-editor' : 'episode-workspace');
+  const linkedWire = article?.wireId && opens('wires') ? wires.find(item => item.id === article.wireId) : undefined;
+  const linkedCoverage = article?.storyId && opens('stories') ? stories.find(item => item.id === article.storyId && canSeeStation(item.stationId)) : undefined;
+  const incoming = useMemo(() => newsroom ? wires.filter(item => !item.deletedAt)
+    .sort((a, b) => (b.publishedAt || b.fetchedAt || '').localeCompare(a.publishedAt || a.fetchedAt || '')).slice(0, 3) : [], [newsroom, wires]);
+  const related = article ? [
+    linkedWire ? { href: `/wires/${encodeURIComponent(linkedWire.id)}`, text: linkedWire.title, detail: linkedWire.sourceName } : null,
+    linkedCoverage ? { href: '/stories', text: linkedCoverage.title, detail: 'ملف التغطية' } : null,
+    article.diaryId && opens('diary') ? { href: `/diary/${encodeURIComponent(article.diaryId)}`, text: 'فتح الموعد المرتبط' } : null,
+  ] : episode ? [
+    opens('program-detail') && programs.some(item => item.id === episode.programId)
+      ? { href: `/programs/${encodeURIComponent(episode.programId)}`, text: 'فتح بيانات البرنامج' } : null,
+  ] : [];
+  const links = newsroom
+    ? [{ nav: 'wires', text: 'المصادر والوكالات' }, { nav: 'stories', text: 'التغطيات' }, { nav: 'bulletins', text: 'النشرات الإخبارية' }]
+    : [{ nav: 'programs', text: 'البرامج' }, { nav: 'guests', text: 'دليل الضيوف' }, { nav: 'calendar', text: 'جدول البث' }];
+
+  const remember = (id: string, queueScope: QueueScope) => {
+    try { if (resumeKey) window.sessionStorage.setItem(resumeKey, JSON.stringify({ selection: id, scope: queueScope })); } catch { /* storage is optional */ }
+  };
+  const select = (record: WorkRecord) => {
+    setSelection(record.id);
+    setAssistant(null);
+    setActivePanel('record');
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
+    }
+    remember(record.id, scope);
+  };
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    setLoadError('');
+    try { await dataStore.loadMoreCollection(collection); }
+    catch { setLoadError('تعذّر تحميل بقية السجلات. أعد المحاولة عند استقرار الاتصال.'); }
+    finally { setLoadingMore(false); }
+  };
+  const link = (href: string, text: string, className: string) => (
+    <a href={href} className={className} onClick={event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      onNavigate(href);
+    }}><span className="min-w-0 break-words">{text}</span><ArrowUpLeft size={15} className="shrink-0" aria-hidden="true" /></a>
+  );
+  const visible = (id: Panel) => activePanel === id ? '' : id === 'sources' ? 'hidden xl:block' : 'hidden lg:block';
+
+  return (
+    <div dir="rtl" className="min-w-0 space-y-4">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h1 className="text-xl font-bold sm:text-2xl">{title}</h1>
+          <p className="text-sm text-slate-600">{newsroom ? 'تابع الأخبار الجاري إعدادها وراجع النص ومصادره.' : 'تابع إعداد الحلقات من موجز الحلقة إلى الأسئلة والرانداون.'}</p>
+        </div>
+        {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', button)}
+      </header>
+      <nav aria-label="أجزاء مساحة الإعداد" className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 lg:hidden">
+        {panels.map(item => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
+          onClick={() => setActivePanel(item.id)}
+          className={`min-h-11 rounded-lg px-1 text-xs font-semibold sm:text-sm ${item.id === activePanel ? 'bg-blue-700 text-white' : 'text-slate-700'}`}>
+          {item.label}
+        </button>)}
+      </nav>
+      <div className="grid items-start gap-3 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.4fr)] xl:grid-cols-[minmax(16rem,0.95fr)_minmax(0,1.55fr)_minmax(12rem,0.7fr)]">
+        <section className={`${panel} ${visible('queue')}`} aria-labelledby="prep-queue">
+          <div className="space-y-3 border-b border-slate-200 p-3">
+            <h2 id="prep-queue" className="font-bold text-slate-900">قائمة العمل</h2>
+            <div role="group" aria-label="نطاق قائمة العمل" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+              {(['mine', 'available'] as const).map(value => <button key={value} aria-pressed={scope === value} type="button"
+                className={`min-h-11 rounded-lg px-2 text-xs font-semibold ${scope === value ? 'border border-blue-200 bg-white text-blue-800' : 'text-slate-700'}`}
+                onClick={() => { setScope(value); setStatus(''); setPage(0); setAssistant(null); remember(selection, value); }}>
+                {value === 'mine' ? 'عملي' : 'العمل المتاح لي'}
+              </button>)}
+            </div>
+            <button type="button" aria-pressed={todayOnly} onClick={() => { setTodayOnly(value => !value); setPage(0); }}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-2 text-start text-xs text-slate-700 hover:bg-slate-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">
+              {newsroom ? 'تحديثات اليوم' : 'حلقات اليوم'}<Badge size="sm">{todayCount}</Badge>
+            </button>
+            <label className="relative block">
+              <span className="sr-only">{newsroom ? 'ابحث في الأخبار' : 'ابحث في الحلقات'}</span>
+              <Search size={16} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" />
+              <input className={`${input} ps-9`} type="search" placeholder={newsroom ? 'عنوان الخبر أو تصنيفه' : 'اسم الحلقة أو البرنامج'}
+                value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} />
+            </label>
+            {stationOptions.length > 1 && <label className="grid gap-1 text-xs font-semibold text-slate-700">
+              المحطة
+              <select className={input} value={stationId} onChange={e => { setStationId(e.target.value); setPage(0); }}>
+                <option value="">كل المحطات المتاحة</option>
+                {stationOptions.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+              </select>
+            </label>}
+            <label className="grid gap-1 text-xs font-semibold text-slate-700">
+              حالة العمل
+              <select className={input} value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}>
+                <option value="">جميع الحالات</option>
+                {statuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          {filtered.length ? <ul className="divide-y divide-slate-200">
+            {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(item => (
+              <li key={item.id}>
+                <button type="button" aria-pressed={item.id === selected?.id} onClick={() => select(item)}
+                  className={`grid min-h-14 w-full min-w-0 gap-1 px-3 py-2.5 text-start ${item.id === selected?.id ? 'bg-blue-50 text-blue-900' : 'text-slate-900 hover:bg-slate-50'}`}>
+                  <span className="break-words text-sm font-semibold">{item.title || 'بدون عنوان'}</span>
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                    <Badge size="sm">{item.statusLabel}</Badge>
+                    {item.detail && <span className="break-words">{item.detail}</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul> : <p className="p-4 text-sm text-slate-600">{query || status || stationId || todayOnly ? 'لا توجد نتائج مطابقة. غيّر البحث أو عوامل التصفية.' : 'لا توجد أعمال مفتوحة في هذا النطاق.'}</p>}
+          {lastPage > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-3 text-xs">
+            <button type="button" className={`${button} disabled:opacity-50`} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>السابق</button>
+            <span aria-live="polite">{currentPage + 1} / {lastPage + 1}</span>
+            <button type="button" className={`${button} disabled:opacity-50`} disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>التالي</button>
+          </div>}
+          {(loadError || dataStore.collectionHasMore(collection)) && <div className="space-y-2 border-t border-slate-200 p-3">
+            {loadError && <p role="status" className="text-sm text-slate-700">{loadError}</p>}
+            <button className={button} type="button" disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? 'جارٍ تحميل السجلات…' : 'تحميل سجلات إضافية'}
+            </button>
+          </div>}
+        </section>
+        <section className={`${panel} ${visible('record')}`} aria-labelledby="prep-record">
+          <h2 id="prep-record" ref={reviewTitle} tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">المراجعة</h2>
+          {selected ? <div className="space-y-4 p-4">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <Badge size="sm" variant="primary">{selected.statusLabel}</Badge>
+                {selected.day && <time dateTime={selected.day}>{arabicDate(selected.day)}</time>}
+                {selected.detail && <span className="break-words">{selected.detail}</span>}
+              </div>
+              <h3 className="break-words text-xl font-bold text-slate-900">{selected.title || 'بدون عنوان'}</h3>
+              <p className="whitespace-pre-line break-words text-sm leading-relaxed text-slate-700">
+                {plainText(article?.summary || episode?.description || '') || (newsroom ? 'لم يُكتب ملخص الخبر بعد.' : 'لم يُكتب موجز الحلقة بعد.')}
+              </p>
+            </div>
+            {episode && <dl className="flex flex-wrap gap-4 border-y border-slate-200 py-3 text-sm">
+              {[['الضيوف', episode.guests?.length || 0], ['الأسئلة', episode.questions?.length || 0],
+                ['فقرات الرانداون', (episode.rundown ?? episode.rundownSegments)?.length || 0]].map(([label, count]) => (
+                <div key={label} className="min-w-20">
+                  <dt className="text-xs text-slate-600">{label}</dt><dd className="font-semibold tabular-nums text-slate-900">{count}</dd>
+                </div>
+              ))}
+            </dl>}
+            <div className="flex flex-wrap gap-2">
+              {canOpenSelected && link(selected.href, newsroom ? 'فتح محرر الخبر' : 'فتح مساحة الحلقة', 'inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800')}
+              {canAsk && (article ? [{ mode: 'IDEAS', label: 'اقتراح زوايا' }, { mode: 'PROOFREAD', label: 'مراجعة النص' }]
+                : [{ mode: 'QUESTIONS', label: 'اقتراح أسئلة' }, { mode: 'GUESTS', label: 'اقتراح ضيوف' }])
+                .map(({ mode, label }) => <button key={mode} className={button} type="button"
+                  onClick={() => saved && setAssistant({ id: selected.id, mode: mode as Mode, revision: saved.v })}>
+                  <Sparkles size={16} aria-hidden="true" />{label}
+                </button>)}
+            </div>
+            {!saved && <p className="text-xs text-slate-600">تُتاح اقتراحات المساعد بعد تأكيد حفظ السجل.</p>}
+            {assistant?.id === selected.id && assistant.revision !== saved?.v && (
+              <p role="status" className="text-sm text-slate-700">تغيّرت نسخة السجل. افتح المساعدة من جديد للنسخة الحالية.</p>
+            )}
+            {assistant?.id === selected.id && assistant.revision === saved?.v && canAsk && <AiNewsCoPilotModal key={`${selected.id}:${saved?.v}:${assistant.mode}`}
+              isOpen onClose={() => setAssistant(null)} planningOnly={!newsroom} initialMode={assistant.mode}
+              currentTitle={selected.title} currentSummary={article?.summary || episode?.description}
+              currentContent={article?.content} currentShortTitle={article?.shortTitle}
+              readinessDraftId={savedDraft ? article.id : undefined} readinessSavedAt={savedDraft ? article.updatedAt : undefined} />}
+          </div> : (
+            <div className="grid min-h-56 place-content-center justify-items-center gap-2 p-5 text-center text-sm text-slate-700">
+              {newsroom ? <FileText size={24} className="text-blue-700" aria-hidden="true" /> : <Tv size={24} className="text-blue-700" aria-hidden="true" />}
+              <p>{newsroom ? 'اختر خبرًا لمراجعة ملخصه ومصادره.' : 'اختر حلقة لمراجعة موجزها ومكوّنات الإعداد.'}</p>
+            </div>
+          )}
+        </section>
+        <aside aria-labelledby="prep-sources" className={`${panel} ${activePanel === 'sources' ? '' : 'hidden'} lg:col-span-2 lg:block xl:col-span-1`}>
+          <h2 id="prep-sources" className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{newsroom ? 'المصادر والسياق' : 'مراجع الإعداد'}</h2>
+          <div className="space-y-3 p-3">
+            {related.some(Boolean) ? <ul className="space-y-1">
+              {related.map(item => item && <li key={item.href}>
+                {item.detail && <p className="text-xs text-slate-600">{item.detail}</p>}
+                {link(item.href, item.text, 'inline-flex min-h-11 min-w-0 items-center gap-2 px-1 text-start text-sm font-semibold text-blue-700 hover:underline')}
+              </li>)}
+            </ul> : <p className="text-sm text-slate-600">{selected ? 'لا توجد روابط مرجعية متاحة لهذا السجل.' : 'تظهر الروابط المرجعية هنا عند اختيار سجل.'}</p>}
+            {opens('wires') && incoming.length > 0 && <div className="space-y-1 border-t border-slate-200 pt-3">
+              <h3 className="text-sm font-semibold text-slate-900">وصل حديثًا من المصادر</h3>
+              <ul className="divide-y divide-slate-200">
+                {incoming.map(item => <li key={item.id} className="py-2">
+                  {link(`/wires/${encodeURIComponent(item.id)}`, item.title, 'inline-flex min-h-11 min-w-0 items-center gap-1 text-sm font-semibold text-blue-700 hover:underline')}
+                  <p className="text-xs text-slate-600">{item.sourceName}</p>
+                </li>)}
+              </ul>
+            </div>}
+            <ul className="flex flex-wrap gap-1 border-t border-slate-200 pt-3 xl:block">
+              {links.filter(item => opens(item.nav)).map(item => <li key={item.nav}>
+                {link(`/${item.nav}`, item.text, 'inline-flex min-h-11 min-w-0 items-center gap-2 px-2 text-sm font-semibold text-blue-700 hover:underline')}
+              </li>)}
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

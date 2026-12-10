@@ -40,8 +40,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   };
 
   const domainItems: Record<string, NavItem> = {
-    newsroom: { id: 'news', label: 'الأخبار', Icon: Newspaper, match: ['news', 'news-editor', 'breaking', 'wires', 'monitor-room', 'stories', 'diary'] },
-    programs: { id: 'episodes', label: 'الحلقات', Icon: Tv, match: ['episodes', 'episode-workspace', 'programs', 'program-detail', 'calendar', 'guests'] },
+    newsroom: { id: 'news', label: 'الأخبار', Icon: Newspaper, match: ['news', 'news-preparation', 'news-editor', 'breaking', 'wires', 'monitor-room', 'stories', 'diary'] },
+    programs: { id: 'episodes', label: 'الحلقات', Icon: Tv, match: ['episodes', 'programmes-preparation', 'episode-workspace', 'programs', 'program-detail', 'calendar', 'guests'] },
     air: { id: 'on-air', label: 'الهواء', Icon: Radio, match: ['on-air', 'studio-screen', 'wallboard', 'bulletins'] },
     resources: { id: 'media', label: 'الوسائط', Icon: Film, match: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   };

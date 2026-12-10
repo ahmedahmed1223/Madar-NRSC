@@ -48,7 +48,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { CgNewsroomView, WorkFocusView, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, PreparationStudioView, WorkFocusView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -1186,6 +1186,19 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onSelectNews={(id) => handleEditNewsClick(id)}
                 onSelectEpisode={handleSelectEpisode}
                 onCreateNewsForStory={handleCreateNewsForStory}
+              />
+            )}
+            {(activeNav === 'news-preparation' || activeNav === 'programmes-preparation') && (
+              <PreparationStudioView
+                kind={activeNav === 'news-preparation' ? 'news' : 'programmes'}
+                user={currentUser}
+                databaseId={draftDatabase}
+                news={newsList}
+                stories={stories}
+                wires={wires}
+                episodes={episodes}
+                programs={programs}
+                onNavigate={openLink}
               />
             )}
             {activeNav === 'news' && renderNewsDesk('ALL')}

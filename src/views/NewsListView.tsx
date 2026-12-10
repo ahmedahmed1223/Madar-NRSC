@@ -7,6 +7,7 @@ import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewB
 import { useLiveData } from '../hooks/useLiveData';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
 import { useNewsListPreferences } from '../hooks/useNewsListPreferences';
 import { useWorkContext } from '../hooks/useWorkContext';
 import { workContextPage, type WorkContext } from '../shared/workContext';
@@ -31,7 +32,7 @@ import { stationName, stationsOf } from '../shared/stations';
 import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen } from 'lucide-react';
+import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -414,7 +415,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {initialTab !== 'BREAKING' && RbacService.canOpenScreen(currentUser, 'news-preparation') && (
+            <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-slate-50">
+              <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للأخبار
+            </button>
+          )}
           {can('news.create') && <button
             type="button"
             data-tour="news-create"

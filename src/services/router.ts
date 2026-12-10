@@ -188,6 +188,8 @@ const TITLES: Record<string, string> = {
   'monitor-room': 'غرفة المراقبة',
   news: 'الأخبار',
   'news-editor': 'محرر الخبر',
+  'news-preparation': 'الإعداد الذكي للأخبار',
+  'programmes-preparation': 'الإعداد الذكي للبرامج',
   breaking: 'العاجل والجرافيك',
   bulletins: 'النشرات',
   stories: 'التغطيات',

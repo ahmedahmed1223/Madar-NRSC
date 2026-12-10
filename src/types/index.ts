@@ -202,6 +202,7 @@ export interface NewsItem {
   messageOrigin?: import('../shared/messageActions').MessageActionOrigin;
   id: string;
   storyId?: string; // Optional link to a parent Story
+  stationId?: string;
   title: string;
   shortTitle: string;
   slug: string;
@@ -300,6 +301,7 @@ export interface ProgramType {
 
 export interface Program {
   id: string;
+  stationId?: string;
   name: string;
   shortName: string;
   description: string;
@@ -436,6 +438,7 @@ export interface EpisodeGuest {
 
 export interface Episode {
   id: string;
+  stationId?: string;
   programId: string;
   programName?: string;
   seasonNumber: number;

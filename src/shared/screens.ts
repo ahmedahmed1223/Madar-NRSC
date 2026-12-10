@@ -30,6 +30,8 @@ const PARENT_SCREEN: Record<string, string> = {
   'media-projects': 'media',
   'work-log': 'tasks',
   'news-editor': 'news',
+  'news-preparation': 'news',
+  'programmes-preparation': 'episodes',
   wallboard: 'news',
   'monitor-room': 'wires',
   'episode-workspace': 'episodes',
