@@ -116,18 +116,19 @@ test('a failed filter save keeps its draft and offline mutations are disabled', 
   await close();
 });
 
-test('a saved news filter restores its optional columns without resetting the page-size preference', async ({ browser }) => {
+test('two personal news views restore their filters, columns and density', async ({ browser }) => {
   const { page, errors } = await signIn(browser, 'editor@akhbar.tv', {
     viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
   });
   const search = page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true });
   const choices = page.getByLabel('الفلاتر المحفوظة', { exact: true });
   const columns = page.getByRole('group', { name: 'أعمدة الأخبار الاختيارية' });
+  const density = page.getByRole('combobox', { name: 'كثافة قائمة الأخبار', exact: true });
   const category = columns.getByRole('checkbox', { name: 'القسم', exact: true });
   const priority = columns.getByRole('checkbox', { name: 'الأولوية', exact: true });
   const categoryHeader = page.getByRole('columnheader', { name: 'القسم', exact: true });
   const priorityHeader = page.getByRole('columnheader', { name: 'الأولوية', exact: true });
-  const details = page.getByText('عرض القائمة: عدد النتائج والأعمدة', { exact: true });
+  const details = page.getByText('عرض القائمة', { exact: true });
   const dialog = page.getByRole('dialog');
   const save = async (name: string) => {
     await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
@@ -139,23 +140,31 @@ test('a saved news filter restores its optional columns without resetting the pa
   const advanced = page.locator('button[aria-controls="news-advanced-filters"]');
   if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
   await details.click();
+  const row = page.locator('tr[data-news-id]').first();
+  await expect(row).toBeVisible();
+  const standardHeight = (await row.boundingBox())!.height;
+  await density.selectOption('compact');
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeLessThan(standardHeight);
   await priority.uncheck();
   await search.fill('صباح');
   await save('عرض أعمدة الصباح');
   await priority.check();
   await category.uncheck();
+  await density.selectOption('standard');
   await search.fill('مساء');
   await save('عرض أعمدة المساء');
   await page.getByLabel('نتائج الصفحة', { exact: true }).selectOption('25');
 
   await choices.selectOption({ label: 'عرض أعمدة الصباح' });
   await expect(search).toHaveValue('صباح');
+  await expect(density).toHaveValue('compact');
   await expect(category).toBeChecked();
   await expect(priority).not.toBeChecked();
   await expect(categoryHeader).toBeVisible();
   await expect(priorityHeader).toHaveCount(0);
   await choices.selectOption({ label: 'عرض أعمدة المساء' });
   await expect(search).toHaveValue('مساء');
+  await expect(density).toHaveValue('standard');
   await expect(category).not.toBeChecked();
   await expect(priority).toBeChecked();
   await expect(categoryHeader).toHaveCount(0);
@@ -165,7 +174,37 @@ test('a saved news filter restores its optional columns without resetting the pa
   await page.getByRole('button', { name: 'استعادة عرض القائمة الافتراضي', exact: true }).click();
   await expect(category).toBeChecked();
   await expect(priority).toBeChecked();
-  await expect(choices.locator('option').filter({ hasText: /^عرض أعمدة / })).toHaveCount(2);
+  await expect(density).toHaveValue('standard');
+  await expect(search).toHaveValue('مساء');
+
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
+  await details.click();
+  await page.getByLabel('نتائج الصفحة', { exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(density).toBeFocused();
+  expect((await density.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('ArrowDown');
+  await expect(density).toHaveValue('compact');
+  await choices.selectOption({ label: 'عرض أعمدة الصباح' });
+  await expect(search).toHaveValue('صباح');
+  await expect(density).toHaveValue('compact');
+  await expect(category).toBeChecked();
+  await expect(priority).not.toBeChecked();
+  await choices.selectOption({ label: 'عرض أعمدة المساء' });
+  await expect(search).toHaveValue('مساء');
+  await expect(density).toHaveValue('standard');
+  await expect(priority).toBeChecked();
+  await expect(category).not.toBeChecked();
+
+  await search.fill('');
+  await expect(row).toBeVisible();
+  const actions = row.getByRole('cell').last();
+  const actionPadding = await actions.evaluate(cell => getComputedStyle(cell).paddingBlock);
+  await density.selectOption('compact');
+  await expect(actions).toHaveCSS('padding-block', actionPadding);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.context().close();
   expect(errors).toEqual([]);
 });

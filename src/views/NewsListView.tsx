@@ -532,6 +532,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             onPriorityChange={setSelectedPriority}
             preferences={listPreferences}
             onPageSizeChange={size => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: size }); setPage(0); }}
+            onDensityChange={density => saveListPreferences({ ...listPreferences, density })}
             onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
             onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
           />
@@ -554,7 +555,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
       <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
         <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={{ ...listDefinition, columns: listPreferences.columns }}
+        definition={{ ...listDefinition, columns: listPreferences.columns, density: listPreferences.density }}
         onApply={filter => {
           setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
           setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
@@ -563,7 +564,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           setFromDate(filter.fromDate); setToDate(filter.toDate);
           const savedSort = newsSortOf(filter);
           if (savedSort) setSort(savedSort);
-          if (filter.columns !== undefined) saveListPreferences({ ...listPreferences, columns: filter.columns });
+          if (filter.columns !== undefined || filter.density !== undefined) saveListPreferences({
+            ...listPreferences,
+            columns: filter.columns ?? listPreferences.columns,
+            density: filter.density ?? listPreferences.density,
+          });
           setPage(0); setSelectedIds([]); anchorRef.current = undefined;
         }} />
           <ExportMenu
@@ -729,7 +734,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <SizedTable preference="news" className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" data-density={listPreferences.density} className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">

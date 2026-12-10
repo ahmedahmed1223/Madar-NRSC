@@ -249,4 +249,15 @@
       padding-block: 0.5rem;
     }
   }
+
+  .workspace-dense-table[data-density='compact'] > tbody > tr > td:not([colspan]) {
+    padding-block: 0.25rem;
+  }
+
+  @media (width < 40rem) {
+    /* Mobile selection and action cells already use their buttons' tap height. */
+    .workspace-dense-table[data-density='compact'] > tbody > tr > td:not([colspan]):is(:first-child, :last-child) {
+      padding-block: 0;
+    }
+  }
 }

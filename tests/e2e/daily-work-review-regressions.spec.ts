@@ -9,7 +9,7 @@ test('manual pagination replaces the previously restored anchor', async ({ brows
   expect((await response.json()).results.every((result: any) => result.ok)).toBe(true);
   await openNav(page, 'الأخبار');
   await page.locator('[aria-controls="news-advanced-filters"]').click();
-  await page.getByText('عرض القائمة: عدد النتائج والأعمدة', { exact: true }).click();
+  await page.getByText('عرض القائمة', { exact: true }).click();
   await page.getByLabel('نتائج الصفحة', { exact: true }).selectOption('10');
   await page.locator('button[title="تحرير الخبر"]').first().click();
   await openNav(page, 'الأخبار');
