@@ -127,17 +127,17 @@ it('checks only a reviewed OpenAI vault credential and rejects stale or cross-se
     await loginAgent(server.app, 'admin@akhbar.tv');
     const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
     const binding = { userId: session.userId, sessionId: session.id, databaseId: server.db.dbId };
-    const initial = readAiVaultMetadata(server.db, binding, () => true);
-    if (initial.kind !== 'ready') throw new Error('Test vault unavailable');
-    const installed = changeAiVault(server.db, binding, () => true, {
-      action: 'create', provider: 'openai', expectedVersion: initial.version, secret: vaultSecret,
-    });
-    if (installed.kind !== 'ready') throw new Error('Test profile missing');
-    const [profile] = installed.profiles;
-    const config = { ...server.config, aiCopilotVaultProfiles: { openai: profile.id } };
+    const config = { ...server.config, aiCopilotVaultProfiles: {} };
     const app = createApp(server.db, config).app;
     const admin = await loginAgent(app, 'admin@akhbar.tv');
     const sessionsBefore = new Set(server.db.listSessions(new Date().toISOString()).map(item => item.id));
+    const initial = readAiVaultMetadata(server.db, binding, () => true);
+    if (initial.kind !== 'ready') throw new Error('Test vault unavailable');
+    const installed = changeAiVault(server.db, binding, () => true, {
+      action: 'create', provider: 'openai',name:'فحص OpenAI',purpose:'provider-check',scopes:['system-admin'],selected:true, expectedVersion: initial.version, secret: vaultSecret,
+    });
+    if (installed.kind !== 'ready') throw new Error('Test profile missing');
+    const [profile] = installed.profiles;
     const other = await loginAgent(app, 'admin@akhbar.tv');
     const otherSession = server.db.listSessions(new Date().toISOString()).find(item => !sessionsBefore.has(item.id))!;
     const editor = await loginAgent(app, 'editor@akhbar.tv');
@@ -229,11 +229,11 @@ it.each([
     const initial = readAiVaultMetadata(server.db, binding, () => true);
     if (initial.kind !== 'ready') throw new Error('Fixture vault unavailable');
     const installed = changeAiVault(server.db, binding, () => true, {
-      action: 'create', provider: fixture.provider, expectedVersion: initial.version, secret,
+      action: 'create', provider: fixture.provider,name:'فحص '+fixture.provider,purpose:'provider-check',scopes:['system-admin'],selected:true, expectedVersion: initial.version, secret,
     });
     if (installed.kind !== 'ready') throw new Error('Fixture vault could not be seeded');
     const [profile] = installed.profiles;
-    const app = createApp(server.db, { ...server.config, aiCopilotVaultProfiles: { [fixture.provider]: profile.id } }).app;
+    const app = createApp(server.db, { ...server.config, aiCopilotVaultProfiles: {} }).app;
     const admin = await loginAgent(app, 'admin@akhbar.tv');
     const editor = await loginAgent(app, 'editor@akhbar.tv');
     const check = '/api/v1/admin/ai/providers/' + fixture.provider + '/check';

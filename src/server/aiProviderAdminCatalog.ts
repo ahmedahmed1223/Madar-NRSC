@@ -7,6 +7,8 @@ type Actor = Pick<AuthContext, 'can'> & {
 type Settings = Pick<AppConfig, (typeof AI_PROVIDERS)[number] | 'defaultAiProvider'> &
   Partial<Pick<AppConfig, 'aiCopilotVaultProfiles'>>;
 type StorageAvailability = { hasStoredSecretsEncryption(): boolean };
+type VaultSelection = { profiles: readonly {id:string;provider:typeof AI_PROVIDERS[number];purpose:'copilot'|'provider-check';state:'active'|'revoked'}[];
+  selected:Readonly<Record<string,string|null>> };
 
 const planned = [
   { id: 'anthropic', kind: 'hosted' },
@@ -30,7 +32,7 @@ function allowed(auth: Actor): boolean {
 /** Safe provider projection. Its caller supplies a current authenticated context.
  * This projection inspects configured presence and encryption availability.
  */
-export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage: StorageAvailability, filter: unknown = {}) {
+export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage: StorageAvailability, filter: unknown = {}, vault?:VaultSelection) {
   if (!allowed(auth)) return { kind: 'forbidden' as const };
   if (!filter || typeof filter !== 'object' || Array.isArray(filter) ||
       Object.keys(filter).some((key) => key !== 'id' && key !== 'kind')) return { kind: 'not-found' as const };
@@ -46,13 +48,18 @@ export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage:
   const configured = new Set(AI_PROVIDERS.filter((id) => Boolean(config[id].apiKey)));
   const defaultProvider = config.defaultAiProvider;
   const selected = config.aiCopilotVaultProfiles;
-  const managedCredentialsEnabled = AI_PROVIDERS.some(id => selected?.[id]);
+  const selectedProfile=(provider:typeof AI_PROVIDERS[number],purpose:'copilot'|'provider-check')=>{
+    const key=provider+':'+purpose;
+    const id=vault?.selected[key]===undefined?(purpose==='copilot'?selected?.[provider]:undefined):vault.selected[key]??undefined;
+    return id?vault?.profiles.find(profile=>profile.id===id&&profile.provider===provider&&profile.purpose===purpose&&profile.state==='active'):undefined;
+  };
+  const managedCredentialsEnabled = AI_PROVIDERS.some(id => !!selectedProfile(id,'copilot'));
   const providers = matches.map((row) => {
     if (row.adapter === 'planned') {
       return { id: row.id, kind: row.kind, adapter: row.adapter,
         credentialSource: 'none' as const, state: 'adapter-unavailable' as const };
     }
-    if (selected?.[row.id]) {
+    if (selectedProfile(row.id,'copilot')) {
       return { id: row.id, kind: row.kind, adapter: row.adapter, credentialSource: 'managed-vault' as const,
         state: 'vault-selected' as const };
     }
@@ -62,7 +69,7 @@ export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage:
       state: present ? 'configured-unverified' as const : 'not-configured' as const };
   });
   return { kind: 'ready' as const, data: {
-    defaultProvider: defaultProvider && (configured.has(defaultProvider) || selected?.[defaultProvider])
+    defaultProvider: defaultProvider && (configured.has(defaultProvider) || selectedProfile(defaultProvider,'copilot'))
       ? defaultProvider : null,
     storageEncryption: storage.hasStoredSecretsEncryption() ? 'configured' as const : 'not-configured' as const,
     managedCredentialsEnabled,

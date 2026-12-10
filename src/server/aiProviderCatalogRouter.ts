@@ -21,9 +21,18 @@ const confirmation = revocation.extend(reviewFields);
 const create = z.strictObject({
   action: z.literal('create'),
   provider: z.enum(AI_PROVIDERS),
+  name: z.string().trim().min(2).max(80).default('مرجع مزوّد'),
+  purpose: z.enum(['copilot','provider-check']).default('copilot'),
+  scopes: z.array(z.enum(['newsroom','programmes','system-admin'])).min(1).max(2).default(['newsroom','programmes']),
+  selected: z.boolean().default(false),
   expectedVersion: digest,
 });
+const configure = revocation.extend({
+  action: z.literal('configure'), name: z.string().trim().min(2).max(80), purpose: z.enum(['copilot','provider-check']),
+  scopes: z.array(z.enum(['newsroom','programmes','system-admin'])).min(1).max(2), selected: z.boolean(),
+});
 const rotate = revocation.extend({ action: z.literal('rotate') });
+const configureConfirmation = configure.extend(reviewFields);
 const secret = z.string().min(8).max(512).refine(value => !/[^\x21-\x7e]/.test(value));
 const credential = z.discriminatedUnion('action', [create, rotate]);
 const credentialConfirmation = z.discriminatedUnion('action', [
@@ -31,8 +40,9 @@ const credentialConfirmation = z.discriminatedUnion('action', [
   rotate.extend({ ...reviewFields, secret }),
 ]);
 
-type Intent = (z.infer<typeof revocation> & {action: 'revoke'}) | z.infer<typeof credential>;
-type Confirmation = (z.infer<typeof confirmation> & {action: 'revoke'}) | z.infer<typeof credentialConfirmation>;
+type Intent = (z.infer<typeof revocation> & {action: 'revoke'}) | z.infer<typeof credential> | z.infer<typeof configure>;
+type Confirmation = (z.infer<typeof confirmation> & {action: 'revoke'}) | z.infer<typeof credentialConfirmation> |
+  z.infer<typeof configureConfirmation>;
 
 const errors = {
   FORBIDDEN: { status: 403, error: 'لا تملك صلاحية إدارة مراجع اتصال الذكاء الاصطناعي' },
@@ -47,6 +57,11 @@ const errors = {
 } as const;
 
 type ErrorCode = keyof typeof errors;
+function validPurposeScope(input:{purpose:'copilot'|'provider-check';scopes:('newsroom'|'programmes'|'system-admin')[]}){
+  return input.purpose==='copilot'
+    ? input.scopes.length>0&&input.scopes.length<=2&&new Set(input.scopes).size===input.scopes.length&&input.scopes.every(scope=>scope==='newsroom'||scope==='programmes')
+    : input.scopes.length===1&&input.scopes[0]==='system-admin';
+}
 
 function fail(res: Response, code: ErrorCode) {
   const { status, error } = errors[code];
@@ -68,8 +83,7 @@ function snapshot(db: NewsroomDatabase, config: AppConfig, initial: AuthContext)
   const projection = inspectAiProviderCatalog(actor, config, db);
   if (projection.kind === 'forbidden') return { kind: 'forbidden' } as const;
   if (projection.kind !== 'ready') return { kind: 'unavailable' } as const;
-  const databaseId = db.getMeta('db_id');
-  if (!databaseId) return { kind: 'unavailable' } as const;
+  const databaseId = db.dbId;
 
   const binding = { userId: initial.user.id, sessionId: initial.sessionId, databaseId };
   let catalog: ReturnType<typeof inspectAiProviderCatalog> | undefined;
@@ -80,7 +94,9 @@ function snapshot(db: NewsroomDatabase, config: AppConfig, initial: AuthContext)
   });
   if (vault.kind === 'forbidden' || catalog?.kind === 'forbidden') return { kind: 'forbidden' } as const;
   if (vault.kind !== 'ready' || catalog?.kind !== 'ready') return { kind: 'unavailable' } as const;
-  return { kind: 'ready', binding, data: { ...catalog.data, version: vault.version, profiles: vault.profiles } } as const;
+  const projected=inspectAiProviderCatalog(actor,config,db,{},vault);
+  if(projected.kind!=='ready')return {kind:projected.kind} as const;
+  return { kind: 'ready', binding, data: { ...projected.data, version: vault.version, profiles: vault.profiles, selected:vault.selected } } as const;
 }
 
 type Catalog = Extract<ReturnType<typeof snapshot>, {kind: 'ready'}>['data'];
@@ -89,12 +105,18 @@ function reviewTarget(catalog: Catalog, input: Intent) {
   if (catalog.version !== input.expectedVersion) return { code: 'AI_PROVIDER_VERSION_CHANGED' } as const;
   if (input.action === 'create') {
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify(['ai-provider-credential-v1', input.action, catalog.version, input.provider]))
+      .update(JSON.stringify(['ai-provider-credential-v2', input.action, catalog.version, input.provider,input.name,input.purpose,input.scopes,input.selected]))
       .digest('hex');
     return { provider: input.provider, profile: undefined, fingerprint };
   }
   const profile = catalog.profiles.find(value => value.id === input.profileId);
   if (profile?.state !== 'active') return { code: 'AI_PROVIDER_PROFILE_UNAVAILABLE' } as const;
+  if(input.action==='configure'){
+    const {id: _id,...current}=profile;
+    const fingerprint=createHash('sha256').update(JSON.stringify(['ai-provider-configure-v1',catalog.version,profile.id,current,
+      input.name,input.purpose,input.scopes,input.selected])).digest('hex');
+    return {provider:profile.provider,profile,fingerprint};
+  }
   const domain = input.action === 'revoke' ? 'ai-provider-revocation-v1' : 'ai-provider-rotation-v1';
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([domain, catalog.version, profile.id, profile.provider, profile.revision]))
@@ -153,9 +175,11 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig)
 
     const expectedVersion = current.data.version;
     const change = input.action === 'create'
-      ? { action: input.action, provider: input.provider, secret: input.secret, expectedVersion }
+      ? { action: input.action, provider: input.provider, name:input.name,purpose:input.purpose,scopes:input.scopes,selected:input.selected,secret: input.secret, expectedVersion }
       : input.action === 'rotate'
         ? { action: input.action, id: input.profileId, secret: input.secret, expectedVersion }
+        : input.action==='configure'
+          ? {action:input.action,id:input.profileId,name:input.name,purpose:input.purpose,scopes:input.scopes,selected:input.selected,expectedVersion}
         : { action: input.action, id: input.profileId, expectedVersion };
     const changed = changeAiVault(db, current.binding, (actor, action) =>
       action === input.action && sameScope(actor, initial) && expiresAt > Date.now(), change);
@@ -177,7 +201,7 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig)
       throw new Error('Vault did not return the reviewed change');
     }
     return { data: {
-      action: input.action, version: changed.version, profile, managedCredentialsEnabled: current.data.managedCredentialsEnabled,
+      action: input.action, version: changed.version, profile, selected:changed.selected, managedCredentialsEnabled: current.data.managedCredentialsEnabled,
     } } as const;
   }
 
@@ -225,14 +249,26 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig)
 
   router.post('/preview-credential', ...guard, (req, res) => {
     const input = credential.safeParse(req.body);
-    if (!input.success || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    if (!input.success || (input.data.action==='create'&&!validPurposeScope(input.data)) || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
     return preview(res, req.auth!, input.data);
   });
 
   router.post('/apply-credential', ...guard, (req, res) => {
     const input = credentialConfirmation.safeParse(req.body);
-    if (!input.success || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    if (!input.success || (input.data.action==='create'&&!validPurposeScope(input.data)) || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
     return apply(res, req.auth!, input.data);
+  });
+
+  router.post('/preview-configuration', ...guard, (req,res)=>{
+    const input=configure.safeParse(req.body);
+    if(!input.success||!validPurposeScope(input.data)||Object.keys(req.query).length>0)return fail(res,'AI_PROVIDER_CATALOG_INVALID');
+    return preview(res,req.auth!,input.data);
+  });
+
+  router.post('/apply-configuration', ...guard, (req,res)=>{
+    const input=configureConfirmation.safeParse(req.body);
+    if(!input.success||!validPurposeScope(input.data)||Object.keys(req.query).length>0)return fail(res,'AI_PROVIDER_CATALOG_INVALID');
+    return apply(res,req.auth!,input.data);
   });
 
   return router;

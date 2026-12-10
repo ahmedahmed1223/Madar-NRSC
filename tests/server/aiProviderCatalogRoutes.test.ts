@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
-import { AI_VAULT_REGISTRY, changeAiVault, readAiVaultMetadata } from '../../src/server/aiCredentialVault';
+import { AI_VAULT_REGISTRY, changeAiVault, readAiVaultMetadata, getAiVaultPin } from '../../src/server/aiCredentialVault';
 import { buildAuthContext } from '../../src/server/auth';
 import { inspectAiProviderCatalog } from '../../src/server/aiProviderAdminCatalog';
 import { mutateAiVaultEnvelope } from '../../src/server/storedSecrets';
@@ -165,6 +165,67 @@ it('fails closed when the vault metadata cannot be verified', async () => {
   } finally { server.close(); }
 });
 
+it('reviews purpose and scope selection for named references and refuses cross-purpose use', async () => {
+  const server = await createTestServer(enabled);
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const binding = { userId:session.userId,sessionId:session.id,databaseId:server.db.dbId };
+    const grant=()=>true as const;
+    const initial=ready(readAiVaultMetadata(server.db,binding,grant));
+    const first=ready(changeAiVault(server.db,binding,grant,{action:'create',provider:'openai',name:'مساعد الأخبار',purpose:'copilot',scopes:['newsroom'],selected:false,
+      expectedVersion:initial.version,secret:'newsroom-reference-synthetic-secret'}));
+    const second=ready(changeAiVault(server.db,binding,grant,{action:'create',provider:'openai',name:'فحص OpenAI',purpose:'provider-check',scopes:['system-admin'],selected:false,
+      expectedVersion:first.version,secret:'check-reference-synthetic-secret'}));
+    const [copilot,check]=second.profiles;
+    const profileRoute=base+'/preview-configuration';
+    const applyRoute=base+'/apply-configuration';
+    const input={action:'configure',profileId:copilot.id,expectedVersion:second.version,name:copilot.name,purpose:copilot.purpose,scopes:['programmes'],selected:true};
+    const review=(await admin.post(profileRoute).set(web).send(input).expect(200)).body.data;
+    const changed=await admin.post(applyRoute).set(web).send({...input,fingerprint:review.fingerprint,review:review.review}).expect(200);
+    expect(changed.body.data.profile).toMatchObject({id:copilot.id,name:'مساعد الأخبار',purpose:'copilot',scopes:['programmes']});
+    expect(changed.body.data.selected['openai:copilot']).toBe(copilot.id);
+    expect(getAiVaultPin(server.db,'openai','copilot','newsroom')).toBeUndefined();
+    expect(getAiVaultPin(server.db,'openai','copilot','programmes')?.profileId).toBe(copilot.id);
+    expect(getAiVaultPin(server.db,'openai','provider-check','system-admin')).toBeUndefined();
+
+    const latest=ready(readAiVaultMetadata(server.db,binding,grant));
+    const selectedCheck={action:'configure',profileId:check.id,expectedVersion:latest.version,name:check.name,purpose:check.purpose,scopes:check.scopes,selected:true};
+    const checkReview=(await admin.post(profileRoute).set(web).send(selectedCheck).expect(200)).body.data;
+    const applied=await admin.post(applyRoute).set(web).send({...selectedCheck,fingerprint:checkReview.fingerprint,review:checkReview.review}).expect(200);
+    expect(applied.body.data.selected).toMatchObject({'openai:copilot':copilot.id,'openai:provider-check':check.id});
+    expect(getAiVaultPin(server.db,'openai','provider-check','system-admin')?.profileId).toBe(check.id);
+    expect(getAiVaultPin(server.db,'openai','provider-check','newsroom')).toBeUndefined();
+    const listed=await admin.get(base).expect(200);
+    expect(listed.text).not.toMatch(/newsroom-reference-synthetic-secret|check-reference-synthetic-secret/);
+  } finally { server.close(); }
+});
+
+it('creates a named scoped reference only after the matching review is confirmed',async()=>{
+  const server=await createTestServer(enabled);
+  try{
+    const admin=await loginAgent(server.app,'admin@akhbar.tv');
+    const startResponse=await admin.get(base);
+    if(startResponse.status!==200)throw new Error('catalog read failed: '+startResponse.text);
+    const start=startResponse.body.data;
+    const input={action:'create',provider:'gemini',name:'مساعد البرامج',purpose:'copilot',scopes:['programmes'],selected:true,expectedVersion:start.version};
+    const previewResponse=await admin.post(base+'/preview-credential').set(web).send(input).expect(200);
+    expect(previewResponse.body.data).toMatchObject({action:'create',provider:'gemini',version:start.version});
+    expect(previewResponse.text).not.toMatch(/fixture-canary|apiKey|secret/i);
+    const saved=await admin.post(base+'/apply-credential').set(web).send({...input,fingerprint:previewResponse.body.data.fingerprint,
+      review:previewResponse.body.data.review,secret:'synthetic-programmes-reference-secret'}).expect(200);
+    expect(saved.body.data.profile).toMatchObject({provider:'gemini',name:'مساعد البرامج',purpose:'copilot',scopes:['programmes'],revision:1,state:'active'});
+    expect(saved.body.data.selected['gemini:copilot']).toBe(saved.body.data.profile.id);
+    expect(saved.text).not.toContain('synthetic-programmes-reference-secret');
+    expect(server.db.listCollection('auditLogs').filter(row=>row.d.targetId===saved.body.data.profile.id)
+      .map(row=>row.d.actionType)).toEqual(['AI_CREDENTIAL_CREATE']);
+    await admin.post(base+'/apply-credential').set(web).send({...input,scopes:['newsroom'],fingerprint:previewResponse.body.data.fingerprint,
+      review:previewResponse.body.data.review,secret:'synthetic-other-reference-secret'}).expect(409);
+    expect(getAiVaultPin(server.db,'gemini','copilot','programmes')?.profileId).toBe(saved.body.data.profile.id);
+    expect(getAiVaultPin(server.db,'gemini','copilot','newsroom')).toBeUndefined();
+  }finally{server.close();}
+});
+
 it('executes the signed review for one profile with current permission and audits the CAS exactly once', async () => {
   const server = await createTestServer(enabled);
   const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('Fixture must not access any provider'));
@@ -248,7 +309,7 @@ it('executes the signed review for one profile with current permission and audit
     expect(applied.body.data).toEqual({
       action: 'revoke', version: expect.stringMatching(/^[a-f0-9]{64}$/),
       profile: { ...profile, state: 'revoked', revision: profile.revision + 2, updatedAt: expect.any(String) },
-      managedCredentialsEnabled: false,
+      selected:{},managedCredentialsEnabled: false,
     });
     expect(applied.body.data.version).not.toBe(rotated.version);
     expect(applied.text).not.toMatch(/fixture-canary|proof|apiKey|credentialEnvelope|databaseId/);

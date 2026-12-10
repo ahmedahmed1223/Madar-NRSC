@@ -15,10 +15,10 @@ test('admin reviews exact provider metadata and refreshes after a conflicting re
     let attemptedOpenAiChecks = 0;
     const version = () => String(revision).repeat(64);
     const profile = () => ({
-      id: profileId, provider: 'openai', revision, state: revoked ? 'revoked' : 'active', updatedAt: '2026-11-20T12:00:00.000Z',
+      id: profileId, provider: 'openai',name:'مرجع OpenAI',purpose:'copilot',scopes:['newsroom','programmes'], revision, state: revoked ? 'revoked' : 'active', updatedAt: '2026-11-20T12:00:00.000Z',
       syntheticSecret: 'private-browser-canary',
     });
-    const sibling = { id: siblingId, provider: 'gemini', revision: 1, state: 'active', updatedAt: '2026-11-20T12:00:00.000Z' };
+    const sibling = { id: siblingId, provider: 'gemini',name:'مرجع Gemini',purpose:'copilot',scopes:['newsroom'], revision: 1, state: 'active', updatedAt: '2026-11-20T12:00:00.000Z' };
     const expiresAt = Date.now() + 120_000;
     const proof = 'c'.repeat(64);
     const fingerprint = 'a'.repeat(64);
@@ -32,7 +32,7 @@ test('admin reviews exact provider metadata and refreshes after a conflicting re
     await page.route('**' + endpoint, route => {
       reads++;
       return route.fulfill({ json: { success: true, data: {
-        version: version(), defaultProvider: 'openai', storageEncryption: 'configured', managedCredentialsEnabled: false,
+        version: version(), defaultProvider: 'openai', storageEncryption: 'configured', managedCredentialsEnabled: false,selected:{},
         providers: [
           { id: 'openai', kind: 'hosted', adapter: 'existing', credentialSource: 'server-environment', state: 'configured-unverified' },
           { id: 'gemini', kind: 'hosted', adapter: 'existing', credentialSource: 'none', state: 'not-configured' },

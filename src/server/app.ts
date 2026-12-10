@@ -1264,7 +1264,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   };
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const readyVaultProviders = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id]));
+    const readyVaultProviders = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id], 'newsroom') ||
+      getCopilotVaultPin(db,id,config.aiCopilotVaultProfiles[id],'programmes'));
     const auth = req.auth!;
     const station = COPILOT_MODES.some(mode => mayUseCopilot(auth, mode)) ? quotaNoticeStation(auth) : undefined;
     const status = getAiStatus(config, readyVaultProviders);
@@ -1314,13 +1315,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         const googleGrant = useGoogle ? googleAiGrant(db, config, auth.user.id) : null;
         if (useGoogle && !googleGrant) throw new HttpError(409, 'أعد ربط حساب Google من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
         const profileId = !useGoogle && selected && config.aiCopilotVaultProfiles[selected];
-        const pin = selected && profileId ? getCopilotVaultPin(db, selected, profileId) : undefined;
+        const pin = !useGoogle&&selected ? getCopilotVaultPin(db, selected, profileId, workspace ?? 'newsroom') : undefined;
         const credentialUnavailable = () =>
           new HttpError(503, 'تعذّر التحقق من مرجع اتصال المزوّد المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
         const credentialChanged = () =>
           new HttpError(409, 'تغيّر مرجع اتصال المزوّد أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
-        if (profileId && !pin) throw credentialUnavailable();
-        if (!selected || (!useGoogle && !profileId && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
+        if ((profileId || pin) && !pin) throw credentialUnavailable();
+        if (!selected || (!useGoogle && !pin && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
         const matchesGoogle = () => {
           if (!googleGrant) return true;
           const current = googleAiGrant(db, config, auth.user.id);
@@ -1411,7 +1412,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (outcome.kind !== 'started') throw credentialUnavailable();
           return outcome.response;
         } : undefined, {
-          authorizeOpenAi: requireCurrentAccess, observeUsage: accounting?.observe,
+          authorizeOpenAi: requireCurrentAccess, observeUsage: accounting?.observe, managedCredential: !!pin,
           googleAccount: googleGrant ? {
             model: googleGrant.saved.model, projectId: googleGrant.saved.projectId,
             authorize: async () => {

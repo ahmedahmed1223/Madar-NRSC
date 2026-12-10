@@ -13,19 +13,20 @@ const providerNames = {
 const providerId = z.enum(['openai', 'gemini', 'openrouter', 'anthropic', 'deepseek', 'ollama', 'custom']);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const profile = z.object({
-  id: z.uuidv4(), provider: providerId, revision: z.int().positive(),
+  id: z.uuidv4(), provider: providerId, name:z.string(),purpose:z.enum(['copilot','provider-check']),scopes:z.array(z.enum(['newsroom','programmes','system-admin'])), revision: z.int().positive(),
   state: z.enum(['active', 'revoked']), updatedAt: z.iso.datetime(),
 });
 const catalog = z.object({
   version: digest, defaultProvider: providerId.nullable(), managedCredentialsEnabled: z.boolean(),
+  selected:z.record(z.string(),z.union([z.uuidv4(),z.null()])),
   storageEncryption: z.enum(['configured', 'not-configured']),
   providers: z.array(z.object({
     id: providerId, state: z.enum(['configured-unverified', 'not-configured', 'adapter-unavailable', 'vault-selected']),
   })),
   profiles: z.array(profile),
 });
-const operation = z.enum(['create', 'rotate', 'revoke']);
-const mutation = z.object({ action: operation, version: digest, profile });
+const operation = z.enum(['create', 'rotate', 'revoke','configure']);
+const mutation = z.object({ action: operation, version: digest, profile, selected:z.record(z.string(),z.union([z.uuidv4(),z.null()])).optional() });
 const receipt = z.object({
   action: operation, version: digest, provider: providerId.optional(), profile: profile.optional(),
   fingerprint: digest, review: z.object({ expiresAt: z.int().positive(), proof: digest }),
@@ -33,12 +34,17 @@ const receipt = z.object({
 
 type Catalog = z.infer<typeof catalog>;
 type Profile = z.infer<typeof profile>;
-type Intent = {action: 'create'; provider: Profile['provider']} | {action: 'rotate' | 'revoke'; target: Profile};
+type Purpose='copilot'|'provider-check';
+type Scope='newsroom'|'programmes'|'system-admin';
+type Intent = {action: 'create'; provider: Profile['provider'];name:string;purpose:Purpose;scopes:Scope[];selected:boolean} |
+  {action: 'rotate' | 'revoke'; target: Profile} |
+  {action:'configure';target:Profile;name:string;purpose:Purpose;scopes:Scope[];selected:boolean};
 type Review = z.infer<typeof receipt> & { intent: Intent };
 const changeCopy = {
-  create: { title: 'مراجعة إضافة مرجع', note: 'يحفظ التأكيد المفتاح في خزنة مدار.', confirm: 'حفظ المرجع', done: 'حُفظ مرجع الاتصال.' },
+  create: { title: 'مراجعة إضافة مرجع', note: 'يحفظ التأكيد المفتاح في خزنة مدار مع الاسم والغرض والنطاق المحدد.', confirm: 'حفظ المرجع', done: 'حُفظ مرجع الاتصال.' },
   rotate: { title: 'مراجعة استبدال المفتاح', note: 'يستبدل التأكيد المفتاح المحفوظ لهذا المرجع.', confirm: 'تأكيد الاستبدال', done: 'استُبدل مفتاح مرجع الاتصال.' },
   revoke: { title: 'مراجعة إبطال المرجع', note: 'يزيل التأكيد السر المحفوظ لهذا المرجع من الخزنة.', confirm: 'تأكيد الإبطال', done: 'أُبطل مرجع الاتصال.' },
+  configure: { title: 'مراجعة إعداد المرجع', note: 'يحدّث التأكيد اسم المرجع وغرضه ونطاقه أو المرجع المحدد لهذا الاستخدام.', confirm: 'تأكيد الإعداد', done: 'حُدّث إعداد المرجع.' },
 };
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 type Action = 'load' | 'preview' | 'apply';
@@ -88,6 +94,11 @@ export function AiProviderCatalog() {
   const [current, setCurrent] = useState<Catalog>();
   const [pending, setPending] = useState<Action | null>('load');
   const [preview, setPreview] = useState<Review>();
+  const [referenceName,setReferenceName]=useState('');
+  const [referencePurpose,setReferencePurpose]=useState<Purpose>('copilot');
+  const [referenceScopes,setReferenceScopes]=useState<Scope[]>(['newsroom','programmes']);
+  const [referenceSelected,setReferenceSelected]=useState(true);
+  const [editingProfileId,setEditingProfileId]=useState<string>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -153,8 +164,9 @@ export function AiProviderCatalog() {
   }
 
   function targetInput(intent: Intent, expectedVersion: string) {
-    if (intent.action === 'create') return { action: intent.action, provider: intent.provider, expectedVersion };
+    if (intent.action === 'create') return { action: intent.action, provider: intent.provider,name:intent.name,purpose:intent.purpose,scopes:intent.scopes,selected:intent.selected, expectedVersion };
     const target = { profileId: intent.target.id, expectedVersion };
+    if(intent.action==='configure')return {...target,action:intent.action,name:intent.name,purpose:intent.purpose,scopes:intent.scopes,selected:intent.selected};
     return intent.action === 'rotate' ? { ...target, action: intent.action } : target;
   }
 
@@ -164,7 +176,7 @@ export function AiProviderCatalog() {
     const control = begin('preview');
     if (!control) return;
     try {
-      const route = intent.action === 'revoke' ? '/preview-revocation' : '/preview-credential';
+      const route = intent.action === 'revoke' ? '/preview-revocation' : intent.action==='configure'?'/preview-configuration':'/preview-credential';
       const next = response(receipt).parse(await apiFetch(endpoint + route, {
         method: 'POST', json: targetInput(intent, current.version), signal: control.signal,
       })).data;
@@ -186,33 +198,41 @@ export function AiProviderCatalog() {
     if (!preview || !current) return;
     const { intent } = preview;
     const credential = credentialInput.current;
-    if (intent.action !== 'revoke' && !credential?.value) return;
+    const needsSecret=intent.action==='create'||intent.action==='rotate';
+    if (needsSecret && !credential?.value) return;
     const control = begin('apply');
     if (!control) return;
     try {
       const json = {
         ...targetInput(intent, preview.version), fingerprint: preview.fingerprint, review: preview.review,
-        ...(intent.action !== 'revoke' && { secret: credential?.value }),
+        ...(needsSecret && { secret: credential?.value }),
       };
-      if (credential) credential.value = '';
-      const route = intent.action === 'revoke' ? '/apply-revocation' : '/apply-credential';
+      if (needsSecret && credential) credential.value = '';
+      const route = intent.action === 'revoke' ? '/apply-revocation' : intent.action==='configure'?'/apply-configuration':'/apply-credential';
       const result = response(mutation).parse(await apiFetch(endpoint + route, {
         method: 'POST', json, signal: control.signal,
       })).data;
       if (control.signal.aborted) return;
       const targetMatches = intent.action === 'create'
         ? result.profile.provider === intent.provider && result.profile.revision === 1 &&
+          result.profile.name === intent.name && result.profile.purpose === intent.purpose &&
+          JSON.stringify(result.profile.scopes) === JSON.stringify(intent.scopes) &&
           !current.profiles.some(item => item.id === result.profile.id)
-        : matchesProfile(result.profile, { ...intent.target, revision: intent.target.revision + 1 });
+        : intent.action==='configure'
+          ? matchesProfile(result.profile,{...intent.target,revision:intent.target.revision+1})&&result.profile.name===intent.name&&
+            result.profile.purpose===intent.purpose&&JSON.stringify(result.profile.scopes)===JSON.stringify(intent.scopes)
+          : matchesProfile(result.profile, { ...intent.target, revision: intent.target.revision + 1 });
       const expectedState = intent.action === 'revoke' ? 'revoked' : 'active';
       if (result.version === current.version || result.action !== intent.action || result.profile.state !== expectedState || !targetMatches) {
         throw new Error('Provider mutation returned an unexpected target');
       }
       setCurrent({
         ...current, version: result.version,
+        ...(result.selected&&{selected:result.selected}),
         profiles: intent.action === 'create' ? [...current.profiles, result.profile] :
           current.profiles.map(item => item.id === result.profile.id ? result.profile : item),
       });
+      if(intent.action==='configure')setEditingProfileId(undefined);
       setNotice(changeCopy[intent.action].done);
     } catch (failure) {
       setPreview(undefined);
@@ -259,7 +279,8 @@ export function AiProviderCatalog() {
             event.preventDefault();
             const provider = providerId.safeParse(providerSelect.current?.value);
             if (!unavailable && provider.success && current.providers.some(item => item.id === provider.data && item.state !== 'adapter-unavailable')) {
-              void prepare({ action: 'create', provider: provider.data });
+              void prepare({ action: 'create', provider: provider.data,name:referenceName.trim()||'مرجع '+providerNames[provider.data],
+                purpose:referencePurpose,scopes:referenceScopes,selected:referenceSelected });
             }
           }}>
             <label htmlFor={providerField} className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-800">
@@ -270,6 +291,28 @@ export function AiProviderCatalog() {
                   <option key={item.id} value={item.id}>{providerNames[item.id]}</option>)}
               </select>
             </label>
+            <label className="flex min-w-48 flex-col gap-1 text-sm font-semibold text-slate-800">اسم واضح للمرجع
+              <input className={field} value={referenceName} maxLength={80} onChange={event=>setReferenceName(event.target.value)} placeholder="مثال: مساعد غرفة الأخبار" disabled={unavailable}/>
+            </label>
+            <label className="flex min-w-40 flex-col gap-1 text-sm font-semibold text-slate-800">الغرض
+              <select className={field} value={referencePurpose} onChange={event=>{
+                const next=event.target.value as Purpose;setReferencePurpose(next);
+                setReferenceScopes(next==='copilot'?['newsroom','programmes']:['system-admin']);
+              }} disabled={unavailable}>
+                <option value="copilot">المساعد التحريري</option><option value="provider-check">فحص اتصال المزوّد</option>
+              </select>
+            </label>
+            {referencePurpose==='copilot'&&<fieldset className="flex min-h-11 flex-wrap items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm">
+              <legend className="px-1 text-xs font-semibold">المساحات المسموح بها</legend>
+              {(['newsroom','programmes'] as const).map(scope=><label key={scope} className="flex items-center gap-2">
+                <input type="checkbox" checked={referenceScopes.includes(scope)} disabled={unavailable} onChange={event=>setReferenceScopes(old=>event.target.checked?[...new Set([...old,scope])]:old.filter(item=>item!==scope))}/>
+                {scope==='newsroom'?'الأخبار':'البرامج'}
+              </label>)}
+            </fieldset>}
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-800">
+              <input type="checkbox" checked={referenceSelected} onChange={event=>setReferenceSelected(event.target.checked)} disabled={unavailable}/>
+              تفعيل هذا المرجع بعد الحفظ
+            </label>
             <button type="submit" className={secondary + ' aria-disabled:opacity-60'} aria-disabled={unavailable}>مراجعة إضافة مرجع</button>
           </form>}
         {current.profiles.length === 0 ? <p className="text-sm text-slate-700">لا توجد مراجع اتصال محفوظة.</p> :
@@ -277,8 +320,11 @@ export function AiProviderCatalog() {
             {current.profiles.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <div className="min-w-0">
                 <p className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-slate-900">
-                  <bdi>{providerNames[item.provider]}</bdi>
+                  <bdi>{item.name}</bdi><span className="text-xs text-slate-600"><bdi>{providerNames[item.provider]}</bdi></span>
                   <span className="text-xs font-medium text-slate-700">{item.state === 'active' ? 'نشط' : 'مُبطل'}</span>
+                </p>
+                <p className="text-xs text-slate-700">{item.purpose==='copilot'?'المساعد التحريري':'فحص الاتصال'} · {item.scopes.map(scope=>scope==='newsroom'?'الأخبار':scope==='programmes'?'البرامج':'إدارة النظام').join('، ')}
+                  {current.selected[item.provider+':'+item.purpose]===item.id&&<span className="ms-2 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800">محدد للاستخدام</span>}
                 </p>
                 <p id={heading + item.id} className="text-xs text-slate-700">
                   <bdi className="break-all font-mono">{item.id}</bdi>
@@ -291,6 +337,20 @@ export function AiProviderCatalog() {
               {item.state === 'active' && current.storageEncryption === 'configured' &&
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
+                    aria-disabled={unavailable} onClick={() => {
+                      if(unavailable)return;
+                      setEditingProfileId(editingProfileId===item.id?undefined:item.id);
+                      setReferenceName(item.name);setReferencePurpose(item.purpose);setReferenceScopes(item.scopes);
+                      setReferenceSelected(current.selected[item.provider+':'+item.purpose]===item.id);
+                    }}>
+                    {editingProfileId===item.id?'إغلاق التعديل':'تعديل الاسم والنطاق'}
+                  </button>
+                  <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
+                    aria-disabled={unavailable} onClick={() => { if (!unavailable) void prepare({ action:'configure',target:item,name:item.name,
+                      purpose:item.purpose,scopes:item.scopes,selected:current.selected[item.provider+':'+item.purpose]!==item.id }); }}>
+                    {current.selected[item.provider+':'+item.purpose]===item.id?'إيقاف المرجع':'تفعيل المرجع'}
+                  </button>
+                  <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
                     aria-disabled={unavailable} onClick={() => { if (!unavailable) void prepare({ action: 'rotate', target: item }); }}>
                     مراجعة الاستبدال
                   </button>
@@ -299,6 +359,37 @@ export function AiProviderCatalog() {
                     مراجعة الإبطال
                   </button>
                 </div>}
+              {editingProfileId===item.id&&item.state==='active'&&<form className="grid w-full grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
+                onSubmit={event=>{
+                  event.preventDefault();
+                  if(unavailable||referenceName.trim().length<2||referenceScopes.length===0)return;
+                  void prepare({action:'configure',target:item,name:referenceName.trim(),purpose:referencePurpose,scopes:referenceScopes,
+                    selected:referenceSelected});
+                }}>
+                <label className="flex flex-col gap-1 text-sm font-semibold text-slate-800">اسم المرجع
+                  <input className={field} value={referenceName} maxLength={80} onChange={event=>setReferenceName(event.target.value)} disabled={unavailable}/>
+                </label>
+                <label className="flex flex-col gap-1 text-sm font-semibold text-slate-800">الغرض
+                  <select className={field} value={referencePurpose} onChange={event=>{
+                    const next=event.target.value as Purpose;setReferencePurpose(next);
+                    setReferenceScopes(next==='copilot'?['newsroom','programmes']:['system-admin']);
+                  }} disabled={unavailable}>
+                    <option value="copilot">المساعد التحريري</option><option value="provider-check">فحص اتصال المزوّد</option>
+                  </select>
+                </label>
+                {referencePurpose==='copilot'&&<fieldset className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm sm:col-span-2">
+                  <legend className="px-1 text-xs font-semibold">المساحات المسموح بها</legend>
+                  {(['newsroom','programmes'] as const).map(scope=><label key={scope} className="flex items-center gap-2">
+                    <input type="checkbox" checked={referenceScopes.includes(scope)} disabled={unavailable} onChange={event=>setReferenceScopes(old=>event.target.checked?[...new Set([...old,scope])]:old.filter(currentScope=>currentScope!==scope))}/>
+                    {scope==='newsroom'?'الأخبار':'البرامج'}
+                  </label>)}
+                </fieldset>}
+                <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-800">
+                  <input type="checkbox" checked={referenceSelected} onChange={event=>setReferenceSelected(event.target.checked)} disabled={unavailable}/>
+                  تفعيل لهذا الاستخدام
+                </label>
+                <button type="submit" className={secondary+' sm:justify-self-end'} disabled={unavailable||referenceName.trim().length<2||referenceScopes.length===0}>مراجعة التغييرات</button>
+              </form>}
             </li>)}
           </ul>}
       </div>
@@ -321,7 +412,11 @@ export function AiProviderCatalog() {
             </div>
           </>}
         </dl>
-        {preview.action !== 'revoke' && <label htmlFor={credentialField} className="mt-3 flex flex-col gap-1 text-sm font-semibold text-slate-900">
+        {(preview.intent.action==='create'||preview.intent.action==='configure')&&<p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
+          <strong>{preview.intent.name}</strong> · {preview.intent.purpose==='copilot'?'المساعد التحريري':'فحص اتصال المزوّد'} · {preview.intent.scopes.map(scope=>scope==='newsroom'?'الأخبار':scope==='programmes'?'البرامج':'إدارة النظام').join('، ')}
+          {preview.intent.selected?' · سيُفعّل بعد التأكيد':' · لن يُفعّل تلقائيًا'}
+        </p>}
+        {(preview.action === 'create'||preview.action==='rotate') && <label htmlFor={credentialField} className="mt-3 flex flex-col gap-1 text-sm font-semibold text-slate-900">
           مفتاح الاتصال الجديد
           <input ref={credentialInput} id={credentialField} type="password" required minLength={8} maxLength={512}
             pattern="[!-~]{8,512}" title="من 8 إلى 512 محرفًا لاتينيًا قابلًا للطباعة من دون مسافات"

@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { checkOpenAiConnection, disabledProviderProbe, providerProbePolicy } from './aiProviderConnectionCheck';
-import { dispatchVaultLookup, getCopilotVaultPin, matchesCopilotVaultPin, type CopilotVaultPin } from './aiCredentialVault';
+import { dispatchVaultLookup, getAiVaultPin, hasAiVaultSelection, matchesCopilotVaultPin, type CopilotVaultPin } from './aiCredentialVault';
 import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
 import type { AiProvider, AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
@@ -46,14 +46,16 @@ function availability(db: NewsroomDatabase, config: AppConfig, provider: AiProvi
   const policy = providerProbePolicy(config, provider);
   if (!policy.enabled) return 'disabled' as const;
   const profileId = config.aiCopilotVaultProfiles[provider];
+  if(policy.canProbe&&getAiVaultPin(db,provider,'provider-check','system-admin',profileId))return 'available' as const;
+  if(profileId||hasAiVaultSelection(db,provider,'provider-check'))return 'credential-unavailable' as const;
   if (!profileId) return provider === 'openai' && config.openai.apiKey ? 'available' as const : 'not-configured' as const;
-  return policy.canProbe && getCopilotVaultPin(db, provider, profileId) ? 'available' as const : 'credential-unavailable' as const;
+  return 'not-configured' as const;
 }
 
 export function providerConnectionCheckStatus(db: NewsroomDatabase, config: AppConfig) {
   return {
     openAiConnectionCheck: availability(db, config, 'openai'),
-    ...(config.openAiConnectionCheckEnabled && config.aiCopilotVaultProfiles.openai && { openAiConnectionCheckReviewRequired: true }),
+    ...(config.openAiConnectionCheckEnabled && (config.aiCopilotVaultProfiles.openai||hasAiVaultSelection(db,'openai','provider-check')) && { openAiConnectionCheckReviewRequired: true }),
     ...(config.geminiConnectionCheckEnabled && { geminiConnectionCheck: availability(db, config, 'gemini') }),
     ...(config.openRouterConnectionCheckEnabled && { openRouterConnectionCheck: availability(db, config, 'openrouter') }),
   };
@@ -64,7 +66,7 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
   const path = '/api/v1/admin/ai/providers/' + provider + '/check';
   const profileId = config.aiCopilotVaultProfiles[provider];
   const policy = providerProbePolicy(config, provider);
-  const managed = !!profileId && policy.enabled;
+  const managed = () => policy.enabled && (!!profileId || hasAiVaultSelection(db,provider,'provider-check'));
   const proofKey = randomBytes(32);
   const consumed = new Map<string, number>();
   const guard: RequestHandler[] = [
@@ -87,7 +89,7 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
   function readCurrent(initial: AuthContext) {
     return db.transaction(() => {
       const actor = currentAdmin(initial, true);
-      return { actor, pin: actor && getCopilotVaultPin(db, provider, profileId) };
+      return { actor, pin: actor && getAiVaultPin(db, provider, 'provider-check', 'system-admin', profileId) };
     });
   }
 
@@ -95,14 +97,14 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
     return createHmac('sha256', proofKey).update(JSON.stringify([
       'madar-vault-provider-probe-v1', provider, policy.capability, actor.sessionId, actor.user.id, actor.user.role,
       actor.user.stationId ?? null, actor.user.departmentId ?? null,
-      pin.databaseId, pin.profileId, pin.credentialRevision, pin.tombstoneFloor, policy.model ?? null, nonce, expiresAt,
+      pin.databaseId,pin.purpose,pin.scope,pin.profileId,pin.credentialRevision,pin.tombstoneFloor,policy.model??null,nonce,expiresAt,
     ])).digest('hex');
   }
 
   router.post(path + '-review', ...guard, limiter(provider + '-connection-check-review', 12), (req, res) => {
     const initial = req.auth!;
     if (!trustedBody(req) || !empty.safeParse(req.body).success) return fail(res, 'AI_PROVIDER_CHECK_INVALID');
-    if (!managed || !policy.canProbe) return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
+    if (!managed() || !policy.canProbe) return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
     try {
       const { actor, pin } = readCurrent(initial);
       if (!actor) return fail(res, 'FORBIDDEN');
@@ -120,13 +122,13 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
   });
 
   router.post(path, ...guard, (req, res, next) => {
-    const body = managed ? confirmation.safeParse(req.body) : empty.safeParse(req.body);
+    const body = managed() ? confirmation.safeParse(req.body) : empty.safeParse(req.body);
     if (!trustedBody(req)) return fail(res, 'AI_PROVIDER_CHECK_INVALID');
-    if (!body.success) return fail(res, managed && empty.safeParse(req.body).success
+    if (!body.success) return fail(res, managed() && empty.safeParse(req.body).success
       ? 'AI_PROVIDER_CHECK_REVIEW_REQUIRED' : 'AI_PROVIDER_CHECK_INVALID');
     next();
   }, limiter(provider + '-connection-check', 8), async (req, res) => {
-    if (!managed) {
+    if (!managed()) {
       const check = provider === 'openai' ? await checkOpenAiConnection(config) :
         disabledProviderProbe(provider, policy.capability, policy.enabled);
       return res.json({ success: true, check });

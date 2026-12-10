@@ -84,7 +84,7 @@ export function canUseCopilot(mode: CopilotMode, can: (permission: string) => bo
 
 export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiProvider[] = []) {
   const providers = AI_PROVIDERS.filter(id => config.aiCopilotVaultProfiles[id]
-    ? readyVaultProviders.includes(id) : config[id].apiKey).map(id => ({ id, model: config[id].model }));
+    ? readyVaultProviders.includes(id) : readyVaultProviders.includes(id) || config[id].apiKey).map(id => ({ id, model: config[id].model }));
   return {
     configured: providers.length > 0,
     model: config[config.defaultAiProvider ?? 'gemini'].model,
@@ -204,6 +204,7 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
   dispatchManaged?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
   options?: {
     authorizeOpenAi?: () => void; observeUsage?: ObserveUsage;
+    managedCredential?: boolean;
     googleAccount?: { model: string; projectId: string; authorize: () => Promise<string> };
   },
 ) {
@@ -212,7 +213,7 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
   const google = provider === 'gemini' ? options?.googleAccount : undefined;
   const { apiKey } = config[provider];
   const model = google?.model ?? config[provider].model;
-  const managed = !!config.aiCopilotVaultProfiles[provider];
+  const managed = options?.managedCredential ?? !!config.aiCopilotVaultProfiles[provider];
   if (!google && (managed ? !dispatchManaged : !apiKey)) throw new Error('AI_NOT_CONFIGURED');
 
   const planning = isPlanningMode(input.mode);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect,it,vi } from 'vitest';
 import { NewsroomDatabase } from '../../src/server/db';
 import { mutateAiVaultEnvelope,StoredSecrets } from '../../src/server/storedSecrets';
-import { AI_VAULT_CREDENTIALS,AI_VAULT_REGISTRY,readAiVaultMetadata,changeAiVault,authorizeManagedAiModelLookup } from '../../src/server/aiCredentialVault';
+import { AI_VAULT_CREDENTIALS,AI_VAULT_REGISTRY,readAiVaultMetadata,changeAiVault,authorizeManagedAiModelLookup,getAiVaultPin } from '../../src/server/aiCredentialVault';
 import { createTestServer } from '../helpers';
 
 const master = () => randomBytes(32).toString('hex');
@@ -129,6 +129,32 @@ it('isolates same-provider credentials across rotation and revocation and keeps 
     for (const secret of [firstSecret,siblingSecret,replacement]) expect(projection.includes(secret)).toBe(false);
     expect(blockedFetch).not.toHaveBeenCalled();
   } finally {blockedFetch.mockRestore();f.close();}
+});
+
+it('keeps named provider references bound to their reviewed purpose and workspace scopes', async () => {
+  const f = await fixture(master());
+  try {
+    const admin = f.identity('admin@akhbar.tv');
+    const initial = ready(readAiVaultMetadata(f.db, admin, optIn));
+    const copilot = ready(changeAiVault(f.db, admin, optIn, {
+      action: 'create', provider: 'openai', secret: value(), expectedVersion: initial.version, selected:true,
+      name: 'مساعد غرفة الأخبار', purpose: 'copilot', scopes: ['newsroom'],
+    }));
+    const first = copilot.profiles[0];
+    expect(first).toMatchObject({ name: 'مساعد غرفة الأخبار', purpose: 'copilot', scopes: ['newsroom'] });
+    expect(getAiVaultPin(f.db, 'openai', 'copilot', 'newsroom')?.profileId).toBe(first.id);
+    expect(getAiVaultPin(f.db, 'openai', 'copilot', 'programmes')).toBeUndefined();
+    expect(getAiVaultPin(f.db, 'openai', 'provider-check', 'system-admin')).toBeUndefined();
+
+    const checking = ready(changeAiVault(f.db, admin, optIn, {
+      action: 'create', provider: 'openai', secret: value(), expectedVersion: copilot.version, selected:true,
+      name: 'فحص اتصال OpenAI', purpose: 'provider-check', scopes: ['system-admin'],
+    }));
+    const second = checking.profiles[1];
+    expect(getAiVaultPin(f.db, 'openai', 'provider-check', 'system-admin')?.profileId).toBe(second.id);
+    expect(getAiVaultPin(f.db, 'openai', 'copilot', 'newsroom')?.profileId).toBe(first.id);
+    expect(JSON.stringify(checking)).not.toMatch(/synthetic-only|apiKey|secret/i);
+  } finally { f.close(); }
 });
 
 it('backup and restore preserve ciphertext, reject a different master key, and invalidate pre-restore CAS and cross-install metadata',async()=>{
