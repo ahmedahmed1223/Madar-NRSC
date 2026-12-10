@@ -32,7 +32,7 @@ import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
 import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
 import { postgresStorageStats } from './postgresStats';
-import { AI_VAULT_CREDENTIALS, mutateAiVaultEnvelope, StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
+import { AI_VAULT_CREDENTIALS, mutateAiVaultEnvelope, readAiVaultEnvelope, StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
 import { withPrimaryBackupStaging } from './primaryBackupStorage';
 import { readConsoleQuery } from './sqlConsole';
 
@@ -532,11 +532,16 @@ export class NewsroomDatabase {
       .run(key, this.storedSecrets.encodeMeta(key, value));
   }
 
-  /** Vault-only capability. The caller must already hold the paired registry lock in its transaction. */
-  [mutateAiVaultEnvelope](replace: (plain: string | null) => string): void {
-    if (!this.transactionDepth) throw new Error('AI vault writes require a transaction');
+  /** Vault-only capability. The caller must already hold the paired registry lock. */
+  [readAiVaultEnvelope]<T>(use: (plain: string | null) => T): T {
+    if (!this.transactionDepth) throw new Error('AI vault reads require a transaction');
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_VAULT_CREDENTIALS) as { value: string } | undefined;
-    const next = replace(row ? this.storedSecrets.openAiVault(row.value).value : null);
+    return use(row ? this.storedSecrets.openAiVault(row.value).value : null);
+  }
+
+  /** Vault-only capability. The caller must already hold the paired registry lock. */
+  [mutateAiVaultEnvelope](replace: (plain: string | null) => string): void {
+    const next = this[readAiVaultEnvelope](replace);
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run(AI_VAULT_CREDENTIALS, this.storedSecrets.sealAiVault(next));
   }

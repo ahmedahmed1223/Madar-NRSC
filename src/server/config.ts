@@ -113,6 +113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     OPENAI_MODEL: z.string().trim().min(1).max(120).default('gpt-4.1-mini'),
     AI_OPENAI_CONNECTION_CHECK_ENABLED: bool(false),
     AI_PROVIDER_CATALOG_ENABLED: bool(false),
+    AI_COPILOT_OPENAI_VAULT_PROFILE_ID: z.uuidv4().transform(id => id.toLowerCase()).optional().or(z.literal('').transform(() => undefined)),
     AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(false),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
@@ -161,10 +162,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     openai: { apiKey: c.OPENAI_API_KEY?.trim() || undefined, model: c.OPENAI_MODEL },
     openrouter: { apiKey: c.OPENROUTER_API_KEY?.trim() || undefined, model: c.OPENROUTER_MODEL },
   };
-  if (c.AI_DEFAULT_PROVIDER && !providers[c.AI_DEFAULT_PROVIDER].apiKey) {
+  if (c.AI_COPILOT_OPENAI_VAULT_PROFILE_ID && !c.STORED_SECRETS_KEY) {
+    throw new Error('AI_COPILOT_OPENAI_VAULT_PROFILE_ID requires STORED_SECRETS_KEY');
+  }
+  const providerConfigured = (id: AiProvider) => providers[id].apiKey ||
+    (id === 'openai' && c.AI_COPILOT_OPENAI_VAULT_PROFILE_ID);
+  if (c.AI_DEFAULT_PROVIDER && !providerConfigured(c.AI_DEFAULT_PROVIDER)) {
     throw new Error('AI_DEFAULT_PROVIDER requires a key for the selected provider');
   }
-  const defaultAiProvider = c.AI_DEFAULT_PROVIDER ?? AI_PROVIDERS.find((id) => providers[id].apiKey) ?? null;
+  const defaultAiProvider = c.AI_DEFAULT_PROVIDER ?? AI_PROVIDERS.find(id => providers[id].apiKey) ??
+    (c.AI_COPILOT_OPENAI_VAULT_PROFILE_ID ? 'openai' : null);
 
   let trustProxy: boolean | number | string = false;
   if (c.TRUST_PROXY) {
@@ -244,6 +251,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     defaultAiProvider,
     openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
     aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
+    aiCopilotOpenAiVaultProfileId: c.AI_COPILOT_OPENAI_VAULT_PROFILE_ID,
     aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
     aiUsage: {
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,

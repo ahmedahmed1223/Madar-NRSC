@@ -47,6 +47,7 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
+import { dispatchOpenAiCopilot, getOpenAiCopilotPin, matchesOpenAiCopilotPin } from './aiCredentialVault';
 import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
@@ -1211,7 +1212,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     new HttpError(403, 'تغيّرت صلاحية استخدام المساعد التحريري أثناء الطلب.', 'AI_ACCESS_CHANGED');
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, ...getAiStatus(config), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
+    const pin = getOpenAiCopilotPin(db, config.aiCopilotOpenAiVaultProfileId);
+    res.json({ success: true, ...getAiStatus(config, !!pin), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
   });
 
   const aiLimiter = createRateLimiter({
@@ -1235,6 +1237,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       const provider = req.body?.provider as AiProvider | undefined;
       if (provider !== undefined && !AI_PROVIDERS.includes(provider)) throw new HttpError(400, 'خدمة ذكاء اصطناعي غير معروفة');
       if (req.body?.model !== undefined) throw new HttpError(400, 'يُحدَّد نموذج الذكاء الاصطناعي في إعدادات الخادم');
+      if (req.body?.profileId !== undefined || req.body?.credentialProfileId !== undefined || req.body?.apiKey !== undefined) {
+        throw new HttpError(400, 'يُحدَّد مرجع الاتصال في إعدادات الخادم.', 'AI_CREDENTIAL_SERVER_SELECTED');
+      }
       if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
       const requestKey = req.get('Idempotency-Key');
       if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
@@ -1242,17 +1247,28 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       }
       const text = (value: unknown) => typeof value === 'string' ? value : undefined;
       try {
-        const status = getAiStatus(config);
-        if (!status.providers.some((entry) => entry.id === (provider ?? status.defaultProvider))) throw new Error('AI_NOT_CONFIGURED');
+        const selected = provider ?? config.defaultAiProvider;
+        const managedOpenAi = selected === 'openai' && config.aiCopilotOpenAiVaultProfileId;
+        const pin = managedOpenAi ? getOpenAiCopilotPin(db, managedOpenAi) : undefined;
+        const credentialUnavailable = () =>
+          new HttpError(503, 'تعذّر التحقق من مرجع اتصال OpenAI المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
+        const credentialChanged = () =>
+          new HttpError(409, 'تغيّر مرجع اتصال OpenAI أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
+        if (managedOpenAi && !pin) throw credentialUnavailable();
+        if (!selected || (!managedOpenAi && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
         const actor = { userId: auth.user.id, sessionId: auth.sessionId };
-        const resolveCurrentRole = () => {
-          const session = db.getSession(actor.sessionId);
+        const resolveCurrentActor = (holdSession = false) => {
+          const session = db.getSession(actor.sessionId, holdSession);
           if (session?.userId !== actor.userId || !(Date.parse(session.expiresAt) > Date.now())) return;
           const current = currentBusinessActor(db, actor);
           if (current && current.user.stationId === auth.user.stationId &&
             current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode)) {
-            return aiRole(current);
+            return current;
           }
+        };
+        const resolveCurrentRole = () => {
+          const current = resolveCurrentActor();
+          return current && aiRole(current);
         };
         let reservedRole: string | undefined;
         const requireCurrentAccess = () => {
@@ -1264,13 +1280,19 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (role === undefined || role !== reservedRole) throw accessChanged();
         };
 
+        let staleCredential = false;
         const { allowed, budget, denial } = aiBudget.take(auth.user.id, aiRole(auth), {
           requestKey,
           reauthorize: () => {
             reservedRole = resolveCurrentRole();
+            if (reservedRole !== undefined && pin && !matchesOpenAiCopilotPin(db, pin)) {
+              staleCredential = true;
+              return;
+            }
             return reservedRole;
           },
         });
+        if (staleCredential) throw credentialChanged();
         if (denial === 'access-changed') throw accessChanged();
         if (denial === 'request-expired') {
           throw new HttpError(409, 'انتهت صلاحية معرّف الطلب. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_KEY_EXPIRED');
@@ -1297,7 +1319,16 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           summary: text(req.body?.summary),
           content: text(req.body?.content),
           instruction: text(req.body?.instruction),
-        });
+        }, pin ? start => {
+          const outcome = dispatchOpenAiCopilot(db, pin, () => {
+            const current = resolveCurrentActor(true);
+            if (current && aiRole(current) === reservedRole) return current;
+          }, start);
+          if (outcome.kind === 'forbidden') throw accessChanged();
+          if (outcome.kind === 'stale') throw credentialChanged();
+          if (outcome.kind !== 'started') throw credentialUnavailable();
+          return outcome.response;
+        } : undefined);
         res.setHeader('Cache-Control', 'no-store');
         requireCurrentAccess();
         res.json({ success: true, data: result, budget });

@@ -79,12 +79,13 @@ export function canUseCopilot(mode: CopilotMode, can: (permission: string) => bo
   return canEditNews || (isPlanningMode(mode) && (can('episodes.edit') || can('episodes.create')));
 }
 
-export function getAiStatus(config: AppConfig) {
-  const providers = AI_PROVIDERS.filter((id) => config[id].apiKey).map((id) => ({ id, model: config[id].model }));
+export function getAiStatus(config: AppConfig, managedOpenAiReady = false) {
+  const providers = AI_PROVIDERS.filter(id => id === 'openai' && config.aiCopilotOpenAiVaultProfileId
+    ? managedOpenAiReady : config[id].apiKey).map(id => ({ id, model: config[id].model }));
   return {
     configured: providers.length > 0,
     model: config[config.defaultAiProvider ?? 'gemini'].model,
-    defaultProvider: config.defaultAiProvider,
+    defaultProvider: providers.some(item => item.id === config.defaultAiProvider) ? config.defaultAiProvider : null,
     providers,
   };
 }
@@ -163,11 +164,14 @@ function parseResult(text: unknown): Record<string, unknown> {
 }
 
 /** Converts provider JSON into the existing editor shapes and bounded plain-text suggestions. */
-export async function runCopilot(config: AppConfig, input: CopilotInput) {
+export async function runCopilot(config: AppConfig, input: CopilotInput,
+  dispatchManagedOpenAi?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
+) {
   const provider = input.provider ?? config.defaultAiProvider;
   if (!provider) throw new Error('AI_NOT_CONFIGURED');
   const { apiKey, model } = config[provider];
-  if (!apiKey) throw new Error('AI_NOT_CONFIGURED');
+  const managed = provider === 'openai' && !!config.aiCopilotOpenAiVaultProfileId;
+  if (managed ? !dispatchManagedOpenAi : !apiKey) throw new Error('AI_NOT_CONFIGURED');
 
   const planning = isPlanningMode(input.mode);
   const proofreading = input.mode === 'PROOFREAD';
@@ -187,7 +191,10 @@ export async function runCopilot(config: AppConfig, input: CopilotInput) {
     ...(body ? [`المتن: ${body}`] : []),
   ].join('\n');
 
-  const data = parseResult(await generateText(provider, apiKey, model, prompt));
+  const output = managed
+    ? await dispatchManagedOpenAi!(secret => generateText('openai', secret, model, prompt))
+    : await generateText(provider, apiKey!, model, prompt);
+  const data = parseResult(output);
 
   switch (input.mode) {
     case 'TV_REWRITE': {

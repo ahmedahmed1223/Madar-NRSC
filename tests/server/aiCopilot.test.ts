@@ -27,6 +27,13 @@ describe('AI provider configuration', () => {
     expect(getAiStatus(loadConfig({ NODE_ENV: 'test', AI_DEFAULT_PROVIDER: 'openrouter', OPENROUTER_API_KEY: 'test' })).defaultProvider).toBe('openrouter');
     expect(() => loadConfig({ NODE_ENV: 'test', AI_DEFAULT_PROVIDER: 'openai' })).toThrow(/AI_DEFAULT_PROVIDER/);
     expect(getAiStatus(loadConfig({ NODE_ENV: 'test', AI_DEFAULT_PROVIDER: '', OPENAI_API_KEY: 'test' })).defaultProvider).toBe('openai');
+    const vault = {
+      NODE_ENV: 'test', STORED_SECRETS_KEY: 'a'.repeat(64),
+      AI_COPILOT_OPENAI_VAULT_PROFILE_ID: 'ca6a8621-9024-4d98-8b61-ecc8efb64352',
+    };
+    expect(loadConfig({ ...vault, AI_DEFAULT_PROVIDER: 'openai' }).defaultAiProvider).toBe('openai');
+    expect(loadConfig({ ...vault, OPENROUTER_API_KEY: 'synthetic-key' }).defaultAiProvider).toBe('openrouter');
+    expect(() => loadConfig({ ...vault, STORED_SECRETS_KEY: '' })).toThrow('requires STORED_SECRETS_KEY');
   });
 
   it('keeps the unconfigured status compatible with old clients', () => {

@@ -20,7 +20,7 @@ const catalog = z.object({
   version: digest, defaultProvider: providerId.nullable(), managedCredentialsEnabled: z.boolean(),
   storageEncryption: z.enum(['configured', 'not-configured']),
   providers: z.array(z.object({
-    id: providerId, state: z.enum(['configured-unverified', 'not-configured', 'adapter-unavailable']),
+    id: providerId, state: z.enum(['configured-unverified', 'not-configured', 'adapter-unavailable', 'vault-selected']),
   })),
   profiles: z.array(profile),
 });
@@ -46,6 +46,7 @@ type Action = 'load' | 'preview' | 'apply';
 const providerStatus = {
   'configured-unverified': 'مُعدّ على الخادم · الاتصال غير متحقق',
   'not-configured': 'غير مُعدّ على الخادم',
+  'vault-selected': 'مرجع الخزنة محدّد على الخادم',
   'adapter-unavailable': 'الربط غير متاح',
 };
 const reviewErrors: Readonly<Record<string, string>> = {

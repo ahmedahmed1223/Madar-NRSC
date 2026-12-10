@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { createApp } from '../../src/server/app';
+import { changeAiVault, readAiVaultMetadata } from '../../src/server/aiCredentialVault';
 import { createTestServer, loginAgent } from '../helpers';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -279,4 +281,103 @@ describe('AI copilot API', () => {
       if (original !== null) server.db.setMeta(key, original);
     }
   });
+});
+
+it('uses only the server-selected encrypted OpenAI reference and fences rotation and revocation at dispatch', async () => {
+  const missingId = randomUUID();
+  const first = 'synthetic-first-managed-key';
+  const second = 'synthetic-rotated-managed-key';
+  const owned = await createTestServer({
+    AI_COPILOT_OPENAI_VAULT_PROFILE_ID: missingId, STORED_SECRETS_KEY: randomBytes(32).toString('hex'),
+    OPENAI_API_KEY: 'synthetic-environment-fallback', OPENAI_MODEL: 'synthetic-model',
+    AI_DEFAULT_PROVIDER: 'openai', AI_DAILY_REQUESTS: '4',
+  });
+  const outbound = vi.fn(async (_url: string, _request?: RequestInit) => Response.json({
+    status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text',
+      text: '{"suggestions":[{"title":"سؤال تجريبي","reason":"توضيح"}]}' }] }],
+  }));
+  vi.stubGlobal('fetch', outbound);
+  try {
+    await loginAgent(owned.app, 'admin@akhbar.tv');
+    const missing = await loginAgent(owned.app, 'producer@akhbar.tv');
+    const session = owned.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const binding = { userId: session.userId, sessionId: session.id, databaseId: owned.db.dbId };
+    const authorize = () => true;
+    const initial = readAiVaultMetadata(owned.db, binding, authorize);
+    if (initial.kind !== 'ready') throw new Error('Synthetic vault unavailable');
+    const payload = { mode: 'QUESTIONS', content: 'تحضير مقابلة تجريبية' };
+    expect((await missing.get('/api/v1/ai/status').expect(200)).body.providers).toEqual([]);
+    await missing.post(copilot).set(headers).send(payload).expect(503);
+    expect(outbound).not.toHaveBeenCalled();
+    expect(owned.db.getMeta('ai_daily_request_budget')).toBeNull();
+
+    const created = changeAiVault(owned.db, binding, authorize, {
+      action: 'create', provider: 'openai', expectedVersion: initial.version, secret: first,
+    });
+    if (created.kind !== 'ready') throw new Error('Could not provision synthetic OpenAI profile');
+    const id = created.profiles[0].id;
+    const app = createApp(owned.db, { ...owned.config, aiCopilotOpenAiVaultProfileId: id }).app;
+    const producer = await loginAgent(app, 'producer@akhbar.tv');
+    const status = await producer.get('/api/v1/ai/status').expect(200);
+    expect(status.body.providers).toEqual([{ id: 'openai', model: 'synthetic-model' }]);
+    expect(status.text.includes(id) || status.text.includes(first)).toBe(false);
+    await producer.post(copilot).set(headers).send({ ...payload, sensitive: true }).expect(400);
+    await producer.post(copilot).set(headers).send({ ...payload, profileId: id }).expect(400);
+    const noCost = createApp(owned.db, {
+      ...owned.config, aiCopilotOpenAiVaultProfileId: id,
+      aiUsage: { ...owned.config.aiUsage, requireKnownAttemptCost: true },
+    }).app;
+    const budgetGuard = await loginAgent(noCost, 'producer@akhbar.tv');
+    await budgetGuard.post(copilot).set(headers).send(payload).expect(503).expect(res => {
+      expect(res.body.code).toBe('AI_COST_UNVERIFIED');
+    });
+    expect(owned.db.getMeta('ai_daily_request_budget')).toBeNull();
+    expect(outbound).not.toHaveBeenCalled();
+    const requestHeaders = { ...headers, 'Idempotency-Key': Date.now() + '.' + randomUUID() };
+    const accepted = await producer.post(copilot).set(requestHeaders).send(payload).expect(200);
+    expect(accepted.body.budget.remaining).toBe(3);
+    await producer.post(copilot).set(requestHeaders).send(payload).expect(409);
+    const rotated = changeAiVault(owned.db, binding, authorize, {
+      action: 'rotate', id, expectedVersion: created.version, secret: second,
+    });
+    if (rotated.kind !== 'ready') throw new Error('Could not rotate synthetic profile');
+    await producer.post(copilot).set(headers).send(payload).expect(200);
+    expect(outbound.mock.calls.map(([url, init]) => [url, new Headers(init?.headers).get('authorization')])).toEqual([
+      ['https://api.openai.com/v1/responses', 'Bearer ' + first], ['https://api.openai.com/v1/responses', 'Bearer ' + second],
+    ]);
+    expect(accepted.text.includes(first) || accepted.text.includes(second)).toBe(false);
+    outbound.mockImplementationOnce(async () => Response.json({
+      status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text',
+        text: JSON.stringify({ suggestions: [{ title: second, reason: 'synthetic upstream reflection' }] }) }] }],
+    }));
+    const reflected = await producer.post(copilot).set(headers).send(payload).expect(502);
+    expect(reflected.text.includes(second)).toBe(false);
+    expect((await producer.get('/api/v1/ai/status').expect(200)).body.budget.remaining).toBe(1);
+    const transaction = owned.db.transaction.bind(owned.db);
+    const setMeta = owned.db.setMeta.bind(owned.db);
+    let reservationWritten = false;
+    const observeBudget = vi.spyOn(owned.db, 'setMeta').mockImplementation((key, value) => {
+      setMeta(key, value);
+      if (key === 'ai_daily_request_budget') reservationWritten = true;
+    });
+    const crossBoundary = vi.spyOn(owned.db, 'transaction').mockImplementation(callback => {
+      const result = transaction(callback);
+      if (reservationWritten) {
+        reservationWritten = false;
+        expect(changeAiVault(owned.db, binding, authorize, { action: 'revoke', id, expectedVersion: rotated.version }).kind).toBe('ready');
+      }
+      return result;
+    });
+    try {
+      await producer.post(copilot).set(headers).send(payload).expect(409).expect(res => {
+        expect(res.body.code).toBe('AI_CREDENTIAL_CHANGED');
+      });
+    } finally { crossBoundary.mockRestore(); observeBudget.mockRestore(); }
+    await producer.post(copilot).set(headers).send(payload).expect(503);
+    expect(outbound).toHaveBeenCalledTimes(3);
+    expect((await producer.get('/api/v1/ai/status').expect(200)).body.budget.remaining).toBe(0);
+    const uses = owned.db.listCollection('auditLogs').filter(row => row.d.actionType === 'AI_CREDENTIAL_USE');
+    expect(uses.map(row => row.d.targetId)).toEqual([id, id, id]);
+    expect(JSON.stringify(uses).includes(first) || JSON.stringify(uses).includes(second)).toBe(false);
+  } finally { owned.close(); }
 });

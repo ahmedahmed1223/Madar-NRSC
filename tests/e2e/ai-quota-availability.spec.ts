@@ -122,3 +122,32 @@ test('unknown attempt cost blocks provider dispatch and preserves local proofrea
     expect(requests).toBe(0);
   } finally { await close(); }
 });
+
+test('an unavailable default provider requires an explicit alternate selection before sending', async ({ browser }, info) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+      success: true, defaultProvider: null, providers: [{ id: 'openrouter', model: 'synthetic-alternate' }], budget: statusBudget,
+    } }));
+    const attempts: unknown[] = [];
+    await page.route('**/api/v1/ai/copilot', route => {
+      attempts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true, data: {
+        type: 'PROOFREAD', notes: [], polishedContent: '<p>وصل أحمد إلى المكان.</p>',
+      } } });
+    });
+    const dialog = await openNewsCopilot(page);
+    const providers = dialog.getByRole('combobox', { name: 'مزوّد الذكاء الاصطناعي' });
+    const generate = dialog.getByRole('button', { name: 'توليد المقترحات' });
+    await expect(providers).toBeVisible();
+    await expect(providers).toHaveValue('');
+    await expect(generate).toBeDisabled();
+    expect(attempts).toHaveLength(0);
+    await dialog.screenshot({ path: info.outputPath('copilot-select-alternate-390.png') });
+    await providers.selectOption('openrouter');
+    await expect(dialog.getByText(/عند التوليد يُرسل إلى OpenRouter/)).toBeVisible();
+    await generate.click();
+    await expect(dialog.getByRole('button', { name: 'تطبيق النص المصوب' })).toBeVisible();
+    expect(attempts).toEqual([expect.objectContaining({ provider: 'openrouter', mode: 'PROOFREAD' })]);
+  } finally { await close(); }
+});

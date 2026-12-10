@@ -208,7 +208,8 @@ function OpenCopilot({
   const budgetExhausted = canSendExternally && status?.budget?.remaining === 0 && !externalBudgetBlocked && !externalCostBlocked;
   const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD'
     ? !!plainText(currentContent) : !!(currentTitle.trim() || currentSummary.trim() || plainText(currentContent));
-  const canGenerate = validInput && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
+  const waitingForProvider = !localOnly && !!status?.providers.length && !provider;
+  const canGenerate = validInput && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
 
   useEffect(() => {
     const abort = new AbortController();
@@ -343,6 +344,7 @@ function OpenCopilot({
         <span>مزوّد الذكاء الاصطناعي</span>
         <select aria-label="مزوّد الذكاء الاصطناعي" className={control + ' block max-w-full'} value={provider} disabled={busy || localOnly}
           onChange={event => { setProvider(event.target.value as Provider); clearResult(); }}>
+          {!status.defaultProvider && <option value="" disabled>اختر المزوّد</option>}
           {status.providers.map(item => <option key={item.id} value={item.id}>{PROVIDER_NAMES[item.id]} · {item.model}</option>)}
         </select>
       </label>}

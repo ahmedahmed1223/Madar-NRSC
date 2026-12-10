@@ -5,6 +5,7 @@ export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
 export const AI_VAULT_CREDENTIALS = 'integrations.aiGateway.credentials.v1';
 const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials', 'integrations.mediaArchive.credentials', 'offline_air_signing_key'];
 export const mutateAiVaultEnvelope = Symbol('mutateAiVaultEnvelope');
+export const readAiVaultEnvelope = Symbol('readAiVaultEnvelope');
 const AI_VAULT_AAD = 'vault:aiGateway:credentials:v1';
 const prefix = 'enc:v1:';
 

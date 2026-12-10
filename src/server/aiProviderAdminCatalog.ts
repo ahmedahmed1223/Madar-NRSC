@@ -4,7 +4,8 @@ import { AI_PROVIDERS, type AppConfig } from './config';
 type Actor = Pick<AuthContext, 'can'> & {
   user: Pick<AuthContext['user'], 'role' | 'isActive' | 'deletedAt'>;
 };
-type Settings = Pick<AppConfig, (typeof AI_PROVIDERS)[number] | 'defaultAiProvider'>;
+type Settings = Pick<AppConfig, (typeof AI_PROVIDERS)[number] | 'defaultAiProvider'> &
+  Partial<Pick<AppConfig, 'aiCopilotOpenAiVaultProfileId'>>;
 type StorageAvailability = { hasStoredSecretsEncryption(): boolean };
 
 const planned = [
@@ -44,10 +45,15 @@ export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage:
   // presence, never inspect/serialize a secret, model ID or arbitrary config DTO.
   const configured = new Set(AI_PROVIDERS.filter((id) => Boolean(config[id].apiKey)));
   const defaultProvider = config.defaultAiProvider;
+  const managedCredentialsEnabled = !!config.aiCopilotOpenAiVaultProfileId;
   const providers = matches.map((row) => {
     if (row.adapter === 'planned') {
       return { id: row.id, kind: row.kind, adapter: row.adapter,
         credentialSource: 'none' as const, state: 'adapter-unavailable' as const };
+    }
+    if (row.id === 'openai' && managedCredentialsEnabled) {
+      return { id: row.id, kind: row.kind, adapter: row.adapter, credentialSource: 'managed-vault' as const,
+        state: 'vault-selected' as const };
     }
     const present = configured.has(row.id);
     return { id: row.id, kind: row.kind, adapter: row.adapter,
@@ -55,9 +61,10 @@ export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage:
       state: present ? 'configured-unverified' as const : 'not-configured' as const };
   });
   return { kind: 'ready' as const, data: {
-    defaultProvider: defaultProvider && configured.has(defaultProvider) ? defaultProvider : null,
+    defaultProvider: defaultProvider && (configured.has(defaultProvider) || (defaultProvider === 'openai' && managedCredentialsEnabled))
+      ? defaultProvider : null,
     storageEncryption: storage.hasStoredSecretsEncryption() ? 'configured' as const : 'not-configured' as const,
-    managedCredentialsEnabled: false as const,
+    managedCredentialsEnabled,
     providers,
   } };
 }
