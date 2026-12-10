@@ -113,6 +113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     OPENAI_MODEL: z.string().trim().min(1).max(120).default('gpt-4.1-mini'),
     AI_OPENAI_CONNECTION_CHECK_ENABLED: bool(false),
     AI_PROVIDER_CATALOG_ENABLED: bool(false),
+    AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(false),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
     MEDIA_TRANSCRIPTION_FFMPEG: z.string().trim().optional(),
@@ -243,6 +244,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     defaultAiProvider,
     openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
     aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
+    aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
     aiUsage: {
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
       requireKnownAttemptCost: c.AI_REQUIRE_KNOWN_ATTEMPT_COST,

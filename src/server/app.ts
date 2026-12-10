@@ -46,6 +46,7 @@ import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
+import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
@@ -1163,6 +1164,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   }, aiConnectionCheckLimiter, wrap(async (_req, res) => {
     res.json({ success: true, check: await checkOpenAiConnection(config) });
   }));
+
+  if (config.aiPersonalUsageSummaryEnabled) app.use('/api/v1/ai/usage', aiPersonalUsageRouter(db));
 
   // --- AI co-pilot ----------------------------------------------------------
 

@@ -489,6 +489,17 @@ export class NewsroomDatabase {
 
   hasStoredSecretsEncryption(): boolean { return this.storedSecrets.encrypted; }
 
+  /** Read immutable attempt facts only through the exact canonical request scope binding. */
+  readAiUsageFacts(scope: string, limit: number): { request_id: string; attempt_id: string; fact: string | null }[] {
+    return this.db.prepare(`
+      SELECT r.request_id, f.attempt_id, CASE WHEN length(f.fact) <= 2048 THEN f.fact END AS fact
+        FROM ai_usage_request_scopes r
+        JOIN ai_usage_attempt_facts f ON f.request_id = r.request_id
+       WHERE r.scope = ?
+       LIMIT ?
+    `).all(scope, limit) as { request_id: string; attempt_id: string; fact: string | null }[];
+  }
+
   listMetadataWithPrefix(prefix: string): { key: string; value: string }[] {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
     const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')

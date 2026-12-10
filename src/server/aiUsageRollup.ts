@@ -27,7 +27,7 @@ export interface AiUsageAttempt {
 }
 
 /** Stable binding shared by the immutable recorder and reporting snapshot validation. */
-export const aiUsageRequestScope = ({ actorId, stationId, departmentId }: AiUsageAttempt) =>
+export const aiUsageRequestScope = ({ actorId, stationId, departmentId }: Pick<AiUsageAttempt, 'actorId' | 'stationId' | 'departmentId'>) =>
   JSON.stringify([actorId, stationId, departmentId]);
 
 type Pair = { stationId: string; departmentId: string };
