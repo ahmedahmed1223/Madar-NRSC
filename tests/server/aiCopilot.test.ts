@@ -33,7 +33,17 @@ describe('AI provider configuration', () => {
     };
     expect(loadConfig({ ...vault, AI_DEFAULT_PROVIDER: 'openai' }).defaultAiProvider).toBe('openai');
     expect(loadConfig({ ...vault, OPENROUTER_API_KEY: 'synthetic-key' }).defaultAiProvider).toBe('openrouter');
-    expect(() => loadConfig({ ...vault, STORED_SECRETS_KEY: '' })).toThrow('requires STORED_SECRETS_KEY');
+    expect(() => loadConfig({ ...vault, STORED_SECRETS_KEY: '' })).toThrow('require STORED_SECRETS_KEY');
+    const otherVault = {
+      NODE_ENV: 'test', STORED_SECRETS_KEY: vault.STORED_SECRETS_KEY,
+      AI_COPILOT_GEMINI_VAULT_PROFILE_ID: '4fb3921c-59c9-4df1-92c9-297edec6accd',
+      AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: '36ab2486-9e43-412c-8621-3a2e6ddc037a',
+    };
+    expect(loadConfig({ ...otherVault, AI_DEFAULT_PROVIDER: 'openrouter' }).defaultAiProvider).toBe('openrouter');
+    expect(loadConfig({ ...otherVault, AI_DEFAULT_PROVIDER: 'gemini' }).aiCopilotVaultProfiles.gemini)
+      .toBe(otherVault.AI_COPILOT_GEMINI_VAULT_PROFILE_ID);
+    expect(() => loadConfig({ ...otherVault, GEMINI_MODEL: 'https://synthetic.invalid/models/example' }))
+      .toThrow('requires a Google Gemini model ID');
   });
 
   it('keeps the unconfigured status compatible with old clients', () => {

@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { AI_PROVIDERS, type AiProvider, type AppConfig } from './config';
+import { AI_PROVIDERS, managedGeminiModelId, type AiProvider, type AppConfig } from './config';
 
 const PLANNING_MODES = ['IDEAS', 'QUESTIONS', 'GUESTS'] as const;
 export const COPILOT_MODES = ['TV_REWRITE', 'HEADLINES', 'ANCHOR_LEAD', 'PROOFREAD', 'BRIEF', ...PLANNING_MODES] as const;
@@ -79,9 +79,9 @@ export function canUseCopilot(mode: CopilotMode, can: (permission: string) => bo
   return canEditNews || (isPlanningMode(mode) && (can('episodes.edit') || can('episodes.create')));
 }
 
-export function getAiStatus(config: AppConfig, managedOpenAiReady = false) {
-  const providers = AI_PROVIDERS.filter(id => id === 'openai' && config.aiCopilotOpenAiVaultProfileId
-    ? managedOpenAiReady : config[id].apiKey).map(id => ({ id, model: config[id].model }));
+export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiProvider[] = []) {
+  const providers = AI_PROVIDERS.filter(id => config.aiCopilotVaultProfiles[id]
+    ? readyVaultProviders.includes(id) : config[id].apiKey).map(id => ({ id, model: config[id].model }));
   return {
     configured: providers.length > 0,
     model: config[config.defaultAiProvider ?? 'gemini'].model,
@@ -90,11 +90,11 @@ export function getAiStatus(config: AppConfig, managedOpenAiReady = false) {
   };
 }
 
-async function fetchProvider(endpoint: string, apiKey: string, body: object) {
+async function fetchProvider(endpoint: string, authHeaders: Record<string, string>, body: object) {
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -109,9 +109,26 @@ async function fetchProvider(endpoint: string, apiKey: string, body: object) {
   }
 }
 
-async function generateText(provider: AiProvider, apiKey: string, model: string, prompt: string): Promise<unknown> {
+/** Managed keys use a fixed destination. The SDK can accept a deployment-wide base URL override. */
+async function generateManagedGemini(apiKey: string, model: string, prompt: string): Promise<unknown> {
+  const id = managedGeminiModelId(model);
+  if (!id) throw new Error('AI_NOT_CONFIGURED');
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + id + ':generateContent';
+  const response = await fetchProvider(url, { 'x-goog-api-key': apiKey }, {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature: 0.6, maxOutputTokens: MAX_OUTPUT_TOKENS },
+  });
+  const candidate = response?.candidates?.[0];
+  if (candidate?.finishReason !== 'STOP' || !Array.isArray(candidate.content?.parts)) return undefined;
+  return candidate.content.parts.filter((part: { text?: string; thought?: boolean } | null) =>
+    part && typeof part.text === 'string' && part.thought !== true).map((part: {text: string}) => part.text).join('');
+}
+
+async function generateText(provider: AiProvider, apiKey: string, model: string, prompt: string, managed = false): Promise<unknown> {
   switch (provider) {
     case 'gemini': {
+      if (managed) return generateManagedGemini(apiKey, model, prompt);
       try {
         const client = new GoogleGenAI({ apiKey });
         const response = await client.models.generateContent({
@@ -131,7 +148,7 @@ async function generateText(provider: AiProvider, apiKey: string, model: string,
       }
     }
     case 'openai': {
-      const response = await fetchProvider('https://api.openai.com/v1/responses', apiKey, {
+      const response = await fetchProvider('https://api.openai.com/v1/responses', { Authorization: 'Bearer ' + apiKey }, {
         model, instructions: SYSTEM_PROMPT, input: prompt, text: { format: { type: 'json_object' } },
         max_output_tokens: MAX_OUTPUT_TOKENS, store: false,
       });
@@ -141,7 +158,7 @@ async function generateText(provider: AiProvider, apiKey: string, model: string,
         .map((part) => part.text).join('');
     }
     case 'openrouter': {
-      const response = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', apiKey, {
+      const response = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', { Authorization: 'Bearer ' + apiKey }, {
         model, messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
         response_format: { type: 'json_object' }, max_completion_tokens: MAX_OUTPUT_TOKENS,
         provider: { allow_fallbacks: false, require_parameters: true },
@@ -165,13 +182,13 @@ function parseResult(text: unknown): Record<string, unknown> {
 
 /** Converts provider JSON into the existing editor shapes and bounded plain-text suggestions. */
 export async function runCopilot(config: AppConfig, input: CopilotInput,
-  dispatchManagedOpenAi?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
+  dispatchManaged?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
 ) {
   const provider = input.provider ?? config.defaultAiProvider;
   if (!provider) throw new Error('AI_NOT_CONFIGURED');
   const { apiKey, model } = config[provider];
-  const managed = provider === 'openai' && !!config.aiCopilotOpenAiVaultProfileId;
-  if (managed ? !dispatchManagedOpenAi : !apiKey) throw new Error('AI_NOT_CONFIGURED');
+  const managed = !!config.aiCopilotVaultProfiles[provider];
+  if (managed ? !dispatchManaged : !apiKey) throw new Error('AI_NOT_CONFIGURED');
 
   const planning = isPlanningMode(input.mode);
   const proofreading = input.mode === 'PROOFREAD';
@@ -192,7 +209,7 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
   ].join('\n');
 
   const output = managed
-    ? await dispatchManagedOpenAi!(secret => generateText('openai', secret, model, prompt))
+    ? await dispatchManaged!(secret => generateText(provider, secret, model, prompt, true))
     : await generateText(provider, apiKey!, model, prompt);
   const data = parseResult(output);
 

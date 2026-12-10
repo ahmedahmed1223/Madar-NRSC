@@ -48,7 +48,7 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
-import { dispatchOpenAiCopilot, getOpenAiCopilotPin, matchesOpenAiCopilotPin } from './aiCredentialVault';
+import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from './aiCredentialVault';
 import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
@@ -1214,8 +1214,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     new HttpError(403, 'تغيّرت صلاحية استخدام المساعد التحريري أثناء الطلب.', 'AI_ACCESS_CHANGED');
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const pin = getOpenAiCopilotPin(db, config.aiCopilotOpenAiVaultProfileId);
-    res.json({ success: true, ...getAiStatus(config, !!pin), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
+    const readyVaultProviders = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id]));
+    res.json({ success: true, ...getAiStatus(config, readyVaultProviders), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
   });
 
   const aiLimiter = createRateLimiter({
@@ -1250,14 +1250,14 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       const text = (value: unknown) => typeof value === 'string' ? value : undefined;
       try {
         const selected = provider ?? config.defaultAiProvider;
-        const managedOpenAi = selected === 'openai' && config.aiCopilotOpenAiVaultProfileId;
-        const pin = managedOpenAi ? getOpenAiCopilotPin(db, managedOpenAi) : undefined;
+        const profileId = selected && config.aiCopilotVaultProfiles[selected];
+        const pin = selected && profileId ? getCopilotVaultPin(db, selected, profileId) : undefined;
         const credentialUnavailable = () =>
-          new HttpError(503, 'تعذّر التحقق من مرجع اتصال OpenAI المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
+          new HttpError(503, 'تعذّر التحقق من مرجع اتصال المزوّد المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
         const credentialChanged = () =>
-          new HttpError(409, 'تغيّر مرجع اتصال OpenAI أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
-        if (managedOpenAi && !pin) throw credentialUnavailable();
-        if (!selected || (!managedOpenAi && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
+          new HttpError(409, 'تغيّر مرجع اتصال المزوّد أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
+        if (profileId && !pin) throw credentialUnavailable();
+        if (!selected || (!profileId && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
         const actor = { userId: auth.user.id, sessionId: auth.sessionId };
         const resolveCurrentActor = (holdSession = false) => {
           const session = db.getSession(actor.sessionId, holdSession);
@@ -1288,7 +1288,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
           reauthorize: () => {
             reservedRole = resolveCurrentRole();
-            if (reservedRole !== undefined && pin && !matchesOpenAiCopilotPin(db, pin)) {
+            if (reservedRole !== undefined && pin && !matchesCopilotVaultPin(db, pin)) {
               staleCredential = true;
               return;
             }
@@ -1328,7 +1328,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           content: text(req.body?.content),
           instruction: text(req.body?.instruction),
         }, pin ? start => {
-          const outcome = dispatchOpenAiCopilot(db, pin, () => {
+          const outcome = dispatchVaultCopilot(db, pin, () => {
             const current = resolveCurrentActor(true);
             if (current && aiRole(current) === reservedRole) return current;
           }, start);

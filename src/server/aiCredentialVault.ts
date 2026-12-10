@@ -174,45 +174,46 @@ export function authorizeManagedAiModelLookup(
   }
 }
 
-export type OpenAiCopilotPin = Readonly<{
+export type CopilotVaultPin = Readonly<{
   databaseId: string;
+  provider: AiProvider;
   profileId: string;
   credentialRevision: number;
   tombstoneFloor: number;
 }>;
 
 /** Read availability and pin the exact profile revision without opening the envelope. */
-export function getOpenAiCopilotPin(db: NewsroomDatabase, configuredProfileId: string | undefined): OpenAiCopilotPin | undefined {
+export function getCopilotVaultPin(db: NewsroomDatabase, provider: AiProvider, configuredProfileId: string | undefined): CopilotVaultPin | undefined {
   if (!configuredProfileId || !PROFILE_ID.test(configuredProfileId) || db.maintenance.paused || !db.hasStoredSecretsEncryption()) return;
   try {
     const databaseId = db.getMeta('db_id');
     if (!databaseId) return;
     const tombstoneFloor = db.tombstoneFloor();
     const profile = registry(db.getMeta(AI_VAULT_REGISTRY), databaseId).profiles.find(item => item.id === configuredProfileId);
-    if (profile?.provider === 'openai' && profile.state === 'active' && tombstoneFloor === db.tombstoneFloor()) {
-      return { databaseId, profileId: profile.id, credentialRevision: profile.revision, tombstoneFloor };
+    if (profile?.provider === provider && profile.state === 'active' && tombstoneFloor === db.tombstoneFloor()) {
+      return { databaseId, provider, profileId: profile.id, credentialRevision: profile.revision, tombstoneFloor };
     }
   } catch { /* A missing or unreadable vault is unavailable. */ }
 }
 
-export function matchesOpenAiCopilotPin(db: NewsroomDatabase, pin: OpenAiCopilotPin) {
-  const current = getOpenAiCopilotPin(db, pin.profileId);
+export function matchesCopilotVaultPin(db: NewsroomDatabase, pin: CopilotVaultPin) {
+  const current = getCopilotVaultPin(db, pin.provider, pin.profileId);
   return current?.databaseId === pin.databaseId && current.tombstoneFloor === pin.tombstoneFloor &&
     current.credentialRevision === pin.credentialRevision;
 }
 
-/** Initiate the fixed OpenAI adapter under the same lock as rotation and revocation.
+/** Initiate the pinned provider adapter under the same lock as rotation and revocation.
  * The attempt budget has already committed. The lock is released before awaiting the network.
  */
-export function dispatchOpenAiCopilot(
+export function dispatchVaultCopilot(
   db: NewsroomDatabase,
-  pin: OpenAiCopilotPin,
+  pin: CopilotVaultPin,
   authorize: () => AuthContext | undefined,
   start: (secret: string) => Promise<unknown>,
 ) {
   try {
     return db.transaction(() => {
-      if (!db.lockMeta(AI_VAULT_REGISTRY) || !matchesOpenAiCopilotPin(db, pin)) return { kind: 'stale' } as const;
+      if (!db.lockMeta(AI_VAULT_REGISTRY) || !matchesCopilotVaultPin(db, pin)) return { kind: 'stale' } as const;
       const actor = authorize();
       if (!actor) return { kind: 'forbidden' } as const;
       const locked = registry(db.getMeta(AI_VAULT_REGISTRY), pin.databaseId);
@@ -220,7 +221,7 @@ export function dispatchOpenAiCopilot(
         const secret = envelope(plain, locked).secrets[pin.profileId];
         if (!secret) return { kind: 'unavailable' } as const;
         recordAuditEntry(db, actor.user, 'AI_CREDENTIAL_USE', 'aiCredentialProfile', pin.profileId, 'INFO',
-          'محاولة استخدام مرجع OpenAI في المساعد التحريري');
+          'محاولة استخدام مرجع مزوّد في المساعد التحريري');
         const response = start(secret).then(result => {
           const escaped = JSON.stringify(secret).slice(1, -1);
           if (typeof result === 'string' && (result.includes(secret) || result.includes(escaped))) throw new Error('AI_BAD_RESPONSE');

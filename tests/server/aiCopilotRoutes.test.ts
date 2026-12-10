@@ -19,7 +19,7 @@ beforeAll(async () => {
   editor = await loginAgent(server.app, 'editor@akhbar.tv');
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 afterAll(() => server?.close());
 
 describe('AI copilot API', () => {
@@ -349,7 +349,7 @@ it('uses only the server-selected encrypted OpenAI reference and fences rotation
     });
     if (created.kind !== 'ready') throw new Error('Could not provision synthetic OpenAI profile');
     const id = created.profiles[0].id;
-    const app = createApp(owned.db, { ...owned.config, aiCopilotOpenAiVaultProfileId: id }).app;
+    const app = createApp(owned.db, { ...owned.config, aiCopilotVaultProfiles: { openai: id } }).app;
     const producer = await loginAgent(app, 'producer@akhbar.tv');
     const status = await producer.get('/api/v1/ai/status').expect(200);
     expect(status.body.providers).toEqual([{ id: 'openai', model: 'synthetic-model' }]);
@@ -357,7 +357,7 @@ it('uses only the server-selected encrypted OpenAI reference and fences rotation
     await producer.post(copilot).set(headers).send({ ...payload, sensitive: true }).expect(400);
     await producer.post(copilot).set(headers).send({ ...payload, profileId: id }).expect(400);
     const noCost = createApp(owned.db, {
-      ...owned.config, aiCopilotOpenAiVaultProfileId: id,
+      ...owned.config, aiCopilotVaultProfiles: { openai: id },
       aiUsage: { ...owned.config.aiUsage, requireKnownAttemptCost: true },
     }).app;
     const budgetGuard = await loginAgent(noCost, 'producer@akhbar.tv');
@@ -412,5 +412,116 @@ it('uses only the server-selected encrypted OpenAI reference and fences rotation
     const uses = owned.db.listCollection('auditLogs').filter(row => row.d.actionType === 'AI_CREDENTIAL_USE');
     expect(uses.map(row => row.d.targetId)).toEqual([id, id, id]);
     expect(JSON.stringify(uses).includes(first) || JSON.stringify(uses).includes(second)).toBe(false);
+  } finally { owned.close(); }
+});
+
+it.each([
+  { provider: 'gemini', apiKeyHeader: 'x-goog-api-key', model: 'models/gemini-fixture',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-fixture:generateContent' },
+  { provider: 'openrouter', apiKeyHeader: 'authorization', model: 'fixture/model',
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions' },
+] as const)('locks managed $provider to its provider, replaces the old key and rejects stale authorization', async fixture => {
+  const { provider, apiKeyHeader, model, endpoint } = fixture;
+  const initialKey = 'synthetic-vault-' + provider + '-original';
+  const rotatedKey = 'synthetic-vault-' + provider + '-replacement';
+  const envKey = 'synthetic-env-key-will-not-be-used';
+  const owned = await createTestServer({
+    STORED_SECRETS_KEY: randomBytes(32).toString('hex'), AI_PROVIDER_CATALOG_ENABLED: 'true',
+    [provider === 'gemini' ? 'GEMINI_API_KEY' : 'OPENROUTER_API_KEY']: envKey,
+    [provider === 'gemini' ? 'GEMINI_MODEL' : 'OPENROUTER_MODEL']: model,
+  });
+  vi.stubEnv('GOOGLE_GEMINI_BASE_URL', 'https://synthetic-base-url.invalid');
+  const generated = JSON.stringify({ suggestions: [{ title: 'سؤال', reason: 'سبب' }] });
+  const outbound = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(provider === 'gemini'
+    ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'synthetic thought', thought: true }, { text: generated }] } }] }
+    : { choices: [{ finish_reason: 'stop', message: { content: generated } }] }));
+  vi.stubGlobal('fetch', outbound);
+  try {
+    await loginAgent(owned.app, 'admin@akhbar.tv');
+    const session = owned.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const binding = { userId: session.userId, sessionId: session.id, databaseId: owned.db.dbId };
+    const allow = () => true;
+    const empty = readAiVaultMetadata(owned.db, binding, allow);
+    if (empty.kind !== 'ready') throw new Error('Test vault unavailable');
+    const other = changeAiVault(owned.db, binding, allow, {
+      action: 'create', provider: 'openai', expectedVersion: empty.version, secret: 'synthetic-unrelated-provider',
+    });
+    if (other.kind !== 'ready') throw new Error('Could not prepare mismatched provider');
+    const configured = changeAiVault(owned.db, binding, allow, {
+      action: 'create', provider, expectedVersion: other.version, secret: initialKey,
+    });
+    if (configured.kind !== 'ready') throw new Error('Could not prepare test provider');
+    const [wrongProfile, profile] = configured.profiles;
+    const mismatchedApp = createApp(owned.db, { ...owned.config, aiCopilotVaultProfiles: { [provider]: wrongProfile.id } }).app;
+    const mismatched = await loginAgent(mismatchedApp, 'producer@akhbar.tv');
+    const payload = { mode: 'QUESTIONS', provider, content: 'مادة مصطنعة' };
+    expect((await mismatched.get('/api/v1/ai/status').expect(200)).body.providers).toEqual([]);
+    await mismatched.post(copilot).set(headers).send(payload).expect(503).expect(res => {
+      expect(res.body.code).toBe('AI_CREDENTIAL_UNAVAILABLE');
+    });
+    expect(outbound).not.toHaveBeenCalled();
+
+    const app = createApp(owned.db, { ...owned.config, aiCopilotVaultProfiles: { [provider]: profile.id } }).app;
+    const producer = await loginAgent(app, 'producer@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const status = await producer.get('/api/v1/ai/status').expect(200);
+    expect(status.body.providers).toEqual([{ id: provider, model }]);
+    expect(status.text).not.toContain(profile.id);
+    await producer.post(copilot).set(headers).send({ ...payload, sensitive: true }).expect(400);
+    const used = await producer.post(copilot).set(headers).send(payload).expect(200);
+    expect(used.body.data.suggestions).toEqual([{ title: 'سؤال', reason: 'سبب' }]);
+
+    const base = '/api/v1/admin/ai/providers/';
+    const rotateInput = { action: 'rotate', profileId: profile.id, expectedVersion: configured.version };
+    const review = (await admin.post(base + 'preview-credential').set(headers).send(rotateInput).expect(200)).body.data;
+    const transaction = owned.db.transaction.bind(owned.db);
+    const setMeta = owned.db.setMeta.bind(owned.db);
+    let reserved = false;
+    const observe = vi.spyOn(owned.db, 'setMeta').mockImplementation((key, value) => {
+      setMeta(key, value);
+      if (key === 'ai_daily_request_budget') reserved = true;
+    });
+    const race = vi.spyOn(owned.db, 'transaction').mockImplementation(callback => {
+      const result = transaction(callback);
+      if (reserved) {
+        reserved = false;
+        expect(changeAiVault(owned.db, binding, allow, { action: 'rotate', id: profile.id,
+          expectedVersion: configured.version, secret: rotatedKey }).kind).toBe('ready');
+      }
+      return result;
+    });
+    try {
+      await producer.post(copilot).set(headers).send(payload).expect(409).expect(res => {
+        expect(res.body.code).toBe('AI_CREDENTIAL_CHANGED');
+      });
+    } finally { race.mockRestore(); observe.mockRestore(); }
+    expect(outbound).toHaveBeenCalledOnce();
+    await admin.post(base + 'apply-credential').set(headers).send({ ...rotateInput, review: review.review,
+      fingerprint: review.fingerprint, secret: initialKey }).expect(409).expect(res => {
+      expect(res.body.code).toBe('AI_PROVIDER_VERSION_CHANGED');
+    });
+    await producer.post(copilot).set(headers).send(payload).expect(200);
+    const current = readAiVaultMetadata(owned.db, binding, allow);
+    if (current.kind !== 'ready') throw new Error('Could not read rotated test provider');
+    expect(changeAiVault(owned.db, binding, allow, { action: 'revoke', id: profile.id, expectedVersion: current.version }).kind).toBe('ready');
+    await producer.post(copilot).set(headers).send(payload).expect(503);
+    expect(outbound.mock.calls.map(([url, init]) => [url, init?.redirect, new Headers(init?.headers).get(apiKeyHeader)])).toEqual(
+      [initialKey, rotatedKey].map(key => [endpoint, 'error', provider === 'gemini' ? key : 'Bearer ' + key]),
+    );
+    if (provider === 'gemini') {
+      const [, init] = outbound.mock.calls[0];
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        contents: [{ role: 'user', parts: [{ text: expect.stringContaining(payload.content) }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      });
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    } else {
+      const [, init] = outbound.mock.calls[0];
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model, provider: { allow_fallbacks: false } });
+    }
+    const uses = owned.db.listCollection('auditLogs').filter(row => row.d.actionType === 'AI_CREDENTIAL_USE');
+    expect(uses.map(row => row.d.targetId)).toEqual([profile.id, profile.id]);
+    for (const canary of [initialKey, rotatedKey, envKey]) expect(JSON.stringify(uses).includes(canary)).toBe(false);
+    expect((await producer.get('/api/v1/ai/status').expect(200)).body.budget.remaining).toBe(117);
   } finally { owned.close(); }
 });
