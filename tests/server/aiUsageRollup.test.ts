@@ -176,3 +176,20 @@ it('uses nearest-rank percentiles over distinct completed response measurements 
     attempt({ latencyMs: 20, outcome: 'unknown' }),
   ]) expect(rollupAiUsage(source([bad]), own, report)).toEqual({ kind: 'unavailable' });
 });
+
+
+it('counts only allowed classifications and leaves legacy facts unclassified', () => {
+  const known = attempt({ classification: 'valid-empty' });
+  const legacy = attempt({ attemptId: 'old-outcome' });
+  const outside = attempt({ stationId: 'istanbul', classification: 'completed' });
+  expect(rollupAiUsage(source([known, legacy, outside]), finance, report)).toMatchObject({ kind: 'complete', totals: {
+    classifications: { classified: 1, unclassified: 1, counts: { 'valid-empty': 1, completed: 0 } },
+  } });
+  for (const malformed of [
+    attempt({ classification: 'valid-empty', outcome: 'failure' }),
+    attempt({ classification: 'provider-invalid', outcome: 'unknown' }),
+    attempt({ classification: 'rate-limited', outcome: 'success' }),
+    attempt({ classification: 'delivery-unknown', outcome: 'unknown', cost: { kind: 'unknown' }, usage: { input: 20 } }),
+    attempt({ classification: 'constructor' as AiUsageAttempt['classification'] }),
+  ]) expect(rollupAiUsage(source([malformed]), own, report)).toEqual({ kind: 'unavailable' });
+});

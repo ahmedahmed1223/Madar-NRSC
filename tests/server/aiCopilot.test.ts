@@ -1,11 +1,13 @@
+import { ApiError } from '@google/genai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canUseCopilot, getAiStatus, runCopilot } from '../../src/server/ai';
 import { loadConfig } from '../../src/server/config';
 
 const { geminiGenerate } = vi.hoisted(() => ({ geminiGenerate: vi.fn() }));
-vi.mock('@google/genai', () => ({ GoogleGenAI: class {
-  models = { generateContent: geminiGenerate };
-} }));
+vi.mock('@google/genai', async importOriginal => ({
+  ...await importOriginal<typeof import('@google/genai')>(),
+  GoogleGenAI: class { models = { generateContent: geminiGenerate }; },
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -75,6 +77,18 @@ describe('AI provider requests', () => {
     expect(observeUsage).toHaveBeenCalledExactlyOnceWith({ latencyMs: expect.any(Number), usage: {}, cost: { kind: 'unknown' } });
     expect(observeUsage.mock.calls[0][0].latencyMs).toBeGreaterThanOrEqual(0);
     expect(geminiGenerate).toHaveBeenCalledOnce();
+  });
+
+  it('classifies the Gemini SDK HTTP status without trusting an arbitrary error message', async () => {
+    geminiGenerate.mockRejectedValueOnce(new ApiError({ status: 429, message: 'private upstream quota body' }));
+    const run = () => runCopilot(config(), { provider: 'gemini', mode: 'IDEAS' });
+    await expect(run()).rejects.toMatchObject({ message: 'AI_UPSTREAM_ERROR', classification: 'rate-limited' });
+    geminiGenerate.mockRejectedValueOnce(new ApiError({ status: 500, message: 'private SDK body' }));
+    await expect(run()).rejects.toMatchObject({ message: 'AI_UPSTREAM_ERROR', classification: 'provider-failure' });
+    geminiGenerate.mockRejectedValueOnce(Object.assign(new Error('429 timeout from an unknown source'), { status: 429 }));
+    const unknown = await run().catch(error => error);
+    expect(unknown).toMatchObject({ message: 'AI_UPSTREAM_ERROR' });
+    expect(unknown).not.toHaveProperty('classification');
   });
 
   it('bounds explicit editing instructions and excludes them from planning prompts', async () => {

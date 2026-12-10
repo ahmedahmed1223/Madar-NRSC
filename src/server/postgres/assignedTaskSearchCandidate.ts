@@ -123,7 +123,7 @@ async function principal(s: AsyncReadSession, b: TaskLauncherBinding) {
  * Unsupported roles and sessions due for presence updates use normal authentication. */
 export async function readIndexedTaskLauncherAuth(
   session: AsyncReadSession, bound: TaskLauncherBinding,
-): Promise<AuthContext | null> {
+): Promise<{ auth: AuthContext; databaseId: string } | null> {
   const current = await principal(session, bound);
   const row = current?.row;
   const expiresAt = Date.parse(row?.expires_at ?? '');
@@ -131,7 +131,7 @@ export async function readIndexedTaskLauncherAuth(
       current.auth.user.isActive !== true || !row.credential_present ||
       row.must_change_password !== 0 || expiresAt <= row.now_ms ||
       !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
-  return current.auth;
+  return { auth: current.auth, databaseId: row.db_id };
 }
 
 async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:AuthContext):Promise<Result> {

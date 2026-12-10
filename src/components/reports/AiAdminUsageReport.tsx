@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AI_USAGE_MAX_DAYS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageWindow, type AiAdminUsageReport as UsageReport } from '../../shared/aiAdminUsageReport';
+import { AI_USAGE_MAX_DAYS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageWindow, type AiAdminUsageReport as UsageReport, type AiAttemptClassification } from '../../shared/aiAdminUsageReport';
 import { ApiError, apiFetch } from '../../services/http';
 
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
@@ -12,6 +12,16 @@ const providerNames: Record<string, string> = {
   openai: 'OpenAI', openrouter: 'OpenRouter', custom: 'مزوّد مخصّص',
 };
 
+const classificationLabels = {
+  completed: 'رد مكتمل',
+  'valid-empty': 'رد صالح بلا اقتراحات',
+  'rate-limited': 'حدّ طلبات المزوّد (429)',
+  'upstream-timeout': 'انتهت مهلة الاتصال',
+  'provider-failure': 'فشل المزوّد',
+  'provider-invalid': 'رد غير صالح',
+  'delivery-unknown': 'التسليم غير مؤكّد',
+} satisfies Record<AiAttemptClassification, string>;
+
 function Amount({ value }: { value: string | null }) {
   return value === null ? <span className="text-slate-600">غير متاح</span>
     : <bdi dir="ltr" className="break-all font-mono text-xs tabular-nums">{value}</bdi>;
@@ -19,7 +29,7 @@ function Amount({ value }: { value: string | null }) {
 
 function UsageResults({ report }: { report: UsageReport }) {
   const { scope, totals, reservations, providers } = report;
-  const { attempts, requests, outcomes, tokens, cost } = totals;
+  const { attempts, requests, outcomes, tokens, cost, classifications } = totals;
   const metrics = [
     ['الطلبات', requests], ['المحاولات', attempts], ['الحجوزات غير المسوّاة', reservations],
     ['ناجحة', outcomes.success], ['فاشلة', outcomes.failure], ['نتيجة غير معلومة', outcomes.unknown],
@@ -52,6 +62,20 @@ function UsageResults({ report }: { report: UsageReport }) {
           </tr>)}</tbody>
         </table>}
       </div>
+      <details className="border-t border-slate-200 pt-1">
+        <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">تصنيف نتائج المحاولات</summary>
+        <p className="pb-2 text-xs text-slate-600">المحاولات المصنّفة {count.format(classifications?.classified ?? 0)} من {count.format(attempts)}.</p>
+        <dl className="max-w-lg divide-y divide-slate-200 text-sm">
+          {classifications && Object.entries(classificationLabels).map(([id, label]) => <div key={id} className="flex justify-between gap-4 px-2 py-2">
+            <dt>{label}</dt>
+            <dd className="font-semibold tabular-nums">{count.format(classifications.counts[id as AiAttemptClassification])}</dd>
+          </div>)}
+          <div className="flex justify-between gap-4 px-2 py-2">
+            <dt>محاولات غير مصنّفة</dt>
+            <dd className="font-semibold tabular-nums">{count.format(classifications?.unclassified ?? attempts)}</dd>
+          </div>
+        </dl>
+      </details>
       <details className="border-t border-slate-200 pt-1">
         <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">أزمنة الاستجابة المقاسة</summary>
         {totals.latency?.measured ? <>

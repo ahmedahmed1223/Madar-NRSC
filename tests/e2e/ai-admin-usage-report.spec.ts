@@ -39,6 +39,10 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
     const totals = {
       requests: 2, attempts: 3, outcomes: { success: 1, failure: 1, unknown: 1 },
       latency: { measured: 2, unmeasured: 1, p50Ms: 75, p95Ms: 1200 },
+      classifications: { classified: 2, unclassified: 1, counts: {
+        completed: 0, 'valid-empty': 1, 'rate-limited': 1, 'upstream-timeout': 0,
+        'provider-failure': 0, 'provider-invalid': 0, 'delivery-unknown': 0,
+      } },
       tokens: { input: { sum: '20', known: 1, unknown: 2 }, output: { sum: null, known: 0, unknown: 3 },
         total: { sum: null, known: 0, unknown: 3 } },
       cost: { unknown: 1, byCurrency: [
@@ -93,6 +97,11 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
     await expect(providerResults.getByRole('rowheader', { name: 'OpenAI', exact: true })).toBeVisible();
     await panel.getByText('الرموز حسب نوع الاستخدام', { exact: true }).click();
     await expect(panel.getByRole('row', { name: /الإخراج غير متاح/ })).toBeVisible();
+    const resultDetails = panel.getByText('تصنيف نتائج المحاولات', { exact: true });
+    await resultDetails.click();
+    await expect(panel.getByText('حدّ طلبات المزوّد (429)', { exact: true })).toBeVisible();
+    await expect(panel.getByText('رد صالح بلا اقتراحات', { exact: true })).toBeVisible();
+    await expect(panel.getByText('محاولات غير مصنّفة', { exact: true })).toBeVisible();
     const timingSection = panel.getByText('أزمنة الاستجابة المقاسة', { exact: true });
     await timingSection.click();
     const timings = panel.getByRole('table', { name: 'زمن الاستجابة وعدد العينات حسب المزوّد' });
@@ -117,6 +126,7 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
         await panel.getByRole('heading', { name: title }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: info.outputPath('ai-usage-' + width + '-' + colorScheme + '.png') });
         await timings.screenshot({ path: info.outputPath('ai-latency-' + width + '-' + colorScheme + '.png') });
+        await resultDetails.locator('..').screenshot({ path: info.outputPath('ai-outcomes-' + width + '-' + colorScheme + '.png') });
       }
     }
 

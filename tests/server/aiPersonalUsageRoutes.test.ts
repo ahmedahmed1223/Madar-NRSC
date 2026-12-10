@@ -473,3 +473,79 @@ it('records latency only after a completed connector response and reports the sa
     }
   } finally { vi.unstubAllGlobals(); server.close(); }
 });
+
+
+it('classifies trustworthy connector signals, preserves uncertain reservations, and exposes only scoped counts', async () => {
+  const server = await fixture(true, true, {
+    OPENAI_API_KEY: 'private-classification-openai-key', OPENROUTER_API_KEY: 'private-classification-router-key',
+  });
+  const deadline = AbortSignal.timeout.bind(AbortSignal);
+  const clock = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => deadline(ms === 30_000 ? 100 : ms));
+  const readTimeout = (_url: unknown, options?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const signal = options?.signal!;
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ private: 'classification raw provider payload' }, { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ private: 'classification raw provider payload' }, { status: 503 }))
+    .mockImplementationOnce(readTimeout)
+    .mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"suggestions":[]}' } }] }))
+    .mockResolvedValueOnce(new Response('{not JSON: classification raw provider payload', { headers: { 'Content-Type': 'application/json' } }))
+    .mockRejectedValueOnce(new TypeError('classification socket was lost'))
+    .mockResolvedValueOnce(new Response(new ReadableStream({ start: stream => stream.error(new TypeError('classification body missing')) })))
+    .mockResolvedValueOnce(Response.json({}, { status: 504 }))
+    .mockRejectedValueOnce(new DOMException('an injected error without owned deadline expiry', 'TimeoutError'));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const { db, app } = server;
+    for (const id of ['usr-1', 'usr-2']) {
+      const row = db.getRow('users', id)!;
+      db.writeRow('users', id, { ...row.d, stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
+    }
+    const editor = await loginAgent(app, 'editor@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const cases = [
+      ['openai', 502], ['openrouter', 502], ['openrouter', 502], ['openrouter', 200],
+      ['openrouter', 502], ['openai', 502], ['openrouter', 502], ['openrouter', 502], ['openrouter', 502],
+    ] as const;
+    const post = (provider: string, key: string) => editor.post('/api/v1/ai/copilot')
+      .set('X-NRCS-Client', 'web').set('Idempotency-Key', key)
+      .send({ mode: 'IDEAS', provider, title: 'private classification prompt' });
+    for (const [provider, status] of cases) {
+      const key = Date.now() + '.' + randomUUID();
+      const response = await post(provider, key).expect(status);
+      expect(response.text).not.toMatch(/classification raw provider payload|classification socket|private-classification/);
+      await post(provider, key).expect(409);
+    }
+    expect(fetch).toHaveBeenCalledTimes(cases.length);
+
+    const facts = db.readAiUsageFacts('["usr-2","gaza","newsroom"]', cases.length + 1).map(row => JSON.parse(row.fact!) as AiUsageAttempt);
+    expect(facts).toHaveLength(cases.length);
+    expect(facts.filter(row => row.outcome === 'unknown')).toHaveLength(5);
+    expect(facts.filter(row => row.outcome === 'unknown').every(row => row.cost.kind === 'unknown' && row.latencyMs === undefined)).toBe(true);
+    expect(facts.filter(row => row.classification === 'rate-limited')).toHaveLength(1);
+    expect(facts.filter(row => row.classification === 'upstream-timeout')).toHaveLength(2);
+    expect(JSON.stringify(facts)).not.toMatch(/raw provider payload|socket|missing|classif.*prompt|private-classification|injected error|httpStatus|response/);
+    const start = new Date(Math.min(...facts.map(row => row.at))).toISOString().slice(0, 10);
+    const last = new Date(Math.max(...facts.map(row => row.at))).toISOString().slice(0, 10);
+    const dates = '?from=' + start + '&until=' + new Date(Date.parse(last) + 86_400_000).toISOString().slice(0, 10);
+    const classifications = { classified: 8, unclassified: 1, counts: {
+      completed: 0, 'valid-empty': 1, 'rate-limited': 1, 'upstream-timeout': 2,
+      'provider-failure': 1, 'provider-invalid': 1, 'delivery-unknown': 2,
+    } };
+    await editor.get(adminEndpoint + dates).expect(403);
+    await admin.get(adminEndpoint + dates + '&departmentId=production').expect(403);
+    const aggregated = await admin.get(adminEndpoint + dates).expect(200);
+    expect(aggregated.body.data).toMatchObject({
+      reservations: 5, totals: {
+        attempts: 9, requests: 9, outcomes: { success: 1, failure: 3, unknown: 5 }, classifications,
+      }, providers: [
+        { provider: 'openai', totals: { classifications: { classified: 2, counts: { 'rate-limited': 1, 'delivery-unknown': 1 } } } },
+        { provider: 'openrouter', totals: { classifications: { classified: 6, unclassified: 1, counts: { 'upstream-timeout': 2 } } } },
+      ],
+    });
+    expect((await editor.get(endpoint + dates).expect(200)).body.data.totals.classifications).toEqual(classifications);
+    expect(aggregated.text).not.toMatch(/private|modelId|attemptId|raw provider|httpStatus/);
+  } finally { clock.mockRestore(); vi.unstubAllGlobals(); server.close(); }
+});

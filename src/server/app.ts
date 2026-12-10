@@ -278,7 +278,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api', csrfGuard);
   const authenticate = sessionMiddleware(db, config);
   const checkPasswordChange = passwordChangeGuard(db);
-  const indexedAuth = new WeakSet<AuthContext>();
+  const indexedAuth = new WeakMap<AuthContext, { databaseId: string; generation: number }>();
+  const verifiedIndexedDatabaseId = (auth: AuthContext) => {
+    const admitted = indexedAuth.get(auth);
+    return admitted?.generation === db.generation ? admitted.databaseId : undefined;
+  };
   const searchSaveGate = config.experimentalAssignedTaskSearch && db.engine === 'postgresql'
     ? createTaskSearchSaveGate() : undefined;
   if (searchSaveGate) app.post('/api/v1/data/sync', (req, _res, next) => {
@@ -319,12 +323,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         return;
       }
       // A queued checkout can become available after a save has already entered the writer.
-      const actor = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit);
+      const admitted = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit);
       if (req.aborted || res.destroyed) return;
-      if (!actor) return authenticate(req, res, next);
-      // The indexed route still re-establishes authorization before release.
-      indexedAuth.add(actor);
-      req.auth = actor;
+      if (!admitted || admitted.generation !== db.generation) return authenticate(req, res, next);
+      // This identity belongs to this request and database generation. The
+      // indexed route still re-establishes authorization before release.
+      indexedAuth.set(admitted.auth, { databaseId: admitted.databaseId, generation: admitted.generation });
+      req.auth = admitted.auth;
       return next();
     } catch {
       if (!req.aborted && !res.destroyed) return unavailable();
@@ -333,7 +338,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     }
   });
   // The scoped PostgreSQL precheck also requires current credentials and no temporary password.
-  app.use('/api', (req, res, next) => req.auth && indexedAuth.has(req.auth) ? next() : checkPasswordChange(req, res, next));
+  app.use('/api', (req, res, next) => req.auth && verifiedIndexedDatabaseId(req.auth) ? next() : checkPasswordChange(req, res, next));
   app.use('/api', apiLimiter);
 
   const audit = (
@@ -672,7 +677,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       snapshot: readDepartmentTaskLauncherSnapshot, authority: readFreshDepartmentTaskLauncherAuthority,
     });
     return {
-      appliesTo: (auth: AuthContext) => indexedAuth.has(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
+      verifiedDatabaseId: verifiedIndexedDatabaseId,
+      appliesTo: (auth: AuthContext) => !!verifiedIndexedDatabaseId(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
       departmentAppliesTo: (auth: AuthContext) => auth.moduleAllowed?.('tasks') === true && !!auth.departmentTaskMembers?.(),
       search: queueIndexedTaskLauncherReads(input => input.departmentScoped ? departmentSearch(input) : assignedSearch(input)),
     };
@@ -1367,10 +1373,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (outcome.kind !== 'started') throw credentialUnavailable();
           return outcome.response;
         } : undefined, { authorizeOpenAi: requireCurrentAccess, observeUsage: accounting?.observe }).then(async result => {
-          await accounting?.finish(true);
+          await accounting?.finish({ success: true, empty: 'suggestions' in result && result.suggestions.length === 0 });
           return result;
         }, async error => {
-          await accounting?.finish(false);
+          await accounting?.finish({ success: false, error });
           throw error;
         });
         res.setHeader('Cache-Control', 'no-store');

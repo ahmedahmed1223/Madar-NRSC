@@ -27,6 +27,7 @@ export type NativeTaskLauncherTestReader = (input: TaskLauncherInput & Readonly<
 type IndexedTaskLauncherReader = {
   appliesTo(auth: AuthContext): boolean;
   departmentAppliesTo(auth: AuthContext): boolean;
+  verifiedDatabaseId(auth: AuthContext): string | undefined;
   search: NativeTaskLauncherTestReader;
 };
 const TASK_LAUNCHER_BUDGET_MS = 1200;
@@ -103,13 +104,14 @@ export function dataReadRouter(
 	});
 	router.post("/task-launcher-search", requireAuth, async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
-		const scope = { userId: req.auth!.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+		const auth = req.auth!;
+		const scope = { userId: auth.user.id,
+			dbId: indexedReader?.verifiedDatabaseId(auth) ?? (typeof databaseId === "function" ? databaseId() : databaseId) };
 		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
 			throw error(409, "سياق البحث غير متاح");
 		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
 		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
 			throw error(400, "عبارة البحث غير صالحة");
-		const auth = req.auth!;
 		const assignedMode = assignedWorkOnly(auth.can) && auth.can("tasks.view") &&
 			auth.moduleAllowed?.("tasks") === true && auth.moduleHasStationLimits?.("tasks") === false &&
 			(nativeTestReader || taskLauncherTestReader || indexedReader?.appliesTo(auth));

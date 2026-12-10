@@ -1,6 +1,17 @@
 export const AI_USAGE_REPORT_PERMISSION = 'reports.ai_usage_read';
 export const AI_USAGE_REPORT_ENDPOINT = '/api/v1/reports/ai-usage';
 export const AI_USAGE_MAX_DAYS = 31;
+export const AI_ATTEMPT_OUTCOMES = {
+  completed: 'success',
+  'valid-empty': 'success',
+  'rate-limited': 'failure',
+  'upstream-timeout': 'unknown',
+  'provider-failure': 'failure',
+  'provider-invalid': 'failure',
+  'delivery-unknown': 'unknown',
+} as const;
+export type AiAttemptClassification = keyof typeof AI_ATTEMPT_OUTCOMES;
+export type AiAttemptFailure = Exclude<AiAttemptClassification, 'completed' | 'valid-empty'>;
 export const UTC_DAY_MS = 86_400_000;
 
 export function aiUsageWindow(from: string, until: string) {
@@ -22,11 +33,18 @@ export interface AiUsageLatency {
   p95Ms: number | null;
 }
 
+export interface AiUsageClassifications {
+  counts: Record<AiAttemptClassification, number>;
+  classified: number;
+  unclassified: number;
+}
+
 interface UsageTotals {
   requests: number;
   attempts: number;
   outcomes: { success: number; failure: number; unknown: number };
   latency?: AiUsageLatency;
+  classifications?: AiUsageClassifications;
   tokens: { input: TokenTotal; output: TokenTotal; total: TokenTotal };
   cost: {
     unknown: number;

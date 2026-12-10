@@ -911,10 +911,10 @@ export class NewsroomDatabase {
     if (!pool) return null;
     const generation = this.generation;
     const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
-    const auth = await pool.read(session => readIndexedTaskLauncherAuth(session, {
+    const admitted = await pool.read(session => readIndexedTaskLauncherAuth(session, {
       sessionId, userId, databaseId, isCurrentGeneration,
     }), 1_200, admit);
-    return isCurrentGeneration() ? auth : null;
+    return admitted && isCurrentGeneration() ? { ...admitted, generation } : null;
   }
 
   indexedTaskLauncherSource(): NativeTaskLauncherFixture | undefined {
@@ -1174,7 +1174,7 @@ export class NewsroomDatabase {
   reserveAiUsageAttempt(attempt: AiUsageAttempt) {
     const fact = canonicalAiUsageAttempt(attempt);
     if (!this.transactionDepth || !fact || fact.outcome !== 'unknown' || fact.cost.kind !== 'unknown' ||
-        Object.keys(fact.usage).length) throw new Error('Invalid AI usage admission');
+        fact.classification !== undefined || Object.keys(fact.usage).length) throw new Error('Invalid AI usage admission');
     this.db.prepare('INSERT INTO ai_usage_request_scopes (request_id, scope) VALUES (?, ?)')
       .run(fact.requestId, aiUsageRequestScope(fact));
     this.db.prepare('INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, state) VALUES (?, ?, ?, ?)')
@@ -1182,23 +1182,27 @@ export class NewsroomDatabase {
     return { dbId: this.dbId, floor: this.getMeta('tombstone_floor') ?? '0', generation: this.generation };
   }
 
-  /** Complete a reservation once. A lost acknowledgement is never permission to resend a provider call. */
+  /** Record one observation. Timeouts or ambiguous sends retain their unresolved reservation. */
   async settleAiUsageAttempt(fence: AiUsageReservationFence, reserved: AiUsageAttempt,
-    completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost' | 'latencyMs'>,
+    completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost' | 'latencyMs' | 'classification'>,
   ) {
     const previous = canonicalAiUsageAttempt(reserved);
     const next = canonicalAiUsageAttempt({ ...reserved, ...completed });
-    if (!previous || !next) throw new Error('Invalid AI usage outcome');
+    const state = next?.outcome === 'unknown' ? 'reserved' : 'settled';
+    if (!previous || !next || previous.classification !== undefined ||
+        (state === 'reserved' && (!next.classification || next.cost.kind !== 'unknown' || Object.keys(next.usage).length))) {
+      throw new Error('Invalid AI usage outcome');
+    }
     if (this.generation !== fence.generation || this.dbId !== fence.dbId) return false;
     const context = this.postgresWriteContext();
     const schema = context ? '"' + context.schema + '".' : '';
-    const update = `UPDATE ${schema}ai_usage_attempt_facts SET fact = @next, state = 'settled'
+    const update = `UPDATE ${schema}ai_usage_attempt_facts SET fact = @next, state = @state
       WHERE attempt_id = @attemptId AND request_id = @requestId AND state = 'reserved' AND fact = @previous
         AND (SELECT value FROM ${schema}meta WHERE key = 'db_id') = @dbId
         AND COALESCE((SELECT value FROM ${schema}meta WHERE key = 'tombstone_floor'), '0') = @floor
       RETURNING attempt_id`;
     const args = { attemptId: reserved.attemptId, requestId: reserved.requestId, dbId: fence.dbId, floor: fence.floor,
-      previous: JSON.stringify(previous), next: JSON.stringify(next) };
+      previous: JSON.stringify(previous), next: JSON.stringify(next), state };
     return context ? !!await context.writer.command(update, args) : !!this.db.prepare(update).get(args);
   }
 

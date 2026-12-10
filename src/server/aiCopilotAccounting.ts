@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { AI_ATTEMPT_OUTCOMES } from '../shared/aiAdminUsageReport';
+import { CopilotConnectorError } from './copilotConnectorResult';
 import type { CopilotMeasurement } from './copilotMeasurement';
 import type { AiUsageAttempt } from './aiUsageRollup';
 import type { NewsroomDatabase } from './db';
@@ -25,12 +27,17 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
   return {
     reserve: () => { fence = db.reserveAiUsageAttempt(reserved); },
     observe: (report: CopilotMeasurement) => { measurement = report; },
-    async finish(success: boolean) {
-      if (!fence || (!success && !measurement)) return;
+    async finish(result: { success: true; empty: boolean } | { success: false; error: unknown }) {
+      if (!fence) return;
+      const classification: AiUsageAttempt['classification'] = result.success === true
+        ? (result.empty ? 'valid-empty' : 'completed')
+        : result.error instanceof CopilotConnectorError ? result.error.classification : undefined;
+      if (!classification && !measurement) return;
       try {
         const outcome = {
           ...reserved,
-          outcome: success ? 'success' as const : 'failure' as const,
+          outcome: classification ? AI_ATTEMPT_OUTCOMES[classification] : 'failure' as const,
+          classification,
           usage: measurement?.usage ?? {},
           latencyMs: measurement?.latencyMs,
           cost: measurement?.cost ?? { kind: 'unknown' as const },

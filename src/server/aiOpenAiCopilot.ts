@@ -2,6 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai';
 import { z } from 'zod';
 import type { CopilotMode } from './ai';
+import { CopilotConnectorError, copilotHttpError, copilotTransportError } from './copilotConnectorResult';
 import { copilotMeasurement, measureCopilotResponse, type CopilotMeasurement } from './copilotMeasurement';
 
 const baseURL = 'https://api.openai.com/v1';
@@ -33,7 +34,9 @@ export async function generateOpenAiCopilot(options: {
   observe?: (measurement: CopilotMeasurement) => void;
 }) {
   let used = false;
+  let replyRead = false;
   let launchFailure: unknown;
+  const deadline = AbortSignal.timeout(options.timeoutMs);
   const openai = createOpenAI({
     baseURL,
     apiKey: 'madar-injects-key-at-dispatch',
@@ -45,6 +48,8 @@ export async function generateOpenAiCopilot(options: {
         // resolve the credential at the network boundary, under the vault lock.
         let latencyMs: number | undefined;
         const body = await options.transport(async secret => {
+          if (request.signal?.aborted) throw new Error('AI_UPSTREAM_ERROR');
+          let receivedHeaders = false;
           try {
             const observed = await measureCopilotResponse(async () => {
               const response = await fetch(responsesURL, {
@@ -55,25 +60,31 @@ export async function generateOpenAiCopilot(options: {
                 redirect: 'error',
                 cache: 'no-store',
               });
+              receivedHeaders = true;
               if (!response.ok) {
-                await response.body?.cancel();
-                throw new Error('AI_UPSTREAM_ERROR');
+                await response.body?.cancel().catch(() => undefined);
+                throw copilotHttpError(response.status);
               }
               return response.text();
             });
             const payload = observed.value;
             if (payload.includes(secret) || payload.includes(JSON.stringify(secret).slice(1, -1))) {
-              throw new Error('AI_BAD_RESPONSE');
+              throw new CopilotConnectorError('provider-invalid');
             }
+            replyRead = true;
             latencyMs = observed.latencyMs;
             return payload;
           } catch (error) {
-            if (error instanceof Error && error.message === 'AI_BAD_RESPONSE') throw error;
-            throw new Error('AI_UPSTREAM_ERROR');
+            throw copilotTransportError(error, deadline, !receivedHeaders);
           }
         });
         if (typeof body !== 'string') throw new Error('AI_UPSTREAM_ERROR');
-        if (options.observe) options.observe(copilotMeasurement('openai', JSON.parse(body)?.usage, latencyMs));
+        if (options.observe) {
+          let decoded: { usage?: unknown } | null;
+          try { decoded = JSON.parse(body); }
+          catch { throw new CopilotConnectorError('provider-invalid'); }
+          options.observe(copilotMeasurement('openai', decoded?.usage, latencyMs));
+        }
         return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       } catch (error) {
         launchFailure = error;
@@ -89,19 +100,21 @@ export async function generateOpenAiCopilot(options: {
       output: Output.object({ name: options.mode.toLowerCase(), schema: schemas[options.mode] }),
       maxOutputTokens: options.maxOutputTokens,
       maxRetries: 0,
-      abortSignal: AbortSignal.timeout(options.timeoutMs),
+      abortSignal: deadline,
       telemetry: { isEnabled: false },
       include: { responseBody: true },
       providerOptions: { openai: { store: false, strictJsonSchema: true, parallelToolCalls: false } },
     });
     if (result.finishReason !== 'stop' || !completed.safeParse(result.finalStep.response.body).success) {
-      throw new Error('AI_BAD_RESPONSE');
+      throw new CopilotConnectorError('provider-invalid');
     }
     return JSON.stringify(result.output);
   } catch (error) {
     if (launchFailure !== undefined) throw launchFailure;
-    if (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error) ||
-      (error instanceof Error && error.message === 'AI_BAD_RESPONSE')) throw new Error('AI_BAD_RESPONSE');
+    if (error instanceof CopilotConnectorError) throw error;
+    if (replyRead && (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error))) {
+      throw new CopilotConnectorError('provider-invalid');
+    }
     throw new Error('AI_UPSTREAM_ERROR');
   }
 }
