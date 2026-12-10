@@ -1245,6 +1245,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           throw new HttpError(409, 'سُجّل هذا الطلب سابقًا ولم يُرسل مرة أخرى. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_ALREADY_RESERVED');
         }
         if (!allowed) {
+          if (budget.blocked === 'unverified-cost') {
+            throw new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
+          }
           if (budget.blocked === 'unverified-ledger') {
             throw new HttpError(503, 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.', 'AI_BUDGET_UNVERIFIED');
           }

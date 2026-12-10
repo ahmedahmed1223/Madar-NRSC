@@ -1,9 +1,10 @@
+import { estimateAiUsageCost, type AiTokenTariff } from './aiUsagePricing';
 import { aiUsageRequestScope, type AiUsageAttempt, canonicalAiUsageAttempt } from './aiUsageRollup';
 
 type AttemptIdentity = Pick<AiUsageAttempt,
   'requestId' | 'attemptId' | 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId'> & { databaseId: string };
 /** Supplied only by a future canonical gateway, from a live actor and its exact reservation. */
-export type AiAttemptAdmission = AttemptIdentity & { active: boolean };
+export type AiAttemptAdmission = AttemptIdentity & { active: boolean; pricing?: AiTokenTariff };
 type FactCandidate = AiUsageAttempt & { databaseId: string };
 type Outcome = { kind: 'unavailable' | 'recorded' | 'duplicate' | 'conflict' };
 
@@ -40,7 +41,8 @@ export async function recordAiUsageAttempt(
   const row = canonicalAiUsageAttempt(candidate);
   if (!row) return unavailable;
   const scope = aiUsageRequestScope(row);
-  const text = JSON.stringify(row); // Whitelisted, canonical fields only; money stays text.
+  const fact = { ...row, cost: estimateAiUsageCost(row, admission.pricing) };
+  const text = JSON.stringify(fact); // Whitelisted, canonical fields only; money stays text.
   try {
     return await store.transaction(async tx => {
       if (await tx.pinDatabaseId() !== databaseId) throw unavailable;

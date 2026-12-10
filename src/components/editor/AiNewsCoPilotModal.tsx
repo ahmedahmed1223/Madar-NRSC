@@ -29,7 +29,7 @@ type TextMode = typeof TEXT_MODES[number]['id'];
 type PlanningMode = typeof PLANNING_MODES[number]['id'];
 type Mode = TextMode | PlanningMode;
 type Provider = 'gemini' | 'openai' | 'openrouter';
-type Budget = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' };
+type Budget = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' | 'unverified-cost' };
 type ProviderStatus = { defaultProvider: Provider | null; providers: { id: Provider; model: string }[]; budget?: Budget };
 type Suggestion = { title: string; reason: string };
 type Result =
@@ -178,7 +178,7 @@ function OpenCopilot({
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
-  const [budgetCheckFailed, setBudgetCheckFailed] = useState(false);
+  const [budgetCheckFailed, setBudgetCheckFailed] = useState<'ledger' | 'cost' | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [reload, setReload] = useState(0);
   const [provider, setProvider] = useState<Provider | ''>('');
@@ -203,17 +203,18 @@ function OpenCopilot({
   const planning = isPlanning(mode);
   const localProofreading = localOnly && mode === 'PROOFREAD';
   const canSendExternally = !localOnly && !!provider;
-  const externalBudgetBlocked = canSendExternally && (budgetCheckFailed || status?.budget?.blocked === 'unverified-ledger');
-  const budgetExhausted = canSendExternally && status?.budget?.remaining === 0 && !externalBudgetBlocked;
+  const externalCostBlocked = canSendExternally && (budgetCheckFailed === 'cost' || status?.budget?.blocked === 'unverified-cost');
+  const externalBudgetBlocked = canSendExternally && (budgetCheckFailed === 'ledger' || status?.budget?.blocked === 'unverified-ledger');
+  const budgetExhausted = canSendExternally && status?.budget?.remaining === 0 && !externalBudgetBlocked && !externalCostBlocked;
   const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD'
     ? !!plainText(currentContent) : !!(currentTitle.trim() || currentSummary.trim() || plainText(currentContent));
-  const canGenerate = validInput && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked;
+  const canGenerate = validInput && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
 
   useEffect(() => {
     const abort = new AbortController();
     setStatusError(false);
     setStatus(null);
-    setBudgetCheckFailed(false);
+    setBudgetCheckFailed(null);
     void apiFetch<ProviderStatus>('/api/v1/ai/status', { signal: abort.signal }).then(data => {
       if (abort.signal.aborted) return;
       setStatus(data);
@@ -274,8 +275,12 @@ function OpenCopilot({
       setResult(response.data);
     } catch (cause) {
       if (!controller.signal.aborted) {
+        if (cause instanceof ApiError && cause.code === 'AI_COST_UNVERIFIED') {
+          setBudgetCheckFailed('cost');
+          return;
+        }
         if (cause instanceof ApiError && cause.code === 'AI_BUDGET_UNVERIFIED') {
-          setBudgetCheckFailed(true);
+          setBudgetCheckFailed('ledger');
           return;
         }
         if (cause instanceof ApiError && cause.code === 'AI_DAILY_BUDGET') {
@@ -349,8 +354,8 @@ function OpenCopilot({
         <button type="button" className={control} onClick={() => setReload(value => value + 1)}>إعادة المحاولة</button>
       </div>}
       {!localProofreading && !status && !statusError && <p role="status" className="text-sm text-slate-600">جارٍ تحميل المزوّدين…</p>}
-      {externalBudgetBlocked ? <p role="status" className="text-sm text-amber-800">
-        تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.
+      {externalCostBlocked || externalBudgetBlocked ? <p role="status" className="text-sm text-amber-800">
+        {externalCostBlocked ? 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.' : 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.'}
         {!planningOnly && ' يمكنك متابعة التدقيق محليًا.'}
       </p> : canSendExternally && status?.budget && <p role="status" className="text-xs text-slate-600">
         طلبات هذا الحساب المتبقية اليوم: <b>{status.budget.remaining} من {status.budget.limit}</b>. يتجدد الحد عند منتصف الليل بالتوقيت العالمي.

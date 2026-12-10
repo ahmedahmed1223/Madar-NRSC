@@ -122,6 +122,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_DEFAULT_PROVIDER: z.enum(AI_PROVIDERS).optional().or(z.literal('').transform(() => undefined)),
     AI_DAILY_REQUESTS: int(120),
     AI_DAILY_REQUESTS_BY_ROLE: z.string().optional(),
+    AI_REQUIRE_KNOWN_ATTEMPT_COST: bool(false),
     WORKSPACE_ASSISTANT_ENABLED: bool(false),
     WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED: bool(false),
   });
@@ -242,7 +243,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     defaultAiProvider,
     openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
     aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
-    aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },
+    aiUsage: {
+      dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
+      requireKnownAttemptCost: c.AI_REQUIRE_KNOWN_ATTEMPT_COST,
+    },
     workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,
     workspaceAssistantClassifiedPreviewEnabled: c.WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED,
     mail: c.SMTP_HOST

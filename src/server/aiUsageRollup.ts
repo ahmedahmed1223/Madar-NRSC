@@ -1,3 +1,5 @@
+import { formatAiMoney, parseAiMoney } from './aiUsageMoney';
+
 const providers = ['anthropic', 'custom', 'deepseek', 'gemini', 'ollama', 'openai', 'openrouter'] as const;
 export type UsageProvider = (typeof providers)[number];
 type Outcome = 'success' | 'failure' | 'unknown';
@@ -54,24 +56,13 @@ const MAX_PAIRS = 1_000;
 const id = /^[A-Za-z0-9_.:-]{1,160}$/;
 const modelId = /^[A-Za-z0-9_.:/@-]{1,160}$/;
 const currency = /^[A-Z]{3}$/;
-const amountFormat = /^(0|[1-9][0-9]{0,17})(?:\.([0-9]{1,12}))?$/;
 const outcomes = ['success', 'failure', 'unknown'] as const;
-const scale = 10n ** 12n;
 const validId = (value: unknown): value is string => typeof value === 'string' && id.test(value);
 const validModel = (value: unknown): value is string => typeof value === 'string' && modelId.test(value);
 const validTime = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000;
 const isProvider = (value: string): value is UsageProvider => providers.some(provider => provider === value);
 const pairKey = (station: string, department: string) => JSON.stringify([station, department]);
-const decimal = (value: bigint) => {
-  const fraction = (value % scale).toString().padStart(12, '0').replace(/0+$/, '');
-  return `${value / scale}${fraction ? '.' + fraction : ''}`;
-};
 
-function money(value: string): bigint | null {
-  const parts = typeof value === 'string' && amountFormat.exec(value);
-  if (!parts) return null;
-  return BigInt(parts[1]) * scale + BigInt((parts[2] || '').padEnd(12, '0'));
-}
 
 function reportingScope(authority: AiUsageAuthority) {
   if (authority.kind === 'personal') {
@@ -100,9 +91,9 @@ export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | n
   if (row.cost.kind === 'unknown') cost = { kind: 'unknown' };
   else {
     if (typeof row.cost.currency !== 'string' || !currency.test(row.cost.currency)) return null;
-    const units = money(row.cost.amount);
+    const units = parseAiMoney(row.cost.amount);
     if (units === null) return null;
-    const basis = { currency: row.cost.currency, amount: decimal(units) };
+    const basis = { currency: row.cost.currency, amount: formatAiMoney(units) };
     if (row.cost.kind === 'actual') cost = { kind: 'actual', ...basis };
     else if (row.cost.kind === 'estimated' && validId(row.cost.priceRef) && validTime(row.cost.pricedAt) && row.cost.pricedAt <= row.at)
       cost = { kind: 'estimated', ...basis, priceRef: row.cost.priceRef, pricedAt: row.cost.pricedAt };
@@ -132,14 +123,14 @@ function totals(rows: readonly AiUsageAttempt[]) {
     else {
       const { currency: code, kind, amount } = row.cost;
       const entry = currencies.get(code) ?? { actual: { units: 0n, attempts: 0 }, estimated: { units: 0n, attempts: 0 } };
-      entry[kind].units += money(amount)!;
+      entry[kind].units += parseAiMoney(amount)!;
       entry[kind].attempts++;
       currencies.set(code, entry);
     }
   }
   const tokenMetric = ({ sum, known }: { sum: bigint; known: number }) =>
     ({ sum: known ? sum.toString() : null, known, unknown: rows.length - known });
-  const costMetric = ({ units, attempts }: MoneyCell) => ({ amount: attempts ? decimal(units) : null, attempts });
+  const costMetric = ({ units, attempts }: MoneyCell) => ({ amount: attempts ? formatAiMoney(units) : null, attempts });
   return {
     requests: requests.size, attempts: rows.length, outcomes,
     tokens: { input: tokenMetric(tokens.input), output: tokenMetric(tokens.output), total: tokenMetric(tokens.total) },

@@ -103,3 +103,22 @@ test('after an interrupted reply the editor checks the same request before start
     expect(keys[2]).not.toBe(keys[0]);
   } finally { await close(); }
 });
+
+test('unknown attempt cost blocks provider dispatch and preserves local proofreading', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: { success: true, defaultProvider: 'openai',
+      providers: [{ id: 'openai', model: 'training-only' }],
+      budget: { ...statusBudget, remaining: 0, blocked: 'unverified-cost' } } }));
+    let requests = 0;
+    await page.route('**/api/v1/ai/copilot', route => { requests++; return route.abort(); });
+    const dialog = await openNewsCopilot(page);
+    await expect(dialog.getByRole('status').filter({ hasText: 'تعذّر تحديد تكلفة محاولة المساعد' })).toBeVisible();
+    await expect(dialog.getByText(/يتجدد الحد عند منتصف الليل/)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'توليد المقترحات' })).toBeDisabled();
+    await dialog.getByRole('checkbox', { name: 'إبقاء المحتوى الحساس على هذا الجهاز' }).check();
+    await dialog.getByRole('button', { name: 'فحص النص محليًا' }).click();
+    await expect(dialog.getByRole('region', { name: 'تصحيحات التدقيق المحلي' })).toBeVisible();
+    expect(requests).toBe(0);
+  } finally { await close(); }
+});

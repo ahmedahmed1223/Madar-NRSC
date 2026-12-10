@@ -219,3 +219,42 @@ it('pins the admission identity and fact before a caller mutates its in-flight o
     db.close();
   }
 });
+
+it('records precisely priced usage and preserves unknown and actual zero as distinct immutable facts', async () => {
+  const db = new Database(':memory:');
+  try {
+    db.pragma('foreign_keys = ON');
+    db.exec(ddl);
+    const pricing = {
+      basis: 'flat-input-output-tokens', provider: 'openai', modelId: seed.modelId,
+      currency: 'EUR', priceRef: 'synthetic-tariff-1', pricedAt: at - 1000, validUntil: at + 1000,
+      inputPerMillion: '0.123456', outputPerMillion: '1.234567',
+    } as const;
+    const tokenFact: AiUsageAttempt & { databaseId: string } = { ...payload, usage: { input: 7, output: 3 }, cost: { kind: 'unknown' as const } };
+    const call = (fact: typeof tokenFact, tariff: NonNullable<AiAttemptAdmission['pricing']> = pricing) => recordAiUsageAttempt(
+      sqliteStore(db), { ...admitted, ...fact, pricing: tariff }, fact,
+    );
+    expect(await call(tokenFact)).toEqual({ kind: 'recorded' });
+    expect(await call(tokenFact)).toEqual({ kind: 'duplicate' });
+    expect(await call(tokenFact, { ...pricing, inputPerMillion: '0.923456' })).toEqual({ kind: 'conflict' });
+
+    const missing = { ...tokenFact, attemptId: 'missing-output', usage: { input: 7 } };
+    expect(await call(missing)).toEqual({ kind: 'recorded' });
+    const wrong = { ...tokenFact, attemptId: 'wrong-time', at: pricing.validUntil };
+    expect(await call(wrong)).toEqual({ kind: 'recorded' });
+    const tiny = { ...tokenFact, attemptId: 'subprecision', usage: { input: 1, output: 0 } };
+    expect(await call(tiny, { ...pricing, inputPerMillion: '0.000000000001' })).toEqual({ kind: 'recorded' });
+    const zero = { ...tokenFact, attemptId: 'actual-zero', cost: { kind: 'actual' as const, amount: '0', currency: 'USD' } };
+    expect(await recordAiUsageAttempt(sqliteStore(db), { ...admitted, ...zero, pricing }, zero)).toEqual({ kind: 'recorded' });
+
+    const facts = new Map((db.prepare('SELECT attempt_id, fact FROM ai_usage_attempt_facts').all() as {
+      attempt_id: string; fact: string;
+    }[]).map(row => [row.attempt_id, JSON.parse(row.fact)]));
+    expect(facts.get(seed.attemptId)?.cost).toEqual({
+      kind: 'estimated', amount: '0.000004567893', currency: 'EUR', priceRef: pricing.priceRef, pricedAt: pricing.pricedAt,
+    });
+    for (const id of ['missing-output', 'wrong-time', 'subprecision']) expect(facts.get(id)?.cost).toEqual({ kind: 'unknown' });
+    expect(facts.get('actual-zero')?.cost).toEqual({ kind: 'actual', amount: '0', currency: 'USD' });
+    expect(JSON.stringify([...facts.values()])).not.toMatch(/PRIVATE|fixture\.invalid|flat-input-output-tokens|inputPerMillion/);
+  } finally { db.close(); }
+});

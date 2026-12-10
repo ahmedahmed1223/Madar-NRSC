@@ -3,7 +3,7 @@ import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
 type Store = Pick<NewsroomDatabase, 'getMeta' | 'setMeta' | 'transaction'>;
-type BudgetStatus = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' };
+type BudgetStatus = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' | 'unverified-cost' };
 type Reservation = {
   allowed: boolean;
   budget: BudgetStatus;
@@ -40,6 +40,10 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
     { day: string; counts: Record<string, number>; count: number; budget: BudgetStatus } => {
     const { day, limit, resetsAt } = bounds(roleCode, now);
     let counts: Record<string, number> = {};
+    // Legacy Copilot does not have a trusted cost bound for a pending upstream attempt.
+    if (config.requireKnownAttemptCost) {
+      return { day, counts, count: 0, budget: { limit, remaining: 0, resetsAt, blocked: 'unverified-cost' } };
+    }
     try {
       const raw = store.getMeta(LEDGER_KEY);
       if (raw != null) {

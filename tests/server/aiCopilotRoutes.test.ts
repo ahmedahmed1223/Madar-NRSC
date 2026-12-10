@@ -115,6 +115,26 @@ describe('AI copilot API', () => {
     } finally { owned.close(); }
   });
 
+  it('fails closed before any request charge when known cost is explicitly required', async () => {
+    const owned = await createTestServer({
+      OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '2', AI_REQUIRE_KNOWN_ATTEMPT_COST: 'true',
+    });
+    try {
+      const account = await loginAgent(owned.app, 'producer@akhbar.tv');
+      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+      vi.stubGlobal('fetch', fetch);
+      const status = await account.get('/api/v1/ai/status').expect(200);
+      expect(status.body.budget).toMatchObject({ limit: 2, remaining: 0, blocked: 'unverified-cost' });
+      const response = await account.post(copilot).set({ ...headers, 'Idempotency-Key': Date.now() + '.' + randomUUID() }).send({ mode: 'QUESTIONS', content: 'سؤال تجريبي' });
+      expect(response.status).toBe(503);
+      expect(response.body.code).toBe('AI_COST_UNVERIFIED');
+      expect(response.headers['retry-after']).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(owned.db.getMeta('ai_daily_request_budget')).toBeNull();
+      expect(owned.db.listMetadataWithPrefix('ai_copilot_request:')).toEqual([]);
+    } finally { owned.close(); }
+  });
+
   it('blocks a concurrent replay and keeps the same reservation after an ambiguous provider result', async () => {
     const owned = await createTestServer({ OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '2' });
     try {
