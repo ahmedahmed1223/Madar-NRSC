@@ -1,6 +1,6 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
-import { minutesGap, minutesLabel, minutesOf } from '../shared/durations';
+import { plannedRundownTiming, rundownTimingSummary } from '../shared/rundown';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
@@ -93,11 +93,12 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = (props)
   // A role downgrade retires already hydrated form state and dialogs, not the lease
   // or selected tab. The reader remount starts with the authorized server row.
   return <EpisodeWorkspaceContent {...props} key={mayEditEpisode ? 'editor' : 'reader'}
-    lock={lock} draftPrefix={draftPrefix} activeTab={activeTab} setActiveTab={setActiveTab} />;
+    lock={lock} entryIsCurrent={entryIsCurrent} draftPrefix={draftPrefix} activeTab={activeTab} setActiveTab={setActiveTab} />;
 };
 
 const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   lock: ReturnType<typeof useEditLock>;
+  entryIsCurrent: () => boolean;
   draftPrefix: string;
   activeTab: EpisodePreparationTab;
   setActiveTab: React.Dispatch<React.SetStateAction<EpisodePreparationTab>>;
@@ -113,6 +114,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   onOpenRequests,
   initialSegmentId,
   lock,
+  entryIsCurrent,
   draftPrefix,
   activeTab,
   setActiveTab,
@@ -165,18 +167,16 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   // Status updates
   const [, refreshPreparation] = useState(0);
   useEffect(() => dataStore.subscribe(event => {
-    if (event.type === 'sync-status' || (event.type === 'data-changed' && event.collections.some(collection => ['requests', 'media', 'bookings', 'resources'].includes(collection)))) {
+    if (event.type === 'sync-status' || (event.type === 'data-changed' && event.collections.some(collection => ['requests', 'media', 'bookings', 'resources', 'onAir'].includes(collection)))) {
       refreshPreparation(revision => revision + 1);
     }
   }), []);
   const requests = apiService.getRequests();
   const readiness = episodeReadiness(episode, { requests, media: apiService.getMedia() });
-  // Timing plan is separate from material readiness: planned rundown vs the slot.
-  const slotSeconds = (Number(episode.durationMinutes) || 0) * 60;
-  const plannedSeconds = (episode.rundown || []).reduce((sum, seg: any) => sum + (Number(seg.durationSeconds) || 0), 0);
-  const timingGap = plannedSeconds - slotSeconds; // negative = under, positive = over
-  const timingOk = slotSeconds === 0 || Math.abs(timingGap) <= Math.max(60, slotSeconds * 0.05);
-  const gap = minutesGap(plannedSeconds, slotSeconds);
+  const timing = plannedRundownTiming(episode.rundown || [], episode.durationMinutes);
+  const { knownSeconds, slotSeconds } = timing;
+  const timingGap = slotSeconds ? knownSeconds - slotSeconds : 0;
+  const outsideTolerance = !!slotSeconds && Math.abs(timingGap) > Math.max(60, slotSeconds * 0.05);
   const [showBlockers, setShowBlockers] = useState(false);
   const [focusSegment, setFocusSegment] = useState<{ id: string; key: string; sequence: number } | undefined>();
   const linkedSegment = initialSegmentId && ENTITY_ID_PATTERN.test(initialSegmentId) ? episode.rundown?.find(segment => segment.id === initialSegmentId) : undefined;
@@ -248,8 +248,11 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   const [savingStatus, setSavingStatus] = useState(false);
   const savingStatusRef = useRef(false);
   const handleUpdateStatus = async (newStatus: EpisodeStatus) => {
-    if (!canEditEpisode || lock.status === 'acquiring' || savingStatusRef.current) return;
-    if (newStatus === 'READY_FOR_BROADCAST' && episode.status !== 'READY_FOR_BROADCAST' && !readiness.ready) {
+    if (!entryIsCurrent() || !canEditEpisode || lock.status === 'acquiring' || savingStatusRef.current) return;
+    const version = dataStore.confirmedRow('episodes', episode.id)?.v;
+    const reviewIsCurrent = () => entryIsCurrent() && dataStore.confirmedRow('episodes', episode.id)?.v === version;
+    const approving = newStatus === 'READY_FOR_BROADCAST' && episode.status !== 'READY_FOR_BROADCAST';
+    if (approving && !readiness.ready) {
       setShowBlockers(true);
       void alertDialog({ title: 'الحلقة غير جاهزة للبث', message:
         readiness.total === 0
@@ -259,17 +262,21 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
        });
       return;
     }
-    if (newStatus === 'READY_FOR_BROADCAST' && episode.status !== 'READY_FOR_BROADCAST' && !timingOk) {
-      const msg =
-        timingGap < 0
-          ? `الرانداون أقصر من مدة الحلقة بـ ${minutesLabel(timingGap)} (المخطط ${minutesOf(plannedSeconds, slotSeconds)}).`
-          : `الرانداون أطول من مدة الحلقة بـ ${minutesLabel(timingGap)} (المخطط ${minutesOf(plannedSeconds, slotSeconds)}).`;
-      if (!(await confirmDialog(`${msg}\n\nاعتماد الحلقة للبث رغم ذلك؟`))) return;
+    const incompleteTiming = timing.missing > 0 || timing.slotSeconds === null;
+    if (approving && (incompleteTiming || outsideTolerance)) {
+      const timingWarning = incompleteTiming
+        ? 'خطة الوقت غير مكتملة. ' + rundownTimingSummary(timing) + '.'
+        : rundownTimingSummary(timing) + '.';
+      if (!(await confirmDialog(timingWarning + '\n\nاعتماد الحلقة للبث رغم ذلك؟'))) return;
+    }
+    if (!reviewIsCurrent()) {
+      if (entryIsCurrent()) void alertDialog('تغيّرت نسخة الحلقة. راجع آخر توقيت وحالة الجاهزية قبل الحفظ.');
+      return;
     }
     savingStatusRef.current = true;
     setSavingStatus(true);
     try {
-      await onSaveEpisode({ id: episode.id, status: newStatus });
+      await onSaveEpisode({ id: episode.id, status: newStatus }, reviewIsCurrent);
     } finally {
       savingStatusRef.current = false;
       setSavingStatus(false);
@@ -305,7 +312,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-800">
-              جاهزية البث: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
+              جاهزية مواد الفقرات: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
             </h3>
             <p className="text-2xs text-slate-500 mt-0.5">
               {readiness.ready
@@ -342,7 +349,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
           <div>
             <h3 className="font-bold text-slate-800">خطة الوقت</h3>
-            <p className="text-xs text-slate-600">{slotSeconds > 0 && readiness.total > 0 ? `${minutesOf(plannedSeconds, slotSeconds)} · ${timingOk ? 'ضمن المدة المخططة' : gap.text}` : 'بانتظار تحديد مدة الحلقة وإضافة الفقرات'}</p>
+            <p className="text-xs text-slate-600">{rundownTimingSummary(timing)}</p>
           </div>
           <button type="button" onClick={() => openPreparationTab('RUNDOWN')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">مراجعة الرانداون</button>
         </li>

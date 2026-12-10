@@ -26,6 +26,8 @@ import { departmentName } from '../../shared/departments';
 import { TeleprompterModal } from './TeleprompterModal';
 import { apiService } from '../../services/api';
 import { minutesLabel, segmentClock } from '../../shared/durations';
+import { formatSecondsToTime, plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
+import { asRunShow } from '../../shared/asrun';
 
 interface RundownTableProps {
   userId: string;
@@ -79,10 +81,17 @@ export const RundownTable: React.FC<RundownTableProps> = ({
     return () => cancelAnimationFrame(frame);
   }, [focusSegment]);
 
-  // Total runtime calculation
-  const totalRundownSeconds = segments.reduce((acc, s) => acc + (s.durationSeconds || 0), 0);
-  const plannedSeconds = plannedDurationMinutes * 60;
-  const differenceSeconds = totalRundownSeconds - plannedSeconds;
+  const plan = plannedRundownTiming(segments, plannedDurationMinutes);
+  const planRows = new Map(segments.map((segment, index) => [segment.id, plan.rows[index]]));
+  const broadcast = episodeId ? apiService.getOnAir(episodeId) : null;
+  const recordedDurations = new Map<string, number>();
+  if (broadcast) {
+    for (const row of asRunShow(broadcast, { rundown: segments }).rows) {
+      if (row.actualSeconds !== null && row.endedAt && Date.parse(row.endedAt) >= Date.parse(row.startedAt)) {
+        recordedDurations.set(row.segmentId, (recordedDurations.get(row.segmentId) ?? 0) + row.actualSeconds);
+      }
+    }
+  }
 
   const displayedSegments = segments.filter((s) => {
     if (filterType !== 'ALL' && s.segmentType !== filterType) return false;
@@ -222,15 +231,15 @@ export const RundownTable: React.FC<RundownTableProps> = ({
     <div className="space-y-4">
       {/* Rundown Timing Banner */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-6">
+        <div className="flex flex-wrap items-center gap-6" role="group" aria-label="خطة توقيت الرانداون">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600">
               <Clock className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-xs text-slate-500 block">إجمالي زمن الرانداون</span>
+              <span className="text-xs text-slate-500 block">مجموع المدد المخططة</span>
               <strong className="text-lg font-bold tabular-nums text-slate-800">
-                {minutesLabel(totalRundownSeconds)}
+                {plan.knownSeconds ? minutesLabel(plan.knownSeconds) : '—'}
               </strong>
             </div>
           </div>
@@ -240,27 +249,17 @@ export const RundownTable: React.FC<RundownTableProps> = ({
           <div>
             <span className="text-xs text-slate-500 block">المدة المقررة للحلقة</span>
             <span className="text-sm font-semibold text-slate-700">
-              {minutesLabel(plannedSeconds)}
+              {plan.slotSeconds ? minutesLabel(plan.slotSeconds) : 'غير محددة'}
             </span>
           </div>
 
           <div className="h-8 w-px bg-slate-200 hidden sm:block" />
 
-          {/* Overrun / Underrun Badge */}
-          <div className="flex items-center gap-2">
-            {differenceSeconds === 0 ? (
-              <Badge variant="success" size="md">
-                مطابق تماماً للزمن المقرر
-              </Badge>
-            ) : differenceSeconds > 0 ? (
-              <Badge variant="danger" size="md" dot>
-                فائض في الوقت: {minutesLabel(differenceSeconds)}
-              </Badge>
-            ) : (
-              <Badge variant="warning" size="md" dot>
-                عجز في الوقت: {minutesLabel(differenceSeconds)}
-              </Badge>
-            )}
+          <div>
+            {plan.gap ? <Badge variant={plan.gap.state === 'EXACT' ? 'success' : plan.gap.state === 'OVER' ? 'danger' : 'warning'} size="md">
+              {plan.gap.text}
+            </Badge> : <p className="text-sm font-medium text-amber-800">{rundownTimingSummary(plan)}</p>}
+            <p className="mt-1 text-xs text-slate-600">يظهر زمن البث المسجّل عند توفره.</p>
           </div>
         </div>
 
@@ -420,7 +419,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                 <th className="py-3 px-3 min-w-[12rem]" aria-label="الفقرة">الفقرة<TableSizeGrip axis="column" id="title" label="الفقرة" min={144} /></th>
                 <th className="py-3 px-2.5" aria-label="النوع">النوع<TableSizeGrip axis="column" id="kind" label="النوع" /></th>
                 <th className="py-3 px-2.5 font-mono text-center" aria-label="البداية">البداية<TableSizeGrip axis="column" id="start" label="البداية" /></th>
-                <th className="py-3 px-2.5 font-mono text-center" aria-label="المدة">المدة<TableSizeGrip axis="column" id="duration" label="المدة" /></th>
+                <th className="py-3 px-2.5 font-mono text-center" aria-label="المدة المخططة">المدة المخططة<TableSizeGrip axis="column" id="duration" label="المدة" /></th>
                 <th className="py-3 px-2.5 font-mono text-center hidden 2xl:table-cell" aria-label="النهاية">النهاية<TableSizeGrip axis="column" id="end" label="النهاية" /></th>
                 <th className="py-3 px-2.5 min-w-[7.5rem]" aria-label="المذيع / الضيف">المذيع / الضيف<TableSizeGrip axis="column" id="presenter" label="المذيع / الضيف" min={104} /></th>
                 <th className="py-3 px-2.5 min-w-[7rem]" aria-label="ملاحظات ومواد">ملاحظات ومواد<TableSizeGrip axis="column" id="media" label="ملاحظات ومواد" min={104} /></th>
@@ -454,7 +453,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
               ) : (
                 displayedSegments.map((seg, idx) => {
                   const badgeInfo = typeBadges[seg.segmentType] || { label: seg.segmentType, variant: 'default' };
-                  const durationStr = segmentClock(seg.durationSeconds || 0);
+                  const planned = planRows.get(seg.id)!;
+                  const recorded = recordedDurations.get(seg.id);
 
                   return (
                     <SortableItem
@@ -518,19 +518,15 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                         </Badge>
                       </td>
 
-                      {/* Start Offset */}
-                      <td className="py-3.5 px-2.5 text-center font-mono text-slate-600 font-semibold bg-slate-50/50" title={`حتى ${seg.endTimeOffset}`}>
-                        {seg.startTimeOffset}
+                      <td className="py-3.5 px-2.5 text-center font-mono text-slate-600 font-semibold bg-slate-50/50">
+                        {planned.startSeconds === null ? '—' : formatSecondsToTime(planned.startSeconds)}
                       </td>
-
-                      {/* Duration */}
-                      <td className="py-3.5 px-2.5 text-center font-mono font-bold text-blue-700 bg-blue-50/30">
-                        {durationStr}
+                      <td className="py-3.5 px-2.5 text-center font-bold text-blue-700 bg-blue-50/30">
+                        <span className="tabular-nums">{planned.durationSeconds === null ? 'غير محددة' : segmentClock(planned.durationSeconds)}</span>
+                        {recorded !== undefined && <span className="block whitespace-nowrap text-2xs font-medium text-slate-700">البث المسجّل {segmentClock(recorded)}</span>}
                       </td>
-
-                      {/* End Offset */}
                       <td className="py-3.5 px-2.5 text-center font-mono text-slate-600 font-semibold bg-slate-50/50 hidden 2xl:table-cell">
-                        {seg.endTimeOffset}
+                        {planned.endSeconds === null ? '—' : formatSecondsToTime(planned.endSeconds)}
                       </td>
 
                       {/* Presenter / Guest */}
@@ -682,6 +678,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
         }}
         onSave={handleSaveSegment}
         segment={editingSegment}
+        rundown={segments}
+        plannedDurationMinutes={plannedDurationMinutes}
         guests={guests}
         newsList={newsList}
         defaultPresenter={defaultPresenter}

@@ -5,6 +5,7 @@ import { Save, ChevronDown, ChevronUp, Edit2, Film, Layers, Lightbulb, Mic, News
 import type { Episode, Guest, NewsItem, RundownSegment, RundownSegmentType, User } from '../../types';
 import { apiService } from '../../services/api';
 import { minutesLabel, minutesOf, segmentClock } from '../../shared/durations';
+import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
 import { countLabel } from '../../shared/arabicPlural';
 import { EP_NOUNS } from '../../shared/episodeNouns';
 import { newId } from '../../shared/ids';
@@ -214,8 +215,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   };
 
   // Summary figures
-  const totalSeconds = sumSeconds(rundown);
-  const plannedSeconds = (episode.durationMinutes || 0) * 60;
+  const timing = plannedRundownTiming(rundown, episode.durationMinutes);
   const guestsInShow = new Map<string, any>();
   rundown.forEach((s) => segmentGuests(s).forEach((g) => guestsInShow.set(g.guestId, g)));
   const bookedGuests = [...guestsInShow.keys()].filter((id) => {
@@ -364,7 +364,10 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
       {/* Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
         {[
-          { label: 'المدة المخططة', value: plannedSeconds > 0 ? minutesOf(totalSeconds, plannedSeconds) : minutesLabel(totalSeconds), warn: plannedSeconds > 0 && Math.abs(totalSeconds - plannedSeconds) > 60 },
+          { label: 'المدة المخططة',
+            value: timing.gap && timing.slotSeconds ? minutesOf(timing.knownSeconds, timing.slotSeconds) : timing.knownSeconds ? minutesLabel(timing.knownSeconds) : '—',
+            note: !timing.gap ? rundownTimingSummary(timing) : undefined,
+            warn: timing.missing > 0 || (!!timing.slotSeconds && !!timing.gap && Math.abs(timing.knownSeconds - timing.slotSeconds) > 60) },
           { label: 'المحاور', value: String(topics.length), warn: topics.length === 0 },
           { label: 'الضيوف المؤكدون', value: `${bookedGuests} من ${guestsInShow.size}`, warn: bookedGuests < guestsInShow.size },
           { label: 'حوارات لها أسئلة', value: `${talkWithQuestions} من ${talk.length}`, warn: talkWithQuestions < talk.length },
@@ -375,6 +378,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
             <div className="text-lg font-bold text-slate-800 tabular-nums">
               {c.value}
             </div>
+            {c.note && <p className="text-xs text-slate-700">{c.note}</p>}
           </div>
         ))}
       </div>
@@ -615,6 +619,8 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
         onClose={() => setSegmentForm(null)}
         onSave={saveSegment}
         segment={segmentForm?.segment || null}
+        rundown={rundown}
+        plannedDurationMinutes={episode.durationMinutes}
         guests={allGuests}
         newsList={allNews}
         defaultPresenter={episode.presenterName}

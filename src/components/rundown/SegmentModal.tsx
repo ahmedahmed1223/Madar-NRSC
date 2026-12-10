@@ -11,6 +11,9 @@ import {
   NewsItem,
 } from '../../types';
 import { parseTimeToSeconds, apiService } from '../../services/api';
+import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
+import { countWords, readingSeconds } from '../../shared/readTime';
+import { segmentClock } from '../../shared/durations';
 import { newId } from '../../shared/ids';
 import { departmentIdOf } from '../../shared/departments';
 import { isRequestClosed } from '../../shared/production';
@@ -35,6 +38,8 @@ interface SegmentModalProps {
   onClose: () => void;
   onSave: (segment: Partial<RundownSegment>) => void;
   segment?: RundownSegment | null;
+  rundown: readonly RundownSegment[];
+  plannedDurationMinutes?: number;
   guests: Guest[];
   newsList: NewsItem[];
   defaultPresenter?: string;
@@ -61,6 +66,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   onClose,
   onSave,
   segment,
+  rundown,
+  plannedDurationMinutes,
   guests,
   newsList,
   defaultPresenter = '',
@@ -131,9 +138,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     if (segment) {
       setTitle(segment.title);
       setSegmentType(segment.segmentType);
-      const mins = Math.floor(segment.durationSeconds / 60);
-      const secs = segment.durationSeconds % 60;
-      setDurationInput(`${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`);
+      setDurationInput(mmss(segment.durationSeconds));
       setPresenterName(segment.presenterName || defaultPresenter);
       setSegGuests(segmentGuests(segment));
       setTopicId(segment.topicId || '');
@@ -164,22 +169,17 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     setFormError(null);
   }, [segment, defaultPresenter, isOpen, defaultTopicId, defaultType]);
 
-  // Speech pace calculation from Script Text
-  const scriptSpeechPace = useMemo(() => {
-    if (!scriptText.trim()) return null;
-    const words = (scriptText.trim().match(/\S+/g) || []).length;
-    // Standard Arabic TV broadcast speech rate: 130 words / minute = 2.16 words/sec
-    const totalSecs = Math.max(5, Math.ceil(words / 2.16));
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    const formatted = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-    return { words, totalSecs, formatted };
-  }, [scriptText]);
+  const scriptWords = countWords(scriptText);
+  const estimate = scriptWords ? Math.max(5, readingSeconds(scriptWords)) : null;
+  const durationText = durationInput.trim();
+  const duration = !durationText ? 0 : /^[0-9]{1,3}:[0-5][0-9]$/.test(durationText) ? parseTimeToSeconds(durationText) : null;
+  const proposed = { durationSeconds: duration ?? undefined };
+  const preview = plannedRundownTiming(segment
+    ? rundown.map(row => row.id === segment.id ? proposed : row)
+    : [...rundown, proposed], plannedDurationMinutes);
 
   const handleApplySpeechDuration = () => {
-    if (scriptSpeechPace) {
-      setDurationInput(scriptSpeechPace.formatted);
-    }
+    if (estimate !== null) setDurationInput(mmss(estimate));
   };
 
   const handleApplyDurationPreset = (preset: { label: string; seconds: number; isAdd: boolean }) => {
@@ -198,8 +198,11 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    // Empty input means the standard 3 minutes; an explicit value (even 0) is kept.
-    const durationSeconds = durationInput.trim() ? parseTimeToSeconds(durationInput) : (apiService.getSettings().defaultSegmentDurationSeconds ?? 180);
+    if (duration === null) {
+      setFormError('أدخل مدة بالدقائق والثواني. يجب أن تكون خانة الثواني بين 00 و59.');
+      return;
+    }
+    const durationSeconds = duration;
     const selectedNews = newsList.find((n) => n.id === newsId);
     const isReport = segmentType === 'REPORT';
     // A brief exists once the producer picks where the report comes from.
@@ -356,22 +359,29 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                 <Clock className="w-3.5 h-3.5 text-blue-600" />
                 المدة المقررة للبث (دقيقة : ثانية) *
               </label>
-              <span className="text-2xs text-slate-500">تنسيق MM:SS (مثلاً 02:30)</span>
+              <span className="text-2xs text-slate-500">اتركها فارغة إذا لم تتحدد · MM:SS</span>
             </div>
 
             <input
               id="segment-duration-input"
               type="text"
-              required
               value={durationInput}
               onChange={(e) => setDurationInput(e.target.value)}
-              placeholder="03:00"
-              pattern="^[0-9]{1,2}:[0-9]{2}$"
+              placeholder="02:30"
+              pattern="^[0-9]{1,3}:[0-5][0-9]$"
+              aria-describedby="segment-timing-preview"
               inputMode="numeric"
               title="أدخل الوقت بصيغة MM:SS مثل 03:30"
               className="w-28 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-base font-bold text-center font-mono text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
               dir="ltr"
             />
+          </div>
+
+          <div id="segment-timing-preview" role="status" className="text-sm text-slate-700">
+            <p className="font-semibold">معاينة خطة وقت الحلقة قبل الحفظ</p>
+            <p>{duration === null
+              ? 'أدخل مدة صحيحة لإدراجها في المعاينة.'
+              : rundownTimingSummary(preview)}</p>
           </div>
 
           {/* Quick Preset Buttons */}
@@ -382,7 +392,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                 key={idx}
                 type="button"
                 onClick={() => handleApplyDurationPreset(p)}
-                className="text-2xs font-mono font-bold bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 px-2 py-0.5 rounded-md border border-slate-200 shadow-2xs transition-colors"
+                className="min-h-11 sm:min-h-8 text-2xs font-mono font-bold bg-white hover:bg-blue-50 text-blue-700 hover:text-blue-800 px-2 rounded-md border border-slate-200 transition-colors"
               >
                 {p.label}
               </button>
@@ -634,10 +644,10 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           sizeKey="anchor-script"
           label="نص الأوتوكيو / القراءة للمذيع"
           aside={
-            scriptSpeechPace && (
+            estimate !== null && (
               <div className="flex items-center gap-2">
                 <span className="text-2xs font-mono font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md">
-                  {scriptSpeechPace.words} كلمة ~ {scriptSpeechPace.formatted} دقيقة
+                  تقدير قراءة النص · {segmentClock(estimate)}
                 </span>
                 <button
                   type="button"
@@ -645,7 +655,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                   className="text-2xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-md transition-colors"
                   title="تحديث حقل المدة المقررة وفق زمن قراءة هذا النص"
                 >
-                  تطبيق كمدة للفقرة
+                  استخدام التقدير في المدة المخططة
                 </button>
               </div>
             )
