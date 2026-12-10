@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
 import { ApiError, apiFetch } from '../../services/http';
@@ -24,14 +24,23 @@ const catalog = z.object({
   })),
   profiles: z.array(profile),
 });
-const revocation = z.object({ action: z.literal('revoke'), version: digest, profile });
-const receipt = revocation.extend({
+const operation = z.enum(['create', 'rotate', 'revoke']);
+const mutation = z.object({ action: operation, version: digest, profile });
+const receipt = z.object({
+  action: operation, version: digest, provider: providerId.optional(), profile: profile.optional(),
   fingerprint: digest, review: z.object({ expiresAt: z.int().positive(), proof: digest }),
 });
 
 type Catalog = z.infer<typeof catalog>;
 type Profile = z.infer<typeof profile>;
-type Receipt = z.infer<typeof receipt>;
+type Intent = {action: 'create'; provider: Profile['provider']} | {action: 'rotate' | 'revoke'; target: Profile};
+type Review = z.infer<typeof receipt> & { intent: Intent };
+const changeCopy = {
+  create: { title: 'مراجعة إضافة مرجع', note: 'يحفظ التأكيد المفتاح في خزنة مدار.', confirm: 'حفظ المرجع', done: 'حُفظ مرجع الاتصال.' },
+  rotate: { title: 'مراجعة استبدال المفتاح', note: 'يستبدل التأكيد المفتاح المحفوظ لهذا المرجع.', confirm: 'تأكيد الاستبدال', done: 'استُبدل مفتاح مرجع الاتصال.' },
+  revoke: { title: 'مراجعة إبطال المرجع', note: 'يزيل التأكيد السر المحفوظ لهذا المرجع من الخزنة.', confirm: 'تأكيد الإبطال', done: 'أُبطل مرجع الاتصال.' },
+};
+const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 type Action = 'load' | 'preview' | 'apply';
 
 const providerStatus = {
@@ -41,10 +50,12 @@ const providerStatus = {
 };
 const reviewErrors: Readonly<Record<string, string>> = {
   AI_PROVIDER_VERSION_CHANGED: 'تغيّر سجل المراجع. راجع النسخة الحالية وافتح معاينة جديدة.',
-  AI_PROVIDER_PROFILE_UNAVAILABLE: 'لم يعد هذا المرجع متاحًا للإبطال. تحقّق من حالته في القائمة.',
+  AI_PROVIDER_PROFILE_UNAVAILABLE: 'لم يعد هذا المرجع متاحًا لهذا الإجراء. تحقّق من حالته في القائمة.',
   AI_PROVIDER_REVIEW_INVALID: 'تعذّر التحقق من المراجعة لهذه الجلسة. افتح معاينة جديدة.',
   AI_PROVIDER_REVIEW_EXPIRED: 'انتهت مهلة المراجعة. افتح معاينة جديدة.',
-  AI_PROVIDER_ENCRYPTION_REQUIRED: 'يتطلب إبطال المرجع تفعيل تشفير الخزنة على الخادم.',
+  AI_PROVIDER_ENCRYPTION_REQUIRED: 'تتطلب إدارة المراجع تفعيل تشفير الخزنة على الخادم.',
+  AI_PROVIDER_CAPACITY: 'بلغ سجل مراجع الاتصال سعته.',
+  AI_PROVIDER_CATALOG_INVALID: 'تعذّر قبول بيانات المراجعة. افتح معاينة جديدة وتحقّق من المفتاح قبل الإرسال.',
 };
 const loadError = 'تعذّر قراءة سجل المزوّدين. أعد المحاولة.';
 const noAccess = 'لم تعد صلاحية إدارة مراجع المزوّدين متاحة.';
@@ -66,12 +77,16 @@ async function readCatalog(signal: AbortSignal) {
 
 export function AiProviderCatalog() {
   const heading = useId();
+  const providerField = useId();
+  const credentialField = useId();
+  const providerSelect = useRef<HTMLSelectElement>(null);
+  const credentialInput = useRef<HTMLInputElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const inflight = useRef<AbortController | null>(null);
   const [current, setCurrent] = useState<Catalog>();
   const [pending, setPending] = useState<Action | null>('load');
-  const [preview, setPreview] = useState<Receipt>();
+  const [preview, setPreview] = useState<Review>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -122,8 +137,8 @@ export function AiProviderCatalog() {
     }
     const known = api?.code && Object.hasOwn(reviewErrors, api.code) ? reviewErrors[api.code] : '';
     const message = known || (action === 'apply'
-      ? 'تعذّر التأكد من نتيجة الإبطال. تحقّق من حالة المرجع قبل إعادة المحاولة.'
-      : 'تعذّر فتح مراجعة الإبطال. أعد المحاولة.');
+      ? 'تعذّر التأكد من نتيجة الحفظ. تحقّق من سجل المراجع قبل إعادة المحاولة.'
+      : 'تعذّر فتح المراجعة. أعد المحاولة.');
     setError(message);
     if (action === 'apply' || api?.status === 409 || api?.status === 404) {
       setCurrent(undefined);
@@ -136,45 +151,68 @@ export function AiProviderCatalog() {
     }
   }
 
-  async function prepare(target: Profile) {
-    if (!current || current.storageEncryption !== 'configured' || target.state !== 'active') return;
+  function targetInput(intent: Intent, expectedVersion: string) {
+    if (intent.action === 'create') return { action: intent.action, provider: intent.provider, expectedVersion };
+    const target = { profileId: intent.target.id, expectedVersion };
+    return intent.action === 'rotate' ? { ...target, action: intent.action } : target;
+  }
+
+  async function prepare(intent: Intent) {
+    if (!current || current.storageEncryption !== 'configured' || preview ||
+        (intent.action !== 'create' && intent.target.state !== 'active')) return;
     const control = begin('preview');
     if (!control) return;
     try {
-      const next = response(receipt).parse(await apiFetch(endpoint + '/preview-revocation', {
-        method: 'POST', json: { profileId: target.id, expectedVersion: current.version }, signal: control.signal,
+      const route = intent.action === 'revoke' ? '/preview-revocation' : '/preview-credential';
+      const next = response(receipt).parse(await apiFetch(endpoint + route, {
+        method: 'POST', json: targetInput(intent, current.version), signal: control.signal,
       })).data;
       if (control.signal.aborted) return;
-      if (next.version !== current.version || !matchesProfile(next.profile, target) || next.profile.state !== 'active') {
+      const targetMatches = intent.action === 'create'
+        ? next.provider === intent.provider && !next.profile
+        : next.profile?.state === 'active' && matchesProfile(next.profile, intent.target);
+      if (next.version !== current.version || next.action !== intent.action || !targetMatches) {
         throw new Error('Provider preview changed its target');
       }
-      setPreview(next);
+      setPreview({ ...next, intent });
     } catch (failure) {
       await recover(failure, 'preview', control.signal);
     } finally { finish(control); }
   }
 
-  async function apply() {
+  async function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (!preview || !current) return;
+    const { intent } = preview;
+    const credential = credentialInput.current;
+    if (intent.action !== 'revoke' && !credential?.value) return;
     const control = begin('apply');
     if (!control) return;
     try {
       const json = {
-        profileId: preview.profile.id, expectedVersion: preview.version, fingerprint: preview.fingerprint, review: preview.review,
+        ...targetInput(intent, preview.version), fingerprint: preview.fingerprint, review: preview.review,
+        ...(intent.action !== 'revoke' && { secret: credential?.value }),
       };
-      const result = response(revocation).parse(await apiFetch(endpoint + '/apply-revocation', {
+      if (credential) credential.value = '';
+      const route = intent.action === 'revoke' ? '/apply-revocation' : '/apply-credential';
+      const result = response(mutation).parse(await apiFetch(endpoint + route, {
         method: 'POST', json, signal: control.signal,
       })).data;
       if (control.signal.aborted) return;
-      if (result.version === current.version || result.profile.state !== 'revoked' ||
-          !matchesProfile(result.profile, { ...preview.profile, revision: preview.profile.revision + 1 })) {
-        throw new Error('Provider revocation returned an unexpected target');
+      const targetMatches = intent.action === 'create'
+        ? result.profile.provider === intent.provider && result.profile.revision === 1 &&
+          !current.profiles.some(item => item.id === result.profile.id)
+        : matchesProfile(result.profile, { ...intent.target, revision: intent.target.revision + 1 });
+      const expectedState = intent.action === 'revoke' ? 'revoked' : 'active';
+      if (result.version === current.version || result.action !== intent.action || result.profile.state !== expectedState || !targetMatches) {
+        throw new Error('Provider mutation returned an unexpected target');
       }
       setCurrent({
         ...current, version: result.version,
-        profiles: current.profiles.map(item => item.id === result.profile.id ? result.profile : item),
+        profiles: intent.action === 'create' ? [...current.profiles, result.profile] :
+          current.profiles.map(item => item.id === result.profile.id ? result.profile : item),
       });
-      setNotice('أُبطل مرجع الاتصال.');
+      setNotice(changeCopy[intent.action].done);
     } catch (failure) {
       setPreview(undefined);
       await recover(failure, 'apply', control.signal);
@@ -187,6 +225,9 @@ export function AiProviderCatalog() {
     }
   }
 
+  const unavailable = pending !== null || !!preview;
+  const copy = preview && changeCopy[preview.action];
+
   return <section aria-labelledby={heading} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id={heading} className="text-base font-bold text-slate-900">{title}</h2>
@@ -198,7 +239,7 @@ export function AiProviderCatalog() {
     {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-800">{error}</p>}
     <p role="status" className="text-sm text-slate-700 empty:hidden">
       {pending === 'load' ? 'جارٍ قراءة سجل المزوّدين…' :
-        pending === 'preview' ? 'جارٍ إعداد مراجعة الإبطال…' : pending === 'apply' ? 'جارٍ التحقق من الإبطال…' : notice}
+        pending === 'preview' ? 'جارٍ إعداد المراجعة…' : pending === 'apply' ? 'جارٍ تنفيذ الإجراء…' : notice}
     </p>
     {current && <>
       <ul aria-label="إعداد المزوّدين" className="divide-y divide-slate-200">
@@ -212,7 +253,24 @@ export function AiProviderCatalog() {
       <div className="space-y-2 border-t border-slate-200 pt-3">
         <h3 className="text-sm font-bold text-slate-900">مراجع الاتصال المحفوظة</h3>
         {!current.managedCredentialsEnabled && <p className="text-sm text-slate-700">يستخدم التشغيل إعدادات المزوّد على الخادم.</p>}
-        {current.storageEncryption !== 'configured' && <p className="text-sm text-slate-700">الإبطال يتطلب تفعيل تشفير الخزنة.</p>}
+        {current.storageEncryption !== 'configured' ? <p className="text-sm text-slate-700">تتطلب إدارة المراجع تفعيل تشفير الخزنة.</p> :
+          <form className="flex flex-wrap items-end gap-x-3 gap-y-2 py-2" onSubmit={event => {
+            event.preventDefault();
+            const provider = providerId.safeParse(providerSelect.current?.value);
+            if (!unavailable && provider.success && current.providers.some(item => item.id === provider.data && item.state !== 'adapter-unavailable')) {
+              void prepare({ action: 'create', provider: provider.data });
+            }
+          }}>
+            <label htmlFor={providerField} className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-800">
+              مزوّد المرجع الجديد
+              <select ref={providerSelect} id={providerField} className={field} defaultValue="" required disabled={unavailable}>
+                <option value="" disabled>اختر المزوّد</option>
+                {current.providers.filter(item => item.state !== 'adapter-unavailable').map(item =>
+                  <option key={item.id} value={item.id}>{providerNames[item.id]}</option>)}
+              </select>
+            </label>
+            <button type="submit" className={secondary + ' aria-disabled:opacity-60'} aria-disabled={unavailable}>مراجعة إضافة مرجع</button>
+          </form>}
         {current.profiles.length === 0 ? <p className="text-sm text-slate-700">لا توجد مراجع اتصال محفوظة.</p> :
           <ul aria-label="مراجع الاتصال المحفوظة" className="divide-y divide-slate-200">
             {current.profiles.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -230,37 +288,53 @@ export function AiProviderCatalog() {
                 </p>
               </div>
               {item.state === 'active' && current.storageEncryption === 'configured' &&
-                <button type="button" className={secondary + ' aria-disabled:opacity-60'}
-                  aria-describedby={heading + item.id} aria-disabled={pending !== null || !!preview} onClick={() => { if (!preview) void prepare(item); }}>
-                  مراجعة الإبطال
-                </button>}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
+                    aria-disabled={unavailable} onClick={() => { if (!unavailable) void prepare({ action: 'rotate', target: item }); }}>
+                    مراجعة الاستبدال
+                  </button>
+                  <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
+                    aria-disabled={unavailable} onClick={() => { if (!unavailable) void prepare({ action: 'revoke', target: item }); }}>
+                    مراجعة الإبطال
+                  </button>
+                </div>}
             </li>)}
           </ul>}
       </div>
     </>}
     <Modal isOpen={!!preview} onClose={() => setPreview(undefined)}
-      title="مراجعة إبطال المرجع" maxWidth="md" initialFocusRef={cancelButton}>
-      {preview && <>
-        <p className="text-sm leading-relaxed text-slate-700">يزيل التأكيد السر المحفوظ لهذا المرجع من الخزنة.</p>
+      title={copy?.title ?? ''} maxWidth="md" initialFocusRef={cancelButton}>
+      {preview && copy && <form onSubmit={event => void apply(event)}>
+        <p className="text-sm leading-relaxed text-slate-700">{copy.note}</p>
         <dl className="mt-3 divide-y divide-slate-200 border-y border-slate-200 text-sm">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
-            <dt className="text-slate-700">المزوّد</dt><dd className="font-semibold text-slate-900"><bdi>{providerNames[preview.profile.provider]}</bdi></dd>
+            <dt className="text-slate-700">المزوّد</dt>
+            <dd className="font-semibold text-slate-900"><bdi>{providerNames[preview.intent.action === 'create' ? preview.intent.provider : preview.intent.target.provider]}</bdi></dd>
           </div>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
-            <dt className="text-slate-700">المرجع</dt><dd className="min-w-0 break-all font-mono text-xs text-slate-900"><bdi>{preview.profile.id}</bdi></dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 py-2">
-            <dt className="text-slate-700">الإصدار</dt><dd className="font-semibold text-slate-900">{number.format(preview.profile.revision)}</dd>
-          </div>
+          {preview.profile && <>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+              <dt className="text-slate-700">المرجع</dt><dd className="min-w-0 break-all font-mono text-xs text-slate-900"><bdi>{preview.profile.id}</bdi></dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-4 py-2">
+              <dt className="text-slate-700">الإصدار</dt><dd className="font-semibold text-slate-900">{number.format(preview.profile.revision)}</dd>
+            </div>
+          </>}
         </dl>
+        {preview.action !== 'revoke' && <label htmlFor={credentialField} className="mt-3 flex flex-col gap-1 text-sm font-semibold text-slate-900">
+          مفتاح الاتصال الجديد
+          <input ref={credentialInput} id={credentialField} type="password" required minLength={8} maxLength={512}
+            pattern="[!-~]{8,512}" title="من 8 إلى 512 محرفًا لاتينيًا قابلًا للطباعة من دون مسافات"
+            dir="ltr" autoComplete="off" spellCheck={false} className={field} disabled={pending === 'apply'} />
+        </label>}
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button ref={cancelButton} type="button" className={secondary} disabled={pending === 'apply'} onClick={() => setPreview(undefined)}>إلغاء</button>
-          <button type="button" disabled={pending === 'apply'} onClick={() => void apply()}
-            className="min-h-11 rounded-lg bg-red-700 px-3 text-sm font-bold text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60">
-            {pending === 'apply' ? 'جارٍ الإبطال…' : 'تأكيد الإبطال'}
+          <button type="submit" disabled={pending === 'apply'}
+            className={'min-h-11 rounded-lg px-3 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60 ' +
+              (preview.action === 'revoke' ? 'bg-red-700 hover:bg-red-800' : 'bg-blue-600 hover:bg-blue-700')}>
+            {pending === 'apply' ? 'جارٍ التنفيذ…' : copy.confirm}
           </button>
         </div>
-      </>}
+      </form>}
     </Modal>
   </section>;
 }

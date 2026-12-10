@@ -25,6 +25,8 @@ it('leaves the provider catalog and preview unmounted by default', async () => {
     await admin.get(base).expect(404);
     await admin.post(preview).set(web).send({}).expect(404);
     await admin.post(apply).set(web).send({}).expect(404);
+    await admin.post(base + '/preview-credential').set(web).send({}).expect(404);
+    await admin.post(base + '/apply-credential').set(web).send({}).expect(404);
     await admin.post(base + '/openai/check').set(web).send({}).expect(200);
   } finally { server.close(); }
 });
@@ -241,4 +243,67 @@ it('executes the signed review for one profile with current permission and audit
     expect(intact.profiles[1]).toMatchObject({id: sibling.id, state: 'active', revision: sibling.revision + 1});
     expect(fetch).not.toHaveBeenCalled();
   } finally { fetch.mockRestore(); server.close(); }
+});
+
+it('creates and rotates an encrypted reference only after an action-bound review', async () => {
+  const server = await createTestServer(enabled);
+  const outbound = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('Fixture must not access any provider'));
+  const previewCredential = base + '/preview-credential';
+  const applyCredential = base + '/apply-credential';
+  const firstSecret = 'synthetic-initial-vault-credential';
+  const nextSecret = 'synthetic-replacement-vault-credential';
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    expect(server.db.dbId).toBeTruthy();
+    const initial = (await admin.get(base).expect(200)).body.data.version;
+    const create = { action: 'create', provider: 'openrouter', expectedVersion: initial };
+    await producer.post(previewCredential).set(web).send(create).expect(403);
+    await admin.post(previewCredential).set(web).send({ ...create, provider: 'custom' }).expect(400);
+    await admin.post(previewCredential).set(web).send({ ...create, secret: firstSecret }).expect(400);
+    const reviewed = await admin.post(previewCredential).set(web).send(create).expect(200);
+    expect(reviewed.headers['cache-control']).toBe('no-store');
+    expect(reviewed.body.data).toMatchObject({ action: 'create', provider: 'openrouter', version: initial });
+    expect(reviewed.body.data).not.toHaveProperty('profile');
+    expect(server.db.getMeta(AI_VAULT_REGISTRY)).toBeNull();
+    const { review, fingerprint } = reviewed.body.data;
+    const input = { ...create, review, fingerprint, secret: firstSecret };
+    await admin.post(applyCredential).send(input).expect(403);
+    await admin.post(applyCredential).set(web).send({ ...input, provider: 'openai' }).expect(409);
+    await admin.post(applyCredential).set(web).send({ ...input, secret: 'bad key' }).expect(400);
+    const created = await admin.post(applyCredential).set(web).send(input).expect(200);
+    expect(created.headers['cache-control']).toBe('no-store');
+    expect(created.body.data.profile).toMatchObject({ provider: 'openrouter', revision: 1, state: 'active' });
+    await admin.post(applyCredential).set(web).send(input).expect(409);
+    const { profile, version } = created.body.data;
+    const rotation = { action: 'rotate', profileId: profile.id, expectedVersion: version };
+    const edit = (await admin.post(previewCredential).set(web).send(rotation).expect(200)).body.data;
+    expect(edit.profile).toEqual(profile);
+    const revisedInput = { ...rotation, review: edit.review, fingerprint: edit.fingerprint, secret: nextSecret };
+    await admin.post(applyCredential).set(web).send({ ...revisedInput, review, fingerprint }).expect(409);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(edit.review.expiresAt);
+    try {
+      await admin.post(applyCredential).set(web).send(revisedInput).expect(409).expect(res => {
+        expect(res.body.code).toBe('AI_PROVIDER_REVIEW_EXPIRED');
+      });
+    } finally { clock.mockRestore(); }
+    let replaced = false;
+    const mutateEnvelope = server.db[mutateAiVaultEnvelope].bind(server.db);
+    const encrypted = vi.spyOn(server.db, mutateAiVaultEnvelope).mockImplementation(mutate => mutateEnvelope(plain => {
+      const next = mutate(plain);
+      replaced = JSON.parse(plain!).secrets[profile.id] === firstSecret && JSON.parse(next).secrets[profile.id] === nextSecret;
+      return next;
+    }));
+    const rotated = await Promise.resolve(admin.post(applyCredential).set(web).send(revisedInput).expect(200)).finally(() => encrypted.mockRestore());
+    expect(replaced).toBe(true);
+    expect(rotated.body.data.profile).toMatchObject({ ...profile, revision: 2, updatedAt: expect.any(String) });
+    const catalog = await admin.get(base).expect(200);
+    const audit = server.db.listCollection('auditLogs').filter(row => ['AI_CREDENTIAL_CREATE', 'AI_CREDENTIAL_ROTATE'].includes(row.d.actionType));
+    expect(audit).toHaveLength(2);
+    for (const row of audit) expect(row.d).toMatchObject({ userId: session.userId, targetId: profile.id });
+    const projected = [created.text, rotated.text, catalog.text, JSON.stringify(audit), server.db.getMeta(AI_VAULT_REGISTRY)].join('');
+    expect(projected.includes(firstSecret) || projected.includes(nextSecret)).toBe(false);
+    expect(outbound).not.toHaveBeenCalled();
+  } finally { outbound.mockRestore(); server.close(); }
 });

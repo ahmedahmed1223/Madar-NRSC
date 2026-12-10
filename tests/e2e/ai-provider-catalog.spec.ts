@@ -133,7 +133,7 @@ test('the real server advertises the admin catalog only when enabled', async ({ 
     await expect(page.getByText('كوكي الاتصال الآمن')).toBeVisible();
     const panel = page.getByRole('region', { name: title });
     if (advertised) {
-      await expect(panel.getByText('OpenRouter', { exact: true })).toBeVisible();
+      await expect(panel.getByRole('list', { name: 'إعداد المزوّدين' }).getByText('OpenRouter', { exact: true })).toBeVisible();
       await expect(panel.getByText('لا توجد مراجع اتصال محفوظة.')).toBeVisible();
       await expect(panel.getByRole('button', { name: 'مراجعة الإبطال' })).toHaveCount(0);
       expect(responses).toEqual([200]);
@@ -141,5 +141,65 @@ test('the real server advertises the admin catalog only when enabled', async ({ 
       await expect(panel).toHaveCount(0);
       expect(responses).toEqual([]);
     }
+  } finally { await close(); }
+});
+
+test('admin creates and replaces a credential using the local encrypted vault', async ({ browser }, info) => {
+  test.skip(process.env.E2E_AI_VAULT_WRITE !== 'true', 'Requires the isolated encrypted browser fixture.');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const initialSecret = 'synthetic-browser-initial-credential';
+    const replacement = 'synthetic-browser-replacement-credential';
+    const previewRequests: unknown[] = [];
+    const applyRequests: { action: string; secret: string }[] = [];
+    page.on('request', request => {
+      const resource = new URL(request.url()).pathname;
+      if (resource === endpoint + '/preview-credential') previewRequests.push(request.postDataJSON());
+      if (resource === endpoint + '/apply-credential') applyRequests.push(request.postDataJSON());
+    });
+    let providerChecks = 0;
+    await page.route('**' + endpoint + '/openai/check', route => { providerChecks++; return route.abort(); });
+
+    await page.goto('/settings');
+    const panel = page.getByRole('region', { name: title });
+    await panel.getByLabel('مزوّد المرجع الجديد').selectOption('openrouter');
+    await panel.getByRole('button', { name: 'مراجعة إضافة مرجع' }).click();
+    const review = page.getByRole('dialog', { name: 'مراجعة إضافة مرجع' });
+    const input = review.getByLabel('مفتاح الاتصال الجديد');
+    await expect(input).toHaveAttribute('type', 'password');
+    await expect(input).toHaveValue('');
+    await input.fill(initialSecret);
+    await review.getByRole('button', { name: 'حفظ المرجع' }).click();
+    await expect(panel.getByRole('status')).toContainText('حُفظ مرجع الاتصال');
+
+    const references = panel.getByRole('list', { name: 'مراجع الاتصال المحفوظة' });
+    const target = references.getByRole('listitem').filter({ hasText: 'OpenRouter' });
+    await expect(target).toContainText('الإصدار ١');
+    await target.getByRole('button', { name: 'مراجعة الاستبدال' }).click();
+    const rotation = page.getByRole('dialog', { name: 'مراجعة استبدال المفتاح' });
+    const newInput = rotation.getByLabel('مفتاح الاتصال الجديد');
+    await expect(newInput).toHaveValue('');
+    await rotation.screenshot({ path: info.outputPath('provider-key-replacement-390.png') });
+    await newInput.fill(replacement);
+    await page.keyboard.press('Escape');
+    await expect(rotation).toHaveCount(0);
+    expect(applyRequests).toHaveLength(1);
+
+    await target.getByRole('button', { name: 'مراجعة الاستبدال' }).click();
+    await expect(newInput).toHaveValue('');
+    await newInput.fill(replacement);
+    await rotation.getByRole('button', { name: 'تأكيد الاستبدال' }).click();
+    await expect(panel.getByRole('status')).toContainText('استُبدل مفتاح مرجع الاتصال');
+    await expect(target).toContainText('الإصدار ٢');
+    await expect(panel).not.toContainText(/synthetic-browser/);
+    expect(previewRequests).toHaveLength(3);
+    for (const request of previewRequests) expect(request).not.toHaveProperty('secret');
+    expect(applyRequests.map(({ action, secret }) => ({ action, secret }))).toEqual([
+      { action: 'create', secret: initialSecret }, { action: 'rotate', secret: replacement },
+    ]);
+    expect(providerChecks).toBe(0);
+    const listed = await page.request.get(endpoint);
+    expect(listed.status()).toBe(200);
+    expect(await listed.text()).not.toContain('synthetic-browser');
   } finally { await close(); }
 });
