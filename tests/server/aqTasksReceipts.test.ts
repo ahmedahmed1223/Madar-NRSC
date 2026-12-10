@@ -139,3 +139,17 @@ test('waiting-for-link survives database reopen and replay; only B is credited a
 function fixturePending(db: Database.Database) {
   return db.prepare('SELECT id, aqUserId FROM pending').all();
 }
+
+test('rejects only items with missing declared metrics and accepts a real zero', () => {
+  const f = fixture();
+  f.link();
+  const result = receiveAqBatch(request(1, [
+    {...item, metrics: {plannedSec: 0, actualSec: 8, delaySec: 0}},
+    {...item, itemId: 'aqi_news_montage_ready_test', kind: 'news_montage_ready', metrics: {}},
+    {...item, itemId: 'aqi_desk_item_written_test', kind: 'desk_item_written', metrics: {readSec: 40}},
+  ]), policy, f.store, now);
+  assert.deepEqual(result.rejected, [{index: 1, code: 'invalid_metrics'}, {index: 2, code: 'invalid_metrics'}]);
+  assert.equal(result.accepted, 1);
+  assert.equal(f.rows('achievements').length, 1);
+  assert.equal(f.rows('pending').length, 0);
+});

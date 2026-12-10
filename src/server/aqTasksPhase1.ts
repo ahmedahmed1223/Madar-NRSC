@@ -115,27 +115,34 @@ function allowedLink(value: unknown, origin: string): value is string {
 }
 
 /** No source-controlled station/role, employee names, or content beyond the contract. */
-export function parseItem(value: unknown, origin: string): ParsedItem | null {
-  if (!exact(value, ['itemId','kind','occurredAt','employee','department','title','link','metrics'])) return null;
+export function validateItem(value: unknown, origin: string): ParsedItem | 'invalid_item' | 'invalid_metrics' {
+  if (!exact(value, ['itemId','kind','occurredAt','employee','department','title','link','metrics'])) return 'invalid_item';
   const { itemId, kind, occurredAt, employee, department, title, link, metrics } = value;
-  if (typeof kind !== 'string' || !Object.hasOwn(metricsByKind, kind)) return null;
+  if (typeof kind !== 'string' || !Object.hasOwn(metricsByKind, kind)) return 'invalid_item';
   const targetKind = kind as Kind;
   if (typeof itemId !== 'string' || itemId.length > 160 || !/^aqi_[A-Za-z0-9_-]+$/.test(itemId) ||
       !itemId.startsWith('aqi_' + targetKind + '_') || typeof occurredAt !== 'string' || dateUtc(occurredAt) === null ||
       !exact(employee, ['aqUserId']) || !positiveId(employee.aqUserId) ||
       !exact(department, ['aqId']) || !positiveId(department.aqId) ||
       typeof title !== 'string' || !title.trim() || [...title].length > 200 || /[\u0000-\u001f\u007f]/u.test(title) ||
-      !allowedLink(link, origin) || !exact(metrics, metricsByKind[targetKind])) return null;
+      !allowedLink(link, origin)) return 'invalid_item';
+  if (!exact(metrics, metricsByKind[targetKind])) return 'invalid_metrics';
   const safe: ParsedItem['metrics'] = {};
   for (const field of metricsByKind[targetKind]) {
     const metric = metrics[field];
     if (field === 'role') {
-      if (metric !== 'director' && metric !== 'engineer') return null;
+      if (metric !== 'director' && metric !== 'engineer') return 'invalid_metrics';
     } else if (typeof metric !== 'number' || !Number.isFinite(metric) || metric < 0 ||
         metric > Number.MAX_SAFE_INTEGER ||
-        (['guestsTaken','faults','count'].includes(field) && !Number.isSafeInteger(metric))) return null;
+        (['guestsTaken','faults','count'].includes(field) && !Number.isSafeInteger(metric))) return 'invalid_metrics';
     safe[field] = metric;
   }
   return { itemId, kind: targetKind, occurredAt, employeeAqId: employee.aqUserId,
     departmentAqId: department.aqId, title, link, metrics: safe };
+}
+
+
+export function parseItem(value: unknown, origin: string): ParsedItem | null {
+  const result = validateItem(value, origin);
+  return typeof result === 'string' ? null : result;
 }
