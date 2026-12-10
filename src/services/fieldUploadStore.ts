@@ -48,14 +48,24 @@ function database(): Promise<IDBDatabase> {
   return opened;
 }
 
-async function transact<T>(stores: string[], mode: IDBTransactionMode, use: (transaction: IDBTransaction, finish: (result: T) => void) => void): Promise<T> {
+async function transact<T>(stores: string[], mode: IDBTransactionMode,
+  use: (transaction: IDBTransaction, finish: (result: T) => void, run: (operation: () => void) => void) => void): Promise<T> {
   const db = await database();
   return new Promise<T>((resolve, reject) => {
     const transaction = db.transaction(stores, mode);
     let result: T;
+    let failure: unknown;
+    const run = (operation: () => void) => {
+      try { operation(); }
+      catch (error) {
+        // Preserve the original storage error that IndexedDB would otherwise report as AbortError.
+        failure = error;
+        transaction.abort();
+      }
+    };
     transaction.oncomplete = () => resolve(result);
-    transaction.onabort = () => reject(transaction.error ?? new Error('تعذّر حفظ قائمة الرفع على الجهاز.'));
-    use(transaction, value => { result = value; });
+    transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('تعذّر حفظ قائمة الرفع على الجهاز.'));
+    run(() => use(transaction, value => { result = value; }, run));
   });
 }
 
@@ -90,11 +100,11 @@ export function addFieldUpload(entry: FieldUpload) {
 /** A single IndexedDB transaction keeps the last user's action ahead of a delayed network reply. */
 export function changeFieldUpload(entry: FieldUpload, change: (current: FieldUpload) => FieldUpload | null,
   clearFile = false, matches?: (current: FieldUpload) => boolean) {
-  return transact<FieldUpload | null>(['entries', 'chunks'], 'readwrite', (tx, finish) => {
+  return transact<FieldUpload | null>(['entries', 'chunks'], 'readwrite', (tx, finish, run) => {
     const records = tx.objectStore('entries');
     const key = entryKey(entry);
     const request = records.get(key);
-    request.onsuccess = () => {
+    request.onsuccess = () => run(() => {
       const current = request.result as FieldUpload | undefined;
       if (!current || (matches && !matches(current))) { finish(null); return; }
       const next = change(current);
@@ -103,7 +113,7 @@ export function changeFieldUpload(entry: FieldUpload, change: (current: FieldUpl
       if (!next) records.delete(key);
       else records.put(next, key);
       finish(next);
-    };
+    });
   });
 }
 
@@ -144,15 +154,15 @@ export function releaseFieldUploadClaim(claim: FieldUploadClaim) {
 const ownsCopy = (entry: FieldUpload | undefined, copying: string) => entry?.state === 'needs-file' && entry.copying === copying;
 
 function writeFieldChunk(entry: FieldUpload, copying: string, index: number, chunk: StoredChunk) {
-  return transact<boolean>(['entries', 'chunks'], 'readwrite', (tx, finish) => {
+  return transact<boolean>(['entries', 'chunks'], 'readwrite', (tx, finish, run) => {
     const request = tx.objectStore('entries').get(entryKey(entry));
-    request.onsuccess = () => {
+    request.onsuccess = () => run(() => {
       const current = request.result as FieldUpload | undefined;
       // Cancellation and a newer copy both invalidate a delayed encryption result.
       if (!ownsCopy(current, copying)) { finish(false); return; }
       tx.objectStore('chunks').put(chunk, chunkKey(entry, index));
       finish(true);
-    };
+    });
   });
 }
 
