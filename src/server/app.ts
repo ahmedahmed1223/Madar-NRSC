@@ -383,12 +383,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.get('/api/v1/admin/runtime', requirePermission('system.settings'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const { user } = req.auth!;
-    const openAiCheckVisible = user.isActive !== false && !user.deletedAt && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
+    const providerAdmin = user.isActive !== false && !user.deletedAt && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
     res.json({ data: { version: APP_VERSION, databaseHealthy: db.isHealthy(),
       sessionTtlHours: config.sessionTtlMs / 3600000, rateLimitPerMinute: config.rateLimitPerMinute,
       backupIntervalHours: config.backupIntervalHours, backupRetention: config.backupRetention,
       externalBackup: !!config.backupDirectory, cloudBackup: !!config.backupRemote, secureCookie: config.cookieSecure,
-      ...(openAiCheckVisible ? { openAiConnectionCheck: !config.openAiConnectionCheckEnabled ? 'disabled' :
+      ...(providerAdmin && config.aiProviderCatalogEnabled ? { aiProviderCatalogAvailable: true } : {}),
+      ...(providerAdmin ? { openAiConnectionCheck: !config.openAiConnectionCheckEnabled ? 'disabled' :
         config.openai.apiKey ? 'available' : 'not-configured' } : {}),
     } });
   });

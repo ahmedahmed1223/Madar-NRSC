@@ -21,6 +21,7 @@ it('leaves the provider catalog and preview unmounted by default', async () => {
   const server = await createTestServer();
   try {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    expect((await admin.get('/api/v1/admin/runtime').expect(200)).body.data).not.toHaveProperty('aiProviderCatalogAvailable');
     await admin.get(base).expect(404);
     await admin.post(preview).set(web).send({}).expect(404);
     await admin.post(apply).set(web).send({}).expect(404);
@@ -35,6 +36,8 @@ it('gates enabled catalog and preview on current management scope before reading
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const access = vi.spyOn(server.db, 'getMeta');
     try {
+      expect((await admin.get('/api/v1/admin/runtime').expect(200)).body.data.aiProviderCatalogAvailable).toBe(true);
+      await api.get('/api/v1/admin/runtime').expect(403);
       await request(server.app).get(base).expect(401);
       await api.get(base).expect(403);
       await api.post(preview).set(web).send({}).expect(403);

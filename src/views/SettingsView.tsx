@@ -39,6 +39,7 @@ import { DepartmentsSettings } from '../components/settings/DepartmentsSettings'
 import { OrgStructureSettings } from '../components/settings/OrgStructureSettings';
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
+import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
 import { OpenAiConnectionCheck } from '../components/settings/OpenAiConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
@@ -695,6 +696,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <SettingsSectionOverview section={section} omit={[
         ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
+        ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -733,6 +735,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </dl>}
         {!!runtime && !runtimeError && <OpenAiConnectionCheck availability={runtime.openAiConnectionCheck} />}
       </section></SettingsPanelTarget>}
+      {section === 'system' && !runtimeError && runtime?.aiProviderCatalogAvailable === true &&
+        <SettingsPanelTarget id="ai-providers"><AiProviderCatalog /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 
