@@ -73,18 +73,23 @@ export function operationalReport(
 	for (const row of db.listCollection("productionCards")) {
 		if (!row.d || row.d.deletedAt || !visible(row)) continue;
 		const track = cardWorkflowTrack(row.d);
-		for (const step of row.d.steps || [])
+		if (!canReadTrack(track)) continue;
+		const seen = new Set<string>();
+		for (const step of row.d.steps || []) {
+			// A readable card can still contain steps from another station or workflow track.
+			if (
+				typeof step?.id !== "string" ||
+				!step.id ||
+				seen.has(step.id) ||
+				!allowedStageStation.has(step.stationId) ||
+				(step.executionTrack && !canReadTrack(step.executionTrack)) ||
+				(assignedOnly && step.assigneeId !== auth.user.id)
+			)
+				continue;
+			seen.add(step.id);
 			rows.push({
 				id: `step:${row.id}:${step.id}`,
-				productionStage:
-					typeof step.id === "string" &&
-					!!step.id &&
-					allowedStageStation.has(step.stationId) &&
-					canReadTrack(track) &&
-					(!step.executionTrack || canReadTrack(step.executionTrack)) &&
-					(!assignedOnly || step.assigneeId === auth.user.id)
-						? { identity: JSON.stringify([row.id, step.id]), track }
-						: undefined,
+				productionStage: { identity: JSON.stringify([row.id, step.id]), track },
 				category: `step:${step.type}`,
 				departmentId: step.departmentId || departmentFor(step.assigneeId),
 				status: step.status,
@@ -94,6 +99,7 @@ export function operationalReport(
 				createdAt: row.d.createdAt,
 				blockedReason: step.blockedReason,
 			});
+		}
 	}
 	const cutoff = filters.days
 		? Date.now() - Number(filters.days) * 86400000
