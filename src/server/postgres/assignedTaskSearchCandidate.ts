@@ -57,9 +57,9 @@ type SnapshotBinding = Binding & Pick<LauncherStamp, 'schema' | 'generation' | '
 type PrincipalRow = {
   data: string; schema: string; revision: string | null; db_id: string;
   user_id: string; session_id: string; expires_at: string; last_seen_at: string; now_ms: number;
-  credential_present: boolean; must_change_password: number;
+  credential_present: boolean; must_change_password: number; settings_data: string | null; roles_data: string;
 };
-const ROW_BUDGET=256, PAGE=32, TIME_BUDGET_MS=1200;
+const ROW_BUDGET=256, PAGE=64, TIME_BUDGET_MS=1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
 export function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
@@ -87,7 +87,11 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext
   const [row]=await s.all<PrincipalRow>(`SELECT e.data::text,current_schema() AS schema,
     (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
     ses.expires_at,ses.last_seen_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
-    (extract(epoch FROM clock_timestamp())*1000)::double precision AS now_ms
+    (extract(epoch FROM clock_timestamp())*1000)::double precision AS now_ms,
+    (SELECT data::text FROM entities WHERE collection='settings' AND id='singleton' AND deleted=0) AS settings_data,
+    (SELECT COALESCE(jsonb_agg(d.data::jsonb ORDER BY d.position, d.id), '[]'::jsonb)::text
+      FROM (SELECT data, position, id FROM entities WHERE collection='roles' AND deleted=0 ORDER BY position,id LIMIT 129) d
+    ) AS roles_data
     FROM sessions ses JOIN entities e
     ON e.collection='users' AND e.id=ses.user_id AND e.deleted=0 JOIN user_credentials c ON c.user_id=ses.user_id
     JOIN meta m ON m.key='db_id' AND m.value=? WHERE ses.id=? AND ses.user_id=?
@@ -95,10 +99,9 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext
   if(!row)return null;
   const user=JSON.parse(row.data);
   if(!user||user.id!==b.userId||user.isActive===false||user.deletedAt)return null;
-  const [config]=await s.all<{data:string}>("SELECT data::text FROM entities WHERE collection='settings' AND id='singleton' AND deleted=0");
-  const settings=config?JSON.parse(config.data):null;
+  const settings=row.settings_data?JSON.parse(row.settings_data):null;
   if(!topologySupportsAssignedSearch(settings,user)) return null;
-  const roles=(await s.all<{data:string}>("SELECT data::text FROM entities WHERE collection='roles' AND deleted=0 ORDER BY position,id LIMIT 129")).map(r=>({d:JSON.parse(r.data)}));
+  const roles=(JSON.parse(row.roles_data) as unknown[]).map(d=>({d}));
   if(roles.length>128)return null;
   const auth=buildAuthContext({getRow:()=>({d:settings}),listCollection:()=>roles} as never,user,b.sessionId);
   // With no per-station module conditions, canonical assigned-only task reads
