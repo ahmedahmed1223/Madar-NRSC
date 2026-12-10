@@ -13,6 +13,7 @@ import { workContextPage, type WorkContext } from '../shared/workContext';
 import { NEWS_COLUMNS, sanitizeNewsListPreferences } from '../shared/newsListPreferences';
 import { categoryBranchIds, categoryTree, resolveCategoryId } from '../shared/newsCategories';
 import { filterNewsList } from '../shared/newsListQuery';
+import { canFocus } from '../shared/focus';
 import { confirmDialog } from '../services/dialogs';
 import { canEditNewsContent, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
@@ -156,8 +157,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setPreviewId(news.id);
   };
   const closePreview = () => {
+    const trigger = previewTrigger.current;
     setPreviewId(null);
-    if (desktopPreview) requestAnimationFrame(() => previewTrigger.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      // The desktop preview button may disappear when the window reflows to a phone layout.
+      const rowTitle = trigger?.closest('[data-news-id]')?.querySelector<HTMLButtonElement>('[data-testid="news-preview-title"]');
+      [trigger, rowTitle, searchInputRef.current].find(canFocus)?.focus();
+    });
   };
   useEffect(() => {
     if (splitPreview) previewPanelRef.current?.focus({ preventScroll: true });
