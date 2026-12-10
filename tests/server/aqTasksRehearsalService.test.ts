@@ -149,7 +149,11 @@ async function exercise(postgresUrl?: string) {
 		rmSync(root, { recursive: true, force: true });
 	}
 }
-it(
+// This executable intentionally refuses to run without POSIX owner/mode evidence.
+// Node does not expose a Windows uid, so exercising the service process on Windows
+// would test a fail-closed config rejection rather than the HTTP flow. The router,
+// receipt store, and restart path remain covered by the platform-neutral tests above.
+it.skipIf(process.platform === "win32")(
 	"runs only the isolated signed SQLite executable and replays an identical receipt",
 	() => exercise(),
 	30_000,
