@@ -57,7 +57,7 @@ import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import type { CopilotWorkspace } from '../shared/aiReview';
-import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from './aiCredentialVault';
+import { dispatchVaultCopilot, getCopilotVaultPin, hasAiVaultSelection, matchesCopilotVaultPin } from './aiCredentialVault';
 import { providerConnectionCheckRouter, providerConnectionCheckStatus } from './providerConnectionCheckRouter';
 import { googleAiRouter } from './googleAiRouter';
 import { GoogleAiCredentialRejected, googleAiGrant, refreshGoogleAiGrant } from './googleAiConnection';
@@ -1266,9 +1266,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     res.setHeader('Cache-Control', 'no-store');
     const readyVaultProviders = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id], 'newsroom') ||
       getCopilotVaultPin(db,id,config.aiCopilotVaultProfiles[id],'programmes'));
+    const managedVaultProviders=AI_PROVIDERS.filter(id=>hasAiVaultSelection(db,id,'copilot'));
     const auth = req.auth!;
     const station = COPILOT_MODES.some(mode => mayUseCopilot(auth, mode)) ? quotaNoticeStation(auth) : undefined;
-    const status = getAiStatus(config, readyVaultProviders);
+    const status = getAiStatus(config, readyVaultProviders,managedVaultProviders);
     const google = COPILOT_MODES.some(mode => mayUseCopilot(auth, mode)) ? googleAiGrant(db, config, auth.user.id) : null;
     const providers = google ? [...status.providers, { id: 'google-account', model: google.saved.model }] : status.providers;
     res.json({ success: true, ...status, configured: providers.length > 0, providers,
@@ -1316,12 +1317,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         if (useGoogle && !googleGrant) throw new HttpError(409, 'أعد ربط حساب Google من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
         const profileId = !useGoogle && selected && config.aiCopilotVaultProfiles[selected];
         const pin = !useGoogle&&selected ? getCopilotVaultPin(db, selected, profileId, workspace ?? 'newsroom') : undefined;
+        const managedSelection=!useGoogle&&selected ? hasAiVaultSelection(db,selected,'copilot') : false;
         const credentialUnavailable = () =>
           new HttpError(503, 'تعذّر التحقق من مرجع اتصال المزوّد المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
         const credentialChanged = () =>
           new HttpError(409, 'تغيّر مرجع اتصال المزوّد أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
-        if ((profileId || pin) && !pin) throw credentialUnavailable();
-        if (!selected || (!useGoogle && !pin && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
+        if ((profileId || pin || managedSelection) && !pin) throw credentialUnavailable();
+        if (!selected || (!useGoogle && !pin && !managedSelection && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
         const matchesGoogle = () => {
           if (!googleGrant) return true;
           const current = googleAiGrant(db, config, auth.user.id);

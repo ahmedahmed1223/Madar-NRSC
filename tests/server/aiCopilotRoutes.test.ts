@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/server/app';
-import { changeAiVault, readAiVaultMetadata } from '../../src/server/aiCredentialVault';
+import { AI_VAULT_REGISTRY, changeAiVault, readAiVaultMetadata } from '../../src/server/aiCredentialVault';
 import { createTestServer, loginAgent } from '../helpers';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -413,6 +413,56 @@ it('uses only the server-selected encrypted OpenAI reference and fences rotation
     expect(uses.map(row => row.d.targetId)).toEqual([id, id, id]);
     expect(JSON.stringify(uses).includes(first) || JSON.stringify(uses).includes(second)).toBe(false);
   } finally { owned.close(); }
+});
+
+it('fails closed on an explicit empty or out-of-workspace vault choice despite an environment API key',async()=>{
+  const secret='synthetic-scoped-only-key';
+  const owned=await createTestServer({STORED_SECRETS_KEY:randomBytes(32).toString('hex'),OPENAI_API_KEY:'synthetic-env-fallback',
+    OPENAI_MODEL:'synthetic-model',AI_DEFAULT_PROVIDER:'openai',AI_DAILY_REQUESTS:'4'});
+  const generated=JSON.stringify({suggestions:[{title:'سؤال تجريبي',reason:'توضيح'}]});
+  const outbound=vi.fn(async(_url:string,_request?:RequestInit)=>Response.json({status:'completed',output:[{type:'message',id:'msg_fixture',role:'assistant',
+    content:[{type:'output_text',annotations:[],text:generated}]}]}));
+  vi.stubGlobal('fetch',outbound);
+  try{
+    await loginAgent(owned.app,'admin@akhbar.tv');
+    const session=owned.db.listSessions(new Date().toISOString()).find(item=>item.userId==='usr-1')!;
+    const binding={userId:session.userId,sessionId:session.id,databaseId:owned.db.dbId};
+    const initial=readAiVaultMetadata(owned.db,binding,()=>true);
+    if(initial.kind!=='ready')throw new Error('Test vault unavailable');
+    const selected=changeAiVault(owned.db,binding,()=>true,{action:'create',provider:'openai',name:'مرجع الأخبار',purpose:'copilot',scopes:['newsroom'],selected:true,
+      expectedVersion:initial.version,secret});
+    if(selected.kind!=='ready')throw new Error('Could not prepare scoped credential');
+    const app=createApp(owned.db,{...owned.config,aiCopilotVaultProfiles:{}}).app;
+    const producer=await loginAgent(app,'producer@akhbar.tv');
+    const payload={mode:'QUESTIONS',content:'مادة مصطنعة'};
+    await producer.post(copilot).set(headers).send({...payload,workspace:'programmes'}).expect(503).expect(response=>{
+      expect(response.body.code).toBe('AI_CREDENTIAL_UNAVAILABLE');
+    });
+    expect(outbound).not.toHaveBeenCalled();
+    expect((await producer.get('/api/v1/ai/status').expect(200)).body.providers).toEqual([{id:'openai',model:'synthetic-model'}]);
+
+    await producer.post(copilot).set(headers).send({...payload,workspace:'newsroom'}).expect(200);
+    expect(new Headers(outbound.mock.calls[0][1]?.headers).get('authorization')).toBe('Bearer '+secret);
+    const latest=readAiVaultMetadata(owned.db,binding,()=>true);
+    if(latest.kind!=='ready')throw new Error('Test vault became unavailable');
+    const profile=latest.profiles.find(item=>item.id===selected.profiles[0].id)!;
+    const disabled=changeAiVault(owned.db,binding,()=>true,{action:'configure',id:profile.id,name:profile.name,purpose:profile.purpose,scopes:profile.scopes,
+      selected:false,expectedVersion:latest.version});
+    if(disabled.kind!=='ready')throw new Error('Could not clear the explicit reference');
+    expect(disabled.selected['openai:copilot']).toBeNull();
+    expect((await producer.get('/api/v1/ai/status').expect(200)).body.providers).toEqual([]);
+    await producer.post(copilot).set(headers).send({...payload,workspace:'newsroom'}).expect(503).expect(response=>{
+      expect(response.body.code).toBe('AI_CREDENTIAL_UNAVAILABLE');
+    });
+    expect(outbound).toHaveBeenCalledTimes(1);
+
+    owned.db.setMeta(AI_VAULT_REGISTRY,'synthetic-malformed-registry');
+    expect((await producer.get('/api/v1/ai/status').expect(200)).body.providers).toEqual([]);
+    await producer.post(copilot).set(headers).send({...payload,workspace:'newsroom'}).expect(503).expect(response=>{
+      expect(response.body.code).toBe('AI_CREDENTIAL_UNAVAILABLE');
+    });
+    expect(outbound).toHaveBeenCalledTimes(1);
+  }finally{owned.close();}
 });
 
 it.each([

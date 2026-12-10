@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect,it,vi } from 'vitest';
 import { NewsroomDatabase } from '../../src/server/db';
 import { mutateAiVaultEnvelope,StoredSecrets } from '../../src/server/storedSecrets';
-import { AI_VAULT_CREDENTIALS,AI_VAULT_REGISTRY,readAiVaultMetadata,changeAiVault,authorizeManagedAiModelLookup,getAiVaultPin } from '../../src/server/aiCredentialVault';
+import { AI_VAULT_CREDENTIALS,AI_VAULT_REGISTRY,readAiVaultMetadata,changeAiVault,authorizeManagedAiModelLookup,getAiVaultPin,matchesCopilotVaultPin,dispatchVaultCopilot } from '../../src/server/aiCredentialVault';
 import { createTestServer } from '../helpers';
 
 const master = () => randomBytes(32).toString('hex');
@@ -155,6 +155,26 @@ it('keeps named provider references bound to their reviewed purpose and workspac
     expect(getAiVaultPin(f.db, 'openai', 'copilot', 'newsroom')?.profileId).toBe(first.id);
     expect(JSON.stringify(checking)).not.toMatch(/synthetic-only|apiKey|secret/i);
   } finally { f.close(); }
+});
+
+it('fences a pin when an equally revised sibling reference becomes selected',async()=>{
+  const f=await fixture(master());
+  try{
+    const admin=f.identity('admin@akhbar.tv');
+    const initial=ready(readAiVaultMetadata(f.db,admin,optIn));
+    const first=ready(changeAiVault(f.db,admin,optIn,{action:'create',provider:'openai',secret:value(),name:'الأول',purpose:'copilot',scopes:['newsroom'],selected:true,
+      expectedVersion:initial.version}));
+    const pin=getAiVaultPin(f.db,'openai','copilot','newsroom');
+    expect(pin?.profileId).toBe(first.profiles[0].id);
+    const second=ready(changeAiVault(f.db,admin,optIn,{action:'create',provider:'openai',secret:value(),name:'الثاني',purpose:'copilot',scopes:['newsroom'],selected:true,
+      expectedVersion:first.version}));
+    expect(second.profiles.map(item=>item.revision)).toEqual([1,1]);
+    expect(getAiVaultPin(f.db,'openai','copilot','newsroom')?.profileId).toBe(second.profiles[1].id);
+    expect(matchesCopilotVaultPin(f.db,pin!)).toBe(false);
+    const start=vi.fn(async()=>({ok:true}));
+    expect(dispatchVaultCopilot(f.db,pin!,()=>undefined,start)).toMatchObject({kind:'stale'});
+    expect(start).not.toHaveBeenCalled();
+  }finally{f.close();}
 });
 
 it('backup and restore preserve ciphertext, reject a different master key, and invalidate pre-restore CAS and cross-install metadata',async()=>{

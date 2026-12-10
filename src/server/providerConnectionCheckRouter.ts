@@ -46,6 +46,9 @@ function availability(db: NewsroomDatabase, config: AppConfig, provider: AiProvi
   const policy = providerProbePolicy(config, provider);
   if (!policy.enabled) return 'disabled' as const;
   const profileId = config.aiCopilotVaultProfiles[provider];
+  // Provider probes use only a provider-check/system-admin reference. The legacy
+  // copilot profile env setting is not a probe grant; without a managed profile,
+  // the existing server-environment API-key check remains available below.
   if(policy.canProbe&&getAiVaultPin(db,provider,'provider-check','system-admin',profileId))return 'available' as const;
   if(profileId||hasAiVaultSelection(db,provider,'provider-check'))return 'credential-unavailable' as const;
   if (!profileId) return provider === 'openai' && config.openai.apiKey ? 'available' as const : 'not-configured' as const;

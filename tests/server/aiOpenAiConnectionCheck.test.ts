@@ -84,6 +84,31 @@ it('checks only the configured model at an immutable HTTPS destination and redac
   expect(enabled.db.getMeta('ai_daily_request_budget')).toBe(null);
 });
 
+it('does not treat a legacy environment-selected copilot reference as provider-check authorization',async()=>{
+  const server=await createTestServer({STORED_SECRETS_KEY:randomBytes(32).toString('hex'),OPENAI_API_KEY:'synthetic-env-probe-must-not-run',
+    AI_OPENAI_CONNECTION_CHECK_ENABLED:'true'});
+  const outbound=vi.fn(async()=>Response.json({object:'model',id:model}));
+  vi.stubGlobal('fetch',outbound);
+  try{
+    await loginAgent(server.app,'admin@akhbar.tv');
+    const session=server.db.listSessions(new Date().toISOString()).find(item=>item.userId==='usr-1')!;
+    const binding={userId:session.userId,sessionId:session.id,databaseId:server.db.dbId};
+    const initial=readAiVaultMetadata(server.db,binding,()=>true);
+    if(initial.kind!=='ready')throw new Error('Test vault unavailable');
+    const copilot=changeAiVault(server.db,binding,()=>true,{action:'create',provider:'openai',name:'مساعد الأخبار',purpose:'copilot',scopes:['newsroom'],selected:true,
+      expectedVersion:initial.version,secret:'synthetic-copilot-only-credential'});
+    if(copilot.kind!=='ready')throw new Error('Could not prepare copilot-only reference');
+    const profile=copilot.profiles[0];
+    const app=createApp(server.db,{...server.config,aiCopilotVaultProfiles:{openai:profile.id}}).app;
+    const admin=await loginAgent(app,'admin@akhbar.tv');
+    const runtime=(await admin.get('/api/v1/admin/runtime').expect(200)).body.data;
+    expect(runtime.openAiConnectionCheck).toBe('credential-unavailable');
+    const result=await admin.post(endpoint+'-review').set(headers).send({}).expect(503);
+    expect(result.body.code).toBe('AI_PROVIDER_CHECK_UNAVAILABLE');
+    expect(outbound).not.toHaveBeenCalled();
+  }finally{vi.unstubAllGlobals();server.close();}
+});
+
 it('projects safe failure categories with one provider lookup per request', async () => {
   const fetch = vi.fn(async (_target: string, _init: RequestInit) => new Response(null, { status: 401 }));
   vi.stubGlobal('fetch', fetch);

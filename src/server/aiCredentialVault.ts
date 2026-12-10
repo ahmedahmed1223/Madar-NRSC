@@ -250,11 +250,17 @@ export function getAiVaultPin(db: NewsroomDatabase, providerValue: AiProvider, p
 
 /** True when the registry has an explicit choice, including an intentional null/deselection. */
 export function hasAiVaultSelection(db:NewsroomDatabase,providerValue:AiProvider,purposeValue:AiCredentialPurpose){
+  let raw:string|null=null;
   try{
-    const databaseId=db.getMeta('db_id');
-    if(!databaseId)return false;
-    return Object.hasOwn(registry(db.getMeta(AI_VAULT_REGISTRY),databaseId).selected,selectionKey(providerValue,purposeValue));
-  }catch{return false;}
+    const databaseId=db.dbId;
+    raw=db.getMeta(AI_VAULT_REGISTRY);
+    if(raw===null)return false;
+    return Object.hasOwn(registry(raw,databaseId).selected,selectionKey(providerValue,purposeValue));
+  }catch{
+    // A corrupt non-empty registry is not equivalent to no explicit choice:
+    // callers must block environment fallback until an administrator repairs it.
+    return true;
+  }
 }
 
 /** Backwards-compatible server adapter; explicit registry selection always takes precedence over environment defaults. */
@@ -265,7 +271,7 @@ export function getCopilotVaultPin(db: NewsroomDatabase, providerValue: AiProvid
 export function matchesCopilotVaultPin(db: NewsroomDatabase, pin: CopilotVaultPin) {
   const current = getAiVaultPin(db, pin.provider,pin.purpose,pin.scope,pin.profileId);
   return current?.databaseId === pin.databaseId && current.provider===pin.provider && current.purpose===pin.purpose &&
-    current.scope===pin.scope && current.tombstoneFloor === pin.tombstoneFloor &&
+    current.scope===pin.scope && current.profileId===pin.profileId && current.tombstoneFloor === pin.tombstoneFloor &&
     current.credentialRevision === pin.credentialRevision;
 }
 

@@ -82,9 +82,11 @@ export function canUseCopilot(mode: CopilotMode, can: (permission: string) => bo
   return canEditNews || (isPlanningMode(mode) && (can('episodes.edit') || can('episodes.create')));
 }
 
-export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiProvider[] = []) {
-  const providers = AI_PROVIDERS.filter(id => config.aiCopilotVaultProfiles[id]
-    ? readyVaultProviders.includes(id) : readyVaultProviders.includes(id) || config[id].apiKey).map(id => ({ id, model: config[id].model }));
+export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiProvider[] = [], managedVaultProviders: readonly AiProvider[] = []) {
+  const providers = AI_PROVIDERS.filter(id => {
+    const vaultManaged=managedVaultProviders.includes(id)||Boolean(config.aiCopilotVaultProfiles[id]);
+    return vaultManaged?readyVaultProviders.includes(id):readyVaultProviders.includes(id)||Boolean(config[id].apiKey);
+  }).map(id => ({ id, model: config[id].model }));
   return {
     configured: providers.length > 0,
     model: config[config.defaultAiProvider ?? 'gemini'].model,
