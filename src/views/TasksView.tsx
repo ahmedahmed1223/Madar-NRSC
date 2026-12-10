@@ -13,6 +13,8 @@ import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { readDefaultSavedTaskFilter, TASK_LIST_DENSITIES, TASK_OPTIONAL_LIST_COLUMNS, type TaskListDensity } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
+import { ListViewSharing } from '../components/common/ListViewSharing';
+import type { SavedTaskFilterDefinition } from '../services/savedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
 import { getAssignmentReference, type AssignmentReference } from '../services/taskAssignmentReferences';
@@ -775,6 +777,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
     </div>;
   };
 
+  const currentSavedView: SavedTaskFilterDefinition = {
+    selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
+    mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize,
+    columns: listColumns, density: activeTab === 'LIST' ? listDensity : undefined,
+  };
+  const applySavedView = (definition: SavedTaskFilterDefinition) => {
+    setActiveTab(definition.taskView ?? 'LIST');
+    setSearchQuery(definition.searchQuery ?? '');
+    setSort(definition.sort ?? 'FOLLOW_UP');
+    setPageSize(definition.pageSize ?? '25');
+    setSelectedStatus(definition.selectedStatus);
+    setPriorityFilter(definition.priorityFilter);
+    setCategoryFilter(definition.categoryFilter);
+    setPeriod(definition.period);
+    setPeriodFrom(definition.from ?? '');
+    setPeriodTo(definition.to ?? '');
+    setOverdueOnly(definition.overdueOnly);
+    if (definition.density !== undefined) setListDensity(definition.density);
+    if (definition.columns !== undefined) {
+      setShowAssigneeColumn(definition.columns.includes('assignee'));
+      setShowDueColumn(definition.columns.includes('due'));
+    }
+    if (!assignedOnly) {
+      setMineOnly(definition.mineOnly);
+      setAssigneeFilter(definition.assigneeFilter ?? 'ALL');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
@@ -861,22 +891,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
       </div> :
       <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}
-        savedViews={!focusId && !workQueue && <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified}
-          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
-            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize, columns: listColumns, density: activeTab === 'LIST' ? listDensity : undefined }}
-          onApply={definition => {
-            setActiveTab(definition.taskView ?? 'LIST');
-            setSearchQuery(definition.searchQuery ?? ''); setSort(definition.sort ?? 'FOLLOW_UP'); setPageSize(definition.pageSize ?? '25');
-            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
-            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
-            setOverdueOnly(definition.overdueOnly);
-            if (definition.density !== undefined) setListDensity(definition.density);
-            if (definition.columns !== undefined) {
-              setShowAssigneeColumn(definition.columns.includes('assignee'));
-              setShowDueColumn(definition.columns.includes('due'));
-            }
-            if (!assignedOnly) { setMineOnly(definition.mineOnly); setAssigneeFilter(definition.assigneeFilter ?? 'ALL'); }
-          }} />}>
+        savedViews={!focusId && !workQueue && <>
+          <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified} current={currentSavedView} onApply={applySavedView} />
+          <ListViewSharing kind="tasks" current={currentSavedView} onApply={applySavedView} canCopy={!unified} />
+        </>}>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-status-filter">الحالة
             <select id="tasks-status-filter" className={taskFilterInput} value={activeStatus} onChange={event => setSelectedStatus(event.target.value)}>

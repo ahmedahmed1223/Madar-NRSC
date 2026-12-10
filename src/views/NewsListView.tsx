@@ -2,6 +2,7 @@ import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
+import { ListViewSharing } from '../components/common/ListViewSharing';
 import { NewsListFilterControls, newsPriorityFilterOptions } from '../components/news/NewsListFilterControls';
 import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewBroadcastVisibility } from '../shared/reviewDeadlines';
 import { useLiveData } from '../hooks/useLiveData';
@@ -210,6 +211,26 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setSort(previous => ({ key, dir: previous.key === key ? previous.dir === 'asc' ? 'desc' : 'asc' : defaultDir }));
   const listDefinition: SavedNewsFilterDefinition = { activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority,
     onlyMine, authorId, fromDate, toDate, sortKey: sort.key, sortDir: sort.dir };
+  const currentSavedView = { ...listDefinition, columns: listPreferences.columns, density: listPreferences.density };
+  const applySavedView = (filter: SavedNewsFilterDefinition) => {
+    setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab);
+    setSearchQuery(filter.searchQuery);
+    setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
+    setSelectedSource(filter.selectedSource || 'ALL');
+    setSelectedPriority(filter.selectedPriority);
+    setOnlyMine(filter.onlyMine);
+    setAuthorId(filter.authorId);
+    setFromDate(filter.fromDate);
+    setToDate(filter.toDate);
+    const savedSort = newsSortOf(filter);
+    if (savedSort) setSort(savedSort);
+    if (filter.columns !== undefined || filter.density !== undefined) saveListPreferences({
+      ...listPreferences, columns: filter.columns ?? listPreferences.columns, density: filter.density ?? listPreferences.density,
+    });
+    setPage(0);
+    setSelectedIds([]);
+    anchorRef.current = undefined;
+  };
   const filteredNews = sortList(filterNewsList({
     items: sourceList,
     tab: activeTab,
@@ -565,24 +586,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </div>
       </div>
 
+      <ListViewSharing kind="news" current={currentSavedView} onApply={applySavedView} />
       <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
-        <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={{ ...listDefinition, columns: listPreferences.columns, density: listPreferences.density }}
-        onApply={filter => {
-          setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
-          setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
-          setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
-          setOnlyMine(filter.onlyMine); setAuthorId(filter.authorId);
-          setFromDate(filter.fromDate); setToDate(filter.toDate);
-          const savedSort = newsSortOf(filter);
-          if (savedSort) setSort(savedSort);
-          if (filter.columns !== undefined || filter.density !== undefined) saveListPreferences({
-            ...listPreferences,
-            columns: filter.columns ?? listPreferences.columns,
-            density: filter.density ?? listPreferences.density,
-          });
-          setPage(0); setSelectedIds([]); anchorRef.current = undefined;
-        }} />
+        <SavedNewsFilters key={currentUser.id} userId={currentUser.id} definition={currentSavedView} onApply={applySavedView} />
           <ExportMenu
             items={[
               {

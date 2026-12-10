@@ -48,7 +48,7 @@ export function savedTaskFiltersKey(userId: string): string {
   return `madar-saved-task-filters:${userId}`;
 }
 
-function isValidDefinition(value: unknown): value is SavedTaskFilterDefinition {
+export function isValidSavedTaskFilterDefinition(value: unknown): value is SavedTaskFilterDefinition {
   if (!value || typeof value !== 'object') return false;
   const d = value as Record<string, unknown>;
   return (
@@ -86,7 +86,7 @@ export function loadSavedTaskFilters(userId: string, storage?: Pick<Storage, 'ge
         typeof item.id === 'string' &&
         typeof item.name === 'string' &&
         item.name.trim().length > 0 &&
-        isValidDefinition(item.definition),
+        isValidSavedTaskFilterDefinition(item.definition),
       )
       .slice(0, MAX_SAVED_TASK_FILTERS);
   } catch {

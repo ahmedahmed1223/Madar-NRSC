@@ -54,6 +54,15 @@ export async function enterWorkspace(page: Page) {
   await expect(main).toBeVisible();
 }
 
+/** Complete the initial administrator review before an immediate browser reload. */
+export async function waitForSetupReviewAcknowledgement(page: Page) {
+  await expect.poll(async () => {
+    const response = await page.request.get('/api/v1/auth/me');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).setupReviewId;
+  }).toBeUndefined();
+}
+
 /** Let the normal UI unmount and confirm lock release before destroying the browser context. */
 export async function leaveEditors(page: Page) {
   const me = await (await page.request.get('/api/v1/auth/me')).json();
