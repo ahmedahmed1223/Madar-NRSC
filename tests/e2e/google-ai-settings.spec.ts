@@ -9,11 +9,26 @@ test('مدير النظام يحفظ إعداد Google أو يلغي التعد�
       enabled: false, revision: 'v1', redirectUri: 'https://madar.example.test/api/v1/ai/google/callback', canSave: true, hasSecret: true,
     };
     let writes = 0;
+    let reviews = 0;
+    const receipt = { expiresAt: Date.now() + 120_000, nonce: 'a'.repeat(32), proof: 'b'.repeat(64) };
+    await page.route('**/api/v1/admin/ai/google/settings/review', async route => {
+      reviews++;
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toEqual({
+        projectId: saved.projectId, clientId: saved.clientId, model: 'gemini-new', enabled: true,
+        expectedRevision: 'v1', replaceSecret: true,
+      });
+      await route.fulfill({ json: { success: true, data: {
+        projectId: saved.projectId, clientId: saved.clientId, model: 'gemini-new', enabled: true,
+        expectedRevision: 'v1', replaceSecret: true, review: receipt,
+      } } });
+    });
     await page.route('**/api/v1/admin/ai/google/settings', async route => {
       if (route.request().method() === 'PUT') {
         writes++;
         expect(route.request().postDataJSON()).toEqual({
           projectId: saved.projectId, clientId: saved.clientId, model: 'gemini-new', enabled: true, expectedRevision: 'v1',
+          replaceSecret: true, review: receipt, clientSecret: 'synthetic-new-client-secret',
         });
         saved = { ...saved, model: 'gemini-new', enabled: true, revision: 'v2' };
       }
@@ -36,10 +51,20 @@ test('مدير النظام يحفظ إعداد Google أو يلغي التعد�
     expect(writes).toBe(0);
     await model.fill('gemini-new');
     await panel.getByRole('checkbox', { name: 'إتاحة ربط حساب Google' }).check();
-    await panel.getByRole('button', { name: 'حفظ الإعدادات' }).click();
-    await expect(panel.getByRole('button', { name: 'حفظ الإعدادات' })).toBeDisabled();
+    await secret.fill('synthetic-new-client-secret');
+    await panel.getByRole('button', { name: 'مراجعة الحفظ' }).click();
+    const review = page.getByRole('dialog', { name: 'مراجعة إعداد Gemini عبر Google' });
+    await expect(review).toBeVisible();
+    expect(reviews).toBe(1);
+    expect(writes).toBe(0);
+    await review.getByRole('button', { name: 'إلغاء' }).click();
+    await expect(review).toHaveCount(0);
+    await panel.getByRole('button', { name: 'مراجعة الحفظ' }).click();
+    await expect(review).toBeVisible();
+    await review.getByRole('button', { name: 'تأكيد وحفظ' }).click();
     await expect(panel.getByText(saved.redirectUri)).toBeVisible();
     expect(writes).toBe(1);
+    expect(reviews).toBe(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } finally { await close(); }
 });

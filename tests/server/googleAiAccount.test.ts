@@ -21,12 +21,47 @@ afterEach(() => { vi.unstubAllGlobals(); server?.close(); });
 const login = (name: string) => loginAgent(server.app, name + '@akhbar.tv');
 async function configure() {
   const admin = await login('admin');
-  const put = await admin.put(settingsPath).set(header).send({ ...credential, expectedRevision: null });
+  const intent = { projectId: credential.projectId, clientId: credential.clientId, model: credential.model,
+    enabled: credential.enabled, expectedRevision: null, replaceSecret: true };
+  const review = await admin.post(settingsPath + '/review').set(header).send(intent);
+  expect(review.status, review.text).toBe(200);
+  const put = await admin.put(settingsPath).set(header).send({ ...credential, expectedRevision: null,
+    replaceSecret: true, review: review.body.data.review });
   expect(put.status, put.text).toBe(200);
   return { admin, revision: put.body.revision as string };
 }
 
 describe('administrable Google AI connection', () => {
+  it('requires an administrator preview bound to the current session and setting revision before saving', async () => {
+    const { admin, revision } = await configure();
+    const editor = await login('editor');
+    const { clientSecret: _secret, ...safe } = credential;
+    const change = { ...safe, enabled: false, expectedRevision: revision, replaceSecret: false };
+    const metaKey = 'integrations.aiGoogle.settings.v1';
+    const before = server.db.getMeta(metaKey);
+    const preview = await admin.post(settingsPath + '/review').set(header).send(change).expect(200);
+    const staleIntent = { ...change, model: 'gemini-stale-fixture' };
+    const stalePreview = await admin.post(settingsPath + '/review').set(header).send(staleIntent).expect(200);
+    expect(preview.body.data).toMatchObject({ ...safe, enabled: false, expectedRevision: revision, replaceSecret: false,
+      review: { expiresAt: expect.any(Number), nonce: expect.any(String), proof: expect.any(String) },
+    });
+    expect(preview.text).not.toContain(credential.clientSecret);
+    expect(server.db.getMeta(metaKey)).toBe(before);
+
+    expect((await editor.post(settingsPath + '/review').set(header).send(change)).status).toBe(403);
+    expect((await editor.put(settingsPath).set(header).send({ ...change, review: preview.body.data.review })).status).toBe(403);
+
+    const changed = await admin.put(settingsPath).set(header).send({
+      ...change, review: preview.body.data.review,
+    }).expect(200);
+    expect(changed.body.enabled).toBe(false);
+    expect(changed.body.revision).not.toBe(revision);
+    const stale = await admin.put(settingsPath).set(header).send({ ...staleIntent, review: stalePreview.body.data.review }).expect(409);
+    expect(stale.body.code).toBe('AI_GOOGLE_SETTINGS_CHANGED');
+    const replay = await admin.put(settingsPath).set(header).send({ ...change, review: preview.body.data.review }).expect(409);
+    expect(replay.body.code).toBe('AI_GOOGLE_SETTINGS_REVIEW_INVALID');
+  });
+
   it('encrypts new secrets, allows editing, protects concurrent edits, and declines other users', async () => {
     const { admin, revision } = await configure();
     const editor = await login('editor');
@@ -36,13 +71,32 @@ describe('administrable Google AI connection', () => {
     expect(loaded.body).toEqual({ ...safe, revision, redirectUri: 'https://madar.example.test' + callbackPath, hasSecret: true, canSave: true });
     expect(server.db.getMeta('integrations.aiGoogle.settings.v1')).toMatch(/^enc:v1:/);
     expect(loaded.text).not.toContain(clientSecret);
-    const updated = await admin.put(settingsPath).set(header).send({ ...safe, enabled: false, expectedRevision: revision });
+    const intent = { ...safe, enabled: false, expectedRevision: revision, replaceSecret: false };
+    const review = await admin.post(settingsPath + '/review').set(header).send(intent).expect(200);
+    const updated = await admin.put(settingsPath).set(header).send({ ...intent, review: review.body.data.review });
     expect(updated.body).toMatchObject({ enabled: false, hasSecret: true });
     expect(updated.body.revision).not.toBe(revision);
+    expect((await admin.put(settingsPath).set(header).send({ ...intent, review: review.body.data.review })).status).toBe(409);
     expect((await admin.put(settingsPath).set(header).send({ ...safe, expectedRevision: revision })).status).toBe(409);
-    expect((await admin.put(settingsPath).set(header).send({
-      ...safe, clientId: 'other.apps.googleusercontent.com', expectedRevision: updated.body.revision,
-    })).status).toBe(400);
+    await admin.post(settingsPath + '/review').set(header).send({
+      ...safe, clientId: 'other.apps.googleusercontent.com', expectedRevision: updated.body.revision, replaceSecret: false,
+    }).expect(400);
+  });
+
+  it('does not grant provider administration to a delegated role with system.settings override', async () => {
+    const { admin, revision } = await configure();
+    const manager = await login('editor');
+    const managerRow = server.db.getRow('users', 'usr-2')!;
+    server.db.writeRow('users', managerRow.id, { ...managerRow.d, role: 'GENERAL_MANAGER', customRoleId: undefined,
+      stationId: 'gaza', managedStationIds: ['gaza'], customPermissions: ['system.settings'] }, managerRow.p, null);
+    const intended = { projectId: credential.projectId, clientId: credential.clientId, model: credential.model,
+      enabled: false, expectedRevision: revision, replaceSecret: false };
+    const review = await admin.post(settingsPath + '/review').set(header).send(intended).expect(200);
+    const before = server.db.getMeta('integrations.aiGoogle.settings.v1');
+    await manager.get(settingsPath).expect(403);
+    await manager.post(settingsPath + '/review').set(header).send(intended).expect(403);
+    await manager.put(settingsPath).set(header).send({ ...intended, review: review.body.data.review }).expect(403);
+    expect(server.db.getMeta('integrations.aiGoogle.settings.v1')).toBe(before);
   });
 
   it('binds the authorization to one session, rejects replay, and runs Gemini only with the explicit Google grant', async () => {

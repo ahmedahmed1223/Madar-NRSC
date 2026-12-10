@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Copy, Link2, Save } from 'lucide-react';
 import { FormSaveBar } from '../common/FormSaveBar';
+import { Modal } from '../common/Modal';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
@@ -11,6 +12,10 @@ type Draft = typeof empty;
 type Settings = Omit<Draft, 'clientSecret'> & {
   revision: string | null; redirectUri: string | null; hasSecret: boolean; canSave: boolean;
 };
+type SettingsReview = Omit<Draft, 'clientSecret'> & {
+  expectedRevision: string | null; replaceSecret: boolean;
+  review: { expiresAt: number; nonce: string; proof: string };
+};
 const field = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900';
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold disabled:opacity-60';
 const toDraft = ({ projectId, clientId, model, enabled }: Settings): Draft => ({ projectId, clientId, model, enabled, clientSecret: '' });
@@ -18,11 +23,13 @@ const toDraft = ({ projectId, clientId, model, enabled }: Settings): Draft => ({
 export function GoogleAiSettings() {
   const [saved, setSaved] = useState<Settings>();
   const [draft, setDraft] = useState(empty);
-  const [busy, setBusy] = useState<'load' | 'save'>();
+  const [busy, setBusy] = useState<'load' | 'review' | 'apply'>();
+  const [review, setReview] = useState<SettingsReview>();
   const [failure, setFailure] = useState('');
   const dirty = !!saved && JSON.stringify(draft) !== JSON.stringify(toDraft(saved));
-  useSettingsFormGuard(dirty, busy === 'save', () => {
+  useSettingsFormGuard(dirty, busy !== undefined, () => {
     if (saved) apply(saved);
+    setReview(undefined);
     setFailure('');
   });
 
@@ -42,15 +49,35 @@ export function GoogleAiSettings() {
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!saved || busy || !dirty) return;
-    setBusy('save');
+    setBusy('review');
     setFailure('');
     try {
-      const { clientSecret, ...fields } = draft;
+      const next = await apiFetch<{ success: true; data: SettingsReview }>(endpoint + '/review', { method: 'POST', json: {
+        projectId: draft.projectId, clientId: draft.clientId, model: draft.model, enabled: draft.enabled,
+        expectedRevision: saved.revision, replaceSecret: !!draft.clientSecret,
+      } });
+      setReview(next.data);
+    } catch (error) { setFailure(error instanceof ApiError ? error.message : 'تعذّرت مراجعة إعدادات Google.'); }
+    finally { setBusy(undefined); }
+  }
+
+  async function confirmSave() {
+    if (!saved || !review || busy) return;
+    setBusy('apply');
+    setFailure('');
+    try {
+      const { clientSecret } = draft;
       apply(await apiFetch<Settings>(endpoint, { method: 'PUT', json: {
-        ...fields, expectedRevision: saved.revision, ...(clientSecret ? { clientSecret } : {}),
+        projectId: review.projectId, clientId: review.clientId, model: review.model, enabled: review.enabled,
+        expectedRevision: review.expectedRevision, replaceSecret: review.replaceSecret, review: review.review,
+        ...(clientSecret ? { clientSecret } : {}),
       } }));
+      setReview(undefined);
       notify({ type: 'success', message: 'حُفظت إعدادات Gemini عبر Google.' });
-    } catch (error) { setFailure(error instanceof ApiError ? error.message : 'تعذّر حفظ الإعدادات.'); }
+    } catch (error) {
+      setReview(undefined);
+      setFailure(error instanceof ApiError ? error.message : 'تعذّر حفظ الإعدادات. راجع الحالة وافتح مراجعة جديدة.');
+    }
     finally { setBusy(undefined); }
   }
 
@@ -105,9 +132,9 @@ export function GoogleAiSettings() {
           </fieldset>
           {needsReconnect &&
             <p className="text-sm text-amber-900">بعد تغيير المشروع أو بيانات العميل، سيحتاج المستخدمون إلى إعادة ربط حساباتهم.</p>}
-          <FormSaveBar docked={false} saving={busy === 'save'} status={dirty ? 'تعديلات بانتظار الحفظ' : undefined}>
+          <FormSaveBar docked={false} saving={busy === 'review' || busy === 'apply'} status={dirty ? 'تعديلات بانتظار المراجعة' : undefined}>
             <button type="submit" className={button + ' bg-blue-700 text-white'} disabled={!dirty || !!busy || !saved.canSave}>
-              <Save size={16} aria-hidden="true" />حفظ الإعدادات
+              <Save size={16} aria-hidden="true" />مراجعة الحفظ
             </button>
             <button type="button" className={button} disabled={!dirty || !!busy} onClick={() => { apply(saved); setFailure(''); }}>إلغاء التغييرات</button>
             <button type="button" className={button} disabled={!!busy || dirty} onClick={() => void load()}>تحديث الحالة</button>
@@ -116,6 +143,24 @@ export function GoogleAiSettings() {
         <a className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 underline" href="https://developers.google.com/identity/protocols/oauth2/web-server" target="_blank" rel="noreferrer">دليل إعداد OAuth في Google</a>
       </div>
     </details>
+    <Modal isOpen={!!review} onClose={() => { if (busy !== 'apply') setReview(undefined); }} title="مراجعة إعداد Gemini عبر Google" maxWidth="md">
+      {review && <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-slate-700">راجع التغيير قبل حفظه. تغيير المشروع أو بيانات OAuth قد يتطلب إعادة ربط حسابات المستخدمين.</p>
+        <dl className="divide-y divide-slate-200 border-y border-slate-200 text-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2"><dt>مشروع Google Cloud</dt><dd className="break-all font-mono" dir="ltr">{review.projectId}</dd></div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2"><dt>عميل OAuth</dt><dd className="break-all font-mono" dir="ltr">{review.clientId}</dd></div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2"><dt>نموذج Gemini</dt><dd className="font-mono" dir="ltr">{review.model}</dd></div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2"><dt>إتاحة ربط الحسابات</dt><dd>{review.enabled ? 'مفعّلة' : 'متوقفة'}</dd></div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2"><dt>سر OAuth</dt><dd>{review.replaceSecret ? 'سيُستبدل بالسر الجديد' : 'سيُحتفظ بالسر الحالي'}</dd></div>
+        </dl>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={button} disabled={busy === 'apply'} onClick={() => setReview(undefined)}>إلغاء</button>
+          <button type="button" className={button + ' bg-blue-700 text-white'} disabled={busy === 'apply'} onClick={() => void confirmSave()}>
+            <Save size={16} aria-hidden="true" />{busy === 'apply' ? 'جارٍ الحفظ…' : 'تأكيد وحفظ'}
+          </button>
+        </div>
+      </div>}
+    </Modal>
     <div className="space-y-1 border-t border-slate-200 pt-3 text-sm text-slate-700">
       <p><strong>ChatGPT</strong> يتطلب تفعيل ربط الموقع واعتماد مشاركة استخدام الخطة من OpenAI.</p>
       <a className="inline-flex min-h-11 items-center font-semibold text-blue-800 underline" href="https://developers.openai.com/siwc/request-client-id" target="_blank" rel="noreferrer">التحقق من أهلية المؤسسة</a>

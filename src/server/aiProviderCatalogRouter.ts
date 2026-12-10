@@ -3,7 +3,7 @@ import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { inspectAiProviderCatalog } from './aiProviderAdminCatalog';
 import { changeAiVault, readAiVaultMetadata } from './aiCredentialVault';
-import { requirePermission, type AuthContext } from './auth';
+import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
 import { AI_PROVIDERS, type AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
@@ -63,17 +63,22 @@ function snapshot(db: NewsroomDatabase, config: AppConfig, initial: AuthContext)
   if (session?.userId !== initial.user.id || !(Date.parse(session.expiresAt) > Date.now())) {
     return { kind: 'forbidden' } as const;
   }
+  const actor = currentBusinessActor(db, { userId: initial.user.id, sessionId: initial.sessionId }, true);
+  if (!actor) return { kind: 'forbidden' } as const;
+  const projection = inspectAiProviderCatalog(actor, config, db);
+  if (projection.kind === 'forbidden') return { kind: 'forbidden' } as const;
+  if (projection.kind !== 'ready') return { kind: 'unavailable' } as const;
   const databaseId = db.getMeta('db_id');
   if (!databaseId) return { kind: 'unavailable' } as const;
 
   const binding = { userId: initial.user.id, sessionId: initial.sessionId, databaseId };
   let catalog: ReturnType<typeof inspectAiProviderCatalog> | undefined;
   const vault = readAiVaultMetadata(db, binding, (actor, action) => {
-    if (action !== 'inspect' || !sameScope(actor, initial)) return false;
+    if (action !== 'inspect' || actor.user.id !== initial.user.id || !sameScope(actor, initial)) return false;
     catalog = inspectAiProviderCatalog(actor, config, db);
     return catalog.kind === 'ready';
   });
-  if (vault.kind === 'forbidden') return { kind: 'forbidden' } as const;
+  if (vault.kind === 'forbidden' || catalog?.kind === 'forbidden') return { kind: 'forbidden' } as const;
   if (vault.kind !== 'ready' || catalog?.kind !== 'ready') return { kind: 'unavailable' } as const;
   return { kind: 'ready', binding, data: { ...catalog.data, version: vault.version, profiles: vault.profiles } } as const;
 }

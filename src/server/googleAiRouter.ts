@@ -1,4 +1,5 @@
-import { Router, type RequestHandler } from 'express';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
 import type { AppConfig } from './config';
@@ -26,27 +27,97 @@ export function googleAiRouter(
   const limit = createRateLimiter({ windowMs: 60_000, max: 10, key: req => req.auth?.user.id || req.ip || 'google-ai',
     message: 'حاول إدارة ربط Google بعد دقيقة.' });
   const admin = [noStore, requirePermission('system.settings')];
+  const reviewTtlMs = 2 * 60_000;
+  const reviewKey = randomBytes(32);
+  const consumedReviews = new Map<string, number>();
+  const previewInput = googleAiSettingsInput.omit({ clientSecret: true }).extend({ replaceSecret: z.boolean() });
+  const applyInput = googleAiSettingsInput.extend({
+    replaceSecret: z.boolean(),
+    review: z.strictObject({ expiresAt: z.int().positive(), nonce: z.string().regex(/^[a-f0-9]{32}$/), proof: z.string().regex(/^[a-f0-9]{64}$/) }),
+  });
   const readAdmin = (initial: AuthContext, hold = false) => {
     const actor = currentBusinessActor(db, { userId: initial.user.id, sessionId: initial.sessionId }, hold);
-    return actor?.can('system.settings') && (actor.user.role === 'SUPER_ADMIN' || actor.user.role === 'ADMIN');
+    return actor?.can('system.settings') && (actor.user.role === 'SUPER_ADMIN' || actor.user.role === 'ADMIN') &&
+      actor.user.id === initial.user.id && actor.sessionId === initial.sessionId ? actor : undefined;
+  };
+  const reviewFingerprint = (input: z.infer<typeof previewInput>) => createHash('sha256').update(JSON.stringify([
+    'google-ai-settings-review-v1', input.projectId, input.clientId, input.model, input.enabled,
+    input.expectedRevision, input.replaceSecret,
+  ])).digest('hex');
+  const signReview = (actor: AuthContext, input: z.infer<typeof previewInput>, nonce: string, expiresAt: number) =>
+    createHmac('sha256', reviewKey).update(JSON.stringify([
+      db.dbId, actor.sessionId, actor.user.id, actor.user.role, actor.user.stationId ?? null, actor.user.departmentId ?? null,
+      reviewFingerprint(input), nonce, expiresAt,
+    ])).digest('hex');
+  const reviewFailure = (res: Response, status: number, code: string, error: string) => res.status(status).json({ success: false, code, error });
+  const settingsRequest = (req: import('express').Request) => req.is('application/json') && Object.keys(req.query).length === 0;
+  const cleanConsumedReviews = (now: number) => {
+    for (const [proof, expiry] of consumedReviews) if (expiry <= now) consumedReviews.delete(proof);
   };
   router.get(settingsPath, ...admin, (req, res) => {
     if (!readAdmin(req.auth!)) return res.status(403).json({ error: 'لا تملك صلاحية ضبط حسابات مزوّدي الذكاء الاصطناعي.' });
     return res.json(googleAiSettings(db, config));
   });
-  router.put(settingsPath, ...admin, limit, (req, res) => {
-    const input = googleAiSettingsInput.safeParse(req.body);
-    if (!input.success) return res.status(400).json({ error: 'راجع معرّف المشروع ومعرّف العميل واسم نموذج Gemini.' });
+  router.post(settingsPath + '/review', ...admin, limit, (req, res) => {
+    if (!settingsRequest(req)) return reviewFailure(res, 400, 'AI_GOOGLE_SETTINGS_INVALID', 'أرسل المراجعة بصيغة JSON ومن دون معاملات إضافية.');
+    const input = previewInput.safeParse(req.body);
+    if (!input.success) return reviewFailure(res, 400, 'AI_GOOGLE_SETTINGS_INVALID', 'راجع بيانات مشروع Google وعميل OAuth ونموذج Gemini.');
     const result = db.transaction(() => {
-      if (!readAdmin(req.auth!, true)) return 'forbidden';
-      const changed = setGoogleAiSettings(db, config, input.data);
-      if (changed === 'saved') auditSettings(req.auth!.user, req.ip);
-      return changed;
+      const actor = readAdmin(req.auth!, true);
+      if (!actor) return { kind: 'forbidden' as const };
+      const current = googleAiSettings(db, config);
+      if (!current.canSave) return { kind: 'unavailable' as const };
+      if (current.revision !== input.data.expectedRevision) return { kind: 'changed' as const };
+      if ((!current.hasSecret || current.clientId !== input.data.clientId) && !input.data.replaceSecret) return { kind: 'missing-secret' as const };
+      cleanConsumedReviews(Date.now());
+      if (consumedReviews.size >= 5000) return { kind: 'capacity' as const };
+      const nonce = randomBytes(16).toString('hex');
+      const expiresAt = Date.now() + reviewTtlMs;
+      return { kind: 'ready' as const, data: {
+        projectId: input.data.projectId, clientId: input.data.clientId, model: input.data.model,
+        enabled: input.data.enabled, expectedRevision: input.data.expectedRevision, replaceSecret: input.data.replaceSecret,
+        review: { expiresAt, nonce, proof: signReview(actor, input.data, nonce, expiresAt) },
+      } };
     });
-    if (result === 'forbidden') return res.status(403).json({ error: 'تغيّرت صلاحية إدارة ربط Google.' });
-    if (result === 'unavailable') return res.status(503).json({ error: 'يلزم عنوان HTTPS وتشفير أسرار الخادم.' });
-    if (result === 'changed') return res.status(409).json({ error: 'تغيّر إعداد الربط. حدّث الإعدادات وأعد المحاولة.' });
-    if (result === 'missing-secret') return res.status(400).json({ error: 'أدخل سر عميل Google الجديد.' });
+    if (result.kind === 'forbidden') return reviewFailure(res, 403, 'FORBIDDEN', 'تغيّرت صلاحية إدارة ربط Google.');
+    if (result.kind === 'unavailable') return reviewFailure(res, 503, 'AI_GOOGLE_SETTINGS_UNAVAILABLE', 'يلزم عنوان HTTPS وتشفير أسرار الخادم.');
+    if (result.kind === 'changed') return reviewFailure(res, 409, 'AI_GOOGLE_SETTINGS_CHANGED', 'تغيّر إعداد الربط. حدّث الإعدادات وأعد المراجعة.');
+    if (result.kind === 'missing-secret') return reviewFailure(res, 400, 'AI_GOOGLE_SECRET_REQUIRED', 'أدخل سر عميل Google الجديد.');
+    if (result.kind === 'capacity') return reviewFailure(res, 503, 'AI_GOOGLE_SETTINGS_REVIEW_BUSY', 'تعذّر إنشاء مراجعة الآن. أعد المحاولة لاحقًا.');
+    return res.json({ success: true, data: result.data });
+  });
+  router.put(settingsPath, ...admin, limit, (req, res) => {
+    if (!settingsRequest(req)) return reviewFailure(res, 400, 'AI_GOOGLE_SETTINGS_INVALID', 'أرسل التأكيد بصيغة JSON ومن دون معاملات إضافية.');
+    if (!readAdmin(req.auth!)) return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'لا تملك صلاحية ضبط حسابات مزوّدي الذكاء الاصطناعي.' });
+    if (Object.keys(req.query).length || !applyInput.safeParse(req.body).success) {
+      return reviewFailure(res, 409, 'AI_GOOGLE_SETTINGS_REVIEW_REQUIRED', 'راجع التغييرات ثم أكد الحفظ من شاشة المراجعة.');
+    }
+    const input = applyInput.parse(req.body);
+    if (input.replaceSecret !== !!input.clientSecret) return reviewFailure(res, 409, 'AI_GOOGLE_SETTINGS_REVIEW_INVALID', 'تغيّر حقل السر بعد المراجعة. أعد فتح المراجعة.');
+    const { review } = input;
+    const preview = { projectId: input.projectId, clientId: input.clientId, model: input.model,
+      enabled: input.enabled, expectedRevision: input.expectedRevision, replaceSecret: input.replaceSecret };
+    const result = db.transaction(() => {
+      const actor = readAdmin(req.auth!, true);
+      if (!actor) return { kind: 'forbidden' as const };
+      const now = Date.now();
+      cleanConsumedReviews(now);
+      if (review.expiresAt <= now || review.expiresAt > now + reviewTtlMs || consumedReviews.has(review.proof)) {
+        return { kind: 'review-invalid' as const };
+      }
+      const expected = signReview(actor, preview, review.nonce, review.expiresAt);
+      if (!timingSafeEqual(Buffer.from(review.proof, 'hex'), Buffer.from(expected, 'hex'))) return { kind: 'review-invalid' as const };
+      consumedReviews.set(review.proof, review.expiresAt);
+      const { review: _review, replaceSecret: _replaceSecret, ...settings } = input;
+      const changed = setGoogleAiSettings(db, config, settings);
+      if (changed === 'saved') auditSettings(actor.user, req.ip);
+      return { kind: changed } as const;
+    });
+    if (result.kind === 'forbidden') return reviewFailure(res, 403, 'FORBIDDEN', 'تغيّرت صلاحية إدارة ربط Google.');
+    if (result.kind === 'unavailable') return reviewFailure(res, 503, 'AI_GOOGLE_SETTINGS_UNAVAILABLE', 'يلزم عنوان HTTPS وتشفير أسرار الخادم.');
+    if (result.kind === 'changed') return reviewFailure(res, 409, 'AI_GOOGLE_SETTINGS_CHANGED', 'تغيّر إعداد الربط. حدّث الإعدادات وأعد المراجعة.');
+    if (result.kind === 'missing-secret') return reviewFailure(res, 400, 'AI_GOOGLE_SECRET_REQUIRED', 'أدخل سر عميل Google الجديد.');
+    if (result.kind === 'review-invalid') return reviewFailure(res, 409, 'AI_GOOGLE_SETTINGS_REVIEW_INVALID', 'انتهت المراجعة أو استُخدمت. افتح مراجعة جديدة.');
     return res.json(googleAiSettings(db, config));
   });
 

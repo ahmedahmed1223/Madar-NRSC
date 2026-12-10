@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { AI_VAULT_REGISTRY, changeAiVault, readAiVaultMetadata } from '../../src/server/aiCredentialVault';
+import { buildAuthContext } from '../../src/server/auth';
+import { inspectAiProviderCatalog } from '../../src/server/aiProviderAdminCatalog';
 import { mutateAiVaultEnvelope } from '../../src/server/storedSecrets';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -61,6 +63,31 @@ it('gates enabled catalog and preview on current management scope before reading
       expect(revoked).toBe(true);
       expect(access.mock.calls.some(([key]) => key === AI_VAULT_REGISTRY)).toBe(false);
     } finally { access.mockRestore(); }
+  } finally { server.close(); }
+});
+
+it('does not expose provider administration to a delegated manager granted system.settings', async () => {
+  const server = await createTestServer(enabled);
+  try {
+    const manager = await loginAgent(server.app, 'editor@akhbar.tv');
+    const editor = server.db.getRow('users', 'usr-2')!;
+    server.db.writeRow('users', editor.id, { ...editor.d, role: 'GENERAL_MANAGER', customRoleId: undefined,
+      stationId: 'gaza', managedStationIds: ['gaza'], customPermissions: ['system.settings'] }, editor.p, null);
+    const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === editor.id)!;
+    const delegated = buildAuthContext(server.db, server.db.getRow('users', editor.id)!.d, session.id);
+    expect(delegated.can('system.settings')).toBe(true);
+    expect(inspectAiProviderCatalog(delegated, server.config, server.db).kind).toBe('forbidden');
+    const access = vi.spyOn(server.db, 'getMeta');
+    const version = '0'.repeat(64);
+    const expected = { action: 'create', provider: 'openai', expectedVersion: version };
+    const proof = { fingerprint: version, review: { expiresAt: Date.now() + 60_000, proof: version } };
+    expect((await manager.get('/api/v1/admin/runtime').expect(200)).body.data).not.toHaveProperty('aiProviderCatalogAvailable');
+    const catalog = await manager.get(base);
+    expect(catalog.status, catalog.text).toBe(403);
+    await manager.post(base + '/preview-credential').set(web).send(expected).expect(403);
+    await manager.post(base + '/apply-credential').set(web).send({ ...expected, ...proof, secret: 'synthetic-manager-secret' }).expect(403);
+    expect(access.mock.calls.some(([key]) => key === AI_VAULT_REGISTRY)).toBe(false);
+    access.mockRestore();
   } finally { server.close(); }
 });
 
