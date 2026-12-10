@@ -59,6 +59,8 @@ import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from
 import { providerConnectionCheckRouter, providerConnectionCheckStatus } from './providerConnectionCheckRouter';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
+import { aiAdminUsageRouter } from './aiAdminUsageRouter';
+import { AI_USAGE_REPORT_ENDPOINT } from '../shared/aiAdminUsageReport';
 import { prepareCopilotAccounting } from './aiCopilotAccounting';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
@@ -1212,6 +1214,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   for (const provider of AI_PROVIDERS) app.use(providerConnectionCheckRouter(db, config, provider));
 
   if (config.aiPersonalUsageSummaryEnabled) app.use('/api/v1/ai/usage', aiPersonalUsageRouter(db));
+  if (config.aiAdminUsageReportEnabled) app.use(AI_USAGE_REPORT_ENDPOINT, aiAdminUsageRouter(db));
 
   // --- AI co-pilot ----------------------------------------------------------
 

@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { Client } from 'pg';
 import request from 'supertest';
+import { AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION } from '../../src/shared/aiAdminUsageReport';
+import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
 import { recordAiUsageAttempt, type AiAttemptDatabase, type AiAttemptSql } from '../../src/server/aiUsageAttemptRecording';
 import type { AiUsageAttempt } from '../../src/server/aiUsageRollup';
@@ -14,7 +16,7 @@ const period = '?from=2026-12-08&until=2026-12-10';
 const optInPg = process.env.MADAR_AI_USAGE_READ_PG === '1';
 
 
-async function fixture(enabled = true) {
+async function fixture(enabled = true, adminEnabled = false) {
   if (optInPg) {
     const url = new URL(process.env.POSTGRES_TEST_URL!);
     assert.equal(url.hostname, '127.0.0.1');
@@ -34,6 +36,7 @@ async function fixture(enabled = true) {
   return createTestServer({
     ...(optInPg ? { DATABASE_ENGINE: 'postgresql' } : { DATABASE_ENGINE: 'sqlite' }),
     AI_PERSONAL_USAGE_SUMMARY_ENABLED: enabled ? 'true' : 'false',
+    AI_ADMIN_USAGE_REPORT_ENABLED: adminEnabled ? 'true' : 'false',
   });
 }
 
@@ -177,5 +180,218 @@ it('checks the current session again before querying immutable facts', async () 
       expect(revoked).toBe(true);
       expect(read).not.toHaveBeenCalled();
     } finally { read.mockRestore(); authRead.mockRestore(); }
+  } finally { server.close(); }
+});
+
+
+const adminEndpoint = AI_USAGE_REPORT_ENDPOINT;
+const availabilityEndpoint = adminEndpoint + '/availability';
+
+it('keeps the administrative aggregate opt-in, separately from personal metering', async () => {
+  for (const [enabled, adminEnabled] of [[true, false], [false, true]]) {
+    const server = await fixture(enabled, adminEnabled);
+    try {
+      const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+      await admin.get(adminEndpoint + period).expect(404);
+      await admin.get(availabilityEndpoint).expect(404);
+    } finally { server.close(); }
+  }
+});
+
+it('serves read-only, time-bounded totals to an administrator and a delegated reader in separate station and department scopes', async () => {
+  const server = await fixture(true, true);
+  const ledger = await recordedLedger(server);
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('Fixture must not call a provider'));
+  try {
+    const adminRow = server.db.getRow('users', 'usr-1')!;
+    const secondRow = server.db.getRow('users', 'usr-4')!;
+    server.db.writeRow('users', adminRow.id, { ...adminRow.d, stationId: 'gaza', departmentId: 'newsroom' }, adminRow.p, null);
+    server.db.writeRow('roles', 'report-reader', { ...DEFAULT_ROLE_DEFINITIONS[0], id: 'report-reader',
+      roleCode: 'REPORT_READER', isSystemRole: false, screens: ['reports'], permissions: [AI_USAGE_REPORT_PERMISSION] }, 300, null);
+    server.db.writeRow('users', secondRow.id, { ...secondRow.d, customRoleId: 'report-reader',
+      stationId: 'beirut', departmentId: 'newsroom' }, secondRow.p, null);
+    const admin = await loginAgent(server.app, adminRow.d.email);
+    const second = await loginAgent(server.app, secondRow.d.email);
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+
+    const from = Date.parse('2026-12-08T00:00:00.000Z');
+    const until = Date.parse('2026-12-10T00:00:00.000Z');
+    const seed = {
+      requestId: 'report-story-fixture', attemptId: 'report-attempt-fixture',
+      actorId: 'usr-2', stationId: 'gaza', departmentId: 'newsroom', at: from,
+      provider: 'openai', modelId: 'internal-model-fixture', feature: 'internal-feature-fixture',
+      outcome: 'success', usage: { input: 20 },
+      cost: { kind: 'actual', amount: '0', currency: 'USD' },
+    } satisfies AiUsageAttempt;
+    const dbId = server.db.dbId;
+    const add = async (row: AiUsageAttempt) => {
+      const fact = { ...row, databaseId: dbId, privatePrompt: 'never-return-this-text' };
+      expect(await recordAiUsageAttempt(ledger.store, { ...fact, active: true }, fact)).toEqual({ kind: 'recorded' });
+    };
+    const reserve = (row: AiUsageAttempt) => server.db.transaction(() => server.db.reserveAiUsageAttempt(row));
+    await add(seed);
+    await add({ ...seed, attemptId: 'report-fallback-fixture', provider: 'gemini', at: until - 1,
+      outcome: 'failure', usage: {}, cost: { kind: 'estimated', amount: '0.000000000017', currency: 'EUR',
+        pricedAt: from, priceRef: 'internal-price-fixture' } });
+    reserve({ ...seed, requestId: 'report-reserved-fixture', attemptId: 'reserved-attempt-fixture',
+      at: from + 2, outcome: 'unknown', usage: {}, cost: { kind: 'unknown' } });
+    await add({ ...seed, requestId: 'before', attemptId: 'before', at: from - 1 });
+    await add({ ...seed, requestId: 'after', attemptId: 'after', at: until });
+    await add({ ...seed, requestId: 'other-station', attemptId: 'other-station', stationId: 'beirut', usage: { input: 88 } });
+    await add({ ...seed, requestId: 'other-department', attemptId: 'other-department', departmentId: 'production' });
+    await add({ ...seed, requestId: 'foreign-corrupt', attemptId: 'foreign-corrupt', stationId: 'istanbul' });
+    await ledger.query('UPDATE ai_usage_attempt_facts SET fact = ? WHERE attempt_id = ? RETURNING attempt_id',
+      ['private-corruption-fixture', 'foreign-corrupt']);
+
+    await request(server.app).get(adminEndpoint + period).expect(401);
+    await editor.get(adminEndpoint + period).expect(403);
+    await admin.get(adminEndpoint + period + '&stationId=beirut').expect(403);
+    await admin.get(adminEndpoint + period + '&departmentId=production').expect(403);
+    await admin.get(adminEndpoint + period + '&actorId=usr-2').expect(400);
+    await admin.get(adminEndpoint + '?from=2026-12-01&until=2027-01-02').expect(400);
+
+    const rev = server.db.currentRev();
+    const response = await admin.get(adminEndpoint + period + '&stationId=gaza&departmentId=newsroom').expect(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.data).toMatchObject({
+      coverage: 'recorded-attempts-only', reservations: 1,
+      scope: { stationName: 'غزة', departmentName: 'غرفة التحرير' },
+      totals: { requests: 2, attempts: 3, outcomes: { success: 1, failure: 1, unknown: 1 },
+        tokens: { input: { sum: '20', known: 1, unknown: 2 } },
+        cost: { unknown: 1, byCurrency: [
+          { currency: 'EUR', actual: { amount: null }, estimated: { amount: '0.000000000017' } },
+          { currency: 'USD', actual: { amount: '0' }, estimated: { amount: null } },
+        ] },
+      },
+      providers: [{ provider: 'gemini', totals: { attempts: 1 } }, { provider: 'openai', totals: { attempts: 2 } }],
+    });
+    expect(response.text).not.toMatch(/usr-|fixture|never-return|priceRef|modelId|feature|corruption/);
+    expect(server.db.currentRev()).toBe(rev);
+    expect((await second.get(adminEndpoint + period).expect(200)).body.data.totals).toMatchObject({
+      attempts: 1, tokens: { input: { sum: '88' } },
+    });
+    expect((await admin.get(adminEndpoint + '?from=2026-12-20&until=2027-01-20').expect(200)).body.data.totals.attempts).toBe(0);
+    expect((await admin.get(availabilityEndpoint).expect(200)).body.data.available).toBe(true);
+    await second.get('/api/v1/admin/runtime').expect(403);
+    await second.get('/api/v1/reports/news').expect(403);
+
+    await ledger.query('UPDATE ai_usage_attempt_facts SET fact = ? WHERE attempt_id = ? RETURNING attempt_id',
+      ['private-corruption-fixture', seed.attemptId]);
+    const unavailable = await admin.get(adminEndpoint + period).expect(503);
+    expect(unavailable.body).toMatchObject({ code: 'AI_USAGE_UNAVAILABLE' });
+    expect(unavailable.text).not.toContain('private-corruption-fixture');
+
+    const latest = server.db.getRow('users', secondRow.id)!;
+    server.db.writeRow('users', latest.id, { ...latest.d, customRoleId: undefined }, latest.p, null);
+    await second.get(adminEndpoint + period).expect(403);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally { fetch.mockRestore(); await ledger.close(); server.close(); }
+});
+
+
+it('rechecks the administrative session after the ledger read before releasing totals', async () => {
+  const server = await fixture(true, true);
+  try {
+    const row = server.db.getRow('users', 'usr-1')!;
+    server.db.writeRow('users', row.id, { ...row.d, stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
+    const account = await loginAgent(server.app, row.d.email);
+    const session = server.db.listSessions(new Date().toISOString()).find(entry => entry.userId === row.id)!;
+    const read = server.db.readAiAdminUsageFacts.bind(server.db);
+    const fixtureRead = vi.spyOn(server.db, 'readAiAdminUsageFacts').mockImplementationOnce(async (...args) => {
+      const result = await read(...args);
+      server.db.deleteSession(session.id);
+      return result;
+    });
+    try {
+      const response = await account.get(adminEndpoint + period).expect(403);
+      expect(fixtureRead).toHaveBeenCalledOnce();
+      expect(response.body.data).toBeUndefined();
+    } finally { fixtureRead.mockRestore(); }
+  } finally { server.close(); }
+});
+
+
+it('edits the dedicated reader grant in the versioned permission editor and enforces page and module exclusions', async () => {
+  const server = await fixture(true, true);
+  try {
+    const { db, app } = server;
+    const roleId = 'usage-delegated-reader';
+    const role = { ...DEFAULT_ROLE_DEFINITIONS[0], id: roleId, roleCode: 'USAGE_DELEGATED_READER',
+      isSystemRole: false, screens: ['reports'], permissions: [] };
+    db.writeRow('roles', roleId, role, 300, null);
+    const readerRow = db.getRow('users', 'usr-4')!;
+    db.writeRow('users', readerRow.id, { ...readerRow.d, customRoleId: roleId, stationId: 'gaza', departmentId: 'newsroom' }, readerRow.p, null);
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const reader = await loginAgent(app, readerRow.d.email);
+    const report = () => reader.get(adminEndpoint + period);
+    const available = () => reader.get(availabilityEndpoint);
+    const setPermission = async (permissions: string[]) => {
+      const snapshot = (await admin.get('/api/v1/admin/permissions').expect(200)).body.data;
+      await admin.put('/api/v1/admin/permissions').set('X-NRCS-Client', 'web')
+        .send({ version: snapshot.version, kind: 'role', id: roleId, permissions }).expect(200);
+    };
+    await report().expect(403);
+    await available().expect(403);
+    await setPermission([AI_USAGE_REPORT_PERMISSION]);
+    expect((await reader.get('/api/v1/auth/me').expect(200)).body.permissions).toEqual([AI_USAGE_REPORT_PERMISSION]);
+    expect((await available().expect(200)).headers['cache-control']).toBe('no-store');
+    await report().expect(200);
+    await reader.get('/api/v1/admin/runtime').expect(403);
+    await reader.get('/api/v1/admin/permissions').expect(403);
+    await reader.get('/api/v1/reports/news').expect(403);
+    await reader.get(adminEndpoint + period + '&stationId=beirut').expect(403);
+    await reader.get(adminEndpoint + period + '&departmentId=production').expect(403);
+
+    const current = db.getRow('roles', roleId)!;
+    db.writeRow('roles', roleId, { ...current.d, screens: ['news'] }, current.p, null);
+    await available().expect(403);
+    await report().expect(403);
+    db.writeRow('roles', roleId, current.d, current.p, null);
+
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', 'singleton', { ...settings.d, moduleAccess: {
+      ...settings.d.moduleAccess, reports: { mode: 'everyone', scopes: [
+        { stationId: 'gaza', departmentId: 'newsroom', mode: 'disabled' },
+      ] },
+    } }, settings.p, null);
+    await available().expect(403);
+    await report().expect(403);
+    db.writeRow('settings', 'singleton', settings.d, settings.p, null);
+    await report().expect(200);
+    await setPermission([AI_USAGE_REPORT_PERMISSION, 'news.view']);
+    await reader.get('/api/v1/reports/news').expect(403);
+    await setPermission([AI_USAGE_REPORT_PERMISSION]);
+
+    // Real permission editing during an in-flight rollup leaves the signed-in account at 403.
+    const read = db.readAiAdminUsageFacts.bind(db);
+    const pause = vi.spyOn(db, 'readAiAdminUsageFacts').mockImplementationOnce(async (...args) => {
+      const rows = await read(...args);
+      await setPermission([]);
+      return rows;
+    });
+    try {
+      const revoked = await report().expect(403);
+      expect(pause).toHaveBeenCalledOnce();
+      expect(revoked.body.data).toBeUndefined();
+    } finally { pause.mockRestore(); }
+    await available().expect(403);
+    await report().expect(403);
+  } finally { server.close(); }
+});
+
+it('requires a Reports screen even for a custom administrator with the grant and write-settings permission', async () => {
+  const server = await fixture(true, true);
+  try {
+    const { db, app } = server;
+    const roleId = 'scoped-settings-admin';
+    db.writeRow('roles', roleId, { ...DEFAULT_ROLE_DEFINITIONS[0], id: roleId, roleCode: 'SCOPED_SETTINGS_ADMIN',
+      isSystemRole: false, screens: ['settings'], permissions: ['system.settings', AI_USAGE_REPORT_PERMISSION] }, 300, null);
+    const row = db.getRow('users', 'usr-4')!;
+    db.writeRow('users', row.id, { ...row.d, role: 'ADMIN', customRoleId: roleId,
+      stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
+    const admin = await loginAgent(app, row.d.email);
+    await admin.get('/api/v1/admin/runtime').expect(200);
+    await admin.get(availabilityEndpoint).expect(403);
+    await admin.get(adminEndpoint + period).expect(403);
   } finally { server.close(); }
 });

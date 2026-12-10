@@ -6,6 +6,8 @@
  * A role without a list opens every screen its permissions allow.
  */
 import { QUICK_SCREENS, screenAllows } from './commandPalette';
+import { AI_USAGE_REPORT_PERMISSION } from './aiAdminUsageReport';
+import { assignedWorkOnly } from './assignedWork';
 import type { RoleDefinition } from './rbac';
 
 /** Screens grouped as in the sidebar, for the role editor. */
@@ -62,6 +64,13 @@ export function canOpenScreen(nav: string, role: Pick<RoleDefinition, 'screens'>
   const allowed = hasEntry ? screenAllows(nav, can) : screenAllows(PARENT_SCREEN[nav] || '', can);
   if (!allowed) return false;
   return isSuperAdmin || roleOpensScreen(role, nav);
+}
+
+/** A read-only report still honors the role's selected pages without requiring export permission. */
+export function canOpenAiUsageReport(role: Pick<RoleDefinition, 'screens'> | undefined,
+  can: (permission: string) => boolean, isSuperAdmin = false,
+): boolean {
+  return can(AI_USAGE_REPORT_PERMISSION) && !assignedWorkOnly(can) && (isSuperAdmin || roleOpensScreen(role, 'reports'));
 }
 
 export function screensError(value: unknown): string | null {

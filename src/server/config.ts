@@ -128,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_COPILOT_GEMINI_VAULT_PROFILE_ID: vaultProfileId,
     AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: vaultProfileId,
     AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(false),
+    AI_ADMIN_USAGE_REPORT_ENABLED: bool(false),
     AI_USAGE_TEXT_TARIFFS: z.string().optional(),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
@@ -276,6 +277,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
     aiCopilotVaultProfiles,
     aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiAdminUsageReportEnabled: c.AI_ADMIN_USAGE_REPORT_ENABLED && c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
     aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
     aiUsage: {
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,

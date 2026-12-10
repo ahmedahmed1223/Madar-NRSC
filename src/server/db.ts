@@ -504,6 +504,39 @@ export class NewsroomDatabase {
     `).all(scope, limit) as { request_id: string; attempt_id: string; fact: string | null }[];
   }
 
+  /** Window the immutable ledger inside the database before returning capped rows.
+   * The canonical scope's final two elements are the station and department at admission.
+   */
+  async readAiAdminUsageFacts(stationId: string, departmentId: string, from: number, until: number, limit: number) {
+    const suffix = ',' + JSON.stringify([stationId, departmentId]).slice(1);
+    const timestamp = this.engine === 'postgresql' ? `
+      CASE WHEN length(f.fact) <= 2048 AND pg_catalog.pg_input_is_valid(f.fact, 'jsonb') THEN
+        CASE WHEN jsonb_typeof(f.fact::jsonb -> 'at') = 'number' AND
+          (f.fact::jsonb ->> 'at') ~ '^[0-9]{1,16}$' THEN (f.fact::jsonb ->> 'at')::bigint END
+      END` : `
+      CASE WHEN length(f.fact) <= 2048 AND json_valid(f.fact) THEN
+        CASE WHEN json_type(f.fact, '$.at') = 'integer' THEN json_extract(f.fact, '$.at') END
+      END`;
+    // An undatable in-scope fact prevents a complete total, so return it for validation.
+    const sql = `
+      WITH window_source AS (
+        SELECT r.scope, r.request_id, f.attempt_id, f.state,
+          CASE WHEN length(f.fact) <= 2048 THEN f.fact END AS fact, ${timestamp} AS at
+          FROM ai_usage_request_scopes r
+          JOIN ai_usage_attempt_facts f ON f.request_id = r.request_id
+         WHERE substr(r.scope, length(r.scope) - length(?) + 1) = ?
+      )
+      SELECT scope, request_id, attempt_id, state, fact FROM window_source
+       WHERE at IS NULL OR at < 0 OR at > 8640000000000000 OR (at >= ? AND at < ?)
+       LIMIT ?
+    `;
+    type Fact = { scope: string; request_id: string; attempt_id: string; fact: string | null; state: string };
+    const args = [suffix, suffix, from, until, limit];
+    return this.engine === 'postgresql'
+      ? this.readSnapshot(session => session.all<Fact>(sql, ...args), 1500)
+      : this.db.prepare(sql).all(...args) as Fact[];
+  }
+
   listMetadataWithPrefix(prefix: string): { key: string; value: string }[] {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
     const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')

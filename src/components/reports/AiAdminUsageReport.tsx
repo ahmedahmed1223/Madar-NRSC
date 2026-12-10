@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AI_USAGE_MAX_DAYS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageWindow, type AiAdminUsageReport as UsageReport } from '../../shared/aiAdminUsageReport';
+import { ApiError, apiFetch } from '../../services/http';
+
+const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
+const cell = 'border-b border-slate-200 px-2 py-2 text-start align-top';
+const title = 'استخدام المساعد';
+const count = new Intl.NumberFormat('ar');
+const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+const providerNames: Record<string, string> = {
+  anthropic: 'Anthropic', deepseek: 'DeepSeek', gemini: 'Gemini', ollama: 'Ollama',
+  openai: 'OpenAI', openrouter: 'OpenRouter', custom: 'مزوّد مخصّص',
+};
+
+function Amount({ value }: { value: string | null }) {
+  return value === null ? <span className="text-slate-600">غير متاح</span>
+    : <bdi dir="ltr" className="break-all font-mono text-xs tabular-nums">{value}</bdi>;
+}
+
+function UsageResults({ report }: { report: UsageReport }) {
+  const { scope, totals, reservations, providers } = report;
+  const { attempts, requests, outcomes, tokens, cost } = totals;
+  const metrics = [
+    ['الطلبات', requests], ['المحاولات', attempts], ['الحجوزات غير المسوّاة', reservations],
+    ['ناجحة', outcomes.success], ['فاشلة', outcomes.failure], ['نتيجة غير معلومة', outcomes.unknown],
+  ] as const;
+  const tokenMetrics = [['الإدخال', tokens.input], ['الإخراج', tokens.output], ['الإجمالي المبلّغ عنه', tokens.total]] as const;
+  return <div className="space-y-4 border-t border-slate-200 pt-4">
+    <p className="text-sm font-semibold text-slate-900">{scope.stationName} · {scope.departmentName}</p>
+    {attempts === 0 ? <p role="status" className="text-sm text-slate-600">لا توجد محاولات مسجّلة في هذه الفترة.</p> : <>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
+        {metrics.map(([label, value]) => <div key={label}>
+          <dt className="text-slate-700">{label}</dt>
+          <dd className="text-base font-semibold tabular-nums text-slate-900">{count.format(value)}</dd>
+        </div>)}
+      </dl>
+      <div>
+        <h3 className="text-sm font-bold text-slate-900">التكلفة المسجّلة</h3>
+        <p className="mt-1 text-xs text-slate-600">محاولات بتكلفة غير معلومة <span className="font-semibold">{count.format(cost.unknown)}</span></p>
+        {cost.byCurrency.length > 0 && <table className="mt-2 w-full table-fixed text-sm">
+          <caption className="sr-only">مبالغ التكلفة حسب العملة</caption>
+          <colgroup><col className="w-1/5" /><col className="w-2/5" /><col className="w-2/5" /></colgroup>
+          <thead><tr className="text-slate-700">
+            <th scope="col" className={cell}>العملة</th>
+            <th scope="col" className={cell}>فعلية</th>
+            <th scope="col" className={cell}>تقديرية</th>
+          </tr></thead>
+          <tbody>{cost.byCurrency.map(row => <tr key={row.currency}>
+            <th scope="row" className={cell}><bdi dir="ltr">{row.currency}</bdi></th>
+            <td className={cell}><Amount value={row.actual.amount} /></td>
+            <td className={cell}><Amount value={row.estimated.amount} /></td>
+          </tr>)}</tbody>
+        </table>}
+      </div>
+      <details className="border-t border-slate-200 pt-1">
+        <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">الرموز حسب نوع الاستخدام</summary>
+        <table className="w-full text-sm">
+          <caption className="sr-only">الرموز الواردة في سجل المحاولات</caption>
+          <thead><tr className="text-slate-700">
+            <th scope="col" className={cell}>الاستخدام</th>
+            <th scope="col" className={cell}>القيمة المسجّلة</th>
+            <th scope="col" className={cell}>محاولات بلا قيمة</th>
+          </tr></thead>
+          <tbody>{tokenMetrics.map(([label, value]) => <tr key={label}>
+            <th scope="row" className={cell}>{label}</th>
+            <td className={cell}><Amount value={value.sum} /></td>
+            <td className={cell}>{count.format(value.unknown)}</td>
+          </tr>)}</tbody>
+        </table>
+      </details>
+      <details className="border-t border-slate-200 pt-1">
+        <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">المحاولات حسب المزوّد</summary>
+        <table className="w-full text-sm">
+          <caption className="sr-only">نتائج المحاولات المسجّلة حسب المزوّد</caption>
+          <thead><tr className="text-slate-700">
+            <th scope="col" className={cell}>المزوّد</th>
+            <th scope="col" className={cell}>المحاولات</th>
+            <th scope="col" className={cell}>ناجحة</th>
+            <th scope="col" className={cell}>فاشلة</th>
+          </tr></thead>
+          <tbody>{providers.map(({ provider, totals: result }) => <tr key={provider}>
+            <th scope="row" className={cell}><bdi>{providerNames[provider] ?? 'مزوّد آخر'}</bdi></th>
+            <td className={cell}>{count.format(result.attempts)}</td>
+            <td className={cell}>{count.format(result.outcomes.success)}</td>
+            <td className={cell}>{count.format(result.outcomes.failure)}</td>
+          </tr>)}</tbody>
+        </table>
+      </details>
+    </>}
+  </div>;
+}
+
+type ReportState =
+  | { kind: 'idle' | 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'loaded'; report: UsageReport };
+
+export function AiAdminUsageReport() {
+  const [from, setFrom] = useState(() => isoDay(Date.now() - 6 * UTC_DAY_MS));
+  const [until, setUntil] = useState(() => isoDay(Date.now() + UTC_DAY_MS));
+  const [state, setState] = useState<ReportState>({ kind: 'idle' });
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function load(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending.current) return;
+    if (!aiUsageWindow(from, until)) {
+      setState({ kind: 'error', message: 'اختر تاريخ نهاية بعد البداية بفترة لا تتجاوز ٣١ يومًا.' });
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
+    setState({ kind: 'loading' });
+    try {
+      const params = new URLSearchParams({ from, until });
+      const { data } = await apiFetch<{ data: UsageReport }>(AI_USAGE_REPORT_ENDPOINT + '?' + params, {
+        cache: 'no-store', signal: controller.signal,
+      });
+      if (!controller.signal.aborted) setState({ kind: 'loaded', report: data });
+    } catch (error) {
+      const message = error instanceof ApiError && error.status === 403
+        ? 'تقرير استخدام المساعد غير متاح ضمن صلاحيات حسابك أو نطاقه الحالي.'
+        : 'تعذّر التحقق من اكتمال سجل الاستخدام. جرّب تقليص الفترة أو تحميل التقرير مرة أخرى.';
+      if (!controller.signal.aborted) setState({ kind: 'error', message });
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
+  }
+
+  const reset = () => setState({ kind: 'idle' });
+  return <section aria-labelledby="ai-usage-title" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+    <div>
+      <h2 id="ai-usage-title" className="text-base font-bold text-slate-900">{title}</h2>
+      <p className="mt-1 text-xs text-slate-600">يعرض المحاولات المسجّلة لمحطة حسابك وقسمه.</p>
+    </div>
+    <form onSubmit={load} aria-describedby="ai-usage-period-note" className="max-w-2xl space-y-2">
+      <fieldset disabled={state.kind === 'loading'} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+        <label className="min-w-0 space-y-1 text-sm font-semibold text-slate-700">
+          <span>من تاريخ</span>
+          <input className={field} type="date" dir="ltr" required value={from}
+            onChange={event => { setFrom(event.target.value); reset(); }} />
+        </label>
+        <label className="min-w-0 space-y-1 text-sm font-semibold text-slate-700">
+          <span>حتى تاريخ (غير شامل)</span>
+          <input className={field} type="date" dir="ltr" required value={until}
+            onChange={event => { setUntil(event.target.value); reset(); }} />
+        </label>
+        <button type="submit" className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60">
+          عرض التقرير
+        </button>
+      </fieldset>
+      <p id="ai-usage-period-note" className="text-xs text-slate-600">تُحسب الأيام بتوقيت UTC، حتى {count.format(AI_USAGE_MAX_DAYS)} يومًا.</p>
+    </form>
+    {state.kind === 'loading' && <p role="status" className="text-sm text-slate-700">جارٍ تحميل التقرير…</p>}
+    {state.kind === 'error' && <p role="alert" className="text-sm text-rose-700">{state.message}</p>}
+    {state.kind === 'loaded' && <UsageResults report={state.report} />}
+  </section>;
+}

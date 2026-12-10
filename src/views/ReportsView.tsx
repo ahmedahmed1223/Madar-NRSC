@@ -1,6 +1,8 @@
 import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 import { WorkFocusUsageReportView } from '../components/reports/WorkFocusUsageReportView';
 import { OperationalReports } from '../components/reports/OperationalReports';
+import { AiAdminUsageReport } from '../components/reports/AiAdminUsageReport';
+import { AI_USAGE_REPORT_ENDPOINT } from '../shared/aiAdminUsageReport';
 import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
 import { downloadCsv } from '../services/csvExport';
@@ -62,11 +64,51 @@ interface ReportsViewProps {
   onOpenNews: (id: string) => void;
 }
 
-export const ReportsView: React.FC<ReportsViewProps> = ({
+export const ReportsView: React.FC<ReportsViewProps> = (props) => {
+  const currentUser = apiService.getCurrentUser();
+  const refresh = useLiveData(['users', 'roles', 'settings']);
+  const canRead = RbacService.canViewAiUsageReport(currentUser);
+  const canExport = RbacService.hasPermission(currentUser, 'reports.export');
+  const scope = JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId]);
+  const check = scope + ':' + refresh;
+  const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
+  const [openedScope, setOpenedScope] = useState<string>();
+  useEffect(() => {
+    if (!canRead) return;
+    const controller = new AbortController();
+    void apiFetch<{ data: { available: boolean } }>(AI_USAGE_REPORT_ENDPOINT + '/availability', {
+      cache: 'no-store', signal: controller.signal,
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) setAvailability({ check, available: data.available === true });
+    }).catch(() => {
+      if (!controller.signal.aborted) setAvailability({ check, available: false });
+    });
+    return () => controller.abort();
+  }, [canRead, check]);
+
+  const available = canRead && availability?.check === check && availability.available;
+  const aiOnly = !canExport || (openedScope === scope && available);
+  if (aiOnly) return <div className="space-y-4">
+    <div className="workspace-heading">
+      <h1 className="text-xl font-bold text-slate-900">التقارير</h1>
+      {canExport && <button type="button"
+        className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+        onClick={() => setOpenedScope(undefined)}>العودة إلى التقارير</button>}
+    </div>
+    {available ? <AiAdminUsageReport key={check} /> : <p role="status" className="text-sm text-slate-700">
+      {canRead && availability?.check !== check ? 'جارٍ التحقق من إتاحة تقرير استخدام المساعد…' : 'تقرير استخدام المساعد غير متاح لحسابك حاليًا.'}
+    </p>}
+  </div>;
+
+  return <NewsroomReportsView {...props} onOpenAiUsage={available ? () => setOpenedScope(scope) : undefined} />;
+};
+
+const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => void }> = ({
   episodes = [],
   guests = [],
   categories = [],
   onOpenNews,
+  onOpenAiUsage,
 }) => {
   const [showWorkLog, setShowWorkLog] = useState(false);
   const [showFocusUsage, setShowFocusUsage] = useState(false);
@@ -251,6 +293,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           )}
           <button type="button" className="mt-2 ms-2 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
             onClick={() => setShowFocusUsage(true)}>تقرير استخدام المحددات</button>
+          {onOpenAiUsage && <button type="button"
+            className="mt-2 ms-2 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            onClick={onOpenAiUsage}>استخدام المساعد</button>}
           <p className="text-xs text-slate-500 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
