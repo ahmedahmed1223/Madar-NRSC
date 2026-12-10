@@ -141,6 +141,14 @@ jobs:
           POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
+      - name: Editor and producer permissions on PostgreSQL 19
+        env:
+          POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+          DATABASE_ENGINE: postgresql
+        run: >-
+          node tests/e2e/run-isolated.mjs
+          editorial-ai.spec.ts episode-research-studio.spec.ts ai-admin-usage-report.spec.ts workspace-assistant.spec.ts
+          --output=test-results/postgres-editorial
       - name: WebKit offline work log and reconnect
         run: >-
           npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts

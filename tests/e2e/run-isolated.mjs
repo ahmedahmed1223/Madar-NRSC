@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -18,6 +19,10 @@ if (outputFlag !== -1) {
   outputRoot = path.resolve(value);
   args.splice(outputFlag, combined ? 1 : 2);
 }
+const featuresBySpec = {
+  'ai-admin-usage-report': { AI_ADMIN_USAGE_REPORT_ENABLED: 'true', AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true' },
+  'workspace-assistant': { WORKSPACE_ASSISTANT_ENABLED: 'true' },
+};
 const processes = new Set();
 const usedPorts = new Set();
 let interrupted = false;
@@ -72,10 +77,10 @@ async function runFile(file, index, distDir) {
   const dataDir = await mkdtemp(path.join(dataRoot, `${port}-`));
   const specName = path.basename(file, '.spec.ts');
   const suffix = String(index + 1).padStart(3, '0') + '-' + specName;
-  const featureEnv = specName === 'ai-admin-usage-report'
-    ? { AI_ADMIN_USAGE_REPORT_ENABLED: 'true', AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true' }
-    : {};
-  const env = { ...process.env, ...featureEnv, E2E_PORT: String(port), E2E_EXTERNAL_SERVER: 'true', E2E_OFFLINE_FIXTURE_READY: 'true',
+  const featureEnv = featuresBySpec[specName] ?? {};
+  // The temporary directory isolates SQLite. Its paired database fixture needs its own PostgreSQL namespace.
+  const postgresEnv = process.env.POSTGRES_URL ? { POSTGRES_SCHEMA: 'madar_e2e_' + randomBytes(10).toString('hex') } : {};
+  const env = { ...process.env, ...featureEnv, ...postgresEnv, E2E_PORT: String(port), E2E_EXTERNAL_SERVER: 'true', E2E_OFFLINE_FIXTURE_READY: 'true',
     E2E_TEST_DATA_DIR: dataDir, E2E_DIST_DIR: distDir, E2E_SPEC_FILE: file.replaceAll('\\', '/'),
     E2E_OUTPUT_DIR: path.join(outputRoot, suffix) };
   const server = run(['tests/e2e/server.mjs'], env);
