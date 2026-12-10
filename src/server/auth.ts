@@ -207,7 +207,7 @@ export function refreshOfflineWorkLogSessionCookie(req: Request, res: Response, 
   }
 }
 
-const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Resolves the session cookie into req.auth (does not reject anonymous requests). */
 export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
@@ -227,7 +227,7 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
       db.deleteSession(sessionId);
       return next();
     }
-    if (Date.now() - new Date(session.lastSeenAt).getTime() > TOUCH_INTERVAL_MS) {
+    if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
       db.touchSession(sessionId);
     }
     req.auth = buildAuthContext(db, user, sessionId);

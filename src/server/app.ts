@@ -258,9 +258,40 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     });
   });
   app.use('/api', csrfGuard);
-  app.use('/api', sessionMiddleware(db, config));
-  // A temporary (or first) password opens nothing but the change-password screen.
-  app.use('/api', passwordChangeGuard(db));
+  const authenticate = sessionMiddleware(db, config);
+  const checkPasswordChange = passwordChangeGuard(db);
+  const indexedAuth = new WeakSet<AuthContext>();
+  let indexedAdmissions = 0;
+  app.use('/api', async (req, res, next) => {
+    const token = req.method === 'POST' && req.path === '/v1/data/task-launcher-search' &&
+      config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !options?.nativeTaskLauncherFixture
+      ? parseCookies(req.headers.cookie)[SESSION_COOKIE] : undefined;
+    const userId = req.body?.scope?.userId;
+    const databaseId = req.body?.scope?.dbId;
+    if (!token || typeof userId !== 'string' || !ENTITY_ID_PATTERN.test(userId) ||
+        typeof databaseId !== 'string' || !databaseId || databaseId.length > 128) {
+      return authenticate(req, res, next);
+    }
+    const unavailable = () => res.setHeader('Cache-Control', 'no-store').status(503)
+      .json({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
+    if (indexedAdmissions >= 50) return unavailable();
+    indexedAdmissions++;
+    try {
+      const actor = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId);
+      if (req.aborted || res.destroyed) return;
+      if (!actor) return authenticate(req, res, next);
+      // The indexed route still re-establishes authorization before release.
+      indexedAuth.add(actor);
+      req.auth = actor;
+      return next();
+    } catch {
+      if (!req.aborted && !res.destroyed) return unavailable();
+    } finally {
+      indexedAdmissions--;
+    }
+  });
+  // The scoped PostgreSQL precheck also requires current credentials and no temporary password.
+  app.use('/api', (req, res, next) => req.auth && indexedAuth.has(req.auth) ? next() : checkPasswordChange(req, res, next));
   app.use('/api', apiLimiter);
 
   const audit = (
@@ -592,7 +623,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     ? createIndexedTaskLauncherReader(() => nativeFixture)
     : undefined;
   const indexedReader = config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !nativeTestReader && !testReader ? {
-    appliesTo: (auth: AuthContext) => topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
+    appliesTo: (auth: AuthContext) => indexedAuth.has(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
     search: queueIndexedTaskLauncherReads(createIndexedTaskLauncherReader(() => db.indexedTaskLauncherSource())),
   } : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),

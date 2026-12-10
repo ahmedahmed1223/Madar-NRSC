@@ -8,7 +8,7 @@ import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
-import { indexedTaskLauncherConcurrency } from './postgres/assignedTaskSearchCandidate';
+import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth } from './postgres/assignedTaskSearchCandidate';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
@@ -827,14 +827,31 @@ export class NewsroomDatabase {
 
   private nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
 
+  private indexedTaskSearchPool() {
+    const schema = this.postgresSchema;
+    if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
+    // Keep the ordinary archive/report read pool available during search bursts.
+    return this.indexedTaskPool ??= new PostgresReadPool(
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
+    );
+  }
+
+  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string) {
+    const pool = this.indexedTaskSearchPool();
+    if (!pool) return null;
+    const generation = this.generation;
+    const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
+    const auth = await pool.read(session => readIndexedTaskLauncherAuth(session, {
+      sessionId, userId, databaseId, isCurrentGeneration,
+    }), 1_200);
+    return isCurrentGeneration() ? auth : null;
+  }
+
   indexedTaskLauncherSource(): NativeTaskLauncherFixture | undefined {
     const schema = this.postgresSchema;
     const generation = this.generation;
-    if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
-    // Keep the ordinary archive/report read pool available during search bursts.
-    const pool = this.indexedTaskPool ??= new PostgresReadPool(
-      this.postgresUrl, schema, indexedTaskLauncherConcurrency, indexedTaskLauncherConcurrency,
-    );
+    const pool = this.indexedTaskSearchPool();
+    if (!schema || !pool) return;
     return {
       schema, generation,
       isCurrent: () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused,

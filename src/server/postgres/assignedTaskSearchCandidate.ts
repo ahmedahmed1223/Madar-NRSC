@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { buildAuthContext, type AuthContext } from '../auth';
+import { buildAuthContext, SESSION_TOUCH_INTERVAL_MS, type AuthContext } from '../auth';
 import { canRead } from '../policy';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { matchesQuery } from '../../shared/search';
@@ -56,7 +56,7 @@ type Binding={userId:string;sessionId:string;databaseId:string;isCurrentGenerati
 type SnapshotBinding = Binding & Pick<LauncherStamp, 'schema' | 'generation' | 'stationId'>;
 type PrincipalRow = {
   data: string; schema: string; revision: string | null; db_id: string;
-  user_id: string; session_id: string; expires_at: string; now_ms: number;
+  user_id: string; session_id: string; expires_at: string; last_seen_at: string; now_ms: number;
   credential_present: boolean; must_change_password: number;
 };
 const ROW_BUDGET=256, PAGE=32, TIME_BUDGET_MS=1200;
@@ -86,7 +86,7 @@ export function topologySupportsAssignedSearch(settings:SystemSettings|null,user
 async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext;row:PrincipalRow;stationConfigured:boolean}|null> {
   const [row]=await s.all<PrincipalRow>(`SELECT e.data::text,current_schema() AS schema,
     (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
-    ses.expires_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
+    ses.expires_at,ses.last_seen_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
     (extract(epoch FROM clock_timestamp())*1000)::double precision AS now_ms
     FROM sessions ses JOIN entities e
     ON e.collection='users' AND e.id=ses.user_id AND e.deleted=0 JOIN user_credentials c ON c.user_id=ses.user_id
@@ -106,6 +106,21 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext
   // must not omit an authorized assigned task merely because its site differs.
   return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row,stationConfigured:settings?.stations?.some(site=>site.id===user.stationId)===true}:null;
 }
+/** A positive precheck can use asynchronous request authentication for this narrow route.
+ * Unsupported roles and sessions due for presence updates use normal authentication. */
+export async function readIndexedTaskLauncherAuth(
+  session: AsyncReadSession, bound: Binding,
+): Promise<AuthContext | null> {
+  const current = await principal(session, bound);
+  const row = current?.row;
+  const expiresAt = Date.parse(row?.expires_at ?? '');
+  if (!current?.stationConfigured || !row || !Number.isFinite(expiresAt) ||
+      current.auth.user.isActive !== true || !row.credential_present ||
+      row.must_change_password !== 0 || expiresAt <= row.now_ms ||
+      !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
+  return current.auth;
+}
+
 async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthContext):Promise<Result> {
   const auth=known ?? (await principal(s,b))?.auth;
   if(!auth)return unsupported;

@@ -172,6 +172,9 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       db.writeRow('users', account.id, { ...account.d, customPermissions: ['!tasks.view', 'work.assigned_only'] }, account.p, null);
       expect(await search(indexed.baseUrl, actors[0], queries[0])).toMatchObject({ status: 403, hits: undefined });
 
+      db.setPassword(actors[3].id, actors[3].email, password, true);
+      expect(await search(indexed.baseUrl, actors[3], queries[0])).toMatchObject({ status: 403, hits: undefined });
+
       // A missing index is an explicit unavailable result, never a silent scan.
       await sql.query('DROP INDEX ' + assignedTaskSearchIndexName);
       expect(await search(indexed.baseUrl, actors[2], queries[0])).toMatchObject({ status: 503, hits: undefined });
