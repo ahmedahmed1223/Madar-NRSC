@@ -113,6 +113,7 @@ test('editors and producers have independent preparation screens and can resume 
     const episodeBefore = (await (await admin.page.request.get('/api/v1/data')).json()).collections.episodes.find((row: { id: string }) => row.id === episodeId);
     await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المساعد', exact: true }).click();
     const dialog = producer.page.getByRole('region', { name: 'المحادثة مع المساعد' });
+    await expect(producer.page.getByRole('button', { name: 'العودة للمراجعة' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'أسئلة المقابلة' }).click();
     await dialog.getByRole('textbox', { name: 'طلبك للمساعد' }).fill('ما الأسئلة المناسبة عن التنسيق الميداني؟');
     await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
@@ -124,6 +125,9 @@ test('editors and producers have independent preparation screens and can resume 
     await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
     await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toHaveCount(2);
     expect(requests[1].content).toEqual(expect.stringContaining('تنظيم العمل بين المراسلين'));
+    if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
+      await dialog.screenshot({ path: info.outputPath('studio-conversation-390.png'), animations: 'disabled' });
+    }
     const episodeAfter = (await (await admin.page.request.get('/api/v1/data')).json()).collections.episodes.find((row: { id: string }) => row.id === episodeId);
     expect(episodeAfter).toEqual(episodeBefore);
     await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المراجعة', exact: true }).click();

@@ -205,10 +205,12 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           <p className="text-sm text-slate-600">{newsroom ? 'تابع الأخبار الجاري إعدادها وراجع النص ومصادره.' : 'تابع إعداد الحلقات من موجز الحلقة إلى الأسئلة والرانداون.'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canStartConversation && <button type="button" className={button + ' hidden lg:inline-flex'} aria-pressed={activePanel === 'assistant'}
-            onClick={() => openPanel(activePanel === 'assistant' ? 'record' : 'assistant')}>
-            <MessageSquareText size={17} aria-hidden="true" />{activePanel === 'assistant' ? 'العودة للمراجعة' : 'تحدث مع المساعد'}
-          </button>}
+          {canStartConversation && <div className="hidden lg:block">
+            <button type="button" className={button} aria-pressed={activePanel === 'assistant'}
+              onClick={() => openPanel(activePanel === 'assistant' ? 'record' : 'assistant')}>
+              <MessageSquareText size={17} aria-hidden="true" />{activePanel === 'assistant' ? 'العودة للمراجعة' : 'تحدث مع المساعد'}
+            </button>
+          </div>}
           {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', button)}
         </div>
       </header>
