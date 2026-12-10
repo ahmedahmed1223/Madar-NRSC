@@ -45,6 +45,7 @@ import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { checkOpenAiConnection } from './aiProviderConnectionCheck';
+import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
@@ -1137,6 +1138,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       res.json({ success: true, data: { sent: 1 } });
     })
   );
+
+  if (config.aiProviderCatalogEnabled) app.use('/api/v1/admin/ai/providers', aiProviderCatalogRouter(db, config));
 
   // Administrative, explicitly enabled connection probe, separate from editorial generation.
   const aiConnectionCheckLimiter = createRateLimiter({

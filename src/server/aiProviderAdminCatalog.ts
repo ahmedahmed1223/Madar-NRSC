@@ -26,8 +26,8 @@ function allowed(auth: Actor): boolean {
     (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') && auth.can('system.settings');
 }
 
-/** Dormant server projection. Its caller must supply a current authenticated context.
- * No mount, persistence, decryption, health check or new provider adapter is part of this catalog.
+/** Safe provider projection. Its caller supplies a current authenticated context.
+ * This projection inspects configured presence and encryption availability.
  */
 export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage: StorageAvailability, filter: unknown = {}) {
   if (!allowed(auth)) return { kind: 'forbidden' as const };
