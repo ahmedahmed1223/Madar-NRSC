@@ -96,17 +96,19 @@ async function readReport(db: NewsroomDatabase, initial: AuthContext, dates: z.i
   }
 }
 
-export function aiAdminUsageRouter(db: NewsroomDatabase) {
+export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean) {
   const router = Router();
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  const guard = [requireAuth, requirePermission(AI_USAGE_REPORT_PERMISSION)];
-  router.get('/availability', ...guard, (req, res) => {
-    if (!authorizeReport(db, req.auth!)) return res.status(403).json(accessDenied);
-    return res.json({ success: true, data: { available: true } });
+  router.get('/availability', requireAuth, (req, res) => {
+    const available = enabled && authorizeReport(db, req.auth!) !== null;
+    return res.json({ success: true, data: { available } });
   });
+  if (!enabled) return router;
+
+  const guard = [requireAuth, requirePermission(AI_USAGE_REPORT_PERMISSION)];
   router.get('/', ...guard, async (req, res) => {
     const filter = filters.safeParse(req.query);
     const dates = filter.success ? filter.data : null;

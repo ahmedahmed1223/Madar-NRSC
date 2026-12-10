@@ -59,7 +59,8 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
       expect(availability.status()).toBe(200);
       expect((await page.request.get(endpoint + '?from=2026-12-08&until=2026-12-10')).status()).toBe(200);
     } else {
-      expect(availability.status()).toBe(404);
+      expect(availability.status()).toBe(200);
+      expect(await availability.json()).toEqual({ success: true, data: { available: false } });
       await page.route('**' + endpoint + '/availability', route => route.fulfill({ json: { data: { available: true } } }));
     }
     await page.route(url => url.pathname === endpoint, async route => {

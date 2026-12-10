@@ -191,14 +191,18 @@ it('checks the current session again before querying immutable facts', async () 
 
 const adminEndpoint = AI_USAGE_REPORT_ENDPOINT;
 const availabilityEndpoint = adminEndpoint + '/availability';
+const unavailableReport = { success: true, data: { available: false } };
 
 it('keeps the administrative aggregate opt-in, separately from personal metering', async () => {
   for (const [enabled, adminEnabled] of [[true, false], [false, true]]) {
     const server = await fixture(enabled, adminEnabled);
     try {
       const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+      await request(server.app).get(availabilityEndpoint).expect(401);
       await admin.get(adminEndpoint + period).expect(404);
-      await admin.get(availabilityEndpoint).expect(404);
+      await admin.post(AI_USAGE_CSV_ENDPOINT).set('X-NRCS-Client', 'web').send({}).expect(404);
+      const availability = await admin.get(availabilityEndpoint).expect(200, unavailableReport);
+      expect(availability.headers['cache-control']).toBe('no-store');
     } finally { server.close(); }
   }
 });
@@ -336,7 +340,7 @@ it('edits the dedicated reader grant in the versioned permission editor and enfo
         .send({ version: snapshot.version, kind: 'role', id: roleId, permissions }).expect(200);
     };
     await report().expect(403);
-    await available().expect(403);
+    await available().expect(200, unavailableReport);
     await setPermission([AI_USAGE_REPORT_PERMISSION]);
     expect((await reader.get('/api/v1/auth/me').expect(200)).body.permissions).toEqual([AI_USAGE_REPORT_PERMISSION]);
     expect((await available().expect(200)).headers['cache-control']).toBe('no-store');
@@ -349,7 +353,7 @@ it('edits the dedicated reader grant in the versioned permission editor and enfo
 
     const current = db.getRow('roles', roleId)!;
     db.writeRow('roles', roleId, { ...current.d, screens: ['news'] }, current.p, null);
-    await available().expect(403);
+    await available().expect(200, unavailableReport);
     await report().expect(403);
     db.writeRow('roles', roleId, current.d, current.p, null);
 
@@ -359,7 +363,7 @@ it('edits the dedicated reader grant in the versioned permission editor and enfo
         { stationId: 'gaza', departmentId: 'newsroom', mode: 'disabled' },
       ] },
     } }, settings.p, null);
-    await available().expect(403);
+    await available().expect(200, unavailableReport);
     await report().expect(403);
     db.writeRow('settings', 'singleton', settings.d, settings.p, null);
     await report().expect(200);
@@ -379,7 +383,7 @@ it('edits the dedicated reader grant in the versioned permission editor and enfo
       expect(pause).toHaveBeenCalledOnce();
       expect(revoked.body.data).toBeUndefined();
     } finally { pause.mockRestore(); }
-    await available().expect(403);
+    await available().expect(200, unavailableReport);
     await report().expect(403);
   } finally { server.close(); }
 });
@@ -396,7 +400,7 @@ it('requires a Reports screen even for a custom administrator with the grant and
       stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
     const admin = await loginAgent(app, row.d.email);
     await admin.get('/api/v1/admin/runtime').expect(200);
-    await admin.get(availabilityEndpoint).expect(403);
+    await admin.get(availabilityEndpoint).expect(200, unavailableReport);
     await admin.get(adminEndpoint + period).expect(403);
   } finally { server.close(); }
 });
