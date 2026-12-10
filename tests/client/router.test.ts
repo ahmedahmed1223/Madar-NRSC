@@ -64,6 +64,33 @@ describe('screen ⇄ address mapping', () => {
     expect(parsePath('/episodes/ep-2/segments/segment-1/other')).toEqual({ view: 'episodes', id: 'ep-2' });
     expect(routeToPath({ ...episode, episodeSegmentId: '../private' })).toBe('/episodes/ep-2');
   });
+  it('round-trips supported episode stages as routing state without changing segment links', () => {
+    const episode = { nav: 'episode-workspace', episodeId: 'ep-102' };
+    for (const stage of ['plan', 'rundown', 'questions', 'guests', 'script'] as const) {
+      const path = routeToPath({ ...episode, episodeStage: stage });
+      expect(path).toBe('/episodes/ep-102?stage=' + stage);
+      expect(parsePath(path + '&view=compact#heading')).toEqual({ view: 'episodes', id: 'ep-102', episodeStage: stage });
+      expect(sameScreenAddress(path, '/episodes/ep-102')).toBe(false);
+      expect(sameScreenAddress(path, path + '&view=compact#heading')).toBe(true);
+    }
+    expect(sameScreenAddress('/episodes/ep-102?stage=guests', '/episodes/ep-102?stage=script')).toBe(false);
+    expect(parsePath('/episodes/ep-102/segments/seg-1?stage=script')).toEqual({
+      view: 'episodes', id: 'ep-102', episodeSegmentId: 'seg-1',
+    });
+    expect(routeToPath({ ...episode, episodeStage: 'script', episodeSegmentId: 'seg-1' })).toBe('/episodes/ep-102/segments/seg-1');
+  });
+
+  it('ignores unsupported, duplicate, and misplaced episode stages', () => {
+    const ordinaryEpisode = { view: 'episodes', id: 'ep-102' };
+    expect(parsePath('/episodes/ep-102?stage=notes')).toEqual(ordinaryEpisode);
+    expect(parsePath('/episodes/ep-102?stage=SCRIPT')).toEqual(ordinaryEpisode);
+    expect(parsePath('/episodes/ep-102?stage=script&stage=plan')).toEqual(ordinaryEpisode);
+    expect(parsePath('/episodes/ep-102/not-a-stage?stage=questions')).toEqual(ordinaryEpisode);
+    expect(parsePath('/episodes/%2Fprivate?stage=questions')).toEqual({ view: 'episodes', id: '/private' });
+    expect(parsePath('/episodes?program=prg-1&stage=questions')).toEqual({ view: 'episodes', id: null, episodeProgramId: 'prg-1' });
+    expect(parsePath('/tasks?stage=guests')).toEqual({ view: 'tasks', id: null });
+  });
+
   it('keeps the handover tab in the roster deep link', () => {
     expect(routeToPath({ nav: 'roster', focusId: 'handover' })).toBe('/roster/handover');
     expect(parsePath('/roster/handover')).toEqual({ view: 'roster', id: 'handover' });

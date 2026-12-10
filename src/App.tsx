@@ -58,7 +58,7 @@ import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsMod
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
 import { matchPersonalKeyboard, personalKeyboardLabel } from './shared/personalKeyboard';
 import { usePersonalKeyboard } from './hooks/usePersonalKeyboard';
-import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type WorkQueue } from './services/router';
+import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type EpisodeStage, type EpisodeWorkspaceRoute, type WorkQueue } from './services/router';
 import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type NewsDraftRef } from './services/newsWorkspace';
 import { newId } from './shared/ids';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
@@ -258,7 +258,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [newNewsStoryId, setNewNewsStoryId] = useState<string | null>(null);
   const [editProgramId, setEditProgramId] = useState<string | null>(null);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(null);
-  const [episodeSegmentId, setEpisodeSegmentId] = useState<string>();
+  const [episodeRoute, setEpisodeRoute] = useState<EpisodeWorkspaceRoute>({});
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null);
   const [filterProgramId, setFilterProgramId] = useState<string | null>(null);
   // Some child views read smaller collections directly from the store on render.
@@ -483,7 +483,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (view === 'episodes' && !id) setFilterProgramId(route.episodeProgramId || null);
     if (view === 'on-air') setOnAirShowId(id);
     if (view === 'studio-screen') setStudioEpisodeId(id);
-    if (view === 'episodes' && id) handleSelectEpisode(id, route.episodeSegmentId);
+    if (view === 'episodes' && id) handleSelectEpisode(id, route.episodeSegmentId, route.episodeStage);
     else if (view === 'bulletins') openBulletin(id, route.bulletinStoryId);
     else if (view === 'news' && id === 'new') {
       const draft = route.newsDraftId ? getWorkspaceDrafts().find(item => item.id === route.newsDraftId) : undefined;
@@ -727,9 +727,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleSelectEpisode = (episodeId: string, segmentId?: string) => {
+  const handleSelectEpisode = (episodeId: string, episodeSegmentId?: string, episodeStage?: EpisodeStage) => {
     setSelectedEpisodeId(episodeId);
-    setEpisodeSegmentId(segmentId);
+    setEpisodeRoute({ episodeStage, episodeSegmentId });
     setActiveNav('episode-workspace');
   };
 
@@ -880,7 +880,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     newsBreaking: newBreaking,
     newsDraftId: workspaceDraftAllowed ? workspaceDraftId : undefined,
     episodeId: selectedEpisodeId,
-    episodeSegmentId,
+    ...episodeRoute,
     programId: selectedProgramId,
     bulletinId: activeBulletinId,
     bulletinStoryId,
@@ -1367,7 +1367,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               <EpisodeWorkspaceView
                 key={activeEpisode.id}
                 episode={activeEpisode}
-                initialSegmentId={episodeSegmentId}
+                route={episodeRoute}
+                onStageChange={episodeStage => {
+                  const next = { episodeStage };
+                  setEpisodeRoute(next);
+                  return next;
+                }}
                 allGuests={guests}
                 allNews={newsList}
                 currentUser={currentUser}

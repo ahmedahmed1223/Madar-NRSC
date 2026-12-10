@@ -25,6 +25,7 @@ import { RbacService } from '../services/rbacService';
 import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore} from 'react';
 import { CalendarPlus, ArrowRight, FileText, Clock, Tv, Save, X, Copy, Check, Lock, Edit2, Radio, Download } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
+import type { EpisodeStage, EpisodeWorkspaceRoute } from '../services/router';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
@@ -56,17 +57,33 @@ interface EpisodeWorkspaceViewProps {
   onBack: () => void;
   onOpenNews?: (id: string) => void;
   onOpenRequests?: (segmentId: string) => void;
-  initialSegmentId?: string;
+  route: EpisodeWorkspaceRoute;
+  onStageChange: (stage: EpisodeStage) => EpisodeWorkspaceRoute;
 }
 
 const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
 
 export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = (props) => {
-  const { currentUser, episode } = props;
+  const { currentUser, episode, route, onStageChange } = props;
   const userId = currentUser.id;
   const entry = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceEntryScope(userId), () => null);
   const [openedEntry] = useState(entry);
-  const [activeTab, setActiveTab] = useState<EpisodePreparationTab>('PLAN');
+  // The notes tab is local to the current episode address.
+  const [notesRoute, setNotesRoute] = useState<EpisodeWorkspaceRoute>();
+  const segmentId = route.episodeSegmentId;
+  const linkedSegment = segmentId && ENTITY_ID_PATTERN.test(segmentId) ? episode.rundown?.find(segment => segment.id === segmentId) : undefined;
+  const stageTab = (route.episodeStage ?? 'plan').toUpperCase() as Uppercase<EpisodeStage>;
+  const activeTab: EpisodePreparationTab = notesRoute === route ? 'NOTES' : linkedSegment ? 'RUNDOWN' : stageTab;
+
+  const setActiveTab = (tab: EpisodePreparationTab) => {
+    if (tab === 'NOTES') {
+      setNotesRoute(route);
+    } else if (tab !== activeTab || segmentId) {
+      setNotesRoute(undefined);
+      return onStageChange(tab.toLowerCase() as EpisodeStage);
+    }
+    return route;
+  };
   const dbId = dataStore.workspaceDatabase(userId);
 
   const entryIsCurrent = useCallback(
@@ -94,7 +111,8 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = (props)
   // A role downgrade retires already hydrated form state and dialogs, not the lease
   // or selected tab. The reader remount starts with the authorized server row.
   return <EpisodeWorkspaceContent {...props} key={mayEditEpisode ? 'editor' : 'reader'}
-    lock={lock} entryIsCurrent={entryIsCurrent} draftPrefix={draftPrefix} activeTab={activeTab} setActiveTab={setActiveTab} />;
+    lock={lock} entryIsCurrent={entryIsCurrent} draftPrefix={draftPrefix}
+    activeTab={activeTab} setActiveTab={setActiveTab} linkedSegment={linkedSegment} />;
 };
 
 const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
@@ -102,7 +120,8 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   entryIsCurrent: () => boolean;
   draftPrefix: string;
   activeTab: EpisodePreparationTab;
-  setActiveTab: React.Dispatch<React.SetStateAction<EpisodePreparationTab>>;
+  setActiveTab: (tab: EpisodePreparationTab) => EpisodeWorkspaceRoute;
+  linkedSegment?: RundownSegment;
 }> = ({
   episode,
   allGuests,
@@ -113,7 +132,8 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   onBack,
   onOpenNews,
   onOpenRequests,
-  initialSegmentId,
+  route,
+  linkedSegment,
   lock,
   entryIsCurrent,
   draftPrefix,
@@ -179,20 +199,18 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   const timingGap = slotSeconds ? knownSeconds - slotSeconds : 0;
   const outsideTolerance = !!slotSeconds && Math.abs(timingGap) > Math.max(60, slotSeconds * 0.05);
   const [showBlockers, setShowBlockers] = useState(false);
-  const [focusSegment, setFocusSegment] = useState<{ id: string; key: string; sequence: number } | undefined>();
-  const linkedSegment = initialSegmentId && ENTITY_ID_PATTERN.test(initialSegmentId) ? episode.rundown?.find(segment => segment.id === initialSegmentId) : undefined;
+  const [segmentFocus, setSegmentFocus] = useState<{ route: EpisodeWorkspaceRoute; id: string; key: string; sequence: number }>();
+  const focusSegment = segmentFocus?.route === route ? segmentFocus : undefined;
+  const initialSegmentId = route.episodeSegmentId;
   useEffect(() => {
-    if (!initialSegmentId || !linkedSegment) {
-      setFocusSegment(previous => previous?.key === 'link' ? undefined : previous);
-      return;
+    if (initialSegmentId && linkedSegment) {
+      setSegmentFocus({ route, id: initialSegmentId, key: 'link', sequence: Date.now() });
     }
-    setActiveTab('RUNDOWN');
-    setFocusSegment({ id: initialSegmentId, key: 'link', sequence: Date.now() });
-  }, [episode.id, initialSegmentId, !!linkedSegment]);
+  }, [route, initialSegmentId, !!linkedSegment]);
   const resolveBlocker = (blocker: typeof readiness.blockers[number]) => {
     if (blocker.key.startsWith('req:')) { onOpenRequests?.(blocker.segmentId); return; }
-    setFocusSegment({ id: blocker.segmentId, key: blocker.key, sequence: Date.now() });
-    setActiveTab(blocker.key === 'guest' ? 'GUESTS' : blocker.key === 'questions' ? 'QUESTIONS' : 'RUNDOWN');
+    const target = setActiveTab(blocker.key === 'guest' ? 'GUESTS' : blocker.key === 'questions' ? 'QUESTIONS' : 'RUNDOWN');
+    setSegmentFocus({ route: target, id: blocker.segmentId, key: blocker.key, sequence: Date.now() });
   };
   useEffect(() => {
     if (!focusSegment || activeTab !== 'GUESTS') return;
