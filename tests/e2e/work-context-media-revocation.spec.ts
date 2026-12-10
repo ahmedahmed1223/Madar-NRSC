@@ -76,8 +76,9 @@ for (const width of [390, 1440]) {
       });
       const initialPartialBody = await initialPartial.json();
       expect(initialPartialBody.results[0].ok, JSON.stringify(initialPartialBody.results)).toBe(true);
-      const attachment = editor.page.getByRole('link', { name: 'فتح الملف', exact: true });
-      await expect(editor.page.getByText('W09 attachment title must disappear', { exact: true })).toBeVisible();
+      const libraryMaterials = editor.page.getByRole('region', { name: 'المواد والروابط' });
+      const attachment = libraryMaterials.getByRole('link', { name: 'فتح الملف', exact: true });
+      await expect(libraryMaterials.getByText('W09 attachment title must disappear', { exact: true })).toBeVisible();
       await expect(attachment).toHaveAttribute('href', uploadUrl);
       const before = await editor.page.request.get(uploadUrl);
       expect(before.status()).toBe(200);
