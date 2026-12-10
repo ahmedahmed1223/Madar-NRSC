@@ -1,5 +1,7 @@
 export const AI_USAGE_REPORT_PERMISSION = 'reports.ai_usage_read';
+export const AI_USAGE_EXPORT_PERMISSION = 'reports.ai_usage_export';
 export const AI_USAGE_REPORT_ENDPOINT = '/api/v1/reports/ai-usage';
+export const AI_USAGE_CSV_ENDPOINT = AI_USAGE_REPORT_ENDPOINT + '/export.csv';
 export const AI_USAGE_MAX_DAYS = 31;
 export const AI_ATTEMPT_OUTCOMES = {
   completed: 'success',
@@ -50,6 +52,10 @@ interface UsageTotals {
     unknown: number;
     byCurrency: { currency: string; actual: CostTotal; estimated: CostTotal }[];
   };
+}
+
+export function aiUsageCsvFilename({ from, until }: Pick<AiAdminUsageReport, 'from' | 'until'>): string {
+  return 'madar-ai-usage-' + from + '-' + until + '.csv';
 }
 
 export interface AiAdminUsageReport {

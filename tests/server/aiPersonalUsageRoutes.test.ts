@@ -5,7 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import { Client } from 'pg';
 import request from 'supertest';
-import { AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION } from '../../src/shared/aiAdminUsageReport';
+import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION } from '../../src/shared/aiAdminUsageReport';
+import { departmentsOf } from '../../src/shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
 import { recordAiUsageAttempt, type AiAttemptDatabase, type AiAttemptSql } from '../../src/server/aiUsageAttemptRecording';
@@ -548,4 +549,131 @@ it('classifies trustworthy connector signals, preserves uncertain reservations, 
     expect((await editor.get(endpoint + dates).expect(200)).body.data.totals.classifications).toEqual(classifications);
     expect(aggregated.text).not.toMatch(/private|modelId|attemptId|raw provider|httpStatus/);
   } finally { clock.mockRestore(); vi.unstubAllGlobals(); server.close(); }
+});
+
+
+it('exports exactly the viewed, scoped report as private CSV and rechecks the separate grant after reading', async () => {
+  const server = await fixture(true, true);
+  const ledger = await recordedLedger(server);
+  const noOutbound = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('CSV fixture forbids outbound requests'));
+  try {
+    const { db, app } = server;
+    const roleId = 'usage-exporter-fixture';
+    const exportOnly = 'usage-export-only-fixture';
+    const screens = ['reports'];
+    const template = { ...DEFAULT_ROLE_DEFINITIONS[0], isSystemRole: false, screens };
+    db.writeRow('roles', roleId, { ...template, id: roleId, roleCode: 'USAGE_EXPORTER', permissions: [AI_USAGE_REPORT_PERMISSION] }, 300, null);
+    db.writeRow('roles', exportOnly, { ...template, id: exportOnly, roleCode: 'USAGE_EXPORT_WITHOUT_READ', permissions: [AI_USAGE_EXPORT_PERMISSION] }, 301, null);
+
+    const stationName = ' \u202e=1+1';
+    const departmentName = '\t＋1+1';
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d,
+      stations: [{ id: 'gaza', name: stationName }, { id: 'beirut', name: 'بيروت' }],
+      departments: departmentsOf(settings.d).map(d => d.id === 'newsroom' ? { ...d, name: departmentName } : d),
+    }, settings.p, null);
+    for (const [id, customRoleId] of [['usr-1', undefined], ['usr-2', roleId], ['usr-3', exportOnly]] as const) {
+      const row = db.getRow('users', id)!;
+      db.writeRow('users', row.id, { ...row.d, customRoleId, stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
+    }
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const reader = await loginAgent(app, 'editor@akhbar.tv');
+    const exportWithoutRead = await loginAgent(app, 'journalist@akhbar.tv');
+    const setPermission = async (permissions: string[]) => {
+      const snapshot = (await admin.get('/api/v1/admin/permissions').expect(200)).body.data;
+      await admin.put('/api/v1/admin/permissions').set('X-NRCS-Client', 'web')
+        .send({ version: snapshot.version, kind: 'role', id: roleId, permissions }).expect(200);
+    };
+    const dates = { from: '2026-12-08', until: '2026-12-10' };
+    const reportUrl = adminEndpoint + period;
+    const add = async (record: AiUsageAttempt) => {
+      const fact = { ...record, databaseId: db.dbId, promptText: 'csv-private-source-text' };
+      expect(await recordAiUsageAttempt(ledger.store, { ...fact, active: true }, fact)).toEqual({ kind: 'recorded' });
+    };
+    const base: AiUsageAttempt = {
+      requestId: 'export-private-request', attemptId: 'export-private-attempt', actorId: 'usr-2',
+      stationId: 'gaza', departmentId: 'newsroom', provider: 'openai', modelId: 'csv-private-model', feature: 'csv-private-feature',
+      at: Date.parse('2026-12-09T12:00:00Z'), outcome: 'success', classification: 'completed',
+      usage: { input: Number.MAX_SAFE_INTEGER }, latencyMs: 12, cost: { kind: 'actual', amount: '12345.123456789012', currency: 'USD' },
+    };
+    await add(base);
+    await add({ ...base, requestId: 'estimated-request', attemptId: 'estimated-attempt', provider: 'openrouter',
+      classification: 'valid-empty', usage: { input: 3, output: 0 }, latencyMs: 45,
+      cost: { kind: 'estimated', amount: '0.000000000056', currency: 'EUR', priceRef: 'csv-private-price', pricedAt: base.at } });
+    await add({ ...base, requestId: 'unclassified-request', attemptId: 'unclassified-attempt', provider: 'openrouter',
+      outcome: 'unknown', classification: undefined, usage: {}, latencyMs: undefined, cost: { kind: 'unknown' } });
+    await add({ ...base, requestId: 'out-of-scope-request', attemptId: 'out-of-scope-attempt', stationId: 'beirut',
+      cost: { kind: 'actual', amount: '975311331', currency: 'USD' } });
+
+    const requestCsv = (account: typeof admin, fingerprint: string, filters: Record<string, string> = {}) => account
+      .post(AI_USAGE_CSV_ENDPOINT).set('X-NRCS-Client', 'web').send({ ...dates, fingerprint, ...filters });
+    const adminView = (await admin.get(reportUrl).expect(200)).body;
+    expect(adminView.exportFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect((await reader.get(reportUrl).expect(200)).body.exportFingerprint).toBeUndefined();
+    await requestCsv(reader, adminView.exportFingerprint).expect(403);
+    await requestCsv(exportWithoutRead, adminView.exportFingerprint).expect(403);
+    await exportWithoutRead.get(reportUrl).expect(403);
+    await setPermission([AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION]);
+    const visible = (await reader.get(reportUrl).expect(200)).body;
+    expect(visible.data).toEqual(adminView.data);
+    expect(visible.exportFingerprint).not.toBe(adminView.exportFingerprint);
+    await requestCsv(reader, adminView.exportFingerprint).expect(409);
+    await requestCsv(reader, visible.exportFingerprint, { departmentId: 'production' }).expect(403);
+    await requestCsv(reader, visible.exportFingerprint, { stationId: 'beirut' }).expect(403);
+    await requestCsv(reader, visible.exportFingerprint, { until: '2027-01-20' }).expect(400);
+
+    const rev = db.currentRev();
+    const response = await requestCsv(reader, visible.exportFingerprint).buffer(true).expect(200);
+    expect(db.currentRev()).toBe(rev);
+    expect(response.headers['content-type']).toBe('text/csv; charset=utf-8');
+    expect(response.headers['content-disposition']).toBe('attachment; filename="madar-ai-usage-2026-12-08-2026-12-10.csv"');
+    expect(response.headers['cache-control']).toBe('private, no-store, max-age=0');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    const csv = response.text;
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    const [header, ...rows] = csv.slice(1).split('\r\n').map(line =>
+      [...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(match => match[1].replace(/""/g, '"')));
+    expect(header).toEqual([
+      'coverage', 'from_utc_inclusive', 'until_utc_exclusive', 'station', 'department',
+      'scope', 'provider', 'metric', 'currency', 'value', 'known_attempts', 'unknown_attempts',
+    ]);
+    expect(rows.every(row => row[0] === visible.data.coverage && row[1] === dates.from && row[2] === dates.until &&
+      row[3] === "'" + stationName && row[4] === "'" + departmentName)).toBe(true);
+    const metric = (name: string, currency = '', provider = '') =>
+      rows.find(row => row[7] === name && row[8] === currency && row[6] === provider)?.slice(9);
+    expect(metric('attempts')).toEqual(['3', '', '']);
+    expect(metric('cost.actual', 'USD')).toEqual(['12345.123456789012', '1', '']);
+    expect(metric('cost.actual', 'EUR')).toEqual(['', '0', '']);
+    expect(metric('cost.estimated', 'EUR')).toEqual(['0.000000000056', '1', '']);
+    expect(metric('cost.unknown_attempts')).toEqual(['1', '', '']);
+    expect(metric('tokens.input')).toEqual(['9007199254740994', '2', '1']);
+    expect(metric('tokens.output')).toEqual(['0', '1', '2']);
+    expect(metric('tokens.total')).toEqual(['', '0', '3']);
+    expect(metric('latency.p95_ms')).toEqual(['45', '2', '1']);
+    expect(metric('classifications.unclassified')).toEqual(['1', '', '']);
+    expect(metric('classifications.valid-empty', '', 'openrouter')).toEqual(['1', '', '']);
+    expect(csv).not.toMatch(/csv-private|export-private|out-of-scope|975311331|بيروت|usr-2/);
+
+    await add({ ...base, requestId: 'new-request', attemptId: 'new-attempt' });
+    const stale = await requestCsv(reader, visible.exportFingerprint).expect(409);
+    expect(stale.body.code).toBe('AI_USAGE_REPORT_CHANGED');
+    expect(stale.headers['content-disposition']).toBeUndefined();
+
+    const fresh = (await reader.get(reportUrl).expect(200)).body;
+    const read = db.readAiAdminUsageFacts.bind(db);
+    const revoke = vi.spyOn(db, 'readAiAdminUsageFacts').mockImplementationOnce(async (...args) => {
+      expect(args[4]).toBe(5001);
+      const result = await read(...args);
+      await setPermission([AI_USAGE_REPORT_PERMISSION]);
+      return result;
+    });
+    try {
+      const denied = await requestCsv(reader, fresh.exportFingerprint).expect(403);
+      expect(revoke).toHaveBeenCalledOnce();
+      expect(denied.headers['content-disposition']).toBeUndefined();
+      expect(denied.text).not.toMatch(/12345|9007199|csv-private/);
+    } finally { revoke.mockRestore(); }
+    expect((await reader.get(reportUrl).expect(200)).body.exportFingerprint).toBeUndefined();
+    expect(noOutbound).not.toHaveBeenCalled();
+  } finally { noOutbound.mockRestore(); await ledger.close(); server.close(); }
 });

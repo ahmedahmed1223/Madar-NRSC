@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { expect, test } from '@playwright/test';
-import { AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION, type AiAdminUsageReport } from '../../src/shared/aiAdminUsageReport';
+import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_ENDPOINT, AI_USAGE_REPORT_PERMISSION, type AiAdminUsageReport } from '../../src/shared/aiAdminUsageReport';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { openNav, signIn } from './helpers';
 
@@ -90,6 +90,7 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
     await run.focus();
     await page.keyboard.press('Enter');
     await expect(panel.getByText('غزة · غرفة التحرير')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'تصدير CSV' })).toHaveCount(0);
     await expect(panel.getByRole('row', { name: 'USD 0 غير متاح' })).toBeVisible();
     await expect(panel.getByText('0.000000000017', { exact: true })).toBeVisible();
     await panel.getByText('المحاولات حسب المزوّد', { exact: true }).click();
@@ -143,6 +144,79 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
     await expect(panel.getByText('private-mock-diagnostic')).toHaveCount(0);
     expect(requests).toBe(3);
     expect(legacyReads).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await delegated?.close(); await admin.close(); }
+});
+
+
+test('downloads the current scoped CSV and refuses a previously offered download after revocation', async ({ browser }, info) => {
+  test.skip(process.env.AI_ADMIN_USAGE_REPORT_ENABLED !== 'true' || process.env.AI_PERSONAL_USAGE_SUMMARY_ENABLED !== 'true',
+    'Exercise the native local export route only with the report and ledger fixture enabled.');
+  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  let delegated: Awaited<ReturnType<typeof signIn>> | undefined;
+  try {
+    const roleId = 'usage-export-browser-role';
+    const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+    const reader = collections.users.find((row: { id: string }) => row.id === 'usr-3');
+    const role = { ...DEFAULT_ROLE_DEFINITIONS[0], id: roleId, roleCode: 'USAGE_EXPORT_BROWSER', isSystemRole: false,
+      screens: ['reports'], permissions: [AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION] };
+    const headers = { 'X-NRCS-Client': 'web' };
+    const created = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'roles', id: roleId, op: 'upsert', d: role },
+      { c: 'users', id: reader.id, op: 'upsert', baseV: reader.v, d: {
+        ...reader.d, stationId: 'gaza', departmentId: 'newsroom', customRoleId: roleId,
+      } },
+    ] } });
+    expect((await created.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
+
+    delegated = await signIn(browser, reader.d.email, { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    const { page, errors } = delegated;
+    await openNav(page, 'التقارير');
+    const panel = page.getByRole('region', { name: title });
+    await expect(panel).toBeVisible();
+    const dates = { from: '2026-12-08', until: '2026-12-10' };
+    await panel.getByLabel('من تاريخ').fill(dates.from);
+    await panel.getByLabel('حتى تاريخ (غير شامل)').fill(dates.until);
+    const exporter = panel.getByRole('button', { name: 'تصدير CSV' });
+    await expect(exporter).toHaveCount(0);
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === endpoint);
+    await panel.getByRole('button', { name: 'عرض التقرير' }).click();
+    const report = (await (await read).json());
+    expect(report.exportFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    await expect(exporter).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'تصدير تقرير CSV' })).toHaveCount(0);
+    await exporter.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('ai-usage-export-mobile.png') });
+
+    const post = page.waitForRequest(request => new URL(request.url()).pathname === AI_USAGE_CSV_ENDPOINT);
+    const downloading = page.waitForEvent('download');
+    await exporter.click();
+    expect((await post).postDataJSON()).toEqual({ ...dates, fingerprint: report.exportFingerprint });
+    const file = await downloading;
+    expect(file.suggestedFilename()).toBe('madar-ai-usage-2026-12-08-2026-12-10.csv');
+    const csv = readFileSync((await file.path())!, 'utf8');
+    expect(csv).toContain('"recorded-attempts-only","2026-12-08","2026-12-10"');
+    expect(csv).toContain('"attempts","","0"');
+    expect(csv).not.toContain(report.exportFingerprint);
+
+    let extraDownloads = 0;
+    page.on('download', () => extraDownloads++);
+    await page.route('**' + AI_USAGE_CSV_ENDPOINT, async route => {
+      const snapshot = (await (await admin.page.request.get('/api/v1/admin/permissions')).json()).data;
+      const policy = await admin.page.request.put('/api/v1/admin/permissions', { headers, data: {
+        version: snapshot.version, kind: 'role', id: roleId, permissions: [AI_USAGE_REPORT_PERMISSION],
+      } });
+      expect(policy.status()).toBe(200);
+      const response = await route.fetch();
+      expect(response.status()).toBe(403);
+      expect(response.headers()['content-disposition']).toBeUndefined();
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const denied = page.waitForResponse(response => new URL(response.url()).pathname === AI_USAGE_CSV_ENDPOINT);
+    await exporter.click();
+    expect((await denied).status()).toBe(403);
+    await expect(exporter).toHaveCount(0);
+    expect(extraDownloads).toBe(0);
     expect(errors).toEqual([]);
   } finally { await delegated?.close(); await admin.close(); }
 });

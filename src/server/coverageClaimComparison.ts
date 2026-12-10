@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { COVERAGE_CITATION_LIMIT, COVERAGE_QUOTE_LIMIT, type ClaimComparison, type ClaimComparisonCitation, type ClaimComparisonPrepared, type ClaimSourceOption } from '../shared/coverageClaimComparison';
 import { COVERAGE_REVIEW_ARTICLE_LIMIT } from '../shared/coverageResearch';
-import { recordedNewsDate } from '../shared/coverageSourceDate';
+import { recordedNewsDate, recordedWireDates } from '../shared/coverageSourceDate';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { coverageLinkedArticle, coverageRecordAccess, coverageWireForArticle } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
@@ -65,13 +65,9 @@ function sourceFor(db: NewsroomDatabase, access: Access, storyId: string, articl
   const title = label(wire.d.title);
   const excerpts = storedExcerpts(wire.d.summary, wire.d.title);
   if (source && title && excerpts.length) {
-    const recorded = recordedNewsDate(wire.d.publishedAt);
-    const retrieval = recordedNewsDate(wire.d.fetchedAt);
-    const manual = wire.d.manual === true;
-    // Undated or future-dated RSS items may use the retrieval timestamp as their stored publication time.
-    const date = !manual && recorded?.value === retrieval?.value ? undefined : recorded;
+    const { date, dateKind, retrievedAt } = recordedWireDates(wire.d);
     return { articleId, wireId: wire.id, version: wire.v, source, title, excerpts, date,
-      dateKind: manual ? 'observed' : 'published', retrievedAt: date ? undefined : retrieval };
+      dateKind, retrievedAt: date ? undefined : retrievedAt };
   }
 }
 

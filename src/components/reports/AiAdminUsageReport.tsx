@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AI_USAGE_MAX_DAYS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageWindow, type AiAdminUsageReport as UsageReport, type AiAttemptClassification } from '../../shared/aiAdminUsageReport';
-import { ApiError, apiFetch } from '../../services/http';
+import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_MAX_DAYS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageCsvFilename, aiUsageWindow, type AiAdminUsageReport as UsageReport, type AiAttemptClassification } from '../../shared/aiAdminUsageReport';
+import { ApiError, apiFetch, downloadReportFile } from '../../services/http';
 
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 const cell = 'border-b border-slate-200 px-2 py-2 text-start align-top';
@@ -141,18 +141,58 @@ function UsageResults({ report }: { report: UsageReport }) {
 type ReportState =
   | { kind: 'idle' | 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'loaded'; report: UsageReport };
+  | { kind: 'loaded'; report: UsageReport; exportFingerprint?: string };
 
 export function AiAdminUsageReport() {
   const [from, setFrom] = useState(() => isoDay(Date.now() - 6 * UTC_DAY_MS));
   const [until, setUntil] = useState(() => isoDay(Date.now() + UTC_DAY_MS));
   const [state, setState] = useState<ReportState>({ kind: 'idle' });
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const exportPending = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    pending.current?.abort();
+    exportPending.current?.abort();
+  }, []);
+
+  function cancelExport() {
+    exportPending.current?.abort();
+    exportPending.current = null;
+    setExporting(false);
+    setExportError('');
+  }
+
+  async function exportCsv({ report, exportFingerprint }: Extract<ReportState, { kind: 'loaded' }>) {
+    if (exportPending.current || !exportFingerprint) return;
+    const controller = new AbortController();
+    exportPending.current = controller;
+    setExportError('');
+    setExporting(true);
+    try {
+      await downloadReportFile(AI_USAGE_CSV_ENDPOINT, {
+        from: report.from, until: report.until, fingerprint: exportFingerprint,
+      }, aiUsageCsvFilename(report), controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof ApiError && (error.status === 403 || error.code === 'AI_USAGE_REPORT_CHANGED')) {
+        setState({ kind: 'loaded', report });
+        setExportError(error.status === 403
+          ? 'تصدير تقرير الاستخدام غير متاح ضمن صلاحيات حسابك.'
+          : 'تغيّر التقرير. حدّث العرض قبل تصدير CSV.');
+      } else setExportError('تعذّر تجهيز ملف CSV. جرّب تصدير التقرير مرة أخرى.');
+    } finally {
+      if (exportPending.current === controller) {
+        exportPending.current = null;
+        setExporting(false);
+      }
+    }
+  }
 
   async function load(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current) return;
+    cancelExport();
     if (!aiUsageWindow(from, until)) {
       setState({ kind: 'error', message: 'اختر تاريخ نهاية بعد البداية بفترة لا تتجاوز ٣١ يومًا.' });
       return;
@@ -162,10 +202,10 @@ export function AiAdminUsageReport() {
     setState({ kind: 'loading' });
     try {
       const params = new URLSearchParams({ from, until });
-      const { data } = await apiFetch<{ data: UsageReport }>(AI_USAGE_REPORT_ENDPOINT + '?' + params, {
-        cache: 'no-store', signal: controller.signal,
-      });
-      if (!controller.signal.aborted) setState({ kind: 'loaded', report: data });
+      const { data, exportFingerprint } = await apiFetch<{ data: UsageReport; exportFingerprint?: string }>(
+        AI_USAGE_REPORT_ENDPOINT + '?' + params, { cache: 'no-store', signal: controller.signal },
+      );
+      if (!controller.signal.aborted) setState({ kind: 'loaded', report: data, exportFingerprint });
     } catch (error) {
       const message = error instanceof ApiError && error.status === 403
         ? 'تقرير استخدام المساعد غير متاح ضمن صلاحيات حسابك أو نطاقه الحالي.'
@@ -176,7 +216,10 @@ export function AiAdminUsageReport() {
     }
   }
 
-  const reset = () => setState({ kind: 'idle' });
+  const reset = () => {
+    cancelExport();
+    setState({ kind: 'idle' });
+  };
   return <section aria-labelledby="ai-usage-title" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <div>
       <h2 id="ai-usage-title" className="text-base font-bold text-slate-900">{title}</h2>
@@ -202,6 +245,13 @@ export function AiAdminUsageReport() {
     </form>
     {state.kind === 'loading' && <p role="status" className="text-sm text-slate-700">جارٍ تحميل التقرير…</p>}
     {state.kind === 'error' && <p role="alert" className="text-sm text-rose-700">{state.message}</p>}
-    {state.kind === 'loaded' && <UsageResults report={state.report} />}
+    {state.kind === 'loaded' && <>
+      {state.exportFingerprint && <button type="button" disabled={exporting} onClick={() => void exportCsv(state)}
+        className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60">
+        {exporting ? 'جارٍ تجهيز CSV…' : 'تصدير CSV'}
+      </button>}
+      {exportError && <p role="alert" className="text-sm text-rose-700">{exportError}</p>}
+      <UsageResults report={state.report} />
+    </>}
   </section>;
 }

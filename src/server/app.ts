@@ -8,6 +8,7 @@ import { BusinessWriteError } from './postgres/businessCommands';
 import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
+import { episodeResearchRouter } from './episodeResearch';
 import { coverageResearchRouter } from './coverageResearch';
 import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
@@ -694,6 +695,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/news', newsDraftUndoRouter(db, sync));
   app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
   app.use('/api/v1/stories', coverageResearchRouter(db));
+  app.use('/api/v1/episodes', episodeResearchRouter(db));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
   app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));

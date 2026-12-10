@@ -5,6 +5,7 @@ import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
 import { StudioConversation } from '../components/preparation/StudioConversation';
 import { StudioIdeaBank, type IdeaProgrammeOption, type IdeaSeed } from '../components/preparation/StudioIdeaBank';
+import { EpisodeResearchPanel } from '../components/preparation/EpisodeResearchPanel';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
@@ -385,6 +386,8 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                   <Sparkles size={16} aria-hidden="true" />{label}
                 </button>)}
             </div>
+            {episode && canOpenSelected && <EpisodeResearchPanel key={episode.id}
+              episodeId={episode.id} userId={user.id} onNavigate={onNavigate} />}
             {!saved && <p className="text-xs text-slate-600">تُتاح اقتراحات المساعد بعد تأكيد حفظ السجل.</p>}
             {assistant?.id === selected.id && assistant.revision !== saved?.v && (
               <p role="status" className="text-sm text-slate-700">تغيّرت نسخة السجل. افتح المساعدة من جديد للنسخة الحالية.</p>
