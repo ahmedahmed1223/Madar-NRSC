@@ -130,14 +130,23 @@ it('limits one scheduled pass to 250 indexed rows without publishing newsroom re
 });
 
 const postgresUrl = process.env.POSTGRES_TEST_URL;
-it.skipIf(!postgresUrl)('settles and prunes on isolated PostgreSQL 19 through the scheduled writer', async () => {
+async function verifyRetentionPostgres() {
+  const url = new URL(postgresUrl!);
+  expect(['postgres:', 'postgresql:']).toContain(url.protocol);
+  expect(['127.0.0.1', 'localhost']).toContain(url.hostname);
+  expect(['/madar_ci', '/madar_compatibility']).toContain(url.pathname);
+  expect(url.search).toBe('');
   const probe = new Client({ connectionString: postgresUrl! });
   await probe.connect();
   try {
     const root = await probe.query<{ name: string; version: string }>(
       'SELECT current_database() AS name, current_setting(\'server_version_num\') AS version');
-    expect(root.rows[0]).toMatchObject({ name: 'madar_ci', version: expect.stringMatching(/^19/) });
+    expect(root.rows[0]).toMatchObject({ name: url.pathname.slice(1), version: expect.stringMatching(/^19\d{4}$/) });
   } finally { await probe.end(); }
+}
+
+it.skipIf(!postgresUrl)('settles and prunes on isolated PostgreSQL 19 through the scheduled writer', async () => {
+  await verifyRetentionPostgres();
 
   const schema = 'madar_usage_retention_' + randomBytes(6).toString('hex');
   const dataDir = mkdtempSync(path.join(os.tmpdir(), 'madar-ai-usage-pg-'));
@@ -173,6 +182,7 @@ it.skipIf(!postgresUrl)('settles and prunes on isolated PostgreSQL 19 through th
 });
 
 it.skipIf(!postgresUrl)('keeps ordinary saves intact while pruning a large PostgreSQL ledger in bounded batches', async () => {
+  await verifyRetentionPostgres();
   const server = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
   const sql = new Client({ connectionString: postgresUrl! });
   try {
