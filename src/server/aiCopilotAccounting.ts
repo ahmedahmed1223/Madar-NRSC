@@ -32,6 +32,7 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
           ...reserved,
           outcome: success ? 'success' as const : 'failure' as const,
           usage: measurement?.usage ?? {},
+          latencyMs: measurement?.latencyMs,
           cost: measurement?.cost ?? { kind: 'unknown' as const },
         };
         const written = await db.settleAiUsageAttempt(fence, reserved, { ...outcome, cost: estimateAiUsageCost(outcome, tariff) });

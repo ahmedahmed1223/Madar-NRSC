@@ -15,10 +15,18 @@ export function aiUsageWindow(from: string, until: string) {
 type TokenTotal = { sum: string | null; known: number; unknown: number };
 type CostTotal = { amount: string | null; attempts: number };
 
+export interface AiUsageLatency {
+  measured: number;
+  unmeasured: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
 interface UsageTotals {
   requests: number;
   attempts: number;
   outcomes: { success: number; failure: number; unknown: number };
+  latency?: AiUsageLatency;
   tokens: { input: TokenTotal; output: TokenTotal; total: TokenTotal };
   cost: {
     unknown: number;

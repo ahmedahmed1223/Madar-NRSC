@@ -23,6 +23,8 @@ export interface AiUsageAttempt {
   modelId: string;
   feature?: string;
   outcome: Outcome;
+  /** Server-observed completed response duration. Legacy and uncertain attempts omit it. */
+  latencyMs?: number;
   usage: Partial<Record<TokenField, number>>;
   cost: Cost;
 }
@@ -81,6 +83,7 @@ export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | n
       (row.stationId !== null && !validId(row.stationId)) || (row.departmentId !== null && !validId(row.departmentId)) ||
       !isProvider(row.provider) || !validModel(row.modelId) || (row.feature !== undefined && !validId(row.feature)) ||
       !outcomes.includes(row.outcome) ||
+      (row.latencyMs !== undefined && (!Number.isSafeInteger(row.latencyMs) || row.latencyMs < 0 || row.outcome === 'unknown')) ||
       !row.usage || typeof row.usage !== 'object' || Array.isArray(row.usage) || !row.cost) return null;
   const usage: AiUsageAttempt['usage'] = {};
   for (const field of tokenFields) {
@@ -103,12 +106,14 @@ export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | n
   }
   const { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model, outcome } = row;
   return { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model,
-    ...(row.feature === undefined ? {} : { feature: row.feature }), outcome, usage, cost };
+    ...(row.feature === undefined ? {} : { feature: row.feature }), outcome,
+    ...(row.latencyMs === undefined ? {} : { latencyMs: row.latencyMs }), usage, cost };
 }
 
 function totals(rows: readonly AiUsageAttempt[]) {
   const requests = new Set<string>();
   const outcomes = { success: 0, failure: 0, unknown: 0 };
+  const responseTimes: number[] = [];
   const tokens = { input: { sum: 0n, known: 0 }, output: { sum: 0n, known: 0 }, total: { sum: 0n, known: 0 } };
   type MoneyCell = { units: bigint; attempts: number };
   const currencies = new Map<string, Record<'actual' | 'estimated', MoneyCell>>();
@@ -116,6 +121,7 @@ function totals(rows: readonly AiUsageAttempt[]) {
   for (const row of rows) {
     requests.add(row.requestId);
     outcomes[row.outcome]++;
+    if (row.latencyMs !== undefined) responseTimes.push(row.latencyMs);
     for (const field of tokenFields) {
       const value = row.usage[field];
       if (value === undefined) continue;
@@ -134,8 +140,12 @@ function totals(rows: readonly AiUsageAttempt[]) {
   const tokenMetric = ({ sum, known }: { sum: bigint; known: number }) =>
     ({ sum: known ? sum.toString() : null, known, unknown: rows.length - known });
   const costMetric = ({ units, attempts }: MoneyCell) => ({ amount: attempts ? formatAiMoney(units) : null, attempts });
+  responseTimes.sort((a, b) => a - b);
+  const measured = responseTimes.length;
+  const percentile = (percent: number) => measured ? responseTimes[Math.ceil(measured * percent / 100) - 1] : null;
   return {
     requests: requests.size, attempts: rows.length, outcomes,
+    latency: { measured, unmeasured: rows.length - measured, p50Ms: percentile(50), p95Ms: percentile(95) },
     tokens: { input: tokenMetric(tokens.input), output: tokenMetric(tokens.output), total: tokenMetric(tokens.total) },
     cost: { unknown, byCurrency: [...currencies.keys()].sort().map(code => {
       const entry = currencies.get(code)!;
@@ -145,7 +155,7 @@ function totals(rows: readonly AiUsageAttempt[]) {
 }
 
 /**
- * Dormant reporting primitive. A trusted reader must supply a complete, bounded
+ * A trusted reader must supply a complete, bounded
  * snapshot and current server-derived scope. No capture, billing, or permission
  * grants live here. IDs, pricing references and user content never leave the reducer.
  * Dedup key is the app-generated attemptId, not a provider's request ID or a

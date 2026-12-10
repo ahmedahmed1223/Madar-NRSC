@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import { Client } from 'pg';
 import request from 'supertest';
@@ -16,7 +18,7 @@ const period = '?from=2026-12-08&until=2026-12-10';
 const optInPg = process.env.MADAR_AI_USAGE_READ_PG === '1';
 
 
-async function fixture(enabled = true, adminEnabled = false) {
+async function fixture(enabled = true, adminEnabled = false, env: Record<string, string> = {}) {
   if (optInPg) {
     const url = new URL(process.env.POSTGRES_TEST_URL!);
     assert.equal(url.hostname, '127.0.0.1');
@@ -37,6 +39,7 @@ async function fixture(enabled = true, adminEnabled = false) {
     ...(optInPg ? { DATABASE_ENGINE: 'postgresql' } : { DATABASE_ENGINE: 'sqlite' }),
     AI_PERSONAL_USAGE_SUMMARY_ENABLED: enabled ? 'true' : 'false',
     AI_ADMIN_USAGE_REPORT_ENABLED: adminEnabled ? 'true' : 'false',
+    ...env,
   });
 }
 
@@ -394,4 +397,79 @@ it('requires a Reports screen even for a custom administrator with the grant and
     await admin.get(availabilityEndpoint).expect(403);
     await admin.get(adminEndpoint + period).expect(403);
   } finally { server.close(); }
+});
+
+
+it('records latency only after a completed connector response and reports the same scoped rollup on both views', async () => {
+  const server = await fixture(true, true, {
+    OPENAI_API_KEY: 'latency-only-in-memory-key', OPENROUTER_API_KEY: 'usage-latency-test-fixture-key',
+  });
+  const expectedOpenAi = JSON.stringify({
+    status: 'completed', output: [{ type: 'message', id: 'msg_fixture_latency', role: 'assistant', content: [
+      { type: 'output_text', annotations: [], text: '{"suggestions":[{"title":"رد الاختبار الخاص","reason":"تجربة"}]}' },
+    ] }],
+  });
+  const fetch = vi.fn()
+    .mockImplementationOnce(async () => new Response(new ReadableStream({
+      async start(controller) {
+        // Resolve the headers immediately. The provider body completes later.
+        await delay(30);
+        controller.enqueue(new TextEncoder().encode(expectedOpenAi));
+        controller.close();
+      },
+    }), { headers: { 'Content-Type': 'application/json' } }))
+    .mockResolvedValueOnce(Response.json({
+      // The documented provider body is readable, but the Copilot rejects the truncated output.
+      choices: [{ finish_reason: 'length', message: { content: 'private raw truncated output' } }],
+    }))
+    .mockRejectedValueOnce(new TypeError('private transport failure'));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const { db, app } = server;
+    for (const id of ['usr-1', 'usr-2']) {
+      const row = db.getRow('users', id)!;
+      db.writeRow('users', id, { ...row.d, stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
+    }
+    const editor = await loginAgent(app, 'editor@akhbar.tv');
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const post = (provider: string, key = Date.now() + '.' + randomUUID()) => editor.post('/api/v1/ai/copilot')
+      .set('X-NRCS-Client', 'web').set('Idempotency-Key', key)
+      .send({ mode: 'IDEAS', provider, title: 'نص طلب قياس خاص' });
+    const key = Date.now() + '.' + randomUUID();
+    await post('openai', key).expect(200);
+    await post('openai', key).expect(409);
+    await post('openrouter').expect(502);
+    await post('openai').expect(502);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    const facts = db.readAiUsageFacts('["usr-2","gaza","newsroom"]', 4).map(row => JSON.parse(row.fact!) as AiUsageAttempt);
+    const successful = facts.find(row => row.outcome === 'success')!;
+    const failed = facts.find(row => row.outcome === 'failure')!;
+    const pending = facts.find(row => row.outcome === 'unknown')!;
+    for (const record of [successful, failed]) {
+      expect(Number.isSafeInteger(record.latencyMs)).toBe(true);
+      expect(record.latencyMs).toBeGreaterThanOrEqual(0);
+    }
+    expect(successful.latencyMs).toBeGreaterThanOrEqual(20);
+    expect(pending).not.toHaveProperty('latencyMs');
+    expect(JSON.stringify(facts)).not.toMatch(/latency-only-in-memory-key|نص طلب قياس خاص|رد الاختبار الخاص|private raw|private transport|msg_fixture_latency/);
+
+    const firstDay = new Date(Math.min(...facts.map(row => row.at))).toISOString().slice(0, 10);
+    const lastDay = new Date(Math.max(...facts.map(row => row.at))).toISOString().slice(0, 10);
+    const dates = '?from=' + firstDay + '&until=' + new Date(Date.parse(lastDay) + 86_400_000).toISOString().slice(0, 10);
+    await editor.get(adminEndpoint + dates).expect(403);
+    await admin.get(adminEndpoint + dates + '&stationId=beirut').expect(403);
+    for (const [account, route] of [[admin, adminEndpoint], [editor, endpoint]] as const) {
+      const response = await account.get(route + dates).expect(200);
+      expect(response.body.data).toMatchObject({ totals: {
+        latency: { measured: 2, unmeasured: 1, p50Ms: Math.min(successful.latencyMs!, failed.latencyMs!),
+          p95Ms: Math.max(successful.latencyMs!, failed.latencyMs!) },
+        outcomes: { success: 1, failure: 1, unknown: 1 },
+      }, providers: [
+        { provider: 'openai', totals: { latency: { measured: 1, unmeasured: 1, p95Ms: successful.latencyMs! } } },
+        { provider: 'openrouter', totals: { latency: { measured: 1, unmeasured: 0, p95Ms: failed.latencyMs! } } },
+      ] });
+      expect(response.text).not.toMatch(/attemptId|requestId|modelId|fixture_latency|private|نص طلب قياس خاص/);
+    }
+  } finally { vi.unstubAllGlobals(); server.close(); }
 });

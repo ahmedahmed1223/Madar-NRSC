@@ -34,9 +34,11 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
       if (['/api/v1/admin/runtime', '/api/v1/reports/news'].includes(path)) legacyReads.push(path);
     });
     let denied = false;
+    let clockMeasured = true;
     let requests = 0;
     const totals = {
       requests: 2, attempts: 3, outcomes: { success: 1, failure: 1, unknown: 1 },
+      latency: { measured: 2, unmeasured: 1, p50Ms: 75, p95Ms: 1200 },
       tokens: { input: { sum: '20', known: 1, unknown: 2 }, output: { sum: null, known: 0, unknown: 3 },
         total: { sum: null, known: 0, unknown: 3 } },
       cost: { unknown: 1, byCurrency: [
@@ -62,7 +64,9 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
         from: report.from, until: report.until,
       });
       await (denied ? route.fulfill({ status: 403, json: { code: 'FORBIDDEN', error: 'private-mock-diagnostic' } })
-        : route.fulfill({ json: { success: true, data: report } }));
+        : route.fulfill({ json: { success: true, data: clockMeasured ? report : {
+          ...report, totals: { ...report.totals, latency: { measured: 0, unmeasured: 3, p50Ms: null, p95Ms: null } },
+        } } }));
     });
     await openNav(page, 'التقارير');
     await expect(page).toHaveURL(/\/reports$/);
@@ -85,9 +89,16 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
     await expect(panel.getByRole('row', { name: 'USD 0 غير متاح' })).toBeVisible();
     await expect(panel.getByText('0.000000000017', { exact: true })).toBeVisible();
     await panel.getByText('المحاولات حسب المزوّد', { exact: true }).click();
-    await expect(panel.getByText('OpenAI', { exact: true })).toBeVisible();
+    const providerResults = panel.getByRole('table', { name: 'نتائج المحاولات المسجّلة حسب المزوّد' });
+    await expect(providerResults.getByRole('rowheader', { name: 'OpenAI', exact: true })).toBeVisible();
     await panel.getByText('الرموز حسب نوع الاستخدام', { exact: true }).click();
     await expect(panel.getByRole('row', { name: /الإخراج غير متاح/ })).toBeVisible();
+    const timingSection = panel.getByText('أزمنة الاستجابة المقاسة', { exact: true });
+    await timingSection.click();
+    const timings = panel.getByRole('table', { name: 'زمن الاستجابة وعدد العينات حسب المزوّد' });
+    await expect(timings.getByRole('rowheader', { name: 'الإجمالي' })).toBeVisible();
+    const p95 = await page.evaluate(() => new Intl.NumberFormat('ar').format(1200));
+    await expect(timings.getByRole('cell', { name: p95, exact: true }).first()).toBeVisible();
 
     const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
     await page.addScriptTag({ content: axe });
@@ -105,15 +116,22 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
         expect(violations).toEqual([]);
         await panel.getByRole('heading', { name: title }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: info.outputPath('ai-usage-' + width + '-' + colorScheme + '.png') });
+        await timings.screenshot({ path: info.outputPath('ai-latency-' + width + '-' + colorScheme + '.png') });
       }
     }
+
+    clockMeasured = false;
+    await run.click();
+    await timingSection.click();
+    await expect(panel.getByText('بيانات غير كافية لعرض زمن الاستجابة.')).toBeVisible();
+    await expect(timings).toHaveCount(0);
 
     denied = true;
     await run.click();
     await expect(panel.getByRole('alert')).toContainText('نطاقه الحالي');
     await expect(panel.getByText('0.000000000017', { exact: true })).toHaveCount(0);
     await expect(panel.getByText('private-mock-diagnostic')).toHaveCount(0);
-    expect(requests).toBe(2);
+    expect(requests).toBe(3);
     expect(legacyReads).toEqual([]);
     expect(errors).toEqual([]);
   } finally { await delegated?.close(); await admin.close(); }

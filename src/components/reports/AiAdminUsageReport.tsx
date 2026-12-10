@@ -53,6 +53,30 @@ function UsageResults({ report }: { report: UsageReport }) {
         </table>}
       </div>
       <details className="border-t border-slate-200 pt-1">
+        <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">أزمنة الاستجابة المقاسة</summary>
+        {totals.latency?.measured ? <>
+          <p className="text-xs text-slate-600">يُحسب الوسيط والمئين ٩٥ من أزمنة الردود المقاسة بالمللي ثانية.</p>
+          <table className="mt-2 w-full table-fixed text-xs sm:text-sm">
+            <caption className="sr-only">زمن الاستجابة وعدد العينات حسب المزوّد</caption>
+            <thead><tr className="text-slate-700">
+              <th scope="col" className={cell}>المزوّد</th>
+              <th scope="col" className={cell}>المقاسة من الكل</th>
+              <th scope="col" className={cell}>الوسيط</th>
+              <th scope="col" className={cell}>المئين ٩٥</th>
+            </tr></thead>
+            <tbody>{[{ name: 'الإجمالي', latency: totals.latency }, ...providers.map(row => ({
+              name: providerNames[row.provider] ?? 'مزوّد آخر', latency: row.totals.latency,
+            }))].map(({ name, latency }) => <tr key={name}>
+              <th scope="row" className={cell}><bdi className="break-words">{name}</bdi></th>
+              <td className={cell}>{latency ? count.format(latency.measured) + ' من ' +
+                count.format(latency.measured + latency.unmeasured) : 'غير متاح'}</td>
+              <td className={cell}>{latency?.p50Ms == null ? 'غير متاح' : count.format(latency.p50Ms)}</td>
+              <td className={cell}>{latency?.p95Ms == null ? 'غير متاح' : count.format(latency.p95Ms)}</td>
+            </tr>)}</tbody>
+          </table>
+        </> : <p className="pb-2 text-sm text-slate-600">بيانات غير كافية لعرض زمن الاستجابة.</p>}
+      </details>
+      <details className="border-t border-slate-200 pt-1">
         <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">الرموز حسب نوع الاستخدام</summary>
         <table className="w-full text-sm">
           <caption className="sr-only">الرموز الواردة في سجل المحاولات</caption>

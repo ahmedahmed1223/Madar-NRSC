@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { generateOpenAiCopilot } from './aiOpenAiCopilot';
-import { copilotMeasurement, type CopilotMeasurement } from './copilotMeasurement';
+import { copilotMeasurement, measureCopilotResponse, type CopilotMeasurement } from './copilotMeasurement';
 import { AI_PROVIDERS, managedGeminiModelId, type AiProvider, type AppConfig } from './config';
 
 const PLANNING_MODES = ['IDEAS', 'QUESTIONS', 'GUESTS'] as const;
@@ -94,18 +94,21 @@ export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiP
 
 async function fetchProvider(endpoint: string, authHeaders: Record<string, string>, body: object) {
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { ...authHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'error',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+    const request = JSON.stringify(body);
+    return await measureCopilotResponse(async () => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: request,
+        redirect: 'error',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error('AI_UPSTREAM_ERROR');
+      }
+      return response.json();
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('AI_UPSTREAM_ERROR');
-    }
-    return await response.json();
   } catch {
     throw new Error('AI_UPSTREAM_ERROR');
   }
@@ -118,12 +121,12 @@ async function generateManagedGemini(apiKey: string, model: string, prompt: stri
   const id = managedGeminiModelId(model);
   if (!id) throw new Error('AI_NOT_CONFIGURED');
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + id + ':generateContent';
-  const response = await fetchProvider(url, { 'x-goog-api-key': apiKey }, {
+  const { value: response, latencyMs } = await fetchProvider(url, { 'x-goog-api-key': apiKey }, {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0.6, maxOutputTokens: MAX_OUTPUT_TOKENS },
   });
-  observe?.(copilotMeasurement('gemini', response?.usageMetadata));
+  observe?.(copilotMeasurement('gemini', response?.usageMetadata, latencyMs));
   const candidate = response?.candidates?.[0];
   if (candidate?.finishReason !== 'STOP' || !Array.isArray(candidate.content?.parts)) return undefined;
   return candidate.content.parts.filter((part: { text?: string; thought?: boolean } | null) =>
@@ -138,7 +141,7 @@ async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: str
       if (managed) return generateManagedGemini(apiKey, model, prompt, observe);
       try {
         const client = new GoogleGenAI({ apiKey });
-        const response = await client.models.generateContent({
+        const { value: response, latencyMs } = await measureCopilotResponse(() => client.models.generateContent({
           model,
           contents: prompt,
           config: {
@@ -149,20 +152,20 @@ async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: str
             httpOptions: { retryOptions: { attempts: 1 } },
             abortSignal: AbortSignal.timeout(TIMEOUT_MS),
           },
-        });
-        observe?.(copilotMeasurement('gemini', response.usageMetadata));
+        }));
+        observe?.(copilotMeasurement('gemini', response.usageMetadata, latencyMs));
         return response.text;
       } catch {
         throw new Error('AI_UPSTREAM_ERROR');
       }
     }
     case 'openrouter': {
-      const response = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', { Authorization: 'Bearer ' + apiKey }, {
+      const { value: response, latencyMs } = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', { Authorization: 'Bearer ' + apiKey }, {
         model, messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
         response_format: { type: 'json_object' }, max_completion_tokens: MAX_OUTPUT_TOKENS,
         provider: { allow_fallbacks: false, require_parameters: true },
       });
-      observe?.(copilotMeasurement('openrouter', response?.usage));
+      observe?.(copilotMeasurement('openrouter', response?.usage, latencyMs));
       const choice = response?.choices?.[0];
       return choice?.finish_reason === 'stop' ? choice.message?.content : undefined;
     }

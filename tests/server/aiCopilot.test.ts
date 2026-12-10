@@ -69,8 +69,11 @@ describe('AI access', () => {
 describe('AI provider requests', () => {
   it('keeps old unqualified requests on Gemini and escapes returned editor HTML', async () => {
     geminiGenerate.mockResolvedValue({ text: JSON.stringify({ notes: ['خطأ إملائي'], paragraphs: ['<script>اختبار</script>'] }) });
-    const result = await runCopilot(config(), { mode: 'PROOFREAD', content: '<article>متن</article>' });
+    const observeUsage = vi.fn();
+    const result = await runCopilot(config(), { mode: 'PROOFREAD', content: '<article>متن</article>' }, undefined, { observeUsage });
     expect(result).toEqual({ type: 'PROOFREAD', correctionsCount: 1, notes: ['خطأ إملائي'], polishedContent: '<p>&lt;script&gt;اختبار&lt;/script&gt;</p>' });
+    expect(observeUsage).toHaveBeenCalledExactlyOnceWith({ latencyMs: expect.any(Number), usage: {}, cost: { kind: 'unknown' } });
+    expect(observeUsage.mock.calls[0][0].latencyMs).toBeGreaterThanOrEqual(0);
     expect(geminiGenerate).toHaveBeenCalledOnce();
   });
 

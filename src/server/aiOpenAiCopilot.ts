@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai';
 import { z } from 'zod';
 import type { CopilotMode } from './ai';
-import { copilotMeasurement, type CopilotMeasurement } from './copilotMeasurement';
+import { copilotMeasurement, measureCopilotResponse, type CopilotMeasurement } from './copilotMeasurement';
 
 const baseURL = 'https://api.openai.com/v1';
 const responsesURL = baseURL + '/responses';
@@ -43,29 +43,37 @@ export async function generateOpenAiCopilot(options: {
       try {
         // OpenAI SDK prepares the payload asynchronously. Recheck the session and
         // resolve the credential at the network boundary, under the vault lock.
-        const body = await options.transport(secret => fetch(responsesURL, {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-          body: request.body,
-          signal: request.signal,
-          redirect: 'error',
-          cache: 'no-store',
-        }).then(async response => {
-          if (!response.ok) {
-            await response.body?.cancel();
+        let latencyMs: number | undefined;
+        const body = await options.transport(async secret => {
+          try {
+            const observed = await measureCopilotResponse(async () => {
+              const response = await fetch(responsesURL, {
+                method: 'POST',
+                headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+                body: request.body,
+                signal: request.signal,
+                redirect: 'error',
+                cache: 'no-store',
+              });
+              if (!response.ok) {
+                await response.body?.cancel();
+                throw new Error('AI_UPSTREAM_ERROR');
+              }
+              return response.text();
+            });
+            const payload = observed.value;
+            if (payload.includes(secret) || payload.includes(JSON.stringify(secret).slice(1, -1))) {
+              throw new Error('AI_BAD_RESPONSE');
+            }
+            latencyMs = observed.latencyMs;
+            return payload;
+          } catch (error) {
+            if (error instanceof Error && error.message === 'AI_BAD_RESPONSE') throw error;
             throw new Error('AI_UPSTREAM_ERROR');
           }
-          const payload = await response.text();
-          if (payload.includes(secret) || payload.includes(JSON.stringify(secret).slice(1, -1))) {
-            throw new Error('AI_BAD_RESPONSE');
-          }
-          return payload;
-        }).catch(error => {
-          if (error instanceof Error && error.message === 'AI_BAD_RESPONSE') throw error;
-          throw new Error('AI_UPSTREAM_ERROR');
-        }));
+        });
         if (typeof body !== 'string') throw new Error('AI_UPSTREAM_ERROR');
-        if (options.observe) options.observe(copilotMeasurement('openai', JSON.parse(body)?.usage));
+        if (options.observe) options.observe(copilotMeasurement('openai', JSON.parse(body)?.usage, latencyMs));
         return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       } catch (error) {
         launchFailure = error;

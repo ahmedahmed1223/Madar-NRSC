@@ -1184,7 +1184,7 @@ export class NewsroomDatabase {
 
   /** Complete a reservation once. A lost acknowledgement is never permission to resend a provider call. */
   async settleAiUsageAttempt(fence: AiUsageReservationFence, reserved: AiUsageAttempt,
-    completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost'>,
+    completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost' | 'latencyMs'>,
   ) {
     const previous = canonicalAiUsageAttempt(reserved);
     const next = canonicalAiUsageAttempt({ ...reserved, ...completed });
