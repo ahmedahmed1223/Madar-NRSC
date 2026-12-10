@@ -10,6 +10,11 @@ for (const width of [390, 1440]) {
     let originalEditor: any;
     let cardId = '';
     let uploadId = '';
+    const cardSyncRequest = (request: any) => {
+      if (!request.url().endsWith('/api/v1/data/sync') || request.method() !== 'POST') return false;
+      try { return request.postDataJSON().ops?.some((op: any) => op.c === 'productionCards' && op.id === cardId) || false; }
+      catch { return false; }
+    };
     try {
       const bootstrap = await (await admin.page.request.get('/api/v1/data')).json();
       const editorRow = bootstrap.collections.users.find((row: any) => row.d.email === 'editor@akhbar.tv');
@@ -30,7 +35,7 @@ for (const width of [390, 1440]) {
       const now = new Date().toISOString();
       const media = {
         id: mediaId, title: 'W09 attachment title must disappear', fileName: 'w09-private-attachment.png',
-        originalName: 'w09-private-attachment.png', mimeType: 'image/png', mediaType: 'IMAGE',
+        originalName: 'w09-private-attachment.png', mimeType: 'video/mp4', mediaType: 'VIDEO', durationSeconds: 10,
         ownerId: 'usr-1', uploadedById: 'usr-1', tags: [], url: uploadUrl, fileUrl: uploadUrl,
         createdAt: now,
       };
@@ -51,6 +56,26 @@ for (const width of [390, 1440]) {
       expect(setupResult.results.every((result: any) => result.ok), JSON.stringify(setupResult.results)).toBe(true);
 
       await editor.page.goto(`/cards/${encodeURIComponent(cardId)}`);
+      const startRequest = editor.page.waitForRequest(cardSyncRequest);
+      const startResponse = editor.page.waitForResponse(response => cardSyncRequest(response.request()));
+      await editor.page.getByRole('button', { name: 'بدء العمل', exact: true }).click();
+      const startPayload = (await startRequest).postDataJSON();
+      expect(startPayload.ops.find((op: any) => op.c === 'productionCards' && op.id === cardId).d).toHaveProperty('mediaIds', [mediaId]);
+      expect((await startResponse).ok()).toBe(true);
+      const beforePartial = await (await editor.page.request.get('/api/v1/data')).json();
+      const workingCard = beforePartial.collections.productionCards.find((row: any) => row.id === cardId);
+      const rangeEntryId = `w09-range-${suffix}`;
+      const initialPartial = await editor.page.request.post('/api/v1/data/sync', {
+        headers: HEADERS,
+        data: { ops: [{ c: 'productionCards', id: cardId, op: 'upsert', baseV: workingCard.v, d: {
+          ...workingCard.d,
+          log: [...(workingCard.d.log || []), { id: rangeEntryId, kind: 'NOTE', delivery: 'PARTIAL', stepId: workingCard.d.steps[0].id,
+            text: 'أُرفق من المكتبة: W09 attachment title must disappear', mediaIds: [mediaId],
+            partial: { range: { mediaId, startSeconds: 0, endSeconds: 1 } } }],
+        } }] },
+      });
+      const initialPartialBody = await initialPartial.json();
+      expect(initialPartialBody.results[0].ok, JSON.stringify(initialPartialBody.results)).toBe(true);
       const attachment = editor.page.getByRole('link', { name: 'فتح الملف', exact: true });
       await expect(editor.page.getByText('W09 attachment title must disappear', { exact: true })).toBeVisible();
       await expect(attachment).toHaveAttribute('href', uploadUrl);
@@ -75,14 +100,88 @@ for (const width of [390, 1440]) {
       )).json();
       expect(changes.reset).toBe(true);
       const afterRevoke = await (await editor.page.request.get('/api/v1/data')).json();
-      const cardRow = afterRevoke.collections.productionCards.find((row: any) => row.id === cardId);
-      expect(cardRow).toBeTruthy();
-      expect(cardRow.d).not.toHaveProperty('mediaIds');
-      const serializedCard = JSON.stringify(cardRow.d);
+      const revokedCardRow = afterRevoke.collections.productionCards.find((row: any) => row.id === cardId);
+      expect(revokedCardRow).toBeTruthy();
+      expect(revokedCardRow.d).not.toHaveProperty('mediaIds');
+      const serializedCard = JSON.stringify(revokedCardRow.d);
       expect(serializedCard).not.toContain(mediaId);
       expect(serializedCard).not.toContain(uploadId);
       expect(serializedCard).not.toContain('W09 attachment title must disappear');
       expect(serializedCard).not.toContain('w09-private-attachment.png');
+      expect(JSON.stringify(afterRevoke.collections.notifications)).not.toContain(mediaId);
+      expect(JSON.stringify(afterRevoke.collections.notifications)).not.toContain('W09 attachment title must disappear');
+
+      await editor.page.reload();
+      await expect(editor.page.getByRole('heading', { name: 'W09 attachment permission fixture' })).toBeVisible();
+      await editor.page.getByPlaceholder('وثّق ما أنجزته أو ما يحتاجه الزميل التالي…').fill('تحديث متابعة بعد سحب صلاحية الوسائط');
+      const cardWriteRequest = editor.page.waitForRequest(cardSyncRequest);
+      const cardWriteResponse = editor.page.waitForResponse(response => cardSyncRequest(response.request()));
+      await editor.page.getByRole('button', { name: 'توثيق', exact: true }).click();
+      const submittedCard = (await cardWriteRequest).postDataJSON().ops.find((op: any) => op.c === 'productionCards' && op.id === cardId);
+      expect(submittedCard).toBeTruthy();
+      expect(submittedCard.d).not.toHaveProperty('mediaIds');
+      const cardWrite = await cardWriteResponse;
+      expect(cardWrite.ok()).toBe(true);
+      const cardAfterUiEdit = await (await editor.page.request.get('/api/v1/data')).json();
+      const cardRow = cardAfterUiEdit.collections.productionCards.find((row: any) => row.id === cardId);
+      expect(cardRow).toBeTruthy();
+      expect(cardRow.d).not.toHaveProperty('mediaIds');
+
+      // The editor can keep working on the assigned step after media permission is removed.
+      // A partial output also exercises the acknowledged replay path used when a save response is lost.
+      const logId = `w09-partial-${suffix}`;
+      const operation = {
+        c: 'productionCards', id: cardId, op: 'upsert', baseV: cardRow.v,
+        requestId: `${Date.now().toString(16).padStart(16, '0')}${String(width).padStart(16, '0')}`,
+        d: {
+          ...cardRow.d,
+          log: [...(cardRow.d.log || []), {
+            id: logId, kind: 'NOTE', stepId: cardRow.d.steps[0].id, delivery: 'PARTIAL',
+            text: 'تسليم جزئي بعد سحب صلاحية الوسائط', partial: { remaining: 'استكمال المراجعة' },
+          }],
+        },
+      };
+      const saved = await (await editor.page.request.post('/api/v1/data/sync', { headers: HEADERS, data: { ops: [operation] } })).json();
+      expect(saved.results[0].ok, JSON.stringify(saved.results)).toBe(true);
+      expect(saved.results[0].row.d).not.toHaveProperty('mediaIds');
+      expect(JSON.stringify(saved.results[0].row.d)).not.toContain(mediaId);
+      const revisionAfterSave = saved.results[0].row.v;
+      const replay = await (await editor.page.request.post('/api/v1/data/sync', { headers: HEADERS, data: { ops: [operation] } })).json();
+      expect(replay.results[0].ok, JSON.stringify(replay.results)).toBe(true);
+      expect(replay.results[0].row.v).toBe(revisionAfterSave);
+      expect(replay.results[0].row.d.log.filter((entry: any) => entry.id === logId)).toHaveLength(1);
+
+      // A stale sanitized full-record update must retain server-owned references.
+      const savedRow = replay.results[0].row;
+      const adminAfterSave = await (await admin.page.request.get('/api/v1/data')).json();
+      const retained = adminAfterSave.collections.productionCards.find((row: any) => row.id === cardId);
+      expect(retained.d.mediaIds).toEqual([mediaId]);
+      expect(JSON.stringify(retained.d.log)).toContain('W09 attachment title must disappear');
+
+      const guessed = {
+        c: 'productionCards', id: cardId, op: 'upsert', baseV: savedRow.v,
+        d: { ...savedRow.d, mediaIds: [mediaId, `w09-guessed-${suffix}`] },
+      };
+      const deniedReference = await (await editor.page.request.post('/api/v1/data/sync', { headers: HEADERS, data: { ops: [guessed] } })).json();
+      expect(deniedReference.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+      const deniedLogAttachment = {
+        ...savedRow.d,
+        log: [...savedRow.d.log, { id: `w09-guess-log-${suffix}`, kind: 'NOTE', delivery: 'PARTIAL',
+          stepId: savedRow.d.steps[0].id, text: 'محاولة ربط', mediaIds: [mediaId], partial: {} }],
+      };
+      const deniedLog = await (await editor.page.request.post('/api/v1/data/sync', { headers: HEADERS, data: { ops: [{
+        c: 'productionCards', id: cardId, op: 'upsert', baseV: savedRow.v, d: deniedLogAttachment,
+      }] } })).json();
+      expect(deniedLog.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+      const deniedRange = await (await editor.page.request.post('/api/v1/data/sync', { headers: HEADERS, data: { ops: [{
+        c: 'productionCards', id: cardId, op: 'upsert', baseV: savedRow.v,
+        d: { ...savedRow.d, log: [...savedRow.d.log, { id: `w09-guess-range-${suffix}`, kind: 'NOTE', delivery: 'PARTIAL',
+          stepId: savedRow.d.steps[0].id, text: 'محاولة نطاق', partial: { range: { mediaId, startSeconds: 0, endSeconds: 1 } } }] },
+      }] } })).json();
+      expect(deniedRange.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+      const stillRetained = await (await admin.page.request.get('/api/v1/data')).json();
+      expect(stillRetained.collections.productionCards.find((row: any) => row.id === cardId).d.mediaIds).toEqual([mediaId]);
+
       await editor.page.reload();
       await expect(editor.page.getByRole('heading', { name: 'W09 attachment permission fixture' })).toBeVisible();
       await expect(editor.page.getByText('W09 attachment title must disappear', { exact: true })).toHaveCount(0);

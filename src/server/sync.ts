@@ -1,7 +1,7 @@
 import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
-import { cardPartialAppend, cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
+import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
@@ -216,11 +216,13 @@ export class SyncService {
       // Strip IDs and titles from the card payload, including the append-only audit entries,
       // so a revoked media permission cannot be bypassed through a still-visible work card.
       const log = Array.isArray(row.d.log) ? row.d.log.map((entry: any) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
         const { mediaIds: _mediaIds, ...safeEntry } = entry;
-        const text = typeof entry?.text === 'string' && entry.text.startsWith('أُرفق من المكتبة:')
+        const text = typeof entry.text === 'string' && entry.text.startsWith('أُرفق من المكتبة:')
           ? 'أُرفق مرفق من مكتبة الوسائط'
           : entry.text;
-        if (safeEntry.partial?.range) {
+        const range = safeEntry.partial?.range;
+        if (range && typeof range.mediaId === 'string' && this.db.getRow('media', range.mediaId, true)) {
           const { range: _range, ...partial } = safeEntry.partial;
           safeEntry.partial = partial;
         }
@@ -744,8 +746,10 @@ export class SyncService {
       // verb cannot move it into a path that omits receipts. New generic SQLite
       // writes retain their existing behavior.
       const key = sqliteTaskReceipts && (op?.op === 'upsert' || op?.op === 'delete') ? syncReceiptKey(auth.user.id, op) : undefined;
+      const cardBase = op?.c === 'productionCards' ? cardPartialBase(this.db, op) : undefined;
+      const receiptOp = cardBase && !auth.can('media.view') ? restoreHiddenCardMedia(cardBase, op) : op;
       const receiptPath = key && (this.hasLivePartialCardReceipt(key) ||
-        (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardPartialBase(this.db, op), op))));
+        (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardBase, receiptOp))));
       const result = receiptPath
         ? executeBusiness(this.db, this, {
           actor: { userId: auth.user.id, sessionId: auth.sessionId, ip },
@@ -757,6 +761,7 @@ export class SyncService {
         return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
       }
       if (result.ok === false && result.current) return { ...result, current: this.readableRow(auth, result.current) };
+      if (result.ok && result.row?.c) return { ...result, row: this.readableRow(auth, result.row) };
       return result;
     });
     if (publish && results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
@@ -780,9 +785,10 @@ export class SyncService {
       if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
       const current = partialCurrent ?? this.db.getRow(c, id, true);
       const base = c === 'productionCards' ? cardPartialBase(this.db, op, current) : undefined;
-      if (receipt.partialCard || cardPartialAppend(base, op)) {
+      const receiptOp = base && !auth.can('media.view') ? restoreHiddenCardMedia(base, op) : op;
+      if (receipt.partialCard || cardPartialAppend(base, receiptOp)) {
         if (!current || !this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
-        const partial = base ? verifyCardPartialReplay({auth,current,base,op,list:this.listData,lookup:this.lookup,visible:true}) : 'conflict';
+        const partial = base ? verifyCardPartialReplay({auth,current,base,op:receiptOp,list:this.listData,lookup:this.lookup,visible:true}) : 'conflict';
         if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
         if (partial !== 'match') return { ok: false, code: 'CONFLICT', message: 'تعذّر تأكيد التسليم السابق؛ راجع أحدث نسخة.' };
       }
@@ -795,7 +801,9 @@ export class SyncService {
       };
     }
 
-    const partialCard = !!cardPartialAppend(cardPartialBase(this.db, op), op);
+    const base = cardPartialBase(this.db, op);
+    const receiptOp = base && !auth.can('media.view') ? restoreHiddenCardMedia(base, op) : op;
+    const partialCard = !!cardPartialAppend(base, receiptOp);
     const result = this.apply(auth, [op], ip, false)[0];
     if (result.ok) {
       const { c, id, v, p, deleted } = result.row;
@@ -852,7 +860,24 @@ export class SyncService {
         changeBus.emit('session-revoked', { userId: op.id });
       }
     }
-    return output.result as BusinessResult<K>;
+    const result = output.result as BusinessResult<K>;
+    if (command.kind === 'sync' && result && typeof result === 'object') {
+      const responseAuth = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
+      if (!responseAuth) return sessionChanged as BusinessResult<K>;
+      const syncResult = result as SyncOpResult;
+      if (syncResult.ok && syncResult.row?.c) {
+        const canonical = syncResult.row.c === 'productionCards' ? this.db.getRow('productionCards', syncResult.row.id, true) : undefined;
+        if (canonical && !this.visible(responseAuth, canonical, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
+        return { ...syncResult, row: this.readableRow(responseAuth, syncResult.row) } as BusinessResult<K>;
+      }
+      if (syncResult.ok === false && 'current' in syncResult && syncResult.current) {
+        if (syncResult.current.c === 'productionCards' && !this.visible(responseAuth, syncResult.current, true)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
+        }
+        return { ...syncResult, current: this.readableRow(responseAuth, syncResult.current) } as BusinessResult<K>;
+      }
+    }
+    return result;
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
