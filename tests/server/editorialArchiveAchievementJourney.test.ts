@@ -139,13 +139,15 @@ it('keeps classic editorial work and adds a scoped archive source before rundown
     const onNews = (await editor.post(newsPath).set(csrf).send(clip).expect(201)).body;
     await reporter.post(taskPath).set(csrf).send(clip).expect(200, onTask);
     await finish(flow);
+    expect(subjects.splice(0)).toEqual(['usr-6', 'usr-2', 'usr-6']);
     await reporter.get(taskPath).expect(200).expect(({ body }) => expect(body.items).toEqual([
       expect.objectContaining({ id: onTask.id, startMs: clip.startMs, endMs: clip.endMs }),
     ]));
     await reporter.get(taskPath + '/' + onTask.id).expect(200).expect(({ body }) => expect(body).toMatchObject(material));
+    expect(subjects.splice(0)).toEqual(['usr-6', 'usr-6']);
     await editor.get(newsPath).expect(200).expect(({ body }) => expect(body.items).toEqual([onNews]));
     await editor.get(newsPath + '/' + onNews.id).expect(200).expect(({ body }) => expect(body).toMatchObject(material));
-    expect(subjects).toEqual(['usr-6', 'usr-2', 'usr-6', 'usr-6', 'usr-2']);
+    expect(subjects).toEqual(['usr-2', 'usr-2']);
     const outsiderReport = (await outsider.get('/api/v1/work-log/mine').expect(200)).body;
     expect(outsiderReport.items.some((item: { title: string }) => item.title === flow.text)).toBe(false);
     expect(liveState()).toEqual(originalLiveState);
