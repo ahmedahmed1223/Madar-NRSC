@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "version": "7.5.0",
+  "candidate": "a9650ba8030e6cb124fcc0316bd1be4cdd492fbe",
+  "releaseTrack": "stabilization",
+  "stabilization": {
+    "ownerDecision": "وافق صاحب المشروع على دمج دفعة الاستقرار بعد فحوص الحفظ والصلاحيات والاستعادة، وإكمال التوسعات في 7.6.",
+    "executionRegister": "https://github.com/ahmedahmed1223/Madar-NRSC/pull/131",
+    "followUpVersion": "7.6.0",
+    "carriedWork": [
+      "broader-hybrid-search",
+      "scheduled-ai-usage-export",
+      "unaccepted-external-integrations"
+    ],
+    "technicalRuns": {
+      "ci": "https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/48637690487",
+      "database": "https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/48637690514",
+      "browser": "https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/48637690460"
+    }
+  },
+  "searchPerformanceDeferral": {
+    "candidate": "a9650ba8030e6cb124fcc0316bd1be4cdd492fbe",
+    "strictRun": "https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/48637719403",
+    "ownerDecision": "وافق صاحب المشروع على تأجيل عتبات التوقيت التجريبية. تُفحص مطابقة النتائج وسلامة الحفظ."
+  },
+  "postDeploymentRehearsal": {
+    "candidate": "a9650ba8030e6cb124fcc0316bd1be4cdd492fbe",
+    "version": "7.5.0",
+    "status": "required-after-deployment",
+    "checks": [
+      {
+        "id": "android-pwa-offline-sync",
+        "status": "pending"
+      },
+      {
+        "id": "iphone-pwa-offline-sync",
+        "status": "pending"
+      },
+      {
+        "id": "multi-station-newsroom-operational-rehearsal",
+        "status": "pending"
+      }
+    ]
+  }
+}
