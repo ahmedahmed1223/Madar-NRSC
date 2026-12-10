@@ -78,7 +78,7 @@ function parseInput(raw:unknown):Input {
 }
 const errorResult=(err:unknown):Result=>({kind:err instanceof Rejected?err.kind:'unavailable'});
 
-/** Unmounted metadata view; never reads or decrypts the separate credential envelope. */
+/** Metadata view; never reads or decrypts the separate credential envelope. */
 export function readAiVaultMetadata(db:NewsroomDatabase,binding:Binding,grant:Grant|undefined):Result {
   try {
     authorized(db,binding,grant,'inspect');
@@ -86,7 +86,7 @@ export function readAiVaultMetadata(db:NewsroomDatabase,binding:Binding,grant:Gr
   } catch(err){return errorResult(err);}
 }
 
-/** Unmounted internal entry point. The grant is server code, action-specific, not user input or an automation rule.
+/** Internal entry point. The server grant is action-specific and must remain valid after the CAS lock.
  * Secrets are consumed only inside an existing transaction and never returned, logged or used for network requests.
  */
 export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|undefined,raw:unknown):Result {
@@ -101,6 +101,7 @@ export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|un
       if(version(db,initial)!==input.expectedVersion)return abort('stale');
       const locked=registry(db.lockMeta(AI_VAULT_REGISTRY,JSON.stringify(initial)),binding.databaseId);
       if(version(db,locked)!==input.expectedVersion)return abort('stale');
+      if(grant?.(actor,action)!==true)return abort('forbidden');
       const id=input.action==='create'?randomUUID():input.id;
       const prior=locked.profiles.find(p=>p.id===id);
       if(input.action==='create'&&locked.profiles.length>=MAX_PROFILES)return abort('capacity');

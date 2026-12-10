@@ -7,6 +7,7 @@ import { createTestServer, loginAgent } from '../helpers';
 
 const base = '/api/v1/admin/ai/providers';
 const preview = base + '/preview-revocation';
+const apply = base + '/apply-revocation';
 const web = { 'X-NRCS-Client': 'web' };
 const enabled = { AI_PROVIDER_CATALOG_ENABLED: 'true', OPENAI_API_KEY: 'environment-fixture-canary',
   OPENAI_MODEL: 'model-fixture-canary', STORED_SECRETS_KEY: randomBytes(32).toString('hex') };
@@ -22,6 +23,7 @@ it('leaves the provider catalog and preview unmounted by default', async () => {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     await admin.get(base).expect(404);
     await admin.post(preview).set(web).send({}).expect(404);
+    await admin.post(apply).set(web).send({}).expect(404);
     await admin.post(base + '/openai/check').set(web).send({}).expect(200);
   } finally { server.close(); }
 });
@@ -94,8 +96,9 @@ it('lists only safe provider metadata and previews one exact vault revision with
       expect(reviewed.body.data).toEqual({
         action: 'revoke', version: pair.version, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
         profile, managedCredentialsEnabled: false,
+        review: { expiresAt: expect.any(Number), proof: expect.stringMatching(/^[a-f0-9]{64}$/) },
       });
-      expect((await admin.post(preview).set(web).send(expected).expect(200)).body).toEqual(reviewed.body);
+      expect((await admin.post(preview).set(web).send(expected).expect(200)).body.data.fingerprint).toBe(priorFingerprint);
       await admin.post(preview).set(web).send({ ...expected, secret: 'unexpected-canary' }).expect(400);
       await admin.post(preview).set(web).send({ ...expected, profileId: randomUUID() }).expect(404);
       await admin.post(base).set(web).send(expected).expect(404);
@@ -128,4 +131,111 @@ it('fails closed when the vault metadata cannot be verified', async () => {
     expect(unavailable.text).not.toContain('synthetic-malformed-registry-canary');
     expect(unavailable.headers['cache-control']).toBe('no-store');
   } finally { server.close(); }
+});
+
+it('executes the signed review for one profile with current permission and audits the CAS exactly once', async () => {
+  const server = await createTestServer(enabled);
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('Fixture must not access any provider'));
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const otherSession = await loginAgent(server.app, 'admin@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const binding = { userId: session.userId, sessionId: session.id, databaseId: server.db.dbId };
+    const grant = () => true as const;
+    const start = ready(readAiVaultMetadata(server.db, binding, grant));
+    const first = ready(changeAiVault(server.db, binding, grant, {
+      action: 'create', provider: 'openai', expectedVersion: start.version, secret: 'revoked-vault-fixture-canary',
+    }));
+    const pair = ready(changeAiVault(server.db, binding, grant, {
+      action: 'create', provider: 'gemini', expectedVersion: first.version, secret: 'sibling-vault-fixture-canary',
+    }));
+    const [profile, sibling] = pair.profiles;
+    const expected = { profileId: profile.id, expectedVersion: pair.version };
+    const original = await admin.post(preview).set(web).send(expected).expect(200);
+    const reviewed = { ...expected, fingerprint: original.body.data.fingerprint, review: original.body.data.review };
+
+    await request(server.app).post(apply).set(web).send(reviewed).expect(401);
+    await producer.post(apply).set(web).send(reviewed).expect(403);
+    await admin.post(apply).send(reviewed).expect(403);
+    const actor = server.db.getRow('users', session.userId)!;
+    server.db.writeRow('users', actor.id, { ...actor.d, role: 'EDITOR' }, actor.p, null);
+    try {
+      await admin.post(apply).set(web).send(reviewed).expect(403);
+    } finally { server.db.writeRow('users', actor.id, actor.d, actor.p, null); }
+    await admin.post(apply).set(web).send({ ...reviewed, secret: 'unexpected-fixture-canary' }).expect(400);
+    await otherSession.post(apply).set(web).send(reviewed).expect(409).expect(res => {
+      expect(res.body.code).toBe('AI_PROVIDER_REVIEW_INVALID');
+    });
+    for (const tampered of [{ ...reviewed, profileId: sibling.id }, { ...reviewed, fingerprint: '0'.repeat(64) },
+      { ...reviewed, review: { ...reviewed.review, expiresAt: reviewed.review.expiresAt + 1000 } }]) {
+      await admin.post(apply).set(web).send(tampered).expect(409).expect(res => {
+        expect(res.body.code).toBe('AI_PROVIDER_REVIEW_INVALID');
+      });
+    }
+
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(reviewed.review.expiresAt);
+    try {
+      await admin.post(apply).set(web).send(reviewed).expect(409).expect(res => {
+        expect(res.body.code).toBe('AI_PROVIDER_REVIEW_EXPIRED');
+      });
+    } finally { clock.mockRestore(); }
+
+    const time = vi.spyOn(Date, 'now');
+    const lock = server.db.lockMeta.bind(server.db);
+    const afterLock = vi.spyOn(server.db, 'lockMeta').mockImplementation((key, value) => {
+      const result = lock(key, value);
+      if (key === AI_VAULT_REGISTRY) time.mockReturnValue(reviewed.review.expiresAt);
+      return result;
+    });
+    try {
+      await admin.post(apply).set(web).send(reviewed).expect(409).expect(res => {
+        expect(res.body.code).toBe('AI_PROVIDER_REVIEW_EXPIRED');
+      });
+      expect(afterLock.mock.calls.some(([key]) => key === AI_VAULT_REGISTRY)).toBe(true);
+    } finally { afterLock.mockRestore(); time.mockRestore(); }
+    expect(ready(readAiVaultMetadata(server.db, binding, grant))).toEqual(pair);
+
+    const rotated = ready(changeAiVault(server.db, binding, grant, {
+      action: 'rotate', id: profile.id, expectedVersion: pair.version, secret: 'rotated-vault-fixture-canary',
+    }));
+    await admin.post(apply).set(web).send(reviewed).expect(409).expect(res => {
+      expect(res.body.code).toBe('AI_PROVIDER_VERSION_CHANGED');
+    });
+    const expectedNew = { profileId: profile.id, expectedVersion: rotated.version };
+    const fresh = (await admin.post(preview).set(web).send(expectedNew).expect(200)).body.data;
+    const final = { ...expectedNew, fingerprint: fresh.fingerprint, review: fresh.review };
+
+    const responses = await Promise.all([
+      admin.post(apply).set(web).send(final), admin.post(apply).set(web).send(final),
+    ]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(responses.find(response => response.status === 409)?.body.code).toBe('AI_PROVIDER_VERSION_CHANGED');
+    const applied = responses.find(response => response.status === 200)!;
+    expect(applied.headers['cache-control']).toBe('no-store');
+    expect(applied.body.data).toEqual({
+      action: 'revoke', version: expect.stringMatching(/^[a-f0-9]{64}$/),
+      profile: { ...profile, state: 'revoked', revision: profile.revision + 2, updatedAt: expect.any(String) },
+      managedCredentialsEnabled: false,
+    });
+    expect(applied.body.data.version).not.toBe(rotated.version);
+    expect(applied.text).not.toMatch(/fixture-canary|proof|apiKey|credentialEnvelope|databaseId/);
+    const after = ready(readAiVaultMetadata(server.db, binding, grant));
+    expect(after.profiles).toEqual([applied.body.data.profile, sibling]);
+    await admin.post(apply).set(web).send(final).expect(409).expect(res => {
+      expect(res.body.code).toBe('AI_PROVIDER_VERSION_CHANGED');
+    });
+    const audit = server.db.listCollection('auditLogs').filter(row => row.d.actionType === 'AI_CREDENTIAL_REVOKE');
+    expect(audit).toHaveLength(1);
+    expect(audit[0].d).toMatchObject({ userId: session.userId, targetEntity: 'aiCredentialProfile', targetId: profile.id });
+    expect(JSON.stringify(audit)).not.toMatch(/fixture-canary|credentialEnvelope/);
+    expect(JSON.stringify(audit)).not.toContain(fresh.review.proof);
+    // Rotation validates the remaining active profile against the same encrypted envelope.
+    const intact = ready(changeAiVault(server.db, binding, grant, {
+      action: 'rotate', id: sibling.id, expectedVersion: after.version, secret: 'replacement-sibling-fixture-canary',
+    }));
+    expect(intact.profiles[0]).toEqual(after.profiles[0]);
+    expect(intact.profiles[1]).toMatchObject({id: sibling.id, state: 'active', revision: sibling.revision + 1});
+    expect(fetch).not.toHaveBeenCalled();
+  } finally { fetch.mockRestore(); server.close(); }
 });
