@@ -59,6 +59,8 @@ if (mode==='wrong-current-item') items.F02.status='blocked';
 if (mode==='optional-condition') delete items.F02.activation;
 if (mode==='draft-accepted') delete items.W13.criteriaApproval;
 if (mode==='historical') items.F02.exposure='historical-7.4';
+if (mode==='previously-advertised') Object.assign(items.F02,{status:'accepted-previously',
+  previousCandidate:'b'.repeat(40),previousEvidence:'fixture prior acceptance'});
 if (mode==='deferred') Object.assign(items.W02,{status:'deferred',ownerDecision:'fixture only',reason:'fixture only'});
 if (mode.startsWith('field-pending')) {
   manifest.postDeploymentRehearsal={candidate:sha,version:'7.5.0',status:'required-after-deployment',checks:[
@@ -226,6 +228,7 @@ check_negative wrong-current-item 'F02: do not advertise unaccepted or already r
 check_negative optional-condition 'F02: optional note must include the activation condition verbatim'
 check_negative draft-accepted 'W13: must formalize and approve criteria first'
 check_negative historical 'F02: historical/internal/blocked items must not cite a current release note'
+check_negative previously-advertised 'F02: do not advertise unaccepted or already released work as new'
 check_negative missing-backlog 'W01: missing backlog row'
 check_negative missing-leaf 'G03: missing or altered acceptance-leaf IDs'
 v perf-approved | grep -F '"releaseScopeSatisfied":true' | grep -F '"completeScope":false'

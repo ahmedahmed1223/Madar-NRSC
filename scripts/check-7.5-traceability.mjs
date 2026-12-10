@@ -308,7 +308,7 @@ for (const [id,p] of byId) {
   const exposure = row.exposure;
   if (!['available','optional','historical-7.4','not-shown','internal'].includes(exposure)) problem(id,'missing/unknown exposure');
   if (['available','optional'].includes(exposure)) {
-    if (!accepted.has(row.status)) problem(id,'do not advertise unaccepted or already released work as new');
+    if (row.status!=='accepted') problem(id,'do not advertise unaccepted or already released work as new');
     if (exposure==='optional' && (!nonempty(row.activation) || !row.noteText?.includes(row.activation)))
       problem(id,'optional note must include the activation condition verbatim');
     if (!nonempty(row.location) || !row.noteText?.includes(row.location)) problem(id,'note must state the in-app location');
