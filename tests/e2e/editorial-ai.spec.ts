@@ -257,3 +257,50 @@ test('the episode producer confirms only selected questions and recovers a missi
     expect(await savedQuestions()).toEqual([...original, first, second]);
   } finally { await close(); }
 });
+
+test('the Copilot refreshes a single warning per exhausted station period and retains the chosen provider', async ({ browser }, info) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  try {
+    let reached = false;
+    let requests = 0;
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+      success: true, configured: true, defaultProvider: 'gemini',
+      providers: [{ id: 'gemini', model: 'synthetic' }, { id: 'openai', model: 'synthetic' }],
+      budget: { limit: 10, remaining: 10, resetsAt: '2026-12-11T00:00:00.000Z',
+        ...(reached ? { stationNotices: [
+          { period: 'daily', resetsAt: '2026-12-11T00:00:00.000Z' },
+          { period: 'monthly', resetsAt: '2027-01-01T00:00:00.000Z' },
+        ] } : {}) },
+    } }));
+    await page.route('**/api/v1/ai/copilot', route => {
+      requests++;
+      reached = true;
+      return route.fulfill({ status: 429, json: { code: 'AI_SCOPED_BUDGET', error: 'بلغت الحصة المقررة لاستخدام المساعد.' } });
+    });
+    await page.goto('/news/new');
+    await page.getByRole('textbox', { name: 'محتوى الخبر', exact: true }).fill('نص اختبار محلي');
+    await page.locator('summary').filter({ hasText: 'أدوات الخبر' }).click();
+    await page.getByRole('button', { name: 'المساعد الذكي', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' });
+    const provider = dialog.getByLabel('مزوّد الذكاء الاصطناعي');
+    await provider.selectOption('openai');
+    const send = dialog.getByRole('button', { name: 'توليد المقترحات', exact: true });
+    const daily = dialog.getByText(/بلغت محطتك الحد اليومي/);
+    const monthly = dialog.getByText(/بلغت محطتك الحد الشهري/);
+    await expect(daily).toHaveCount(0);
+    await send.click();
+    await expect(daily).toHaveCount(1);
+    await expect(monthly).toHaveCount(1);
+    await expect(provider).toHaveValue('openai');
+    await send.click();
+    await expect(daily).toHaveCount(1);
+    await expect(monthly).toHaveCount(1);
+    await expect(provider).toHaveValue('openai');
+    expect(requests).toBe(2);
+    await daily.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('station-quota-notice-mobile.png') });
+    await dialog.getByRole('checkbox', { name: 'إبقاء المحتوى الحساس على هذا الجهاز' }).check();
+    await expect(daily).toHaveCount(0);
+    await expect(monthly).toHaveCount(0);
+  } finally { await close(); }
+});

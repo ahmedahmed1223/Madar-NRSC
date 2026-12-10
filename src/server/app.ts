@@ -1252,10 +1252,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmeAi')));
   const accessChanged = () =>
     new HttpError(403, 'تغيّرت صلاحية استخدام المساعد التحريري أثناء الطلب.', 'AI_ACCESS_CHANGED');
+  const quotaNoticeStation = (auth: NonNullable<Request['auth']>) => {
+    const stationId = auth.user.stationId;
+    if (stationId && config.aiUsage.scopedRequestLimits.station &&
+        stationsOf(db.getRow('settings', SINGLETON_ID)?.d).some(station => station.id === stationId)) return stationId;
+  };
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const readyVaultProviders = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id]));
-    res.json({ success: true, ...getAiStatus(config, readyVaultProviders), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
+    const auth = req.auth!;
+    const station = COPILOT_MODES.some(mode => mayUseCopilot(auth, mode)) ? quotaNoticeStation(auth) : undefined;
+    res.json({ success: true, ...getAiStatus(config, readyVaultProviders),
+      budget: aiBudget.status(auth.user.id, aiRole(auth), Date.now(), station) });
   });
 
   const aiLimiter = createRateLimiter({
@@ -1334,6 +1342,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         const { allowed, budget, denial, retryAt } = aiBudget.take(auth.user.id, aiRole(auth), {
           requestKey,
           scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
+          noticeStation: quotaNoticeStation(auth),
           recordAdmission: accounting?.reserve,
           reauthorize: () => {
             reservedRole = resolveCurrentRole();

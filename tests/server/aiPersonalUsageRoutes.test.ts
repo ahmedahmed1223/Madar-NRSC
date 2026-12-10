@@ -9,6 +9,7 @@ import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_ENDP
 import { departmentsOf } from '../../src/shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
+import { createAiBudget } from '../../src/server/aiBudget';
 import { recordAiUsageAttempt, type AiAttemptDatabase, type AiAttemptSql } from '../../src/server/aiUsageAttemptRecording';
 import type { AiUsageAttempt } from '../../src/server/aiUsageRollup';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
@@ -676,4 +677,96 @@ it('exports exactly the viewed, scoped report as private CSV and rechecks the se
     expect((await reader.get(reportUrl).expect(200)).body.exportFingerprint).toBeUndefined();
     expect(noOutbound).not.toHaveBeenCalled();
   } finally { noOutbound.mockRestore(); await ledger.close(); server.close(); }
+});
+
+
+it('shows one station warning per reached UTC period through the current authenticated Copilot scope', async () => {
+  const server = await fixture(true, false, {
+    OPENROUTER_API_KEY: 'fake-station-cap-key', AI_DAILY_REQUESTS: '10',
+    AI_REQUEST_LIMITS: '{"station":{"daily":1,"monthly":1},"organization":{"monthly":5}}',
+  });
+  const provider = vi.fn(async () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: '{"suggestions":[]}' } }],
+  }));
+  vi.stubGlobal('fetch', provider);
+  try {
+    const { db, app } = server;
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d,
+      stations: [
+        { id: 'site-one', name: 'private station one label', linkedIds: [] },
+        { id: 'site-two', name: 'private station two label', linkedIds: [] },
+      ],
+    }, settings.p, null);
+    for (const [id, stationId, role] of [
+      ['usr-2', 'site-one', undefined], ['usr-4', 'site-one', undefined],
+      ['usr-3', 'site-two', undefined], ['usr-5', 'site-one', 'VIEWER'],
+    ] as const) {
+      const row = db.getRow('users', id)!;
+      db.writeRow('users', row.id, { ...row.d, stationId, ...(role ? { role, customRoleId: undefined, customPermissions: [] } : {}) }, row.p, null);
+    }
+    const [editor, producer, foreign, volunteer] = await Promise.all(['usr-2', 'usr-4', 'usr-3', 'usr-5']
+      .map(id => loginAgent(app, db.getRow('users', id)!.d.email)));
+    const route = '/api/v1/ai/status';
+    const take = (account: typeof editor, key: string) => account.post('/api/v1/ai/copilot')
+      .set('X-NRCS-Client', 'web').set('Idempotency-Key', key)
+      .send({ provider: 'openrouter', mode: 'IDEAS', title: 'private cap input' });
+    const keys = [Date.now() + '.' + randomUUID(), Date.now() + '.' + randomUUID()];
+    expect((await editor.get(route).expect(200)).body.budget.stationNotices).toBeUndefined();
+    const responses = await Promise.all([take(editor, keys[0]), take(producer, keys[1])]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 429]);
+    const accepted = responses.findIndex(response => response.status === 200);
+    const notices = responses[accepted].body.budget.stationNotices;
+    expect(notices).toEqual([
+      { period: 'daily', resetsAt: expect.stringMatching(/T00:00:00\.000Z$/) },
+      { period: 'monthly', resetsAt: expect.stringMatching(/-01T00:00:00\.000Z$/) },
+    ]);
+    expect(responses[1 - accepted].body.code).toBe('AI_SCOPED_BUDGET');
+    expect(provider).toHaveBeenCalledTimes(1);
+    const admitted = [editor, producer][accepted];
+    const state = db.getMeta('ai_daily_request_budget');
+    expect((await take(admitted, keys[accepted]).expect(409)).body.code).toBe('AI_REQUEST_ALREADY_RESERVED');
+    for (const caller of [editor, producer, editor]) {
+      const status = await caller.get(route).expect(200);
+      expect(status.headers['cache-control']).toBe('no-store');
+      expect(status.body.budget.stationNotices).toEqual(notices);
+      expect(JSON.stringify(notices)).not.toMatch(/site-one|site-two|private|usr-|limit|count|apiKey/);
+    }
+    for (const caller of [foreign, volunteer]) {
+      expect((await caller.get(route + '?stationId=site-one').expect(200)).body.budget.stationNotices).toBeUndefined();
+    }
+    const admittedProfile = db.getRow('users', accepted === 0 ? 'usr-2' : 'usr-4')!;
+    db.writeRow('users', admittedProfile.id, { ...admittedProfile.d, stationId: 'site-two' }, admittedProfile.p, null);
+    expect((await admitted.get(route + '?stationId=site-one').expect(200)).body.budget.stationNotices).toBeUndefined();
+    expect(db.getMeta('ai_daily_request_budget')).toBe(state);
+    expect(provider).toHaveBeenCalledTimes(1);
+  } finally { vi.unstubAllGlobals(); server.close(); }
+});
+
+it('keeps the station warning projections stable across budget instances and expires each UTC window independently', async () => {
+  const server = await fixture(false, false, {
+    AI_DAILY_REQUESTS: '10', AI_REQUEST_LIMITS: '{"station":{"daily":1,"monthly":1}}',
+  });
+  try {
+    const at = Date.parse('2026-12-30T23:59:58Z');
+    const scope = { stationId: 'scope-a', departmentId: 'dept-a', feature: 'IDEAS' };
+    const options = { now: at, scope, noticeStation: scope.stationId };
+    const first = createAiBudget(server.db, server.config.aiUsage);
+    expect(first.take('first-fixture-account', 'EDITOR', options).budget.stationNotices).toEqual([
+      { period: 'daily', resetsAt: '2026-12-31T00:00:00.000Z' },
+      { period: 'monthly', resetsAt: '2027-01-01T00:00:00.000Z' },
+    ]);
+    const reloaded = createAiBudget(server.db, server.config.aiUsage);
+    expect(reloaded.status('second-fixture-account', 'EDITOR', at + 500, 'scope-a').stationNotices).toEqual(
+      first.status('first-fixture-account', 'EDITOR', at, 'scope-a').stationNotices,
+    );
+    expect(reloaded.status('second-fixture-account', 'EDITOR', at + 3_000, 'scope-a').stationNotices).toEqual([
+      { period: 'monthly', resetsAt: '2027-01-01T00:00:00.000Z' },
+    ]);
+    expect(reloaded.status('second-fixture-account', 'EDITOR', at + 3_000, 'scope-b').stationNotices).toBeUndefined();
+    expect(reloaded.status('second-fixture-account', 'EDITOR', Date.parse('2027-01-01T00:00:00.000Z'), 'scope-a').stationNotices).toBeUndefined();
+    expect(reloaded.take('second-fixture-account', 'EDITOR', {
+      ...options, noticeStation: 'scope-a', scope: { ...scope, stationId: 'scope-b' },
+    }).budget.stationNotices).toBeUndefined();
+  } finally { server.close(); }
 });

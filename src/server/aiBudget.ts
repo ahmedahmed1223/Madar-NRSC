@@ -1,10 +1,17 @@
 import { createHash } from 'node:crypto';
-import { type AiRequestScope, reserveScopedRequests, scopedRequestCounts } from './aiScopedRequestLimits';
+import { type AiRequestScope, reserveScopedRequests, scopedRequestCounts, stationQuotaNotices } from './aiScopedRequestLimits';
+import type { AiStationQuotaNotice } from '../shared/aiStationQuotaNotice';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
 type Store = Pick<NewsroomDatabase, 'getMeta' | 'setMeta' | 'transaction'>;
-type BudgetStatus = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' | 'unverified-cost' };
+type BudgetStatus = {
+  limit: number;
+  remaining: number;
+  resetsAt: string;
+  blocked?: 'unverified-ledger' | 'unverified-cost';
+  stationNotices?: AiStationQuotaNotice[];
+};
 type Reservation = {
   allowed: boolean;
   budget: BudgetStatus;
@@ -17,6 +24,7 @@ type ReservationOptions = {
   requestKey?: string;
   scope?: AiRequestScope;
   recordAdmission?: () => void;
+  noticeStation?: string;
 };
 const DAY_MS = 86_400_000;
 const CLOCK_SKEW_MS = 60_000;
@@ -72,10 +80,21 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
     return { day, counts, count, scoped, budget: { limit, remaining: Math.max(0, limit - count), resetsAt } };
   };
 
+  const withStationNotices = (budget: BudgetStatus, scoped: ReturnType<typeof scopedRequestCounts>, day: string,
+    stationId: string | undefined,
+  ): BudgetStatus => {
+    if (budget.blocked) return budget;
+    const stationNotices = stationQuotaNotices(config.scopedRequestLimits, scoped, stationId, day, budget.resetsAt);
+    return stationNotices.length ? { ...budget, stationNotices } : budget;
+  };
+
   return {
-    status: (userId: string, roleCode: string, now = Date.now()) => read(userId, roleCode, now).budget,
+    status: (userId: string, roleCode: string, now = Date.now(), stationId?: string) => {
+      const { budget, scoped, day } = read(userId, roleCode, now);
+      return withStationNotices(budget, scoped, day, stationId);
+    },
     take: (userId: string, roleCode: string, options: ReservationOptions = {}): Reservation => {
-      const { now = Date.now(), reauthorize, requestKey, scope, recordAdmission } = options;
+      const { now = Date.now(), reauthorize, requestKey, scope, recordAdmission, noticeStation } = options;
       try {
         return store.transaction(() => {
           const currentRole = reauthorize ? reauthorize() : roleCode;
@@ -110,7 +129,10 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
           }));
           if (receipt) store.setMeta(receipt.key, JSON.stringify({ expiresAt: receipt.expiresAt }));
           recordAdmission?.();
-          return { allowed: true, budget: { ...budget, remaining: budget.remaining - 1 } };
+          return { allowed: true, budget: withStationNotices(
+            { ...budget, remaining: budget.remaining - 1 }, next ?? scoped, day,
+            noticeStation === scope?.stationId ? noticeStation : undefined,
+          ) };
         });
       } catch {
         // Let storage roll back before denial; a failed acknowledgement does not prove a refund is safe.

@@ -5,6 +5,7 @@ import { apiFetch, ApiError } from '../../services/http';
 import { createCopilotCaller } from '../../services/copilot';
 import { plainText } from '../../shared/newsWorkflow';
 import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
+import type { AiStationQuotaNotice } from '../../shared/aiStationQuotaNotice';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { buildCopilotRequest, type AiEditorPatch, type CopilotWorkspace } from '../../shared/aiReview';
 import { dataStore } from '../../services/dataStore';
@@ -29,7 +30,14 @@ type TextMode = typeof TEXT_MODES[number]['id'];
 type PlanningMode = typeof PLANNING_MODES[number]['id'];
 type Mode = TextMode | PlanningMode;
 type Provider = 'gemini' | 'openai' | 'openrouter';
-type Budget = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' | 'unverified-cost' };
+type Budget = {
+  limit: number;
+  remaining: number;
+  resetsAt: string;
+  blocked?: 'unverified-ledger' | 'unverified-cost';
+  stationNotices?: AiStationQuotaNotice[];
+};
+const quotaResetFormat = new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 type ProviderStatus = { defaultProvider: Provider | null; providers: { id: Provider; model: string }[]; budget?: Budget };
 type Suggestion = { title: string; reason: string };
 type Result =
@@ -206,6 +214,7 @@ function OpenCopilot({
   const planning = isPlanning(mode);
   const localProofreading = localOnly && mode === 'PROOFREAD';
   const canSendExternally = !localOnly && !!provider;
+  const stationNotices = status?.budget?.stationNotices ?? [];
   const externalCostBlocked = canSendExternally && (budgetCheckFailed === 'cost' || status?.budget?.blocked === 'unverified-cost');
   const externalBudgetBlocked = canSendExternally && (budgetCheckFailed === 'ledger' || status?.budget?.blocked === 'unverified-ledger');
   const budgetExhausted = canSendExternally && status?.budget?.remaining === 0 && !externalBudgetBlocked && !externalCostBlocked;
@@ -222,7 +231,7 @@ function OpenCopilot({
     void apiFetch<ProviderStatus>('/api/v1/ai/status', { signal: abort.signal }).then(data => {
       if (abort.signal.aborted) return;
       setStatus(data);
-      setProvider(data.defaultProvider || '');
+      setProvider(current => data.providers.some(item => item.id === current) ? current : data.defaultProvider || '');
     }).catch(() => {
       if (!abort.signal.aborted) setStatusError(true);
     });
@@ -291,6 +300,7 @@ function OpenCopilot({
         if (cause instanceof ApiError && cause.code === 'AI_DAILY_BUDGET') {
           setStatus(current => current?.budget ? { ...current, budget: { ...current.budget, remaining: 0 } } : current);
         }
+        if (cause instanceof ApiError && cause.code === 'AI_SCOPED_BUDGET') setReload(value => value + 1);
         setError(cause instanceof Error ? cause.message : 'تعذر توليد المقترحات');
       }
     } finally {
@@ -366,6 +376,12 @@ function OpenCopilot({
       </p> : canSendExternally && status?.budget && <p role="status" className="text-xs text-slate-600">
         طلبات هذا الحساب المتبقية اليوم: <b>{status.budget.remaining} من {status.budget.limit}</b>. يتجدد الحد عند منتصف الليل بالتوقيت العالمي.
       </p>}
+      {!localOnly && stationNotices.length > 0 && <div role="status" className="space-y-1 text-sm text-amber-800">
+        {stationNotices.map(notice => <p key={notice.period + notice.resetsAt}>
+          بلغت محطتك الحد {notice.period === 'daily' ? 'اليومي' : 'الشهري'} لطلبات المساعد. يتجدد في{' '}
+          <time dateTime={notice.resetsAt}>{quotaResetFormat.format(new Date(notice.resetsAt))}</time> UTC.
+        </p>)}
+      </div>}
       {planning ? <>
         <label className="block space-y-1 text-sm font-semibold">
           <span>عنوان الموضوع للمساعد</span>

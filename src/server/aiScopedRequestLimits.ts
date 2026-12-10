@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AiStationQuotaNotice } from '../shared/aiStationQuotaNotice';
 
 const windowPolicy = z.strictObject({ daily: z.int().min(0).optional(), monthly: z.int().min(0).optional() });
 const scopePolicy = z.strictObject({
@@ -34,6 +35,29 @@ export function scopedRequestCounts(value: unknown, sameDay: boolean, sameMonth:
 
 const scopes = ['organization', 'station', 'department', 'user', 'role', 'feature'] as const;
 type Buckets = Record<(typeof scopes)[number], string | null>;
+const scopeKey = (kind: (typeof scopes)[number], id: string | null) => JSON.stringify([kind, id]);
+
+function nextMonthReset(day: string) {
+  const month = new Date(day.slice(0, 7) + '-01T00:00:00.000Z');
+  month.setUTCMonth(month.getUTCMonth() + 1);
+  return month.toISOString();
+}
+
+/** Project one active warning from each reached, durable station counter. */
+export function stationQuotaNotices(policy: Policy, counts: Counts, stationId: string | null | undefined,
+  day: string, nextDay: string,
+): AiStationQuotaNotice[] {
+  if (!stationId || !policy.station) return [];
+  const key = scopeKey('station', stationId);
+  const notices: AiStationQuotaNotice[] = [];
+  if (policy.station.daily !== undefined && (counts.daily[key] ?? 0) >= policy.station.daily) {
+    notices.push({ period: 'daily', resetsAt: nextDay });
+  }
+  if (policy.station.monthly !== undefined && (counts.monthly[key] ?? 0) >= policy.station.monthly) {
+    notices.push({ period: 'monthly', resetsAt: nextMonthReset(day) });
+  }
+  return notices;
+}
 
 export function reserveScopedRequests(policy: Policy, counts: Counts, scope: AiRequestScope,
   user: string, role: string, day: string, nextDay: string) {
@@ -45,14 +69,12 @@ export function reserveScopedRequests(policy: Policy, counts: Counts, scope: AiR
     role,
     feature: scope.feature,
   };
-  const nextMonth = new Date(day.slice(0, 7) + '-01T00:00:00.000Z');
-  nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-  const nextMonthlyReset = nextMonth.toISOString();
+  const nextMonthlyReset = nextMonthReset(day);
   let retryAt: string | undefined;
   const daily = { ...counts.daily };
   const monthly = { ...counts.monthly };
   for (const kind of scopes) {
-    const key = JSON.stringify([kind, buckets[kind]]);
+    const key = scopeKey(kind, buckets[kind]);
     const dayCount = (daily[key] ?? 0) + 1;
     const monthCount = (monthly[key] ?? 0) + 1;
     if (dayCount > (policy[kind]?.daily ?? Number.MAX_SAFE_INTEGER)) retryAt ??= nextDay;
