@@ -180,6 +180,9 @@ jobs:
         with:
           node-version: '26.13.1'
       - name: Build the production container and test its persistent volume
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MADAR_REHEARSE_ROLLBACK: '1'
         run: |
           set -o pipefail
           export RELEASE_VERSION="$(node -p 'require("./package.json").version')"

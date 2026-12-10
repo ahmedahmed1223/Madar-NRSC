@@ -110,6 +110,8 @@ jobs:
       - run: npm run test:e2e:work-controls
       - name: Build the release container and verify persistent startup
         env:
+          GH_TOKEN: ${{ github.token }}
+          MADAR_REHEARSE_ROLLBACK: '1'
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: bash scripts/smoke-release-container.sh
       - name: Save tested container

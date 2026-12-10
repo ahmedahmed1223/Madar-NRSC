@@ -36,15 +36,29 @@ SESSION_SECRET=disposable-container-smoke-session-2026
 BACKUP_INTERVAL_HOURS=0
 EOF
 
+if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
+  # Load the reviewed artifact before building since a development branch can
+  # still have the same package version.
+  pinned_tag="v7.4.0"
+  pinned_sha="d074fe950593681a9f3b3731a0bdb77340e6e9e9c5c1b79f11b347d2958b1ee3"
+  gh release download "$pinned_tag" --repo ahmedahmed1223/Madar-NRSC \
+    --pattern madar-container.tar.gz --dir "$fixture"
+  printf '%s  %s\n' "$pinned_sha" "$fixture/madar-container.tar.gz" | sha256sum --check
+  docker load --input "$fixture/madar-container.tar.gz"
+  previous_image="madar-rollback:${pinned_tag#v}"
+  docker tag "madar-nrcs:${pinned_tag#v}" "$previous_image"
+fi
 docker build --tag "$image" .
 start() {
+  local expected_version="$1"
+  shift
   compose up --detach --no-build --wait --wait-timeout 90 "$@" || {
     compose logs nrcs
     return 1
   }
   endpoint="http://$(compose port nrcs 3000)"
   curl -fsS "$endpoint/api/ready" >/dev/null
-  curl -fsS "$endpoint/api/health" | RELEASE_VERSION="$RELEASE_VERSION" node -e '
+  curl -fsS "$endpoint/api/health" | RELEASE_VERSION="$expected_version" node -e '
     const health = JSON.parse(require("node:fs").readFileSync(0));
     if (health.version !== process.env.RELEASE_VERSION) process.exit(1);
   '
@@ -70,14 +84,19 @@ assert_engine() {
   '
 }
 
-start
+if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
+  source scripts/rehearse-pinned-container-rollback.sh
+  rehearse_pinned_upgrade
+else
+  start "$RELEASE_VERSION"
+  change_password
+fi
 for private_asset in server.cjs server.cjs.map business-worker.cjs business-worker.cjs.map assets/example.js.map; do
   code="$(curl -sS -o /dev/null -w '%{http_code}' "$endpoint/$private_asset")"
   test "$code" = "404"
 done
 curl -fsS "$endpoint/news" >/dev/null
 curl -fsS "$endpoint/offline-air.html" >/dev/null
-change_password
 assert_engine postgresql
 curl -fsS -b "$credentials" "$endpoint/api/v1/admin/overview" | node -e '
   const overview = JSON.parse(require("node:fs").readFileSync(0, "utf8")).data;
@@ -86,16 +105,16 @@ curl -fsS -b "$credentials" "$endpoint/api/v1/admin/overview" | node -e '
   }
 '
 test "$(compose exec -T postgres psql -U postgres -d madar -Atc "SELECT rolsuper FROM pg_roles WHERE rolname = 'madar'")" = f
-start --force-recreate
+start "$RELEASE_VERSION" --force-recreate
 assert_engine postgresql
 
 # An upgrade reuses the stored SQLite choice, even with the new image default.
 project="$name-sqlite"
 compose_files=(-f docker-compose.yml)
 printf '\nDATABASE_ENGINE=sqlite\n' >> "$MADAR_ENV_FILE"
-start
+start "$RELEASE_VERSION"
 change_password
 assert_engine sqlite
 sed -i '/^DATABASE_ENGINE=sqlite$/d' "$MADAR_ENV_FILE"
-start --force-recreate
+start "$RELEASE_VERSION" --force-recreate
 assert_engine sqlite
