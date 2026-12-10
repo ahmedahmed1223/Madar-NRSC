@@ -1,7 +1,7 @@
 import { Radio, Siren, Users } from 'lucide-react';
 import type { PropsWithChildren } from 'react';
-import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import { coverageFieldReporters, coverageTimeline, upcomingBulletinGuests, upcomingCoverageGuests, type CoverageSegment } from '../../shared/coverageWarRoom';
+import { appLocale, formatDay, zoneOptions } from '../../shared/dateFormat';
+import { coverageFieldReporters, coverageTimeline, upcomingBulletinGuests, upcomingCoverageGuests, type CoverageNewsDate, type CoverageSegment } from '../../shared/coverageWarRoom';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
 import { FIELD_SIGNAL_PROVIDERS, FIELD_SIGNAL_STATUSES, bookingStatusName, connectionName } from '../../shared/episodePlan';
 import { isBreakingLive } from '../../shared/newsWorkflow';
@@ -28,6 +28,13 @@ interface Props {
 
 const linkStyle = 'font-semibold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-blue-600 break-words';
 const showLink = (episodeId: string) => `/episodes/${encodeURIComponent(episodeId)}`;
+
+function RecordedNewsDate({ label, date, formatInstant }: { label: string; date?: CoverageNewsDate; formatInstant: (value: string) => string }) {
+  return <div>
+    <dt className="font-semibold">{label}</dt>
+    <dd>{date ? <time dateTime={date.value}>{date.precision === 'day' ? formatDay(date.value) : formatInstant(date.value)}</time> : 'غير مسجّل'}</dd>
+  </div>;
+}
 
 function RoomPanel({ title, children }: PropsWithChildren<{ title: string }>) {
   return <section aria-label={title} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
@@ -61,6 +68,14 @@ export function CoverageWarRoom({ coverage, news, media, requests, segments, ses
             <time dateTime={event.at} className="text-slate-600">{dateTime(event.at)}</time>
           </div>
           {event.link ? <a href={event.link} className={linkStyle}>{event.detail}</a> : <p className="break-words text-slate-700">{event.detail}</p>}
+          {event.newsDates && <dl className="flex flex-wrap gap-x-5 gap-y-2 rounded-md bg-slate-50 px-2 py-1.5 text-2xs text-slate-700">
+            <RecordedNewsDate label="تاريخ الحدث المسجّل" date={event.newsDates.event} formatInstant={dateTime} />
+            <RecordedNewsDate label="أول نشر مسجّل" date={event.newsDates.firstPublished} formatInstant={dateTime} />
+            {event.newsDates.sourceName && <div className="min-w-0 max-w-full">
+              <dt className="font-semibold">المصدر في سجل الخبر</dt>
+              <dd className="wrap-anywhere">{event.newsDates.sourceName}</dd>
+            </div>}
+          </dl>}
         </li>)}
       </ol> : <p className="text-xs text-slate-600">لا توجد أحداث مسجلة.</p>}
     </RoomPanel>

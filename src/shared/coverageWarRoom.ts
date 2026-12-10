@@ -1,4 +1,5 @@
 import type { Episode, Guest, MediaFile, NewsItem, RundownSegment, Story } from '../types';
+import { assistantSourceInstant } from './assistantSourceTime';
 import { bulletinTiming, type Bulletin, type BulletinStory } from './bulletins';
 import type { TeamComment } from './comments';
 import { fromLocalInputValue } from './dates';
@@ -7,8 +8,20 @@ import { NEWS_STATUS_LABELS } from './newsWorkflow';
 import type { OnAirState } from './onair';
 import { requestStatusName, type DeptRequest } from './production';
 import type { ProductionCard } from './productionCards';
+import { handoverDate } from './shiftHandovers';
 
 export interface CoverageSegment { episode: Episode; segment: RundownSegment }
+
+export interface CoverageNewsDate {
+  value: string;
+  precision: 'day' | 'instant';
+}
+
+interface CoverageNewsDates {
+  event?: CoverageNewsDate;
+  firstPublished?: CoverageNewsDate;
+  sourceName?: string;
+}
 
 interface CoverageEvent {
   id: string;
@@ -16,6 +29,13 @@ interface CoverageEvent {
   label: string;
   detail: string;
   link?: string;
+  newsDates?: CoverageNewsDates;
+}
+
+function recordedNewsDate(value: unknown): CoverageNewsDate | undefined {
+  if (handoverDate(value)) return { value, precision: 'day' };
+  const instant = assistantSourceInstant(value);
+  if (instant) return { value: instant, precision: 'instant' };
 }
 
 const WORKFLOW_ACTIONS = {
@@ -26,15 +46,20 @@ const WORKFLOW_ACTIONS = {
 export function coverageTimeline(story: Story, news: readonly NewsItem[], requests: readonly DeptRequest[], media: readonly MediaFile[], comments: readonly TeamComment[],
   related?: { segments: readonly CoverageSegment[]; sessions: readonly OnAirState[]; cards: readonly ProductionCard[] }): CoverageEvent[] {
   const events: CoverageEvent[] = [];
-  const add = (id: string, at: string | undefined, label: string, detail: string, link?: string) => {
-    if (at && Number.isFinite(Date.parse(at))) events.push({ id, at, label, detail, link });
+  const add = (id: string, at: string | undefined, label: string, detail: string, link?: string, newsDates?: CoverageNewsDates) => {
+    if (at && Number.isFinite(Date.parse(at))) events.push({ id, at, label, detail, link, newsDates });
   };
-  add(`coverage:${story.id}`, story.startedAt || story.createdAt, 'بدأت التغطية', story.title);
+  const hasStart = !!story.startedAt && Number.isFinite(Date.parse(story.startedAt));
+  add(`coverage:${story.id}`, hasStart ? story.startedAt : story.createdAt, hasStart ? 'بدأت التغطية' : 'أُنشئ ملف التغطية', story.title);
   add(`coverage:${story.id}:end`, story.endedAt, 'انتهت التغطية', story.title);
   for (const item of news) {
     const id = `news:${item.id}`;
     const link = `/news/${encodeURIComponent(item.id)}`;
-    add(id, item.createdAt, 'أُضيف خبر', item.title, link);
+    add(id, item.createdAt, 'أُضيف خبر', item.title, link, {
+      event: recordedNewsDate(item.eventDate),
+      firstPublished: recordedNewsDate(item.publishDate),
+      sourceName: typeof item.sourceName === 'string' ? item.sourceName.trim() || undefined : undefined,
+    });
     for (const update of item.workflowLogs || []) {
       if (update.action === 'CREATED') continue;
       const label = update.action ? WORKFLOW_ACTIONS[update.action] : update.fromStatus !== update.toStatus ? NEWS_STATUS_LABELS[update.toStatus] : '';
