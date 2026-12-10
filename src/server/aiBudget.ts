@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { type AiRequestScope, reserveScopedRequests, scopedRequestCounts } from './aiScopedRequestLimits';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
@@ -7,9 +8,10 @@ type BudgetStatus = { limit: number; remaining: number; resetsAt: string; blocke
 type Reservation = {
   allowed: boolean;
   budget: BudgetStatus;
-  denial?: 'access-changed' | 'request-expired' | 'request-repeated';
+  denial?: 'access-changed' | 'request-expired' | 'request-repeated' | 'scope-exhausted';
+  retryAt?: string;
 };
-type ReservationOptions = { now?: number; reauthorize?: () => string | undefined; requestKey?: string };
+type ReservationOptions = { now?: number; reauthorize?: () => string | undefined; requestKey?: string; scope?: AiRequestScope };
 const DAY_MS = 86_400_000;
 const CLOCK_SKEW_MS = 60_000;
 const LEDGER_KEY = 'ai_daily_request_budget';
@@ -26,7 +28,7 @@ const validDay = (date: unknown): date is string => {
 const validCount = (count: unknown): count is number =>
   typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
 
-/** Count upstream attempts once, across sessions and server restarts. Only today's ledger is kept. */
+/** Count upstream attempts once, across sessions and restarts. Keep the current UTC day and month. */
 export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
   const bounds = (roleCode: string, now: number) => {
     const day = new Date(now).toISOString().slice(0, 10);
@@ -37,12 +39,14 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
   const unverified = (limit: number, resetsAt: string): BudgetStatus =>
     ({ limit, remaining: 0, resetsAt, blocked: 'unverified-ledger' });
   const read = (userId: string, roleCode: string, now: number):
-    { day: string; counts: Record<string, number>; count: number; budget: BudgetStatus } => {
+    { day: string; counts: Record<string, number>; count: number; budget: BudgetStatus;
+      scoped: ReturnType<typeof scopedRequestCounts> } => {
     const { day, limit, resetsAt } = bounds(roleCode, now);
     let counts: Record<string, number> = {};
+    let scoped = scopedRequestCounts(undefined, false, false);
     // Legacy Copilot does not have a trusted cost bound for a pending upstream attempt.
     if (config.requireKnownAttemptCost) {
-      return { day, counts, count: 0, budget: { limit, remaining: 0, resetsAt, blocked: 'unverified-cost' } };
+      return { day, counts, count: 0, scoped, budget: { limit, remaining: 0, resetsAt, blocked: 'unverified-cost' } };
     }
     try {
       const raw = store.getMeta(LEDGER_KEY);
@@ -50,21 +54,22 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
         const ledger: unknown = JSON.parse(raw);
         if (!isRecord(ledger) || !validDay(ledger.day) || ledger.day > day ||
             !isRecord(ledger.counts) || !Object.values(ledger.counts).every(validCount))
-          return { day, counts, count: 0, budget: unverified(limit, resetsAt) };
+          return { day, counts, count: 0, scoped, budget: unverified(limit, resetsAt) };
         if (ledger.day === day) counts = ledger.counts as Record<string, number>;
+        scoped = scopedRequestCounts(ledger.scoped, ledger.day === day, ledger.day.slice(0, 7) === day.slice(0, 7));
       }
     } catch {
       // A missing row starts fresh; an unreadable durable row is not proof of zero prior spend.
-      return { day, counts, count: 0, budget: unverified(limit, resetsAt) };
+      return { day, counts, count: 0, scoped, budget: unverified(limit, resetsAt) };
     }
     const count = Object.hasOwn(counts, userId) ? counts[userId] : 0;
-    return { day, counts, count, budget: { limit, remaining: Math.max(0, limit - count), resetsAt } };
+    return { day, counts, count, scoped, budget: { limit, remaining: Math.max(0, limit - count), resetsAt } };
   };
 
   return {
     status: (userId: string, roleCode: string, now = Date.now()) => read(userId, roleCode, now).budget,
     take: (userId: string, roleCode: string, options: ReservationOptions = {}): Reservation => {
-      const { now = Date.now(), reauthorize, requestKey } = options;
+      const { now = Date.now(), reauthorize, requestKey, scope } = options;
       try {
         return store.transaction(() => {
           const currentRole = reauthorize ? reauthorize() : roleCode;
@@ -72,8 +77,11 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
             const { limit, resetsAt } = bounds(roleCode, now);
             return { allowed: false, budget: { limit, remaining: 0, resetsAt }, denial: 'access-changed' };
           }
-          const { day, counts, count, budget } = read(userId, currentRole, now);
+          const { day, counts, count, budget, scoped } = read(userId, currentRole, now);
           if (budget.blocked) return { allowed: false, budget };
+          if (!scope && Object.keys(config.scopedRequestLimits).length) {
+            return { allowed: false, budget: unverified(budget.limit, budget.resetsAt) };
+          }
 
           let receipt: { key: string; expiresAt: string } | undefined;
           if (requestKey !== undefined) {
@@ -89,7 +97,11 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
           }
 
           if (budget.remaining === 0) return { allowed: false, budget };
-          store.setMeta(LEDGER_KEY, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 } }));
+          const next = scope && reserveScopedRequests(config.scopedRequestLimits, scoped, scope, userId, currentRole, day, budget.resetsAt);
+          if (next?.retryAt) return { allowed: false, budget, denial: 'scope-exhausted', retryAt: next.retryAt };
+          store.setMeta(LEDGER_KEY, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 },
+            ...(next ? { scoped: { daily: next.daily, monthly: next.monthly } } : {}),
+          }));
           if (receipt) store.setMeta(receipt.key, JSON.stringify({ expiresAt: receipt.expiresAt }));
           return { allowed: true, budget: { ...budget, remaining: budget.remaining - 1 } };
         });

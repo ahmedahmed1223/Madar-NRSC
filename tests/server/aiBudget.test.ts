@@ -89,6 +89,45 @@ describe('AI request budget', () => {
     expect(values.size).toBe(2);
   });
 
+
+  it('reserves overlapping daily and monthly scopes without double-counting retries', () => {
+    const config = loadConfig({
+      NODE_ENV: 'test', AI_DAILY_REQUESTS: '3',
+      AI_REQUEST_LIMITS: '{"organization":{"monthly":2},"department":{"daily":1}}',
+    });
+    const values = new Map<string, string>();
+    const store = {
+      getMeta: (name: string) => values.get(name),
+      setMeta: (name: string, value: string) => { values.set(name, value); },
+      transaction: <T>(work: () => T) => work(),
+    };
+    const at = Date.parse('2026-12-30T23:59:58Z');
+    const requestKey = at + '.' + randomUUID();
+    const scope = { stationId: 'site-one', departmentId: 'editorial', feature: 'QUESTIONS' };
+    const first = createAiBudget(store, config.aiUsage);
+    expect(first.take('producer', 'PRODUCER', { now: at, requestKey, scope }).allowed).toBe(true);
+    expect(first.take('producer', 'PRODUCER', { now: at + 1, requestKey, scope })).toMatchObject({
+      allowed: false, denial: 'request-repeated',
+    });
+    expect(first.take('editor', 'EDITOR', { now: at + 1, scope })).toMatchObject({
+      allowed: false, denial: 'scope-exhausted', retryAt: '2026-12-31T00:00:00.000Z',
+    });
+    const refreshed = createAiBudget(store, config.aiUsage);
+    expect(refreshed.take('editor', 'EDITOR', { now: at + 3000, scope }).allowed).toBe(true);
+    expect(refreshed.take('third', 'EDITOR', {
+      now: at + 4000, scope: { ...scope, departmentId: 'programmes' },
+    })).toMatchObject({ allowed: false, denial: 'scope-exhausted', retryAt: '2027-01-01T00:00:00.000Z' });
+    expect(refreshed.take('third', 'EDITOR', {
+      now: Date.parse('2027-01-01T00:00:00Z'), scope,
+    }).allowed).toBe(true);
+  });
+
+  it('rejects invalid shared limit settings without disclosing their values', () => {
+    expect(() => loadConfig({
+      NODE_ENV: 'test', AI_REQUEST_LIMITS: '{"department":{"monthly":-1},"hidden-diagnostic":true}',
+    })).toThrow('AI_REQUEST_LIMITS must contain nonnegative daily or monthly request counts');
+  });
+
   it('rejects a malformed override without exposing its input', () => {
     expect(() => loadConfig({ NODE_ENV: 'test', AI_DAILY_REQUESTS_BY_ROLE: '{"PRODUCER":-1}' })).toThrow(/AI_DAILY_REQUESTS_BY_ROLE/);
   });

@@ -1283,8 +1283,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         };
 
         let staleCredential = false;
-        const { allowed, budget, denial } = aiBudget.take(auth.user.id, aiRole(auth), {
+        const { allowed, budget, denial, retryAt } = aiBudget.take(auth.user.id, aiRole(auth), {
           requestKey,
+          scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
           reauthorize: () => {
             reservedRole = resolveCurrentRole();
             if (reservedRole !== undefined && pin && !matchesOpenAiCopilotPin(db, pin)) {
@@ -1303,6 +1304,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           throw new HttpError(409, 'سُجّل هذا الطلب سابقًا ولم يُرسل مرة أخرى. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_ALREADY_RESERVED');
         }
         if (!allowed) {
+          if (denial === 'scope-exhausted' && retryAt) {
+            res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 1000))));
+            const renewal = new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(Date.parse(retryAt));
+            throw new HttpError(429, 'بلغت الحصة المقررة لاستخدام المساعد. موعد التجديد ' + renewal + ' UTC.', 'AI_SCOPED_BUDGET');
+          }
           if (budget.blocked === 'unverified-cost') {
             throw new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
           }

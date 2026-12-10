@@ -1,5 +1,6 @@
 import path from 'path';
 import { z } from 'zod';
+import { parseAiRequestLimits } from './aiScopedRequestLimits';
 import { storedSecretKeyFormat } from './storedSecrets';
 
 export const AI_PROVIDERS = ['gemini', 'openai', 'openrouter'] as const;
@@ -124,6 +125,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_DEFAULT_PROVIDER: z.enum(AI_PROVIDERS).optional().or(z.literal('').transform(() => undefined)),
     AI_DAILY_REQUESTS: int(120),
     AI_DAILY_REQUESTS_BY_ROLE: z.string().optional(),
+    AI_REQUEST_LIMITS: z.string().optional(),
     AI_REQUIRE_KNOWN_ATTEMPT_COST: bool(false),
     WORKSPACE_ASSISTANT_ENABLED: bool(false),
     WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED: bool(false),
@@ -255,6 +257,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
     aiUsage: {
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
+      scopedRequestLimits: parseAiRequestLimits(c.AI_REQUEST_LIMITS),
       requireKnownAttemptCost: c.AI_REQUIRE_KNOWN_ATTEMPT_COST,
     },
     workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,

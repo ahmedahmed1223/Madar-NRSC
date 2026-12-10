@@ -88,6 +88,39 @@ describe('AI copilot API', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+
+  it('atomically applies a department monthly cap across staff sessions without sending a second upstream request', async () => {
+    const owned = await createTestServer({
+      OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '5', AI_REQUEST_LIMITS: '{"department":{"monthly":1}}',
+    });
+    try {
+      for (const id of ['usr-1', 'usr-2']) {
+        const row = owned.db.getRow('users', id)!;
+        owned.db.writeRow('users', id, { ...row.d, departmentId: 'test-editorial' }, row.p, null);
+      }
+      const administrator = await loginAgent(owned.app, 'admin@akhbar.tv');
+      const colleague = await loginAgent(owned.app, 'editor@akhbar.tv');
+      const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
+        { type: 'message', content: [{ type: 'output_text', text: '{"suggestions":[]}' }] },
+      ] }));
+      vi.stubGlobal('fetch', fetch);
+      const nextKey = () => Date.now() + '.' + randomUUID();
+      const issue = (account: request.Agent, key: string) => account.post(copilot)
+        .set({ ...headers, 'Idempotency-Key': key }).send({ mode: 'QUESTIONS', content: 'مراجعة تحريرية' });
+      const editorKey = nextKey();
+      const adminKey = nextKey();
+      const [fromEditor, fromAdmin] = await Promise.all([issue(colleague, editorKey), issue(administrator, adminKey)]);
+      expect([fromEditor.status, fromAdmin.status].sort()).toEqual([200, 429]);
+      const rejected = fromEditor.status === 429 ? fromEditor : fromAdmin;
+      expect(rejected.body.code).toBe('AI_SCOPED_BUDGET');
+      expect(Number(rejected.headers['retry-after'])).toBeGreaterThan(0);
+      const replay = fromEditor.status === 200 ? await issue(colleague, editorKey) : await issue(administrator, adminKey);
+      expect(replay.body.code).toBe('AI_REQUEST_ALREADY_RESERVED');
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally { owned.close(); }
+  });
+
+
   it('returns budget unverified and does not call a provider after a reservation rollback', async () => {
     const owned = await createTestServer({
       DATABASE_ENGINE: 'sqlite', OPENAI_API_KEY: 'synthetic-key', AI_DAILY_REQUESTS: '1',
