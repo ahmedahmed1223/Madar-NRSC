@@ -5,7 +5,7 @@ Use `git show <verified-commit>:<path>` for each input. Pin the 7.4 baseline inv
 ledger external to its candidate, so the manifest can truthfully refer to the exact candidate SHA.
 */
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {appendFileSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const [scopeFile, backlogFile, searchFile, notesFile, packageFile, candidate, ledgerFile] = process.argv.slice(2);
@@ -23,6 +23,15 @@ const fixtureSizes = [10000, 50000, 100000, 500000];
 const repo = 'ahmedahmed1223/Madar-NRSC';
 const searchWorkflow = '.github/workflows/search-rehearsal.yml';
 const searchTest = 'tests/server/indexedTaskLauncherRehearsal.test.ts';
+const postDeploymentRequirements = new Map([
+  ['F01','reporter-small-phone-task-output-and-note'],
+  ['F02','physical-phone-large-file-offline-form-and-low-storage'],
+]);
+const postDeploymentChecks = [
+  'android-pwa-offline-sync',
+  'iphone-pwa-offline-sync',
+  'multi-station-newsroom-operational-rehearsal',
+];
 const strictRunRef = /^https:\/\/github\.com\/ahmedahmed1223\/Madar-NRSC\/actions\/runs\/([1-9]\d*)$/;
 
 if (!sha.test(candidate ?? '')) throw Error('Exact candidate commit SHA required');
@@ -72,6 +81,7 @@ const ledger = json(ledgerFile);
 if (ledger.candidate!==candidate || ledger.version!==version || ledger.schemaVersion!==1) problem('ledger','wrong schema, candidate SHA, or version');
 const items = ledger.items ?? {};
 let deferredCount=0;
+let postDeploymentCount=0;
 const matchedNotes = new Set();
 const accepted = new Set(['accepted','accepted-previously']);
 const open = new Set(['open','partial','unverified','blocked']);
@@ -100,6 +110,45 @@ if (requestedPerformanceDeferral || performanceDeferral !== undefined) {
 function needsEvidence(id, row, requirement) {
   if (!(row.evidence??[]).some(record=>covers(record,requirement,candidate)))
     problem(id,'missing exact-candidate evidence: '+requirement.id);
+}
+
+const rehearsal = ledger.postDeploymentRehearsal;
+const rehearsalMode = rehearsal?.status;
+if (rehearsal === undefined)
+  problem('post-deployment','manifest must state whether the physical and newsroom rehearsals are pending after update or complete');
+if (rehearsalMode !== undefined) {
+  if (rehearsal.candidate !== candidate || rehearsal.version !== version)
+    problem('post-deployment','rehearsal must identify the exact candidate SHA and version');
+  if (!['required-after-deployment','complete'].includes(rehearsalMode))
+    problem('post-deployment','unknown rehearsal state');
+  if (rehearsalMode === 'complete' && !digest.test(rehearsal.artifactSha256 ?? ''))
+    problem('post-deployment','completed rehearsal must pin the exact updated container artifact SHA-256');
+  const checks = Array.isArray(rehearsal.checks) ? rehearsal.checks : [];
+  if (checks.length !== postDeploymentChecks.length ||
+      postDeploymentChecks.some(id=>checks.filter(check=>check.id===id).length!==1))
+    problem('post-deployment','must contain the exact Android, iPhone, and multi-station rehearsal checks');
+  for (const check of checks) {
+    if (rehearsalMode === 'required-after-deployment') {
+      if (check.status !== 'pending' || check.evidence !== undefined)
+        problem('post-deployment','pending rehearsals must not contain fabricated result evidence');
+    } else if (check.status !== 'accepted' || !Array.isArray(check.evidence) || !check.evidence.length ||
+        !check.evidence.every(record=>record.candidate===candidate &&
+          record.artifactSha256===rehearsal.artifactSha256 && record.status==='pass' &&
+          Number.isSafeInteger(record.results?.passed) && record.results.passed>0 &&
+          record.results.failed===0 && record.results.skipped===0 &&
+          Array.isArray(record.runs) && record.runs.length>0 && record.runs.every(validRun))) {
+      problem('post-deployment','completed rehearsal requires exact-candidate evidence with passing results');
+    }
+  }
+  if (rehearsalMode === 'complete') {
+    const requiredDevice = new Map([['android-pwa-offline-sync','android-physical'],['iphone-pwa-offline-sync','iphone-physical']]);
+    for (const [id,device] of requiredDevice) {
+      const check = checks.find(value=>value.id===id);
+      if (!check?.evidence?.some(record=>record.devices?.includes(device) &&
+          nonempty(record.deviceModel) && nonempty(record.browser) && nonempty(record.testedAt)))
+        problem('post-deployment','physical '+device+' proof needs device, browser, and test-time details');
+    }
+  }
 }
 
 function checkTimingDeferral(id, row, scopeItem) {
@@ -215,12 +264,32 @@ for (const [id,p] of byId) {
   if (!row) { problem(id,'missing ledger item'); continue; }
   if (id==='USE-G03' && row.relatedTo!=='G03') problem(id,'must link to G03 without closing it');
   if (open.has(row.status)) problem(id,'not accepted: '+row.status);
+  else if (row.status==='pending-after-deployment') {
+    postDeploymentCount++;
+    const allowedRequirement = postDeploymentRequirements.get(id);
+    const pending = row.pendingRequirements;
+    if (!allowedRequirement || JSON.stringify(pending) !== JSON.stringify([allowedRequirement]))
+      problem(id,'only the named physical-device acceptance requirement may be pending after deployment');
+    if (rehearsalMode !== 'required-after-deployment')
+      problem(id,'post-deployment item requires the explicit pending rehearsal plan');
+    if (!nonempty(row.ownerDecision) || !nonempty(row.reason))
+      problem(id,'post-deployment deferral needs the owner decision and reason');
+    const req = p.requirements ?? p.draftRequirements ?? [];
+    for (const requirement of req) {
+      if (requirement.id === allowedRequirement) {
+        if ((row.evidence??[]).some(record=>record.caseId===requirement.id && record.candidate===candidate))
+          problem(id,'pending physical-device requirement cannot be represented as passed');
+      } else needsEvidence(id,row,requirement);
+    }
+  }
   else if (row.status==='deferred') {
     deferredCount++;
     if (!nonempty(row.ownerDecision) || !nonempty(row.reason)) problem(id,'deferral needs explicit owner decision and reason');
     if (id === searchLoad || id === searchPerformance) checkTimingDeferral(id,row,p);
   } else if (!accepted.has(row.status)) problem(id,'unknown status');
   if (accepted.has(row.status)) {
+    if (row.pendingRequirements !== undefined)
+      problem(id,'accepted item must clear its pending post-deployment requirements');
     let req = p.requirements;
     if (!req) {
       const formal = row.formalizedCriteria ?? [];
@@ -239,7 +308,7 @@ for (const [id,p] of byId) {
   const exposure = row.exposure;
   if (!['available','optional','historical-7.4','not-shown','internal'].includes(exposure)) problem(id,'missing/unknown exposure');
   if (['available','optional'].includes(exposure)) {
-    if (row.status!=='accepted') problem(id,'do not advertise unaccepted or already released work as new');
+    if (!accepted.has(row.status)) problem(id,'do not advertise unaccepted or already released work as new');
     if (exposure==='optional' && (!nonempty(row.activation) || !row.noteText?.includes(row.activation)))
       problem(id,'optional note must include the activation condition verbatim');
     if (!nonempty(row.location) || !row.noteText?.includes(row.location)) problem(id,'note must state the in-app location');
@@ -248,6 +317,33 @@ for (const [id,p] of byId) {
     matchedNotes.add(row.noteText);
   } else if (row.noteText) problem(id,'historical/internal/blocked items must not cite a current release note');
 }
+const pendingFieldItems = ['F01','F02'].filter(id=>items[id]?.status==='pending-after-deployment');
+if (rehearsalMode === 'required-after-deployment' &&
+    JSON.stringify(pendingFieldItems) !== JSON.stringify(['F01','F02']))
+  problem('post-deployment','both named physical-phone acceptance requirements must remain pending together');
+if (rehearsalMode === 'complete') {
+  const deviceEvidence = (id, requirementId, platform) => (items[id]?.evidence??[]).some(record=>
+    record.candidate===candidate && record.caseId===requirementId && record.status==='pass' &&
+    record.artifactSha256===rehearsal.artifactSha256 &&
+    record.devices?.includes('physical-small-phone') && record.devices?.includes(platform) &&
+    Number.isSafeInteger(record.results?.passed) && record.results.passed>0 &&
+    record.results.failed===0 && record.results.skipped===0 &&
+    Array.isArray(record.runs) && record.runs.length>0 && record.runs.every(validRun));
+  if (!deviceEvidence('F01','reporter-small-phone-task-output-and-note','android-physical'))
+    problem('F01','final acceptance requires exact-candidate Android device evidence');
+  if (!deviceEvidence('F01','reporter-small-phone-task-output-and-note','iphone-physical'))
+    problem('F01','final acceptance requires exact-candidate iPhone device evidence');
+  if (!deviceEvidence('F02','physical-phone-large-file-offline-form-and-low-storage','android-physical'))
+    problem('F02','final acceptance requires exact-candidate Android offline/low-storage evidence');
+  if (!deviceEvidence('F02','physical-phone-large-file-offline-form-and-low-storage','iphone-physical'))
+    problem('F02','final acceptance requires exact-candidate iPhone offline/low-storage evidence');
+  const live = (rehearsal.checks??[]).find(check=>check.id==='multi-station-newsroom-operational-rehearsal');
+  if (!live?.evidence?.some(record=>Array.isArray(record.stations) && new Set(record.stations).size>=2 &&
+      Array.isArray(record.roles) && ['editor','supervisor'].every(role=>record.roles.includes(role)) &&
+      Array.isArray(record.workflows) && ['news','tasks','work-log','bulletin','episode'].every(workflow=>record.workflows.includes(workflow)) &&
+      nonempty(record.testedAt)))
+    problem('post-deployment','final acceptance requires a two-station live newsroom rehearsal with editor and supervisor workflows');
+}
 for (const line of releaseLines) if (!matchedNotes.has(line)) problem('release','unmapped current note: '+line);
 let strictLoad;
 if (requestedPerformanceDeferral && !problems.length && deferredCount === 2) {
@@ -255,11 +351,20 @@ if (requestedPerformanceDeferral && !problems.length && deferredCount === 2) {
   catch (error) { problem('search-performance',error.message); }
 }
 const performanceDeferredCount = strictLoad ? 2 : 0;
-const completeScope = problems.length === 0 && deferredCount === 0;
-const releaseScopeSatisfied = problems.length === 0 && deferredCount === performanceDeferredCount;
-console.log(JSON.stringify({ structuralChecksPassed: problems.length === 0, completeScope, releaseScopeSatisfied,
-  deferredCount, performanceDeferredCount, strictLoad }));
+const completeScope = problems.length === 0 && deferredCount === 0 && postDeploymentCount === 0 &&
+  (!rehearsal || rehearsalMode === 'complete');
+const releaseScopeSatisfied = problems.length === 0 && deferredCount === performanceDeferredCount && postDeploymentCount === 0 &&
+  (!rehearsal || rehearsalMode === 'complete');
+const deploymentCandidateQualified = problems.length === 0 && deferredCount === performanceDeferredCount &&
+  postDeploymentCount > 0 && rehearsalMode === 'required-after-deployment';
+const outcome = { structuralChecksPassed: problems.length === 0, completeScope, releaseScopeSatisfied,
+  deploymentCandidateQualified, finalAcceptance: releaseScopeSatisfied,
+  postDeploymentCount, postDeploymentChecks: postDeploymentChecks, deferredCount, performanceDeferredCount, strictLoad };
+console.log(JSON.stringify(outcome));
+if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
+  `deployment_candidate_qualified=${deploymentCandidateQualified}\nfinal_acceptance=${releaseScopeSatisfied}\n`);
 if (problems.length) console.error(problems.join('\n'));
 if (deferredCount > performanceDeferredCount) console.error('scope: deferred items do not satisfy complete 7.5 acceptance');
 if (strictLoad) console.log('scope: recorded owner timing deferral; strict load failures retained for '+strictLoad.failedSizes.join(', '));
-if (!releaseScopeSatisfied) process.exit(1);
+if (deploymentCandidateQualified) console.log('scope: technical checks passed; artifact is eligible only as a deployment candidate, not final acceptance');
+if (!releaseScopeSatisfied && !deploymentCandidateQualified) process.exit(1);

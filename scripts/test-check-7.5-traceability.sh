@@ -3,7 +3,7 @@
 set -eo pipefail
 d="${1:-.}"
 scratch="$(mktemp -d)"
-trap 'rm -f -- "$scratch/backlog.md" "$scratch/notes.ts" "$scratch/package.json" "$scratch/ledger.json" "$scratch/mock-gh.cjs"; rmdir -- "$scratch"' EXIT
+trap 'rm -f -- "$scratch/backlog.md" "$scratch/notes.ts" "$scratch/package.json" "$scratch/ledger.json" "$scratch/mock-gh.cjs" "$scratch/github-output"; rmdir -- "$scratch"' EXIT
 scope="$d/docs/releases/7.4.0-scope.json"; backlog="$d/docs/releases/7.5.0-backlog.md"; search="$d/docs/MADAR-7.5.0-UNIVERSAL-SEARCH.md"; pkg="$d/package.json"; candidate=d4909e5abac143adb29f0c59002bfc4d4920b2d3
 f() {
   node --input-type=commonjs - "$scope" "$search" "$candidate" "$1" <<'JS'
@@ -12,10 +12,11 @@ const [scope, search, sha, mode] = process.argv.slice(2);
 const s = JSON.parse(fs.readFileSync(scope));
 const items = {};
 const pointers = ['local-log'];
+const artifactSha = 'a'.repeat(64);
 const loadCase = 'G03-typed-task-search-P0-load';
 const scaledBudget = 'routed-pg19-task-launcher-scaled-no-hit-and-writer-budget';
 function evidence(q) {
-  return {candidate:sha,caseId:q.id,status:'pass',results:{passed:1,failed:0,skipped:0},
+  return {candidate:sha,artifactSha256:artifactSha,caseId:q.id,status:'pass',results:{passed:1,failed:0,skipped:0},
     roles:q.roles,engines:q.engines,devices:q.devices,partners:q.partners,
     runs:(q.pointers??pointers).map(kind=>kind==='workflow'
       ? {kind,ref:'https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/1234'}
@@ -31,7 +32,24 @@ for (const p of [...s.requiredCaseGroups.flatMap(g=>g.cases), ...s.additional,
   if (p.id === 'USE-G03') row.relatedTo = 'G03';
   row.evidence = (p.requirements ?? row.formalizedCriteria).map(evidence);
 }
-const manifest = {schemaVersion:1,version:'7.5.0',candidate:sha,items};
+for (const [id,caseId] of [['F01','reporter-small-phone-task-output-and-note'],
+  ['F02','physical-phone-large-file-offline-form-and-low-storage']]) {
+  items[id].evidence.push(evidence({id:caseId,devices:['physical-small-phone','android-physical'],pointers}));
+  items[id].evidence.push(evidence({id:caseId,devices:['physical-small-phone','iphone-physical'],pointers}));
+}
+const rehearsalEvidence = (devices=[], extra={}) => [{candidate:sha,artifactSha256:artifactSha,status:'pass',
+  results:{passed:1,failed:0,skipped:0},runs:[{kind:'local-log',ref:'fixture-rehearsal.log',sha256:'f'.repeat(64)}],devices,...extra}];
+const manifest = {schemaVersion:1,version:'7.5.0',candidate:sha,items,
+  postDeploymentRehearsal:{candidate:sha,version:'7.5.0',status:'complete',artifactSha256:artifactSha,
+    checks:[
+      {id:'android-pwa-offline-sync',status:'accepted',evidence:rehearsalEvidence(['android-physical'],
+        {deviceModel:'Fixture Android',browser:'Chrome',testedAt:'2026-12-01T10:00:00Z'})},
+      {id:'iphone-pwa-offline-sync',status:'accepted',evidence:rehearsalEvidence(['iphone-physical'],
+        {deviceModel:'Fixture iPhone',browser:'Safari',testedAt:'2026-12-01T10:30:00Z'})},
+      {id:'multi-station-newsroom-operational-rehearsal',status:'accepted',evidence:rehearsalEvidence([],{
+        stations:['fixture-station-a','fixture-station-b'],roles:['editor','supervisor'],
+        workflows:['news','tasks','work-log','bulletin','episode'],testedAt:'2026-12-01T11:00:00Z'})},
+    ]}};
 Object.assign(items.F02,{exposure:'optional',location:'test-screen',activation:'test-mode',noteText:'fixture in test-screen after test-mode'});
 if (mode==='missing') delete items.W01;
 if (mode==='unknown') items['made-up']=items.W02;
@@ -42,6 +60,27 @@ if (mode==='optional-condition') delete items.F02.activation;
 if (mode==='draft-accepted') delete items.W13.criteriaApproval;
 if (mode==='historical') items.F02.exposure='historical-7.4';
 if (mode==='deferred') Object.assign(items.W02,{status:'deferred',ownerDecision:'fixture only',reason:'fixture only'});
+if (mode.startsWith('field-pending')) {
+  manifest.postDeploymentRehearsal={candidate:sha,version:'7.5.0',status:'required-after-deployment',checks:[
+    {id:'android-pwa-offline-sync',status:'pending'},
+    {id:'iphone-pwa-offline-sync',status:'pending'},
+    {id:'multi-station-newsroom-operational-rehearsal',status:'pending'},
+  ]};
+  for (const [id,caseId] of [['F01','reporter-small-phone-task-output-and-note'],
+    ['F02','physical-phone-large-file-offline-form-and-low-storage']]) {
+    Object.assign(items[id],{status:'pending-after-deployment',pendingRequirements:[caseId],
+      ownerDecision:'fixture owner follows post-update rehearsal policy',reason:'fixture only'});
+    items[id].exposure='internal'; delete items[id].activation; delete items[id].location; delete items[id].noteText;
+    if (mode!=='field-pending-fake-evidence')
+      items[id].evidence=items[id].evidence.filter(record=>record.caseId!==caseId);
+  }
+  if (mode==='field-pending-bad-id') items.F01.pendingRequirements=['G01'];
+  if (mode==='field-pending-missing-plan') delete manifest.postDeploymentRehearsal;
+  if (mode==='field-pending-missing-tech') items.F01.evidence=[];
+}
+if (mode==='missing-rehearsal') delete manifest.postDeploymentRehearsal;
+if (mode==='field-complete-missing-iphone')
+  items.F01.evidence=items.F01.evidence.filter(record=>!record.devices?.includes('iphone-physical'));
 if (mode.startsWith('perf-')) {
   const ownerDecision = 'fixture owner approved deferring timing only';
   const reason = 'fixture measurements exceed the timing limits';
@@ -135,13 +174,23 @@ b() {
 v() {
   local mode="$1"
   b "$mode" >"$scratch/backlog.md"
-  # Use two synthetic notes. The fixture must also run after the version bump.
-  cat >"$scratch/notes.ts" <<'EOF'
+  # Keep the pending-field candidate note-free: unaccepted work is not advertised.
+  if [[ "$mode" == field-pending* ]]; then
+    cat >"$scratch/notes.ts" <<'EOF'
+    version: '7.5.0',
+    items: []
+    version: '7.4.0',
+    items: [{ kind: 'new', text: 'separate historical note' }]
+EOF
+  else
+    # Use two synthetic notes. The fixture must also run after the version bump.
+    cat >"$scratch/notes.ts" <<'EOF'
     version: '7.5.0',
     items: [{ kind: 'new', text: 'fixture in test-screen after test-mode' }]
     version: '7.4.0',
     items: [{ kind: 'new', text: 'separate historical note' }]
 EOF
+  fi
   sed -E 's/"version": "[0-9]+\.[0-9]+\.[0-9]+"/"version": "7.5.0"/' "$pkg" >"$scratch/package.json"
   f "$mode" >"$scratch/ledger.json"
   G03_FIXTURE_MODE="$mode" G03_FIXTURE_SHA="$candidate" \
@@ -149,7 +198,25 @@ EOF
     "$scratch/notes.ts" "$scratch/package.json" "$candidate" "$scratch/ledger.json"
 }
 check_negative() { local out; out=$(v "$1" 2>&1) && { echo "ERROR succeeded $1"; exit 1; }; grep -F "$2" <<<"$out"; }
+check_outputs() {
+  f "$1" >"$scratch/ledger.json"
+  : >"$scratch/github-output"
+  GITHUB_OUTPUT="$scratch/github-output" G03_FIXTURE_MODE="$1" G03_FIXTURE_SHA="$candidate" \
+    node --require "$scratch/mock-gh.cjs" "$d/scripts/check-7.5-traceability.mjs" "$scope" "$backlog" "$search" \
+    "$scratch/notes.ts" "$pkg" "$candidate" "$scratch/ledger.json" >/dev/null
+  grep -F "final_acceptance=$2" "$scratch/github-output"
+  grep -F "deployment_candidate_qualified=$3" "$scratch/github-output"
+}
 v green | grep -F '"completeScope":true'
+check_outputs green true false
+check_negative field-complete-missing-iphone 'F01: final acceptance requires exact-candidate iPhone device evidence'
+v field-pending | grep -F '"deploymentCandidateQualified":true' | grep -F '"finalAcceptance":false'
+check_outputs field-pending false true
+check_negative field-pending-bad-id 'only the named physical-device acceptance requirement may be pending after deployment'
+check_negative field-pending-fake-evidence 'pending physical-device requirement cannot be represented as passed'
+check_negative field-pending-missing-plan 'post-deployment item requires the explicit pending rehearsal plan'
+check_negative field-pending-missing-tech 'F01: missing exact-candidate evidence: reporter-mobile-task-output-and-note-simulation'
+check_negative missing-rehearsal 'manifest must state whether the physical and newsroom rehearsals are pending after update or complete'
 check_negative deferred 'scope: deferred items do not satisfy complete 7.5 acceptance'
 check_negative missing 'W01: missing ledger item'
 check_negative unknown 'made-up: unknown ledger ID'
