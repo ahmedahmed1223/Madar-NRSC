@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { ENTITY_ID_PATTERN, type EntityRow } from '../shared/collections';
 import { departmentsAtStation, departmentsOf, findDepartmentId } from '../shared/departments';
-import { IDEA_BANK_DOMAINS, IDEA_BANK_ENTRY_LIMIT, type EditorialIdea, type IdeaBankDomain, type IdeaBankScope, type IdeaStatus, type IdeaText, type IdeaVisibility } from '../shared/editorialIdeaBank';
+import { IDEA_BANK_DOMAINS, IDEA_BANK_ENTRY_LIMIT, type EditorialIdea, type IdeaBankDomain, type IdeaBankScope, type IdeaStatus, type IdeaText, type IdeaVisibility, type ProgrammeIdeaTarget } from '../shared/editorialIdeaBank';
 import { findUserRole } from '../shared/rbac';
 import { canOpenScreen } from '../shared/screens';
 import { stationsOf } from '../shared/stations';
@@ -13,6 +13,7 @@ import type { NewsroomDatabase } from './db';
 import { createEditorialNewsDraft } from './editorialNewsDraft';
 import { moduleAllowed } from './moduleAccess';
 import { stationBindingVisible } from './policy';
+import { createProgrammeIdeaDraft } from './programmeIdeaDraft';
 import { BusinessWriteError } from './postgres/businessCommands';
 import type { SyncService } from './sync';
 import { acceptWireEditorialIdea } from './wireEditorialIdea';
@@ -27,6 +28,7 @@ const plain = (max: number) => z.string().trim().min(3).max(max)
 const textShape = { title: plain(180).refine(value => !/[\r\n\t]/.test(value)), angle: plain(420), reason: plain(500) };
 const scopeShape = z.object({ userId: id, dbId: z.string().min(1).max(128), stationId: id.nullable(), departmentId: id.nullable() }).strict();
 const target = { scope: scopeShape, ideaId, version };
+const programmeSelection = z.object({ programId: id, programVersion: version, seasonNumber: version, episodeNumber: version }).strict();
 const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), scope: scopeShape, requestId: z.uuid(), ...textShape,
     source: z.object({ wireId: id, version }).strict().optional(),
@@ -34,14 +36,14 @@ const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('edit'), ...target, ...textShape, sourceVersion: version.optional() }).strict(),
   z.object({ action: z.literal('visibility'), ...target, visibility }).strict(),
   z.object({ action: z.literal('decide'), ...target, decision: z.enum(['accept', 'reject', 'defer']) }).strict(),
-  z.object({ action: z.literal('convert'), ...target, confirmed: z.literal(true).optional() }).strict(),
+  z.object({ action: z.literal('convert'), ...target, confirmed: z.literal(true).optional(), programme: programmeSelection.optional() }).strict(),
 ]);
 type Input = z.infer<typeof command> & { domain: IdeaBankDomain };
 
 const rules = {
   news: { module: 'editorialAi', screen: 'news-preparation', edit: ['news.create', 'news.edit_any', 'news.edit_own'],
     review: ['news.review', 'news.approve', 'news.edit_any'] },
-  programmes: { module: 'programmes', screen: 'programmes-preparation',
+  programmes: { module: 'programmeAi', screen: 'programmes-preparation',
     edit: ['episodes.create', 'episodes.edit'], review: ['episodes.edit', 'programs.manage'] },
 } as const;
 
@@ -50,7 +52,7 @@ type StoredIdea = IdeaText & {
   domain: IdeaBankDomain; ownerId: string; stationId: string | null; departmentId: string | null;
   createDigest: string; status: IdeaStatus; visibility: IdeaVisibility; createdAt: string; updatedAt: string;
   wire?: { wireId: string; version: number }; decision?: { by: string; at: string };
-  conversion?: { expectedVersion: number; receipt: { draftId: string; createdAt: string } };
+  conversion?: { expectedVersion: number; receipt: { draftId: string; createdAt: string; programme?: ProgrammeIdeaTarget } };
 };
 type IdeaRow = EntityRow & { d: StoredIdea };
 type Writer = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string };
@@ -112,9 +114,23 @@ function visibleIdea(db: NewsroomDatabase, access: Access, row: EntityRow | null
 }
 type Visible = NonNullable<ReturnType<typeof visibleIdea>>;
 
+function scopedProgramme(db: NewsroomDatabase, access: Access, programId: string, station: string | null) {
+  const row = db.getRow('programs', programId);
+  return access.records.canRead('programs', row) && (!row.d.stationId || row.d.stationId === station) ? row : undefined;
+}
+
 function validDraft(db: NewsroomDatabase, access: Access, { d }: IdeaRow) {
   const receipt = d.conversion?.receipt;
   if (!receipt) return;
+  if (d.domain === 'programmes') {
+    const target = receipt.programme;
+    const row = db.getRow('episodes', receipt.draftId);
+    if (target && access.records.canRead('episodes', row) && row.d.programId === target.programId &&
+        (row.d.stationId || null) === d.stationId && scopedProgramme(db, access, target.programId, d.stationId)) {
+      return { id: row.id, path: '/episodes/' + encodeURIComponent(row.id) };
+    }
+    return;
+  }
   const row = db.getRow('news', receipt.draftId);
   if (access.records.canRead('news', row) && row.d.authorId === d.ownerId && (!d.wire || row.d.wireId === d.wire.wireId) &&
       (row.d.stationId || null) === d.stationId) return { id: row.id, path: '/news/' + encodeURIComponent(row.id) };
@@ -122,6 +138,14 @@ function validDraft(db: NewsroomDatabase, access: Access, { d }: IdeaRow) {
 
 const canDecide = (access: Access, view: Visible) => !view.row.d.conversion &&
   (view.owned ? access.canCreate : access.canReview && view.isTeam);
+
+const mayCreateDraft = (auth: AuthContext, workspace: IdeaBankDomain) => workspace === 'news' ? auth.can('news.create')
+  : auth.can('episodes.create') && (auth.can('programs.view') || auth.can('programs.manage'));
+
+function sameProgramme(a?: ProgrammeIdeaTarget, b?: ProgrammeIdeaTarget) {
+  return !a && !b || !!a && !!b && a.programId === b.programId && a.programVersion === b.programVersion &&
+    a.seasonNumber === b.seasonNumber && a.episodeNumber === b.episodeNumber;
+}
 
 function present(db: NewsroomDatabase, auth: AuthContext, access: Access, view: Visible): EditorialIdea {
   const { d, id, v } = view.row;
@@ -134,7 +158,7 @@ function present(db: NewsroomDatabase, auth: AuthContext, access: Access, view: 
     canShare: view.owned && access.canCreate && view.isTeam,
     canUnshare: view.owned && access.canCreate && d.visibility === 'team',
     canDecide: canDecide(access, view),
-    canConvert: view.owned && auth.can('news.create') && d.domain === 'news' && d.stationId === access.scope.stationId &&
+    canConvert: view.owned && mayCreateDraft(auth, d.domain) && d.stationId === access.scope.stationId &&
       d.status === 'accepted' && !d.conversion && (!d.wire || view.source?.version === d.wire.version) };
 }
 
@@ -185,24 +209,37 @@ export function changeEditorialIdeaBank(context: Writer, input: Input): { idea: 
   let patch: Partial<StoredIdea>;
   if (input.action === 'convert') {
     if (!owned) return denied();
-    if (idea.domain !== 'news' || idea.status !== 'accepted') return conflict('التحويل متاح لفكرة أخبار مقبولة.');
+    if (idea.status !== 'accepted') return conflict('اعتمد الفكرة قبل تحويلها إلى مسودة.');
+    if (!mayCreateDraft(auth, idea.domain) || idea.stationId !== access.scope.stationId) return denied();
+    if (idea.domain === 'programmes' && !input.programme) return conflict('حدّد البرنامج والموسم ورقم الحلقة.');
+    if (idea.domain === 'news' && input.programme) throw new BusinessWriteError(400, 'اختيار البرنامج مخصص لأفكار البرامج.');
     if (!idea.wire && input.confirmed !== true) {
-      throw new BusinessWriteError(400, 'أكّد إنشاء مسودة خبر مستقلة.', 'IDEA_CONVERSION_CONFIRMATION_REQUIRED');
+      throw new BusinessWriteError(400, 'أكّد إنشاء المسودة.', 'IDEA_CONVERSION_CONFIRMATION_REQUIRED');
     }
-    if (!auth.can('news.create') || idea.stationId !== access.scope.stationId) return denied();
     if (idea.conversion) {
-      if (!validDraft(db, access, row) || (input.version !== row.v && input.version !== idea.conversion.expectedVersion)) return conflict();
+      if (!sameProgramme(input.programme, idea.conversion.receipt.programme) || !validDraft(db, access, row) ||
+          (input.version !== row.v && input.version !== idea.conversion.expectedVersion)) return conflict();
       return { idea: present(db, auth, access, view) };
     }
     if (row.v !== input.version || (idea.wire && source?.version !== idea.wire.version)) {
       return conflict('تغيّرت الفكرة أو مادة المصدر. أعد مراجعتها.');
     }
     const { userId, stationId, dbId } = access.scope;
-    const receipt = idea.wire
-      ? acceptWireEditorialIdea(context, { scope: { userId, stationId, dbId }, wireId: idea.wire.wireId,
-        sourceVersion: idea.wire.version }, textOf(idea))
-      : createEditorialNewsDraft(context, { title: idea.title, stationId,
+    let receipt: NonNullable<StoredIdea['conversion']>['receipt'];
+    if (input.programme) {
+      const program = scopedProgramme(db, access, input.programme.programId, stationId);
+      if (!program) return unavailable();
+      if (program.v !== input.programme.programVersion || program.d.status === 'ARCHIVED') {
+        return conflict('تغيّر البرنامج المختار. أعد اختياره من قائمة البرامج المتاحة.');
+      }
+      receipt = createProgrammeIdeaDraft(context, { stationId, idea: textOf(idea), programme: input.programme, program: program.d });
+    } else if (idea.wire) {
+      receipt = acceptWireEditorialIdea(context, { scope: { userId, stationId, dbId }, wireId: idea.wire.wireId,
+        sourceVersion: idea.wire.version }, textOf(idea));
+    } else {
+      receipt = createEditorialNewsDraft(context, { title: idea.title, stationId,
         notes: ['زاوية الفكرة: ' + idea.angle, 'سبب المتابعة: ' + idea.reason], workflowComment: 'إنشاء مسودة من بنك الأفكار' });
+    }
     patch = { conversion: { expectedVersion: row.v, receipt } };
   } else {
     if (row.v !== input.version) return conflict();

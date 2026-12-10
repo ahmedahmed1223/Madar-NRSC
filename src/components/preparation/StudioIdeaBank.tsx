@@ -6,9 +6,10 @@ import { ApiError, apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
 import { matchesQuery } from '../../shared/search';
 import { arabicDate } from '../../shared/dates';
-import type { EditorialIdea, IdeaBankAction, IdeaBankDomain, IdeaBankList, IdeaBankScope, IdeaBankWrite, IdeaStatus, IdeaText } from '../../shared/editorialIdeaBank';
+import type { EditorialIdea, IdeaBankAction, IdeaBankDomain, IdeaBankList, IdeaBankScope, IdeaBankWrite, IdeaStatus, IdeaText, ProgrammeIdeaTarget } from '../../shared/editorialIdeaBank';
 
 export type IdeaSeed = Partial<IdeaText> & { source?: { wireId: string; version: number } };
+export type IdeaProgrammeOption = Pick<ProgrammeIdeaTarget, 'programId' | 'programVersion'> & { name: string };
 type Form = {
   draft: IdeaText;
   requestId: string;
@@ -42,10 +43,11 @@ const initialForm = (seed?: IdeaSeed, existing?: EditorialIdea): Form => ({
   existing,
 });
 
-export function StudioIdeaBank({ domain, userId, seed, onNavigate }: {
+export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavigate }: {
   domain: IdeaBankDomain;
   userId: string;
   seed?: IdeaSeed;
+  programmeOptions: IdeaProgrammeOption[];
   onNavigate: (href: string) => void;
 }) {
   const endpoint = '/api/v1/editorial-ideas/' + domain;
@@ -57,6 +59,9 @@ export function StudioIdeaBank({ domain, userId, seed, onNavigate }: {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
   const [pendingDecision, setPendingDecision] = useState<{ idea: EditorialIdea; mode: 'reject' | 'convert' | 'share' }>();
+  const [chosenProgramme, setChosenProgramme] = useState<IdeaProgrammeOption>();
+  const [season, setSeason] = useState('1');
+  const [episode, setEpisode] = useState('');
   const running = useRef<AbortController | undefined>(undefined);
   const consumedSeed = useRef<IdeaSeed | undefined>(undefined);
   const listEntry = useRef<string | null>(null);
@@ -157,12 +162,30 @@ export function StudioIdeaBank({ domain, userId, seed, onNavigate }: {
     else submit({ action: 'decide', ideaId: idea.id, version: idea.version, decision }, decision === 'accept' ? 'قُبلت الفكرة.' : 'أُجّلت الفكرة.');
   };
 
+  const programmeConversion = domain === 'programmes' && pendingDecision?.mode === 'convert';
+  const seasonNumber = Number(season);
+  const episodeNumber = Number(episode);
+  const programmeTarget: ProgrammeIdeaTarget | undefined = programmeConversion && chosenProgramme &&
+    Number.isSafeInteger(seasonNumber) && seasonNumber > 0 && Number.isSafeInteger(episodeNumber) && episodeNumber > 0
+    ? { programId: chosenProgramme.programId, programVersion: chosenProgramme.programVersion, seasonNumber, episodeNumber } : undefined;
+
+  const startConversion = (idea: EditorialIdea) => {
+    setFeedback(undefined);
+    setChosenProgramme(undefined);
+    setSeason('1');
+    setEpisode('');
+    setPendingDecision({ idea, mode: 'convert' });
+  };
+
   const confirm = () => {
     if (!pendingDecision) return;
     const { idea, mode } = pendingDecision;
     const version = { ideaId: idea.id, version: idea.version };
-    if (mode === 'convert') submit({ action: 'convert', ...version, confirmed: true }, 'حُفظت مسودة الفكرة.');
-    else if (mode === 'share') submit({ action: 'visibility', ...version, visibility: 'team' }, 'أصبحت الفكرة متاحة لفريق محطتك وقسمك.');
+    if (mode === 'convert') {
+      if (programmeConversion && !programmeTarget) return;
+      submit({ action: 'convert', ...version, confirmed: true, programme: programmeTarget },
+        programmeConversion ? 'حُفظت مسودة الحلقة. يمكنك اختيار موعدها من مساحة الحلقة.' : 'حُفظت مسودة الفكرة.');
+    } else if (mode === 'share') submit({ action: 'visibility', ...version, visibility: 'team' }, 'أصبحت الفكرة متاحة لفريق محطتك وقسمك.');
     else submit({ action: 'decide', ...version, decision: 'reject' }, 'رُفضت الفكرة.');
   };
 
@@ -250,9 +273,9 @@ export function StudioIdeaBank({ domain, userId, seed, onNavigate }: {
                 {idea.canDecide && idea.status !== 'rejected' && <button className={button} type="button" disabled={busy} onClick={() => decide(idea, 'reject')}>
                   <X size={15} aria-hidden="true" />رفض
                 </button>}
-                {idea.draft ? link(idea.draft.path, 'فتح مسودة الخبر') : idea.canConvert &&
-                  <button className={primary} type="button" disabled={busy} onClick={() => setPendingDecision({ idea, mode: 'convert' })}>
-                    <BookmarkPlus size={15} aria-hidden="true" />حوّل إلى مسودة
+                {idea.draft ? link(idea.draft.path, domain === 'news' ? 'فتح مسودة الخبر' : 'فتح مسودة الحلقة') : idea.canConvert &&
+                  <button className={primary} type="button" disabled={busy} onClick={() => startConversion(idea)}>
+                    <BookmarkPlus size={15} aria-hidden="true" />{domain === 'news' ? 'حوّل إلى مسودة' : 'حوّل إلى مسودة حلقة'}
                   </button>}
               </div>
             </article>
@@ -288,12 +311,35 @@ export function StudioIdeaBank({ domain, userId, seed, onNavigate }: {
         </form>
       </Modal>}
       {pendingDecision && <Modal isOpen onClose={() => { if (!busy) setPendingDecision(undefined); }}
-        title={{ convert: 'تأكيد إنشاء مسودة', reject: 'تأكيد رفض الفكرة', share: 'مشاركة الفكرة مع الفريق' }[pendingDecision.mode]} maxWidth="lg">
+        title={{ convert: programmeConversion ? 'إعداد مسودة حلقة' : 'تأكيد إنشاء مسودة', reject: 'تأكيد رفض الفكرة', share: 'مشاركة الفكرة مع الفريق' }[pendingDecision.mode]} maxWidth="lg">
         <p className="break-words text-sm text-slate-800">{pendingDecision.idea.title}</p>
         {pendingDecision.mode === 'share' && <p className="mt-2 text-sm text-slate-700">سيتمكن المخوّلون في محطتك وقسمك من قراءة الفكرة.</p>}
+        {programmeConversion && <div className="mt-3 space-y-3">
+          <p className="text-sm text-slate-700">ستفتح المسودة في مرحلة التخطيط. أضف مواعيد التسجيل والبث من مساحة الحلقة عندما تصبح جاهزة.</p>
+          {programmeOptions.length ? <>
+            <label className="block space-y-1 text-sm font-semibold text-slate-900">
+              <span>البرنامج</span>
+              <select aria-label="البرنامج" className={field} disabled={busy} value={chosenProgramme?.programId ?? ''}
+                onChange={event => setChosenProgramme(programmeOptions.find(item => item.programId === event.target.value))}>
+                <option value="">اختر برنامجًا</option>
+                {programmeOptions.map(item => <option key={item.programId} value={item.programId}>{item.name}</option>)}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1 text-sm font-semibold text-slate-900">
+                <span>رقم الموسم</span>
+                <input className={field} type="number" min={1} step={1} disabled={busy} value={season} onChange={event => setSeason(event.target.value)} />
+              </label>
+              <label className="block space-y-1 text-sm font-semibold text-slate-900">
+                <span>رقم الحلقة</span>
+                <input className={field} type="number" min={1} step={1} disabled={busy} value={episode} onChange={event => setEpisode(event.target.value)} />
+              </label>
+            </div>
+          </> : <p role="status" className="text-sm text-slate-700">لا توجد برامج متاحة في محطتك. يمكنك إبقاء الفكرة محفوظة.</p>}
+        </div>}
         {feedback?.error && <p role="alert" className="mt-2 text-sm text-rose-700">{feedback.message}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" className={primary} disabled={busy} onClick={confirm}>{{ convert: 'إنشاء المسودة', reject: 'رفض الفكرة', share: 'تأكيد المشاركة' }[pendingDecision.mode]}</button>
+          <button type="button" className={primary} disabled={busy || (programmeConversion && !programmeTarget)} onClick={confirm}>{{ convert: 'إنشاء المسودة', reject: 'رفض الفكرة', share: 'تأكيد المشاركة' }[pendingDecision.mode]}</button>
           <button type="button" className={button} disabled={busy} onClick={() => setPendingDecision(undefined)}>إلغاء</button>
         </div>
       </Modal>}

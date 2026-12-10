@@ -150,3 +150,34 @@ it('excludes restricted stations from archive totals and ranked results', () => 
     expect(result.total).toBeLessThan(searchArchive(server.db, cutoff, query, 100, 0).total);
   }
 });
+
+it('suspends programme assistance without hiding episodes or the independent news assistant', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+  const { user } = (await producer.get('/api/v1/auth/me')).body;
+  const row = server.db.getRow('users', user.id)!;
+  server.db.writeRow('users', row.id, { ...row.d, stationId: 'beirut', departmentId: 'production' }, row.p, null);
+  const copilot = () => producer.post('/api/v1/ai/copilot').set(headers).send({ workspace: 'programmes', mode: 'QUESTIONS', sensitive: true });
+  const bank = () => producer.get('/api/v1/editorial-ideas/programmes');
+  const save = (policy: Record<string, unknown>) => admin.post('/api/v1/data/sync').set(headers).send({ ops: [settingsOp(policy)] });
+  const before = (await producer.get('/api/v1/data')).body;
+  expect((await bank()).status).toBe(200);
+  expect((await copilot()).status).toBe(400);
+
+  expect((await save({
+    programmeAi: { mode: 'everyone', scopes: [{ stationId: 'beirut', departmentId: 'production', mode: 'disabled' }] },
+  })).body.results[0].ok).toBe(true);
+  const after = (await producer.get('/api/v1/data')).body;
+  expect(after.modules).toMatchObject({ programmes: true, programmeAi: false, editorialAi: true });
+  expect(after.collections.episodes.map((item: { id: string }) => item.id))
+    .toEqual(before.collections.episodes.map((item: { id: string }) => item.id));
+  expect((await bank()).status).toBe(404);
+  expect((await copilot()).status).toBe(403);
+  expect((await admin.post('/api/v1/ai/copilot').set(headers).send({
+    workspace: 'newsroom', mode: 'PROOFREAD', sensitive: true,
+  })).status).toBe(400);
+
+  expect((await save({})).body.results[0].ok).toBe(true);
+  expect((await bank()).status).toBe(200);
+  expect((await copilot()).status).toBe(400);
+});

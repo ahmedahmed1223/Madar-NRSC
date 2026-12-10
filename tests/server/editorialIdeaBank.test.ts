@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { episodeWindow } from '../../src/shared/schedule';
 import { createTestServer, loginAgent } from '../helpers';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -255,4 +256,48 @@ it('enforces the workspace screen policy on list, direct read and a previously a
       db.writeRow('roles', role.id, role.d, role.p, null);
     }
   }
+});
+
+it('converts to an unscheduled episode only for the confirmed current programme choice', async () => {
+  const { db } = server;
+  const original = db.getRow('programs', 'prg-2')!;
+  const own = db.writeRow('programs', original.id, { ...original.d, stationId: 'gaza', status: 'ACTIVE' }, original.p, null);
+  const outside = db.writeRow('programs', 'idea-bank-foreign-programme', { ...own.d, id: 'idea-bank-foreign-programme',
+    name: 'برنامج لا يخص هذه المحطة', stationId: 'beirut' }, 0, null);
+  const scope = (await list(programs, 'programmes')).scope;
+  const saved = (await post(programs, { action: 'create', scope, ...fields,
+    requestId: '90eaf59c-562b-4fb1-a372-d9d85c829af5',
+  }, 'programmes').expect(200)).body.data.idea;
+  const accepted = (await post(programs, { action: 'decide', decision: 'accept', scope, ...versioned(saved) }, 'programmes').expect(200)).body.data.idea;
+  expect(accepted.canConvert).toBe(true);
+  const selection = { programId: own.id, programVersion: own.v, seasonNumber: 3, episodeNumber: 34 };
+  const command = { action: 'convert', scope, ...versioned(accepted), programme: selection };
+  const before = db.listCollection('episodes');
+  const air = db.listCollection('onAir');
+  const bookings = db.listCollection('bookings');
+  await post(programs, command, 'programmes').expect(400);
+  await post(programs, { ...command, confirmed: true, programme: { ...selection, programVersion: own.v - 1 } }, 'programmes').expect(409);
+  const denied = await post(programs, { ...command, confirmed: true,
+    programme: { ...selection, programId: outside.id, programVersion: outside.v },
+  }, 'programmes').expect(404);
+  expect(JSON.stringify(denied.body)).not.toContain(outside.d.name);
+  expect(db.listCollection('episodes')).toEqual(before);
+  const convert = () => post(programs, { ...command, confirmed: true }, 'programmes').expect(200);
+  const [first, retry] = await Promise.all([convert(), convert()]);
+  expect(first.body.data).toEqual(retry.body.data);
+  const draft = first.body.data.idea.draft;
+  const episode = db.getRow('episodes', draft.id)!;
+  expect(draft.path).toBe('/episodes/' + episode.id);
+  expect(episode.d).toMatchObject({ status: 'PLANNING', stationId: 'gaza', programId: own.id,
+    programName: own.d.name, title: fields.title, brief: { idea: fields.title, angle: fields.angle },
+    seasonNumber: 3, episodeNumber: 34, broadcastDate: '', recordingDate: '', startTime: '', endTime: '', studioName: '', rundown: [],
+  });
+  expect(episodeWindow(episode.d)).toBeNull();
+  expect(episode.d.description).toContain(fields.reason);
+  expect(db.listCollection('episodes')).toHaveLength(before.length + 1);
+  expect(db.listCollection('onAir')).toEqual(air);
+  expect(db.listCollection('bookings')).toEqual(bookings);
+
+  await post(programs, { ...command, confirmed: true, programme: { ...selection, episodeNumber: 35 } }, 'programmes').expect(409);
+  expect(db.listCollection('episodes')).toHaveLength(before.length + 1);
 });

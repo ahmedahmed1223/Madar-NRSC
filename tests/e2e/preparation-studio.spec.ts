@@ -152,7 +152,26 @@ test('editors and producers have independent preparation screens and can resume 
     await expect(ideaForm.getByLabel('عنوان الفكرة')).toHaveValue('تنظيم العمل بين المراسلين');
     await expect(ideaForm.getByLabel('الزاوية أو المحور')).toHaveValue('اقترح سؤال متابعة عن التحقق.');
     await ideaForm.getByRole('button', { name: 'حفظ الفكرة' }).click();
-    await expect(producer.page.getByRole('region', { name: 'بنك الأفكار' }).getByText('حُفظت الفكرة في مساحتك الخاصة.')).toBeVisible();
+    const bank = producer.page.getByRole('region', { name: 'بنك الأفكار' });
+    await expect(bank.getByText('حُفظت الفكرة في مساحتك الخاصة.')).toBeVisible();
+    await bank.getByRole('button', { name: 'قبول', exact: true }).click();
+    await bank.getByRole('button', { name: 'حوّل إلى مسودة حلقة' }).click();
+    const episodeDraft = producer.page.getByRole('dialog', { name: 'إعداد مسودة حلقة' });
+    await expect(episodeDraft.getByRole('button', { name: 'إنشاء المسودة' })).toBeDisabled();
+    const programmeChoice = episodeDraft.getByRole('combobox', { name: 'البرنامج', exact: true });
+    await expect(programmeChoice).toBeVisible();
+    await programmeChoice.selectOption(previousEpisode.programId, { timeout: 8_000 });
+    await episodeDraft.getByLabel('رقم الموسم').fill('2');
+    await episodeDraft.getByLabel('رقم الحلقة').fill('301');
+    await episodeDraft.getByRole('button', { name: 'إنشاء المسودة' }).click();
+    const draftLink = bank.getByRole('link', { name: 'فتح مسودة الحلقة' });
+    await expect(draftLink).toBeVisible();
+    const draftId = (await draftLink.getAttribute('href'))?.split('/').at(-1);
+    const savedDraft = (await (await admin.page.request.get('/api/v1/data')).json()).collections.episodes.find((row: { id: string }) => row.id === draftId);
+    expect(savedDraft.d).toMatchObject({
+      status: 'PLANNING', programId: previousEpisode.programId, seasonNumber: 2, episodeNumber: 301,
+      broadcastDate: '', recordingDate: '', startTime: '', endTime: '', studioName: '',
+    });
     await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المساعد', exact: true }).click();
     await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toHaveCount(2);
     if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
@@ -181,6 +200,20 @@ test('editors and producers have independent preparation screens and can resume 
     await expect(editor.page.getByRole('heading', { name: 'هذه الوحدة غير متاحة لهذا الحساب' })).toBeVisible();
     await expect(editor.page.getByText(newsTitle, { exact: true })).toHaveCount(0);
     await expect(producer.page.getByRole('heading', { name: 'الإعداد الذكي للبرامج' })).toBeVisible();
+    const programmesSettings = (await (await admin.page.request.get('/api/v1/data')).json()).collections.settings[0];
+    await apply([{ c: 'settings', id: programmesSettings.id, baseV: programmesSettings.v, op: 'upsert',
+      d: { ...programmesSettings.d, moduleAccess: { ...programmesSettings.d.moduleAccess, editorialAi: { mode: 'everyone' }, programmeAi: { mode: 'disabled' } } } }]);
+    await producer.page.reload();
+    await expect(producer.page.getByRole('heading', { name: 'هذه الوحدة غير متاحة لهذا الحساب' })).toBeVisible();
+    expect((await producer.page.request.get('/api/v1/editorial-ideas/programmes')).status()).toBe(404);
+    expect((await producer.page.request.post('/api/v1/ai/copilot', { headers, data: {
+      workspace: 'programmes', mode: 'IDEAS', provider: 'openai', content: 'أفكار اختبار',
+    } })).status()).toBe(403);
+    await producer.page.goto('/episodes');
+    await expect(producer.page.getByRole('heading', { name: 'الحلقات', exact: true })).toBeVisible();
+    await expect(producer.page.getByRole('button', { name: 'الإعداد الذكي للبرامج' })).toHaveCount(0);
+    await editor.page.reload();
+    await expect(editor.page.getByRole('heading', { name: 'الإعداد الذكي للأخبار' })).toBeVisible();
   } finally {
     for (const account of accounts.reverse()) await account.close();
   }

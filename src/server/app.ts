@@ -1230,7 +1230,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       (workspace !== 'programmes' || permission.startsWith('episodes.')) &&
       (permission !== 'cards.work' || moduleAllowed(auth, 'assignments')) &&
       (!permission.startsWith('news.') || moduleAllowed(auth, 'editorialAi')) &&
-      (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmes')));
+      (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmeAi')));
   const accessChanged = () =>
     new HttpError(403, 'تغيّرت صلاحية استخدام المساعد التحريري أثناء الطلب.', 'AI_ACCESS_CHANGED');
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {

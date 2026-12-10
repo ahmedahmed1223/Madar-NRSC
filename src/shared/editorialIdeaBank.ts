@@ -43,10 +43,17 @@ export type IdeaBankList = { scope: IdeaBankScope; canCreate: boolean; ideas: Ed
 export type IdeaBankRead = { scope: IdeaBankScope; idea: EditorialIdea };
 export type IdeaBankWrite = { idea: EditorialIdea };
 
+export interface ProgrammeIdeaTarget {
+  programId: string;
+  programVersion: number;
+  seasonNumber: number;
+  episodeNumber: number;
+}
+
 type IdeaVersion = { scope: IdeaBankScope; ideaId: string; version: number };
 export type IdeaBankAction =
   | ({ action: 'create'; scope: IdeaBankScope; requestId: string; source?: { wireId: string; version: number } } & IdeaText)
   | ({ action: 'edit'; sourceVersion?: number } & IdeaVersion & IdeaText)
   | ({ action: 'visibility'; visibility: IdeaVisibility } & IdeaVersion)
   | ({ action: 'decide'; decision: 'accept' | 'reject' | 'defer' } & IdeaVersion)
-  | ({ action: 'convert'; confirmed?: true } & IdeaVersion);
+  | ({ action: 'convert'; confirmed?: true; programme?: ProgrammeIdeaTarget } & IdeaVersion);

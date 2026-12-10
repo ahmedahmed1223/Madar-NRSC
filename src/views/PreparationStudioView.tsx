@@ -4,7 +4,7 @@ import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
 import { StudioConversation } from '../components/preparation/StudioConversation';
-import { StudioIdeaBank, type IdeaSeed } from '../components/preparation/StudioIdeaBank';
+import { StudioIdeaBank, type IdeaProgrammeOption, type IdeaSeed } from '../components/preparation/StudioIdeaBank';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
@@ -144,6 +144,11 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const stationIds = stationScope(stations, user, stationGroupsOf(settings));
   const canSeeStation = (id?: string) => !id || can('system.settings') || stationIds.has(id);
   const stationOptions = stations.filter(station => canSeeStation(station.id));
+  const programmeOptions: IdeaProgrammeOption[] = ideasVisited && !newsroom ? programs.flatMap(program => {
+    if (program.status === 'ARCHIVED' || program.deletedAt || (program.stationId && program.stationId !== user.stationId)) return [];
+    const savedProgram = dataStore.confirmedRow('programs', program.id);
+    return savedProgram ? [{ programId: program.id, programVersion: savedProgram.v, name: program.name }] : [];
+  }) : [];
   const queue = records.filter(item => canSeeStation(item.stationId) && (scope === 'available' || item.mine));
   const collection = newsroom ? 'news' : 'episodes';
   const today = localDateString();
@@ -337,7 +342,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title} onKeepIdea={keepIdea} />
         </div>}
         {ideasVisited && <div className={activePanel === 'ideas' ? 'min-w-0' : 'hidden'}>
-          <StudioIdeaBank domain={kind} userId={user.id} seed={ideaSeed} onNavigate={onNavigate} />
+          <StudioIdeaBank domain={kind} userId={user.id} seed={ideaSeed} programmeOptions={programmeOptions} onNavigate={onNavigate} />
         </div>}
         <section className={`${panel} ${activePanel === 'ideas' || (activePanel === 'assistant' && canStartConversation) ? 'hidden' : visible('record')}`} aria-labelledby="prep-record">
           <h2 id="prep-record" ref={reviewTitle} tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{selected ? 'المراجعة' : 'البداية'}</h2>

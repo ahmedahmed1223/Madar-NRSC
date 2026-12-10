@@ -44,8 +44,7 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, onSav
   const pendingQuestionId = useRef<string | null>(null);
   const [onlyTalk, setOnlyTalk] = useState(true);
   const [copilot, setCopilot] = useState(false);
-  const canSuggest = canEdit && ['episodes.edit', 'episodes.create', 'news.create', 'news.edit_any', 'news.edit_own']
-    .some(permission => RbacService.hasPermission(apiService.getCurrentUser(), permission));
+  const canSuggest = canEdit && RbacService.canOpenScreen(apiService.getCurrentUser(), 'programmes-preparation');
 
   const save = (next: EpisodeQuestion[]) => onSaveEpisode({ id: episode.id, questions: next.map((q, i) => ({ ...q, orderIndex: i + 1 })) });
 
@@ -274,7 +273,7 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, onSav
         </section>
       )}
 
-      <AiNewsCoPilotModal isOpen={copilot && canSuggest} onClose={() => setCopilot(false)} planningOnly initialMode="QUESTIONS" currentTitle={episode.title}
+      <AiNewsCoPilotModal isOpen={copilot && canSuggest} onClose={() => setCopilot(false)} planningOnly workspace="programmes" initialMode="QUESTIONS" currentTitle={episode.title}
         onUseQuestion={questionText => {
           pendingQuestionId.current = null;
           setQuestionError('');

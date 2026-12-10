@@ -78,7 +78,7 @@ function readPin(db: NewsroomDatabase, auth: AuthContext, input: Selection, acto
     if (!station || station !== actor.user.stationId || !Array.isArray(settings?.stations) ||
         settings.stations.filter((item: {id?: unknown}) => item?.id === station).length !== 1 ||
         !stationBindingVisible(actor, station, settings) ||
-        !moduleAllowed(actor, 'media', station) || !moduleAllowed(actor, input.target === 'episodes' ? 'programmes' : 'news', station)) return;
+        !moduleAllowed(actor, 'media', station) || !moduleAllowed(actor, input.target === 'episodes' ? 'programmeAi' : 'editorialAi', station)) return;
 
     const raw = db.getMeta('media_archive:v1:' + input.target + ':' + input.targetId);
     const items = raw && recordedAttachments.safeParse(JSON.parse(raw));

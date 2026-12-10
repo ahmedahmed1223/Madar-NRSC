@@ -29,7 +29,7 @@ export function reserveAuthenticatedGatewayAttempt(
         (actor.user.departmentId ?? null) !== currentPin.departmentId) return;
 
     const newsroom = currentPin.feature === 'newsroom';
-    if (actor.moduleAllowed?.(newsroom ? 'news' : 'programmes', actor.user.stationId) !== true) return;
+    if (actor.moduleAllowed?.(newsroom ? 'editorialAi' : 'programmeAi', actor.user.stationId) !== true) return;
     const canEdit = newsroom
       ? actor.can('news.create') || actor.can('news.edit_any') || actor.can('news.edit_own')
       : actor.can('episodes.create') || actor.can('episodes.edit');

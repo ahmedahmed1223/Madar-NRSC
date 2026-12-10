@@ -9,7 +9,7 @@ export function coverageRecordAccess(db: NewsroomDatabase, auth: AuthContext) {
     collection === 'settings' && id === SINGLETON_ID ? settings : db.getRow(collection, id)?.d;
   return {
     settings,
-    canRead: (collection: 'stories' | 'news' | 'wires' | 'sources', row: EntityRow | null): row is EntityRow =>
+    canRead: (collection: 'stories' | 'news' | 'wires' | 'sources' | 'programs' | 'episodes', row: EntityRow | null): row is EntityRow =>
       !!row && !row.deleted && !row.d?.deletedAt &&
       stationBindingVisible(auth, row.d?.stationId, settings) && canRead(auth, collection, row.d, lookup),
   };

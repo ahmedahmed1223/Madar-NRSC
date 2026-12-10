@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { dataStore } from '../../services/dataStore';
 import { ApiError, apiFetch } from '../../services/http';
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
 import { currentWorkspaceAssistantScope, observeWorkspaceAssistantInvalidation } from '../../services/workspaceAssistant';
 
 const endpoint = '/api/v1/workspace-assistant/archive-source';
@@ -88,7 +90,7 @@ export function ArchiveAssistantSource({ target, targetId, attachmentId, actionC
     }
   }
 
-  if (!available) return null;
+  if (!available || !RbacService.canUseModule(apiService.getCurrentUser(), target === 'episodes' ? 'programmeAi' : 'editorialAi')) return null;
   return <div className="space-y-2 border-t border-slate-200 pt-3">
     <button type="button" className={actionClass + ' disabled:opacity-60'} disabled={pending} onClick={() => void select()}>
       اختيار المرفق مصدرًا محميًا
