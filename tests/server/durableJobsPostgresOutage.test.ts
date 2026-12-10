@@ -4,7 +4,9 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import { Client } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { backgroundJobSchema, DurableJobs } from '../../src/server/durableJobs';
@@ -13,6 +15,11 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
   const binaries = await realpath(process.env.MADAR_G05_PG19_BIN!);
   const execute = (name: string, ...args: string[]) => execFileSync(join(binaries, name), args, {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 25_000,
+  });
+  // On Windows the server inherits pg_ctl's pipe handles. With piped output
+  // the synchronous launcher can time out even after the server has started.
+  const control = (...args: string[]) => execFileSync(join(binaries, 'pg_ctl'), args, {
+    stdio: 'ignore', timeout: 25_000, windowsHide: true,
   });
   expect(execute('postgres', '--version')).toMatch(/^postgres \(PostgreSQL\) 19\./u);
   const root = await mkdtemp(join(await realpath(tmpdir()), 'madar-g05-'));
@@ -42,19 +49,20 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
   }
   async function pidFile() {
     const [pid, path] = (await readFile(join(data, 'postmaster.pid'), 'utf8')).split('\n');
-    if (!/^[1-9]\d*$/u.test(pid) || path !== data) throw Error('Owned PostgreSQL process could not be attested');
+    if (!/^[1-9]\d*$/u.test(pid) || !path || resolve(path) !== resolve(data)) throw Error('Owned PostgreSQL process could not be attested');
     return pid;
   }
   async function start() {
     // Only a fresh loopback port and its random SCRAM principal; never an externally configured DSN.
-    execute('pg_ctl', '-D', data, '-l', join(root, 'postgres.log'), '-w', '-t', '10', 'start');
+    control('-D', data, '-l', join(root, 'postgres.log'), '-w', '-t', '10', 'start');
     started = true;
     ownedPid = await pidFile();
     const db = await connect();
     try {
       const { rows: [identity] } = await db.query(`SELECT current_setting('data_directory') AS path, current_user AS owner,
         current_setting('server_version_num')::int AS version, system_identifier::text AS system FROM pg_control_system()`);
-      expect(identity).toMatchObject({ path: data, owner });
+      expect(resolve(identity.path)).toBe(resolve(data));
+      expect(identity.owner).toBe(owner);
       expect(Math.floor(identity.version / 10_000)).toBe(19);
       if (ownerId) expect(identity.system).toBe(ownerId);
       else ownerId = identity.system;
@@ -63,7 +71,7 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
   async function stop(mode: 'immediate' | 'fast') {
     if (!started) return;
     if (!ownedPid || ownedPid !== await pidFile()) throw Error('Refusing to stop a PostgreSQL process outside this fixture');
-    execute('pg_ctl', '-D', data, '-w', '-t', '10', '-m', mode, 'stop');
+    control('-D', data, '-w', '-t', '10', '-m', mode, 'stop');
     started = false;
     ownedPid = undefined;
   }
@@ -123,7 +131,7 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
       CREATE TABLE public.g05_replay (worker text NOT NULL, applied boolean NOT NULL)`);
     const workerScript = `
       import { Client } from 'pg';
-      import { DurableJobs } from ${JSON.stringify(new URL('../../src/server/durableJobs.ts', import.meta.url).href)};
+      import { DurableJobs } from ${JSON.stringify(fileURLToPath(new URL('../../src/server/durableJobs.ts', import.meta.url)))};
       const { G05_URL, G05_WORKSPACE, G05_ROLE } = process.env;
       const job = new DurableJobs(G05_URL, G05_WORKSPACE, () => {});
       await job.initialize();
@@ -146,8 +154,12 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
       if (G05_ROLE === 'first') await job.enqueue('lost-completion-ack');
       await job.start();
     `;
+    const compiledWorker = await build({
+      stdin: { contents: workerScript, resolveDir: process.cwd() },
+      platform: 'node', format: 'esm', target: 'node22', bundle: true, packages: 'external', write: false,
+    });
     function launch(role: 'first' | 'replacement') {
-      return spawn(process.execPath, ['--experimental-transform-types', '--input-type=module', '-e', workerScript], {
+      return spawn(process.execPath, ['--input-type=module', '-e', compiledWorker.outputFiles[0].text], {
         env: { ...process.env, G05_URL: connectionString, G05_WORKSPACE: workspace, G05_ROLE: role },
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       });
@@ -187,6 +199,6 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
   } finally {
     await Promise.allSettled([consumer?.close(), producer?.close()]);
     await stop('fast');
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
 }, 150_000);
