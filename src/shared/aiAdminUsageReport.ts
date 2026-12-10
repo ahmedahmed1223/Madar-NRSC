@@ -3,6 +3,13 @@ export const AI_USAGE_EXPORT_PERMISSION = 'reports.ai_usage_export';
 export const AI_USAGE_REPORT_ENDPOINT = '/api/v1/reports/ai-usage';
 export const AI_USAGE_CSV_ENDPOINT = AI_USAGE_REPORT_ENDPOINT + '/export.csv';
 export const AI_USAGE_PDF_CHECK_ENDPOINT = AI_USAGE_REPORT_ENDPOINT + '/export.pdf/authorize';
+export const AI_USAGE_SCHEDULE_ENDPOINT = AI_USAGE_REPORT_ENDPOINT + '/schedule';
+export const AI_USAGE_SCHEDULE_CSV_ENDPOINT = AI_USAGE_SCHEDULE_ENDPOINT + '/latest.csv';
+export type AiUsageExportCadence = 'weekly' | 'monthly';
+export type AiUsageExportSchedule = {
+  cadence: AiUsageExportCadence;
+  lastReport: { from: string; until: string; generatedAt: string } | null;
+};
 export const AI_USAGE_MAX_DAYS = 31;
 export const AI_ATTEMPT_OUTCOMES = {
   completed: 'success',

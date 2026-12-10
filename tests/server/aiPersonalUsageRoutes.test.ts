@@ -9,6 +9,7 @@ import { AI_USAGE_CSV_ENDPOINT, AI_USAGE_EXPORT_PERMISSION, AI_USAGE_PDF_CHECK_E
 import { departmentsOf } from '../../src/shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
+import { runAiUsageExportSchedules } from '../../src/server/aiUsageExportSchedule';
 import { createAiBudget } from '../../src/server/aiBudget';
 import { recordAiUsageAttempt, type AiAttemptDatabase, type AiAttemptSql } from '../../src/server/aiUsageAttemptRecording';
 import type { AiUsageAttempt } from '../../src/server/aiUsageRollup';
@@ -79,6 +80,51 @@ async function recordedLedger(server: Awaited<ReturnType<typeof fixture>>) {
   } };
   return { store, query, close };
 }
+
+it('lets a report exporter schedule a closed weekly report and isolates it after a scope change', async () => {
+  const server = await createTestServer({ AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true', AI_ADMIN_USAGE_REPORT_ENABLED: 'true' });
+  try {
+    const { db, app } = server;
+    const adminRow = db.listCollection('users').find(row => row.d.email === 'admin@akhbar.tv')!;
+    db.writeRow('users', adminRow.id, { ...adminRow.d, stationId: 'gaza', departmentId: 'newsroom' }, adminRow.p, null);
+    const admin = await loginAgent(app, adminRow.d.email);
+    const schedule = AI_USAGE_REPORT_ENDPOINT + '/schedule';
+    const input = { cadence: 'weekly' };
+    await request(app).get(schedule).expect(401);
+    const initially = await admin.get(schedule).expect(200);
+    expect(initially.body.data).toBeNull();
+    await admin.put(schedule).set('X-NRCS-Client', 'web').send(input).expect(200);
+    const first = (await admin.get(schedule).expect(200)).body.data;
+    const replay = (await admin.put(schedule).set('X-NRCS-Client', 'web').send(input).expect(200)).body.data;
+    expect(first).toMatchObject({ cadence: 'weekly', lastReport: null });
+    expect(replay).toEqual(first);
+    await admin.put(schedule).set('X-NRCS-Client', 'web').send({ ...input, stationId: 'another-station' }).expect(400);
+
+    const now = Date.parse('2026-12-10T08:00:00.000Z');
+    expect(await runAiUsageExportSchedules(db, now)).toBe(1);
+    expect(await runAiUsageExportSchedules(db, now + 60_000)).toBe(0);
+    const dates = { from: '2026-11-30', until: '2026-12-07' };
+    const latest = (await admin.get(schedule).expect(200)).body.data.lastReport;
+    expect(latest).toEqual({ ...dates, generatedAt: new Date(now).toISOString() });
+    const manual = (await admin.get(AI_USAGE_REPORT_ENDPOINT + '?' + new URLSearchParams(dates)).expect(200)).body;
+    const requestLatest = (until: string) =>
+      admin.post(schedule + '/latest.csv').set('X-NRCS-Client', 'web').send({ until });
+    const automated = await requestLatest(dates.until).expect(200);
+    const exported = await admin.post(AI_USAGE_CSV_ENDPOINT).set('X-NRCS-Client', 'web')
+      .send({ ...dates, fingerprint: manual.exportFingerprint }).expect(200);
+    expect(automated.text).toEqual(exported.text);
+    expect(automated.headers['cache-control']).toBe('private, no-store, max-age=0');
+    await requestLatest('2026-12-06').expect(409);
+
+    const owner = db.getRow('users', adminRow.id)!;
+    db.writeRow('users', owner.id, { ...owner.d, stationId: 'another-station' }, owner.p, null);
+    await admin.get(schedule).expect(403);
+    await requestLatest(dates.until).expect(403);
+    expect(await runAiUsageExportSchedules(db, now + 60_000)).toBe(0);
+    db.writeRow('users', owner.id, owner.d, owner.p, null);
+    expect((await admin.get(schedule).expect(200)).body.data).toBeNull();
+  } finally { server.close(); }
+});
 
 it('keeps personal usage off by default and distinguishes absent ledger from an empty recorded period', async () => {
   for (const enabled of [false, true]) {

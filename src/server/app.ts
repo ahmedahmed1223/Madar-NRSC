@@ -1235,7 +1235,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   for (const provider of AI_PROVIDERS) app.use(providerConnectionCheckRouter(db, config, provider));
 
   if (config.aiPersonalUsageSummaryEnabled) app.use('/api/v1/ai/usage', aiPersonalUsageRouter(db));
-  app.use(AI_USAGE_REPORT_ENDPOINT, aiAdminUsageRouter(db, config.aiAdminUsageReportEnabled));
+  app.use(AI_USAGE_REPORT_ENDPOINT, aiAdminUsageRouter(db, config.aiAdminUsageReportEnabled, sync));
 
   // --- AI co-pilot ----------------------------------------------------------
 

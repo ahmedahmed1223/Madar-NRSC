@@ -4,6 +4,7 @@ import {
   AI_USAGE_PROVIDER_LABELS, AI_USAGE_REPORT_ENDPOINT, UTC_DAY_MS, aiUsageCsvFilename, aiUsageWindow,
   type AiAdminUsageReport as UsageReport, type AiAttemptClassification,
 } from '../../shared/aiAdminUsageReport';
+import { AiUsageSchedule } from './AiUsageSchedule';
 import { aiUsageDocument } from '../../services/documents/aiUsageDocument';
 import { exportDocument } from '../../services/documents/exportDoc';
 import { ApiError, apiFetch, downloadReportFile } from '../../services/http';
@@ -273,5 +274,6 @@ export function AiAdminUsageReport() {
       {exportError && <p role="alert" className="text-sm text-rose-700">{exportError}</p>}
       <UsageResults report={state.report} />
     </>}
+    <AiUsageSchedule />
   </section>;
 }

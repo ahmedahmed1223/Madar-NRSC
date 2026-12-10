@@ -1,3 +1,4 @@
+import type { AiUsageExportCommit } from '../aiUsageExportSchedule';
 import type { PasswordPolicyProof } from '../accountSecurity';
 import type { CollectionName, SyncOpResult } from '../../shared/collections';
 import type { RetentionConfig } from '../retention';
@@ -26,7 +27,8 @@ export type BusinessWorkerOptions = {
 export type BusinessRequest<K extends keyof Operations = keyof Operations> = { actor: BusinessActor; command: BusinessCommand<K>; flags?: { video: boolean }; taskBlockedLedger?: boolean };
 export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders' | 'personalReminders' | 'bulletinMedia' }
   | { job: 'housekeeping'; retention: RetentionConfig }
-  | { job: 'aiUsageRetention'; retentionDays: number; now: number; batchSize?: number };
+  | { job: 'aiUsageRetention'; retentionDays: number; now: number; batchSize?: number }
+  | { job: 'aiUsageExport'; input: AiUsageExportCommit };
 export type PostgresWork<K extends keyof Operations = keyof Operations> = BusinessRequest<K> | ScheduledWork;
 export type BusinessResponse =
   | { ok: true; output: BusinessOutput }

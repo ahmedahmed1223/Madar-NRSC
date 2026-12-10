@@ -7,6 +7,7 @@ import type { CreateCorrectionInput } from '../../shared/newsCorrections';
 import { currentBusinessActor, markTemporaryPassword, type AuthContext } from '../auth';
 import { changeOwnTotp, executeAccountManagement, prepareOwnTotp, type AccountManagementInputs } from '../accountManagement';
 import { commitBulletinImport } from '../bulletinImportRouter';
+import { changeAiUsageExportSchedule } from '../aiUsageExportSchedule';
 import { recordAuditEntry } from '../businessAudit';
 import { BulletinMediaReviewError, decideBulletinMediaReview } from '../bulletinMediaReview';
 import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from '../bulletinStoryVersions';
@@ -35,6 +36,7 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 
 type Context = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string };
 const operations = {
+  changeAiUsageExportSchedule,
   undoNewsDraftTitle,
   confirmCoverageRelation,
   acceptWireEditorialIdea,

@@ -175,6 +175,17 @@ test('exports the current scoped CSV and PDF and refuses both after revocation',
     await openNav(page, 'التقارير');
     const panel = page.getByRole('region', { name: title });
     await expect(panel).toBeVisible();
+    const scheduling = panel.getByRole('region', { name: 'تصدير مجدول' });
+    const frequency = scheduling.getByLabel('التكرار');
+    await expect(frequency).toHaveValue('');
+    await frequency.selectOption('weekly');
+    await scheduling.getByRole('button', { name: 'حفظ الجدولة' }).click();
+    await expect(scheduling.getByRole('status')).toHaveText('حُفظت الجدولة.');
+    await scheduling.getByRole('button', { name: 'تحديث الحالة' }).click();
+    await expect(frequency).toHaveValue('weekly');
+    await frequency.selectOption('');
+    await scheduling.getByRole('button', { name: 'حفظ الجدولة' }).click();
+    await expect(scheduling.getByRole('status')).toContainText('أُوقفت الجدولة');
     const dates = { from: '2026-12-08', until: '2026-12-10' };
     await panel.getByLabel('من تاريخ').fill(dates.from);
     await panel.getByLabel('حتى تاريخ (غير شامل)').fill(dates.until);

@@ -1,3 +1,4 @@
+import { commitAiUsageExport } from './aiUsageExportSchedule';
 import { AI_COPILOT_REQUEST_PREFIX } from './aiBudget';
 import { approveDueBulletinMedia } from './bulletinMediaReview';
 import type { NewsroomDatabase } from './db';
@@ -50,6 +51,10 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
         });
         if (count < batchSize) break;
       }
+      break;
+    }
+    case 'aiUsageExport': {
+      result = commitAiUsageExport(db, request.input);
       break;
     }
     case 'aiUsageRetention': {
