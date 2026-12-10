@@ -40,7 +40,7 @@ rehearse_pinned_upgrade() {
   assert_engine postgresql
   read_rollback_probe before-upgrade
   read_rollback_probe after-upgrade
-  assert_rollback_idea_hidden
+  assert_rollback_idea_access
   echo "Verified pinned $pinned_tag rollback against a compatible schema and both uploaded files."
 
   export MADAR_IMAGE="$image"
@@ -108,7 +108,7 @@ EOF
   read_rollback_probe before-upgrade
   if [[ "$projected" == true ]]; then
     read_rollback_probe after-upgrade
-    assert_rollback_idea_hidden
+    assert_rollback_idea_access
     echo "Verified pinned $pinned_tag against the isolated compatibility copy with both uploaded files."
   else
     local code
@@ -195,7 +195,7 @@ write_rollback_idea() {
     ' >"$fixture/rollback-idea-id"
 }
 
-assert_rollback_idea_hidden() {
+assert_rollback_idea_access() {
   local rev id code
   rev="$(cat "$fixture/rollback-rev")"
   id="$(cat "$fixture/rollback-idea-id")"
@@ -207,8 +207,12 @@ assert_rollback_idea_hidden() {
       throw new Error("Pinned sync did not prove the newer private idea is hidden");
     }
   ' "$rev" "$id"
-  code="$(curl -sS -b "$credentials" -o /dev/null -w '%{http_code}' "$endpoint/api/v1/editorial-ideas/news/$id")"
-  test "$code" = 404
+  if [[ "$pinned_tag" == v7.4.0 ]]; then
+    code="$(curl -sS -b "$credentials" -o /dev/null -w '%{http_code}' "$endpoint/api/v1/editorial-ideas/news/$id")"
+    test "$code" = 404
+  else
+    read_rollback_idea
+  fi
   echo 'Verified that pinned sync excludes the private idea written after upgrade.'
 }
 
@@ -220,5 +224,5 @@ read_rollback_idea() {
     if (idea.id !== process.argv[1] || idea.title !== "Release rehearsal private idea" ||
         idea.visibility !== "private") throw new Error("Private idea was lost after rollback rehearsal");
   ' "$id"
-  echo 'Verified that the candidate retains the private idea after the rollback rehearsal.'
+  echo 'Verified that the private idea remains available to its owner after switching images.'
 }

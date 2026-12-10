@@ -243,7 +243,7 @@ check_outputs() {
   : >"$scratch/github-output"
   GITHUB_OUTPUT="$scratch/github-output" G03_FIXTURE_MODE="$1" G03_FIXTURE_SHA="$candidate" \
     node --require "$scratch/mock-gh.cjs" "$d/scripts/check-7.5-traceability.mjs" "$scope" "$backlog" "$search" \
-    "$scratch/notes.ts" "$pkg" "$candidate" "$scratch/ledger.json" >/dev/null
+    "$scratch/notes.ts" "$scratch/package.json" "$candidate" "$scratch/ledger.json" >/dev/null
   grep -F "final_acceptance=$2" "$scratch/github-output"
   grep -F "deployment_candidate_qualified=$3" "$scratch/github-output"
 }
