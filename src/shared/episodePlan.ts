@@ -158,6 +158,12 @@ export const questionKindName = (id?: string) => QUESTION_KINDS.find((k) => k.id
 export const TALK_SEGMENT_TYPES = new Set(['LIVE_INTERVIEW', 'DISCUSSION']);
 
 /** Questions prepared for a segment: linked ones, plus older ones aimed at one of its guests. */
+/** Legacy requests may carry a segment ID without an episode ID. An explicit episode always takes precedence. */
+export function requestMatchesEpisodeSegment(link: { episodeId?: string; segmentId?: string } | undefined,
+  episodeId: string | undefined, segmentId: string): boolean {
+  return link?.segmentId === segmentId && (!link.episodeId || link.episodeId === episodeId);
+}
+
 export function segmentQuestions(episode: any, seg: any): any[] {
   const names = new Set(segmentGuests(seg).map((g) => g.guestName).filter(Boolean));
   return (episode?.questions || []).filter((q: any) => (q.segmentId ? q.segmentId === seg.id : !!q.assignedToName && names.has(q.assignedToName)));

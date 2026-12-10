@@ -1,4 +1,5 @@
 import { fromLocalInputValue, stationTimeZone } from './dates';
+import { requestMatchesEpisodeSegment } from './episodePlan';
 
 export const MEDIA_RIGHTS_STATES = ['CLEARED', 'RESTRICTED', 'UNKNOWN'] as const;
 export const MEDIA_RIGHTS_ORIGINS = ['STATION', 'AGENCY', 'ONE_TIME'] as const;
@@ -137,7 +138,7 @@ export function segmentMediaIds(segment: MediaSegment, episodeId: string | undef
   }
   for (const request of requests) {
     if (!request.deletedAt && request.type === 'MONTAGE' && request.status === 'DONE' && request.resultMediaId &&
-      request.link?.segmentId === segment.id && (!request.link.episodeId || request.link.episodeId === episodeId)) ids.add(request.resultMediaId);
+      requestMatchesEpisodeSegment(request.link, episodeId, segment.id)) ids.add(request.resultMediaId);
   }
   return ids;
 }

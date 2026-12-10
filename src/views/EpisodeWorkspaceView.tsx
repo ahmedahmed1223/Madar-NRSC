@@ -32,7 +32,7 @@ import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
 import { EpisodeDetailsEditor } from '../components/episodes/EpisodeDetailsEditor';
 import { EPISODE_STATUS_INFO, episodeStatusInfo } from '../components/episodes/episodeDetails';
-import { episodeGuestList, segmentGuests } from '../shared/episodePlan';
+import { episodeGuestList, requestMatchesEpisodeSegment, segmentGuests } from '../shared/episodePlan';
 import { Episode, RundownSegment, Guest, NewsItem, User, EpisodeStatus } from '../types';
 import { useEditLock } from '../hooks/useNewsEditLock';
 import { useFormDraft } from '../hooks/useFormDraft';
@@ -193,7 +193,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
     }
   }), []);
   const requests = apiService.getRequests();
-  const readiness = episodeReadiness(episode, { requests, media: apiService.getMedia() });
+  const readiness = episodeReadiness(episode, { requests, media: apiService.getMedia(), timeZone: apiService.getSettings().defaultTimezone });
   const timing = plannedRundownTiming(episode.rundown || [], episode.durationMinutes);
   const { knownSeconds, slotSeconds } = timing;
   const timingGap = slotSeconds ? knownSeconds - slotSeconds : 0;
@@ -358,7 +358,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
               <li key={i} className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-amber-50/70 border border-amber-200">
                 <span className="font-bold text-slate-800 break-words min-w-0">{b.segmentTitle}</span>
                 <span className="text-amber-800">{b.detail}</span>
-                <span className="text-xs text-slate-600">المسؤول: {departmentName(b.departmentId)}{requests.filter(r => r.link?.segmentId === b.segmentId && r.departmentId === b.departmentId && ['OPEN', 'ACCEPTED'].includes(r.status)).map(r => [r.assigneeName || r.addressedToName, staffStation(r.assigneeId || r.addressedToId)].filter(Boolean).join(' · ')).filter(Boolean).filter((name, i, all) => all.indexOf(name) === i).map(name => `، ${name}`).join('')}</span>
+                <span className="text-xs text-slate-600">المسؤول: {departmentName(b.departmentId)}{requests.filter(r => !r.deletedAt && requestMatchesEpisodeSegment(r.link, episode.id, b.segmentId) && r.departmentId === b.departmentId && ['OPEN', 'ACCEPTED'].includes(r.status)).map(r => [r.assigneeName || r.addressedToName, staffStation(r.assigneeId || r.addressedToId)].filter(Boolean).join(' · ')).filter(Boolean).filter((name, i, all) => all.indexOf(name) === i).map(name => `، ${name}`).join('')}</span>
                 <button type="button" aria-label={`معالجة النقص: ${b.segmentTitle} - ${b.label}`} onClick={() => resolveBlocker(b)} className="min-h-11 mr-auto px-3 text-blue-700 font-semibold hover:underline">معالجة النقص</button>
               </li>
             ))}
