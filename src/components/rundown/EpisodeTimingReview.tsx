@@ -9,7 +9,7 @@ import { notify } from '../../services/notify';
 import { Modal } from '../common/Modal';
 
 type Panel = { state: 'closed' | 'loading' } | { state: 'review'; review: TimingReview } | { state: 'error'; message: string };
-const sourceLabels = { SCRIPT_READING: 'تقدير قراءة النص', REPORT_TARGET: 'المدة المستهدفة للتقرير' };
+const sourceLabels = { SCRIPT_READING: 'تقدير قراءة النص', REPORT_TARGET: 'المدة المستهدفة للتقرير', MEDIA_DURATION: 'المدة المسجّلة للمادة' };
 
 export function EpisodeTimingReview({ episodeId, userId, canReview, entryIsCurrent }: {
   episodeId: string; userId: string; canReview: boolean; entryIsCurrent: () => boolean;
@@ -61,7 +61,9 @@ export function EpisodeTimingReview({ episodeId, userId, canReview, entryIsCurre
   async function apply() {
     if (blocked || !current() || applying.current || panel.state !== 'review' || !selected.size ||
         dataStore.hasPendingWrite('episodes', episodeId)) return;
-    const { baseV, lockV, scope } = panel.review;
+    const { baseV, lockV, scope, rows } = panel.review;
+    const reviewedMedia = rows.flatMap(({ segmentId, proposal }) => selected.has(segmentId) && proposal?.source === 'MEDIA_DURATION'
+      ? [{ segmentId, assetId: proposal.assetId, assetV: proposal.assetV }] : []);
     applying.current = true;
     setSaving(true);
     const operation = new AbortController();
@@ -69,7 +71,7 @@ export function EpisodeTimingReview({ episodeId, userId, canReview, entryIsCurre
     try {
       const response = await apiFetch<{ data: { episodeId: string; version: number } }>(url, {
         method: 'POST', cache: 'no-store', signal: AbortSignal.any([operation.signal, AbortSignal.timeout(10_000)]),
-        json: { baseV, lockV, ...scope, selectedIds: [...selected] },
+        json: { baseV, lockV, ...scope, selectedIds: [...selected], reviewedMedia },
       });
       if (operation.signal.aborted || !current()) return;
       if (response.data?.episodeId !== episodeId || response.data.version !== baseV + 1) throw new Error('Unconfirmed timing save');
@@ -142,7 +144,10 @@ export function EpisodeTimingReview({ episodeId, userId, canReview, entryIsCurre
               {row.proposal && <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-blue-800">
                 <input type="checkbox" className="size-5 accent-blue-700" aria-label={'اختيار مدة ' + row.title}
                   checked={selected.has(row.segmentId)} disabled={saving || blocked} onChange={() => toggle(row.segmentId)} />
-                <span>{sourceLabels[row.proposal.source]} · {segmentClock(row.proposal.seconds)}</span>
+                <span className="min-w-0">
+                  {sourceLabels[row.proposal.source]} · {segmentClock(row.proposal.seconds)}
+                  {row.proposal.source === 'MEDIA_DURATION' && <span className="block break-words text-xs text-blue-800">{row.proposal.assetTitle}</span>}
+                </span>
               </label>}
             </li>
           ))}
@@ -151,7 +156,7 @@ export function EpisodeTimingReview({ episodeId, userId, canReview, entryIsCurre
           <button type="button" onClick={close} disabled={saving}
             className="min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-800 hover:bg-slate-100">إلغاء</button>
           <button type="button" onClick={() => void apply()} disabled={!selected.size || blocked || saving}
-            className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:bg-slate-200 disabled:text-slate-600">
+            className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:bg-slate-200 disabled:text-blue-900">
             {saving ? 'جارٍ حفظ المدد…' : 'حفظ المدد المحددة'}
           </button>
         </div>

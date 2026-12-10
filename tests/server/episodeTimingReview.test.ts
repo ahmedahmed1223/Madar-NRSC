@@ -102,3 +102,118 @@ it('rejects invalid legacy segment identities before issuing a review', async ()
   await operator.get(url).expect(409);
   expect(db.getRow('episodes', row.id)).toEqual(malformed);
 });
+
+async function prepareMedia() {
+  const base = await prepare();
+  const { db, row, operator, url } = base;
+  const rights = { status: 'CLEARED', origin: 'STATION' };
+  const video = (id: string, props: object = {}) => db.writeRow('media', id, {
+    id, title: id, mediaType: 'VIDEO', durationSeconds: 81.6, tags: [], rights, ...props,
+  }, 0, null);
+  const cleared = video('test-media-cleared', { title: 'حزمة مدتها مسجلة' });
+  const restricted = video('test-media-restricted', { rights: { status: 'RESTRICTED' } });
+  const unrecorded = video('test-media-unrecorded', { rights: undefined });
+  const unresolved = video('test-media-no-duration', { durationSeconds: undefined });
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const expiredBySlot = video('test-media-expired-by-slot', { rights: { ...rights, expiresAt } });
+  const second = video('test-media-second', { mediaType: 'AUDIO', durationSeconds: 46 });
+  const otherStation = video('test-media-other-station', { title: 'مادة لا يراها حساب المنتج', stationId: 'studio-secret' });
+  const singleUse = video('test-media-once-used', {
+    rights: { status: 'CLEARED', origin: 'ONE_TIME' },
+    broadcastUse: { showId: 'previous-show', startedAt: '2024-01-01T12:00:00.000Z', segmentId: 'previous-segment', recordedAt: '2024-01-01T12:01:00.000Z' },
+  });
+  const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const setting = db.getRow('settings', 'singleton')!;
+  db.writeRow('settings', setting.id, { ...setting.d, defaultTimezone: 'UTC', moduleAccess: {
+    ...setting.d.moduleAccess,
+    media: { mode: 'everyone', scopes: [
+      { stationId: 'studio-secret', mode: 'selected', audiences: [{ userIds: ['usr-1'] }] },
+    ] },
+  } }, setting.p, null);
+  const report = row.d.rundown.find((segment: { id: string }) => segment.id === 'report');
+  const rundown = [
+    { ...report, id: 'media-selected', mediaIds: [cleared.id, cleared.id] },
+    { ...report, id: 'media-restricted', mediaIds: [restricted.id] },
+    { ...report, id: 'media-unrecorded', mediaIds: [unrecorded.id] },
+    { ...report, id: 'media-no-duration', mediaIds: [unresolved.id] },
+    { ...report, id: 'media-expiry', mediaIds: [expiredBySlot.id] },
+    { ...report, id: 'media-ambiguous', mediaIds: [cleared.id, second.id] },
+    { ...report, id: 'media-station', mediaIds: [otherStation.id] },
+    { ...report, id: 'media-once', mediaIds: [singleUse.id] },
+    { ...report, id: 'media-audio', mediaIds: [second.id] },
+    { ...report, id: 'media-no-fallback', mediaIds: [unresolved.id], report: undefined },
+  ];
+  const episode = db.writeRow('episodes', row.id, {
+    ...row.d, broadcastDate: future.toISOString().slice(0, 10), startTime: '14:30', rundown,
+  }, row.p, null);
+  await base.acquire();
+  const review = async () => (await operator.get(url).expect(200)).body.data;
+  const confirm = (reviewData: any, selectedIds: string[], reviewedMedia: object[]) =>
+    operator.post(url).set('X-NRCS-Client', 'web').send({
+      ...reviewData.scope, baseV: reviewData.baseV, lockV: reviewData.lockV, selectedIds, reviewedMedia,
+    });
+  return { ...base, episode, cleared, review, confirm };
+}
+
+it('uses a single explicitly attached permitted media duration and falls back without exposing restricted media', async () => {
+  const { db, row, episode, cleared, review, confirm } = await prepareMedia();
+  const preview = await review();
+  expect(preview.rows.map((entry: { proposal?: { source: string } }) => entry.proposal?.source)).toEqual([
+    'MEDIA_DURATION', 'REPORT_TARGET', 'REPORT_TARGET', 'REPORT_TARGET', 'REPORT_TARGET', 'REPORT_TARGET',
+    'REPORT_TARGET', 'REPORT_TARGET', 'MEDIA_DURATION', undefined,
+  ]);
+  expect(preview.rows[0].proposal).toEqual({
+    source: 'MEDIA_DURATION', seconds: 82, assetId: cleared.id, assetV: cleared.v, assetTitle: cleared.d.title,
+  });
+  expect(preview.rows[8].proposal).toMatchObject({ source: 'MEDIA_DURATION', seconds: 46 });
+  expect(JSON.stringify(preview)).not.toContain('مادة لا يراها حساب المنتج');
+  await confirm(preview, ['media-selected'], []).expect(409);
+  expect(db.getRow('episodes', row.id)).toEqual(episode);
+  await confirm(preview, ['media-selected'], [
+    { segmentId: 'media-selected', assetId: cleared.id, assetV: cleared.v },
+  ]).expect(200);
+  const saved = db.getRow('episodes', row.id)!;
+  expect(saved.d.rundown[0].durationSeconds).toBe(82);
+  expect(saved.d.rundown[0].mediaIds).toEqual(episode.d.rundown[0].mediaIds);
+  expect(saved.d.rundown.slice(1).every((entry: { durationSeconds: number }) => entry.durationSeconds === 0)).toBe(true);
+});
+
+it('rejects the reviewed selection when asset timing, rights, or station access changes', async () => {
+  const { db, episode, cleared, row, review, confirm } = await prepareMedia();
+  const start = await review();
+  const bound = (assetV: number) => [{ segmentId: 'media-selected', assetId: cleared.id, assetV }];
+  const revised = db.writeRow('media', cleared.id, { ...cleared.d, durationSeconds: 99 }, cleared.p, null);
+  await confirm(start, ['media-selected'], bound(cleared.v)).expect(409);
+  const afterTime = await review();
+  expect(afterTime.rows[0].proposal).toMatchObject({ source: 'MEDIA_DURATION', seconds: 99, assetV: revised.v });
+  db.writeRow('media', cleared.id, { ...revised.d, rights: { status: 'RESTRICTED' } }, cleared.p, null);
+  await confirm(afterTime, ['media-selected'], bound(revised.v)).expect(409);
+  expect((await review()).rows[0].proposal.source).toBe('REPORT_TARGET');
+  const restored = db.writeRow('media', cleared.id, revised.d, cleared.p, null);
+  const beforeRevocation = await review();
+  const settings = db.getRow('settings', 'singleton')!;
+  db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: {
+    ...settings.d.moduleAccess, media: { mode: 'disabled' },
+  } }, settings.p, null);
+  await confirm(beforeRevocation, ['media-selected'], bound(restored.v)).expect(409);
+  expect(db.getRow('episodes', row.id)).toEqual(episode);
+});
+
+it('uses expiring rights only when the scheduled use is known and before expiry', async () => {
+  const { db, row, episode, cleared, review } = await prepareMedia();
+  const shortRights = { ...cleared.d.rights, expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() };
+  db.writeRow('media', cleared.id, { ...cleared.d, rights: shortRights }, cleared.p, null);
+  expect((await review()).rows[0].proposal.source).toBe('REPORT_TARGET');
+  const start = new Date(episode.d.broadcastDate + 'T' + episode.d.startTime + 'Z');
+  const partialRights = { ...cleared.d.rights, expiresAt: new Date(start.getTime() + 30_000).toISOString() };
+  db.writeRow('media', cleared.id, { ...cleared.d, rights: partialRights }, cleared.p, null);
+  expect((await review()).rows[0].proposal.source).toBe('REPORT_TARGET');
+  const longRights = { ...cleared.d.rights, expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString() };
+  db.writeRow('media', cleared.id, { ...cleared.d, rights: longRights }, cleared.p, null);
+  expect((await review()).rows[0].proposal.source).toBe('MEDIA_DURATION');
+  const current = db.getRow('episodes', row.id)!;
+  const [first, second, ...remaining] = episode.d.rundown;
+  db.writeRow('episodes', row.id, { ...current.d, rundown: [second, first, ...remaining] }, current.p, null);
+  // The prior report has an unset planned length. Its estimate does not establish a confirmed start time.
+  expect((await review()).rows[1].proposal.source).toBe('REPORT_TARGET');
+});
