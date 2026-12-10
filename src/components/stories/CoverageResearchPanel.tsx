@@ -5,6 +5,8 @@ import { COVERAGE_REVIEW_ARTICLE_LIMIT, type CoverageResearch, type CoverageRese
 import { appLocale, formatDay } from '../../shared/dateFormat';
 import type { CoverageNewsDate } from '../../shared/coverageSourceDate';
 
+import { CoverageClaimComparison } from './CoverageClaimComparison';
+
 interface Props { storyId: string; userId: string; articleIds: string[] }
 
 const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(notify);
@@ -82,7 +84,10 @@ function CoverageResearchReview({ storyId, userId, articleIds, entry, limited }:
       className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">مراجعة الأدلة</button>
     {busy && <p role="status">جارٍ فحص المواد المرتبطة…</p>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
-    {review && <ResearchResults review={review} limited={limited} />}
+    {review && <>
+      <ResearchResults review={review} limited={limited} />
+      {review.articles.length > 0 && <CoverageClaimComparison review={review} entry={entry} />}
+    </>}
   </div>;
 }
 

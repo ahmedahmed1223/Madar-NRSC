@@ -7,7 +7,7 @@ import { recordedNewsDate } from '../shared/coverageSourceDate';
 import { stationTimeZone } from '../shared/dates';
 import { stationWall } from '../shared/stationTime';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
-import { coverageRecordAccess } from './coverageAccess';
+import { coverageLinkedArticle, coverageRecordAccess, coverageWireForArticle } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
 
@@ -19,8 +19,8 @@ const field = (value: unknown, max: number) => typeof value === 'string' ? value
 function sourceForArticle(db: NewsroomDatabase, access: ReturnType<typeof coverageRecordAccess>, article: {
   wireId?: unknown; sourceId?: unknown;
 }): CoverageResearchSource | undefined {
-  const wire = typeof article.wireId === 'string' && ENTITY_ID_PATTERN.test(article.wireId) ? db.getRow('wires', article.wireId) : null;
-  if (access.canRead('wires', wire)) {
+  const wire = coverageWireForArticle(db, access, article);
+  if (wire) {
     const title = field(wire.d?.title, 300);
     const name = field(wire.d?.sourceName, 160);
     if (title && name) return { kind: 'wire', id: wire.id, title, name };
@@ -55,8 +55,8 @@ function reviewCoverage(db: NewsroomDatabase, auth: AuthContext, storyId: string
   const timeZone = stationTimeZone(access.settings?.defaultTimezone) || 'UTC';
   // IDs from the coverage workspace are hints only. Scope and the stored coverage link are checked again.
   const articles = [...new Set(articleIds)].flatMap(articleId => {
-    const row = db.getRow('news', articleId);
-    if (!access.canRead('news', row) || row.d?.storyId !== storyId) return [];
+    const row = coverageLinkedArticle(db, access, storyId, articleId);
+    if (!row) return [];
     const articleTitle = field(row.d?.title, 300);
     return articleTitle ? [{ id: row.id, title: articleTitle, eventDate: recordedNewsDate(row.d.eventDate),
       source: sourceForArticle(db, access, row.d) }] : [];

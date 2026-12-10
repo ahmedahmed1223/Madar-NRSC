@@ -7,6 +7,7 @@ import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
 import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
+import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { coverageResearchRouter } from './coverageResearch';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
 import { readEpisodeTimingReview } from './episodeTimingReview';
@@ -683,6 +684,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/news', newsDraftUndoRouter(db, sync));
   app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
   app.use('/api/v1/stories', coverageResearchRouter(db));
+  app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
   app.use('/api/v1/stories', coverageFollowUpRouter(db, sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
