@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { countLabel } from '../../shared/arabicPlural';
-import { DEFAULT_DEPARTMENTS, type Department } from '../../shared/departments';
+import { DEFAULT_DEPARTMENTS, isDepartmentEscalationDelay, MAX_DEPARTMENT_ESCALATION_MINUTES, type Department } from '../../shared/departments';
 import { stationPlacementLabel, type Station } from '../../shared/stations';
 import { isWorkLogStarterFamily } from '../../shared/workLogTemplates';
 
@@ -23,6 +23,7 @@ interface Props {
 }
 
 export function DepartmentFields({ department: d, parents, stations, availableStations, people, compact, removable, uses, label, patch, toggleStation, onRemove }: Props) {
+  const invalidDelay = d.taskEscalationMinutes !== undefined && !isDepartmentEscalationDelay(d.taskEscalationMinutes);
   const placement = d.parentId
     ? 'department:' + d.parentId
     : d.stationIds?.length === 1 ? 'station:' + d.stationIds[0] : '';
@@ -92,6 +93,18 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
         <option value="photography">التصوير</option>
         {DEFAULT_DEPARTMENTS.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
       </select>
+    </div>
+    <div className="max-w-sm">
+      <label htmlFor={`dept-escalation-${d.id}`} className="block text-xs font-bold text-slate-700 mb-1">مهلة تصعيد المهام العاجلة (بالدقائق)</label>
+      <input id={`dept-escalation-${d.id}`} aria-describedby={`dept-escalation-hint-${d.id}`} className={INPUT} aria-invalid={invalidDelay || undefined}
+        type="number" min={0} max={MAX_DEPARTMENT_ESCALATION_MINUTES} step={1}
+        value={invalidDelay ? '' : d.taskEscalationMinutes ?? ''} placeholder={invalidDelay ? 'مهلة غير صالحة' : 'الإعداد العام'}
+        onChange={event => patch(d.id, { taskEscalationMinutes: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
+      <p id={`dept-escalation-hint-${d.id}`} className="mt-1 text-xs text-slate-600">
+        {invalidDelay
+          ? 'القيمة المحفوظة غير صالحة. التصعيد متوقف حتى تصحيحها.'
+          : 'اتركها فارغة لاستخدام الإعداد العام، أو أدخل ٠ لإيقاف التصعيد في هذا القسم. المهلة المخصصة ترسل تنبيهًا داخل مدار فقط.'}
+      </p>
     </div>
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
       <div role="group" aria-label={`محطات قسم ${d.name}`} className="flex flex-wrap items-center gap-x-5 gap-y-1">

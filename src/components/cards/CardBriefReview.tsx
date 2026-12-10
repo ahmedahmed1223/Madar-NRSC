@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch } from '../../services/http';
+import { createCopilotCaller } from '../../services/copilot';
 import { Modal } from '../common/Modal';
 import { AiEditComparison } from '../editor/AiEditComparison';
 
@@ -15,6 +15,7 @@ export function CardBriefReview({ title, script, onClose, onUse }: { title: stri
   const [error, setError] = useState('');
   const [review, setReview] = useState<{ before: string; result: Brief } | null>(null);
   const request = useRef<AbortController | null>(null);
+  const [callCopilot] = useState(createCopilotCaller);
   useEffect(() => () => request.current?.abort(), []);
 
   const generate = async () => {
@@ -25,10 +26,9 @@ export function CardBriefReview({ title, script, onClose, onUse }: { title: stri
     setError('');
     setReview(null);
     try {
-      const { data } = await apiFetch<{ data: Brief }>('/api/v1/ai/copilot', {
-        method: 'POST', signal: controller.signal,
-        json: { mode: 'BRIEF', title: sharedTitle.trim(), content: source.trim() },
-      });
+      const { data } = await callCopilot<{ data: Brief }>(
+        { mode: 'BRIEF', title: sharedTitle.trim(), content: source.trim() }, controller.signal,
+      );
       if (controller.signal.aborted) return;
       if (!data.brief.trim()) throw new Error('لم يُرجع المساعد نصاً صالحاً للمراجعة.');
       setReview({ before: script, result: data });

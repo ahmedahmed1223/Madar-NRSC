@@ -1,19 +1,23 @@
 import { createHash } from "node:crypto";
 import {
-	departmentHead,
 	departmentsOf,
-	findDepartmentId,
+	isDepartmentEscalationDelay,
 } from "../shared/departments";
 import { nextTaskOccurrence } from "../shared/taskScheduling";
 import { isTaskClosed } from "../shared/taskWorkflow";
-import { taskAssigneeId } from "../shared/assignedWork";
 import type { EditorialTask, User } from "../types";
 import { buildAuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowedForUser } from "./moduleAccess";
 import { writeNotification } from "./notifications";
 import { canRead } from "./policy";
-import { SyncService, changeBus } from "./sync";
+import { changeBus, SyncService } from "./sync";
+import {
+	isTaskEscalationRecipient,
+	taskEscalationContext,
+	taskEscalationNoticeId,
+	taskEscalationNoticeKey,
+} from "./taskEscalation";
 
 /** Deterministic occurrences and notification ids keep overlapping runs and retries idempotent. */
 export function runTaskScheduling(
@@ -26,6 +30,7 @@ export function runTaskScheduling(
 	let escalated = 0;
 	db.transaction(() => {
 		const settings = db.getRow("settings", "singleton")?.d;
+		const departments = departmentsOf(settings);
 		const users = db
 			.listCollection("users")
 			.map((row) => row.d as User)
@@ -116,47 +121,35 @@ export function runTaskScheduling(
 				}
 			}
 
-			const delay = settings?.taskWorkflow?.escalationMinutes;
 			const deadline = Date.parse(task.dueDate || "");
 			if (
-				!Number.isSafeInteger(delay) ||
-				delay < 1 ||
 				!Number.isFinite(deadline) ||
-				now.getTime() < deadline + delay * 60_000 ||
 				isTaskClosed(task.status) ||
 				!["URGENT", "CRITICAL"].includes(task.priority)
 			)
 				continue;
-			const assigneeId = taskAssigneeId(task);
-			const assignee = assigneeId ? usersById.get(assigneeId) : undefined;
-			const departmentId =
-				task.departmentId ||
-				(assignee && findDepartmentId(assignee, departmentsOf(settings)));
-			const leaders = new Set([
-				departmentHead(departmentId, departmentsOf(settings)),
-			]);
+			const escalation = taskEscalationContext(task, departments, (id) =>
+				usersById.get(id),
+			);
+			const { override } = escalation;
+			if (override !== undefined && !isDepartmentEscalationDelay(override))
+				continue;
+			const delay = override ?? settings?.taskWorkflow?.escalationMinutes;
+			if (
+				!Number.isSafeInteger(delay) ||
+				delay < 1 ||
+				now.getTime() < deadline + delay * 60_000
+			)
+				continue;
 			for (const recipient of users) {
-				if (
-					!leaders.has(recipient.id) &&
-					!(
-						recipient.role === "STATION_MANAGER" &&
-						recipient.stationId &&
-						recipient.stationId === (task.stationId || assignee?.stationId)
-					)
-				)
-					continue;
+				if (!isTaskEscalationRecipient(recipient, escalation)) continue;
 				if (!moduleAllowedForUser(db, "tasks", recipient.id)) continue;
 				const auth = buildAuthContext(db, recipient, "scheduler");
 				const lookup = (collection: any, id: string) =>
 					db.getRow(collection, id)?.d;
 				if (!canRead(auth, "tasks", task, lookup)) continue;
-				const id =
-					"sla-" +
-					createHash("sha256")
-						.update(task.id + ":" + task.dueDate + ":" + recipient.id)
-						.digest("hex")
-						.slice(0, 32);
-				const sentKey = "task-escalation:" + id;
+				const id = taskEscalationNoticeId(task.id, task.dueDate, recipient.id);
+				const sentKey = taskEscalationNoticeKey(id);
 				if (db.lockMeta(sentKey, "") || db.getRow("notifications", id))
 					continue;
 				writeNotification(
@@ -166,6 +159,7 @@ export function runTaskScheduling(
 						category: "assignment-reminder",
 						type: "TASK",
 						urgent: true,
+						inAppOnly: override !== undefined,
 						title: "تصعيد تأخر مهمة عاجلة",
 						message: task.title,
 						linkUrl: "/tasks/" + encodeURIComponent(task.id),
@@ -177,6 +171,7 @@ export function runTaskScheduling(
 			}
 		}
 	});
-	if (created || escalated) db.afterCommit(() => changeBus.emit("rev", db.currentRev()));
+	if (created || escalated)
+		db.afterCommit(() => changeBus.emit("rev", db.currentRev()));
 	return { created, escalated };
 }

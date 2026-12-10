@@ -72,3 +72,34 @@ test('desktop distinguishes a lost quota check from genuine daily exhaustion', a
     expect(requests).toBe(2);
   } finally { await close(); }
 });
+
+test('after an interrupted reply the editor checks the same request before starting a new one', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: { success: true, defaultProvider: 'openai',
+      providers: [{ id: 'openai', model: 'training-only' }], budget: statusBudget } }));
+    const keys: string[] = [];
+    await page.route('**/api/v1/ai/copilot', route => {
+      keys.push(route.request().headers()['idempotency-key']);
+      if (keys.length === 1) return route.abort();
+      if (keys.length === 2) return route.fulfill({ status: 409, json: {
+        success: false, code: 'AI_REQUEST_ALREADY_RESERVED', error: 'يمكنك بدء محاولة جديدة.',
+      } });
+      return route.fulfill({ json: { success: true, data: {
+        type: 'PROOFREAD', notes: [], polishedContent: '<p>وصل أحمد إلى المكان.</p>',
+      } } });
+    });
+    const dialog = await openNewsCopilot(page);
+    const generate = dialog.getByRole('button', { name: 'توليد المقترحات' });
+    await generate.click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await generate.click();
+    await expect(dialog.getByRole('alert')).toHaveText('يمكنك بدء محاولة جديدة.');
+    await generate.click();
+    await expect(dialog.getByRole('button', { name: 'تطبيق النص المصوب' })).toBeVisible();
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toMatch(/^\d{13}\.[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  } finally { await close(); }
+});

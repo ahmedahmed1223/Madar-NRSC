@@ -5,6 +5,7 @@ import { currentBusinessActor } from './auth';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { taskRuleDraftRevision } from './taskAutomationDrafts';
+import { readTaskEscalationAuditReceipt } from './taskAutomationPilotAudit';
 import { createTaskAutomationSourceDispatch } from './taskAutomationSourceDispatch';
 
 const pointerPrefix = 'task_rule_internal_drain:v1:';
@@ -132,15 +133,30 @@ export function createTaskAutomationInternalWorker(db: NewsroomDatabase, options
         const result = source(approved, key).dispatch(actor, command);
         if (!('state' in result) || result.state !== 'recorded') return unavailable;
         return db.transaction(() => {
-          const latest = active();
-          if (!latest || queueKey(latest) !== key || !authorized(actor, approved)) return unavailable;
+          const canAcknowledge = () => {
+            const latest = active();
+            if (!latest || queueKey(latest) !== key || actor.userId !== latest.actorId) return false;
+            const session = db.getSession(actor.sessionId, true);
+            if (!session || session.userId !== actor.userId) return false;
+            const expiresAt = Date.parse(session.expiresAt);
+            return Number.isFinite(expiresAt) && expiresAt > Date.now() && authorized(actor, latest);
+          };
+          if (!canAcknowledge()) return unavailable;
           const pending = read(key, db.lockMeta(key));
+          // A waiting pointer lock does not extend the separate approval or actor's authority.
+          if (!canAcknowledge()) return unavailable;
           if (!pending.some(item => sameCommand(item, command))) {
             // Another worker acknowledged this pointer. Do not signal an empty
             // queue while other work is still pending, or dispatch twice in one drain.
             return pending.length ? { state: 'contended' } as const : { state: 'idle' } as const;
           }
+          const event = db.getTaskBlockedTransition(command.eventId);
+          if (!event || event.actorId !== approved.actorId || event.stationId !== approved.stationId ||
+            readTaskEscalationAuditReceipt(db, command, event) !== result.receiptId) return unavailable;
           write(key, pending.filter(item => !sameCommand(item, command)));
+          // If the independent witness changes while saving the pointer, keep the
+          // durable work pending. Returning a denial here would commit the write.
+          if (!canAcknowledge()) throw Error('Task rule approval no longer current at acknowledgement');
           return result;
         });
       } catch { return unavailable; }

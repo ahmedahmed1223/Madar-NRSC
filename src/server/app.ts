@@ -49,7 +49,7 @@ import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
-import { createAiBudget } from './aiBudget';
+import { createAiBudget, isCopilotRequestKey } from './aiBudget';
 import { OfflineAirError, prepareOfflinePacket } from './offlineAir';
 import { importOfflineSession } from './offlineAirSessions';
 import { offlineDraftTarget } from './offlineAirDrafts';
@@ -80,6 +80,7 @@ import {
   parseCookies,
   passwordChangeGuard,
   SESSION_COOKIE,
+  currentBusinessActor,
   requireAuth,
   requirePermission,
   sessionIdFromToken,
@@ -610,7 +611,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, available: config.workspaceAssistantEnabled });
   });
-  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled));
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -1126,6 +1127,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
 
   const aiBudget = createAiBudget(db, config.aiUsage);
   const aiRole = (auth: NonNullable<Request['auth']>) => findUserRole(auth.user, auth.roles)?.roleCode ?? auth.user.role;
+  const mayUseCopilot = (auth: NonNullable<Request['auth']>, mode: CopilotMode) =>
+    canUseCopilot(mode, permission => auth.can(permission) &&
+      (permission !== 'cards.work' || moduleAllowed(auth, 'assignments')) &&
+      (!permission.startsWith('news.') || moduleAllowed(auth, 'editorialAi')) &&
+      (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmes')));
+  const accessChanged = () =>
+    new HttpError(403, 'تغيّرت صلاحية استخدام المساعد التحريري أثناء الطلب.', 'AI_ACCESS_CHANGED');
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, ...getAiStatus(config), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
@@ -1144,10 +1152,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     aiLimiter,
     wrap(async (req, res) => {
       const mode = req.body?.mode as CopilotMode;
-      if (!canUseCopilot(mode, permission => req.auth!.can(permission) &&
-        (permission !== 'cards.work' || moduleAllowed(req.auth!, 'assignments')) &&
-        (!permission.startsWith('news.') || moduleAllowed(req.auth!, 'editorialAi')) &&
-        (!permission.startsWith('episodes.') || moduleAllowed(req.auth!, 'programmes')))) {
+      const auth = req.auth!;
+      if (!mayUseCopilot(auth, mode)) {
         throw new HttpError(403, 'لا تملك صلاحية استخدام المساعد التحريري');
       }
       if (!COPILOT_MODES.includes(mode)) throw new HttpError(400, 'وضع غير مدعوم');
@@ -1155,12 +1161,48 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       if (provider !== undefined && !AI_PROVIDERS.includes(provider)) throw new HttpError(400, 'خدمة ذكاء اصطناعي غير معروفة');
       if (req.body?.model !== undefined) throw new HttpError(400, 'يُحدَّد نموذج الذكاء الاصطناعي في إعدادات الخادم');
       if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
+      const requestKey = req.get('Idempotency-Key');
+      if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
+        throw new HttpError(400, 'معرّف طلب المساعد غير صالح.', 'AI_REQUEST_KEY_INVALID');
+      }
       const text = (value: unknown) => typeof value === 'string' ? value : undefined;
       try {
         const status = getAiStatus(config);
         if (!status.providers.some((entry) => entry.id === (provider ?? status.defaultProvider))) throw new Error('AI_NOT_CONFIGURED');
-        const auth = req.auth!;
-        const { allowed, budget } = aiBudget.take(auth.user.id, aiRole(auth));
+        const actor = { userId: auth.user.id, sessionId: auth.sessionId };
+        const resolveCurrentRole = () => {
+          const session = db.getSession(actor.sessionId);
+          if (session?.userId !== actor.userId || !(Date.parse(session.expiresAt) > Date.now())) return;
+          const current = currentBusinessActor(db, actor);
+          if (current && current.user.stationId === auth.user.stationId &&
+            current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode)) {
+            return aiRole(current);
+          }
+        };
+        let reservedRole: string | undefined;
+        const requireCurrentAccess = () => {
+          let role: string | undefined;
+          try { role = db.transaction(resolveCurrentRole); }
+          catch {
+            throw new HttpError(503, 'تعذّر التحقق من صلاحية استخدام المساعد التحريري.', 'AI_ACCESS_UNVERIFIED');
+          }
+          if (role === undefined || role !== reservedRole) throw accessChanged();
+        };
+
+        const { allowed, budget, denial } = aiBudget.take(auth.user.id, aiRole(auth), {
+          requestKey,
+          reauthorize: () => {
+            reservedRole = resolveCurrentRole();
+            return reservedRole;
+          },
+        });
+        if (denial === 'access-changed') throw accessChanged();
+        if (denial === 'request-expired') {
+          throw new HttpError(409, 'انتهت صلاحية معرّف الطلب. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_KEY_EXPIRED');
+        }
+        if (denial === 'request-repeated') {
+          throw new HttpError(409, 'سُجّل هذا الطلب سابقًا ولم يُرسل مرة أخرى. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_ALREADY_RESERVED');
+        }
         if (!allowed) {
           if (budget.blocked === 'unverified-ledger') {
             throw new HttpError(503, 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.', 'AI_BUDGET_UNVERIFIED');
@@ -1168,6 +1210,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(budget.resetsAt) - Date.now()) / 1000))));
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }
+        requireCurrentAccess();
         const result = await runCopilot(config, {
           mode,
           provider,
@@ -1178,6 +1221,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           instruction: text(req.body?.instruction),
         });
         res.setHeader('Cache-Control', 'no-store');
+        requireCurrentAccess();
         res.json({ success: true, data: result, budget });
       } catch (err) {
         if (err instanceof HttpError) throw err;

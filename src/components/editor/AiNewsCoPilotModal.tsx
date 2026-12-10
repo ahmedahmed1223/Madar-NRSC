@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Copy, Sparkles } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiFetch, ApiError } from '../../services/http';
+import { createCopilotCaller } from '../../services/copilot';
 import { plainText } from '../../shared/newsWorkflow';
 import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
@@ -92,6 +93,7 @@ function OpenCopilot({
   const [copyStatus, setCopyStatus] = useState('');
   const [verifiedGuests, setVerifiedGuests] = useState<Set<number>>(() => new Set());
   const request = useRef<AbortController | null>(null);
+  const [callCopilot] = useState(createCopilotCaller);
   const [chosenProof, setChosenProof] = useState<number[]>([]);
   const revision = () => getEditorRevision ? getEditorRevision() : 'modal-local';
   const reviewRevision = useRef<string | null>(null);
@@ -146,9 +148,7 @@ function OpenCopilot({
     setBusy(true);
     setLocal(false);
     try {
-      const response = await apiFetch<{ data: Result; budget?: Budget }>('/api/v1/ai/copilot', {
-        method: 'POST', signal: controller.signal, json: payload,
-      });
+      const response = await callCopilot<{ data: Result; budget?: Budget }>(payload, controller.signal);
       if (controller.signal.aborted) return;
       if (response.data?.type !== mode) throw new Error('تعذر قراءة المقترح');
       if (response.budget) setStatus(current => current ? { ...current, budget: response.budget } : current);
