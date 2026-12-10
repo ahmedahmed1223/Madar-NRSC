@@ -33,7 +33,8 @@ function aiAdminUsageReportScope(db: NewsroomDatabase, auth: AuthContext) {
   const station = stationsOf(settings).find(row => row.id === stationId);
   const department = departmentsAtStation(stationId, departmentsOf(settings)).find(row => row.id === departmentId);
   if (!station || !department) return null;
-  return { stationId, departmentId, stationName: station.name, departmentName: department.name };
+  return { stationId, departmentId, stationName: station.name, departmentName: department.name,
+    retentionFloor: db.getAiUsageRetentionFloor() };
 }
 
 function authorizeReport(db: NewsroomDatabase, initial: AuthContext, requireExport = false) {
@@ -55,6 +56,7 @@ async function readReport(db: NewsroomDatabase, initial: AuthContext, dates: z.i
     const scope = authorizeReport(db, initial, requireExport);
     if (!scope || (dates.stationId !== undefined && dates.stationId !== scope.stationId) ||
         (dates.departmentId !== undefined && dates.departmentId !== scope.departmentId)) return forbidden;
+    if (scope.retentionFloor !== null && window.from < scope.retentionFloor) return unavailable;
 
     // A read-pool query can wait without holding the session or the canonical writer lock.
     const stored = await db.readAiAdminUsageFacts(scope.stationId, scope.departmentId, window.from, window.until, maxFacts + 1);
@@ -80,7 +82,7 @@ async function readReport(db: NewsroomDatabase, initial: AuthContext, dates: z.i
     if (report.kind !== 'complete') return unavailable;
     const confirmed = authorizeReport(db, initial, requireExport);
     if (!confirmed) return forbidden;
-    if (confirmed.databaseId !== scope.databaseId) return unavailable;
+    if (confirmed.databaseId !== scope.databaseId || confirmed.retentionFloor !== scope.retentionFloor) return unavailable;
     const data: AiAdminUsageReport = {
       coverage: 'recorded-attempts-only', from: dates.from, until: dates.until,
       scope: { stationName: confirmed.stationName, departmentName: confirmed.departmentName },

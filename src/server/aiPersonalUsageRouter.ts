@@ -24,7 +24,10 @@ function readPersonalUsage(db: NewsroomDatabase, initial: AuthContext, filter: {
         stationId: current.user.stationId ?? null,
         departmentId: current.user.departmentId ?? null,
       });
+      const retentionFloor = db.getAiUsageRetentionFloor();
+      if (retentionFloor !== null && filter.from < retentionFloor) return unavailable;
       const stored = db.readAiUsageFacts(scope, maxScopeFacts + 1);
+      if (db.getAiUsageRetentionFloor() !== retentionFloor) return unavailable;
       if (stored.length > maxScopeFacts) return unavailable;
       const rows: AiUsageAttempt[] = [];
       for (const record of stored) {

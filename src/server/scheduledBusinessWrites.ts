@@ -15,6 +15,7 @@ import { sendDueWorkReminders } from './workReminders';
 
 export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {
   const before = db.currentRev();
+  let result: unknown;
   switch (request.job) {
     case 'publishNews': publishDueScheduledNews(db); break;
     case 'bulletins': createScheduledBulletins(db); break;
@@ -51,9 +52,13 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       }
       break;
     }
+    case 'aiUsageRetention': {
+      result = db.pruneAiUsageAttempts(request.retentionDays, request.now, request.batchSize ?? 250);
+      break;
+    }
   }
   const revision = db.currentRev();
-  return { result: undefined, revision, collections: revision > before ? db.changedCollectionsSince(before) : [] };
+  return { result, revision, collections: revision > before ? db.changedCollectionsSince(before) : [] };
 }
 
 export async function runScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {
@@ -62,4 +67,5 @@ export async function runScheduledWrites(db: NewsroomDatabase, request: Schedule
   if (output.collections.length && (db.engine === 'postgresql' || request.job === 'bulletinMedia')) {
     changeBus.emit('rev', output.revision, output.collections);
   }
+  return output.result;
 }

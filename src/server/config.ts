@@ -129,6 +129,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: vaultProfileId,
     AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(false),
     AI_ADMIN_USAGE_REPORT_ENABLED: bool(false),
+    // 0 keeps detailed usage history until an administrator explicitly configures a retention window.
+    AI_USAGE_RETENTION_DAYS: int(0).refine(days => days === 0 || (days >= 32 && days <= 3650), 'must be 0 (disabled) or between 32 and 3650 days'),
     AI_USAGE_TEXT_TARIFFS: z.string().optional(),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
@@ -278,6 +280,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     aiCopilotVaultProfiles,
     aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
     aiAdminUsageReportEnabled: c.AI_ADMIN_USAGE_REPORT_ENABLED && c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiUsageRetentionDays: c.AI_USAGE_RETENTION_DAYS,
     aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
     aiUsage: {
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,

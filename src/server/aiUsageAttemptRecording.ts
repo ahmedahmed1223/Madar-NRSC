@@ -50,8 +50,8 @@ export async function recordAiUsageAttempt(
       const [request] = await tx.query('SELECT scope FROM ai_usage_request_scopes WHERE request_id = ?', [row.requestId]);
       if (request?.scope !== scope) throw unavailable;
       const inserted = await tx.query(
-        'INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact) VALUES (?, ?, ?) ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id',
-        [row.attemptId, row.requestId, text],
+        'INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, occurred_at) VALUES (?, ?, ?, ?) ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id',
+        [row.attemptId, row.requestId, text, row.at],
       );
       if (inserted[0]?.attempt_id === row.attemptId) return { kind: 'recorded' };
       const [previous] = await tx.query('SELECT request_id, fact FROM ai_usage_attempt_facts WHERE attempt_id = ?', [row.attemptId]);

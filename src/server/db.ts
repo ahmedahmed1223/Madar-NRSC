@@ -504,6 +504,54 @@ export class NewsroomDatabase {
     `).all(scope, limit) as { request_id: string; attempt_id: string; fact: string | null }[];
   }
 
+  /** Oldest day still guaranteed complete in reports; null means retention has not pruned anything. */
+  getAiUsageRetentionFloor(): number | null {
+    const raw = this.getMeta('ai_usage_retention_floor');
+    if (raw === null) return null;
+    const floor = Number(raw);
+    if (!Number.isSafeInteger(floor) || floor < 0 || floor > 8_640_000_000_000_000) throw new Error('Invalid AI usage retention floor');
+    return floor;
+  }
+
+  /**
+   * Delete a bounded batch of expired, settled detail facts only. In-flight reservations,
+   * request-key receipts and the independent daily/monthly admission ledgers are untouched.
+   * The floor makes out-of-retention report windows unavailable instead of silently incomplete.
+   */
+  pruneAiUsageAttempts(retentionDays: number, now = Date.now(), batchSize = 250) {
+    if (!Number.isSafeInteger(retentionDays) || retentionDays < 32 || retentionDays > 3650 ||
+        !Number.isSafeInteger(now) || now < 0 || now > 8_640_000_000_000_000 ||
+        !Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 1000) {
+      throw new Error('Invalid AI usage retention policy');
+    }
+    const day = 86_400_000;
+    const cutoff = now - retentionDays * day;
+    const floor = Date.parse(new Date(cutoff).toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    const started = performance.now();
+    const apply = () => {
+      const selected = this.db.prepare(`SELECT attempt_id, request_id FROM ai_usage_attempt_facts
+        WHERE state = 'settled' AND occurred_at IS NOT NULL AND occurred_at < ?
+        ORDER BY occurred_at, attempt_id LIMIT ?`).all(floor, batchSize + 1) as { attempt_id: string; request_id: string }[];
+      const expired = selected.slice(0, batchSize);
+      let deleted = 0;
+      if (expired.length) {
+        const ids = expired.map(row => row.attempt_id);
+        deleted = this.db.prepare(`DELETE FROM ai_usage_attempt_facts WHERE state = 'settled' AND occurred_at < ?
+          AND attempt_id IN (${ids.map(() => '?').join(',')})`).run(floor, ...ids).changes;
+        const requestIds = [...new Set(expired.map(row => row.request_id))];
+        this.db.prepare(`DELETE FROM ai_usage_request_scopes WHERE request_id IN (${requestIds.map(() => '?').join(',')})
+          AND NOT EXISTS (SELECT 1 FROM ai_usage_attempt_facts f WHERE f.request_id = ai_usage_request_scopes.request_id)`)
+          .run(...requestIds);
+      }
+      const previousFloor = this.getAiUsageRetentionFloor();
+      const coverageFloor = Math.max(previousFloor ?? 0, floor);
+      if (previousFloor !== coverageFloor) this.setMeta('ai_usage_retention_floor', String(coverageFloor));
+      return { deleted, remainingEligible: selected.length > batchSize, coverageFloor,
+        elapsedMs: Math.max(0, Math.round((performance.now() - started) * 100) / 100) };
+    };
+    return this.transactionDepth ? apply() : this.transaction(apply);
+  }
+
   /** Window the immutable ledger inside the database before returning capped rows.
    * The canonical scope's final two elements are the station and department at admission.
    */
@@ -1177,8 +1225,8 @@ export class NewsroomDatabase {
         fact.classification !== undefined || Object.keys(fact.usage).length) throw new Error('Invalid AI usage admission');
     this.db.prepare('INSERT INTO ai_usage_request_scopes (request_id, scope) VALUES (?, ?)')
       .run(fact.requestId, aiUsageRequestScope(fact));
-    this.db.prepare('INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, state) VALUES (?, ?, ?, ?)')
-      .run(fact.attemptId, fact.requestId, JSON.stringify(fact), 'reserved');
+    this.db.prepare('INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, state, occurred_at) VALUES (?, ?, ?, ?, ?)')
+      .run(fact.attemptId, fact.requestId, JSON.stringify(fact), 'reserved', fact.at);
     return { dbId: this.dbId, floor: this.getMeta('tombstone_floor') ?? '0', generation: this.generation };
   }
 

@@ -25,7 +25,8 @@ const ddl = `
   CREATE TABLE ai_usage_attempt_facts (
     attempt_id text NOT NULL PRIMARY KEY,
     request_id text NOT NULL REFERENCES ai_usage_request_scopes(request_id),
-    fact text NOT NULL
+    fact text NOT NULL,
+    occurred_at bigint
   );
 `;
 
