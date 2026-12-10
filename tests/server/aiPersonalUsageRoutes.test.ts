@@ -11,6 +11,7 @@ import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
 import { runAiUsageExportSchedules } from '../../src/server/aiUsageExportSchedule';
 import { createAiBudget } from '../../src/server/aiBudget';
+import { NewsroomDatabase } from '../../src/server/db';
 import { recordAiUsageAttempt, type AiAttemptDatabase, type AiAttemptSql } from '../../src/server/aiUsageAttemptRecording';
 import type { AiUsageAttempt } from '../../src/server/aiUsageRollup';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
@@ -123,6 +124,37 @@ it('lets a report exporter schedule a closed weekly report and isolates it after
     expect(await runAiUsageExportSchedules(db, now + 60_000)).toBe(0);
     db.writeRow('users', owner.id, owner.d, owner.p, null);
     expect((await admin.get(schedule).expect(200)).body.data).toBeNull();
+
+    await admin.put(schedule).set('X-NRCS-Client', 'web').send(input).expect(200);
+    const read = db.readAiAdminUsageFacts.bind(db);
+    const revokeDuringRead = vi.spyOn(db, 'readAiAdminUsageFacts').mockImplementationOnce(async (...args) => {
+      const rows = await read(...args);
+      db.writeRow('users', owner.id, { ...owner.d, stationId: 'another-station' }, owner.p, null);
+      return rows;
+    });
+    try {
+      expect(await runAiUsageExportSchedules(db, now)).toBe(0);
+      expect(revokeDuringRead).toHaveBeenCalledOnce();
+      await requestLatest(dates.until).expect(403);
+    } finally {
+      revokeDuringRead.mockRestore();
+      db.writeRow('users', owner.id, owner.d, owner.p, null);
+    }
+    expect((await admin.get(schedule).expect(200)).body.data).toBeNull();
+    await requestLatest(dates.until).expect(409);
+    await admin.put(schedule).set('X-NRCS-Client', 'web').send(input).expect(200);
+    expect(await runAiUsageExportSchedules(db, now)).toBe(1);
+    db.close();
+    const reopened = new NewsroomDatabase(
+      server.dir,
+      db.engine === 'postgresql' ? { engine: 'postgresql', schema: server.config.database.postgresSchema } : undefined,
+      server.config.database.postgresUrl,
+      undefined,
+      server.config.database.storedSecrets,
+    );
+    try {
+      expect(await runAiUsageExportSchedules(reopened, now + 60_000)).toBe(0);
+    } finally { reopened.close(); }
   } finally { server.close(); }
 });
 
