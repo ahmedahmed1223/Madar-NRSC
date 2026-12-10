@@ -1,0 +1,56 @@
+name: AQ Phase 1 isolated rehearsal
+
+on:
+  push:
+    branches: [codex/madar75-partner-audit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aq-phase1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-batch-rehearsal:
+    name: Signed batch, station scope, and durable replay (PostgreSQL 19)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_compatibility
+          POSTGRES_USER: madar_compatibility
+          POSTGRES_PASSWORD: madar_compatibility
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_compatibility -d madar_compatibility"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - name: Run isolated AQ contract and persistence tests
+        env:
+          TEST_DATABASE_ENGINE: postgresql
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: |
+          set -o pipefail
+          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
+          npm test -- tests/server/aqTasksPhase1.test.ts tests/server/aqTasksReceipts.test.ts tests/server/aqTasksRouter.test.ts tests/server/aqTasksDatabaseReceipts.test.ts tests/server/aqTasksHttpPilot.test.ts tests/server/aqTasksRehearsalService.test.ts 2>&1 | tee aq-phase1-pg19.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: aq-phase1-pg19-${{ github.run_id }}
+          path: aq-phase1-pg19.log
+          retention-days: 7
