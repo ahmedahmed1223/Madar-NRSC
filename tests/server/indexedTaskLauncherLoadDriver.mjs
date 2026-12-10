@@ -19,12 +19,17 @@ function distribution(samples) {
 
 async function search(url, actor, query) {
   const start = performance.now();
-  const res = await fetch(url + searchPath, {
-    method: 'POST', headers: { ...headers, Cookie: actor.cookie },
-    body: JSON.stringify({ query, scope: { userId: actor.id, dbId: scopeId } }),
-  });
-  const body = await res.json();
-  return { status: res.status, hits: body.hits, ms: performance.now() - start };
+  const path = url === candidateUrl ? 'indexed' : 'incumbent';
+  try {
+    const res = await fetch(url + searchPath, {
+      method: 'POST', headers: { ...headers, Cookie: actor.cookie },
+      body: JSON.stringify({ query, scope: { userId: actor.id, dbId: scopeId } }),
+    });
+    const body = await res.json();
+    return { status: res.status, hits: body.hits, ms: performance.now() - start };
+  } catch (cause) {
+    throw new Error(`The ${path} HTTP search could not be measured`, { cause });
+  }
 }
 
 async function save(phase, index, url = candidateUrl) {
