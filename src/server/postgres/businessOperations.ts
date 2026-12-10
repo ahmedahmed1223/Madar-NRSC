@@ -26,6 +26,7 @@ import { removeStation, StationRemovalError } from '../stationRemoval';
 import { executeShiftHandoverTransfer } from '../shiftHandoverTransfer';
 import { undoNewsDraftTitle } from '../newsDraftUndo';
 import { confirmCoverageRelation } from '../coverageRelations';
+import { acceptWireEditorialIdea } from '../wireEditorialIdea';
 import type { SyncService } from '../sync';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessRequest, type BusinessResult } from './businessCommands';
 
@@ -33,6 +34,7 @@ type Context = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?
 const operations = {
   undoNewsDraftTitle,
   confirmCoverageRelation,
+  acceptWireEditorialIdea,
   shiftHandoverTransfer: executeShiftHandoverTransfer,
   sync: ({ sync, auth, ip }: Context, { op }: { op: SyncOp }) => sync.applyBusinessOperation(auth, op, ip),
   restore: ({ sync, auth, ip }: Context, { collection, id, baseV }: { collection: TrashCollection; id: string; baseV: number }) =>
