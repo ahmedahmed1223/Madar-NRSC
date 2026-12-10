@@ -6,9 +6,24 @@ import { plainText } from '../shared/bulletins';
 export interface OfflineScriptDraft { segmentId: string; baseline: string; script: string; baseV: number; collection: 'episodes' | 'bulletinStories'; id: string; }
 type RemoteDraftRow = {
   c: OfflineScriptDraft['collection'];
+  id: string;
   v: number;
   d: { script?: string; rundown?: { id: string; scriptText?: string; script?: string }[] };
 };
+
+class OfflineDraftHttpError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+function episodeScript(row: RemoteDraftRow, segmentId: string): string | undefined {
+  const segment = row.d.rundown?.find(segment => segment.id === segmentId);
+  return segment && (segment.scriptText ?? segment.script ?? '');
+}
+
+function matchesReviewedEpisodeScripts(row: RemoteDraftRow, drafts: readonly OfflineScriptDraft[]) {
+  return row.c === 'episodes' && drafts.every(draft =>
+    row.v > draft.baseV && episodeScript(row, draft.segmentId) === draft.script);
+}
 
 export function reviewedEpisodeDrafts(packet: OfflineAirPacket, segmentId: string, drafts: Readonly<Record<string, OfflineScriptDraft>>) {
   const base = packet.baseRows.find(row => row.segmentId === segmentId);
@@ -38,7 +53,7 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
   const [comparison, setComparison] = useState<{ current: RemoteDraftRow; reviewed: OfflineScriptDraft[] } | null>(null);
   const current = comparison?.current;
   const conflict = !!comparison && comparison.reviewed.some(local => local.baseV !== comparison.current.v);
-  const [applied, setApplied] = useState<'single' | 'batch' | null>(null);
+  const [applied, setApplied] = useState<'single' | 'batch' | 'verified' | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -50,16 +65,38 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     setApplied(null);
   }
   async function request(url: string, body?: unknown) {
-    const response = await fetch(url, { cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body) } : {}) });
-    const result = await response.json(); if (!response.ok) throw new Error(result.error || 'تعذر الاتصال بالخادم'); return result;
+    const response = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+      ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body) } : {}),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new OfflineDraftHttpError(result.error || 'تعذر الاتصال بالخادم', response.status);
+    return result;
   }
+
+  async function readRemoteDraft(collection: OfflineScriptDraft['collection'], id: string): Promise<RemoteDraftRow> {
+    const scope = new URLSearchParams({ userId: packet.userId, dbId: packet.dbId });
+    const result = await request('/api/v1/air-offline/draft-target/' + collection + '/' + encodeURIComponent(id) + '?' + scope);
+    const row = result.row;
+    if (result.dbId !== packet.dbId || result.userId !== packet.userId) throw new Error('تغير المستخدم أو قاعدة البيانات');
+    if (!row || row.c !== collection || row.id !== id || !Number.isSafeInteger(row.v) || !row.d) {
+      throw new Error('تعذر التحقق من نسخة الخادم');
+    }
+    return row;
+  }
+
   async function compare() {
-    if (!base || !candidates.length || oversized) return;
+    if (!base || base.collection === 'bulletins' || !candidates.length || oversized) return;
     setBusy(true); setError(''); invalidateComparison();
     try {
-      const result = await request(`/api/v1/air-offline/draft-target/${base.collection}/${encodeURIComponent(base.id)}`);
-      if (result.dbId !== packet.dbId || result.userId !== packet.userId) throw new Error('تغير المستخدم أو قاعدة البيانات');
-      setComparison({ current: result.row, reviewed: candidates });
+      const row = await readRemoteDraft(base.collection, base.id);
+      if (matchesReviewedEpisodeScripts(row, candidates)) {
+        setApplied('verified');
+        setSaved(false);
+      } else {
+        setComparison({ current: row, reviewed: candidates });
+      }
     } catch (error: any) { setError(error.message); } finally { setBusy(false); }
   }
   async function apply() {
@@ -103,7 +140,28 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
         collection: first.collection, id: first.id, baseV: first.baseV, lockV: lease!.v,
         segments: comparison.reviewed.map(({ segmentId, script }) => ({ segmentId, script })),
       } : first;
-      await request('/api/v1/air-offline/apply-draft', { ...change, userId: packet.userId, dbId: packet.dbId });
+      try {
+        const acknowledgement = await request('/api/v1/air-offline/apply-draft', { ...change, ...syncScope });
+        if (acknowledgement?.success !== true || acknowledgement.result?.ok !== true) throw new Error('تعذر تأكيد نتيجة التطبيق');
+      } catch (error) {
+        if (!isEpisode || (error instanceof OfflineDraftHttpError && error.status < 500)) throw error;
+        // A connection failure can occur after commit. Verify by reading, without repeating the write.
+        invalidateComparison();
+        try {
+          await local?.assertCurrent();
+          const row = await readRemoteDraft(first.collection, first.id);
+          await local?.assertCurrent();
+          if (matchesReviewedEpisodeScripts(row, comparison.reviewed)) {
+            setApplied('verified');
+            setSaved(false);
+            return;
+          }
+        } catch {
+          // Keep the encrypted drafts available for a new comparison.
+        }
+        setError('تعذر تأكيد نتيجة التطبيق. بقيت المسودات محفوظة على هذا الجهاز. أعد المقارنة مع الخادم.');
+        return;
+      }
       invalidateComparison();
       setApplied(grouped ? 'batch' : 'single');
       setSaved(false);
@@ -125,8 +183,7 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
   if (!packet.canEdit || !base || base.collection === 'bulletins') return null;
   const remoteScript = (id: string) => {
     if (current?.c !== 'episodes') return current?.d.script || '';
-    const remoteSegment = current.d.rundown?.find(row => row.id === id);
-    return remoteSegment?.scriptText ?? remoteSegment?.script ?? '';
+    return episodeScript(current, id) ?? '';
   };
   return <section aria-label="مسودة النص المحلية">
     <h2>مسودة محلية منفصلة</h2>
@@ -146,6 +203,7 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
       finally { setBusy(false); }
     }}>استعادة النص المنزّل</button>
     {saved && <p role="status">حُفظ النص دون نشره تلقائياً</p>}
+    {applied === 'verified' && <p role="status">{batch ? 'النصوص المراجعة موجودة على الخادم.' : 'النص المراجع موجود على الخادم.'}</p>}
     {applied === 'single' && <p role="status">طُبقت المسودة على الخادم.</p>}
     {applied === 'batch' && <p role="status">طُبقت مسودات الحلقة على الخادم دون اعتماد أو بث.</p>}
     {oversized && <p role="alert">هناك أكثر من {OFFLINE_EPISODE_DRAFT_LIMIT} مسودة. لن يُطبّق جزء منها وحده. صدّر نسخة مشفرة لحفظها قبل متابعة المراجعة.</p>}

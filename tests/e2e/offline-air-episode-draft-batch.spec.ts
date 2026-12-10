@@ -6,6 +6,8 @@ const demoEmail = (id: string) => INITIAL_USERS.find(user => user.id === id)!.em
 
 for (const [scenario, title] of [
   ['apply', 'reopens and applies two offline episode drafts with one confirmation'],
+  ['lost-response', 're-reads reviewed scripts after a committed reply is lost without replaying the write'],
+  ['unknown-response', 'requires a fresh comparison when the connection drops before the episode is saved'],
   ['apply-single', 'applies one reviewed episode script through the same scoped lease'],
   ['same-account-lock-single', 'one offline script cannot borrow a lease held by another same-account editor'],
   ['peer', 'keeps two reopened episode drafts if a colleague edited one'],
@@ -16,7 +18,7 @@ for (const [scenario, title] of [
   test(title, async ({ browser }) => {
     const competingEdit = scenario === 'peer';
     const single = scenario === 'apply-single' || scenario === 'same-account-lock-single';
-    const applying = scenario === 'apply' || scenario === 'apply-single';
+    const applying = scenario === 'apply' || scenario === 'apply-single' || scenario === 'lost-response';
     const admin = await signIn(browser, demoEmail('usr-1'), single ? { viewport: { width: 390, height: 844 } } : undefined);
     let peer: Awaited<ReturnType<typeof signIn>> | undefined;
     const { page } = admin;
@@ -158,6 +160,30 @@ for (const [scenario, title] of [
         await unlock();
         await segmentPicker.selectOption('0');
         await expect(textField).toHaveValue(newer);
+      } else if (scenario === 'lost-response' || scenario === 'unknown-response') {
+        let attempts = 0;
+        await page.route('**/api/v1/air-offline/apply-draft', async route => {
+          attempts++;
+          if (scenario === 'lost-response') {
+            const server = await route.fetch();
+            expect(server.ok()).toBe(true);
+          }
+          await route.abort('connectionreset');
+        });
+        await consent.check();
+        await apply.click();
+        if (scenario === 'lost-response') {
+          await expect(page.getByRole('status').filter({ hasText: 'النصوص المراجعة موجودة على الخادم' })).toBeVisible();
+          await compare.click();
+          await expect(page.getByRole('status').filter({ hasText: 'النصوص المراجعة موجودة على الخادم' })).toBeVisible();
+        } else {
+          await expect(page.getByRole('alert').filter({ hasText: 'تعذر تأكيد نتيجة التطبيق' })).toBeVisible();
+          await expect(apply).toHaveCount(0);
+          await compare.click();
+          await expect(consent).not.toBeChecked();
+          await expect(apply).toBeDisabled();
+        }
+        expect(attempts).toBe(1);
       } else {
         await expect(apply).toBeDisabled();
 

@@ -633,6 +633,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   });
   app.get('/api/v1/air-offline/draft-target/:collection/:id', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const { userId, dbId } = req.query;
+    if ((userId !== undefined || dbId !== undefined) && (userId !== req.auth!.user.id || dbId !== db.dbId)) {
+      throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات.', 'SYNC_SCOPE_MISMATCH');
+    }
     try { res.json({ success: true, row: offlineDraftTarget(db, req.auth!, req.params.collection, req.params.id), dbId: db.dbId, userId: req.auth!.user.id }); }
     catch (error) { if (error instanceof OfflineAirError) throw new HttpError(error.status, error.message); throw error; }
   });

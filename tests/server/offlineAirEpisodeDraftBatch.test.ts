@@ -34,7 +34,7 @@ async function prepare(actorId = 'usr-1') {
     lockV = response.body.results[0].row.v;
     return lockV;
   };
-  return { db, episode, body, post, acquire };
+  return { admin, db, episode, body, post, acquire };
 }
 
 it('reproduces the shared-version conflict with individual legacy requests', async () => {
@@ -132,4 +132,16 @@ it('reviews even one episode script against the exact version of its own lease',
     rundown: episode.d.rundown.map((segment: { id: string }) => segment.id === amendment.segments[0].segmentId
       ? { ...segment, scriptText: amendment.segments[0].script } : segment),
   });
+});
+
+
+it('does not disclose the current scripts to a reconciliation from a previous account or database', async () => {
+  const { admin, episode, body } = await prepare();
+  const target = (userId: string, dbId: string) =>
+    admin.get('/api/v1/air-offline/draft-target/episodes/' + episode.id).query({ userId, dbId });
+  const wrong = await target(body.userId, 'another-workspace').expect(409);
+  expect(wrong.body.row).toBeUndefined();
+  await target('previous-actor', body.dbId).expect(409);
+  const current = await target(body.userId, body.dbId).expect(200);
+  expect(current.body).toMatchObject({ row: { id: episode.id, v: episode.v }, userId: body.userId, dbId: body.dbId });
 });
