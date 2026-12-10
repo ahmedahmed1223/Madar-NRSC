@@ -54,6 +54,7 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
+import type { CopilotWorkspace } from '../shared/aiReview';
 import { dispatchVaultCopilot, getCopilotVaultPin, matchesCopilotVaultPin } from './aiCredentialVault';
 import { providerConnectionCheckRouter, providerConnectionCheckStatus } from './providerConnectionCheckRouter';
 import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
@@ -1216,8 +1217,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
 
   const aiBudget = createAiBudget(db, config.aiUsage);
   const aiRole = (auth: NonNullable<Request['auth']>) => findUserRole(auth.user, auth.roles)?.roleCode ?? auth.user.role;
-  const mayUseCopilot = (auth: NonNullable<Request['auth']>, mode: CopilotMode) =>
+  const mayUseCopilot = (auth: NonNullable<Request['auth']>, mode: CopilotMode, workspace?: CopilotWorkspace) =>
+    (!workspace || canOpenScreen(workspace === 'newsroom' ? 'news-preparation' : 'programmes-preparation',
+      findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) &&
     canUseCopilot(mode, permission => auth.can(permission) &&
+      (workspace !== 'newsroom' || permission.startsWith('news.')) &&
+      (workspace !== 'programmes' || permission.startsWith('episodes.')) &&
       (permission !== 'cards.work' || moduleAllowed(auth, 'assignments')) &&
       (!permission.startsWith('news.') || moduleAllowed(auth, 'editorialAi')) &&
       (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmes')));
@@ -1242,8 +1247,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     aiLimiter,
     wrap(async (req, res) => {
       const mode = req.body?.mode as CopilotMode;
+      const workspace = req.body?.workspace;
+      if (workspace !== undefined && workspace !== 'newsroom' && workspace !== 'programmes') {
+        throw new HttpError(400, 'مساحة استخدام المساعد غير معروفة');
+      }
       const auth = req.auth!;
-      if (!mayUseCopilot(auth, mode)) {
+      if (!mayUseCopilot(auth, mode, workspace)) {
         throw new HttpError(403, 'لا تملك صلاحية استخدام المساعد التحريري');
       }
       if (!COPILOT_MODES.includes(mode)) throw new HttpError(400, 'وضع غير مدعوم');
@@ -1275,7 +1284,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (session?.userId !== actor.userId || !(Date.parse(session.expiresAt) > Date.now())) return;
           const current = currentBusinessActor(db, actor);
           if (current && current.user.stationId === auth.user.stationId &&
-            current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode)) {
+            current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode, workspace)) {
             return current;
           }
         };

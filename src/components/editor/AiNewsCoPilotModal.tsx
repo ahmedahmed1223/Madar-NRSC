@@ -6,7 +6,7 @@ import { createCopilotCaller } from '../../services/copilot';
 import { plainText } from '../../shared/newsWorkflow';
 import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
-import { buildCopilotRequest, type AiEditorPatch } from '../../shared/aiReview';
+import { buildCopilotRequest, type AiEditorPatch, type CopilotWorkspace } from '../../shared/aiReview';
 import { dataStore } from '../../services/dataStore';
 import {
   askWorkspaceAssistant, currentWorkspaceAssistantScope, observeWorkspaceAssistantInvalidation,
@@ -63,6 +63,7 @@ interface Props {
   currentSummary?: string;
   currentContent?: string;
   planningOnly?: boolean;
+  workspace?: CopilotWorkspace;
   initialMode?: Mode;
   onApplyChanges?: (data: EditorPatch) => void;
   getEditorRevision?: () => string | null;
@@ -174,7 +175,7 @@ function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) 
 function OpenCopilot({
   onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
   initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, getEditorRevision,
-  readinessDraftId, readinessSavedAt,
+  readinessDraftId, readinessSavedAt, workspace,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
@@ -265,7 +266,7 @@ function OpenCopilot({
     setBusy(true);
     setLocal(false);
     try {
-      const response = await callCopilot<{ data: Result; budget?: Budget }>(payload, controller.signal);
+      const response = await callCopilot<{ data: Result; budget?: Budget }>(workspace ? { ...payload, workspace } : payload, controller.signal);
       if (controller.signal.aborted) return;
       if (response.data?.type !== mode) throw new Error('تعذر قراءة المقترح');
       if (response.budget) setStatus(current => current ? { ...current, budget: response.budget } : current);

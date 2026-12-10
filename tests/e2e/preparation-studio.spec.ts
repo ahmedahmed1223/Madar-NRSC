@@ -69,6 +69,11 @@ test('editors and producers have independent preparation screens and can resume 
     await editor.page.reload();
     await expect(editor.page.getByRole('heading', { exact: true, name: newsTitle })).toBeVisible();
 
+    const blockedProgrammes = await editor.page.request.post('/api/v1/ai/copilot', { headers, data: {
+      workspace: 'programmes', mode: 'IDEAS', provider: 'openai', content: 'بيانات الاختبار فقط',
+    } });
+    expect(blockedProgrammes.status()).toBe(403);
+
     const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     accounts.push(producer);
     await producer.page.goto('/news-preparation');
@@ -87,6 +92,41 @@ test('editors and producers have independent preparation screens and can resume 
     await producer.page.keyboard.press('Escape');
     await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المصادر' }).click();
     await expect(producer.page.getByRole('heading', { name: 'مراجع الإعداد' })).toBeVisible();
+
+    const blockedNews = await producer.page.request.post('/api/v1/ai/copilot', { headers, data: {
+      workspace: 'newsroom', mode: 'IDEAS', provider: 'openai', content: 'بيانات الاختبار فقط',
+    } });
+    expect(blockedNews.status()).toBe(403);
+
+    const requests: Record<string, unknown>[] = [];
+    await producer.page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+      defaultProvider: 'openai', providers: [{ id: 'openai', model: 'qa-openai' }],
+    } }));
+    await producer.page.route('**/api/v1/ai/copilot', route => {
+      const input = route.request().postDataJSON();
+      requests.push(input);
+      return route.fulfill({ json: { data: { type: input.mode, suggestions: [
+        { title: 'تنظيم العمل بين المراسلين', reason: 'اقتراح من بيانات الاختبار للمراجعة.' },
+      ] } } });
+    });
+    const episodeBefore = (await (await admin.page.request.get('/api/v1/data')).json()).collections.episodes.find((row: { id: string }) => row.id === episodeId);
+    await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المساعد', exact: true }).click();
+    const dialog = producer.page.getByRole('region', { name: 'المحادثة مع المساعد' });
+    await dialog.getByRole('button', { name: 'أسئلة المقابلة' }).click();
+    await dialog.getByRole('textbox', { name: 'طلبك للمساعد' }).fill('ما الأسئلة المناسبة عن التنسيق الميداني؟');
+    await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
+    await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toBeVisible();
+    expect(requests[0]).toMatchObject({ workspace: 'programmes', mode: 'QUESTIONS', provider: 'openai', content: 'ما الأسئلة المناسبة عن التنسيق الميداني؟' });
+    expect(JSON.stringify(requests[0])).not.toContain('موجز حلقة');
+    await dialog.getByRole('button', { name: 'تابع هذا الرد' }).click();
+    await dialog.getByRole('textbox', { name: 'طلبك للمساعد' }).fill('اقترح سؤال متابعة عن التحقق.');
+    await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
+    await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toHaveCount(2);
+    expect(requests[1].content).toEqual(expect.stringContaining('تنظيم العمل بين المراسلين'));
+    const episodeAfter = (await (await admin.page.request.get('/api/v1/data')).json()).collections.episodes.find((row: { id: string }) => row.id === episodeId);
+    expect(episodeAfter).toEqual(episodeBefore);
+    await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المراجعة', exact: true }).click();
+    await expect(producer.page.getByRole('heading', { exact: true, name: episodeTitle })).toBeVisible();
 
     for (const [account, width] of [[editor, 1440], [producer, 390]] as const) {
       expect(await account.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { ArrowUpLeft, FileText, Search, Sparkles, Tv } from 'lucide-react';
+import { ArrowUpLeft, FileText, MessageSquareText, Search, Sparkles, Tv } from 'lucide-react';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
+import { StudioConversation } from '../components/preparation/StudioConversation';
+import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
@@ -13,7 +15,7 @@ import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import type { Episode, NewsItem, Program, Story, User, WireItem } from '../types';
 
 type Kind = 'news' | 'programmes';
-type Panel = 'queue' | 'record' | 'sources';
+type Panel = 'queue' | 'record' | 'sources' | 'assistant';
 type QueueScope = 'mine' | 'available';
 type Mode = 'IDEAS' | 'QUESTIONS' | 'GUESTS' | 'PROOFREAD';
 type WorkRecord = {
@@ -40,7 +42,8 @@ type Props = {
 };
 
 const panels: { id: Panel; label: string }[] = [
-  { id: 'queue', label: 'قائمة العمل' }, { id: 'record', label: 'المراجعة' }, { id: 'sources', label: 'المصادر' },
+  { id: 'queue', label: 'قائمة العمل' }, { id: 'record', label: 'المراجعة' },
+  { id: 'sources', label: 'المصادر' }, { id: 'assistant', label: 'المساعد' },
 ];
 const closedNews = new Set(['PUBLISHED', 'ARCHIVED', 'REJECTED']);
 const closedEpisodes = new Set(['BROADCASTED', 'ARCHIVED', 'CANCELLED']);
@@ -82,13 +85,20 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(0);
-  const [activePanel, setActivePanel] = useState<Panel>('queue');
+  const [activePanel, setActivePanel] = useState<Panel>(restored.selection ? 'record' : 'queue');
+  const [conversationVisited, setConversationVisited] = useState(false);
+  const [ideaWireId, setIdeaWireId] = useState<string | null>(null);
   const [assistant, setAssistant] = useState<{ id: string; mode: Mode; revision: number } | null>(null);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const newsroom = kind === 'news';
   const title = newsroom ? 'الإعداد الذكي للأخبار' : 'الإعداد الذكي للبرامج';
   const can = (permission: string) => RbacService.hasPermission(user, permission);
   const opens = (screen: string) => RbacService.canOpenScreen(user, screen);
+  const canStartConversation = (newsroom ? ['news.create', 'news.edit_any', 'news.edit_own'] : ['episodes.create', 'episodes.edit']).some(can);
+  const openPanel = (value: Panel) => {
+    setActivePanel(value);
+    if (value === 'assistant') setConversationVisited(true);
+  };
   const records = useMemo((): WorkRecord[] => {
     if (newsroom) return news.filter(item => !closedNews.has(item.status)).map(item => ({
       id: item.id, title: item.title, detail: item.categoryName,
@@ -133,6 +143,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
     ? canEditNewsContent(can, user.id, article)
     : episode && can('episodes.edit') && (selected?.mine || can('programs.manage'))));
   const canOpenSelected = opens(newsroom ? 'news-editor' : 'episode-workspace');
+  const articleText = article ? plainText(article.content || '') : '';
   const linkedWire = article?.wireId && opens('wires') ? wires.find(item => item.id === article.wireId) : undefined;
   const linkedCoverage = article?.storyId && opens('stories') ? stories.find(item => item.id === article.storyId && canSeeStation(item.stationId)) : undefined;
   const incoming = useMemo(() => newsroom ? wires.filter(item => !item.deletedAt)
@@ -185,11 +196,17 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           <h1 className="text-xl font-bold sm:text-2xl">{title}</h1>
           <p className="text-sm text-slate-600">{newsroom ? 'تابع الأخبار الجاري إعدادها وراجع النص ومصادره.' : 'تابع إعداد الحلقات من موجز الحلقة إلى الأسئلة والرانداون.'}</p>
         </div>
-        {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', button)}
+        <div className="flex flex-wrap items-center gap-2">
+          {canStartConversation && <button type="button" className={button + ' hidden lg:inline-flex'} aria-pressed={activePanel === 'assistant'}
+            onClick={() => openPanel(activePanel === 'assistant' ? 'record' : 'assistant')}>
+            <MessageSquareText size={17} aria-hidden="true" />{activePanel === 'assistant' ? 'العودة للمراجعة' : 'تحدث مع المساعد'}
+          </button>}
+          {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', button)}
+        </div>
       </header>
-      <nav aria-label="أجزاء مساحة الإعداد" className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 lg:hidden">
-        {panels.map(item => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
-          onClick={() => setActivePanel(item.id)}
+      <nav aria-label="أجزاء مساحة الإعداد" className={`grid ${canStartConversation ? 'grid-cols-4' : 'grid-cols-3'} gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 lg:hidden`}>
+        {panels.filter(item => item.id !== 'assistant' || canStartConversation).map(item => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
+          onClick={() => openPanel(item.id)}
           className={`min-h-11 rounded-lg px-1 text-xs font-semibold sm:text-sm ${item.id === activePanel ? 'bg-blue-700 text-white' : 'text-slate-700'}`}>
           {item.label}
         </button>)}
@@ -256,7 +273,10 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             </button>
           </div>}
         </section>
-        <section className={`${panel} ${visible('record')}`} aria-labelledby="prep-record">
+        {conversationVisited && canStartConversation && <div className={activePanel === 'assistant' ? 'min-w-0' : 'hidden'}>
+          <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title} />
+        </div>}
+        <section className={`${panel} ${activePanel === 'assistant' && canStartConversation ? 'hidden' : visible('record')}`} aria-labelledby="prep-record">
           <h2 id="prep-record" ref={reviewTitle} tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">المراجعة</h2>
           {selected ? <div className="space-y-4 p-4">
             <div className="space-y-2">
@@ -270,6 +290,12 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                 {plainText(article?.summary || episode?.description || '') || (newsroom ? 'لم يُكتب ملخص الخبر بعد.' : 'لم يُكتب موجز الحلقة بعد.')}
               </p>
             </div>
+            {articleText && <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm">
+              <summary className="cursor-pointer py-3 font-semibold text-blue-800">معاينة متن الخبر</summary>
+              <p className="whitespace-pre-line wrap-anywhere pb-3 leading-relaxed text-slate-700">
+                {articleText.slice(0, 2400)}{articleText.length > 2400 ? '…' : ''}
+              </p>
+            </details>}
             {episode && <dl className="flex flex-wrap gap-4 border-y border-slate-200 py-3 text-sm">
               {[['الضيوف', episode.guests?.length || 0], ['الأسئلة', episode.questions?.length || 0],
                 ['فقرات الرانداون', (episode.rundown ?? episode.rundownSegments)?.length || 0]].map(([label, count]) => (
@@ -293,6 +319,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             )}
             {assistant?.id === selected.id && assistant.revision === saved?.v && canAsk && <AiNewsCoPilotModal key={`${selected.id}:${saved?.v}:${assistant.mode}`}
               isOpen onClose={() => setAssistant(null)} planningOnly={!newsroom} initialMode={assistant.mode}
+              workspace={newsroom ? 'newsroom' : 'programmes'}
               currentTitle={selected.title} currentSummary={article?.summary || episode?.description}
               currentContent={article?.content} currentShortTitle={article?.shortTitle}
               readinessDraftId={savedDraft ? article.id : undefined} readinessSavedAt={savedDraft ? article.updatedAt : undefined} />}
@@ -318,6 +345,10 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                 {incoming.map(item => <li key={item.id} className="py-2">
                   {link(`/wires/${encodeURIComponent(item.id)}`, item.title, 'inline-flex min-h-11 min-w-0 items-center gap-1 text-sm font-semibold text-blue-700 hover:underline')}
                   <p className="text-xs text-slate-600">{item.sourceName}</p>
+                  {can('news.create') && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
+                    onClick={() => setIdeaWireId(item.id)} aria-label={'راجع فكرة متابعة ' + item.title}>
+                    <Sparkles size={14} aria-hidden="true" />راجع فكرة متابعة
+                  </button>}
                 </li>)}
               </ul>
             </div>}
@@ -329,6 +360,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           </div>
         </aside>
       </div>
+      {ideaWireId && can('news.create') && opens('wires') && incoming.some(item => item.id === ideaWireId) && (
+        <WireEditorialIdeaModal wireId={ideaWireId} userId={user.id} onClose={() => setIdeaWireId(null)} />
+      )}
     </div>
   );
 }
