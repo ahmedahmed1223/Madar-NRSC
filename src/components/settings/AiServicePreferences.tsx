@@ -64,6 +64,7 @@ export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
       <fieldset disabled={busy || review} className="space-y-5">
         <p className="text-sm text-slate-600">{snapshot.saved ? 'المصدر: إعدادات مدار المحفوظة' : 'المصدر: القيم الحالية على الخادم؛ احفظها لتصبح إعدادات مدار.'}</p>
         {!snapshot.encryptionConfigured && <p role="status" className="rounded-lg border border-amber-300 p-3 text-sm text-amber-800">خزنة المفاتيح تحتاج مفتاح التشفير الدائم على الخادم. لا تُحفظ مفاتيح API بدون تشفير.</p>}
+        <button type="button" className={button} onClick={() => change({ ...draft, catalogEnabled: true, checks: { openai: true, gemini: true, openrouter: true }, meteringEnabled: true, reportsEnabled: true })}>تفعيل أدوات الإدارة والتقارير الموصى بها</button>
         <div className="grid gap-2 md:grid-cols-2">
           {toggles.map(([key, label]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold">
             <input type="checkbox" checked={draft[key]} disabled={key === 'reportsEnabled' && !draft.meteringEnabled}

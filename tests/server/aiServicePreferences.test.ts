@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { loadConfig } from '../../src/server/config';
 import { effectiveAiServiceConfig } from '../../src/server/aiServicePreferences';
 import { createTestServer, loginAgent } from '../helpers';
@@ -46,4 +46,35 @@ it('persists admin policy independently of old env toggles, with account-bound r
     expect((await editor.get('/api/v1/ai/status').expect(200)).body.configured).toBe(false);
     await editor.post('/api/v1/ai/copilot').set(headers).send({ mode: 'IDEAS', provider: 'openrouter', title: 'موضوع' }).expect(503);
   } finally { server.close(); }
+});
+
+it('uses the reviewed model, default provider and request cap on the next dispatch without restarting', async () => {
+  const server = await createTestServer({ OPENROUTER_API_KEY: 'fixture-router-key', AI_DAILY_REQUESTS: '9' });
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: '{"suggestions":[]}' } }],
+    usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3, cost: 0.01 },
+  }));
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    vi.stubGlobal('fetch', fetch);
+    const initial = (await admin.get(route).expect(200)).body.data;
+    const values = { ...initial.values, generationEnabled: true, defaultProvider: 'openrouter',
+      dailyRequests: 1, meteringEnabled: true, reportsEnabled: true,
+      models: { ...initial.values.models, openrouter: 'fixture/model-after-review' } };
+    await admin.put(route).set(headers).send({ expectedVersion: initial.version, values }).expect(200);
+    expect(fetch).not.toHaveBeenCalled();
+    const status = (await producer.get('/api/v1/ai/status').expect(200)).body;
+    expect(status.defaultProvider).toBe('openrouter');
+    expect(status.providers).toContainEqual({ id: 'openrouter', model: 'fixture/model-after-review' });
+    expect(status.budget.limit).toBe(1);
+    await producer.post('/api/v1/ai/copilot').set(headers).send({ mode: 'QUESTIONS', content: 'تحضير مقابلة' }).expect(200);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body)).model).toBe('fixture/model-after-review');
+    await producer.post('/api/v1/ai/copilot').set(headers).send({ mode: 'QUESTIONS', content: 'تحضير مقابلة' }).expect(429);
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+    server.close();
+  }
 });
