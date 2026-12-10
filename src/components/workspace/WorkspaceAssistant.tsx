@@ -10,6 +10,7 @@ import {
 	workspaceAssistantAvailable,
 	workspaceAssistantFailure,
 } from "../../services/workspaceAssistant";
+import type { HandoverSummaryDate } from "../../shared/assistantHandoverSummary";
 import { durationWords } from "../../shared/bulletinReadiness";
 import { appLocale, formatDay, zoneOptions } from "../../shared/dateFormat";
 import { shiftName } from "../../shared/roster";
@@ -19,6 +20,13 @@ const taskQuestion = "مهامي اليوم";
 const bulletinQuestion = "ما الذي ينقص هذه النشرة؟";
 const handoverQuestion = "لخّص تسليم الوردية";
 const achievementQuestion = "جهّز مسودة إنجاز";
+const handoverDateLabels: Record<HandoverSummaryDate["kind"], string> = {
+	event: "تاريخ الحدث",
+	published: "تاريخ النشر المسجّل",
+	"scheduled-publication": "موعد النشر المجدول",
+	air: "موعد البث",
+	due: "موعد الاستحقاق",
+};
 const messages: Record<WorkspaceAssistantFailure, string> = {
 	forbidden: "المصدر غير متاح لحسابك.",
 	stale:
@@ -134,28 +142,81 @@ function Facts({
 			);
 		case "handover-summary":
 			return (
-				<>
-					{link(answer.source.path, answer.source.title)}
-					<SourceTime label="نُشر التسليم" value={answer.source.publishedAt} />
-					<p className="text-sm text-slate-700">
-						{formatDay(answer.source.recipientDate)} ·{" "}
-						{shiftName(answer.source.recipientShift)}
-					</p>
+				<section aria-label="ملخص الوردية" className="space-y-3">
+					<div className="flex flex-wrap items-center gap-x-3">
+						{link(answer.source.path, answer.source.title)}
+						<SourceTime label="نُشر التسليم" value={answer.source.publishedAt} />
+					</div>
+					<dl className="grid gap-2 text-sm text-slate-700 sm:grid-cols-2">
+						{answer.source.sourceDate && (
+							<div>
+								<dt className="font-semibold">الوردية المسلّمة</dt>
+								<dd>
+									{formatDay(answer.source.sourceDate)} ·{" "}
+									{shiftName(answer.source.sourceShift)}
+								</dd>
+							</div>
+						)}
+						<div>
+							<dt className="font-semibold">الوردية المستلمة</dt>
+							<dd>
+								{formatDay(answer.source.recipientDate)} ·{" "}
+								{shiftName(answer.source.recipientShift)}
+							</dd>
+						</div>
+					</dl>
 					{answer.source.note && (
 						<p className="whitespace-pre-wrap break-words text-sm text-slate-800">
 							{answer.source.note}
 						</p>
 					)}
-					{answer.source.references.length > 0 && (
-						<ul className="list-inside list-disc text-sm text-slate-700">
+					<h3 className="text-sm font-bold text-slate-900">
+						مراجع التسليم المتاحة لك
+					</h3>
+					{answer.source.references.length ? (
+						<ul className="divide-y divide-slate-200">
 							{answer.source.references.map((reference) => (
-								<li key={`${reference.collection}:${reference.id}`}>
-									{reference.title}
+								<li
+									key={reference.collection + ":" + reference.id}
+									className="min-w-0 pb-2 text-sm"
+								>
+									{reference.path
+										? link(reference.path, reference.title)
+										: reference.title}
+									{reference.dates?.map((date) =>
+										date.precision === "instant" ? (
+											<div key={date.kind}>
+												<SourceTime
+													label={handoverDateLabels[date.kind]}
+													value={date.value}
+												/>
+											</div>
+										) : (
+											<div key={date.kind} className="text-slate-700">
+												{handoverDateLabels[date.kind]}
+												{" · "}
+												<time dateTime={date.value}>
+													{formatDay(date.value)}
+												</time>
+											</div>
+										),
+									)}
+									{reference.followUp && (
+										<p className="font-semibold text-amber-800">
+											{reference.followUp === "blocked"
+												? "متعطل ويحتاج إلى متابعة"
+												: "موعد الاستحقاق غير مسجّل"}
+										</p>
+									)}
 								</li>
 							))}
 						</ul>
+					) : (
+						<p className="text-sm text-slate-700">
+							لا توجد مراجع متاحة في هذا التسليم لحسابك.
+						</p>
 					)}
-				</>
+				</section>
 			);
 		case "achievement-template-required":
 			return (
