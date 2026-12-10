@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { saveStationTaskThresholds, type TaskReportData } from "../../services/operationalTaskReport";
 import { stationTaskWarningLabels as states } from "../../shared/taskReportThresholds";
+import { DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS } from "../../shared/taskWorkloadForecast";
 import { taskWorkloadForecastNote, taskWorkloadForecastRows } from "../../shared/taskWorkloadForecast";
 
 type Warnings = NonNullable<TaskReportData["stationWarnings"]>;
@@ -17,10 +18,16 @@ export function StationTaskWarnings({ warning, station, onSaved }: {
 	const hint = useId();
 	const [minutes, setMinutes] = useState(warning.thresholds.overdueMinutes?.toString() ?? "");
 	const [tasks, setTasks] = useState(warning.thresholds.maxOpenTasks?.toString() ?? "");
+	const [incomingMinimum, setIncomingMinimum] = useState(warning.thresholds.forecastIncomingMin?.toString() ?? "");
+	const [completedMinimum, setCompletedMinimum] = useState(warning.thresholds.forecastCompletedMin?.toString() ?? "");
+	const [activeDaysMinimum, setActiveDaysMinimum] = useState(warning.thresholds.forecastActiveDaysMin?.toString() ?? "");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
 	const changed = minutes !== (warning.thresholds.overdueMinutes?.toString() ?? "") ||
-		tasks !== (warning.thresholds.maxOpenTasks?.toString() ?? "");
+		tasks !== (warning.thresholds.maxOpenTasks?.toString() ?? "") ||
+		incomingMinimum !== (warning.thresholds.forecastIncomingMin?.toString() ?? "") ||
+		completedMinimum !== (warning.thresholds.forecastCompletedMin?.toString() ?? "") ||
+		activeDaysMinimum !== (warning.thresholds.forecastActiveDaysMin?.toString() ?? "");
 	const { deadline, capacity, forecast } = warning;
 	const overdueMinutes = warning.thresholds.overdueMinutes;
 	const maxOpenTasks = warning.thresholds.maxOpenTasks;
@@ -71,14 +78,17 @@ export function StationTaskWarnings({ warning, station, onSaved }: {
 						await saveStationTaskThresholds(station, warning.version, {
 							overdueMinutes: minutes ? Number(minutes) : undefined,
 							maxOpenTasks: tasks ? Number(tasks) : undefined,
+							forecastIncomingMin: incomingMinimum ? Number(incomingMinimum) : undefined,
+							forecastCompletedMin: completedMinimum ? Number(completedMinimum) : undefined,
+							forecastActiveDaysMin: activeDaysMinimum ? Number(activeDaysMinimum) : undefined,
 						});
 						onSaved();
 					} catch (failure) {
 						setError(failure instanceof Error ? failure.message : "تعذّر حفظ حدود المتابعة.");
 					} finally { setSaving(false); }
 				}}>
-					<p id={hint} className="mb-2 text-xs text-slate-600">اترك الحقل فارغًا لإيقاف الحد. مثال للإدخال ٣٠ دقيقة و٢٠ مهمة.</p>
-					<fieldset disabled={saving} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto] xl:items-end">
+					<p id={hint} className="mb-2 text-xs text-slate-600">الحدان الفارغان يوقفان التنبيه. الحدود الفارغة للعينة تستخدم افتراضيًا محافظًا: {number.format(DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.incomingTasks)} واردة، {number.format(DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.completedTasks)} إتمامات، و{number.format(DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.activeDays)} أيام نشاط. يمكن لمدير النطاق تخصيصها لهذه المحطة فقط.</p>
+					<fieldset disabled={saving} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
 						<label className="min-w-0 text-sm font-semibold text-slate-700">
 							حد تجاوز الموعد بالدقائق
 							<input type="number" min="1" step="1" inputMode="numeric" value={minutes}
@@ -88,6 +98,21 @@ export function StationTaskWarnings({ warning, station, onSaved }: {
 							حد عدد المهام المفتوحة
 							<input type="number" min="1" step="1" inputMode="numeric" value={tasks}
 								onChange={(event) => { setTasks(event.target.value); setError(""); }} className={field} />
+						</label>
+						<label className="min-w-0 text-sm font-semibold text-slate-700">
+							أقل عدد مهام واردة للعينة
+							<input type="number" min="10" max="5000" step="1" inputMode="numeric" placeholder={number.format(DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.incomingTasks)} value={incomingMinimum}
+								onChange={(event) => { setIncomingMinimum(event.target.value); setError(""); }} className={field} />
+						</label>
+						<label className="min-w-0 text-sm font-semibold text-slate-700">
+							أقل عدد إتمامات للعينة
+							<input type="number" min="10" max="5000" step="1" inputMode="numeric" placeholder={number.format(DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.completedTasks)} value={completedMinimum}
+								onChange={(event) => { setCompletedMinimum(event.target.value); setError(""); }} className={field} />
+						</label>
+						<label className="min-w-0 text-sm font-semibold text-slate-700">
+							أقل أيام نشاط لكل مقياس
+							<input type="number" min="3" max="28" step="1" inputMode="numeric" placeholder={number.format(DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.activeDays)} value={activeDaysMinimum}
+								onChange={(event) => { setActiveDaysMinimum(event.target.value); setError(""); }} className={field} />
 						</label>
 						<button type="submit" disabled={!changed || saving} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60">
 							{saving ? "جارٍ حفظ الحدود…" : "حفظ حدود المحطة"}

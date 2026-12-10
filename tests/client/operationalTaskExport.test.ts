@@ -224,20 +224,28 @@ it("exports station warning evidence and withholds stale snapshots when a thresh
 		canEdit: true,
 		deadline: { status: "breached", verifiedBreaches: 2, unknownCutoffs: 1 },
 		capacity: { status: "insufficient", openTasks: null },
-		forecast: { status: "insufficient", reason: "insufficient-sample" },
+		forecast: {
+			status: "insufficient", reason: "insufficient-sample",
+			minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
+			sample: { incomingTasks: 12, completedTasks: 10, incomingDays: 4, completionDays: 3 },
+		},
 	} satisfies NonNullable<TaskReportData["stationWarnings"]>;
 	const data = { ...report, stationWarnings };
 	const csv = toCsv(taskExportRows(data, "غزة"));
 	expect(csv).toContain('"تجاوز الموعد بالدقائق","تجاوز الحد","30","مهام ثبت تجاوزها 2"');
 	expect(csv).toContain('"عدد المهام المفتوحة","بيانات غير كافية","6",""');
 	expect(csv).toContain('"الحالة","بيانات غير كافية"');
-	expect(csv).toContain('"سبب نقص البيانات","يلزم تسجيل ١٠ مهام واردة و١٠ إتمامات على الأقل، موزعة على ثلاثة أيام لكل منهما."');
+	expect(csv).toContain('"حد العينة المعتمد للمحطة","وارد 20، إتمام 20، أيام نشاط 4"');
+	expect(csv).toContain('"الوارد المتوفر / المطلوب","12 / 20"');
+	expect(csv).toContain('"أيام النشاط المتاحة / المطلوبة","3 / 4"');
+	expect(csv).toContain('"سبب نقص البيانات","العينة المرصودة أقل من الحد المعتمد لهذه المحطة."');
 	expect(renderHtml(taskExportDocument(data, "غزة"))).toContain("حدود متابعة المحطة");
 	const observed = {
 		status: "observed" as const,
 		window: { from: "2026-11-30", to: "2026-12-27" },
 		horizonDays: 7 as const,
 		currentOpenTasks: 12,
+		minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
 		sample: { incomingTasks: 24, completedTasks: 20, incomingDays: 14, completionDays: 12 },
 		weekly: { incoming: [5, 6, 7, 6], completed: [4, 5, 6, 5] },
 		projectedOpenTasks: { minimum: 11, maximum: 15 },

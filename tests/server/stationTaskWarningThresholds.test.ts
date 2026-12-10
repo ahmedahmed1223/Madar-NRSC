@@ -48,13 +48,19 @@ it('allows scoped managers to configure only their station at the current revisi
     const operator = await loginAgent(server.app, manager.d.email);
     const reader = await loginAgent(server.app, 'editor@akhbar.tv');
     const version = db.getRow('settings', 'singleton')!.v;
-    const thresholds = { overdueMinutes: 30, maxOpenTasks: 1 };
+    const thresholds = {
+      overdueMinutes: 30, maxOpenTasks: 1,
+      forecastIncomingMin: 10, forecastCompletedMin: 10, forecastActiveDaysMin: 3,
+    };
     const change = { expectedVersion: version, thresholds };
 
     await request(server.app).put(endpoint + primary).set(headers).send(change).expect(401);
     await reader.put(endpoint + primary).set(headers).send(change).expect(403);
     await operator.put(endpoint + other).set(headers).send(change).expect(403);
     await operator.put(endpoint + primary).set(headers).send({ ...change, thresholds: { maxOpenTasks: 0 } }).expect(400);
+    await operator.put(endpoint + primary).set(headers).send({ ...change, thresholds: { forecastIncomingMin: 9 } }).expect(400);
+    await operator.put(endpoint + primary).set(headers).send({ ...change, thresholds: { forecastCompletedMin: 5001 } }).expect(400);
+    await operator.put(endpoint + primary).set(headers).send({ ...change, thresholds: { forecastActiveDaysMin: 2 } }).expect(400);
     const saved = await operator.put(endpoint + primary).set(headers).send(change).expect(200);
     expect(saved.body.data).toMatchObject({ thresholds, version: version + 1 });
     const bootstrap = await operator.get('/api/v1/data').expect(200);
@@ -72,7 +78,10 @@ it('allows scoped managers to configure only their station at the current revisi
     expect(report.body.data.stationWarnings).toMatchObject({
       thresholds, version: version + 1, canEdit: true,
       deadline: { status: 'breached', verifiedBreaches: 1, unknownCutoffs: 1 },
-      capacity: { status: 'breached', openTasks: 2 }, forecast: { status: 'insufficient', reason: 'closed-four-week-window-required' },
+      capacity: { status: 'breached', openTasks: 2 }, forecast: {
+        status: 'insufficient', reason: 'closed-four-week-window-required',
+        minimumSample: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
+      },
     });
     expect(report.text).not.toContain(otherTask);
     expect(db.listCollection('tasks')).toEqual(before);

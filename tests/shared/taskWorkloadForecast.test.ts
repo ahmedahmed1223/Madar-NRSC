@@ -28,11 +28,13 @@ function task(id: string, createdAt: string, completedAt?: string) {
 function sufficientTasks() {
 	const tasks = [];
 	for (let week = 0; week < 4; week++) {
-		for (let day = 0; day < 3; day++) {
+		for (let day = 0; day < 4; day++) {
 			const date = new Date(Date.UTC(2026, 10, 30 + week * 7 + day));
 			const createdAt = date.toISOString();
 			const completedAt = new Date(date.getTime() + 3_600_000).toISOString();
-			tasks.push(task(`done-${week}-${day}`, createdAt, completedAt));
+			for (let copy = 0; copy < (day === 0 ? 2 : 1); copy++) {
+				tasks.push(task(`done-${week}-${day}-${copy}`, createdAt, completedAt));
+			}
 		}
 	}
 	tasks.push(task("open-current", "2026-12-29T08:00:00.000Z"));
@@ -59,12 +61,27 @@ describe("taskWorkloadForecast", () => {
 			window: period,
 			horizonDays: 7,
 			currentOpenTasks: 2,
-			sample: { incomingTasks: 12, completedTasks: 12, incomingDays: 12, completionDays: 12 },
-			weekly: { incoming: [3, 3, 3, 3], completed: [3, 3, 3, 3] },
+			minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
+			sample: { incomingTasks: 20, completedTasks: 20, incomingDays: 16, completionDays: 16 },
+			weekly: { incoming: [5, 5, 5, 5], completed: [5, 5, 5, 5] },
 			projectedOpenTasks: { minimum: 2, maximum: 2 },
 		});
 		expect(JSON.stringify(result)).not.toMatch(/editor-1|manager-1|done-/);
 		expect(taskWorkloadForecastRows(result).map(row => row[0])).toContain("العبء المتوقع بعد ٧ أيام");
+	});
+
+	it("accepts sample limits saved for this station instead of applying the defaults", () => {
+		const smallerSample = sufficientTasks().slice(0, 12);
+		expect(taskWorkloadForecast(smallerSample, {
+			...period, asOf, timeZone: "Asia/Gaza", registeredTimeZone: true, aggregateAllowed: true, sourceComplete: true,
+		})).toMatchObject({ status: "insufficient", reason: "insufficient-sample" });
+		expect(taskWorkloadForecast(smallerSample, {
+			...period, asOf, timeZone: "Asia/Gaza", registeredTimeZone: true, aggregateAllowed: true, sourceComplete: true,
+			sampleThresholds: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
+		})).toMatchObject({
+			status: "observed",
+			minimumSample: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
+		});
 	});
 
 	it("returns insufficient for a partial source, unsupported window, or undersized sample", () => {

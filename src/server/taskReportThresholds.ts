@@ -9,9 +9,17 @@ import { changeBus } from './sync';
 import { canEditStationTaskThresholds } from './operationalReports';
 
 const threshold = z.number().int().positive();
+const sampleEventThreshold = z.number().int().min(10).max(5000);
+const activeDayThreshold = z.number().int().min(3).max(28);
 const update = z.strictObject({
   expectedVersion: z.number().int().nonnegative(),
-  thresholds: z.strictObject({ overdueMinutes: threshold.optional(), maxOpenTasks: threshold.optional() }),
+  thresholds: z.strictObject({
+    overdueMinutes: threshold.optional(),
+    maxOpenTasks: threshold.optional(),
+    forecastIncomingMin: sampleEventThreshold.optional(),
+    forecastCompletedMin: sampleEventThreshold.optional(),
+    forecastActiveDaysMin: activeDayThreshold.optional(),
+  }),
 });
 
 export function taskReportThresholdsRouter(db: NewsroomDatabase) {

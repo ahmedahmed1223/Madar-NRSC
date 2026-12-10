@@ -20,7 +20,10 @@ import { moduleAllowed } from "./moduleAccess";
 import { stationBindingVisible } from "./policy";
 import { taskQueueAges } from "./taskQueueAgeMetrics";
 import { evaluateStationTaskWarnings, isStationTaskThresholds } from "../shared/taskReportThresholds";
-import { taskWorkloadForecast } from "../shared/taskWorkloadForecast";
+import {
+	DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS,
+	taskWorkloadForecast,
+} from "../shared/taskWorkloadForecast";
 
 export function operationalReport(
 	db: NewsroomDatabase,
@@ -205,6 +208,11 @@ export function operationalTaskReport(
 		registeredTimeZone: !!configuredZone,
 		aggregateAllowed: aggregateAllowed || canEdit,
 		sourceComplete: scopeComplete && !trashedRecordsAffectWindow,
+		sampleThresholds: {
+			incomingTasks: configured.forecastIncomingMin ?? DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.incomingTasks,
+			completedTasks: configured.forecastCompletedMin ?? DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.completedTasks,
+			activeDays: configured.forecastActiveDaysMin ?? DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.activeDays,
+		},
 	});
 	return {
 		scope: {

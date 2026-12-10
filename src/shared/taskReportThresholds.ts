@@ -3,6 +3,9 @@ import { parseRecordedTaskInstant } from "./operationalTaskMetrics";
 export type StationTaskThresholds = {
 	overdueMinutes?: number;
 	maxOpenTasks?: number;
+	forecastIncomingMin?: number;
+	forecastCompletedMin?: number;
+	forecastActiveDaysMin?: number;
 };
 
 const positiveInteger = (value: unknown): value is number =>
@@ -11,7 +14,13 @@ const positiveInteger = (value: unknown): value is number =>
 export function isStationTaskThresholds(value: unknown): value is StationTaskThresholds {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	return Object.entries(value).every(([key, threshold]) =>
-		(key === "overdueMinutes" || key === "maxOpenTasks") && positiveInteger(threshold));
+		(key === "overdueMinutes" || key === "maxOpenTasks") && positiveInteger(threshold) ||
+		(key === "forecastIncomingMin" || key === "forecastCompletedMin") && boundedInteger(threshold, 10, 5000) ||
+		key === "forecastActiveDaysMin" && boundedInteger(threshold, 3, 28));
+}
+
+function boundedInteger(value: unknown, minimum: number, maximum: number): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 }
 
 export const stationTaskWarningLabels = {

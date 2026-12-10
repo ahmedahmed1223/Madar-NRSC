@@ -5,9 +5,12 @@ import { stationTimeZone } from "./dates";
 const DAY_MS = 86_400_000;
 const HISTORY_DAYS = 28;
 const HORIZON_DAYS = 7;
-// Reuse the existing historical-completion floor instead of inventing a smaller sample.
-const MIN_EVENTS = 10;
-const MIN_ACTIVE_DAYS = 3;
+const formatNumber = new Intl.NumberFormat("ar");
+export const DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS = {
+	incomingTasks: 20,
+	completedTasks: 20,
+	activeDays: 4,
+} as const;
 const statuses = new Set([
 	"TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED", "COMPLETED", "DONE", "CANCELLED",
 ]);
@@ -17,20 +20,32 @@ const labels = {
 	"registered-time-zone-required": "اضبط توقيت المحطة قبل حساب الأسابيع المحلية.",
 	"incomplete-source": "سجل الوارد أو تغيّرات الحالات غير مكتمل أو غير موثّق.",
 	"closed-four-week-window-required": "اختر أربعة أسابيع محلية مكتملة قبل الأسبوع الجاري.",
-	"insufficient-sample": "يلزم تسجيل ١٠ مهام واردة و١٠ إتمامات على الأقل، موزعة على ثلاثة أيام لكل منهما.",
+	"insufficient-sample": "العينة المرصودة أقل من الحد المعتمد لهذه المحطة.",
 } as const;
 
 export type TaskWorkloadForecast =
-	| { status: "insufficient"; reason: keyof typeof labels }
+	| {
+			status: "insufficient";
+		reason: keyof typeof labels;
+			minimumSample: TaskWorkloadSampleThresholds;
+			sample?: { incomingTasks: number; completedTasks: number; incomingDays: number; completionDays: number };
+	  }
 	| {
 			status: "observed";
 			window: { from: string; to: string };
 			horizonDays: 7;
+			minimumSample: TaskWorkloadSampleThresholds;
 			currentOpenTasks: number;
 			sample: { incomingTasks: number; completedTasks: number; incomingDays: number; completionDays: number };
 			weekly: { incoming: number[]; completed: number[] };
 			projectedOpenTasks: { minimum: number; maximum: number };
 	  };
+
+export type TaskWorkloadSampleThresholds = {
+	incomingTasks: number;
+	completedTasks: number;
+	activeDays: number;
+};
 
 type TaskRecord = {
 	id: string;
@@ -48,9 +63,20 @@ export type TaskWorkloadForecastOptions = {
 	registeredTimeZone: boolean;
 	aggregateAllowed: boolean;
 	sourceComplete: boolean;
+	sampleThresholds?: TaskWorkloadSampleThresholds;
 };
 
-const unknown = (reason: keyof typeof labels): TaskWorkloadForecast => ({ status: "insufficient", reason });
+function sampleThresholds(value?: TaskWorkloadSampleThresholds): TaskWorkloadSampleThresholds {
+	const bounded = (item: number | undefined, fallback: number, minimum: number, maximum: number) =>
+		typeof item === "number" && Number.isSafeInteger(item) && item >= minimum && item <= maximum
+			? item
+			: fallback;
+	return {
+		incomingTasks: bounded(value?.incomingTasks, DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.incomingTasks, 10, 5000),
+		completedTasks: bounded(value?.completedTasks, DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.completedTasks, 10, 5000),
+		activeDays: bounded(value?.activeDays, DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.activeDays, 3, 28),
+	};
+}
 
 function dateOffset(date: string, days: number) {
 	return new Date(Date.parse(date + "T00:00:00Z") + days * DAY_MS).toISOString().slice(0, 10);
@@ -66,6 +92,8 @@ function weekIndex(date: string, from: string) {
  * individual performance score, deadline promise, or automatic decision.
  */
 export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: TaskWorkloadForecastOptions): TaskWorkloadForecast {
+	const minimumSample = sampleThresholds(options.sampleThresholds);
+	const unknown = (reason: keyof typeof labels): TaskWorkloadForecast => ({ status: "insufficient", reason, minimumSample });
 	if (!options.aggregateAllowed) return unknown("aggregate-scope-required");
 	const zone = stationTimeZone(options.timeZone);
 	const asOf = parseRecordedTaskInstant(options.asOf);
@@ -129,9 +157,9 @@ export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: Task
 	}
 	const incomingTasks = incoming.reduce((sum, n) => sum + n, 0);
 	const completedTasks = completed.reduce((sum, n) => sum + n, 0);
-	if (incomingTasks < MIN_EVENTS || completedTasks < MIN_EVENTS ||
-		incomingDays.size < MIN_ACTIVE_DAYS || completionDays.size < MIN_ACTIVE_DAYS)
-		return unknown("insufficient-sample");
+	if (incomingTasks < minimumSample.incomingTasks || completedTasks < minimumSample.completedTasks ||
+		incomingDays.size < minimumSample.activeDays || completionDays.size < minimumSample.activeDays)
+		return { ...unknown("insufficient-sample"), sample: { incomingTasks, completedTasks, incomingDays: incomingDays.size, completionDays: completionDays.size } };
 	const arrivalsMin = Math.min(...incoming);
 	const arrivalsMax = Math.max(...incoming);
 	const completionsMin = Math.min(...completed);
@@ -140,6 +168,7 @@ export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: Task
 		status: "observed",
 		window: { from: options.from, to: options.to },
 		horizonDays: HORIZON_DAYS,
+		minimumSample,
 		currentOpenTasks,
 		sample: { incomingTasks, completedTasks, incomingDays: incomingDays.size, completionDays: completionDays.size },
 		weekly: { incoming, completed },
@@ -151,9 +180,18 @@ export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: Task
 }
 
 export function taskWorkloadForecastRows(value: TaskWorkloadForecast): [string, string | number][] {
-	if (value.status === "insufficient") return [["سبب نقص البيانات", labels[value.reason]]];
+	if (value.status === "insufficient") return [
+		["حد العينة المعتمد للمحطة", `وارد ${formatNumber.format(value.minimumSample.incomingTasks)}، إتمام ${formatNumber.format(value.minimumSample.completedTasks)}، أيام نشاط ${formatNumber.format(value.minimumSample.activeDays)}`],
+		...(value.sample ? [
+			["الوارد المتوفر / المطلوب", `${formatNumber.format(value.sample.incomingTasks)} / ${formatNumber.format(value.minimumSample.incomingTasks)}`],
+			["الإتمام المتوفر / المطلوب", `${formatNumber.format(value.sample.completedTasks)} / ${formatNumber.format(value.minimumSample.completedTasks)}`],
+			["أيام النشاط المتاحة / المطلوبة", `${formatNumber.format(Math.min(value.sample.incomingDays, value.sample.completionDays))} / ${formatNumber.format(value.minimumSample.activeDays)}`],
+		] as [string, string][] : []),
+		["سبب نقص البيانات", labels[value.reason]],
+	];
 	return [
 		["فترة القياس المحلية", `${value.window.from} – ${value.window.to}`],
+		["حد العينة المعتمد للمحطة", `وارد ${formatNumber.format(value.minimumSample.incomingTasks)}، إتمام ${formatNumber.format(value.minimumSample.completedTasks)}، أيام نشاط ${formatNumber.format(value.minimumSample.activeDays)}`],
 		["العينة: المهام الواردة الموثقة", value.sample.incomingTasks],
 		["العينة: إتمامات الحالة الموثقة", value.sample.completedTasks],
 		["أيام ورود موثقة ضمن العينة", value.sample.incomingDays],
@@ -165,4 +203,4 @@ export function taskWorkloadForecastRows(value: TaskWorkloadForecast): [string, 
 	];
 }
 
-export const taskWorkloadForecastNote = "يظهر بعد أربعة أسابيع محلية مكتملة وعينة لا تقل عن ١٠ مهام واردة و١٠ إتمامات موزعة على ثلاثة أيام لكل منهما. يعتمد على سجلات المهام المحفوظة داخل مدار، ولا يثبت اكتمال الوارد من مصادر خارجية. النطاق الحسابي يعكس أقل وأعلى أسبوع مرصود؛ ليس فترة ثقة إحصائية ولا تقديرًا لساعات العمل أو طاقة الأفراد أو موعد إنجاز، ولا ينفّذ إجراءات تلقائية.";
+export const taskWorkloadForecastNote = "يظهر بعد أربعة أسابيع محلية مكتملة وتحقيق حد العينة المضبوط لهذه المحطة. يعتمد على سجلات المهام المحفوظة داخل مدار، ولا يثبت اكتمال الوارد من مصادر خارجية. النطاق الحسابي يعكس أقل وأعلى أسبوع مرصود؛ ليس فترة ثقة إحصائية ولا تقديرًا لساعات العمل أو طاقة الأفراد أو موعد إنجاز، ولا ينفّذ إجراءات تلقائية.";
