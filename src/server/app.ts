@@ -1336,7 +1336,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (outcome.kind === 'stale') throw credentialChanged();
           if (outcome.kind !== 'started') throw credentialUnavailable();
           return outcome.response;
-        } : undefined);
+        } : undefined, requireCurrentAccess);
         res.setHeader('Cache-Control', 'no-store');
         requireCurrentAccess();
         res.json({ success: true, data: result, budget });

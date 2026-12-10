@@ -49,7 +49,7 @@ describe('AI copilot API', () => {
   it('returns suggestions through the API using the configured default', async () => {
     const suggestions = [{ title: 'ما أثر القرار؟', reason: 'توضيح النتائج' }];
     const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
-      { type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ suggestions }) }] },
+      { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: JSON.stringify({ suggestions }) }] },
     ] }));
     vi.stubGlobal('fetch', fetch);
     const response = await producer.post(copilot).set(headers).send({ mode: 'QUESTIONS', content: 'تحضير مقابلة' });
@@ -60,7 +60,7 @@ describe('AI copilot API', () => {
 
   it('returns a sanitized 502 when a provider supplies an unusable editor result', async () => {
     const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
-      { type: 'message', content: [{ type: 'output_text', text: '{"upstreamDetail":"private diagnostic"}' }] },
+      { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: '{"upstreamDetail":"private diagnostic"}' }] },
     ] }));
     vi.stubGlobal('fetch', fetch);
     const response = await producer.post(copilot).set(headers).send({ mode: 'TV_REWRITE', title: 'عنوان الخبر الحالي' });
@@ -71,7 +71,7 @@ describe('AI copilot API', () => {
 
   it('blocks sensitive requests before charging and enforces the effective role daily limit', async () => {
     const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
-      { type: 'message', content: [{ type: 'output_text', text: '{"suggestions":[]}' }] },
+      { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: '{"suggestions":[]}' }] },
     ] }));
     vi.stubGlobal('fetch', fetch);
     const payload = { mode: 'QUESTIONS', content: 'تحضير مقابلة' };
@@ -101,7 +101,7 @@ describe('AI copilot API', () => {
       const administrator = await loginAgent(owned.app, 'admin@akhbar.tv');
       const colleague = await loginAgent(owned.app, 'editor@akhbar.tv');
       const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
-        { type: 'message', content: [{ type: 'output_text', text: '{"suggestions":[]}' }] },
+        { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: '{"suggestions":[]}' }] },
       ] }));
       vi.stubGlobal('fetch', fetch);
       const nextKey = () => Date.now() + '.' + randomUUID();
@@ -276,7 +276,7 @@ describe('AI copilot API', () => {
       const fetch = vi.fn(async () => {
         owned.db.writeRow('users', actor.id, { ...actor.d, stationId: 'synthetic-other-station' }, actor.p, null);
         return Response.json({ status: 'completed', output: [
-          { type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ suggestions: [{ title: marker, reason: 'fixture' }] }) }] },
+          { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: JSON.stringify({ suggestions: [{ title: marker, reason: 'fixture' }] }) }] },
         ] });
       });
       vi.stubGlobal('fetch', fetch);
@@ -293,7 +293,7 @@ describe('AI copilot API', () => {
     const key = 'ai_daily_request_budget';
     const original = server.db.getMeta(key);
     const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
-      { type: 'message', content: [{ type: 'output_text', text: '{"suggestions":[]}' }] },
+      { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: '{"suggestions":[]}' }] },
     ] }));
     vi.stubGlobal('fetch', fetch);
     try {
@@ -326,7 +326,7 @@ it('uses only the server-selected encrypted OpenAI reference and fences rotation
     AI_DEFAULT_PROVIDER: 'openai', AI_DAILY_REQUESTS: '4',
   });
   const outbound = vi.fn(async (_url: string, _request?: RequestInit) => Response.json({
-    status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text',
+    status: 'completed', output: [{ type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [],
       text: '{"suggestions":[{"title":"سؤال تجريبي","reason":"توضيح"}]}' }] }],
   }));
   vi.stubGlobal('fetch', outbound);
@@ -380,7 +380,7 @@ it('uses only the server-selected encrypted OpenAI reference and fences rotation
     ]);
     expect(accepted.text.includes(first) || accepted.text.includes(second)).toBe(false);
     outbound.mockImplementationOnce(async () => Response.json({
-      status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text',
+      status: 'completed', output: [{ type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [],
         text: JSON.stringify({ suggestions: [{ title: second, reason: 'synthetic upstream reflection' }] }) }] }],
     }));
     const reflected = await producer.post(copilot).set(headers).send(payload).expect(502);

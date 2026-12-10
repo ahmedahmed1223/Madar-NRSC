@@ -136,13 +136,35 @@ describe('AI provider requests', () => {
 
   it('calls OpenAI Responses with the server model and returns planning suggestions', async () => {
     const payload = JSON.stringify({ suggestions: [{ title: 'عنوان', reason: 'سبب' }] });
-    const fetch = vi.fn(async () => json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: payload }] }] }));
+    const fetch = vi.fn(async () => json({ status: 'completed', output: [{ type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: payload }] }] }));
     vi.stubGlobal('fetch', fetch);
     expect(await runCopilot(config(), { provider: 'openai', mode: 'IDEAS', title: 'مادة' })).toEqual({ type: 'IDEAS', suggestions: [{ title: 'عنوان', reason: 'سبب' }] });
     expect(fetch).toHaveBeenCalledWith('https://api.openai.com/v1/responses', expect.objectContaining({ redirect: 'error' }));
     const [, options] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(options.body))).toMatchObject({ model: 'gpt-4.1-mini', store: false });
+    expect(JSON.parse(String(options.body))).toMatchObject({
+      model: 'gpt-4.1-mini', store: false, max_output_tokens: 5000,
+      text: { format: { type: 'json_schema', strict: true, schema: {
+        type: 'object', required: ['suggestions'], additionalProperties: false,
+      } } },
+    });
+    expect(fetch).toHaveBeenCalledOnce();
     expect(geminiGenerate).not.toHaveBeenCalled();
+  });
+
+  it('uses the dedicated provider and discards incomplete OpenAI output', async () => {
+    vi.stubEnv('OPENAI_BASE_URL', 'https://synthetic-override.invalid');
+    vi.stubEnv('AI_GATEWAY_API_KEY', 'synthetic-invalid-gateway');
+    const fetch = vi.fn(async () => json({ status: 'incomplete', output: [
+      { type: 'message', id: 'msg_fixture', role: 'assistant', content: [
+        { type: 'output_text', annotations: [], text: '{"suggestions":[]}' },
+      ] },
+    ] }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(runCopilot(config(), { provider: 'openai', mode: 'QUESTIONS' })).rejects.toThrow(/^AI_BAD_RESPONSE$/);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith('https://api.openai.com/v1/responses', expect.objectContaining({
+      headers: { Authorization: 'Bearer fake-openai', 'Content-Type': 'application/json' }, redirect: 'error',
+    }));
   });
 
   it('filters contacts from guest output and adds a durable verification reminder', async () => {

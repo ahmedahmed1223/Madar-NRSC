@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { generateOpenAiCopilot } from './aiOpenAiCopilot';
 import { AI_PROVIDERS, managedGeminiModelId, type AiProvider, type AppConfig } from './config';
 
 const PLANNING_MODES = ['IDEAS', 'QUESTIONS', 'GUESTS'] as const;
@@ -125,7 +126,7 @@ async function generateManagedGemini(apiKey: string, model: string, prompt: stri
     part && typeof part.text === 'string' && part.thought !== true).map((part: {text: string}) => part.text).join('');
 }
 
-async function generateText(provider: AiProvider, apiKey: string, model: string, prompt: string, managed = false): Promise<unknown> {
+async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: string, model: string, prompt: string, managed = false): Promise<unknown> {
   switch (provider) {
     case 'gemini': {
       if (managed) return generateManagedGemini(apiKey, model, prompt);
@@ -146,16 +147,6 @@ async function generateText(provider: AiProvider, apiKey: string, model: string,
       } catch {
         throw new Error('AI_UPSTREAM_ERROR');
       }
-    }
-    case 'openai': {
-      const response = await fetchProvider('https://api.openai.com/v1/responses', { Authorization: 'Bearer ' + apiKey }, {
-        model, instructions: SYSTEM_PROMPT, input: prompt, text: { format: { type: 'json_object' } },
-        max_output_tokens: MAX_OUTPUT_TOKENS, store: false,
-      });
-      if (response?.status !== 'completed' || !Array.isArray(response.output)) return undefined;
-      return response.output.flatMap((item) => item?.type === 'message' && Array.isArray(item.content) ? item.content : [])
-        .filter((part) => part?.type === 'output_text' && typeof part.text === 'string')
-        .map((part) => part.text).join('');
     }
     case 'openrouter': {
       const response = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', { Authorization: 'Bearer ' + apiKey }, {
@@ -183,6 +174,7 @@ function parseResult(text: unknown): Record<string, unknown> {
 /** Converts provider JSON into the existing editor shapes and bounded plain-text suggestions. */
 export async function runCopilot(config: AppConfig, input: CopilotInput,
   dispatchManaged?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
+  authorizeOpenAi?: () => void,
 ) {
   const provider = input.provider ?? config.defaultAiProvider;
   if (!provider) throw new Error('AI_NOT_CONFIGURED');
@@ -208,9 +200,20 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
     ...(body ? [`المتن: ${body}`] : []),
   ].join('\n');
 
-  const output = managed
-    ? await dispatchManaged!(secret => generateText(provider, secret, model, prompt, true))
-    : await generateText(provider, apiKey!, model, prompt);
+  let output: unknown;
+  if (provider === 'openai') {
+    output = await generateOpenAiCopilot({
+      mode: input.mode, model, instructions: SYSTEM_PROMPT, prompt, maxOutputTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS,
+      transport: managed ? dispatchManaged! : send => {
+        authorizeOpenAi?.();
+        return send(apiKey!);
+      },
+    });
+  } else {
+    output = managed
+      ? await dispatchManaged!(secret => generateText(provider, secret, model, prompt, true))
+      : await generateText(provider, apiKey!, model, prompt);
+  }
   const data = parseResult(output);
 
   switch (input.mode) {
