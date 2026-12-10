@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
+import { createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
 import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
 
 const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1', stationId: 'gaza' };
@@ -85,4 +86,22 @@ it('restarts a discarded proof when a commit advances between reads without rele
   assert.deepEqual(classifyTaskLauncherSearch(binding, previous, previous, stamp, 1000, true, next.revision), unavailable);
   assert.deepEqual(classifyTaskLauncherSearch(binding, changed, changed, next, 1000, true, next.revision),
     { kind: 'complete', hits: [] });
+});
+
+
+it('gives a pending save priority without giving an expired search permission to proceed', async () => {
+  const gate = createTaskSearchSaveGate();
+  const done = gate.startWrite();
+  const anotherDone = gate.startWrite();
+  assert.equal(await gate.waitUntilIdle(performance.now() - 1), false);
+  const cancelled = new AbortController();
+  const abortedRead = gate.waitUntilIdle(performance.now() + 1_000, cancelled.signal);
+  cancelled.abort();
+  assert.equal(await abortedRead, false);
+  const ready = gate.waitUntilIdle(performance.now() + 1_000);
+  done();
+  done();
+  assert.equal(await gate.waitUntilIdle(performance.now() + 10), false);
+  anotherDone();
+  assert.equal(await ready, true);
 });

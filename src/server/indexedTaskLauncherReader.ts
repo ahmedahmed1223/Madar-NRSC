@@ -3,8 +3,45 @@ import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import type { NativeTaskLauncherFixture } from './db';
 import type { NativeTaskLauncherTestReader } from './dataRead';
 
+export function createTaskSearchSaveGate() {
+  let pendingWrites = 0;
+  let idle: Promise<void> | undefined;
+  let notifyIdle = () => {};
+  return {
+    startWrite() {
+      if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (--pendingWrites === 0) {
+          notifyIdle();
+          idle = undefined;
+        }
+      };
+    },
+    async waitUntilIdle(deadlineAt: number, signal?: AbortSignal) {
+      while (idle && !signal?.aborted && performance.now() < deadlineAt) {
+        const waiting = idle;
+        await new Promise<void>(resolve => {
+          const done = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', done);
+            resolve();
+          };
+          const timer = setTimeout(done, Math.max(0, deadlineAt - performance.now()));
+          signal?.addEventListener('abort', done, { once: true });
+          void waiting.then(done);
+        });
+      }
+      return !idle && !signal?.aborted && performance.now() < deadlineAt;
+    },
+  };
+}
+
 export function createIndexedTaskLauncherReader(
   currentSource: () => NativeTaskLauncherFixture | undefined,
+  saveGate?: ReturnType<typeof createTaskSearchSaveGate>,
 ): NativeTaskLauncherTestReader {
   return async ({ userId, sessionId, dbId, stationId, query, deadlineAt, signal }) => {
     const source = currentSource();
@@ -19,7 +56,10 @@ export function createIndexedTaskLauncherReader(
       try { return await work.result.catch(() => undefined); }
       finally { await work.drained; }
     };
-    const scan = () => afterDrain(source.readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt));
+    const waitUntilIdle = () => saveGate?.waitUntilIdle(deadlineAt, signal) ?? Promise.resolve(true);
+    const scan = async () => await waitUntilIdle()
+      ? afterDrain(source.readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt))
+      : undefined;
     let minimumRevision: string | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!isCurrentGeneration()) return;
@@ -27,6 +67,7 @@ export function createIndexedTaskLauncherReader(
       if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
       const second = await scan();
       if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
+      if (!await waitUntilIdle()) return;
       const final = await afterDrain(readFreshAssignedTaskAuthority(source, bound, deadlineAt));
       const proof = classifyTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration(), minimumRevision);
       if (proof.kind === 'complete') return proof.hits;

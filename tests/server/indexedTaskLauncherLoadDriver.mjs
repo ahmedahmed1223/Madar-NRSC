@@ -27,10 +27,10 @@ async function search(url, actor, query) {
   return { status: res.status, hits: body.hits, ms: performance.now() - start };
 }
 
-async function save(phase, index) {
+async function save(phase, index, url = candidateUrl) {
   const id = 'search-save-' + phase + '-' + index;
   const start = performance.now();
-  const res = await fetch(baselineUrl + '/api/v1/data/sync', {
+  const res = await fetch(url + '/api/v1/data/sync', {
     method: 'POST', headers: { ...headers, Cookie: writer },
     body: JSON.stringify({ ops: [{ c: 'tasks', id, op: 'upsert',
       d: { id, title: 'تكليف اختبار الحفظ', stationId: 'gaza', status: 'TODO', priority: 'NORMAL' },
@@ -76,7 +76,7 @@ async function mixed(phase, url) {
         else if (JSON.stringify(result.hits) !== JSON.stringify(references[queryIndex][i])) wrong++;
         else matched++;
       }),
-      save(phase, round).then(ms => { writes.push(ms); }),
+      save(phase, round, url).then(ms => { writes.push(ms); }),
     ]);
   }
   return { search: distribution(reads), save: distribution(writes), matched, wrong, unavailable };

@@ -1,5 +1,5 @@
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
-import { createIndexedTaskLauncherReader, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
+import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -264,6 +264,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   const authenticate = sessionMiddleware(db, config);
   const checkPasswordChange = passwordChangeGuard(db);
   const indexedAuth = new WeakSet<AuthContext>();
+  const searchSaveGate = config.experimentalAssignedTaskSearch && db.engine === 'postgresql'
+    ? createTaskSearchSaveGate() : undefined;
   let indexedAdmissions = 0;
   app.use('/api', async (req, res, next) => {
     const token = req.method === 'POST' && req.path === '/v1/data/task-launcher-search' &&
@@ -280,6 +282,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     if (indexedAdmissions >= 50) return unavailable();
     indexedAdmissions++;
     try {
+      if (searchSaveGate && !await searchSaveGate.waitUntilIdle(performance.now() + 1200)) {
+        if (!req.aborted && !res.destroyed) return unavailable();
+        return;
+      }
       const actor = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId);
       if (req.aborted || res.destroyed) return;
       if (!actor) return authenticate(req, res, next);
@@ -628,7 +634,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     : undefined;
   const indexedReader = config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !nativeTestReader && !testReader ? {
     appliesTo: (auth: AuthContext) => indexedAuth.has(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
-    search: queueIndexedTaskLauncherReads(createIndexedTaskLauncherReader(() => db.indexedTaskLauncherSource())),
+    search: queueIndexedTaskLauncherReads(createIndexedTaskLauncherReader(() => db.indexedTaskLauncherSource(), searchSaveGate)),
   } : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
     sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader, indexedReader));
@@ -719,8 +725,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         throw new HttpError(400, 'المجموعة غير متاحة للمزامنة من مساحة العمل الشخصية.');
       }
     }
-    const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-    res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
+    const finish = searchSaveGate?.startWrite();
+    try {
+      const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
+      res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
+    } finally { finish?.(); }
   });
 
   app.get('/api/v1/trash', requireAuth, (req, res) => {

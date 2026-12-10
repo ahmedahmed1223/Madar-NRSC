@@ -163,5 +163,5 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       await sql.end();
     }
   },
-  Math.max(180_000, fixtureSize / 10_000 * rounds * 9_000),
+  Math.min(900_000, Math.max(180_000, fixtureSize / 10_000 * rounds * 9_000)),
 );
