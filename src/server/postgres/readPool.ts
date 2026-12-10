@@ -71,7 +71,9 @@ export class PostgresReadPool {
 	}
 
 	/** Bounded absolute-budget read. Retain admission until drained, even if the result settles first. */
-	readBefore<T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number): {
+	readBefore<T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number,
+		admit?: () => Promise<boolean>,
+	): {
 		result: Promise<T>;
 		drained: Promise<void>;
 	} {
@@ -85,7 +87,7 @@ export class PostgresReadPool {
 		};
 		this.absoluteReadsPending++;
 		const attempt = acquireTaskLauncherConnection(() => this.pool.connect(), deadlineAt);
-		const work = attempt.result.then(client => this.readClient(client, read, deadlineAt, true));
+		const work = attempt.result.then(client => this.readClient(client, read, deadlineAt, true, admit));
 		const settled = work.then(() => undefined, (failure: unknown) => {
 			if (failure instanceof ReadPoolDrainError) throw failure;
 		});
@@ -100,9 +102,12 @@ export class PostgresReadPool {
 		return { result, drained };
 	}
 
-	private async readClient<T>(client: PoolClient, read: (session: AsyncReadSession) => Promise<T>, until: number, absolute: boolean): Promise<T> {
+	private async readClient<T>(client: PoolClient, read: (session: AsyncReadSession) => Promise<T>, until: number, absolute: boolean,
+		admit?: () => Promise<boolean>,
+	): Promise<T> {
 		let broken = false;
 		let closed = false;
+		let transactionRequested = false;
 		const run = async <V>(execute: () => Promise<V>) => {
 			try { return await withPostgresDeadline(() => {
 				if (absolute && (closed || performance.now() >= until)) throw new PostgresCommandTimeout();
@@ -114,7 +119,12 @@ export class PostgresReadPool {
 			}
 		};
 		try {
-			await run(() => client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"));
+			// A save can arrive while the pool is handing off this connection.
+			if (admit && !await admit()) throw new PostgresCommandTimeout();
+			await run(() => {
+				transactionRequested = true;
+				return client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+			});
 			await run(() => client.query(
 				"SELECT set_config('search_path', quote_ident($1), true), set_config('statement_timeout', '10000', true), set_config('lock_timeout', '2000', true), set_config('TimeZone', 'UTC', true)",
 				[this.schema],
@@ -126,8 +136,8 @@ export class PostgresReadPool {
 			return result;
 		} catch (error) {
 			try {
-				if (absolute && performance.now() >= until) broken = true;
-				if (!broken) await withPostgresDeadline(() => client.query("ROLLBACK"),
+				if (transactionRequested && absolute && performance.now() >= until) broken = true;
+				if (transactionRequested && !broken) await withPostgresDeadline(() => client.query("ROLLBACK"),
 					absolute ? Math.min(12_000, until - performance.now()) : 12_000);
 			} catch {
 				broken = true;

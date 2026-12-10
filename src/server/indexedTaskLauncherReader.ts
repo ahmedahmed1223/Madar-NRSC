@@ -57,8 +57,10 @@ export function createIndexedTaskLauncherReader(
       finally { await work.drained; }
     };
     const waitUntilIdle = () => saveGate?.waitUntilIdle(deadlineAt, signal) ?? Promise.resolve(true);
+    const readBefore: typeof source.readBefore = (read, deadline) =>
+      source.readBefore(read, deadline, saveGate ? waitUntilIdle : undefined);
     const scan = async () => await waitUntilIdle()
-      ? afterDrain(source.readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt))
+      ? afterDrain(readBefore(session => readAssignedTaskSnapshot(session, bound, query), deadlineAt))
       : undefined;
     let minimumRevision: string | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -68,7 +70,7 @@ export function createIndexedTaskLauncherReader(
       const second = await scan();
       if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
       if (!await waitUntilIdle()) return;
-      const final = await afterDrain(readFreshAssignedTaskAuthority(source, bound, deadlineAt));
+      const final = await afterDrain(readFreshAssignedTaskAuthority({ readBefore }, bound, deadlineAt));
       const proof = classifyTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration(), minimumRevision);
       if (proof.kind === 'complete') return proof.hits;
       if (proof.kind !== 'retry-revision') return;

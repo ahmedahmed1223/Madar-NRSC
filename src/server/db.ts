@@ -879,7 +879,7 @@ export class NewsroomDatabase {
     return {
       schema, generation,
       isCurrent: () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused,
-      readBefore: (read, deadlineAt) => pool.readBefore(read, deadlineAt),
+      readBefore: (read, deadlineAt, admit) => pool.readBefore(read, deadlineAt, admit),
     };
   }
 

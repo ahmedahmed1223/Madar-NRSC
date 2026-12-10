@@ -1,3 +1,4 @@
+import { setImmediate as yieldToPendingIo } from 'node:timers/promises';
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
 import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
@@ -271,6 +272,16 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   const indexedAuth = new WeakSet<AuthContext>();
   const searchSaveGate = config.experimentalAssignedTaskSearch && db.engine === 'postgresql'
     ? createTaskSearchSaveGate() : undefined;
+  if (searchSaveGate) app.post('/api/v1/data/sync', (req, res, next) => {
+    // The bounded JSON and CSRF checks already passed. Signal the writer before
+    // session lookups, and keep the separate write lease through a disconnected save.
+    if (parseCookies(req.headers.cookie)[SESSION_COOKIE]) {
+      const finish = searchSaveGate.startWrite();
+      res.once('finish', finish);
+      res.once('close', finish);
+    }
+    next();
+  });
   let indexedAdmissions = 0;
   app.use('/api', async (req, res, next) => {
     const token = req.method === 'POST' && req.path === '/v1/data/task-launcher-search' &&
@@ -292,6 +303,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         if (req.aborted || res.destroyed || performance.now() >= admissionDeadline) return false;
         return !searchSaveGate || await searchSaveGate.waitUntilIdle(admissionDeadline);
       };
+      // Give a save delivered in the same I/O turn a chance to enter its gate.
+      if (searchSaveGate) await yieldToPendingIo();
       if (!await admit()) {
         if (!req.aborted && !res.destroyed) return unavailable();
         return;

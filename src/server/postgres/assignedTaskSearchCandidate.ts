@@ -35,14 +35,20 @@ export function assignedTaskSearchIndexFingerprint(definition: string, qualified
 export function assignedTaskSearchCandidateDDL(concurrently: boolean, name: IndexName = assignedTaskSearchIndexName): string {
   return `CREATE INDEX ${concurrently ? 'CONCURRENTLY ' : ''}${name} ON entities ((${owner}),position,id) WHERE ${live}`;
 }
-export const assignedTaskSearchPageSQL=(seek:boolean)=>`SELECT id,position,
- jsonb_build_object('id',data::jsonb->'id','title',data::jsonb->'title','status',data::jsonb->'status',
-  'assigneeId',data::jsonb->'assigneeId','assignedToId',data::jsonb->'assignedToId',
-  'assigneeName',data::jsonb->'assigneeName','assignedToName',data::jsonb->'assignedToName',
-  'stationId',data::jsonb->'stationId','ownerStationId',data::jsonb->'ownerStationId',
-  'deletedAt',data::jsonb->'deletedAt')::text AS task
- FROM entities WHERE ${live} AND ${owner}=? ${seek?'AND (position,id)>(?,?)':''}
- ORDER BY position,id LIMIT ?`;
+// Decode only the bounded index page. OFFSET 0 keeps the lateral cast from being
+// inlined once per projected field while preserving the first and cursor index scans.
+export const assignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
+ jsonb_build_object('id',fields->'id','title',fields->'title','status',fields->'status',
+  'assigneeId',fields->'assigneeId','assignedToId',fields->'assignedToId',
+  'assigneeName',fields->'assigneeName','assignedToName',fields->'assignedToName',
+  'stationId',fields->'stationId','ownerStationId',fields->'ownerStationId',
+  'deletedAt',fields->'deletedAt')::text AS task
+ FROM (
+   SELECT id,position,data FROM entities WHERE ${live} AND ${owner}=? ${seek ? 'AND (position,id)>(?,?)' : ''}
+   ORDER BY position,id LIMIT ?
+ ) AS page
+ CROSS JOIN LATERAL (SELECT page.data::jsonb AS fields OFFSET 0) AS decoded
+ ORDER BY position,id`;
 
 type Row={id:string;position:number;task:string};
 type Result={kind:'complete';hits:TaskLauncherHit[]}|{kind:'unsupported'|'unavailable'};
