@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Modal } from '../common/Modal';
 import { dataStore } from '../../services/dataStore';
 import { ApiError, apiFetch } from '../../services/http';
+import type { IdeaSeed } from '../preparation/StudioIdeaBank';
 import type { WireIdeaReceipt, WireIdeaReview } from '../../shared/wireEditorialIdea';
 
 interface Props {
   wireId: string;
   userId: string;
   onClose: () => void;
+  onKeepIdea?: (seed: IdeaSeed) => void;
 }
 
 const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(notify);
@@ -22,7 +24,7 @@ export function WireEditorialIdeaModal(props: Props) {
   </Modal>;
 }
 
-function WireIdeaReviewContent({ wireId, userId, entry }: Props & { entry: string }) {
+function WireIdeaReviewContent({ wireId, userId, entry, onKeepIdea }: Props & { entry: string }) {
   const [review, setReview] = useState<WireIdeaReview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -114,6 +116,10 @@ function WireIdeaReviewContent({ wireId, userId, entry }: Props & { entry: strin
             {retry ? 'إعادة محاولة الاعتماد' : 'اعتماد وإنشاء مسودة'}
           </button>
           {!retry && <>
+            {onKeepIdea && <button type="button" className={secondary} disabled={busy} onClick={() => onKeepIdea({
+              title: review.title, angle: review.question, reason: review.reason,
+              source: { wireId, version: review.sourceVersion },
+            })}>حفظ في بنك الأفكار</button>}
             <button type="button" onClick={() => setDecision('deferred')} className={secondary} disabled={busy}>تأجيل الفكرة</button>
             <button type="button" onClick={() => setDecision('declined')} className={secondary} disabled={busy}>رفض الفكرة</button>
           </>}

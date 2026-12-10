@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { ENTITY_ID_PATTERN, type EntityRow } from '../shared/collections';
-import { newId } from '../shared/ids';
-import { makeNewsSlug } from '../shared/newsWorkflow';
+import { ENTITY_ID_PATTERN } from '../shared/collections';
+import type { IdeaText } from '../shared/editorialIdeaBank';
 import { stationsOf } from '../shared/stations';
 import type { WireIdeaReceipt, WireIdeaReview, WireIdeaScope } from '../shared/wireEditorialIdea';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { coverageRecordAccess } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
+import { createEditorialNewsDraft } from './editorialNewsDraft';
 import { moduleAllowed } from './moduleAccess';
 import { BusinessWriteError } from './postgres/businessCommands';
 import type { SyncService } from './sync';
@@ -82,25 +82,10 @@ function reviewIdea(db: NewsroomDatabase, auth: AuthContext, wireId: string): Wi
     source, title: ideaTitle(source.title), reason, question, receipt };
 }
 
-function creationFields(scope: WireIdeaScope, auth: AuthContext, row: EntityRow, source: WireIdeaReview['source'], id: string, now: string) {
-  const title = ideaTitle(source.title);
-  return {
-    id, title, shortTitle: title.slice(0, 90), slug: makeNewsSlug(title, id), status: 'DRAFT',
-    stationId: scope.stationId ?? undefined, wireId: row.id,
-    sourceId: row.d.sourceId === 'manual' ? '' : text(row.d.sourceId, 128), sourceName: source.name,
-    categoryId: '', authorId: auth.user.id, authorName: auth.user.fullName, priority: 'NORMAL',
-    content: '', summary: '', eventDate: '', mainImageUrl: '', keywords: [], locationName: '', isBreaking: false,
-    internalNotes: ['سؤال المتابعة: ' + question, 'المصدر المسجّل: ' + source.name, 'مادة المصدر: ' + source.path].join('\n'),
-    workflowLogs: [{ id: newId('log'), newsId: id, action: 'CREATED', toStatus: 'DRAFT', timestamp: now,
-      changedBy: { id: auth.user.id, name: auth.user.fullName, role: auth.user.role }, comment: 'إنشاء مسودة من فكرة متابعة' }],
-    viewsCount: 0, createdAt: now, updatedAt: now,
-  };
-}
-
 /** Saves the draft and its retry receipt in the same writer transaction. */
 export function acceptWireEditorialIdea({ db, sync, auth, ip }: {
   db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string;
-}, input: AcceptIdea): WireIdeaReceipt {
+}, input: AcceptIdea, idea?: IdeaText): WireIdeaReceipt {
   const scope = scopeOf(db, auth);
   if (!sameScope(scope, input.scope)) return stale();
   if (!auth.can('news.view')) return unavailable();
@@ -117,11 +102,13 @@ export function acceptWireEditorialIdea({ db, sync, auth, ip }: {
   }
   if (row.v !== input.sourceVersion) return stale();
 
-  const draftId = newId('nws');
-  const createdAt = new Date().toISOString();
-  const result = sync.apply(auth, [{ c: 'news', id: draftId, op: 'upsert',
-    d: creationFields(scope, auth, row, source, draftId, createdAt) }], ip, false)[0];
-  if (result.ok === false) throw new BusinessWriteError(result.code === 'FORBIDDEN' ? 403 : 409, result.message);
+  const notes = idea ? ['زاوية الفكرة: ' + idea.angle, 'سبب المتابعة: ' + idea.reason] : ['سؤال المتابعة: ' + question];
+  const { draftId, createdAt } = createEditorialNewsDraft({ sync, auth, ip }, {
+    title: idea?.title ?? ideaTitle(source.title), stationId: scope.stationId,
+    notes: [...notes, 'المصدر المسجّل: ' + source.name, 'مادة المصدر: ' + source.path],
+    workflowComment: 'إنشاء مسودة من فكرة متابعة',
+    wire: { id: row.id, sourceId: row.d.sourceId === 'manual' ? '' : text(row.d.sourceId, 128), name: source.name },
+  });
   const receipt: WireIdeaReceipt = { ideaKind: 'follow-up', wireId: row.id, sourceVersion: row.v, draftId,
     path: '/news/' + encodeURIComponent(draftId), createdAt };
   db.setMeta(key, JSON.stringify(receipt));

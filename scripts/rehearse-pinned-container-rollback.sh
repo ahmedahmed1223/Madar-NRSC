@@ -10,6 +10,7 @@ rehearse_pinned_upgrade() {
   change_password
   assert_engine postgresql
   write_rollback_probe before-upgrade
+  capture_rollback_revision
   schema="$(compose exec -T nrcs node -e 'process.stdout.write(require("/data/database-engine.json").active.schema)')"
   [[ "$schema" =~ ^[a-z][a-z0-9_]{0,59}$ ]]
   fingerprint_before="$(rollback_schema_fingerprint)"
@@ -25,6 +26,7 @@ rehearse_pinned_upgrade() {
   assert_engine postgresql
   read_rollback_probe before-upgrade
   write_rollback_probe after-upgrade
+  write_rollback_idea
   if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
     rehearse_schema_changed_restore "$previous_id" "$schema" "$fingerprint_before"
     return
@@ -36,10 +38,13 @@ rehearse_pinned_upgrade() {
   assert_engine postgresql
   read_rollback_probe before-upgrade
   read_rollback_probe after-upgrade
+  assert_rollback_idea_hidden
   echo "Verified pinned $pinned_tag rollback against a compatible schema and both uploaded files."
 
   export MADAR_IMAGE="$image"
   start "$RELEASE_VERSION" --force-recreate nrcs
+  assert_engine postgresql
+  read_rollback_idea
 }
 
 rehearse_schema_changed_restore() {
@@ -96,6 +101,7 @@ EOF
   read_rollback_probe before-upgrade
   if [[ "$projected" == true ]]; then
     read_rollback_probe after-upgrade
+    assert_rollback_idea_hidden
     echo "Verified pinned $pinned_tag against the isolated compatibility copy with both uploaded files."
   else
     local code
@@ -110,6 +116,7 @@ EOF
   assert_engine postgresql
   read_rollback_probe before-upgrade
   read_rollback_probe after-upgrade
+  read_rollback_idea
   echo 'Verified both files on the unchanged candidate database and volume.'
   if [[ "$projected" != true ]]; then
     echo 'Restoring the pre-upgrade snapshot alone does not pass the write-preserving rollback gate.' >&2
@@ -153,4 +160,58 @@ read_rollback_probe() {
   local label="$1"
   curl -fsS -b "$credentials" "$endpoint$(cat "$fixture/$label.url")" -o "$fixture/download.mp4"
   cmp "$fixture/$label.mp4" "$fixture/download.mp4"
+}
+
+capture_rollback_revision() {
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const { rev } = JSON.parse(require("node:fs").readFileSync(0));
+    if (!Number.isSafeInteger(rev) || rev < 0) throw new Error("No rollback revision");
+    process.stdout.write(String(rev));
+  ' >"$fixture/rollback-rev"
+}
+
+write_rollback_idea() {
+  local bank="$endpoint/api/v1/editorial-ideas/news"
+  curl -fsS -b "$credentials" "$bank" | node -e '
+    const { data } = JSON.parse(require("node:fs").readFileSync(0));
+    if (!data?.scope || !data.canCreate) throw new Error("Idea vault is unavailable to the rehearsal account");
+    process.stdout.write(JSON.stringify({
+      action: "create", scope: data.scope, requestId: require("node:crypto").randomUUID(),
+      title: "Release rehearsal private idea", angle: "Compatibility marker", reason: "Verify privacy across rollback"
+    }));
+  ' >"$fixture/rollback-idea-request.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/rollback-idea-request.json" "$bank" | node -e '
+      const { idea } = JSON.parse(require("node:fs").readFileSync(0)).data;
+      if (!/^idea-[a-f0-9]{64}$/.test(idea?.id) || idea.visibility !== "private") throw new Error("No private idea receipt");
+      process.stdout.write(idea.id);
+    ' >"$fixture/rollback-idea-id"
+}
+
+assert_rollback_idea_hidden() {
+  local rev id code
+  rev="$(cat "$fixture/rollback-rev")"
+  id="$(cat "$fixture/rollback-idea-id")"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data/changes?since=$rev" | node -e '
+    const rev = Number(process.argv[1]), id = process.argv[2];
+    const delta = JSON.parse(require("node:fs").readFileSync(0));
+    if (delta.reset !== false || !(delta.rev > rev) || !Array.isArray(delta.changes) ||
+        delta.changes.some(row => row.c === "editorialIdeas" || row.id === id)) {
+      throw new Error("Pinned sync did not prove the newer private idea is hidden");
+    }
+  ' "$rev" "$id"
+  code="$(curl -sS -b "$credentials" -o /dev/null -w '%{http_code}' "$endpoint/api/v1/editorial-ideas/news/$id")"
+  test "$code" = 404
+  echo 'Verified that pinned sync excludes the private idea written after upgrade.'
+}
+
+read_rollback_idea() {
+  local id
+  id="$(cat "$fixture/rollback-idea-id")"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/editorial-ideas/news/$id" | node -e '
+    const { idea } = JSON.parse(require("node:fs").readFileSync(0)).data;
+    if (idea.id !== process.argv[1] || idea.title !== "Release rehearsal private idea" ||
+        idea.visibility !== "private") throw new Error("Private idea was lost after rollback rehearsal");
+  ' "$id"
+  echo 'Verified that the candidate retains the private idea after the rollback rehearsal.'
 }

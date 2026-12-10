@@ -27,6 +27,7 @@ import { executeShiftHandoverTransfer } from '../shiftHandoverTransfer';
 import { undoNewsDraftTitle } from '../newsDraftUndo';
 import { changeCoverageFollowUp } from '../coverageFollowUp';
 import { confirmCoverageRelation } from '../coverageRelations';
+import { changeEditorialIdeaBank } from '../editorialIdeaBank';
 import { acceptWireEditorialIdea } from '../wireEditorialIdea';
 import type { SyncService } from '../sync';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessRequest, type BusinessResult } from './businessCommands';
@@ -36,6 +37,7 @@ const operations = {
   undoNewsDraftTitle,
   confirmCoverageRelation,
   acceptWireEditorialIdea,
+  changeEditorialIdeaBank,
   changeCoverageFollowUp,
   shiftHandoverTransfer: executeShiftHandoverTransfer,
   sync: ({ sync, auth, ip }: Context, { op }: { op: SyncOp }) => sync.applyBusinessOperation(auth, op, ip),

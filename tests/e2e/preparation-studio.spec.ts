@@ -147,6 +147,14 @@ test('editors and producers have independent preparation screens and can resume 
     await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
     await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toHaveCount(2);
     expect(requests[1].content).toEqual(expect.stringContaining('تنظيم العمل بين المراسلين'));
+    await dialog.getByRole('button', { name: 'حفظ فكرة تنظيم العمل بين المراسلين' }).last().click();
+    const ideaForm = producer.page.getByRole('dialog', { name: 'حفظ فكرة' });
+    await expect(ideaForm.getByLabel('عنوان الفكرة')).toHaveValue('تنظيم العمل بين المراسلين');
+    await expect(ideaForm.getByLabel('الزاوية أو المحور')).toHaveValue('اقترح سؤال متابعة عن التحقق.');
+    await ideaForm.getByRole('button', { name: 'حفظ الفكرة' }).click();
+    await expect(producer.page.getByRole('region', { name: 'بنك الأفكار' }).getByText('حُفظت الفكرة في مساحتك الخاصة.')).toBeVisible();
+    await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المساعد', exact: true }).click();
+    await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toHaveCount(2);
     if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
       await dialog.screenshot({ path: info.outputPath('studio-conversation-390.png'), animations: 'disabled' });
     }

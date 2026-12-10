@@ -79,6 +79,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
       return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
     }
     const collection = op.c;
+    if (collection === 'editorialIdeas') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار بنك الأفكار المخصص' };
     if (collection === 'newsCorrections') return { ok: false, code: 'FORBIDDEN', message: 'سجل التصحيحات يكتب من الخادم فقط' };
     const id = COLLECTIONS[collection].kind === 'singleton' ? SINGLETON_ID : op.id;
     if (typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) {

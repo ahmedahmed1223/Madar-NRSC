@@ -9,6 +9,7 @@ import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { coverageResearchRouter } from './coverageResearch';
+import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
 import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
@@ -689,6 +690,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
+  app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));
   app.use('/api/v1/stories', coverageFollowUpRouter(db, sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
   // Capability discovery is inert even when answers are disabled.

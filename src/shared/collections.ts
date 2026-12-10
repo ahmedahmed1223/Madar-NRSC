@@ -10,6 +10,7 @@ export const COLLECTIONS = {
   news: { storageKey: 'nrcs_news_v1', kind: 'list' },
   newsCorrections: { storageKey: 'madar_news_corrections_v1', kind: 'list' },
   stories: { storageKey: 'nrcs_stories_v1', kind: 'list' },
+  editorialIdeas: { storageKey: 'madar_editorial_ideas_v1', kind: 'list' },
   storyRelations: { storageKey: 'madar_story_relations_v1', kind: 'list' },
   programs: { storageKey: 'nrcs_programs_v1', kind: 'list' },
   episodes: { storageKey: 'nrcs_episodes_v1', kind: 'list' },

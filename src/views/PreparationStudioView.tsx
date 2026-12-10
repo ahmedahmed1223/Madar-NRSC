@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { ArrowUpLeft, FileText, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
+import { ArrowUpLeft, BookmarkPlus, FileText, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
 import { StudioConversation } from '../components/preparation/StudioConversation';
+import { StudioIdeaBank, type IdeaSeed } from '../components/preparation/StudioIdeaBank';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
@@ -16,7 +17,7 @@ import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import type { Episode, NewsItem, Program, Story, User, WireItem } from '../types';
 
 type Kind = 'news' | 'programmes';
-type Panel = 'queue' | 'record' | 'sources' | 'assistant';
+type Panel = 'queue' | 'record' | 'sources' | 'assistant' | 'ideas';
 type QueueScope = 'mine' | 'available';
 type Mode = 'IDEAS' | 'QUESTIONS' | 'GUESTS' | 'PROOFREAD';
 type WorkRecord = {
@@ -45,7 +46,7 @@ type Props = {
 
 const panels: { id: Panel; label: string }[] = [
   { id: 'queue', label: 'قائمة العمل' }, { id: 'record', label: 'المراجعة' },
-  { id: 'sources', label: 'المصادر' }, { id: 'assistant', label: 'المساعد' },
+  { id: 'sources', label: 'المصادر' }, { id: 'ideas', label: 'الأفكار' }, { id: 'assistant', label: 'المساعد' },
 ];
 const closedNews = new Set(['PUBLISHED', 'ARCHIVED', 'REJECTED']);
 const closedEpisodes = new Set(['BROADCASTED', 'ARCHIVED', 'CANCELLED']);
@@ -97,6 +98,8 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const [page, setPage] = useState(0);
   const [activePanel, setActivePanel] = useState<Panel>('record');
   const [conversationVisited, setConversationVisited] = useState(false);
+  const [ideasVisited, setIdeasVisited] = useState(false);
+  const [ideaSeed, setIdeaSeed] = useState<IdeaSeed>();
   const [ideaWireId, setIdeaWireId] = useState<string | null>(null);
   const [assistant, setAssistant] = useState<{ id: string; mode: Mode; revision: number } | null>(null);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
@@ -108,7 +111,13 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const openPanel = (value: Panel, focusTarget?: string) => {
     setActivePanel(value);
     if (value === 'assistant') setConversationVisited(true);
+    if (value === 'ideas') setIdeasVisited(true);
     if (focusTarget) window.requestAnimationFrame(() => document.getElementById(focusTarget)?.focus());
+  };
+  const keepIdea = (seed: IdeaSeed) => {
+    setIdeaWireId(null);
+    setIdeaSeed(seed);
+    openPanel('ideas', 'studio-ideas-title');
   };
   const records = useMemo((): WorkRecord[] => {
     if (newsroom) return news.filter(item => !closedNews.has(item.status)).map(item => ({
@@ -232,10 +241,16 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               <MessageSquareText size={17} aria-hidden="true" />{activePanel === 'assistant' ? 'العودة للمراجعة' : 'تحدث مع المساعد'}
             </button>
           </div>}
+          <div className="hidden lg:block">
+            <button type="button" className={button} aria-pressed={activePanel === 'ideas'}
+              onClick={() => activePanel === 'ideas' ? openPanel('record', 'prep-record') : openPanel('ideas', 'studio-ideas-title')}>
+              <BookmarkPlus size={17} aria-hidden="true" />بنك الأفكار
+            </button>
+          </div>
           {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', button)}
         </div>
       </header>
-      <nav aria-label="أجزاء مساحة الإعداد" className={`grid ${canStartConversation ? 'grid-cols-4' : 'grid-cols-3'} gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 lg:hidden`}>
+      <nav aria-label="أجزاء مساحة الإعداد" className={`grid ${canStartConversation ? 'grid-cols-5' : 'grid-cols-4'} gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 lg:hidden`}>
         {panels.filter(item => item.id !== 'assistant' || canStartConversation).map(item => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
           onClick={() => openPanel(item.id)}
           className={`min-h-11 rounded-lg px-1 text-xs font-semibold sm:text-sm ${item.id === activePanel ? 'bg-blue-700 text-white' : 'text-slate-700'}`}>
@@ -319,10 +334,13 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           </div>}
         </section>
         {conversationVisited && canStartConversation && <div className={activePanel === 'assistant' ? 'min-w-0' : 'hidden'}>
-          <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title} />
+          <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title} onKeepIdea={keepIdea} />
         </div>}
-        <section className={`${panel} ${activePanel === 'assistant' && canStartConversation ? 'hidden' : visible('record')}`} aria-labelledby="prep-record">
-          <h2 id="prep-record" ref={reviewTitle} tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">المراجعة</h2>
+        {ideasVisited && <div className={activePanel === 'ideas' ? 'min-w-0' : 'hidden'}>
+          <StudioIdeaBank domain={kind} userId={user.id} seed={ideaSeed} onNavigate={onNavigate} />
+        </div>}
+        <section className={`${panel} ${activePanel === 'ideas' || (activePanel === 'assistant' && canStartConversation) ? 'hidden' : visible('record')}`} aria-labelledby="prep-record">
+          <h2 id="prep-record" ref={reviewTitle} tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{selected ? 'المراجعة' : 'البداية'}</h2>
           {selected ? <div className="space-y-4 p-4">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -386,6 +404,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                   onClick={() => openPanel('assistant', 'studio-assistant')}>
                   <Sparkles size={16} aria-hidden="true" />{newsroom ? 'ساعدني في إيجاد زاوية' : 'ساعدني في إيجاد فكرة حلقة'}
                 </button>}
+                {canStartConversation && <button type="button" className={button} onClick={() => keepIdea({})}>
+                  <BookmarkPlus size={16} aria-hidden="true" />سجّل فكرة
+                </button>}
                 {newsroom && opens('wires') && <button type="button" className={button} onClick={() => openPanel('sources', 'prep-sources')}>
                   <Radio size={16} aria-hidden="true" />ابدأ من مادة واردة
                 </button>}
@@ -427,8 +448,8 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           </div>
         </aside>
       </div>
-      {ideaWireId && can('news.create') && opens('wires') && incoming.some(item => item.id === ideaWireId) && (
-        <WireEditorialIdeaModal wireId={ideaWireId} userId={user.id} onClose={() => setIdeaWireId(null)} />
+      {ideaWireId && can('news.create') && opens('wires') && wires.some(item => item.id === ideaWireId && !item.deletedAt) && (
+        <WireEditorialIdeaModal wireId={ideaWireId} userId={user.id} onClose={() => setIdeaWireId(null)} onKeepIdea={keepIdea} />
       )}
     </div>
   );

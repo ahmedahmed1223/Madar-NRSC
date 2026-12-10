@@ -899,6 +899,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   newsCorrections: () => 'سجل التصحيحات يكتب من الخادم فقط ولا يمكن تعديله أو حذفه',
   stories: storiesPolicy,
   storyRelations: () => DENIED,
+  editorialIdeas: () => DENIED,
   programs: input => {
     const { before, after, auth, list } = input;
     const denied = require('programs.manage')(input);
@@ -1464,6 +1465,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
         return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
       }
       return any(auth, 'requests.view', 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
+    case 'editorialIdeas':
     case 'storyRelations':
     case 'shiftHandovers':
     case 'handoverReceipts': return false;

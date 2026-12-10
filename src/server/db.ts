@@ -608,6 +608,16 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  listEditorialIdeaRows(domain: string, userId: string, limit: number, team?: { stationId: string; departmentId: string }): EntityRow[] {
+    const owner = "json_extract(data, '$.ownerId')";
+    const scope = team ? `${owner} <> ? AND json_extract(data, '$.visibility') = 'team'
+      AND json_extract(data, '$.stationId') = ? AND json_extract(data, '$.departmentId') = ?` : `${owner} = ?`;
+    const values = team ? [domain, userId, team.stationId, team.departmentId, limit] : [domain, userId, limit];
+    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = 'editorialIdeas' AND deleted = 0
+      AND json_extract(data, '$.domain') = ? AND ${scope} ORDER BY position, id LIMIT ?`).all(...values) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   /** Narrow assigned-only searches before fetching. Full rows still pass the caller's read policy. */
   listTaskLauncherCandidates(assigneeId?: string): EntityRow[] {
     const database = this.db;

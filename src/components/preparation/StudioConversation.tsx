@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpLeft, MessageSquareText, Send, Square, X } from 'lucide-react';
+import { ArrowUpLeft, BookmarkPlus, MessageSquareText, Send, Square, X } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { createCopilotCaller } from '../../services/copilot';
 import { dataStore } from '../../services/dataStore';
+import type { IdeaSeed } from './StudioIdeaBank';
 import { buildCopilotRequest, type AiProviderId, type CopilotWorkspace } from '../../shared/aiReview';
 
 type Intent = 'IDEAS' | 'QUESTIONS' | 'GUESTS';
@@ -29,10 +30,11 @@ const prompts: Record<CopilotWorkspace, { intent: Intent; label: string; starter
 const control = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 const maxText = 5000;
 
-export function StudioConversation({ workspace, userId, selectedTitle }: {
+export function StudioConversation({ workspace, userId, selectedTitle, onKeepIdea }: {
   workspace: CopilotWorkspace;
   userId: string;
   selectedTitle?: string;
+  onKeepIdea: (seed: IdeaSeed) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [mode, setMode] = useState<Intent>('IDEAS');
@@ -127,6 +129,12 @@ export function StudioConversation({ workspace, userId, selectedTitle }: {
                 {item.proposals.map((suggestion, index) => <li key={index} className="wrap-anywhere text-slate-700">
                   <strong className="text-slate-900">{suggestion.title}</strong>
                   <p>{suggestion.reason}</p>
+                  <button className="inline-flex min-h-11 items-center gap-1.5 text-start text-xs font-semibold text-blue-700 hover:underline"
+                    type="button" aria-label={'حفظ فكرة ' + suggestion.title} onClick={() => onKeepIdea({
+                      title: suggestion.title, reason: suggestion.reason, angle: item.question,
+                    })}>
+                    <BookmarkPlus size={15} aria-hidden="true" />حفظ كفكرة
+                  </button>
                 </li>)}
               </ol> : <p className="text-slate-700">لم يصل مقترح لهذا الطلب. أضف تفاصيل للموضوع ثم جرّب مجددًا.</p>}
               {!!item.proposals.length && <button type="button" className={control} disabled={busy} onClick={() => { setReplyTo(item); composer.current?.focus(); }}>
