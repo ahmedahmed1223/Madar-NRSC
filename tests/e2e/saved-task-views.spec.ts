@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openNav, signIn, waitForSetupReviewAcknowledgement } from './helpers';
+import { openNav, signIn } from './helpers';
 
 test('saves task search and sort and restores a personal default only in a fresh tab', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
@@ -26,7 +26,6 @@ test('saves task search and sort and restores a personal default only in a fresh
     await expect(page.getByRole('button', { name: 'العرض الافتراضي: متابعة المساء', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'إعادة ضبط الفلاتر' }).click();
     await expect(search).toHaveValue('');
-    await waitForSetupReviewAcknowledgement(page);
     await page.reload();
     await expect(search).toHaveValue('');
 

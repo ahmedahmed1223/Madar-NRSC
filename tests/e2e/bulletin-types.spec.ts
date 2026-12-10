@@ -1,11 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { openNav, signIn, waitForSetupReviewAcknowledgement } from './helpers';
+import { openNav, signIn } from './helpers';
 
 test('adds a bulletin type in settings and keeps an existing bulletin connected when the type is renamed', async ({ browser }) => {
   const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
   const { page } = session;
   try {
-    await waitForSetupReviewAcknowledgement(page);
     await page.goto('/settings/bulletins');
     const types = page.getByRole('region', { name: 'أنواع النشرات', exact: true });
     await types.getByRole('textbox', { name: 'اسم نوع النشرة' }).fill('نشرة محلية صباحية');

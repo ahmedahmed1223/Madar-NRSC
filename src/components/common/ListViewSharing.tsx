@@ -12,7 +12,9 @@ const action = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 export function ListViewSharing<Kind extends SharedViewKind>({ kind, current, onApply, canCopy = true }: {
   kind: Kind; current: Views[Kind]; onApply: (view: Views[Kind]) => void; canCopy?: boolean;
 }) {
-  const [shared, setShared] = useState(() => readWorkspaceView(kind, window.location.hash));
+  const [shared, setShared] = useState(() => typeof window === 'undefined'
+    ? null
+    : readWorkspaceView(kind, window.location.hash));
   const [manualLink, setManualLink] = useState('');
   useEffect(() => {
     const read = () => setShared(readWorkspaceView(kind, window.location.hash));
