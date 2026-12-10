@@ -847,14 +847,14 @@ export class NewsroomDatabase {
     );
   }
 
-  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string) {
+  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>) {
     const pool = this.indexedTaskSearchPool();
     if (!pool) return null;
     const generation = this.generation;
     const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
     const auth = await pool.read(session => readIndexedTaskLauncherAuth(session, {
       sessionId, userId, databaseId, isCurrentGeneration,
-    }), 1_200);
+    }), 1_200, admit);
     return isCurrentGeneration() ? auth : null;
   }
 

@@ -54,9 +54,19 @@ export class PostgresReadPool {
 		});
 	}
 
-	async read<T>(read: (session: AsyncReadSession) => Promise<T>, totalTimeoutMs?: number): Promise<T> {
+	async read<T>(read: (session: AsyncReadSession) => Promise<T>, totalTimeoutMs?: number,
+		admit?: () => Promise<boolean>,
+	): Promise<T> {
 		const client = await this.pool.connect();
 		const until = totalTimeoutMs === undefined ? Infinity : performance.now() + totalTimeoutMs;
+		if (admit) {
+			try {
+				if (!await admit()) throw new PostgresCommandTimeout();
+			} catch (error) {
+				client.release();
+				throw error;
+			}
+		}
 		return this.readClient(client, read, until, false);
 	}
 

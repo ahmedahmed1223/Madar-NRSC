@@ -283,11 +283,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     if (indexedAdmissions >= 50) return unavailable();
     indexedAdmissions++;
     try {
-      if (searchSaveGate && !await searchSaveGate.waitUntilIdle(performance.now() + 1200)) {
+      const admissionDeadline = performance.now() + 1200;
+      const admit = async () => {
+        if (req.aborted || res.destroyed || performance.now() >= admissionDeadline) return false;
+        return !searchSaveGate || await searchSaveGate.waitUntilIdle(admissionDeadline);
+      };
+      if (!await admit()) {
         if (!req.aborted && !res.destroyed) return unavailable();
         return;
       }
-      const actor = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId);
+      // A queued checkout can become available after a save has already entered the writer.
+      const actor = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit);
       if (req.aborted || res.destroyed) return;
       if (!actor) return authenticate(req, res, next);
       // The indexed route still re-establishes authorization before release.
