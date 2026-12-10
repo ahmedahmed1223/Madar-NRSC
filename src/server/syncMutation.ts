@@ -120,8 +120,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
-        let cardWriteOp = op;
-        if (collection === 'productionCards' && !auth.can('media.view') && op.op === 'upsert' && op.d && typeof op.d === 'object') {
+        let cardWriteOp: SyncOp | undefined;
+        if (!restore && collection === 'productionCards' && !auth.can('media.view') && op.op === 'upsert' && op.d && typeof op.d === 'object') {
           const attachedIds = Array.isArray(before?.mediaIds) ? before.mediaIds : [];
           const suppliedIds = (op.d as any).mediaIds;
           if (suppliedIds !== undefined && (!Array.isArray(suppliedIds) || suppliedIds.length !== attachedIds.length ||
@@ -265,20 +265,21 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const kind: WriteKind = current ? 'update' : 'create';
         // A card written from an older version (offline, or while a colleague saved) is merged when
         // the two sides touched different things; the merged card then passes the usual rules.
-        let incoming: any = cardWriteOp.d;
+        const writeOp = cardWriteOp ?? op;
+        let incoming: any = writeOp.d;
         if (collection === 'bulletinStories' && before?.customFieldValues && !Object.hasOwn(incoming, 'customFieldValues')) {
           incoming = { ...incoming, customFieldValues: before.customFieldValues };
         }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
           const base = cardPartialBase(context.db, op, current);
           if (base) {
-            const partial = verifyCardPartialReplay({auth, current, base, op: cardWriteOp, list: context.listData,
+            const partial = verifyCardPartialReplay({auth, current, base, op: writeOp, list: context.listData,
               lookup: context.lookup, visible: context.visible(auth, current)});
             if (partial === 'match') return { ok: true, row: context.readableRow(auth, current) };
             if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
             if (partial === 'conflict') return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى التسليم أو سبق استخدام معرّفه' };
           }
-          incoming = base ? mergeCardChanges(base, cardWriteOp.d as any, current.d) : null;
+          incoming = base ? mergeCardChanges(base, writeOp.d as any, current.d) : null;
         }
         if (collection === 'bulletinStories' && current && current.v !== op.baseV) incoming = bulletinEdit?.data;
         if (current && op.baseV !== undefined && op.baseV !== current.v && !((MERGE_COLLECTIONS.has(collection) || collection === 'bulletinStories') && incoming)) {
@@ -313,7 +314,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
               throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية إرفاق مواد المكتبة بهذا التسليم');
             }
             const rangeMediaId = entry.partial?.range?.mediaId;
-            if (typeof rangeMediaId === 'string' && context.db.getRow('media', rangeMediaId)) {
+            if (typeof rangeMediaId === 'string' && context.db.getRow('media', rangeMediaId, true)) {
               throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية ربط نطاق زمني بمادة من مكتبة الوسائط');
             }
           }

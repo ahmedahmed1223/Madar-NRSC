@@ -761,7 +761,7 @@ export class SyncService {
         return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
       }
       if (result.ok === false && result.current) return { ...result, current: this.readableRow(auth, result.current) };
-      if (result.ok && result.row?.c) return { ...result, row: this.readableRow(auth, result.row) };
+      if (result.ok && result.row?.c === 'productionCards') return { ...result, row: this.readableRow(auth, result.row) };
       return result;
     });
     if (publish && results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
@@ -861,7 +861,7 @@ export class SyncService {
       }
     }
     const result = output.result as BusinessResult<K>;
-    if (command.kind === 'sync' && result && typeof result === 'object') {
+    if (command.kind === 'sync' && (command.input as { op: SyncOp }).op.c === 'productionCards' && result && typeof result === 'object') {
       const responseAuth = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
       if (!responseAuth) return sessionChanged as BusinessResult<K>;
       const syncResult = result as SyncOpResult;

@@ -159,4 +159,3 @@ it('keeps classic editorial work and adds a scoped archive source before rundown
     vi.unstubAllEnvs();
   }
 });
-

@@ -79,4 +79,3 @@ jobs:
             tested-commit.txt
             search-rehearsal.txt
           retention-days: 14
-

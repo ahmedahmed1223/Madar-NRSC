@@ -218,4 +218,3 @@ test('editors and producers have independent preparation screens and can resume 
     for (const account of accounts.reverse()) await account.close();
   }
 });
-
