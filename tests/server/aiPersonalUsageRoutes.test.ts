@@ -10,6 +10,7 @@ import { departmentsOf } from '../../src/shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 import { expect, it, vi } from 'vitest';
 import { runAiUsageExportSchedules } from '../../src/server/aiUsageExportSchedule';
+import { runScheduledWrites } from '../../src/server/scheduledBusinessWrites';
 import { createAiBudget } from '../../src/server/aiBudget';
 import { NewsroomDatabase } from '../../src/server/db';
 import { recordAiUsageAttempt, type AiAttemptDatabase, type AiAttemptSql } from '../../src/server/aiUsageAttemptRecording';
@@ -154,6 +155,17 @@ it('lets a report exporter schedule a closed weekly report and isolates it after
     );
     try {
       expect(await runAiUsageExportSchedules(reopened, now + 60_000)).toBe(0);
+      const countFiles = () => reopened.listMetadataWithPrefix('ai_usage.scheduled_report.')
+        .filter(({ value }) => value.includes('coverage')).length;
+      const prune = (day: string) => runScheduledWrites(reopened, {
+        job: 'aiUsageRetention', retentionDays: 32, now: Date.parse(day + 'T00:00:00.000Z'),
+      });
+      expect(countFiles()).toBe(1);
+      await prune('2027-01-01'); // The coverage floor is still 2026-11-30.
+      expect(countFiles()).toBe(1);
+      await prune('2027-01-02'); // One covered day of the saved week is now outside retention.
+      expect(countFiles()).toBe(0);
+      expect(reopened.listMetadataWithPrefix('ai_usage.export_schedule.')).toHaveLength(1);
     } finally { reopened.close(); }
   } finally { server.close(); }
 });

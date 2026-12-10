@@ -11,7 +11,9 @@ import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
 
 const schedulePrefix = 'ai_usage.export_schedule.';
-const reportKey = (userId: string) => 'ai_usage.scheduled_report.' + userId;
+const reportPrefix = 'ai_usage.scheduled_report.v1.';
+const reportKey = (userId: string) => reportPrefix + userId;
+const reportFileSchema = z.object({ csv: z.string().min(1), expiresAt: z.iso.datetime() });
 const scheduleKey = (userId: string) => schedulePrefix + userId;
 const scheduleSchema = z.strictObject({
   version: z.uuid(), userId: z.string().min(1), databaseId: z.string().min(1),
@@ -52,7 +54,7 @@ function scheduleAccessError() {
 
 function clearSchedule(db: NewsroomDatabase, userId: string) {
   db.setMeta(scheduleKey(userId), '');
-  db.setMeta(reportKey(userId), '');
+  db.setMeta(reportKey(userId), '{}');
 }
 
 function viewSchedule(schedule: StoredSchedule, retentionFloor: number | null): AiUsageExportSchedule {
@@ -83,7 +85,7 @@ export function changeAiUsageExportSchedule(
     stationId: scope.stationId, departmentId: scope.departmentId, lastReport: null,
   };
   db.setMeta(key, JSON.stringify(schedule));
-  db.setMeta(reportKey(scope.userId), '');
+  db.setMeta(reportKey(scope.userId), '{}');
   return viewSchedule(schedule, scope.retentionFloor);
 }
 
@@ -103,9 +105,17 @@ export function readLatestAiUsageExport(db: NewsroomDatabase, auth: AuthContext)
     const schedule = parseSchedule(db.getMeta(scheduleKey(scope.userId)));
     if (!schedule || !matchesScope(schedule, scope)) return null;
     const report = viewSchedule(schedule, scope.retentionFloor).lastReport;
-    const csv = report && db.getMeta(reportKey(scope.userId));
-    return report && csv ? { ...report, csv } : null;
+    const storedFile = report && db.getMeta(reportKey(scope.userId));
+    if (!report || !storedFile) return null;
+    try {
+      const file = reportFileSchema.safeParse(JSON.parse(storedFile));
+      return file.success ? { ...report, csv: file.data.csv } : null;
+    } catch { return null; }
   });
+}
+
+export function pruneAiUsageExportFiles(db: NewsroomDatabase, coverageFloor: number) {
+  db.pruneExpiringMetadata(reportPrefix, new Date(coverageFloor).toISOString());
 }
 
 function completedPeriod(cadence: AiUsageExportCadence, now: number) {
@@ -141,7 +151,9 @@ export function commitAiUsageExport(db: NewsroomDatabase, work: AiUsageExportCom
         (scope.retentionFloor !== null && Date.parse(from) < scope.retentionFloor)) return false;
     schedule.lastReport = { from, until, generatedAt: new Date(work.now).toISOString() };
     db.setMeta(scheduleKey(schedule.userId), JSON.stringify(schedule));
-    db.setMeta(reportKey(schedule.userId), work.report.csv);
+    // The first day remains reportable while it equals the coverage floor.
+    const expiresAt = new Date(Date.parse(from) + UTC_DAY_MS).toISOString();
+    db.setMeta(reportKey(schedule.userId), JSON.stringify({ csv: work.report.csv, expiresAt }));
     return true;
   });
 }
