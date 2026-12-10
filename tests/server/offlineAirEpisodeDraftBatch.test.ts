@@ -115,3 +115,21 @@ it('cannot use a previous lease version after the same account renews it', async
   expect(db.getRow('episodes', episode.id)).toEqual(episode);
   expect((await post()).status).toBe(200);
 });
+
+
+it('reviews even one episode script against the exact version of its own lease', async () => {
+  const { db, episode, body, post, acquire } = await prepare();
+  const amendment = { ...body, segments: [body.segments[0]] };
+  const earlier = await acquire();
+  await acquire();
+  expect((await post({ ...amendment, lockV: earlier })).status).toBe(409);
+  expect(db.getRow('episodes', episode.id)).toEqual(episode);
+  expect((await post(amendment)).status).toBe(200);
+  const saved = db.getRow('episodes', episode.id)!;
+  expect(saved.v).toBe(episode.v + 1);
+  expect(saved.d).toEqual({
+    ...episode.d,
+    rundown: episode.d.rundown.map((segment: { id: string }) => segment.id === amendment.segments[0].segmentId
+      ? { ...segment, scriptText: amendment.segments[0].script } : segment),
+  });
+});

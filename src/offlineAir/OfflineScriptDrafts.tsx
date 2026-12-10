@@ -38,16 +38,16 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
   const [comparison, setComparison] = useState<{ current: RemoteDraftRow; reviewed: OfflineScriptDraft[] } | null>(null);
   const current = comparison?.current;
   const conflict = !!comparison && comparison.reviewed.some(local => local.baseV !== comparison.current.v);
-  const [batchApplied, setBatchApplied] = useState(false);
+  const [applied, setApplied] = useState<'single' | 'batch' | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  useEffect(() => { setText(draft?.script ?? plainText(segment.script)); setComparison(null); setConsent(false); setError(''); setSaved(false); setBatchApplied(false); }, [segmentId]);
+  useEffect(() => { setText(draft?.script ?? plainText(segment.script)); setComparison(null); setConsent(false); setError(''); setSaved(false); setApplied(null); }, [segmentId]);
   function invalidateComparison() {
     setComparison(null);
     setConsent(false);
-    setBatchApplied(false);
+    setApplied(null);
   }
   async function request(url: string, body?: unknown) {
     const response = await fetch(url, { cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body) } : {}) });
@@ -66,12 +66,13 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
     if (!comparison || !consent || conflict || oversized) return;
     const [first] = comparison.reviewed;
     const grouped = comparison.reviewed.length > 1;
-    const leaseScope = grouped ? { syncScope: { userId: packet.userId, dbId: packet.dbId } } : {};
+    const isEpisode = first.collection === 'episodes';
+    const syncScope = { userId: packet.userId, dbId: packet.dbId };
     setBusy(true); setError('');
     let lease: EntityRow | undefined;
     let local: ReturnType<typeof beginEpisodeApply> | undefined;
     try {
-      if (grouped) local = beginEpisodeApply(comparison.reviewed);
+      if (isEpisode) local = beginEpisodeApply(comparison.reviewed);
       await local?.assertCurrent();
       const lockId = `${first.collection}:${first.id}`;
       const me = await request('/api/v1/auth/me');
@@ -81,36 +82,36 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
       await local?.assertCurrent();
       if (bootstrap.dbId !== packet.dbId) throw new Error('تغيرت قاعدة البيانات');
       const existing = bootstrap.collections.editLocks.find((row: any) => row.id === lockId);
-      if (grouped && isLockActive(existing?.d)) {
+      if (isEpisode && isLockActive(existing?.d)) {
         throw new Error('الحلقة مفتوحة للتحرير في نافذة أو لدى زميل. أغلق التحرير هناك ثم أعد المقارنة.');
       }
-      if (!grouped && existing?.d.userId !== packet.userId && Date.parse(existing?.d.expiresAt || '') > Date.now()) throw new Error('المادة قيد التحرير لدى زميل؛ لم يتم الاستيلاء على قفله');
-      const locks = await request('/api/v1/data/sync', { ...leaseScope, ops: [{
+      if (!isEpisode && existing?.d.userId !== packet.userId && Date.parse(existing?.d.expiresAt || '') > Date.now()) throw new Error('المادة قيد التحرير لدى زميل؛ لم يتم الاستيلاء على قفله');
+      const locks = await request('/api/v1/data/sync', { syncScope, ops: [{
         c: 'editLocks', op: 'upsert', id: lockId,
-        ...(grouped ? { baseV: existing?.v ?? 0 } : existing ? { baseV: existing.v } : {}),
+        ...(isEpisode ? { baseV: existing?.v ?? 0 } : existing ? { baseV: existing.v } : {}),
         d: { id: lockId, collection: first.collection, entityId: first.id, heartbeat: Date.now() },
       }] });
       const acquired = locks.results?.[0];
       if (!acquired?.ok) throw new Error(acquired?.message || 'تعذر الحصول على قفل التحرير');
       const returned = acquired.row;
-      if (!returned || returned.id !== lockId || returned.d?.userId !== packet.userId || !Number.isSafeInteger(returned.v)) {
+      if (locks.dbId !== packet.dbId || !returned || returned.id !== lockId || returned.d?.userId !== packet.userId || !Number.isSafeInteger(returned.v)) {
         throw new Error('لم يؤكد الخادم قفل التحرير');
       }
       lease = returned;
       await local?.assertCurrent();
-      const change = grouped ? {
+      const change = isEpisode ? {
         collection: first.collection, id: first.id, baseV: first.baseV, lockV: lease!.v,
         segments: comparison.reviewed.map(({ segmentId, script }) => ({ segmentId, script })),
       } : first;
       await request('/api/v1/air-offline/apply-draft', { ...change, userId: packet.userId, dbId: packet.dbId });
       invalidateComparison();
-      setBatchApplied(grouped);
-      setSaved(!grouped);
-    } catch (error: any) { setError(error.message); if (grouped) setConsent(false); }
+      setApplied(grouped ? 'batch' : 'single');
+      setSaved(false);
+    } catch (error: any) { setError(error.message); if (isEpisode) setConsent(false); }
     finally {
       try {
         if (lease) {
-          const release = await request('/api/v1/data/sync', { ...leaseScope, ops: [{ c: 'editLocks', op: 'delete', id: lease.id, baseV: lease.v }] });
+          const release = await request('/api/v1/data/sync', { syncScope, ops: [{ c: 'editLocks', op: 'delete', id: lease.id, baseV: lease.v }] });
           if (!release.results?.[0]?.ok) throw new Error();
         }
       } catch {
@@ -145,7 +146,8 @@ export function OfflineScriptDrafts({ packet, segmentId, drafts, beginEpisodeApp
       finally { setBusy(false); }
     }}>استعادة النص المنزّل</button>
     {saved && <p role="status">حُفظ النص دون نشره تلقائياً</p>}
-    {batchApplied && <p role="status">طُبقت مسودات الحلقة على الخادم دون اعتماد أو بث.</p>}
+    {applied === 'single' && <p role="status">طُبقت المسودة على الخادم.</p>}
+    {applied === 'batch' && <p role="status">طُبقت مسودات الحلقة على الخادم دون اعتماد أو بث.</p>}
     {oversized && <p role="alert">هناك أكثر من {OFFLINE_EPISODE_DRAFT_LIMIT} مسودة. لن يُطبّق جزء منها وحده. صدّر نسخة مشفرة لحفظها قبل متابعة المراجعة.</p>}
     {candidates.length > 0 && <button disabled={busy || oversized || (draft ? text !== draft.script : text !== plainText(segment.script))} onClick={() => void compare()}>
       {batch ? 'مقارنة مسودات الحلقة' : 'مقارنة نسخة الخادم'}

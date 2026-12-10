@@ -6,6 +6,8 @@ const demoEmail = (id: string) => INITIAL_USERS.find(user => user.id === id)!.em
 
 for (const [scenario, title] of [
   ['apply', 'reopens and applies two offline episode drafts with one confirmation'],
+  ['apply-single', 'applies one reviewed episode script through the same scoped lease'],
+  ['same-account-lock-single', 'one offline script cannot borrow a lease held by another same-account editor'],
   ['peer', 'keeps two reopened episode drafts if a colleague edited one'],
   ['same-account-lock', 'does not renew or release an active lease belonging to another same-account editor'],
   ['logout', 'does not submit a reviewed group after local logout during a pending preflight'],
@@ -13,7 +15,9 @@ for (const [scenario, title] of [
 ] as const) {
   test(title, async ({ browser }) => {
     const competingEdit = scenario === 'peer';
-    const admin = await signIn(browser, demoEmail('usr-1'));
+    const single = scenario === 'apply-single' || scenario === 'same-account-lock-single';
+    const applying = scenario === 'apply' || scenario === 'apply-single';
+    const admin = await signIn(browser, demoEmail('usr-1'), single ? { viewport: { width: 390, height: 844 } } : undefined);
     let peer: Awaited<ReturnType<typeof signIn>> | undefined;
     const { page } = admin;
     const writeHeaders = { 'X-NRCS-Client': 'web' };
@@ -44,7 +48,7 @@ for (const [scenario, title] of [
       };
       const segmentPicker = page.getByLabel('الفقرة المعروضة', { exact: true });
       const textField = page.getByLabel('النص المحلي', { exact: true });
-      const localScripts = competingEdit
+      const localScripts = single ? ['مسودة فقرة واحدة بدون اتصال'] : competingEdit
         ? ['مقدمة محلية بقيت في الجهاز', 'تقرير محلي بقي في الجهاز']
         : ['مسودة المقدمة بدون اتصال', 'مسودة التقرير بدون اتصال'];
       await unlock();
@@ -71,19 +75,27 @@ for (const [scenario, title] of [
         expect((await res.json()).results[0].ok).toBe(true);
       }
       await page.context().setOffline(false);
-      const compare = page.getByRole('button', { name: 'مقارنة مسودات الحلقة', exact: true });
+      const compare = page.getByRole('button', { name: single ? 'مقارنة نسخة الخادم' : 'مقارنة مسودات الحلقة', exact: true });
       await expect(compare).toBeVisible({ timeout: 5_000 });
       await compare.click();
       const review = page.getByRole('region', { name: 'مقارنة مسودات الحلقة', exact: true });
-      const apply = page.getByRole('button', { name: 'تطبيق مسودات الحلقة', exact: true });
-      await expect(review.getByRole('article')).toHaveCount(2);
-      for (const [index, text] of localScripts.entries()) {
-        await expect(review.getByRole('article').nth(index).locator('pre').first()).toHaveText(text);
+      const apply = page.getByRole('button', { name: single ? 'تطبيق على الخادم' : 'تطبيق مسودات الحلقة', exact: true });
+      const consent = page.getByRole('checkbox', {
+        name: single ? 'أوافق على تطبيق المسودة بعد المقارنة' : 'أوافق على تطبيق مسودات الحلقة بعد المقارنة',
+      });
+      if (single) {
+        await expect(page.getByRole('heading', { name: 'النص الحالي على الخادم' })).toBeVisible();
+        await expect(textField).toHaveValue(localScripts[0]);
+      } else {
+        await expect(review.getByRole('article')).toHaveCount(2);
+        for (const [index, text] of localScripts.entries()) {
+          await expect(review.getByRole('article').nth(index).locator('pre').first()).toHaveText(text);
+        }
       }
       if (competingEdit) {
         await expect(review.getByText(rivalText, { exact: true })).toBeVisible();
         await expect(apply).toHaveCount(0);
-      } else if (scenario === 'same-account-lock') {
+      } else if (scenario === 'same-account-lock' || scenario === 'same-account-lock-single') {
         const lockId = `episodes:${episode.id}`;
         const current = await page.request.post('/api/v1/data/sync', { headers: writeHeaders, data: { ops: [{
           c: 'editLocks', id: lockId, op: 'upsert', baseV: 0,
@@ -91,7 +103,7 @@ for (const [scenario, title] of [
         }] } });
         const held = (await current.json()).results[0];
         expect(held.ok).toBe(true);
-        await page.getByRole('checkbox', { name: 'أوافق على تطبيق مسودات الحلقة بعد المقارنة' }).check();
+        await consent.check();
         await apply.click();
         await expect(page.getByRole('alert').filter({ hasText: 'مفتوحة للتحرير' })).toBeVisible();
         expect((await data()).collections.editLocks.find((row: { id: string }) => row.id === lockId)).toEqual(held.row);
@@ -107,7 +119,7 @@ for (const [scenario, title] of [
         await page.route('**/api/v1/data', async route => {
           pending(); await unblock; await route.continue();
         }, { times: 1 });
-        await page.getByRole('checkbox', { name: 'أوافق على تطبيق مسودات الحلقة بعد المقارنة' }).check();
+        await consent.check();
         await apply.click();
         await routePaused;
         try {
@@ -136,7 +148,7 @@ for (const [scenario, title] of [
           }, opened.localRevision);
         }, { packetId: packet.packetId, segmentId: packet.show.segments[0].id, newer });
         await other.close();
-        await page.getByRole('checkbox', { name: 'أوافق على تطبيق مسودات الحلقة بعد المقارنة' }).check();
+        await consent.check();
         await apply.click();
         await expect(page.getByRole('alert').filter({ hasText: 'نافذة أخرى' })).toBeVisible();
         await textField.fill('محاولة كتابة قديمة');
@@ -148,12 +160,12 @@ for (const [scenario, title] of [
         await expect(textField).toHaveValue(newer);
       } else {
         await expect(apply).toBeDisabled();
-        const consent = page.getByRole('checkbox', { name: 'أوافق على تطبيق مسودات الحلقة بعد المقارنة' });
+
         await consent.check();
         await textField.fill('تعديل لاحق غير محفوظ');
-        await expect(review).toHaveCount(0);
+        await expect(apply).toHaveCount(0);
         await expect(compare).toBeDisabled();
-        await textField.fill(localScripts[1]);
+        await textField.fill(localScripts.at(-1)!);
         await compare.click();
         await expect(consent).not.toBeChecked();
         await consent.check();
@@ -164,7 +176,7 @@ for (const [scenario, title] of [
           if (payload.ops?.[0]?.c === 'editLocks') leaseRequests.push(payload);
         });
         await apply.click();
-        await expect(page.getByRole('status').filter({ hasText: 'طُبقت مسودات الحلقة' })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: single ? 'طُبقت المسودة على الخادم' : 'طُبقت مسودات الحلقة' })).toBeVisible();
         await expect.poll(() => leaseRequests.length).toBe(2);
         const scope = { userId: packet.userId, dbId: packet.dbId };
         expect(leaseRequests).toEqual([
@@ -174,10 +186,12 @@ for (const [scenario, title] of [
       }
       const after = await data();
       const saved = after.collections.episodes.find((row: { id: string }) => row.id === episode.id);
-      expect(saved.v).toBe(episode.v + (scenario === 'apply' || competingEdit ? 1 : 0));
-      expect(saved.d.rundown.slice(0, 2).map((segment: { scriptText: string }) => segment.scriptText))
-        .toEqual(scenario === 'apply' ? localScripts : competingEdit ? [episode.d.rundown[0].scriptText, rivalText]
-          : episode.d.rundown.slice(0, 2).map((segment: { scriptText: string }) => segment.scriptText));
+      expect(saved.v).toBe(episode.v + (applying || competingEdit ? 1 : 0));
+      const scripts = (row: typeof episode) => row.d.rundown.slice(0, 2).map((segment: { scriptText: string }) => segment.scriptText);
+      const expected = scripts(episode);
+      if (applying) localScripts.forEach((script, index) => { expected[index] = script; });
+      if (competingEdit) expected[1] = rivalText;
+      expect(scripts(saved)).toEqual(expected);
       expect(saved.d.status).toBe(episode.d.status);
       expect(after.collections.onAir).toEqual(before.collections.onAir);
     } finally {

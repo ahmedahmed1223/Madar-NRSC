@@ -12,7 +12,7 @@ const singleDraft = target.extend({ collection: z.enum(['episodes', 'bulletinSto
 const episodeBatch = target.extend({
   collection: z.literal('episodes'),
   lockV: z.number().int().positive(),
-  segments: z.array(segmentDraft.strict()).min(2).max(OFFLINE_EPISODE_DRAFT_LIMIT),
+  segments: z.array(segmentDraft.strict()).min(1).max(OFFLINE_EPISODE_DRAFT_LIMIT),
 }).strict().refine(batch => new Set(batch.segments.map(draft => draft.segmentId)).size === batch.segments.length);
 
 function replaceEpisodeScripts(rundown: unknown, drafts: Array<z.infer<typeof segmentDraft>>) {

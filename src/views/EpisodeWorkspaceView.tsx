@@ -22,7 +22,7 @@ import { ProductionAssignmentForm } from '../components/bulletins/AssignmentForm
 import { LongTextField } from '../components/common/TextSizeControls';
 import { bookingStatusOf, type Booking } from '../shared/planning';
 import { RbacService } from '../services/rbacService';
-import React, { useState, useRef, useEffect, useSyncExternalStore} from 'react';
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore} from 'react';
 import { CalendarPlus, ArrowRight, FileText, Clock, Tv, Save, X, Copy, Check, Lock, Edit2, Radio, Download } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
@@ -68,11 +68,14 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = (props)
   const [activeTab, setActiveTab] = useState<EpisodePreparationTab>('PLAN');
   const dbId = dataStore.workspaceDatabase(userId);
 
-  // Keep the existing parent lease lifecycle independent of this draft-only boundary.
+  const entryIsCurrent = useCallback(
+    () => !!openedEntry && dataStore.workspaceEntryScope(userId) === openedEntry,
+    [openedEntry, userId],
+  );
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
   const mayEditEpisode = can('episodes.edit');
   const lock = useEditLock('episodes', episode.id,
-    mayEditEpisode || can('rundown.edit') || can('rundown.reorder') || can('rundown.presenter_teleprompter'));
+    mayEditEpisode || can('rundown.edit') || can('rundown.reorder') || can('rundown.presenter_teleprompter'), entryIsCurrent);
 
   if (!entry || entry !== openedEntry || !dbId) {
     return (

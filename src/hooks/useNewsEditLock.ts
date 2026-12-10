@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { apiService } from '../services/api';
 import { authClient } from '../services/authClient';
 import { dataStore } from '../services/dataStore';
@@ -8,6 +8,7 @@ import { EDIT_LOCK_TTL_MS, EditLock, EditLockTarget, isLockActive, isOwnLock, lo
 export type EditLockStatus = 'none' | 'acquiring' | 'held' | 'locked';
 
 const HEARTBEAT_MS = Math.floor(EDIT_LOCK_TTL_MS / 3);
+const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
 
 /**
  * Holds the edit lock on a story while the editor is open so colleagues cannot save over
@@ -26,14 +27,17 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
   const [status, setStatus] = useState<EditLockStatus>('none');
   const [holder, setHolder] = useState<EditLock | null>(null);
   const me = authClient.getSession()?.user.id;
+  const entry = useSyncExternalStore(subscribeWorkspace, () => me ? dataStore.workspaceEntryScope(me) : null, () => null);
+  const [leaseEntry, setLeaseEntry] = useState<string | null>(null);
   // Read-only: report a colleague's live lock (so the screen can say who is writing) without taking one.
   const [watched, setWatched] = useState<EditLock | null>(null);
   useEffect(() => {
-    if (enabled || !entityId) {
+    if (enabled || !entityId || !entry || (scopeIsCurrent && !scopeIsCurrent())) {
       setWatched(null);
       return;
     }
     const look = () => {
+      if (!me || dataStore.workspaceEntryScope(me) !== entry || (scopeIsCurrent && !scopeIsCurrent())) return;
       const lock = apiService.getEditLocks().find((l) => l.id === lockIdFor(collection, entityId));
       setWatched(lock && isLockActive(lock) && lock.userId !== me ? lock : null);
     };
@@ -46,48 +50,52 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       off();
       clearInterval(timer);
     };
-  }, [collection, entityId, enabled, me]);
+  }, [collection, entityId, enabled, entry, me, scopeIsCurrent]);
   const acquireRef = useRef<(explicit?: boolean) => Promise<void>>(async () => undefined);
   const pendingRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
+    setLeaseEntry(entry);
+    setHolder(null);
+    setStatus('none');
+    acquireRef.current = async () => undefined;
+    const dbId = me && dataStore.workspaceDatabase(me);
+    if (!newsId || !entry || !me || !dbId || (scopeIsCurrent && !scopeIsCurrent())) return;
+    const scope = { userId: me, dbId };
+    const inOrigin = () => authClient.getSession()?.user.id === me && dataStore.workspaceEntryScope(me) === entry &&
+      (!scopeIsCurrent || scopeIsCurrent());
     let held = false;
     let mayHoldLock = false;
-    const lockId = newsId ? lockIdFor(collection, newsId) : '';
+    const lockId = lockIdFor(collection, newsId);
     const rememberLock = () => {
       mayHoldLock = true;
-      if (!scopeIsCurrent) rememberHeldLock(lockId);
+      rememberHeldLock(lockId, scope);
     };
     let acquiring = false;
     let disposed = false;
-    setHolder(null);
-    if (!newsId) {
-      setStatus('none');
-      return;
-    }
     const acquire = (explicit = false) => {
-      if (disposed || acquiring) return pendingRef.current;
+      if (disposed || acquiring || !inOrigin()) return pendingRef.current;
       acquiring = true;
       const previous = pendingRef.current;
       const pending = (async () => {
         // Serialize lifecycles so a late release cannot clear the next editor's lease.
-        await previous;
-        if (disposed || (scopeIsCurrent && !scopeIsCurrent())) return;
-        setStatus('acquiring');
-        rememberLock(); // the server can grant it before the browser gets the reply
         try {
+          await previous;
+          if (disposed || !inOrigin()) return;
+          setStatus('acquiring');
+          rememberLock(); // the server can grant it before the browser gets the reply
           const lock = await apiService.acquireEditLock(collection, newsId, explicit);
-          if (disposed || (scopeIsCurrent && !scopeIsCurrent())) return;
+          if (disposed || !inOrigin()) return;
           held = !!lock && lock.userId === me && isLockActive(lock);
           // Losing the response leaves the lease's server state unknown, so keep its recovery record.
           if (!held && lock !== undefined) {
             mayHoldLock = false;
-            if (!scopeIsCurrent) forgetHeldLock(lockId);
+            forgetHeldLock(lockId, scope);
           }
           setHolder(held ? null : lock ?? null);
           setStatus(held ? 'held' : lock && (isLockActive(lock) || lock.revokedAt) ? 'locked' : 'none');
         } catch {
-          if (!disposed) setStatus('none');
+          if (!disposed && inOrigin()) setStatus('none');
         } finally {
           acquiring = false;
         }
@@ -97,7 +105,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
     };
     acquireRef.current = acquire;
     const evaluate = () => {
-      if (disposed || acquiring || (scopeIsCurrent && !scopeIsCurrent())) return;
+      if (disposed || acquiring || !inOrigin()) return;
       const lock = apiService.getEditLocks().find(l => l.id === lockId);
       if (lock?.revokedAt && lock.userId === me) {
         held = false;
@@ -145,14 +153,12 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       unsubscribe();
       // A request still in flight may be granted after the page is gone, so release then too;
       // this endpoint only removes a lock the server shows as ours.
-      // Scoped leases must never fall back to the unscoped unload/orphan path.
-      // If this editor's tab dies, its lease expires rather than deleting in another DB.
-      if (!mayHoldLock || scopeIsCurrent) return;
-      void apiService.releaseEditLockOnServer(collection, newsId);
+      if (!mayHoldLock || !inOrigin()) return;
+      void apiService.releaseLockIdOnServer(lockId, scope);
     };
     // pagehide runs only after navigation is accepted, unlike a cancellable beforeunload.
     const onRestore = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
+      if (!event.persisted || !inOrigin()) return;
       disposed = false;
       heartbeat = setInterval(renew, HEARTBEAT_MS);
       unsubscribe = subscribe();
@@ -167,23 +173,23 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       unsubscribe();
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('pageshow', onRestore);
-      if (!mayHoldLock) return;
-      // Queue the release now, even if the acquire is still in flight. A reopened editor can
-      // then queue its own acquisition, and an interrupted release still has a reload fallback.
-      void apiService.releaseEditLock(collection, newsId, scopeIsCurrent).then((released) => {
-        if (scopeIsCurrent) return;
-        if (!released || dataStore.hasPendingWrite('editLocks', lockId)) return;
+      if (!mayHoldLock || !inOrigin()) return;
+      // Queue the release even if acquisition is still in flight. Keep the reload
+      // recovery record until the same workspace confirms the lease is gone.
+      void apiService.releaseEditLock(collection, newsId, scope).then((released) => {
+        if (!released || !inOrigin() || dataStore.hasPendingWrite('editLocks', lockId)) return;
         const current = apiService.getEditLocks().find(l => l.id === lockId);
-        if (!isOwnLock(current, me)) forgetHeldLock(lockId);
+        if (!isOwnLock(current, me)) forgetHeldLock(lockId, scope);
       }).catch(() => undefined);
     };
-  }, [collection, newsId, me, scopeIsCurrent]);
+  }, [collection, newsId, entry, me, scopeIsCurrent]);
 
+  const current = !!entry && leaseEntry === entry && (!scopeIsCurrent || scopeIsCurrent());
   return {
-    status,
-    holder,
+    status: current ? status : 'none' as EditLockStatus,
+    holder: current ? holder : null,
     /** A colleague holding the lock while this screen only reads (no lock requested). */
-    readerSees: watched,
+    readerSees: current ? watched : null,
     /** Editors (news.edit_any) may take a story over from a colleague. */
     takeOver: () => acquireRef.current(true),
   };

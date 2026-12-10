@@ -14,6 +14,16 @@ test('script, brief and topic drafts recover only in the verified episode databa
     const bIdea = 'فكرة الخادم في مساحة ثانية';
     const drafts = { brief: 'ملخص محلي في أ فقط', script: 'سكريبت محلي في أ فقط', topic: 'محور محلي في أ فقط' };
     let b = false;
+    let changingWorkspace = false;
+    const staleLeaseWrites: unknown[] = [];
+    const recoveryScopes: unknown[] = [];
+    await page.route('**/api/v1/data/locks/release', async route => {
+      const body = route.request().postDataJSON();
+      if (!b) return route.continue();
+      recoveryScopes.push(body.syncScope ?? null);
+      // A lease sent with the originating identity is rejected by the replacement database.
+      await route.fulfill({ status: 409, json: { code: 'SYNC_SCOPE_MISMATCH' } });
+    });
     const writes: string[] = [];
     await page.route('**/api/v1/data/sync', async route => {
       const body = route.request().postDataJSON();
@@ -23,6 +33,7 @@ test('script, brief and topic drafts recover only in the verified episode databa
         await route.abort();
         return;
       }
+      if (changingWorkspace) staleLeaseWrites.push(body);
       if (body.syncScope?.dbId !== bId) return route.continue();
       const response = await route.fetch({ postData: { ...body, syncScope: { ...body.syncScope, dbId: original.dbId } } });
       await route.fulfill({ response, json: { ...(await response.json()), dbId: bId } });
@@ -78,7 +89,9 @@ test('script, brief and topic drafts recover only in the verified episode databa
       });
     }, { actor: actor.id, id });
 
+    await expect.poll(async () => (await read()).collections.editLocks.some((row: { id: string }) => row.id === 'episodes:' + id)).toBe(true);
     b = true;
+    changingWorkspace = true;
     const refreshed = page.waitForResponse(async response =>
       response.url().endsWith('/api/v1/data') && response.ok() && (await response.json()).dbId === bId);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -86,6 +99,10 @@ test('script, brief and topic drafts recover only in the verified episode databa
     await expect(page.locator('#intro-script-textarea')).toHaveCount(0);
     await refreshed;
     await page.getByRole('button', { name: 'العودة لقائمة الحلقات', exact: true }).click();
+    await page.reload();
+    await expect.poll(() => recoveryScopes).toEqual([{ userId: actor.id, dbId: original.dbId }]);
+    expect(staleLeaseWrites).toEqual([]);
+    changingWorkspace = false;
     await open();
     await expect(await brief()).toHaveValue(bIdea);
     await expect(await topic()).toHaveValue('');

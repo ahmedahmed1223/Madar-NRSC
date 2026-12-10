@@ -710,6 +710,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.post('/api/v1/data/locks/release', requireAuth, async (req, res) => {
     const id = req.body?.id;
     if (typeof id !== 'string' || !parseEditLockId(id)) throw new HttpError(400, 'معرّف القفل غير صالح');
+    const syncScope = req.body?.syncScope;
+    if (syncScope !== undefined && (syncScope?.userId !== req.auth!.user.id || syncScope?.dbId !== db.dbId)) {
+      throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات.', 'SYNC_SCOPE_MISMATCH');
+    }
     const released = await sync.runBusiness(req.auth!, { kind: 'releaseEditLock', input: { id } }, req.ip);
     res.json({ success: true, released });
   });

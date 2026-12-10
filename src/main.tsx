@@ -18,7 +18,7 @@ if (!externalIntake) {
 }
 
 // Locks the previous page in this tab held when it reloaded (an editor still open takes it again).
-if (!externalIntake) takeOrphanedLocks().forEach((id) => apiService.releaseLockIdOnServer(id));
+if (!externalIntake) takeOrphanedLocks().forEach(({ id, scope }) => apiService.releaseLockIdOnServer(id, scope));
 
 // Pictures that fail to load (dead links, offline hosts) are hidden instead of showing a broken icon.
 document.addEventListener(

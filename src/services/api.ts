@@ -37,6 +37,7 @@ import {
 } from '../types';
 
 import { dataStore } from './dataStore';
+import type { SyncScope } from './dataSyncOutbox';
 import { authClient } from './authClient';
 import { apiFetch } from './http';
 import { newId } from '../shared/ids';
@@ -823,18 +824,14 @@ export class ApiService {
    * Asks the server to drop the lock if, and only if, this user holds it. Works while the page is
    * unloading (keepalive) and before the local data has loaded, when the store cannot write yet.
    */
-  static releaseEditLockOnServer(collection: EditLockTarget, entityId: string): Promise<boolean> {
-    return this.releaseLockIdOnServer(lockIdFor(collection, entityId));
-  }
-
-  static async releaseLockIdOnServer(id: string): Promise<boolean> {
+  static async releaseLockIdOnServer(id: string, syncScope: SyncScope): Promise<boolean> {
     try {
       const response = await fetch('/api/v1/data/locks/release', {
         method: 'POST',
         keepalive: true,
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ id, syncScope }),
       });
       return response.ok;
     } catch {
@@ -842,15 +839,16 @@ export class ApiService {
     }
   }
 
-  static async releaseEditLock(collection: EditLockTarget, entityId: string, scopeIsCurrent?: () => boolean): Promise<boolean> {
-    if (scopeIsCurrent && !scopeIsCurrent()) return false;
+  static async releaseEditLock(collection: EditLockTarget, entityId: string, expectedScope?: SyncScope): Promise<boolean> {
+    const userId = authClient.getSession()?.user.id;
+    const dbId = userId && dataStore.workspaceDatabase(userId);
+    if (!userId || !dbId || (expectedScope && (expectedScope.userId !== userId || expectedScope.dbId !== dbId))) return false;
     const id = lockIdFor(collection, entityId);
-    const me = authClient.getSession()?.user.id;
     const locks = this.getEditLocks();
     const lock = locks.find((l) => l.id === id);
-    // The store may not have received our lease yet. The direct endpoint checks the owner.
-    if (!lock) return scopeIsCurrent ? false : this.releaseLockIdOnServer(id);
-    if (lock.revokedAt || !isOwnLock(lock, me)) return true;
+    // The store may not have received our lease yet. The direct endpoint checks scope and owner.
+    if (!lock) return this.releaseLockIdOnServer(id, { userId, dbId });
+    if (lock.revokedAt || !isOwnLock(lock, userId)) return true;
     setStored(COLLECTIONS.editLocks.storageKey, locks.filter((l) => l.id !== id));
     void dataStore.flush();
     return (await dataStore.awaitWrite('editLocks', id)).ok;
