@@ -105,3 +105,23 @@ it('gives a pending save priority without giving an expired search permission to
   anotherDone();
   assert.equal(await ready, true);
 });
+
+it('ends provisional write priority when synchronous admission rejects without a response event', async () => {
+  const gate = createTaskSearchSaveGate();
+  const deadlineAt = performance.now() + 1_000;
+  assert.throws(() => gate.duringWriteAdmission(() => { throw new Error('rejected request'); }), /rejected request/);
+  assert.equal(await gate.waitUntilIdle(deadlineAt), true);
+});
+
+it('retains the actual save lease after provisional priority ends', async () => {
+  const gate = createTaskSearchSaveGate();
+  let finishSave!: () => void;
+  gate.duringWriteAdmission(() => { finishSave = gate.startWrite(); });
+  const cancelled = new AbortController();
+  const deadlineAt = performance.now() + 1_000;
+  const waiting = gate.waitUntilIdle(deadlineAt, cancelled.signal);
+  cancelled.abort();
+  assert.equal(await waiting, false);
+  finishSave();
+  assert.equal(await gate.waitUntilIdle(deadlineAt), true);
+});

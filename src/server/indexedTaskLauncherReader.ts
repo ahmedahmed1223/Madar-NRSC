@@ -7,18 +7,24 @@ export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
   let notifyIdle = () => {};
+  function startWrite() {
+    if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--pendingWrites === 0) {
+        notifyIdle();
+        idle = undefined;
+      }
+    };
+  }
   return {
-    startWrite() {
-      if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        if (--pendingWrites === 0) {
-          notifyIdle();
-          idle = undefined;
-        }
-      };
+    startWrite,
+    duringWriteAdmission(dispatch: () => void) {
+      const release = startWrite();
+      try { dispatch(); }
+      finally { release(); }
     },
     async waitUntilIdle(deadlineAt: number, signal?: AbortSignal) {
       while (idle && !signal?.aborted && performance.now() < deadlineAt) {

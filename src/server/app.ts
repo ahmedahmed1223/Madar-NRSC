@@ -272,15 +272,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   const indexedAuth = new WeakSet<AuthContext>();
   const searchSaveGate = config.experimentalAssignedTaskSearch && db.engine === 'postgresql'
     ? createTaskSearchSaveGate() : undefined;
-  if (searchSaveGate) app.post('/api/v1/data/sync', (req, res, next) => {
-    // The bounded JSON and CSRF checks already passed. Signal the writer before
-    // session lookups, and keep the separate write lease through a disconnected save.
-    if (parseCookies(req.headers.cookie)[SESSION_COOKIE]) {
-      const finish = searchSaveGate.startWrite();
-      res.once('finish', finish);
-      res.once('close', finish);
-    }
-    next();
+  if (searchSaveGate) app.post('/api/v1/data/sync', (req, _res, next) => {
+    const ops = req.body?.ops;
+    if (!Array.isArray(ops) || !ops.length || ops.length > MAX_OPS_PER_REQUEST) return next();
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return next();
+    // Provisional priority covers synchronous authentication and validation.
+    // Rejection cannot hold it through delivery of an error response. The accepted
+    // operation obtains its own lease before awaiting the write.
+    searchSaveGate.duringWriteAdmission(next);
   });
   let indexedAdmissions = 0;
   app.use('/api', async (req, res, next) => {
