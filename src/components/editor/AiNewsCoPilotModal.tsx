@@ -6,6 +6,11 @@ import { plainText } from '../../shared/newsWorkflow';
 import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { buildCopilotRequest, type AiEditorPatch } from '../../shared/aiReview';
+import { dataStore } from '../../services/dataStore';
+import {
+  askWorkspaceAssistant, currentWorkspaceAssistantScope, observeWorkspaceAssistantInvalidation,
+  workspaceAssistantAvailable, workspaceAssistantFailure, type WorkspaceAnswer,
+} from '../../services/workspaceAssistant';
 import { AiEditComparison } from './AiEditComparison';
 
 const TEXT_MODES = [
@@ -52,6 +57,8 @@ interface Props {
   initialMode?: Mode;
   onApplyChanges?: (data: EditorPatch) => void;
   getEditorRevision?: () => string | null;
+  readinessDraftId?: string;
+  readinessSavedAt?: string;
   onUseQuestion?: (question: string) => void;
 }
 
@@ -70,9 +77,95 @@ export function AiNewsCoPilotModal({ isOpen, ...props }: Props) {
   return isOpen ? <OpenCopilot {...props} /> : null;
 }
 
+type ReadinessAnswer = Extract<WorkspaceAnswer, { kind: 'editorial-draft-pre-review' }>;
+const staleReadiness = 'تغيّرت نسخة المسودة. أعد فتح النسخة المحفوظة ثم حاول مجددًا.';
+
+function readinessRevision(id: string, savedAt: string | undefined) {
+  const scope = currentWorkspaceAssistantScope();
+  const row = dataStore.confirmedRow('news', id);
+  if (!savedAt || !scope || !row || row.d.deletedAt || row.d.status !== 'DRAFT' || row.d.updatedAt !== savedAt) return null;
+  return { userId: scope.userId, dbId: scope.dbId, version: row.v };
+}
+
+function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) {
+  const request = useRef<AbortController | null>(null);
+  const [pinned] = useState(() => readinessRevision(id, savedAt));
+  const isCurrent = () => {
+    const latest = readinessRevision(id, savedAt);
+    return !!pinned && latest?.version === pinned.version && latest.userId === pinned.userId && latest.dbId === pinned.dbId;
+  };
+  const [available, setAvailable] = useState(false);
+  const [answer, setAnswer] = useState<ReadinessAnswer | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const capability = new AbortController();
+    void workspaceAssistantAvailable(capability.signal).then(enabled => {
+      if (!capability.signal.aborted) setAvailable(enabled);
+    });
+    const invalidate = () => {
+      request.current?.abort();
+      request.current = null;
+      setAnswer(null);
+      setBusy(false);
+      setError('');
+    };
+    const stop = observeWorkspaceAssistantInvalidation(listener => dataStore.subscribe(listener), invalidate);
+    window.addEventListener('offline', invalidate);
+    return () => {
+      capability.abort();
+      request.current?.abort();
+      stop();
+      window.removeEventListener('offline', invalidate);
+    };
+  }, []);
+  async function check() {
+    if (!pinned || !isCurrent() || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setAnswer(null);
+    setError('');
+    setBusy(true);
+    try {
+      const result = await askWorkspaceAssistant('ما الذي ينقص المسودة قبل المراجعة', { newsId: id }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!isCurrent() || result.kind !== 'editorial-draft-pre-review' || result.sources.length !== 1 ||
+        result.sources[0].id !== id || result.sources[0].revision !== pinned.version) {
+        setError(staleReadiness);
+        return;
+      }
+      setAnswer(result);
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setError(workspaceAssistantFailure(cause) === 'stale' ? staleReadiness : 'المسودة غير متاحة للفحص الآن.');
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  if (!available || !isCurrent()) return null;
+  return <section className={resultPanel} aria-label="فحص ما قبل المراجعة">
+    <p className="text-sm text-slate-700">يفحص شروط النسخة المحفوظة داخل مدار دون إرسالها إلى مزوّد. لا يغيّر المسودة أو حالتها.</p>
+    <button type="button" className={control} disabled={busy} onClick={() => void check()}>
+      {busy ? 'جارٍ فحص المسودة…' : 'فحص المسودة المحفوظة'}
+    </button>
+    {error && <p role="status" className="text-sm text-amber-800">{error}</p>}
+    {answer && <div role="status" className="space-y-1 text-sm text-slate-700">
+      <p className="font-semibold">{answer.message}</p>
+      {!answer.transitionPermitted && <p>حسابك غير مخوّل بإرسال هذه المسودة إلى المراجعة.</p>}
+      <p>{answer.limitation}</p>
+      <p>النسخة المحفوظة: {answer.sources[0].revision}</p>
+    </div>}
+  </section>;
+}
+
 function OpenCopilot({
   onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
   initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, getEditorRevision,
+  readinessDraftId, readinessSavedAt,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
@@ -191,6 +284,8 @@ function OpenCopilot({
 
   return <Modal isOpen onClose={onClose} title={planningOnly ? 'المساعد الذكي لإعداد الحلقة' : 'المساعد التحريري الذكي لغرفة الأخبار'} maxWidth="2xl">
     <div className="space-y-4">
+      {!planningOnly && readinessDraftId && <SavedDraftReadiness key={JSON.stringify([readinessDraftId, readinessSavedAt])}
+        id={readinessDraftId} savedAt={readinessSavedAt} />}
       <div className="flex flex-wrap gap-2" role="group" aria-label="خيارات المساعد">
         {(planningOnly ? PLANNING_MODES : [...TEXT_MODES, ...PLANNING_MODES]).map(option =>
           <button key={option.id} type="button" disabled={busy} aria-pressed={mode === option.id} className={mode === option.id ? action : control}
