@@ -58,6 +58,8 @@ jobs:
           npm test -- tests/server/twoEditorStaleTaskWrites.test.ts
           tests/server/databaseDestructiveOperations.test.ts tests/server/moduleAccess.test.ts
           tests/server/aiCopilotRoutes.test.ts tests/server/googleAiAccount.test.ts
+          tests/server/aiCredentialVault.test.ts tests/server/aiProviderCatalogRoutes.test.ts
+          tests/server/aiOpenAiConnectionCheck.test.ts tests/server/cardPartialReview.test.ts
       - name: Full suite with real PostgreSQL fixtures
         env:
           TEST_DATABASE_ENGINE: postgresql

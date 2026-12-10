@@ -78,9 +78,12 @@ async function runFile(file, index, distDir) {
   const specName = path.basename(file, '.spec.ts');
   const suffix = String(index + 1).padStart(3, '0') + '-' + specName;
   const featureEnv = featuresBySpec[specName] ?? {};
+  const vaultFixture = specName === 'ai-provider-catalog' && process.env.E2E_AI_VAULT_WRITE === 'true'
+    ? { AI_PROVIDER_CATALOG_ENABLED: 'true', STORED_SECRETS_KEY: randomBytes(32).toString('hex') }
+    : {};
   // The temporary directory isolates SQLite. Its paired database fixture needs its own PostgreSQL namespace.
   const postgresEnv = process.env.POSTGRES_URL ? { POSTGRES_SCHEMA: 'madar_e2e_' + randomBytes(10).toString('hex') } : {};
-  const env = { ...process.env, ...featureEnv, ...postgresEnv, E2E_PORT: String(port), E2E_EXTERNAL_SERVER: 'true', E2E_OFFLINE_FIXTURE_READY: 'true',
+  const env = { ...process.env, ...featureEnv, ...vaultFixture, ...postgresEnv, E2E_PORT: String(port), E2E_EXTERNAL_SERVER: 'true', E2E_OFFLINE_FIXTURE_READY: 'true',
     E2E_TEST_DATA_DIR: dataDir, E2E_DIST_DIR: distDir, E2E_SPEC_FILE: file.replaceAll('\\', '/'),
     E2E_OUTPUT_DIR: path.join(outputRoot, suffix) };
   const server = run(['tests/e2e/server.mjs'], env);
