@@ -174,7 +174,7 @@ for (const width of [390, 1440]) {
       await windowField.fill(width === 390 ? '20' : '25');
       await settings.getByRole('button', { name: 'حفظ إعدادات التحرير', exact: true }).click();
       await expect.poll(async () =>
-        (await (await settings.request.get('/api/v1/data')).json()).collections.settings[0].d.editorialPublishing.draftTitleUndo
+        (await (await settings.request.get('/api/v1/data')).json()).collections.settings[0].d.editorialPublishing?.draftTitleUndo
       ).toEqual({ enabled: true, windowMinutes: width === 390 ? 20 : 25 });
 
       const text = 'يواصل فريق التحرير متابعة العمل ضمن تجربة الحفظ بعد مراجعة البيانات والتحقق من التفاصيل قبل التسليم.';
