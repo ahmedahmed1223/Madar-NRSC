@@ -1699,11 +1699,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         currentContent={content}
         getEditorRevision={() => {
           const actor = authClient.getSession()?.user;
-          const database = actor && dataStore.workspaceDatabase(actor.id);
-          if (!canEditContent || !canUseEditorialAi || newerVersionAvailable || !actor || actor.id !== currentUser.id || !database) return null;
+          const entry = actor && dataStore.workspaceEntryScope(actor.id);
+          if (!canEditContent || !canUseEditorialAi || newerVersionAvailable || !actor || actor.id !== currentUser.id || !entry) return null;
           const confirmed = newsItem?.id ? dataStore.confirmedRow('news', newsItem.id) : null;
           if (newsItem?.id && (!confirmed || confirmed.d?.deletedAt || confirmed.d?.updatedAt !== baseUpdatedAt)) return null;
-          return JSON.stringify([actor.id, currentUser.stationId, database, newsItem?.id ?? workspaceDraftId ?? 'new', confirmed?.v ?? 0]);
+          return JSON.stringify([actor.id, currentUser.stationId, entry, newsItem?.id ?? workspaceDraftId ?? 'new', confirmed?.v ?? 0]);
         }}
         readinessDraftId={canEditContent && canUseEditorialAi && !isDirty && !saving && !newerVersionAvailable &&
           newsItem?.status === 'DRAFT' ? newsItem.id : undefined}

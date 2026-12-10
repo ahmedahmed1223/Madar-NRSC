@@ -99,3 +99,89 @@ test('the episode copilot opens a question draft and treats guest names as sugge
     await expect(dialog).toHaveCount(0);
   } finally { await close(); }
 });
+
+
+for (const scenario of ['mobile-selection', 'desktop-selection', 'desktop-stale'] as const) {
+  test('television rewrite reviews independent fields and the originating revision: ' + scenario, async ({ browser }) => {
+    const mobile = scenario === 'mobile-selection';
+    const changesWhilePending = scenario === 'desktop-stale';
+    const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+      serviceWorkers: 'block', viewport: { width: mobile ? 390 : 1440, height: 900 },
+    });
+    const id = 'ais09-rewrite-' + scenario;
+    const headers = { 'X-NRCS-Client': 'web' };
+    const revised = { type: 'TV_REWRITE', title: 'عنوان مقترح من المساعد', summary: 'ملخص مقترح من المساعد', content: '<p>وصلت ثلاث حافلات إلى المحطة.</p>' };
+    const readRow = async () => ((await (await page.request.get('/api/v1/data')).json()).collections.news)
+      .find((row: { id: string }) => row.id === id);
+    let answer!: () => void;
+    const responseGate = new Promise<void>(resolve => { answer = resolve; });
+    let requestReceived!: () => void;
+    const started = new Promise<void>(resolve => { requestReceived = resolve; });
+    try {
+      const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+      const title = 'العنوان الأصلي لمسودة الخبر';
+      const summary = 'الملخص الأصلي لمسودة الخبر';
+      const text = 'وصلت حافلتان إلى المحطة.';
+      const created = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
+        c: 'news', id, op: 'upsert', d: { id, authorId: user.id, status: 'DRAFT', title, summary, content: '<p>' + text + '</p>' },
+      }] } });
+      expect((await created.json()).results[0].ok).toBe(true);
+      const initial = await readRow();
+      await mockProviders(page);
+      await page.route('**/api/v1/ai/copilot', async route => {
+        requestReceived();
+        if (changesWhilePending) await responseGate;
+        await route.fulfill({ json: { success: true, data: revised } });
+      });
+      await page.goto('/news/' + id);
+      const body = page.getByRole('textbox', { name: 'محتوى الخبر', exact: true });
+      await expect(body).toHaveText(text);
+      const localText = text + ' وهذه إضافة محلية.';
+      if (changesWhilePending) await body.fill(localText);
+      await page.locator('summary').filter({ hasText: 'أدوات الخبر' }).click();
+      await page.getByRole('button', { name: 'المساعد الذكي', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' });
+      await dialog.getByRole('button', { name: 'توليد المقترحات', exact: true }).click();
+      await started;
+      if (changesWhilePending) {
+        const receivedRevision = page.waitForResponse(async response => {
+          if (!response.url().includes('/api/v1/data/changes?') || !response.ok()) return false;
+          const { changes } = await response.json();
+          return changes?.some((row: { c: string; id: string; v: number }) => row.c === 'news' && row.id === id && row.v > initial.v);
+        });
+        const outsideEdit = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
+          c: 'news', id, op: 'upsert', baseV: initial.v, d: { ...initial.d, locationName: 'مكان عدّله زميل' },
+        }] } });
+        expect((await outsideEdit.json()).results[0].ok).toBe(true);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await receivedRevision;
+        answer();
+        await expect(dialog.getByText('تغيّرت نسخة التحرير. أعد توليد المقترح للنسخة الحالية.')).toBeVisible();
+        await expect(dialog.getByRole('region', { name: 'المسودة التلفزيونية المقترحة' })).toHaveCount(0);
+        await expect(body).toHaveText(localText);
+        expect((await readRow()).v).toBe(initial.v + 1);
+        return;
+      }
+      const review = dialog.getByRole('region', { name: 'المسودة التلفزيونية المقترحة' });
+      const apply = review.getByRole('button', { name: 'إدراج الحقول المحددة' });
+      const fields = review.getByRole('group', { name: 'الحقول المقترحة للإدراج' });
+      await expect(fields.getByRole('checkbox')).toHaveCount(3);
+      await expect(apply).toBeDisabled();
+      await fields.getByRole('checkbox', { name: 'الملخص', exact: true }).focus();
+      await page.keyboard.press('Space');
+      await expect(fields.getByRole('checkbox', { name: 'الملخص', exact: true })).toBeChecked();
+      await expect(apply).toBeEnabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath('rewrite-review-' + scenario + '.png') });
+      await apply.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('#news-summary-textarea')).toHaveValue(revised.summary);
+      await expect(page.locator('#news-headline-input')).toHaveValue(title);
+      await expect(body).toHaveText(text);
+      expect(await readRow()).toEqual(initial);
+    } finally {
+      answer();
+      await close();
+    }
+  });
+}

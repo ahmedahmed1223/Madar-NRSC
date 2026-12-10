@@ -41,6 +41,14 @@ type Result =
   | { type: PlanningMode; suggestions: Suggestion[] };
 type EditorPatch = AiEditorPatch;
 
+const REWRITE_FIELDS = [
+  { field: 'title', label: 'العنوان' },
+  { field: 'summary', label: 'الملخص' },
+  { field: 'content', label: 'المتن' },
+] as const;
+type RewriteField = typeof REWRITE_FIELDS[number]['field'];
+const staleEdit = 'تغيّرت نسخة التحرير. أعد توليد المقترح للنسخة الحالية.';
+
 const PROVIDER_NAMES: Record<Provider, string> = { gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter' };
 const control = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 disabled:opacity-50';
 const action = 'min-h-11 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50 aria-disabled:opacity-50';
@@ -188,6 +196,7 @@ function OpenCopilot({
   const request = useRef<AbortController | null>(null);
   const [callCopilot] = useState(createCopilotCaller);
   const [chosenProof, setChosenProof] = useState<number[]>([]);
+  const [chosenRewrite, setChosenRewrite] = useState<RewriteField[]>([]);
   const revision = () => getEditorRevision ? getEditorRevision() : 'modal-local';
   const reviewRevision = useRef<string | null>(null);
   const snapshot = useRef({ title: '', shortTitle: '', summary: '', content: '' });
@@ -217,18 +226,31 @@ function OpenCopilot({
 
   useEffect(() => () => request.current?.abort(), []);
 
-  const clearResult = () => { setResult(null); setError(''); setCopyStatus(''); setVerifiedGuests(new Set()); setChosenProof([]); };
+  const clearResult = () => {
+    setResult(null);
+    setError('');
+    setCopyStatus('');
+    setVerifiedGuests(new Set());
+    setChosenProof([]);
+    setChosenRewrite([]);
+  };
 
   const generate = async () => {
     if (request.current || !canGenerate) return;
     clearResult();
+    const draftRevision = planning ? null : revision();
+    if (!planning && !draftRevision) {
+      setError(staleEdit);
+      return;
+    }
+    reviewRevision.current = draftRevision;
     snapshot.current = { title: currentTitle, shortTitle: currentShortTitle, summary: currentSummary, content: currentContent };
     const payload = buildCopilotRequest({ mode, provider, localOnly, ...(planning
       ? { title: briefTitle, content: brief }
       : { title: currentTitle, summary: currentSummary, content: currentContent, instruction, tone }) });
     if (!payload) {
       if (!isPlanning(mode)) {
-        reviewRevision.current = revision();
+
         const localAnswer = localResult(mode, currentTitle, currentSummary, currentContent, reviewRevision.current);
         if (!localAnswer) { setError('تعذر تدقيق هذه النسخة محليًا. تحقّق من سياق التحرير أو قلّل طول النص.'); return; }
         setResult(localAnswer);
@@ -245,6 +267,10 @@ function OpenCopilot({
       if (controller.signal.aborted) return;
       if (response.data?.type !== mode) throw new Error('تعذر قراءة المقترح');
       if (response.budget) setStatus(current => current ? { ...current, budget: response.budget } : current);
+      if (!planning && revision() !== draftRevision) {
+        setError(staleEdit);
+        return;
+      }
       setResult(response.data);
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -267,9 +293,18 @@ function OpenCopilot({
   );
   const selectedProofHtml = !stale && result?.type === 'LOCAL_PROOFREAD'
     ? result.review.apply(chosenProof, currentContent, revision()) : null;
-  const scopeChanged = result?.type === 'LOCAL_PROOFREAD' && revision() !== reviewRevision.current;
+  const scopeChanged = !!result && !('suggestions' in result) && revision() !== reviewRevision.current;
+  const rewriteOptions = result?.type === 'TV_REWRITE'
+    ? REWRITE_FIELDS.filter(({ field }) => result[field] && result[field] !== snapshot.current[field])
+    : [];
+  const applyUnavailable = !!stale || scopeChanged || !onApplyChanges;
   const apply = (patch: EditorPatch) => {
     if (stale || !onApplyChanges) return;
+    if (revision() !== reviewRevision.current) {
+      clearResult();
+      setError(staleEdit);
+      return;
+    }
     onApplyChanges(patch.content === undefined ? patch : { ...patch, content: sanitizeHtml(patch.content) });
     onClose();
   };
@@ -360,11 +395,27 @@ function OpenCopilot({
       {copyStatus && <p role="status" className="text-sm text-slate-600">{copyStatus}</p>}
       {local && result && <p className="text-sm text-amber-800">الناتج محلي ويعتمد على النص الموجود.</p>}
       {stale && <p role="status" className="text-sm text-amber-800">تغير النص في المحرر. أعد التوليد لتراجعه مع أحدث نسخة.</p>}
-      {result?.type === 'TV_REWRITE' && <section className={resultPanel} aria-label="المسودة التلفزيونية المقترحة">
+      {result?.type === 'TV_REWRITE' && !scopeChanged && <section className={resultPanel} aria-label="المسودة التلفزيونية المقترحة">
         <h3 className="font-bold">{result.title}</h3><p className="text-sm">{result.summary}</p>
-        <div className="rich-content text-sm" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.content) }} />
+        <div className="rich-content text-sm break-words" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.content) }} />
         <AiEditComparison before={snapshot.current} patch={result} />
-        <button type="button" className={action} disabled={!!stale || !onApplyChanges} onClick={() => apply({ title: result.title, summary: result.summary, content: result.content })}>استخدام في محرر الخبر</button>
+        {rewriteOptions.length > 0 ? <>
+          <fieldset className="flex flex-wrap gap-x-4 border-t border-slate-200 pt-2" disabled={applyUnavailable}>
+            <legend className="pe-2 text-sm font-bold text-slate-800">الحقول المقترحة للإدراج</legend>
+            {rewriteOptions.map(({ field, label }) => <label key={field} className="inline-flex min-h-11 items-center gap-2 text-sm text-slate-800">
+              <input type="checkbox" className="size-4 shrink-0 accent-blue-700" checked={chosenRewrite.includes(field)} onChange={event => {
+                const checked = event.target.checked;
+                setChosenRewrite(current => checked ? [...current, field] : current.filter(value => value !== field));
+              }} />
+              {label}
+            </label>)}
+          </fieldset>
+          <button type="button" className={action} disabled={applyUnavailable || !chosenRewrite.length} onClick={() => {
+            const patch: EditorPatch = {};
+            for (const { field } of rewriteOptions) if (chosenRewrite.includes(field)) patch[field] = result[field];
+            apply(patch);
+          }}>إدراج الحقول المحددة</button>
+        </> : <p role="status" className="text-sm text-slate-700">المقترح يطابق نص المحرر.</p>}
       </section>}
       {result?.type === 'HEADLINES' && <ul className="space-y-2">
         {result.headlines.map((headline, index) => <li key={index} className={resultPanel}>
@@ -372,7 +423,7 @@ function OpenCopilot({
           <AiEditComparison before={snapshot.current} patch={{ title: headline.title, shortTitle: headline.title }} />
           <div className="flex flex-wrap gap-2">
             <button type="button" className={control} onClick={() => void copy(headline.title)}>نسخ العنوان</button>
-            <button type="button" className={action} disabled={!!stale || !onApplyChanges} onClick={() => apply({ title: headline.title, shortTitle: headline.title })}>استخدام العنوان</button>
+            <button type="button" className={action} disabled={applyUnavailable} onClick={() => apply({ title: headline.title, shortTitle: headline.title })}>استخدام العنوان</button>
           </div>
         </li>)}
       </ul>}
@@ -380,7 +431,7 @@ function OpenCopilot({
         {[result.lead1, result.lead2].filter(Boolean).map((lead, index) => <li key={index} className={resultPanel}>
           <p className="text-sm">{lead}</p>
           <AiEditComparison before={snapshot.current} patch={{ summary: lead }} />
-          <button type="button" className={action} disabled={!!stale || !onApplyChanges} onClick={() => apply({ summary: lead })}>استخدام كملخص</button>
+          <button type="button" className={action} disabled={applyUnavailable} onClick={() => apply({ summary: lead })}>استخدام كملخص</button>
         </li>)}
       </ul>}
       {result?.type === 'LOCAL_PROOFREAD' && !stale && !scopeChanged && <section className={resultPanel} aria-label="تصحيحات التدقيق المحلي">
@@ -408,12 +459,12 @@ function OpenCopilot({
           ? 'لم تُعرض تصحيحات لأن تنسيق الاقتباسات غير واضح. راجع النص يدويًا.'
           : 'لم يظهر تصحيح محلي مقترح. هذا ليس تدقيقًا للأسماء أو صحة المعلومات.'}</p>}
       </section>}
-      {scopeChanged && !stale && <p role="status" className="text-sm text-amber-800">تغيّر نطاق التحرير. أعد التدقيق قبل استخدام التصحيحات.</p>}
+      {scopeChanged && !stale && <p role="status" className="text-sm text-amber-800">{staleEdit}</p>}
       {result?.type === 'PROOFREAD' && <section className={resultPanel} aria-label="نتيجة التدقيق">
         {result.notes.length > 0 && <ul className="list-disc ps-5 text-sm">{result.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>}
         <div className="rich-content text-sm" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.polishedContent) }} />
         <AiEditComparison before={snapshot.current} patch={{ content: result.polishedContent }} />
-        <button type="button" className={action} disabled={!!stale || !onApplyChanges || !plainText(result.polishedContent)} onClick={() => apply({ content: result.polishedContent })}>تطبيق النص المصوب</button>
+        <button type="button" className={action} disabled={applyUnavailable || !plainText(result.polishedContent)} onClick={() => apply({ content: result.polishedContent })}>تطبيق النص المصوب</button>
       </section>}
       {result && 'suggestions' in result && <section className="space-y-3" aria-label="المقترحات">
         <p className="text-sm text-amber-800">{result.type === 'GUESTS' ? 'تحقّق من الهوية والصفة الحالية من مصدر موثوق قبل نسخ الاقتراح أو إدراجه في دليل الضيوف.' : 'راجع كل مقترح تحريرياً قبل استخدامه.'}</p>
