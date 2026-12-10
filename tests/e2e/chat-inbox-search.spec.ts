@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
-import { dmChannel, messageEntryPath } from '../../src/shared/chat';
+import { dmChannel } from '../../src/shared/chat';
 
 test('mobile messaging organizes a conversation privately and searches its shared content', async ({ browser }, testInfo) => {
   const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
@@ -155,7 +155,9 @@ test('opens exact archived-window notifications and supports private pins, react
 
     // A different saved notification in the same thread still opens its exact earlier message.
     const nextOld = page.waitForResponse(http => http.url().includes('/api/v1/chat/entry/' + ids[1]) && http.request().method() === 'GET');
-    await page.goto(messageEntryPath(channel, ids[1]));
+    await page.getByRole('button', { name: /^الإشعارات/ }).click();
+    await page.getByRole('listitem').filter({ hasText: labels[1] }).getByRole('button', { name: /رسالة.*من/ }).click();
+    await expect(page).toHaveURL(new RegExp('/entry/' + ids[1] + '$'));
     expect((await nextOld).ok()).toBe(true);
     const second = page.locator('[data-chat-message="' + ids[1] + '"]');
     await second.getByRole('button', { name: 'إضافة تفاعل' }).click();

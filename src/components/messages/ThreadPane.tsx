@@ -169,9 +169,17 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const runningUploads = useRef(new Map<string, () => void>());
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const attachmentMenu = useRef<HTMLElement>(null);
+  const attachmentMenu = useRef<HTMLDetailsElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      const menu = attachmentMenu.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
   // With the keyboard open the conversation fits above it, and the newest message stays in view.
   const viewport = useThreadViewport(sectionRef, () =>
     requestAnimationFrame(() => {
@@ -557,24 +565,28 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         )}
         {stickersOpen && <StickerPicker onClose={() => {
           setStickersOpen(false);
-          attachmentMenu.current?.focus();
+          attachmentMenu.current?.querySelector('summary')?.focus();
         }} onSend={id => {
           setStickersOpen(false);
-          attachmentMenu.current?.focus();
+          attachmentMenu.current?.querySelector('summary')?.focus();
           void send(id);
         }} />}
         <div className="flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={e => addFiles(e.target.files)} />
-          <details className="relative shrink-0" onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-          }} onKeyDown={event => {
-            if (event.key === 'Escape' && event.currentTarget.open) {
+          <details ref={attachmentMenu} className="relative shrink-0" onKeyDown={event => {
+            const menu = event.currentTarget;
+            if (!menu.open) return;
+            if (event.key === 'Escape') {
               event.stopPropagation();
-              event.currentTarget.open = false;
-              event.currentTarget.querySelector('summary')?.focus();
+              menu.open = false;
+              menu.querySelector('summary')?.focus();
             }
+            // WebKit moves focus outside the menu during pointer presses on its buttons.
+            if (event.key === 'Tab') requestAnimationFrame(() => {
+              if (!menu.contains(document.activeElement)) menu.open = false;
+            });
           }}>
-            <summary ref={attachmentMenu} aria-label="مرفقات الرسالة" title="مرفقات الرسالة والملصقات"
+            <summary aria-label="مرفقات الرسالة" title="مرفقات الرسالة والملصقات"
               className="grid size-11 cursor-pointer list-none place-items-center rounded-lg text-slate-700 hover:bg-slate-50 focus-visible:outline-2">
               <Paperclip size={18} aria-hidden="true" />
             </summary>
