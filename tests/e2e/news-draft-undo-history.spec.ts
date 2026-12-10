@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, openSettingsSection, signIn } from './helpers';
 
 const web = { 'X-NRCS-Client': 'web' };
 const oldTitle = 'عنوان قبل تعديل المسودة';
@@ -152,6 +152,71 @@ for (const width of [390, 1440]) {
     } finally {
       release();
       await writer.close();
+    }
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`configures and applies a saved draft title restoration at ${width}px`, async ({ browser }) => {
+    const administrator = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 } });
+    const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
+    const { page } = writer;
+    const id = 'news-draft-restoration-' + width;
+    const previous = oldTitle + ' ' + width;
+    const edited = currentTitle + ' ' + width;
+    try {
+      const settings = administrator.page;
+      await openNav(settings, 'الإعدادات');
+      await openSettingsSection(settings, 'الأخبار والتحرير');
+      const undoSettings = settings.getByRole('group', { name: 'استعادة عنوان مسودة خبر' });
+      const windowField = undoSettings.getByRole('spinbutton', { name: 'مهلة الاستعادة بالدقائق' });
+      if (width === 390) await expect(windowField).toHaveValue('10');
+      await undoSettings.getByRole('checkbox', { name: /السماح لصاحب المسودة/ }).check();
+      await windowField.fill(width === 390 ? '20' : '25');
+      await settings.getByRole('button', { name: 'حفظ إعدادات التحرير', exact: true }).click();
+      await expect.poll(async () =>
+        (await (await settings.request.get('/api/v1/data')).json()).collections.settings[0].d.editorialPublishing.draftTitleUndo
+      ).toEqual({ enabled: true, windowMinutes: width === 390 ? 20 : 25 });
+
+      const actor = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;
+      const save = async (d: object, baseV?: number) => {
+        const response = await page.request.post('/api/v1/data/sync', { headers: web, data: {
+          ops: [{ c: 'news', id, op: 'upsert', d, baseV }],
+        } });
+        expect((await response.json()).results[0]).toMatchObject({ ok: true });
+      };
+      await save({ id, authorId: actor, title: previous, shortTitle: 'عنوان مختصر ثابت', slug: id,
+        content: '<p>نص ثابت بعد الاستعادة.</p>', summary: '', sourceId: '', categoryId: 'cat-1',
+        priority: 'NORMAL', status: 'DRAFT', keywords: [] });
+      const before = await readFixture(page, id);
+      await save({ ...before.d, title: edited }, before.v);
+      const saved = await readFixture(page, id);
+      await page.goto('/news/' + id);
+      const title = page.getByLabel(/العنوان الرئيسي للمادة الصحفية/);
+      await expect(title).toHaveValue(edited);
+      const dialog = page.getByRole('dialog', { name: 'سجل نسخ الخبر', exact: true });
+      const openHistory = page.getByRole('button', { name: 'سجل النسخ', exact: true }).filter({ visible: true });
+      if (width === 390 && !await openHistory.isVisible())
+        await page.locator('summary').filter({ hasText: 'إجراءات إضافية' }).click();
+      await openHistory.click();
+      await dialog.getByRole('button', { name: 'مراجعة استعادة العنوان', exact: true }).click();
+      const review = dialog.getByRole('region', { name: 'استعادة عنوان المسودة' });
+      await expect(review.getByText(previous, { exact: true })).toBeVisible();
+      await expect(review.getByText(edited, { exact: true })).toBeVisible();
+      expect(await readFixture(page, id)).toEqual(saved);
+
+      const confirm = review.getByRole('button', { name: 'تأكيد استعادة العنوان', exact: true });
+      await expect(confirm).toBeEnabled();
+      await confirm.focus();
+      await confirm.press('Enter');
+      await expect(dialog).toBeHidden();
+      await expect(title).toHaveValue(previous);
+      const restored = await readFixture(page, id);
+      expect(restored.v).toBe(saved.v + 1);
+      expect(restored.d).toMatchObject({ status: 'DRAFT', title: previous, content: saved.d.content });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    } finally {
+      await Promise.all([administrator.close(), writer.close()]);
     }
   });
 }
