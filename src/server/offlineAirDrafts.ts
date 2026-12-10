@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OFFLINE_EPISODE_DRAFT_LIMIT } from '../shared/offlineAir';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
@@ -10,7 +11,8 @@ const target = z.object({ id, baseV: z.number().int().positive(), userId: id, db
 const singleDraft = target.extend({ collection: z.enum(['episodes', 'bulletinStories']), ...segmentDraft.shape });
 const episodeBatch = target.extend({
   collection: z.literal('episodes'),
-  segments: z.array(segmentDraft.strict()).min(2).max(50),
+  lockV: z.number().int().positive(),
+  segments: z.array(segmentDraft.strict()).min(2).max(OFFLINE_EPISODE_DRAFT_LIMIT),
 }).strict().refine(batch => new Set(batch.segments.map(draft => draft.segmentId)).size === batch.segments.length);
 
 function replaceEpisodeScripts(rundown: unknown, drafts: Array<z.infer<typeof segmentDraft>>) {
@@ -47,8 +49,12 @@ export function applyOfflineDraft(db: NewsroomDatabase, sync: SyncService, auth:
   if ('segments' in value) db.serializeEditLock(lockId);
   const row = offlineDraftTarget(db, auth, value.collection, value.id);
   if (row.v !== value.baseV) throw new OfflineAirError(409, 'تغيرت المادة منذ تنزيل النسخة؛ قارن النسختين ولا تستبدل تعديل الزميل');
-  const lock = db.getRow('editLocks', lockId)?.d;
+  const lease = db.getRow('editLocks', lockId);
+  const lock = lease?.d;
   if (!lock || lock.userId !== auth.user.id || !(Date.parse(lock.expiresAt) > Date.now())) throw new OfflineAirError(409, 'يلزم قفل تحرير ساري تملكه');
+  if ('segments' in value && (lock.revokedAt || lease.v !== value.lockV)) {
+    throw new OfflineAirError(409, 'تغيّر قفل التحرير؛ لم تُطبّق مسودات الحلقة');
+  }
   const after = { ...row.d };
   if (value.collection === 'bulletinStories') {
     if (value.segmentId !== row.id) throw new OfflineAirError(400, 'القصة غير مطابقة');

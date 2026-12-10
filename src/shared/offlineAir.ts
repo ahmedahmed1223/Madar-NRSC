@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const OFFLINE_EPISODE_DRAFT_LIMIT = 50;
+
 const id = z.string().min(1).max(200);
 export const offlineAirPacketSchema = z.object({
   version: z.literal(1), packetId: id, dbId: id, userId: id,

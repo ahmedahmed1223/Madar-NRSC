@@ -22,13 +22,17 @@ async function prepare(actorId = 'usr-1') {
     collection: 'episodes', id: episode.id, baseV: episode.v, userId: actor.id, dbId: packet.dbId,
     segments: [{ segmentId: a.id, script: 'المقدمة المحررة محليًا' }, { segmentId: b.id, script: 'التقرير المحرر محليًا' }],
   };
-  const post = (value: unknown = body) => admin.post('/api/v1/air-offline/apply-draft').set('X-NRCS-Client', 'web').send(value as object);
+  let lockV = 1;
+  const post = (value: object = body) => admin.post('/api/v1/air-offline/apply-draft').set('X-NRCS-Client', 'web').send('segments' in value ? { lockV, ...value } : value);
   const lockId = `episodes:${episode.id}`;
   const acquire = async () => {
     const response = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
-      ops: [{ c: 'editLocks', id: lockId, op: 'upsert', d: { id: lockId, collection: 'episodes', entityId: episode.id, heartbeat: Date.now() } }],
+      ops: [{ c: 'editLocks', id: lockId, op: 'upsert', baseV: db.getRow('editLocks', lockId)?.v ?? 0,
+        d: { id: lockId, collection: 'episodes', entityId: episode.id, heartbeat: Date.now() } }],
     });
     expect(response.body.results[0].ok).toBe(true);
+    lockV = response.body.results[0].row.v;
+    return lockV;
   };
   return { db, episode, body, post, acquire };
 }
@@ -100,4 +104,14 @@ it('denies an actor who can still read but lost editing access before confirmati
   }, actor.p, null);
   expect((await post()).status).toBe(403);
   expect(db.getRow('episodes', episode.id)).toEqual(episode);
+});
+
+it('cannot use a previous lease version after the same account renews it', async () => {
+  const { db, episode, body, post, acquire } = await prepare();
+  const originalLease = await acquire();
+  const renewedLease = await acquire();
+  expect(renewedLease).toBeGreaterThan(originalLease);
+  expect((await post({ ...body, lockV: originalLease })).status).toBe(409);
+  expect(db.getRow('episodes', episode.id)).toEqual(episode);
+  expect((await post()).status).toBe(200);
 });
