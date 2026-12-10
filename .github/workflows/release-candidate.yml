@@ -7,6 +7,10 @@ on:
         description: Version of the candidate tag, for example 4.7.0
         type: string
         required: true
+      acceptance_evidence_commit:
+        description: Exact Git commit containing the 7.5.0 technical or full acceptance evidence and rehearsal state
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -20,8 +24,12 @@ concurrency:
 jobs:
   verify-and-build:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      artifact_status: ${{ steps.container.outputs.status }}
+      final_acceptance: ${{ steps.acceptance.outputs.final_acceptance }}
+      deployment_candidate_qualified: ${{ steps.acceptance.outputs.deployment_candidate_qualified }}
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -86,6 +94,37 @@ jobs:
             test "$conclusion" = success
           done
           echo "Verified tagged commit $sha"
+      - name: Verify technical acceptance and 7.5 deployment-candidate scope
+        id: acceptance
+        if: steps.release.outputs.version == '7.5.0'
+        env:
+          ACCEPTANCE_EVIDENCE_COMMIT: ${{ inputs.acceptance_evidence_commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ACCEPTANCE_EVIDENCE_COMMIT:-}" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "7.5.0 requires an immutable commit containing the candidate's acceptance evidence and rehearsal status." >&2
+            exit 1
+          fi
+          evidence_dir="$(mktemp -d)"
+          trap 'rm -f -- "$evidence_dir/inherited.json" "$evidence_dir/manifest.json"; rmdir -- "$evidence_dir"' EXIT
+          git show aa4bccc95edaf69a03092c6f5c1130cfecb1243e:docs/releases/7.4.0-scope.json >"$evidence_dir/inherited.json"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/contents/docs/releases/7.5.0-acceptance.json" \
+            -H 'Accept: application/vnd.github.raw+json' -f "ref=$ACCEPTANCE_EVIDENCE_COMMIT" >"$evidence_dir/manifest.json"
+          node scripts/check-7.5-traceability.mjs "$evidence_dir/inherited.json" \
+            docs/releases/7.5.0-backlog.md docs/MADAR-7.5.0-UNIVERSAL-SEARCH.md \
+            src/content/whatsNew.ts package.json "$(git rev-parse HEAD)" "$evidence_dir/manifest.json"
+          candidate_sha="$(git rev-parse HEAD)"
+          run_ids="$(jq -r '[.items[]?.evidence[]?.runs[]?, .postDeploymentRehearsal.checks[]?.evidence[]?.runs[]?] | .[] | select(.kind == "workflow") | .ref' "$evidence_dir/manifest.json" |
+            sed -nE 's@.*/actions/runs/([0-9]+)(/.*)?$@\1@p' | sort -un)"
+          for run_id in $run_ids; do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '[.head_sha,.conclusion] | @tsv')"
+            IFS=$'\t' read -r tested_sha conclusion <<<"$result"
+            if [[ "$tested_sha" != "$candidate_sha" || "$conclusion" != success ]]; then
+              echo "Acceptance workflow $run_id did not succeed on the candidate commit." >&2
+              exit 1
+            fi
+          done
       - run: npm ci
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
@@ -107,24 +146,68 @@ jobs:
           POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
+      - name: Editor and producer permissions on PostgreSQL 19
+        env:
+          POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+          DATABASE_ENGINE: postgresql
+          E2E_AI_VAULT_WRITE: 'true'
+        run: >-
+          node tests/e2e/run-isolated.mjs
+          ai-provider-catalog.spec.ts work-context-media-revocation.spec.ts editorial-ai.spec.ts episode-research-studio.spec.ts ai-admin-usage-report.spec.ts workspace-assistant.spec.ts
+          handover-session-expiry-recovery.spec.ts
+          --output=test-results/postgres-editorial
+      - name: WebKit offline work log and reconnect
+        run: >-
+          npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts
+          --grep 'remembered employee|prepares the workspace at sign-in'
       - run: npm run test:e2e:work-controls
       - name: Build the release container and verify persistent startup
         env:
+          GH_TOKEN: ${{ github.token }}
+          MADAR_REHEARSE_ROLLBACK: '1'
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: bash scripts/smoke-release-container.sh
       - name: Save tested container
+        id: container
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          FINAL_ACCEPTANCE: ${{ steps.acceptance.outputs.final_acceptance }}
+          RELEASE_TRACK: ${{ steps.acceptance.outputs.release_track }}
+          DEPLOYMENT_CANDIDATE_QUALIFIED: ${{ steps.acceptance.outputs.deployment_candidate_qualified }}
         run: |
           set -o pipefail
+          candidate_sha="$(git rev-parse HEAD)"
           docker save "madar-nrcs:$RELEASE_VERSION" | gzip > madar-container.tar.gz
           sha256sum madar-container.tar.gz > madar-container.tar.gz.sha256
+          artifact_sha="$(cut -d' ' -f1 madar-container.tar.gz.sha256)"
+          if [[ "$RELEASE_VERSION" == '7.5.0' ]]; then
+            # A build made by this workflow is never the artifact that was
+            # field-tested after update; keep it ineligible for final promotion.
+            state='deployment-candidate-not-final'
+          else
+            state='release-candidate-not-final'
+          fi
+          node -e 'const fs=require("node:fs");const [version,candidate,sha,state,scopeSatisfied,fieldPending,track]=process.argv.slice(1);fs.writeFileSync("madar-container-status.json",JSON.stringify({schemaVersion:1,version,candidate,artifactSha256:sha,status:state,releaseTrack:track||"full",finalAcceptance:false,sourceManifestAcceptanceGateSatisfied:scopeSatisfied==="true",sourceManifestFieldRehearsalPending:fieldPending==="true",requiredPostDeploymentChecks:state==="deployment-candidate-not-final"?["android-pwa-offline-sync","iphone-pwa-offline-sync","multi-station-newsroom-operational-rehearsal"]:[]},null,2)+"\n")' \
+            "$RELEASE_VERSION" "$candidate_sha" "$artifact_sha" "$state" "$FINAL_ACCEPTANCE" "$DEPLOYMENT_CANDIDATE_QUALIFIED" "$RELEASE_TRACK"
+          echo "status=$state" >> "$GITHUB_OUTPUT"
+          echo "artifact_label=$state" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Release artifact classification'
+            echo "- Container artifact: \`$state\`"
+            echo '- Final acceptance of this newly built container: **false**'
+            echo "- Release track: **${RELEASE_TRACK:-full}**"
+            echo "- Final-acceptance gate for the source manifest: **$FINAL_ACCEPTANCE**"
+            if [[ "$RELEASE_VERSION" == '7.5.0' ]]; then
+              echo '- Required post-update rehearsal: Android, iPhone, and two-station newsroom workflow'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: madar-${{ steps.release.outputs.tag }}-linux-container
+          name: madar-${{ steps.release.outputs.tag }}-${{ steps.container.outputs.artifact_label }}-linux-container
           path: |
             madar-container.tar.gz
             madar-container.tar.gz.sha256
+            madar-container-status.json
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

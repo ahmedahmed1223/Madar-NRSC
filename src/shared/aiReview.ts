@@ -2,7 +2,8 @@ import { plainText } from './newsWorkflow';
 import { wordDiff } from './textDiff';
 
 export type AiReviewMode = 'TV_REWRITE' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD' | 'IDEAS' | 'QUESTIONS' | 'GUESTS';
-export type AiProviderId = 'gemini' | 'openai' | 'openrouter';
+export type AiProviderId = 'gemini' | 'openai' | 'openrouter' | 'google-account';
+export type CopilotWorkspace = 'newsroom' | 'programmes';
 export type AiEditorPatch = { title?: string; shortTitle?: string; summary?: string; content?: string };
 
 interface RequestInput extends AiEditorPatch {

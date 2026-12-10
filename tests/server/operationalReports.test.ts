@@ -101,6 +101,9 @@ it("counts current production steps once per authorized card and track, never as
 		const old = new Date(Date.now() - 300 * 86400_000).toISOString();
 		const type = "c02-step-fixture";
 		const station = "c02-east";
+		const scopedType = "c02-private-step-type";
+		const scopedDepartment = "c02-private-step-department";
+		const scopedReason = "سبب تعطّل محفوظ للمحطة الأخرى";
 		const step = (
 			id: string,
 			status: string,
@@ -146,6 +149,15 @@ it("counts current production steps once per authorized card and track, never as
 			step("archive-station", "IN_PROGRESS", "removed"),
 			step("unknown-station", "IN_PROGRESS"),
 			step("wrong-dept", "TODO", station, "graphics"),
+			{
+				...step("private-station-step", "BLOCKED", "c02-west", scopedDepartment),
+				type: scopedType, blockedReason: scopedReason,
+			},
+			{
+				...step("private-programme-step", "BLOCKED", station, "c02-programme-department"),
+				executionTrack: "programmes", type: "c02-programme-execution-type",
+				blockedReason: "سبب خاص بمسار البرامج",
+			},
 		]);
 		card("c02-news-b", "NEWS", [step("shared-id", "IN_REVIEW", station)]);
 		card("c02-program-hidden-for-reporter", "PROGRAM", [
@@ -179,9 +191,9 @@ it("counts current production steps once per authorized card and track, never as
 		const admin = await loginAgent(server.app, "admin@akhbar.tv");
 		const summary =
 			"/api/v1/data/operational-summary?days=7&department=newsroom";
-		const limited = (await reporter.get(summary).expect(200)).body.data
-			.productionStages;
-		expect(limited).toEqual({
+		const scopedSummary = summary + "&category=step:" + type;
+		const limited = (await reporter.get(scopedSummary).expect(200)).body.data;
+		expect(limited.productionStages).toEqual({
 			unit: "production-steps",
 			tracks: [
 				{
@@ -194,6 +206,13 @@ it("counts current production steps once per authorized card and track, never as
 				},
 			],
 		});
+		expect(limited.summary).toMatchObject({
+			total: 2, completed: 0, categories: [{ name: `step:${type}`, count: 2 }],
+		});
+		expect(limited.categoryIds).not.toContain(`step:${scopedType}`);
+		expect(limited.categoryIds).not.toContain("step:c02-programme-execution-type");
+		expect(limited.departmentIds).not.toContain(scopedDepartment);
+		expect(limited.departmentIds).not.toContain("c02-programme-department");
 		const broad = (await admin.get(summary).expect(200)).body.data
 			.productionStages;
 		expect(broad.tracks).toEqual([
@@ -272,6 +291,29 @@ it("counts current production steps once per authorized card and track, never as
 			unit: "production-steps",
 			tracks: [],
 		});
+
+		// A shared card is still readable after its second station is removed. Its other station's
+		// reason, counts and search facets must disappear from the same authenticated session.
+		const updateStationLink = (linkedIds: string[]) => {
+			const current = db.getRow("settings", "singleton")!;
+			const stations = current.d.stations.map((item: { id: string }) =>
+				item.id === station ? { ...item, linkedIds } : item);
+			db.writeRow("settings", current.id, { ...current.d, stations }, current.p, null);
+		};
+		const privateSummary = `/api/v1/data/operational-summary?days=7&category=step:${scopedType}`;
+		updateStationLink(["c02-west"]);
+		const withScope = (await reporter.get(privateSummary).expect(200)).body.data;
+		expect(withScope.summary).toMatchObject({ total: 1, blockedReasons: [{ name: scopedReason, count: 1 }] });
+		expect(withScope.categoryIds).toContain(`step:${scopedType}`);
+		expect(withScope.departmentIds).toContain(scopedDepartment);
+		updateStationLink([]);
+		const revoked = (await reporter.get(privateSummary).expect(200)).body.data;
+		expect(revoked.summary).toMatchObject({ total: 0, blockedReasons: [], categories: [] });
+		expect(revoked.productionStages.tracks).toEqual([]);
+		expect(JSON.stringify(revoked)).not.toContain(scopedReason);
+		expect(revoked.categoryIds).not.toContain(`step:${scopedType}`);
+		expect(revoked.departmentIds).not.toContain(scopedDepartment);
+		expect((await reporter.get(scopedSummary).expect(200)).body.data.summary.total).toBe(2);
 	} finally {
 		server.close();
 	}

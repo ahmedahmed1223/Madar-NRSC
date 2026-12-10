@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { PostgresReadPool } from '../../src/server/postgres/readPool';
+import { PostgresReadPool, type AsyncReadSession } from '../../src/server/postgres/readPool';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
 import { initializePostgresSchema } from '../../src/server/postgres/schema';
 
@@ -33,6 +33,38 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('performs concurrent read-only Postgre
     await reader.close();
     writer.exec(`DROP SCHEMA "${schema}" CASCADE`);
     writer.close();
+  }
+});
+
+it.skipIf(!process.env.POSTGRES_TEST_URL)('rechecks read priority after a queued physical checkout', async () => {
+  const reader = new PostgresReadPool(process.env.POSTGRES_TEST_URL!, 'public', 1);
+  let releaseRead = () => {};
+  let observeRead = () => {};
+  const started = new Promise<void>(resolve => { observeRead = resolve; });
+  const blocked = new Promise<void>(resolve => { releaseRead = resolve; });
+  let saving = false;
+  const admit = vi.fn(async () => !saving);
+  const scan = vi.fn((session: AsyncReadSession) => session.all('SELECT 2 AS value'));
+  try {
+    const occupying = reader.read(async session => {
+      observeRead();
+      await blocked;
+      return session.all('SELECT 1 AS value');
+    });
+    await started;
+    const waiting = reader.read(scan, 1_000, admit);
+    expect(admit).not.toHaveBeenCalled();
+    saving = true;
+    releaseRead();
+    await expect(occupying).resolves.toEqual([{ value: 1 }]);
+    await expect(waiting).rejects.toThrow();
+    expect(admit).toHaveBeenCalledOnce();
+    expect(scan).not.toHaveBeenCalled();
+    saving = false;
+    await expect(reader.read(scan, 1_000, admit)).resolves.toEqual([{ value: 2 }]);
+  } finally {
+    releaseRead();
+    await reader.close();
   }
 });
 

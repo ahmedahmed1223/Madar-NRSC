@@ -1,5 +1,8 @@
-import { GoogleGenAI } from '@google/genai';
-import { AI_PROVIDERS, type AiProvider, type AppConfig } from './config';
+import { ApiError, GoogleGenAI } from '@google/genai';
+import { generateOpenAiCopilot } from './aiOpenAiCopilot';
+import { CopilotConnectorError, copilotHttpError, copilotTransportError } from './copilotConnectorResult';
+import { copilotMeasurement, measureCopilotResponse, type CopilotMeasurement } from './copilotMeasurement';
+import { AI_PROVIDERS, managedGeminiModelId, type AiProvider, type AppConfig } from './config';
 
 const PLANNING_MODES = ['IDEAS', 'QUESTIONS', 'GUESTS'] as const;
 export const COPILOT_MODES = ['TV_REWRITE', 'HEADLINES', 'ANCHOR_LEAD', 'PROOFREAD', 'BRIEF', ...PLANNING_MODES] as const;
@@ -79,41 +82,81 @@ export function canUseCopilot(mode: CopilotMode, can: (permission: string) => bo
   return canEditNews || (isPlanningMode(mode) && (can('episodes.edit') || can('episodes.create')));
 }
 
-export function getAiStatus(config: AppConfig) {
-  const providers = AI_PROVIDERS.filter((id) => config[id].apiKey).map((id) => ({ id, model: config[id].model }));
+export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiProvider[] = [], managedVaultProviders: readonly AiProvider[] = []) {
+  const providers = AI_PROVIDERS.filter(id => {
+    const vaultManaged=managedVaultProviders.includes(id)||Boolean(config.aiCopilotVaultProfiles[id]);
+    return vaultManaged?readyVaultProviders.includes(id):readyVaultProviders.includes(id)||Boolean(config[id].apiKey);
+  }).map(id => ({ id, model: config[id].model }));
   return {
     configured: providers.length > 0,
     model: config[config.defaultAiProvider ?? 'gemini'].model,
-    defaultProvider: config.defaultAiProvider,
+    defaultProvider: providers.some(item => item.id === config.defaultAiProvider) ? config.defaultAiProvider : null,
     providers,
   };
 }
 
-async function fetchProvider(endpoint: string, apiKey: string, body: object) {
+async function fetchProvider(endpoint: string, authHeaders: Record<string, string>, body: object) {
+  const request = JSON.stringify(body);
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  let receivedHeaders = false;
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'error',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+    return await measureCopilotResponse(async () => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: request,
+        redirect: 'error',
+        signal: deadline,
+      });
+      receivedHeaders = true;
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw copilotHttpError(response.status);
+      }
+      try { return await response.json(); }
+      catch (error) {
+        if (error instanceof SyntaxError) throw new CopilotConnectorError('provider-invalid');
+        throw error;
+      }
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('AI_UPSTREAM_ERROR');
-    }
-    return await response.json();
-  } catch {
-    throw new Error('AI_UPSTREAM_ERROR');
+  } catch (error) {
+    throw copilotTransportError(error, deadline, !receivedHeaders);
   }
 }
 
-async function generateText(provider: AiProvider, apiKey: string, model: string, prompt: string): Promise<unknown> {
+/** Managed keys use a fixed destination. The SDK can accept a deployment-wide base URL override. */
+type ObserveUsage = (measurement: CopilotMeasurement) => void;
+
+async function generateManagedGemini(apiKey: string, model: string, prompt: string, observe?: ObserveUsage,
+  projectId?: string): Promise<unknown> {
+  const id = managedGeminiModelId(model);
+  if (!id) throw new Error('AI_NOT_CONFIGURED');
+  const url = projectId
+    ? 'https://aiplatform.googleapis.com/v1/projects/' + encodeURIComponent(projectId) + '/locations/global/publishers/google/models/' + id + ':generateContent'
+    : 'https://generativelanguage.googleapis.com/v1beta/models/' + id + ':generateContent';
+  const headers: Record<string, string> = projectId ? { Authorization: 'Bearer ' + apiKey } : { 'x-goog-api-key': apiKey };
+  const { value: response, latencyMs } = await fetchProvider(url, headers, {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature: 0.6, maxOutputTokens: MAX_OUTPUT_TOKENS },
+  });
+  observe?.(copilotMeasurement('gemini', response?.usageMetadata, latencyMs));
+  const candidate = response?.candidates?.[0];
+  if (candidate?.finishReason !== 'STOP' || !Array.isArray(candidate.content?.parts)) return undefined;
+  return candidate.content.parts.filter((part: { text?: string; thought?: boolean } | null) =>
+    part && typeof part.text === 'string' && part.thought !== true).map((part: {text: string}) => part.text).join('');
+}
+
+async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: string, model: string,
+  prompt: string, managed: boolean, observe?: ObserveUsage,
+): Promise<unknown> {
   switch (provider) {
     case 'gemini': {
+      if (managed) return generateManagedGemini(apiKey, model, prompt, observe);
+      const deadline = AbortSignal.timeout(TIMEOUT_MS);
       try {
         const client = new GoogleGenAI({ apiKey });
-        const response = await client.models.generateContent({
+        const { value: response, latencyMs } = await measureCopilotResponse(() => client.models.generateContent({
           model,
           contents: prompt,
           config: {
@@ -121,30 +164,26 @@ async function generateText(provider: AiProvider, apiKey: string, model: string,
             temperature: 0.6,
             systemInstruction: SYSTEM_PROMPT,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
-            abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+            httpOptions: { retryOptions: { attempts: 1 } },
+            abortSignal: deadline,
           },
-        });
+        }));
+        observe?.(copilotMeasurement('gemini', response.usageMetadata, latencyMs));
         return response.text;
-      } catch {
-        throw new Error('AI_UPSTREAM_ERROR');
+      } catch (error) {
+        if (error instanceof ApiError && Number.isInteger(error.status) && error.status >= 400 && error.status <= 599) {
+          throw copilotHttpError(error.status);
+        }
+        throw copilotTransportError(error, deadline, false);
       }
     }
-    case 'openai': {
-      const response = await fetchProvider('https://api.openai.com/v1/responses', apiKey, {
-        model, instructions: SYSTEM_PROMPT, input: prompt, text: { format: { type: 'json_object' } },
-        max_output_tokens: MAX_OUTPUT_TOKENS, store: false,
-      });
-      if (response?.status !== 'completed' || !Array.isArray(response.output)) return undefined;
-      return response.output.flatMap((item) => item?.type === 'message' && Array.isArray(item.content) ? item.content : [])
-        .filter((part) => part?.type === 'output_text' && typeof part.text === 'string')
-        .map((part) => part.text).join('');
-    }
     case 'openrouter': {
-      const response = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', apiKey, {
+      const { value: response, latencyMs } = await fetchProvider('https://openrouter.ai/api/v1/chat/completions', { Authorization: 'Bearer ' + apiKey }, {
         model, messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
         response_format: { type: 'json_object' }, max_completion_tokens: MAX_OUTPUT_TOKENS,
         provider: { allow_fallbacks: false, require_parameters: true },
       });
+      observe?.(copilotMeasurement('openrouter', response?.usage, latencyMs));
       const choice = response?.choices?.[0];
       return choice?.finish_reason === 'stop' ? choice.message?.content : undefined;
     }
@@ -158,16 +197,26 @@ function parseResult(text: unknown): Record<string, unknown> {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
     return data;
   } catch {
-    throw new Error('AI_BAD_RESPONSE');
+    throw new CopilotConnectorError('provider-invalid');
   }
 }
 
 /** Converts provider JSON into the existing editor shapes and bounded plain-text suggestions. */
-export async function runCopilot(config: AppConfig, input: CopilotInput) {
+export async function runCopilot(config: AppConfig, input: CopilotInput,
+  dispatchManaged?: (start: (secret: string) => Promise<unknown>) => Promise<unknown>,
+  options?: {
+    authorizeOpenAi?: () => void; observeUsage?: ObserveUsage;
+    managedCredential?: boolean;
+    googleAccount?: { model: string; projectId: string; authorize: () => Promise<string> };
+  },
+) {
   const provider = input.provider ?? config.defaultAiProvider;
   if (!provider) throw new Error('AI_NOT_CONFIGURED');
-  const { apiKey, model } = config[provider];
-  if (!apiKey) throw new Error('AI_NOT_CONFIGURED');
+  const google = provider === 'gemini' ? options?.googleAccount : undefined;
+  const { apiKey } = config[provider];
+  const model = google?.model ?? config[provider].model;
+  const managed = options?.managedCredential ?? !!config.aiCopilotVaultProfiles[provider];
+  if (!google && (managed ? !dispatchManaged : !apiKey)) throw new Error('AI_NOT_CONFIGURED');
 
   const planning = isPlanningMode(input.mode);
   const proofreading = input.mode === 'PROOFREAD';
@@ -187,7 +236,24 @@ export async function runCopilot(config: AppConfig, input: CopilotInput) {
     ...(body ? [`المتن: ${body}`] : []),
   ].join('\n');
 
-  const data = parseResult(await generateText(provider, apiKey, model, prompt));
+  let output: unknown;
+  if (google) {
+    output = await generateManagedGemini(await google.authorize(), model, prompt, options?.observeUsage, google.projectId);
+  } else if (provider === 'openai') {
+    output = await generateOpenAiCopilot({
+      mode: input.mode, model, instructions: SYSTEM_PROMPT, prompt, maxOutputTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS,
+      observe: options?.observeUsage,
+      transport: managed ? dispatchManaged! : send => {
+        options?.authorizeOpenAi?.();
+        return send(apiKey!);
+      },
+    });
+  } else {
+    output = managed
+      ? await dispatchManaged!(secret => generateText(provider, secret, model, prompt, true, options?.observeUsage))
+      : await generateText(provider, apiKey!, model, prompt, false, options?.observeUsage);
+  }
+  const data = parseResult(output);
 
   switch (input.mode) {
     case 'TV_REWRITE': {
@@ -195,7 +261,7 @@ export async function runCopilot(config: AppConfig, input: CopilotInput) {
       const summary = boundedText(data.summary, 2000);
       const intro = paragraphs(data.anchorIntro);
       const report = paragraphs(data.voiceOver);
-      if (!title || !summary || !intro || !report) throw new Error('AI_BAD_RESPONSE');
+      if (!title || !summary || !intro || !report) throw new CopilotConnectorError('provider-invalid');
       return {
         type: 'TV_REWRITE',
         title, summary,
@@ -203,36 +269,36 @@ export async function runCopilot(config: AppConfig, input: CopilotInput) {
       };
     }
     case 'HEADLINES': {
-      if (!Array.isArray(data.headlines)) throw new Error('AI_BAD_RESPONSE');
+      if (!Array.isArray(data.headlines)) throw new CopilotConnectorError('provider-invalid');
       const headlines = data.headlines.slice(0, 5).flatMap((h) => {
         const title = boundedText(h?.title, 200);
         return title ? [{ title, type: boundedText(h?.type, 100), strap: boundedText(h?.strap, 300) }] : [];
       });
-      if (!headlines.length) throw new Error('AI_BAD_RESPONSE');
+      if (!headlines.length) throw new CopilotConnectorError('provider-invalid');
       return { type: 'HEADLINES', headlines };
     }
     case 'ANCHOR_LEAD': {
       const lead1 = boundedText(data.lead1, 3000);
       const lead2 = boundedText(data.lead2, 3000);
-      if (!lead1 || !lead2) throw new Error('AI_BAD_RESPONSE');
+      if (!lead1 || !lead2) throw new CopilotConnectorError('provider-invalid');
       return { type: 'ANCHOR_LEAD', lead1, lead2 };
     }
     case 'BRIEF': {
       // Plain text for a text box (the page escapes it when it renders); a person reviews and approves it.
       const brief = boundedText(data.brief, 4000);
-      if (!brief) throw new Error('AI_BAD_RESPONSE');
+      if (!brief) throw new CopilotConnectorError('provider-invalid');
       return { type: 'BRIEF', brief, gaps: boundedStrings(data.gaps, 10, 300) };
     }
     case 'PROOFREAD': {
       const polishedContent = paragraphs(data.paragraphs);
-      if (!polishedContent) throw new Error('AI_BAD_RESPONSE');
+      if (!polishedContent) throw new CopilotConnectorError('provider-invalid');
       const notes = boundedStrings(data.notes, 30, 300);
       return { type: 'PROOFREAD', correctionsCount: notes.length, notes, polishedContent };
     }
     case 'IDEAS':
     case 'QUESTIONS':
     case 'GUESTS': {
-      if (!Array.isArray(data.suggestions)) throw new Error('AI_BAD_RESPONSE');
+      if (!Array.isArray(data.suggestions)) throw new CopilotConnectorError('provider-invalid');
       const suggestions = data.suggestions.slice(0, 6).flatMap((item) => {
         const title = boundedText(item?.title, 220);
         const reason = boundedText(item?.reason, 440);
@@ -241,7 +307,7 @@ export async function runCopilot(config: AppConfig, input: CopilotInput) {
         if (CONTACT_DETAILS.test(`${item.title} ${item.reason}`)) return [];
         return [{ title, reason: `${reason.replace(/[.。]+$/, '')}. ${GUEST_REMINDER}` }];
       });
-      if (data.suggestions.length && !suggestions.length) throw new Error('AI_BAD_RESPONSE');
+      if (data.suggestions.length && !suggestions.length) throw new CopilotConnectorError('provider-invalid');
       return { type: input.mode, suggestions };
     }
   }

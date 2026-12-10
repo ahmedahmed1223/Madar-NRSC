@@ -1,9 +1,18 @@
 import path from 'path';
 import { z } from 'zod';
+import { parseAiRequestLimits } from './aiScopedRequestLimits';
+import { parseAiTextTariffs } from './aiUsagePricing';
 import { storedSecretKeyFormat } from './storedSecrets';
 
 export const AI_PROVIDERS = ['gemini', 'openai', 'openrouter'] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+const vaultProfileId = z.uuidv4().transform(id => id.toLowerCase()).optional().or(z.literal('').transform(() => undefined));
+
+export function managedGeminiModelId(model: string) {
+  const id = model.replace(/^models\//, '');
+  return /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$/.test(id) ? id : undefined;
+}
 
 const bool = (fallback: boolean) =>
   z
@@ -65,6 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
     ENABLE_SQL_CONSOLE: bool(!isProduction),
     EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
+    EXPERIMENTAL_ASSIGNED_TASK_SEARCH: bool(false),
     ALLOW_DB_RESET: bool(!isProduction),
     SHUTDOWN_GRACE_SECONDS: int(isProduction ? 60 : 10, 5).refine(seconds => seconds <= 3600, 'must be no more than 3600 seconds'),
     BACKUP_INTERVAL_HOURS: int(24, 0),
@@ -111,6 +121,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     OPENAI_API_KEY: z.string().optional(),
     OPENAI_MODEL: z.string().trim().min(1).max(120).default('gpt-4.1-mini'),
     AI_OPENAI_CONNECTION_CHECK_ENABLED: bool(false),
+    AI_GEMINI_CONNECTION_CHECK_ENABLED: bool(false),
+    AI_OPENROUTER_CONNECTION_CHECK_ENABLED: bool(false),
+    AI_PROVIDER_CATALOG_ENABLED: bool(false),
+    AI_COPILOT_OPENAI_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_GEMINI_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: vaultProfileId,
+    AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(false),
+    AI_ADMIN_USAGE_REPORT_ENABLED: bool(false),
+    // 0 keeps detailed usage history until an administrator explicitly configures a retention window.
+    AI_USAGE_RETENTION_DAYS: int(0).refine(days => days === 0 || (days >= 32 && days <= 3650), 'must be 0 (disabled) or between 32 and 3650 days'),
+    AI_USAGE_TEXT_TARIFFS: z.string().optional(),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
     MEDIA_TRANSCRIPTION_FFMPEG: z.string().trim().optional(),
@@ -120,7 +141,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_DEFAULT_PROVIDER: z.enum(AI_PROVIDERS).optional().or(z.literal('').transform(() => undefined)),
     AI_DAILY_REQUESTS: int(120),
     AI_DAILY_REQUESTS_BY_ROLE: z.string().optional(),
+    AI_REQUEST_LIMITS: z.string().optional(),
+    AI_REQUIRE_KNOWN_ATTEMPT_COST: bool(false),
     WORKSPACE_ASSISTANT_ENABLED: bool(false),
+    WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED: bool(false),
   });
 
   const parsed = schema.safeParse(env);
@@ -156,10 +180,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     openai: { apiKey: c.OPENAI_API_KEY?.trim() || undefined, model: c.OPENAI_MODEL },
     openrouter: { apiKey: c.OPENROUTER_API_KEY?.trim() || undefined, model: c.OPENROUTER_MODEL },
   };
-  if (c.AI_DEFAULT_PROVIDER && !providers[c.AI_DEFAULT_PROVIDER].apiKey) {
-    throw new Error('AI_DEFAULT_PROVIDER requires a key for the selected provider');
+  const aiCopilotVaultProfiles: Partial<Record<AiProvider, string>> = {
+    openai: c.AI_COPILOT_OPENAI_VAULT_PROFILE_ID,
+    gemini: c.AI_COPILOT_GEMINI_VAULT_PROFILE_ID,
+    openrouter: c.AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID,
+  };
+  if (Object.values(aiCopilotVaultProfiles).some(Boolean) && !c.STORED_SECRETS_KEY) {
+    throw new Error('Copilot vault profiles require STORED_SECRETS_KEY');
   }
-  const defaultAiProvider = c.AI_DEFAULT_PROVIDER ?? AI_PROVIDERS.find((id) => providers[id].apiKey) ?? null;
+  if (aiCopilotVaultProfiles.gemini && !managedGeminiModelId(c.GEMINI_MODEL)) {
+    throw new Error('Managed Gemini requires a Google Gemini model ID');
+  }
+  if (c.AI_DEFAULT_PROVIDER && !providers[c.AI_DEFAULT_PROVIDER].apiKey && !aiCopilotVaultProfiles[c.AI_DEFAULT_PROVIDER]) {
+    throw new Error('AI_DEFAULT_PROVIDER requires a key or vault profile for the selected provider');
+  }
+  const defaultAiProvider = c.AI_DEFAULT_PROVIDER ?? AI_PROVIDERS.find(id => providers[id].apiKey) ??
+    AI_PROVIDERS.find(id => aiCopilotVaultProfiles[id]) ?? null;
 
   let trustProxy: boolean | number | string = false;
   if (c.TRUST_PROXY) {
@@ -172,6 +208,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     isProduction,
     experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
+    experimentalAssignedTaskSearch: !isProduction && c.EXPERIMENTAL_ASSIGNED_TASK_SEARCH,
     shutdownGraceMs: c.SHUTDOWN_GRACE_SECONDS * 1000,
     isTest,
     port: c.PORT,
@@ -237,8 +274,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ...providers,
     defaultAiProvider,
     openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
-    aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },
+    geminiConnectionCheckEnabled: c.AI_GEMINI_CONNECTION_CHECK_ENABLED,
+    openRouterConnectionCheckEnabled: c.AI_OPENROUTER_CONNECTION_CHECK_ENABLED,
+    aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
+    aiCopilotVaultProfiles,
+    aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiAdminUsageReportEnabled: c.AI_ADMIN_USAGE_REPORT_ENABLED && c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiUsageRetentionDays: c.AI_USAGE_RETENTION_DAYS,
+    aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
+    aiUsage: {
+      dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
+      scopedRequestLimits: parseAiRequestLimits(c.AI_REQUEST_LIMITS),
+      requireKnownAttemptCost: c.AI_REQUIRE_KNOWN_ATTEMPT_COST,
+    },
     workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,
+    workspaceAssistantClassifiedPreviewEnabled: c.WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED,
     mail: c.SMTP_HOST
       ? {
           host: c.SMTP_HOST,

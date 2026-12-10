@@ -1,0 +1,191 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpLeft, BookmarkPlus, MessageSquareText, Send, Square, X } from 'lucide-react';
+import { apiFetch } from '../../services/http';
+import { createCopilotCaller } from '../../services/copilot';
+import { dataStore } from '../../services/dataStore';
+import type { IdeaSeed } from './StudioIdeaBank';
+import { StudioGoogleAccount } from './StudioGoogleAccount';
+import { buildCopilotRequest, type AiProviderId, type CopilotWorkspace } from '../../shared/aiReview';
+
+type Intent = 'IDEAS' | 'QUESTIONS' | 'GUESTS';
+type Suggestion = { title: string; reason: string };
+type Exchange = { id: number; question: string; proposals: Suggestion[] };
+type ProviderStatus = {
+  providers: { id: AiProviderId; model: string }[];
+  defaultProvider: AiProviderId | null;
+  budget?: { remaining: number; blocked?: string };
+};
+const providerNames: Record<AiProviderId, string> = { openai: 'OpenAI', openrouter: 'OpenRouter', gemini: 'Gemini API', 'google-account': 'Gemini عبر Google' };
+const prompts: Record<CopilotWorkspace, { intent: Intent; label: string; starter: string }[]> = {
+  newsroom: [
+    { intent: 'IDEAS', label: 'زوايا التغطية', starter: 'اقترح زوايا لتغطية موضوع' },
+    { intent: 'QUESTIONS', label: 'أسئلة للمصادر', starter: 'ما الأسئلة التي تساعدنا على التحقّق من' },
+    { intent: 'GUESTS', label: 'أصوات وخبرات', starter: 'ما التخصصات التي يمكن دعوتها لمناقشة' },
+  ],
+  programmes: [
+    { intent: 'IDEAS', label: 'أفكار الحلقات', starter: 'اقترح محاور لحلقة عن' },
+    { intent: 'QUESTIONS', label: 'أسئلة المقابلة', starter: 'اقترح أسئلة للضيف عن' },
+    { intent: 'GUESTS', label: 'ضيوف محتملون', starter: 'ما التخصصات المناسبة لحلقة عن' },
+  ],
+};
+const control = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const maxText = 5000;
+
+export function StudioConversation({ workspace, userId, selectedTitle, onKeepIdea }: {
+  workspace: CopilotWorkspace;
+  userId: string;
+  selectedTitle?: string;
+  onKeepIdea: (seed: IdeaSeed) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const [mode, setMode] = useState<Intent>('IDEAS');
+  const [status, setStatus] = useState<ProviderStatus>();
+  const [provider, setProvider] = useState<AiProviderId | ''>('');
+  const [reload, setReload] = useState(0);
+  const [failure, setFailure] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [replyTo, setReplyTo] = useState<Exchange | null>(null);
+  const [caller] = useState(createCopilotCaller);
+  const active = useRef<AbortController | null>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void apiFetch<ProviderStatus>('/api/v1/ai/status', { signal: controller.signal }).then(result => {
+      if (controller.signal.aborted) return;
+      setStatus(result);
+      setProvider(result.defaultProvider || '');
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailure('تعذّر تحميل إعدادات المساعد.');
+    });
+    return () => controller.abort();
+  }, [reload]);
+
+  useEffect(() => () => active.current?.abort(), []);
+
+  useEffect(() => {
+    if (exchanges.length && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [exchanges]);
+
+  const stop = () => {
+    active.current?.abort();
+    active.current = null;
+    setBusy(false);
+  };
+  const blocked = !!status?.budget?.blocked || status?.budget?.remaining === 0;
+  const send = async () => {
+    const entry = dataStore.workspaceEntryScope(userId);
+    const question = draft.trim();
+    if (!entry || !question || !provider || blocked || active.current) return;
+    const previous = replyTo?.proposals.map(item => item.title + ' — ' + item.reason).join('\n').slice(0, 2400);
+    const content = previous ? question + '\n\nآخر رد اختار المستخدم إرفاقه للمراجعة:\n' + previous : question;
+    const payload = buildCopilotRequest({ mode, content, provider, localOnly: false });
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setFailure('');
+    try {
+      const result = await caller<{ data: { type: Intent; suggestions: Suggestion[] }; budget?: ProviderStatus['budget'] }>(
+        { ...payload, workspace }, controller.signal,
+      );
+      if (controller.signal.aborted || dataStore.workspaceEntryScope(userId) !== entry) return;
+      if (result.data?.type !== mode || !Array.isArray(result.data.suggestions)) throw new Error('تعذّر قراءة رد المساعد.');
+      if (result.budget) setStatus(current => current && { ...current, budget: result.budget });
+      setExchanges(current => [...current.slice(-7), { id: Date.now(), question, proposals: result.data.suggestions }]);
+      setDraft('');
+      setReplyTo(null);
+    } catch (error) {
+      if (!controller.signal.aborted && dataStore.workspaceEntryScope(userId) === entry) {
+        setFailure(error instanceof Error ? error.message : 'تعذّر الحصول على رد. أعد المحاولة.');
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  };
+
+  return (
+    <section aria-labelledby="studio-assistant" className="min-w-0 rounded-xl border border-slate-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-4">
+        <h2 id="studio-assistant" tabIndex={-1} className="flex items-center gap-2 font-bold text-slate-900"><MessageSquareText size={18} aria-hidden="true" />المحادثة مع المساعد</h2>
+        {status && status.providers.length > 0 && <label className="min-w-0">
+          <span className="sr-only">مزوّد المساعد</span>
+          <select className={control + ' max-w-full'} disabled={busy} value={provider} onChange={event => setProvider(event.target.value as AiProviderId)}>
+            <option value="" disabled>اختر المزوّد</option>
+            {status.providers.map(item => <option key={item.id} value={item.id}>{providerNames[item.id]} · {item.model}</option>)}
+          </select>
+        </label>}
+      </div>
+      <StudioGoogleAccount workspace={workspace} onDisconnected={() => setReload(value => value + 1)} />
+      <div ref={transcript} role="log" aria-label="محادثة الإعداد" tabIndex={0} className="max-h-[min(42vh,28rem)] space-y-4 overflow-auto p-4 text-sm">
+        {exchanges.length ? exchanges.map(item => (
+          <article key={item.id} className="space-y-2">
+            <p className="ms-4 whitespace-pre-line wrap-anywhere rounded-lg bg-blue-50 p-3 font-semibold text-blue-900">{item.question}</p>
+            <div className="me-4 space-y-2 rounded-lg border border-slate-200 p-3">
+              <h3 className="font-semibold text-slate-900">مقترحات للمراجعة</h3>
+              {item.proposals.length ? <ol className="list-decimal space-y-2 ps-5">
+                {item.proposals.map((suggestion, index) => <li key={index} className="wrap-anywhere text-slate-700">
+                  <strong className="text-slate-900">{suggestion.title}</strong>
+                  <p>{suggestion.reason}</p>
+                  <button className="inline-flex min-h-11 items-center gap-1.5 text-start text-xs font-semibold text-blue-700 hover:underline"
+                    type="button" aria-label={'حفظ فكرة ' + suggestion.title} onClick={() => onKeepIdea({
+                      title: suggestion.title, reason: suggestion.reason, angle: item.question,
+                    })}>
+                    <BookmarkPlus size={15} aria-hidden="true" />حفظ كفكرة
+                  </button>
+                </li>)}
+              </ol> : <p className="text-slate-700">لم يصل مقترح لهذا الطلب. أضف تفاصيل للموضوع ثم جرّب مجددًا.</p>}
+              {!!item.proposals.length && <button type="button" className={control} disabled={busy} onClick={() => { setReplyTo(item); composer.current?.focus(); }}>
+                <ArrowUpLeft size={15} aria-hidden="true" />تابع هذا الرد
+              </button>}
+            </div>
+          </article>
+        )) : <p className="text-slate-700">اكتب موضوعًا أو اختر نقطة بداية. راجع المقترحات قبل استخدامها في التحرير.</p>}
+      </div>
+      <form className="space-y-3 border-t border-slate-200 p-4" onSubmit={event => { event.preventDefault(); void send(); }}>
+        <div role="group" aria-label="نوع المقترحات" className="flex flex-wrap gap-1.5">
+          {prompts[workspace].map(item => <button key={item.intent} type="button" aria-pressed={mode === item.intent} disabled={busy}
+            onClick={() => {
+              setMode(item.intent);
+              if (!draft.trim()) setDraft(item.starter + (selectedTitle ? ' «' + selectedTitle.slice(0, 240) + '»' : ' '));
+              composer.current?.focus();
+            }}
+            className={control + ' aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}>
+            {item.label}
+          </button>)}
+        </div>
+        {replyTo && <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-700">
+          <span>سيُرفق مضمون الردّ المختار بطلب المتابعة.</span>
+          <button className="inline-flex min-h-11 items-center gap-1 text-blue-700 hover:underline" type="button" disabled={busy} onClick={() => setReplyTo(null)}>
+            <X size={14} aria-hidden="true" />إلغاء الإرفاق
+          </button>
+        </div>}
+        <label className="grid gap-1 text-sm font-semibold text-slate-900">
+          طلبك للمساعد
+          <textarea ref={composer} value={draft} onChange={event => setDraft(event.target.value)} disabled={busy} rows={3} maxLength={maxText}
+            className="min-h-24 w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-base font-normal"
+            placeholder="اكتب الموضوع أو السؤال الذي تودّ العمل عليه…" />
+        </label>
+        <p className="text-xs text-slate-600">يُرسل النص الذي تكتبه إلى المزوّد المحدّد عند الضغط على «إرسال». تجنّب إدخال البيانات الحساسة.</p>
+        {!status && !failure && <p role="status" className="text-sm">جارٍ فحص اتصال المساعد…</p>}
+        {status?.providers.length === 0 && <p role="status" className="text-sm">المحادثة تحتاج إلى مزوّد يُفعّله مسؤول النظام.</p>}
+        {blocked && <p role="status" className="text-sm text-amber-800">الرصيد المتاح لهذا الحساب لا يسمح بطلب جديد حاليًا.</p>}
+        {failure && <p role="alert" className="text-sm text-rose-700">{failure}</p>}
+        <div className="flex flex-wrap gap-2">
+          {busy
+            ? <button type="button" className={control} onClick={stop}><Square size={15} aria-hidden="true" />إيقاف الانتظار</button>
+            : <button type="submit" disabled={!draft.trim() || !provider || blocked}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+                <Send size={16} aria-hidden="true" />إرسال
+              </button>}
+          {!status && failure && <button type="button" className={control} onClick={() => { setFailure(''); setReload(value => value + 1); }}>إعادة الاتصال</button>}
+          {busy && <span role="status" className="self-center text-sm text-slate-700">جارٍ انتظار رد المساعد…</span>}
+        </div>
+      </form>
+    </section>
+  );
+}

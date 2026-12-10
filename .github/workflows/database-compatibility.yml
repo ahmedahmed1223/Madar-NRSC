@@ -44,6 +44,22 @@ jobs:
         run: |
           node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
           npm test -- tests/server/postgresProductionRehearsal.test.ts
+      - name: Verify indexed search parity and committed saves on PostgreSQL 19
+        env:
+          MADAR_SEARCH_REHEARSAL: '1'
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts
+      - name: Confirm concurrent saves and privileged change boundaries on PostgreSQL 19
+        env:
+          TEST_DATABASE_ENGINE: postgresql
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: >-
+          npm test -- tests/server/twoEditorStaleTaskWrites.test.ts
+          tests/server/databaseDestructiveOperations.test.ts tests/server/moduleAccess.test.ts
+          tests/server/aiCopilotRoutes.test.ts tests/server/googleAiAccount.test.ts
+          tests/server/aiCredentialVault.test.ts tests/server/aiProviderCatalogRoutes.test.ts
+          tests/server/aiOpenAiConnectionCheck.test.ts tests/server/cardPartialReview.test.ts
       - name: Full suite with real PostgreSQL fixtures
         env:
           TEST_DATABASE_ENGINE: postgresql
@@ -63,3 +79,57 @@ jobs:
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
           tests/server/referenceRenames.test.ts tests/server/newsArchive.test.ts
           tests/server/editLockRecovery.test.ts tests/server/wires.test.ts
+
+  academy-recovery:
+    name: Academy handover and restore on PostgreSQL 19
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the isolated fixture with the checked-out source
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d "$RUNNER_TEMP/academy-build.XXXXXX")"
+          git archive HEAD -- package.json package-lock.json vitest.config.ts vite.config.ts tsconfig.json \
+            src tests tools/rehearse-academy-native-recovery.sh | tar -xf - -C "$context"
+          docker build --tag "madar-academy-test:$GITHUB_SHA" -f - "$context" <<'DOCKERFILE'
+          FROM node:26.13.1-trixie-slim AS node
+          FROM postgres:19.0-trixie
+          COPY --from=node /usr/local/ /usr/local/
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+            && rm -rf /var/lib/apt/lists/* \
+            && install -d -o postgres -g postgres -m 0700 /academy /academy-scratch
+          WORKDIR /academy
+          COPY --chown=postgres:postgres package.json package-lock.json ./
+          USER postgres
+          RUN npm ci
+          COPY --chown=postgres:postgres . .
+          ENTRYPOINT []
+          DOCKERFILE
+      - name: Run the owned Academy fixture with loopback networking only
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee academy-tested-commit.txt
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --env PG19_BIN=/usr/lib/postgresql/19/bin --env PG19_SHARE=/usr/share/postgresql/19 \
+            --env PG19_LIB=/usr/lib/postgresql/19/lib --env ACADEMY_DISK_ROOT=/academy-scratch \
+            "madar-academy-test:$GITHUB_SHA" bash tools/rehearse-academy-native-recovery.sh | tee academy-recovery.log
+      - name: Crash and restart an isolated PostgreSQL 19 queue and worker
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --env MADAR_G05_PG19_BIN=/usr/lib/postgresql/19/bin --env NO_COLOR=1 \
+            "madar-academy-test:$GITHUB_SHA" npm test -- tests/server/durableJobsPostgresOutage.test.ts \
+            | tee postgres-queue-recovery.log
+          grep -Eq '^[[:space:]]*Tests[[:space:]]+1 passed \(1\)[[:space:]]*$' postgres-queue-recovery.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: academy-native-recovery-${{ github.run_id }}
+          path: |
+            academy-tested-commit.txt
+            academy-recovery.log
+            postgres-queue-recovery.log
+          retention-days: 14

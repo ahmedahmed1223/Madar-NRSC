@@ -99,3 +99,208 @@ test('the episode copilot opens a question draft and treats guest names as sugge
     await expect(dialog).toHaveCount(0);
   } finally { await close(); }
 });
+
+
+for (const scenario of ['mobile-selection', 'desktop-selection', 'desktop-stale'] as const) {
+  test('television rewrite reviews independent fields and the originating revision: ' + scenario, async ({ browser }) => {
+    const mobile = scenario === 'mobile-selection';
+    const changesWhilePending = scenario === 'desktop-stale';
+    const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+      serviceWorkers: 'block', viewport: { width: mobile ? 390 : 1440, height: 900 },
+    });
+    const id = 'ais09-rewrite-' + scenario;
+    const headers = { 'X-NRCS-Client': 'web' };
+    const revised = { type: 'TV_REWRITE', title: 'عنوان مقترح من المساعد', summary: 'ملخص مقترح من المساعد', content: '<p>وصلت ثلاث حافلات إلى المحطة.</p>' };
+    const readRow = async () => ((await (await page.request.get('/api/v1/data')).json()).collections.news)
+      .find((row: { id: string }) => row.id === id);
+    let answer!: () => void;
+    const responseGate = new Promise<void>(resolve => { answer = resolve; });
+    let requestReceived!: () => void;
+    const started = new Promise<void>(resolve => { requestReceived = resolve; });
+    try {
+      const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+      const title = 'العنوان الأصلي لمسودة الخبر';
+      const summary = 'الملخص الأصلي لمسودة الخبر';
+      const text = 'وصلت حافلتان إلى المحطة.';
+      const created = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
+        c: 'news', id, op: 'upsert', d: { id, authorId: user.id, status: 'DRAFT', title, summary, content: '<p>' + text + '</p>' },
+      }] } });
+      expect((await created.json()).results[0].ok).toBe(true);
+      const initial = await readRow();
+      await mockProviders(page);
+      await page.route('**/api/v1/ai/copilot', async route => {
+        requestReceived();
+        if (changesWhilePending) await responseGate;
+        await route.fulfill({ json: { success: true, data: revised } });
+      });
+      await page.goto('/news/' + id);
+      const body = page.getByRole('textbox', { name: 'محتوى الخبر', exact: true });
+      await expect(body).toHaveText(text);
+      const localText = text + ' وهذه إضافة محلية.';
+      if (changesWhilePending) await body.fill(localText);
+      await page.locator('summary').filter({ hasText: 'أدوات الخبر' }).click();
+      await page.getByRole('button', { name: 'المساعد الذكي', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' });
+      await dialog.getByRole('button', { name: 'توليد المقترحات', exact: true }).click();
+      await started;
+      if (changesWhilePending) {
+        const receivedRevision = page.waitForResponse(async response => {
+          if (!response.url().includes('/api/v1/data/changes?') || !response.ok()) return false;
+          const { changes } = await response.json();
+          return changes?.some((row: { c: string; id: string; v: number }) => row.c === 'news' && row.id === id && row.v > initial.v);
+        });
+        const outsideEdit = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
+          c: 'news', id, op: 'upsert', baseV: initial.v, d: { ...initial.d, locationName: 'مكان عدّله زميل' },
+        }] } });
+        expect((await outsideEdit.json()).results[0].ok).toBe(true);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await receivedRevision;
+        answer();
+        await expect(dialog.getByText('تغيّرت نسخة التحرير. أعد توليد المقترح للنسخة الحالية.')).toBeVisible();
+        await expect(dialog.getByRole('region', { name: 'المسودة التلفزيونية المقترحة' })).toHaveCount(0);
+        await expect(body).toHaveText(localText);
+        expect((await readRow()).v).toBe(initial.v + 1);
+        return;
+      }
+      const review = dialog.getByRole('region', { name: 'المسودة التلفزيونية المقترحة' });
+      const apply = review.getByRole('button', { name: 'إدراج الحقول المحددة' });
+      const fields = review.getByRole('group', { name: 'الحقول المقترحة للإدراج' });
+      await expect(fields.getByRole('checkbox')).toHaveCount(3);
+      await expect(apply).toBeDisabled();
+      await fields.getByRole('checkbox', { name: 'الملخص', exact: true }).focus();
+      await page.keyboard.press('Space');
+      await expect(fields.getByRole('checkbox', { name: 'الملخص', exact: true })).toBeChecked();
+      await expect(apply).toBeEnabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath('rewrite-review-' + scenario + '.png') });
+      await apply.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('#news-summary-textarea')).toHaveValue(revised.summary);
+      await expect(page.locator('#news-headline-input')).toHaveValue(title);
+      await expect(body).toHaveText(text);
+      expect(await readRow()).toEqual(initial);
+    } finally {
+      answer();
+      await close();
+    }
+  });
+}
+
+
+test('the episode producer confirms only selected questions and recovers a missing save response', async ({ browser }, testInfo) => {
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const first = 'كيف تغيّرت أولويات النقل العام بعد فتح المسار الجديد؟';
+  const unused = 'ما الوجهة التالية للمسار؟';
+  const second = 'ما الخطوات التي بقيت لاستكمال خطة النقل؟';
+  try {
+    const episodeId = 'ep-102';
+    async function savedQuestions() {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return collections.episodes.find((row: { id: string }) => row.id === episodeId).d.questions?.map((question: { questionText: string }) => question.questionText) ?? [];
+    }
+    const original = await savedQuestions();
+    await mockProviders(page);
+    let providerCalls = 0;
+    await page.route('**/api/v1/ai/copilot', route => {
+      providerCalls++;
+      expect(route.request().postDataJSON()).toMatchObject({ mode: 'QUESTIONS', workspace: 'programmes',
+        title: 'النقل العام', content: 'موجز اختاره المحرّر للنقل العام' });
+      return route.fulfill({ json: { success: true, data: { type: 'QUESTIONS',
+        suggestions: [first, unused, second].map(title => ({ title, reason: 'زاوية للمراجعة التحريرية' })) } } });
+    });
+    const submitted: unknown[] = [];
+    await page.route('**/question-import/apply', async route => {
+      submitted.push(route.request().postDataJSON());
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      if (submitted.length === 1) return route.fulfill({ status: 503, json: { error: 'فقد رد الحفظ في الاختبار' } });
+      return route.fulfill({ response: committed });
+    });
+
+    await page.goto('/episodes/' + episodeId);
+    await page.getByRole('button', { name: /أسئلة الحوارات/ }).click();
+    await page.getByRole('button', { name: 'اقتراح أسئلة وأفكار' }).click();
+    const copilot = page.getByRole('dialog', { name: 'المساعد الذكي لإعداد الحلقة' });
+    await copilot.getByLabel('عنوان الموضوع للمساعد').fill('النقل العام');
+    await copilot.getByLabel('موجز الموضوع للمساعد').fill('موجز اختاره المحرّر للنقل العام');
+    expect(providerCalls).toBe(0);
+    await copilot.getByRole('button', { name: 'توليد المقترحات' }).click();
+    const reviewChoice = copilot.getByRole('button', { name: /راجع الأسئلة المختارة/ });
+    await expect(reviewChoice).toBeDisabled();
+    await copilot.getByRole('checkbox', { name: 'اختيار السؤال ' + first }).check();
+    await copilot.getByRole('checkbox', { name: 'اختيار السؤال ' + second }).check();
+    await reviewChoice.click();
+
+    const review = page.getByRole('region', { name: 'مراجعة إدراج الأسئلة' });
+    await expect(review).toBeVisible();
+    await expect(review).not.toContainText(unused);
+    expect(await savedQuestions()).toEqual(original);
+    const checked = page.waitForRequest('**/question-import/preview');
+    await review.getByRole('button', { name: 'راجع النسخة الحالية' }).click();
+    expect((await checked).postDataJSON()).toEqual({ questions: [first, second] });
+    const apply = review.getByRole('button', { name: 'أدرج الأسئلة المحددة' });
+    await expect(apply).toBeEnabled();
+    await expect(review.getByRole('list', { name: 'الأسئلة التي ستُضاف' })).toContainText(first);
+    expect(await savedQuestions()).toEqual(original);
+    await page.screenshot({ path: testInfo.outputPath('episode-questions-review-mobile.png') });
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.screenshot({ path: testInfo.outputPath('episode-questions-review-desktop.png') });
+
+    await apply.click();
+    await expect(review.getByRole('alert')).toContainText('تعذّر تأكيد الحفظ');
+    expect(await savedQuestions()).toEqual([...original, first, second]);
+    await review.getByRole('button', { name: 'أعد محاولة الإدراج' }).click();
+    await expect(review).toHaveCount(0);
+    expect(submitted).toHaveLength(2);
+    expect(submitted[1]).toEqual(submitted[0]);
+    expect(providerCalls).toBe(1);
+    expect(await savedQuestions()).toEqual([...original, first, second]);
+  } finally { await close(); }
+});
+
+test('the Copilot refreshes a single warning per exhausted station period and retains the chosen provider', async ({ browser }, info) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  try {
+    let reached = false;
+    let requests = 0;
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+      success: true, configured: true, defaultProvider: 'gemini',
+      providers: [{ id: 'gemini', model: 'synthetic' }, { id: 'openai', model: 'synthetic' }],
+      budget: { limit: 10, remaining: 10, resetsAt: '2026-12-11T00:00:00.000Z',
+        ...(reached ? { stationNotices: [
+          { period: 'daily', resetsAt: '2026-12-11T00:00:00.000Z' },
+          { period: 'monthly', resetsAt: '2027-01-01T00:00:00.000Z' },
+        ] } : {}) },
+    } }));
+    await page.route('**/api/v1/ai/copilot', route => {
+      requests++;
+      reached = true;
+      return route.fulfill({ status: 429, json: { code: 'AI_SCOPED_BUDGET', error: 'بلغت الحصة المقررة لاستخدام المساعد.' } });
+    });
+    await page.goto('/news/new');
+    await page.getByRole('textbox', { name: 'محتوى الخبر', exact: true }).fill('نص اختبار محلي');
+    await page.locator('summary').filter({ hasText: 'أدوات الخبر' }).click();
+    await page.getByRole('button', { name: 'المساعد الذكي', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' });
+    const provider = dialog.getByLabel('مزوّد الذكاء الاصطناعي');
+    await provider.selectOption('openai');
+    const send = dialog.getByRole('button', { name: 'توليد المقترحات', exact: true });
+    const daily = dialog.getByText(/بلغت محطتك الحد اليومي/);
+    const monthly = dialog.getByText(/بلغت محطتك الحد الشهري/);
+    await expect(daily).toHaveCount(0);
+    await send.click();
+    await expect(daily).toHaveCount(1);
+    await expect(monthly).toHaveCount(1);
+    await expect(provider).toHaveValue('openai');
+    await send.click();
+    await expect(daily).toHaveCount(1);
+    await expect(monthly).toHaveCount(1);
+    await expect(provider).toHaveValue('openai');
+    expect(requests).toBe(2);
+    await daily.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('station-quota-notice-mobile.png') });
+    await dialog.getByRole('checkbox', { name: 'إبقاء المحتوى الحساس على هذا الجهاز' }).check();
+    await expect(daily).toHaveCount(0);
+    await expect(monthly).toHaveCount(0);
+  } finally { await close(); }
+});

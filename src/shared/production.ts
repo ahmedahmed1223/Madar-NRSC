@@ -2,7 +2,7 @@
  * Shared production rules: video states, requests between departments and on-air readiness.
  * Used by the browser (UI) and the server (policies), so both always agree.
  */
-import { bookingStatusOf, guestKey, isBooked, segmentGuests, segmentQuestions, TALK_SEGMENT_TYPES } from './episodePlan';
+import { bookingStatusOf, guestKey, isBooked, requestMatchesEpisodeSegment, segmentGuests, segmentQuestions, TALK_SEGMENT_TYPES } from './episodePlan';
 import type { DepartmentId } from './departments';
 import { guestFollowUpWarnings } from './guestFollowUp';
 import { supportTrack } from './trackSupport';
@@ -224,7 +224,8 @@ export function segmentReadiness(segment: any, episode: any, ctx: ReadinessConte
   if (!segment || segment.segmentType === 'BREAK') return [];
   const items: ReadinessItem[] = [];
 
-  const rightsBlocker = firstMediaRightsBlocker(segmentMediaIds(segment, episode?.id, ctx.media, ctx.requests), ctx.media,
+  const requests = ctx.requests.filter(request => !request.deletedAt && requestMatchesEpisodeSegment(request.link, episode?.id, segment.id));
+  const rightsBlocker = firstMediaRightsBlocker(segmentMediaIds(segment, episode?.id, ctx.media, requests), ctx.media,
     new Date(), plannedMediaAirAt(episode?.broadcastDate, episode?.startTime, ctx.timeZone, segment.startTimeOffset));
   if (rightsBlocker) items.push({ key: 'media-rights', label: 'حقوق البث', departmentId: 'montage', state: 'missing', detail: rightsBlocker });
 
@@ -239,8 +240,8 @@ export function segmentReadiness(segment: any, episode: any, ctx: ReadinessConte
 
   if (VIDEO_SEGMENT_TYPES.has(segment.segmentType)) {
     // Attached videos plus packages delivered through a finished montage request for this segment.
-    const delivered = ctx.requests
-      .filter((r) => !r.deletedAt && r.type === 'MONTAGE' && r.status === 'DONE' && r.link?.segmentId === segment.id && r.resultMediaId)
+    const delivered = requests
+      .filter((r) => r.type === 'MONTAGE' && r.status === 'DONE' && r.resultMediaId)
       .map((r) => r.resultMediaId as string);
     const videos = [...new Set([...(segment.mediaIds || []), ...delivered])]
       .map((id: string) => ctx.media.find((m) => m.id === id))
@@ -295,8 +296,8 @@ export function segmentReadiness(segment: any, episode: any, ctx: ReadinessConte
 
   // Requests raised for this segment: every department involved must have finished.
   const open = new Map<string, DeptRequest[]>();
-  for (const r of ctx.requests) {
-    if (r.deletedAt || r.link?.segmentId !== segment.id || r.status === 'CANCELLED' || r.status === 'REJECTED') continue;
+  for (const r of requests) {
+    if (r.status === 'CANCELLED' || r.status === 'REJECTED') continue;
     const list = open.get(r.departmentId) || [];
     list.push(r);
     open.set(r.departmentId, list);

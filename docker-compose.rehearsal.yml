@@ -3,7 +3,15 @@ name: madar-rehearsal
 services:
   nrcs:
     build: .
+    image: ${MADAR_REHEARSAL_IMAGE:-madar-nrcs:rehearsal}
     restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     env_file: .env.rehearsal
     environment:
       NODE_ENV: production
@@ -21,7 +29,7 @@ services:
     volumes:
       - data:/data
       - backups:/backups
-    stop_grace_period: 15s
+    stop_grace_period: ${MADAR_STOP_GRACE_PERIOD:-70s}
 
   caddy:
     image: caddy:2

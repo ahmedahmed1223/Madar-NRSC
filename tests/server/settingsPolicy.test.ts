@@ -23,3 +23,10 @@ it('requires settings permission and forbids deleting settings', () => {
   expect(check({}, false)).toBeTruthy();
   expect(POLICIES.settings({ auth: { can: () => true } as any, collection: 'settings', kind: 'delete', before: INITIAL_SETTINGS, after: null })).toBeTruthy();
 });
+
+it('uses system settings authority for department escalation overrides and validates exact minute values', () => {
+  const patch = (delay: unknown) => ({ departments: [{ id: 'test-desk', name: 'قسم تجريبي', taskEscalationMinutes: delay }] });
+  for (const allowed of [undefined, 0, 45, 43200]) expect(check(patch(allowed))).toBeNull();
+  for (const denied of [null, -1, 1.5, '30', 43201, true, {}]) expect(check(patch(denied))).toBeTruthy();
+  expect(check(patch(45), false)).toBeTruthy();
+});

@@ -17,8 +17,8 @@ export interface NavSection {
 
 export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
   work: { id: 'work', label: 'عملي', items: ['work-log', 'work-focus', 'work-calendar', 'my-roster', 'messages', 'tasks', 'personal-tasks', 'cards', 'requests', 'personal-notes', 'announcements'] },
-  newsroom: { id: 'newsroom', label: 'غرفة الأخبار', items: ['news', 'wires', 'monitor-room', 'breaking', 'bulletins', 'stories', 'diary'] },
-  programs: { id: 'programs', label: 'البرامج', items: ['episodes', 'programs', 'calendar', 'guests'] },
+  newsroom: { id: 'newsroom', label: 'غرفة الأخبار', items: ['news-preparation', 'news', 'wires', 'monitor-room', 'breaking', 'bulletins', 'stories', 'diary'] },
+  programs: { id: 'programs', label: 'البرامج', items: ['programmes-preparation', 'episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
   resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports', 'audit', 'tests'] },

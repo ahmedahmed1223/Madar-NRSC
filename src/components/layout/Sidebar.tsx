@@ -268,6 +268,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'personal-tasks': { id: 'personal-tasks', label: 'مهامي الشخصية', icon: CheckSquare, badge: null },
     cards: { id: 'cards', label: 'التكليفات', icon: ClipboardList, badge: cardsBadge > 0 ? `${cardsBadge}` : null, badgeColor: WAITING, count: cardsBadge },
     requests: { id: 'requests', label: 'طلبات الأقسام', icon: ArrowLeftRight, badge: requestsBadge > 0 ? `${requestsBadge}` : null, badgeColor: WAITING, count: requestsBadge },
+    'news-preparation': { id: 'news-preparation', label: 'الإعداد الذكي', icon: Sparkles, badge: null },
+    'programmes-preparation': { id: 'programmes-preparation', label: 'الإعداد الذكي', icon: Sparkles, badge: null },
     news: { id: 'news', label: 'الأخبار', icon: Newspaper, badge: newsBadgeText, badgeColor: WAITING, count: newsBadge },
     'monitor-room': { id: 'monitor-room', label: 'غرفة المراقبة', icon: Tv, badge: null },
     wires: { id: 'wires', label: 'المصادر', icon: Rss, badge: null },

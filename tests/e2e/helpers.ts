@@ -49,9 +49,21 @@ export async function enterWorkspace(page: Page) {
   await expect(main).toBeAttached();
   const setup = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
   if (await setup.isVisible()) {
-    await setup.getByRole('button', { name: 'رجوع', exact: true }).click({ timeout: 5_000 }).catch(() => {});
+    // A subsequent full navigation can abort the initial review acknowledgement.
+    await waitForSetupReviewAcknowledgement(page);
+    await setup.getByRole('button', { name: 'رجوع', exact: true }).click();
+    await expect(setup).toBeHidden();
   }
   await expect(main).toBeVisible();
+}
+
+/** Complete the initial administrator review before an immediate browser reload. */
+async function waitForSetupReviewAcknowledgement(page: Page) {
+  await expect.poll(async () => {
+    const response = await page.request.get('/api/v1/auth/me');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).setupReviewId;
+  }).toBeUndefined();
 }
 
 /** Let the normal UI unmount and confirm lock release before destroying the browser context. */

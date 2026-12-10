@@ -5,11 +5,7 @@ import {
 import { taskAssignedTo } from "../shared/assignedWork";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
-import {
-	handoverDate,
-	type ShiftHandover,
-	shiftHandoverPath,
-} from "../shared/shiftHandovers";
+import { handoverDate } from "../shared/shiftHandovers";
 import { stationWall } from "../shared/stationTime";
 import { isTaskClosed, normalizeTaskStatus } from "../shared/taskWorkflow";
 import type { EditorialTask } from "../types";
@@ -22,8 +18,7 @@ import {
 } from "./assistantEditorialDrafts";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
-import { moduleAllowed } from "./moduleAccess";
-import { handoverTarget, handoverVisible } from "./shiftHandovers";
+import { answerHandoverSummary } from "./assistantHandoverSummary";
 import type { SyncService } from "./sync";
 
 type ReadIntent = "my-tasks-today" | "handover-summary" | "bulletin-readiness";
@@ -172,48 +167,6 @@ function todayTasks(
 	};
 }
 
-function handover(db: NewsroomDatabase, auth: AuthContext, id: unknown) {
-	const kind = "handover-summary" as const;
-	const unavailable = { kind: "unavailable" as const, intent: kind };
-	if (!auth.can("handover.view") || !moduleAllowed(auth, "planning"))
-		return unavailable;
-	if (id === undefined)
-		return { kind: "context-required" as const, intent: kind };
-	if (typeof id !== "string" || !ENTITY_ID_PATTERN.test(id)) return unavailable;
-	const row = db.getRow("shiftHandovers", id);
-	const record = row?.d as ShiftHandover | undefined;
-	if (
-		!record ||
-		record.state !== "PUBLISHED" ||
-		!handoverVisible(db, auth, record)
-	)
-		return unavailable;
-	const references = record.references.flatMap((ref) => {
-		const target = handoverTarget(db, auth, ref);
-		if (!target) return [];
-		return [
-			{
-				collection: ref.collection,
-				id: ref.id,
-				title: String(target.title || target.slug || target.name || "مرجع"),
-			},
-		];
-	});
-	return {
-		kind,
-		source: {
-			id,
-			path: shiftHandoverPath(id),
-			title: record.title,
-			note: record.note,
-			recipientDate: record.recipientDate,
-			recipientShift: record.recipientShift,
-			publishedAt: assistantSourceInstant(record.publishedAt),
-			references,
-		},
-	};
-}
-
 /**
  * Deterministic, read-only Arabic facts for the workspace assistant. The caller must
  * supply the current authenticated server context, never an actor or role from the
@@ -243,7 +196,7 @@ export function answerMadarAssistant(
 		case "my-tasks-today":
 			return todayTasks(db, sync, auth, now);
 		case "handover-summary":
-			return handover(db, auth, input.handoverId);
+			return answerHandoverSummary(db, auth, input.handoverId);
 		case "bulletin-readiness":
 			return answerBulletinReadiness(db, sync, auth, input.bulletinId, now);
 		case "editorial-draft-summary":

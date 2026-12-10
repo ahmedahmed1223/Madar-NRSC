@@ -5,6 +5,7 @@ export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
 export const AI_VAULT_CREDENTIALS = 'integrations.aiGateway.credentials.v1';
 const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials', 'integrations.mediaArchive.credentials', 'offline_air_signing_key'];
 export const mutateAiVaultEnvelope = Symbol('mutateAiVaultEnvelope');
+export const readAiVaultEnvelope = Symbol('readAiVaultEnvelope');
 const AI_VAULT_AAD = 'vault:aiGateway:credentials:v1';
 const prefix = 'enc:v1:';
 
@@ -48,15 +49,15 @@ export class StoredSecrets {
     return protectedMetaKeys.includes(key) ? this.decode(`meta:${key}`, value).value : value;
   }
 
-  sealAiVault(value: string) {
+  sealAiVault(value: string, context = AI_VAULT_AAD) {
     if (!this.encrypted) throw new StoredSecretConfigurationError();
     if (!value) throw new Error('Missing AI vault envelope');
-    return this.encode(AI_VAULT_AAD, value);
+    return this.encode(context, value);
   }
 
-  openAiVault(value: string) {
+  openAiVault(value: string, context = AI_VAULT_AAD) {
     if (!value.startsWith(prefix)) throw new Error('Invalid encrypted AI vault envelope');
-    return this.decode(AI_VAULT_AAD, value);
+    return this.decode(context, value);
   }
 
   encodeTotp(userId: string, value: string | null) {
@@ -117,6 +118,15 @@ export class StoredSecrets {
         const decoded = this.openAiVault(vault.value);
         if (!verifyOnly && decoded.renew) {
           setMeta.run(this.sealAiVault(decoded.value), AI_VAULT_CREDENTIALS);
+          changed = true;
+        }
+      }
+      const google = database.prepare("SELECT key, value FROM meta WHERE (key = 'integrations.aiGoogle.settings.v1' OR key LIKE 'integrations.aiGoogle.user.v1.%') AND value <> ''")
+        .all() as { key: string; value: string }[];
+      for (const { key, value } of google) {
+        const decoded = this.openAiVault(value, key);
+        if (!verifyOnly && decoded.renew) {
+          setMeta.run(this.sealAiVault(decoded.value, key), key);
           changed = true;
         }
       }

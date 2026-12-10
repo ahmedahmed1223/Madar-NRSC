@@ -228,9 +228,10 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       onClick: () => onNavigate(`/personal-notes/${encodeURIComponent(note.id)}`),
     }));
 
-  const ctx = { requests, media: apiService.getMedia() };
+  const timeZone = apiService.getSettings().defaultTimezone;
+  const ctx = { requests, media: apiService.getMedia(), timeZone };
   // Today and the next two days, plus anything on air right now.
-  const stationDay = stationWorkDay(new Date(now), apiService.getSettings().defaultTimezone);
+  const stationDay = stationWorkDay(new Date(now), timeZone);
   const days = [0, 1, 2].map(d => addDaysIso(stationDay, d));
   const todayEpisodes: Row[] = episodes
     .filter((e) => e.status === 'ON_AIR' || (days.includes((e.broadcastDate || '').slice(0, 10)) && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(e.status)))

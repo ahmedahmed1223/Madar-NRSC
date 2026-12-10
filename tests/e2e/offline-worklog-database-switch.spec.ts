@@ -3,6 +3,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { DEMO_PASSWORD, enterWorkspace } from './helpers';
 
 const user = 'journalist@akhbar.tv';
@@ -43,7 +45,7 @@ test('the same WorkLog owner cannot replay a queued achievement on a replacement
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const title = 'إنجاز محلي من القاعدة الأصلية';
   const body = 'محتوى محلي لا يُرسل إلى قاعدة بديلة ' + crypto.randomUUID();
-  const posts: { phase: string; scope: { id: string; userId: string; dbId: string; departmentId: string } }[] = [];
+  const posts: { phase: string; scope: { id: string; userId: string; dbId: string; departmentId: string }; body: string | null }[] = [];
   let phase = 'original';
   let child: ChildProcess | undefined;
   let stopped: Promise<unknown> | undefined;
@@ -89,7 +91,7 @@ test('the same WorkLog owner cannot replay a queued achievement on a replacement
   context.on('request', request => {
     const url = new URL(request.url());
     if (url.origin === origin && url.pathname === api + '/entries' && request.method() === 'POST') {
-      posts.push({ phase, scope: request.postDataJSON()?.offline });
+      posts.push({ phase, scope: request.postDataJSON()?.offline, body: request.postData() });
     }
   });
   const nextSession = async (page: Page) => {
@@ -99,6 +101,16 @@ test('the same WorkLog owner cannot replay a queued achievement on a replacement
     return context.newPage();
   };
   try {
+    const receipts: { status: number; body: { batchId: string; entryIds: string[]; pendingCount: number } }[] = [];
+    await context.route(origin + api + '/entries', async route => {
+      if (phase !== 'restored-original' || route.request().method() !== 'POST') { await route.continue(); return; }
+      // Exercise a real commit whose successful response never reaches the browser.
+      const firstDelivery = receipts.length === 0;
+      const response = await route.fetch({ maxRetries: 0 });
+      receipts.push({ status: response.status(), body: await response.json() });
+      if (firstDelivery) await route.abort('connectionreset');
+      else await route.fulfill({ response });
+    });
     await start(original);
     let page = await context.newPage();
     const ownerId = await login(page, origin);
@@ -149,14 +161,41 @@ test('the same WorkLog owner cannot replay a queued achievement on a replacement
     await expect(resume.or(tabs)).toBeVisible();
     if (await resume.isVisible()) await resume.click();
     await tabs.selectOption('sync');
+    await expect.poll(() => receipts[0]?.status).toBe(201);
     await expect.poll(async () => (await savedOn(page)).length).toBe(1);
+    await expect.poll(() => receipts.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
     await expect(panel.getByRole('region', { name: 'مزامنة الإنجازات' })
       .getByText('لا توجد إنجازات محلية تنتظر الإرسال أو المراجعة.', { exact: true })).toBeVisible();
-    expect(posts).toEqual([{ phase, scope: { id: expect.any(String), userId: ownerId, dbId: originalId,
-      departmentId: expect.any(String) } }]);
-    expect(await savedOn(page)).toEqual([expect.objectContaining({ values: expect.objectContaining({
-      result: body,
-    }) })]);
+    const scope = posts[0]?.scope;
+    expect(scope).toEqual({ id: expect.any(String), userId: ownerId, dbId: originalId, departmentId: expect.any(String) });
+    expect(posts.length).toBeGreaterThanOrEqual(2);
+    for (const post of posts) expect(post).toEqual({ phase, scope, body: posts[0].body });
+    const [first, ...replays] = receipts;
+    for (const replay of replays) expect(replay).toEqual({ status: 200, body: first.body });
+    expect(await savedOn(page)).toEqual([expect.objectContaining({ id: first.body.entryIds[0],
+      values: expect.objectContaining({ result: body }),
+    })]);
+    expect(first.body.entryIds).toHaveLength(1);
+    const key = 'work-log:submission:' + createHash('sha256').update(ownerId + ':' + scope.id).digest('hex');
+    for (const directory of [original, replacement]) {
+      const sqlite = new DatabaseSync(resolve(directory, 'newsroom.sqlite'), { readOnly: true });
+      try {
+        const receipt = sqlite.prepare('SELECT value FROM meta WHERE key = ?').get(key);
+        const audit = sqlite.prepare(`SELECT id FROM entities WHERE collection = 'auditLogs' AND deleted = 0
+          AND json_extract(data, '$.actionType') = 'WORK_LOG_CREATE' AND json_extract(data, '$.targetId') = ?`).all(first.body.batchId);
+        const work = sqlite.prepare(`SELECT id FROM entities WHERE collection = 'workLogEntries' AND deleted = 0
+          AND json_extract(data, '$.values.result') = ?`).all(body);
+        if (directory === original) {
+          expect(work).toEqual([{ id: first.body.entryIds[0] }]);
+          expect(JSON.parse(String(receipt?.value))).toMatchObject(first.body);
+          expect(audit).toHaveLength(1);
+        } else {
+          expect(work).toHaveLength(0);
+          expect(receipt).toBeUndefined();
+          expect(audit).toHaveLength(0);
+        }
+      } finally { sqlite.close(); }
+    }
   } finally {
     await context.close().catch(() => {});
     await stop();

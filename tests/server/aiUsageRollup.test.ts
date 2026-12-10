@@ -149,3 +149,47 @@ it('keeps a logical request bound to one actor, station and department without i
   expect(rollupAiUsage(source([first, fallback]), finance, report))
     .toMatchObject({ kind: 'complete', totals: { requests: 1, attempts: 2 } });
 });
+
+
+it('uses nearest-rank percentiles over distinct completed response measurements in the authorized scope', () => {
+  const rows = Array.from({ length: 20 }, (_, index) => attempt({
+    attemptId: 'measured-' + index, requestId: 'request-measured-' + index, latencyMs: index * 10,
+    outcome: index === 0 ? 'failure' : 'success',
+  }));
+  const old = attempt({ attemptId: 'historical-old', requestId: 'request-old' });
+  const unknown = attempt({ attemptId: 'never-returned', requestId: 'request-pending', outcome: 'unknown' });
+  const hidden = attempt({ attemptId: 'hidden-latency', requestId: 'request-hidden', stationId: 'istanbul', latencyMs: 91827 });
+  const atEnd = attempt({ attemptId: 'future-latency', requestId: 'request-future', at: end, latencyMs: 82514 });
+  const rollup = rollupAiUsage(source([...rows, rows[0], old, unknown, hidden, atEnd]), finance, report);
+  const latency = { measured: 20, unmeasured: 2, p50Ms: 90, p95Ms: 180 };
+  expect(rollup).toMatchObject({ kind: 'complete', totals: { attempts: 22, latency },
+    providers: [{ provider: 'openai', totals: { latency } }] });
+  expect(JSON.stringify(rollup)).not.toMatch(/91827|82514|hidden-latency|request-measured/);
+  expect(rollupAiUsage(source([old, unknown]), own, report)).toMatchObject({ kind: 'complete', totals: {
+    latency: { measured: 0, unmeasured: 2, p50Ms: null, p95Ms: null },
+  } });
+  expect(rollupAiUsage(source([rows[0]]), own, report)).toMatchObject({ kind: 'complete', totals: {
+    latency: { measured: 1, unmeasured: 0, p50Ms: 0, p95Ms: 0 },
+  } });
+  for (const bad of [
+    attempt({ latencyMs: -1 }), attempt({ latencyMs: 1.2 }), attempt({ latencyMs: Infinity }),
+    attempt({ latencyMs: 20, outcome: 'unknown' }),
+  ]) expect(rollupAiUsage(source([bad]), own, report)).toEqual({ kind: 'unavailable' });
+});
+
+
+it('counts only allowed classifications and leaves legacy facts unclassified', () => {
+  const known = attempt({ classification: 'valid-empty' });
+  const legacy = attempt({ attemptId: 'old-outcome' });
+  const outside = attempt({ stationId: 'istanbul', classification: 'completed' });
+  expect(rollupAiUsage(source([known, legacy, outside]), finance, report)).toMatchObject({ kind: 'complete', totals: {
+    classifications: { classified: 1, unclassified: 1, counts: { 'valid-empty': 1, completed: 0 } },
+  } });
+  for (const malformed of [
+    attempt({ classification: 'valid-empty', outcome: 'failure' }),
+    attempt({ classification: 'provider-invalid', outcome: 'unknown' }),
+    attempt({ classification: 'rate-limited', outcome: 'success' }),
+    attempt({ classification: 'delivery-unknown', outcome: 'unknown', cost: { kind: 'unknown' }, usage: { input: 20 } }),
+    attempt({ classification: 'constructor' as AiUsageAttempt['classification'] }),
+  ]) expect(rollupAiUsage(source([malformed]), own, report)).toEqual({ kind: 'unavailable' });
+});

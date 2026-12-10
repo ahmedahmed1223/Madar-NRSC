@@ -1,7 +1,7 @@
 {
   "name": "madar-nrcs",
   "private": true,
-  "version": "7.4.0",
+  "version": "7.5.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -23,9 +23,11 @@
     "bench:gate": "tsx scripts/bench-newsroom.ts --gate"
   },
   "dependencies": {
+    "@ai-sdk/openai": "4.0.133",
     "@dagrejs/dagre": "^3.1.4",
     "@google/genai": "^2.32.0",
     "@xyflow/react": "^13.0.3",
+    "ai": "7.1.4",
     "better-sqlite3": "^13.2.0",
     "bullmq": "6.7.12",
     "compression": "^1.8.2",

@@ -13,6 +13,7 @@ import { RbacService } from '../services/rbacService';
 import { dataStore } from '../services/dataStore';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
+import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 
 interface WiresViewProps {
   wires: WireItem[];
@@ -55,6 +56,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(focusWireId || null);
+  const [ideaWireId, setIdeaWireId] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [only, setOnly] = useState<'ALL' | 'FLASH' | 'WATCH' | 'TODO' | 'DONE'>('ALL');
   // One open panel at a time under an item: send to a colleague, or add to a card.
@@ -585,6 +587,12 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                     تحرير خبر من المادة
                   </button>
                 )}
+                {canWrite && can('news.view') && (
+                  <button type="button" onClick={() => setIdeaWireId(w.id)}
+                    className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50">
+                    مراجعة فكرة متابعة
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-pressed={isHandledBy(w, currentUser.id)}
@@ -689,6 +697,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           </button>
         )}
       </div>
+      {ideaWireId && <WireEditorialIdeaModal key={ideaWireId} wireId={ideaWireId} userId={currentUser.id} onClose={() => setIdeaWireId(null)} />}
     </div>
   );
 };

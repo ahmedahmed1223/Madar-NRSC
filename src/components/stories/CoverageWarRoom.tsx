@@ -1,8 +1,9 @@
 import { Radio, Siren, Users } from 'lucide-react';
 import type { PropsWithChildren } from 'react';
-import { appLocale, zoneOptions } from '../../shared/dateFormat';
+import { appLocale, formatDay, zoneOptions } from '../../shared/dateFormat';
 import { coverageFieldReporters, coverageTimeline, upcomingBulletinGuests, upcomingCoverageGuests, type CoverageSegment } from '../../shared/coverageWarRoom';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
+import type { CoverageNewsDate } from '../../shared/coverageSourceDate';
 import { FIELD_SIGNAL_PROVIDERS, FIELD_SIGNAL_STATUSES, bookingStatusName, connectionName } from '../../shared/episodePlan';
 import { isBreakingLive } from '../../shared/newsWorkflow';
 import { isRequestClosed, requestStatusName, type DeptRequest } from '../../shared/production';
@@ -10,6 +11,9 @@ import type { TeamComment } from '../../shared/comments';
 import type { OnAirState } from '../../shared/onair';
 import type { Guest, MediaFile, NewsItem, Story } from '../../types';
 import type { ProductionCard } from '../../shared/productionCards';
+import { CoverageFollowUpPanel } from './CoverageFollowUpPanel';
+import { CoverageRelationsPanel } from './CoverageRelationsPanel';
+import { CoverageResearchPanel } from './CoverageResearchPanel';
 
 interface Props {
   coverage: Story;
@@ -24,10 +28,19 @@ interface Props {
   bulletinStories: BulletinStory[];
   guestDirectory: Guest[];
   zone?: string;
+  userId: string;
+  onOpenCoverage?: (id: string) => void;
 }
 
 const linkStyle = 'font-semibold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-blue-600 break-words';
 const showLink = (episodeId: string) => `/episodes/${encodeURIComponent(episodeId)}`;
+
+function RecordedNewsDate({ label, date, formatInstant }: { label: string; date?: CoverageNewsDate; formatInstant: (value: string) => string }) {
+  return <div>
+    <dt className="font-semibold">{label}</dt>
+    <dd>{date ? <time dateTime={date.value}>{date.precision === 'day' ? formatDay(date.value) : formatInstant(date.value)}</time> : 'غير مسجّل'}</dd>
+  </div>;
+}
 
 function RoomPanel({ title, children }: PropsWithChildren<{ title: string }>) {
   return <section aria-label={title} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
@@ -36,7 +49,7 @@ function RoomPanel({ title, children }: PropsWithChildren<{ title: string }>) {
   </section>;
 }
 
-export function CoverageWarRoom({ coverage, news, media, requests, segments, sessions, comments, cards, bulletins, bulletinStories, guestDirectory, zone }: Props) {
+export function CoverageWarRoom({ coverage, news, media, requests, segments, sessions, comments, cards, bulletins, bulletinStories, guestDirectory, zone, userId, onOpenCoverage }: Props) {
   const now = Date.now();
   const episodes = [...new Map(segments.map(({ episode }) => [episode.id, episode])).values()];
   const guests = [
@@ -61,10 +74,27 @@ export function CoverageWarRoom({ coverage, news, media, requests, segments, ses
             <time dateTime={event.at} className="text-slate-600">{dateTime(event.at)}</time>
           </div>
           {event.link ? <a href={event.link} className={linkStyle}>{event.detail}</a> : <p className="break-words text-slate-700">{event.detail}</p>}
+          {event.newsDates && <dl className="flex flex-wrap gap-x-5 gap-y-2 rounded-md bg-slate-50 px-2 py-1.5 text-2xs text-slate-700">
+            <RecordedNewsDate label="تاريخ الحدث المسجّل" date={event.newsDates.event} formatInstant={dateTime} />
+            <RecordedNewsDate label="أول نشر مسجّل" date={event.newsDates.firstPublished} formatInstant={dateTime} />
+            {event.newsDates.sourceName && <div className="min-w-0 max-w-full">
+              <dt className="font-semibold">المصدر في سجل الخبر</dt>
+              <dd className="wrap-anywhere">{event.newsDates.sourceName}</dd>
+            </div>}
+          </dl>}
         </li>)}
       </ol> : <p className="text-xs text-slate-600">لا توجد أحداث مسجلة.</p>}
     </RoomPanel>
-    <div className="grid gap-4">
+    <div className="grid min-w-0 gap-4">
+      <RoomPanel title="متابعة التغطية">
+        <CoverageFollowUpPanel storyId={coverage.id} userId={userId} zone={zone} />
+      </RoomPanel>
+      <RoomPanel title="المراجعة التحريرية">
+        <CoverageResearchPanel storyId={coverage.id} userId={userId} articleIds={news.map(item => item.id)} />
+      </RoomPanel>
+      <RoomPanel title="علاقات التغطية">
+        <CoverageRelationsPanel storyId={coverage.id} userId={userId} onOpenCoverage={onOpenCoverage} />
+      </RoomPanel>
       <RoomPanel title="المواد العاجلة المرتبطة">
         {urgentNews.length || urgentRequests.length || urgentCards.length ? <ul className="space-y-2 text-xs">
           {urgentNews.map(item => <li key={item.id} className="flex items-start gap-2"><Siren aria-hidden="true" className="size-4 shrink-0 text-rose-700" />

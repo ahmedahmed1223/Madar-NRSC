@@ -1,3 +1,6 @@
+import { AI_ATTEMPT_OUTCOMES, type AiAttemptClassification, type AiUsageClassifications } from '../shared/aiAdminUsageReport';
+import { formatAiMoney, parseAiMoney } from './aiUsageMoney';
+
 const providers = ['anthropic', 'custom', 'deepseek', 'gemini', 'ollama', 'openai', 'openrouter'] as const;
 export type UsageProvider = (typeof providers)[number];
 type Outcome = 'success' | 'failure' | 'unknown';
@@ -19,13 +22,17 @@ export interface AiUsageAttempt {
   at: number;
   provider: UsageProvider;
   modelId: string;
+  feature?: string;
   outcome: Outcome;
+  classification?: AiAttemptClassification;
+  /** Server-observed completed response duration. Legacy and uncertain attempts omit it. */
+  latencyMs?: number;
   usage: Partial<Record<TokenField, number>>;
   cost: Cost;
 }
 
 /** Stable binding shared by the immutable recorder and reporting snapshot validation. */
-export const aiUsageRequestScope = ({ actorId, stationId, departmentId }: AiUsageAttempt) =>
+export const aiUsageRequestScope = ({ actorId, stationId, departmentId }: Pick<AiUsageAttempt, 'actorId' | 'stationId' | 'departmentId'>) =>
   JSON.stringify([actorId, stationId, departmentId]);
 
 type Pair = { stationId: string; departmentId: string };
@@ -54,24 +61,13 @@ const MAX_PAIRS = 1_000;
 const id = /^[A-Za-z0-9_.:-]{1,160}$/;
 const modelId = /^[A-Za-z0-9_.:/@-]{1,160}$/;
 const currency = /^[A-Z]{3}$/;
-const amountFormat = /^(0|[1-9][0-9]{0,17})(?:\.([0-9]{1,12}))?$/;
 const outcomes = ['success', 'failure', 'unknown'] as const;
-const scale = 10n ** 12n;
 const validId = (value: unknown): value is string => typeof value === 'string' && id.test(value);
 const validModel = (value: unknown): value is string => typeof value === 'string' && modelId.test(value);
 const validTime = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000;
 const isProvider = (value: string): value is UsageProvider => providers.some(provider => provider === value);
 const pairKey = (station: string, department: string) => JSON.stringify([station, department]);
-const decimal = (value: bigint) => {
-  const fraction = (value % scale).toString().padStart(12, '0').replace(/0+$/, '');
-  return `${value / scale}${fraction ? '.' + fraction : ''}`;
-};
 
-function money(value: string): bigint | null {
-  const parts = typeof value === 'string' && amountFormat.exec(value);
-  if (!parts) return null;
-  return BigInt(parts[1]) * scale + BigInt((parts[2] || '').padEnd(12, '0'));
-}
 
 function reportingScope(authority: AiUsageAuthority) {
   if (authority.kind === 'personal') {
@@ -87,7 +83,11 @@ function reportingScope(authority: AiUsageAuthority) {
 export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | null {
   if (!validTime(row.at) || !validId(row.attemptId) || !validId(row.requestId) || !validId(row.actorId) ||
       (row.stationId !== null && !validId(row.stationId)) || (row.departmentId !== null && !validId(row.departmentId)) ||
-      !isProvider(row.provider) || !validModel(row.modelId) || !outcomes.includes(row.outcome) ||
+      !isProvider(row.provider) || !validModel(row.modelId) || (row.feature !== undefined && !validId(row.feature)) ||
+      !outcomes.includes(row.outcome) ||
+      (row.classification !== undefined && (typeof row.classification !== 'string' ||
+        !Object.hasOwn(AI_ATTEMPT_OUTCOMES, row.classification) || AI_ATTEMPT_OUTCOMES[row.classification] !== row.outcome)) ||
+      (row.latencyMs !== undefined && (!Number.isSafeInteger(row.latencyMs) || row.latencyMs < 0 || row.outcome === 'unknown')) ||
       !row.usage || typeof row.usage !== 'object' || Array.isArray(row.usage) || !row.cost) return null;
   const usage: AiUsageAttempt['usage'] = {};
   for (const field of tokenFields) {
@@ -100,21 +100,31 @@ export function canonicalAiUsageAttempt(row: AiUsageAttempt): AiUsageAttempt | n
   if (row.cost.kind === 'unknown') cost = { kind: 'unknown' };
   else {
     if (typeof row.cost.currency !== 'string' || !currency.test(row.cost.currency)) return null;
-    const units = money(row.cost.amount);
+    const units = parseAiMoney(row.cost.amount);
     if (units === null) return null;
-    const basis = { currency: row.cost.currency, amount: decimal(units) };
+    const basis = { currency: row.cost.currency, amount: formatAiMoney(units) };
     if (row.cost.kind === 'actual') cost = { kind: 'actual', ...basis };
     else if (row.cost.kind === 'estimated' && validId(row.cost.priceRef) && validTime(row.cost.pricedAt) && row.cost.pricedAt <= row.at)
       cost = { kind: 'estimated', ...basis, priceRef: row.cost.priceRef, pricedAt: row.cost.pricedAt };
     else return null;
   }
+  if (row.classification !== undefined && row.outcome === 'unknown' && (Object.keys(usage).length || cost.kind !== 'unknown')) return null;
   const { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model, outcome } = row;
-  return { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model, outcome, usage, cost };
+  return { attemptId, requestId, actorId, stationId, departmentId, at, provider, modelId: model,
+    ...(row.feature === undefined ? {} : { feature: row.feature }), outcome,
+    ...(row.classification === undefined ? {} : { classification: row.classification }),
+    ...(row.latencyMs === undefined ? {} : { latencyMs: row.latencyMs }), usage, cost };
 }
 
 function totals(rows: readonly AiUsageAttempt[]) {
   const requests = new Set<string>();
   const outcomes = { success: 0, failure: 0, unknown: 0 };
+  const responseTimes: number[] = [];
+  const counts: AiUsageClassifications['counts'] = {
+    completed: 0, 'valid-empty': 0, 'rate-limited': 0, 'upstream-timeout': 0,
+    'provider-failure': 0, 'provider-invalid': 0, 'delivery-unknown': 0,
+  };
+  let classified = 0;
   const tokens = { input: { sum: 0n, known: 0 }, output: { sum: 0n, known: 0 }, total: { sum: 0n, known: 0 } };
   type MoneyCell = { units: bigint; attempts: number };
   const currencies = new Map<string, Record<'actual' | 'estimated', MoneyCell>>();
@@ -122,6 +132,11 @@ function totals(rows: readonly AiUsageAttempt[]) {
   for (const row of rows) {
     requests.add(row.requestId);
     outcomes[row.outcome]++;
+    if (row.classification !== undefined) {
+      classified++;
+      counts[row.classification]++;
+    }
+    if (row.latencyMs !== undefined) responseTimes.push(row.latencyMs);
     for (const field of tokenFields) {
       const value = row.usage[field];
       if (value === undefined) continue;
@@ -132,16 +147,21 @@ function totals(rows: readonly AiUsageAttempt[]) {
     else {
       const { currency: code, kind, amount } = row.cost;
       const entry = currencies.get(code) ?? { actual: { units: 0n, attempts: 0 }, estimated: { units: 0n, attempts: 0 } };
-      entry[kind].units += money(amount)!;
+      entry[kind].units += parseAiMoney(amount)!;
       entry[kind].attempts++;
       currencies.set(code, entry);
     }
   }
   const tokenMetric = ({ sum, known }: { sum: bigint; known: number }) =>
     ({ sum: known ? sum.toString() : null, known, unknown: rows.length - known });
-  const costMetric = ({ units, attempts }: MoneyCell) => ({ amount: attempts ? decimal(units) : null, attempts });
+  const costMetric = ({ units, attempts }: MoneyCell) => ({ amount: attempts ? formatAiMoney(units) : null, attempts });
+  responseTimes.sort((a, b) => a - b);
+  const measured = responseTimes.length;
+  const percentile = (percent: number) => measured ? responseTimes[Math.ceil(measured * percent / 100) - 1] : null;
   return {
     requests: requests.size, attempts: rows.length, outcomes,
+    classifications: { counts, classified, unclassified: rows.length - classified },
+    latency: { measured, unmeasured: rows.length - measured, p50Ms: percentile(50), p95Ms: percentile(95) },
     tokens: { input: tokenMetric(tokens.input), output: tokenMetric(tokens.output), total: tokenMetric(tokens.total) },
     cost: { unknown, byCurrency: [...currencies.keys()].sort().map(code => {
       const entry = currencies.get(code)!;
@@ -151,7 +171,7 @@ function totals(rows: readonly AiUsageAttempt[]) {
 }
 
 /**
- * Dormant reporting primitive. A trusted reader must supply a complete, bounded
+ * A trusted reader must supply a complete, bounded
  * snapshot and current server-derived scope. No capture, billing, or permission
  * grants live here. IDs, pricing references and user content never leave the reducer.
  * Dedup key is the app-generated attemptId, not a provider's request ID or a

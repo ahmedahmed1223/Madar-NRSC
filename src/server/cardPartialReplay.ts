@@ -37,6 +37,18 @@ export function cardPartialBase(db:NewsroomDatabase,op:SyncOp,current?:EntityRow
   return (row.v===op.baseV?row.d:db.getHistoryVersion('productionCards',op.id,op.baseV)) as ProductionCard|undefined;
 }
 
+/**
+ * A card reader without media.view receives a redacted card. Restore only the server-owned
+ * attachment references and prior log entries before classifying/merging a later write, so
+ * an unrelated edit does not erase them and partial-delivery receipts remain replayable.
+ */
+export function restoreHiddenCardMedia(base:ProductionCard|undefined,op:SyncOp):SyncOp {
+  if(!base||op.c!=='productionCards'||op.op!=='upsert'||!op.d||typeof op.d!=='object')return op;
+  const sent=op.d as ProductionCard;
+  const oldLog=log(base),submitted=log(sent);
+  return {...op,d:{...sent,mediaIds:base.mediaIds||[],log:[...oldLog,...submitted.slice(oldLog.length)]}};
+}
+
 type Replay='none'|'conflict'|'forbidden'|'match';
 type Authority={
   auth:AuthContext;current:EntityRow;base:ProductionCard;op:SyncOp;

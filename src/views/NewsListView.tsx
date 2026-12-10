@@ -2,17 +2,20 @@ import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
+import { ListViewSharing } from '../components/common/ListViewSharing';
 import { NewsListFilterControls, newsPriorityFilterOptions } from '../components/news/NewsListFilterControls';
 import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewBroadcastVisibility } from '../shared/reviewDeadlines';
 import { useLiveData } from '../hooks/useLiveData';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
 import { useNewsListPreferences } from '../hooks/useNewsListPreferences';
 import { useWorkContext } from '../hooks/useWorkContext';
 import { workContextPage, type WorkContext } from '../shared/workContext';
 import { NEWS_COLUMNS, sanitizeNewsListPreferences } from '../shared/newsListPreferences';
 import { categoryBranchIds, categoryTree, resolveCategoryId } from '../shared/newsCategories';
 import { filterNewsList } from '../shared/newsListQuery';
+import { canFocus } from '../shared/focus';
 import { confirmDialog } from '../services/dialogs';
 import { canEditNewsContent, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
@@ -30,7 +33,7 @@ import { stationName, stationsOf } from '../shared/stations';
 import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen } from 'lucide-react';
+import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -156,8 +159,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setPreviewId(news.id);
   };
   const closePreview = () => {
+    const trigger = previewTrigger.current;
     setPreviewId(null);
-    if (desktopPreview) requestAnimationFrame(() => previewTrigger.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      // The desktop preview button may disappear when the window reflows to a phone layout.
+      const rowTitle = trigger?.closest('[data-news-id]')?.querySelector<HTMLButtonElement>('[data-testid="news-preview-title"]');
+      [trigger, rowTitle, searchInputRef.current].find(canFocus)?.focus();
+    });
   };
   useEffect(() => {
     if (splitPreview) previewPanelRef.current?.focus({ preventScroll: true });
@@ -203,6 +211,26 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setSort(previous => ({ key, dir: previous.key === key ? previous.dir === 'asc' ? 'desc' : 'asc' : defaultDir }));
   const listDefinition: SavedNewsFilterDefinition = { activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority,
     onlyMine, authorId, fromDate, toDate, sortKey: sort.key, sortDir: sort.dir };
+  const currentSavedView = { ...listDefinition, columns: listPreferences.columns, density: listPreferences.density };
+  const applySavedView = (filter: SavedNewsFilterDefinition) => {
+    setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab);
+    setSearchQuery(filter.searchQuery);
+    setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
+    setSelectedSource(filter.selectedSource || 'ALL');
+    setSelectedPriority(filter.selectedPriority);
+    setOnlyMine(filter.onlyMine);
+    setAuthorId(filter.authorId);
+    setFromDate(filter.fromDate);
+    setToDate(filter.toDate);
+    const savedSort = newsSortOf(filter);
+    if (savedSort) setSort(savedSort);
+    if (filter.columns !== undefined || filter.density !== undefined) saveListPreferences({
+      ...listPreferences, columns: filter.columns ?? listPreferences.columns, density: filter.density ?? listPreferences.density,
+    });
+    setPage(0);
+    setSelectedIds([]);
+    anchorRef.current = undefined;
+  };
   const filteredNews = sortList(filterNewsList({
     items: sourceList,
     tab: activeTab,
@@ -408,7 +436,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {initialTab !== 'BREAKING' && RbacService.canOpenScreen(currentUser, 'news-preparation') && (
+            <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-slate-50">
+              <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للأخبار
+            </button>
+          )}
           {can('news.create') && <button
             type="button"
             data-tour="news-create"
@@ -532,6 +565,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             onPriorityChange={setSelectedPriority}
             preferences={listPreferences}
             onPageSizeChange={size => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: size }); setPage(0); }}
+            onDensityChange={density => saveListPreferences({ ...listPreferences, density })}
             onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
             onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
           />
@@ -552,20 +586,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </div>
       </div>
 
+      <ListViewSharing kind="news" current={currentSavedView} onApply={applySavedView} />
       <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
-        <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={{ ...listDefinition, columns: listPreferences.columns }}
-        onApply={filter => {
-          setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
-          setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
-          setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
-          setOnlyMine(filter.onlyMine); setAuthorId(filter.authorId);
-          setFromDate(filter.fromDate); setToDate(filter.toDate);
-          const savedSort = newsSortOf(filter);
-          if (savedSort) setSort(savedSort);
-          if (filter.columns !== undefined) saveListPreferences({ ...listPreferences, columns: filter.columns });
-          setPage(0); setSelectedIds([]); anchorRef.current = undefined;
-        }} />
+        <SavedNewsFilters key={currentUser.id} userId={currentUser.id} definition={currentSavedView} onApply={applySavedView} />
           <ExportMenu
             items={[
               {
@@ -729,7 +752,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <SizedTable preference="news" className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" data-density={listPreferences.density} className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">

@@ -11,7 +11,9 @@ const probe = (db: NewsroomDatabase) =>
 		.listCollection("auditLogs")
 		.filter((r) => r.d.actionType === "TASK_AUTOMATION_ESCALATION_AUDIT");
 const journal = (db: NewsroomDatabase) =>
-	db.listMetadataWithPrefix("task_rule_source_dispatch:v1:");
+	db
+		.listMetadataWithPrefix("task_rule_source_dispatch:v1:")
+		.sort((left, right) => left.key.localeCompare(right.key));
 
 async function fixture(server: Awaited<ReturnType<typeof createTestServer>>) {
 	const { db, app } = server;
@@ -183,9 +185,13 @@ for (const engine of ["sqlite", "postgresql"] as const) {
 				active = approval;
 				const pendingBeforeExpiry = journal(db);
 				const effectsBeforeExpiry = probe(db);
-				const receiptsBeforeExpiry = db.listMetadataWithPrefix("task_rule_pilot_receipt:");
+				const receiptsBeforeExpiry = db.listMetadataWithPrefix(
+					"task_rule_pilot_receipt:",
+				);
 				const noticesBeforeExpiry = db.listCollection("notifications");
-				const expiryClock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(approval.expiresAt));
+				const expiryClock = vi
+					.spyOn(Date, "now")
+					.mockReturnValue(Date.parse(approval.expiresAt));
 				try {
 					expect(worker.dispatch(actor, command)).toEqual({ code: "DISABLED" });
 				} finally {
@@ -193,7 +199,68 @@ for (const engine of ["sqlite", "postgresql"] as const) {
 				}
 				expect(journal(db)).toEqual(pendingBeforeExpiry);
 				expect(probe(db)).toEqual(effectsBeforeExpiry);
-				expect(db.listMetadataWithPrefix("task_rule_pilot_receipt:")).toEqual(receiptsBeforeExpiry);
+				expect(db.listMetadataWithPrefix("task_rule_pilot_receipt:")).toEqual(
+					receiptsBeforeExpiry,
+				);
+				expect(db.listCollection("notifications")).toEqual(noticesBeforeExpiry);
+
+				// A native row lock can wait after initial admission. Simulate the
+				// authority changing while that exact already-admitted item is locked.
+				const lock = db.lockMeta.bind(db);
+				for (const boundary of ["revoked", "exact-expiry"] as const) {
+					const clock = vi.spyOn(Date, "now");
+					const pause = vi
+						.spyOn(db, "lockMeta")
+						.mockImplementation((key, initial) => {
+							const value = lock(key, initial);
+							if (
+								key.startsWith("task_rule_source_dispatch:") &&
+								!key.endsWith(":budget")
+							) {
+								if (boundary === "revoked") active = undefined;
+								else clock.mockReturnValue(Date.parse(approval.expiresAt));
+							}
+							return value;
+						});
+					try {
+						expect(worker.dispatch(actor, command)).toEqual({
+							code: "UNAVAILABLE",
+						});
+					} finally {
+						pause.mockRestore();
+						clock.mockRestore();
+						active = approval;
+					}
+					expect(journal(db)).toEqual(pendingBeforeExpiry);
+					expect(probe(db)).toEqual(effectsBeforeExpiry);
+					expect(db.listMetadataWithPrefix("task_rule_pilot_receipt:")).toEqual(
+						receiptsBeforeExpiry,
+					);
+					expect(db.listCollection("notifications")).toEqual(
+						noticesBeforeExpiry,
+					);
+				}
+
+				const commitMeta = db.setMeta.bind(db);
+				const withdrawDuringEffect = vi
+					.spyOn(db, "setMeta")
+					.mockImplementation((key, value) => {
+						commitMeta(key, value);
+						if (key.startsWith("task_rule_pilot_receipt:")) active = undefined;
+					});
+				try {
+					expect(worker.dispatch(actor, command)).toEqual({
+						code: "UNAVAILABLE",
+					});
+				} finally {
+					withdrawDuringEffect.mockRestore();
+					active = approval;
+				}
+				expect(journal(db)).toEqual(pendingBeforeExpiry);
+				expect(probe(db)).toEqual(effectsBeforeExpiry);
+				expect(db.listMetadataWithPrefix("task_rule_pilot_receipt:")).toEqual(
+					receiptsBeforeExpiry,
+				);
 				expect(db.listCollection("notifications")).toEqual(noticesBeforeExpiry);
 
 				const store = db.setMeta.bind(db);

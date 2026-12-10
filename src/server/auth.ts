@@ -117,13 +117,15 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
   const roles = loadRoles(db);
   const roleId = findUserRole(user, roles)?.id;
   const settings = db.getRow('settings', 'singleton')?.d;
-  const subject = moduleSubject(user, roleId, departmentsOf(settings));
+  const departments = departmentsOf(settings);
+  const subject = moduleSubject(user, roleId, departments);
   const moduleAllowed = (id: ModuleId, stationId?: string) => allowsModule(settings?.moduleAccess, id, subject, undefined, stationId);
   const decisions = new Map<string, boolean>();
+  let effectivePermissions: string[] | undefined;
   const can = (permission: string) => {
     let allowed = decisions.get(permission);
     if (allowed === undefined) {
-      allowed = evaluatePermission(user, permission, roles, departmentsOf(settings));
+      allowed = evaluatePermission(user, permission, roles, departments);
       decisions.set(permission, allowed);
     }
     return allowed;
@@ -135,7 +137,11 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
     sessionId,
     roles,
     can,
-    permissions: computeEffectivePermissions(user, roles, departmentsOf(settings)),
+    // Scoped reads use can() and need only the permissions their handler checks.
+    // Materialize the full list for callers that expose it or calculate an access stamp.
+    get permissions() {
+      return effectivePermissions ??= computeEffectivePermissions(user, roles, departments);
+    },
     moduleAllowed,
     moduleScopeAllowed: (id, stationId) => allowsModuleScopes(settings?.moduleAccess, id, subject, stationId),
     moduleHasStationLimits: id => settings?.moduleAccess?.[id]?.scopes?.some((scope: { stationId?: string }) => !!scope.stationId) === true,
@@ -143,7 +149,7 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
     departmentTaskMembers: () => {
       if (team !== undefined) return team;
       if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN' || assignedWorkOnly(can)) return team = null;
-      const scope = departmentWorkScope(user.id, departmentsOf(settings));
+      const scope = departmentWorkScope(user.id, departments);
       if (!scope.led.length) return team = null;
       return team = new Set(db.listCollection('users').filter(row => scope.departmentFor(row.d)).map(row => row.id));
     },
@@ -207,7 +213,7 @@ export function refreshOfflineWorkLogSessionCookie(req: Request, res: Response, 
   }
 }
 
-const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Resolves the session cookie into req.auth (does not reject anonymous requests). */
 export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
@@ -227,7 +233,7 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
       db.deleteSession(sessionId);
       return next();
     }
-    if (Date.now() - new Date(session.lastSeenAt).getTime() > TOUCH_INTERVAL_MS) {
+    if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
       db.touchSession(sessionId);
     }
     req.auth = buildAuthContext(db, user, sessionId);

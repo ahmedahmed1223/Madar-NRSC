@@ -59,9 +59,11 @@ export async function downloadDatabaseFile(url: string, json: { fileName?: strin
   return { blob: await res.blob(), fileName };
 }
 
-export async function downloadReportFile(url: string, json: unknown, fileName: string) {
-  const { res } = await requestApi(url, { method: 'POST', json });
-  const objectUrl = URL.createObjectURL(await res.blob());
+export async function downloadReportFile(url: string, json: unknown, fileName: string, signal?: AbortSignal) {
+  const { res } = await requestApi(url, { method: 'POST', json, cache: 'no-store', signal });
+  const blob = await res.blob();
+  if (signal?.aborted) return;
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = fileName;

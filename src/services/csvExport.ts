@@ -1,16 +1,6 @@
-/**
- * CSV for spreadsheets: quoted cells, a UTF-8 byte-order mark so Excel reads Arabic correctly,
- * and text that a spreadsheet would run as a formula (=, +, -, @ at the start) neutralised.
- */
-export function csvCell(value: unknown): string {
-  let text = String(value ?? '');
-  if (/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+([.,]\d+)?$/.test(text)) text = `'${text}`;
-  return `"${text.replace(/"/g, '""')}"`;
-}
+import { toCsv } from '../shared/csv';
 
-export function toCsv(rows: unknown[][]): string {
-  return `﻿${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}`;
-}
+export { csvCell, toCsv } from '../shared/csv';
 
 /** Saves rows as a .csv file in the browser. */
 export function downloadCsv(name: string, rows: unknown[][]): void {

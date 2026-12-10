@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import type { NewsroomDatabase } from './db';
-import { requireAuth, requirePermission } from './auth';
+import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
 import { archiveProjectBinding, archiveRequest, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
@@ -315,10 +315,9 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
 
   const lookup = (collection: CollectionName, id: unknown) => typeof id === 'string' ? db.getRow(collection, id)?.d : undefined;
-  function target(req: Request, locked = false) {
+  function target(req: Request, locked = false, auth = req.auth!) {
     const { type, id } = req.params;
     if (typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) return null;
-    const auth = req.auth!;
     if (type === 'workFocus') {
       if (!auth.can('tasks.view') || !moduleAllowed(auth, 'tasks')) return null;
       const focus = readWorkFocusCatalog(db, locked).find(item => item.id === id);
@@ -355,17 +354,52 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     return item && (item.origin ?? legacyArchiveOrigin(db)) === connection.base.origin
       ? '/materials/' + encodeURIComponent(item.materialId) : null;
   };
-  const canRemove = (req: Request, dest: NonNullable<ReturnType<typeof target>>, item: Attachment) =>
-    dest.editable && (dest.type !== 'tasks' || item.addedBy === req.auth!.user.id || req.auth!.can('tasks.create_assign'));
+  const canRemove = (auth: AuthContext, dest: NonNullable<ReturnType<typeof target>>, item: Attachment) =>
+    dest.editable && (dest.type !== 'tasks' || item.addedBy === auth.user.id || auth.can('tasks.create_assign'));
+  function currentAttachmentReader(req: Request, lockSession = false) {
+    const { user, sessionId } = req.auth!;
+    const auth = currentBusinessActor(db, { userId: user.id, sessionId }, lockSession);
+    return auth?.can('media.view') && moduleAllowed(auth, 'media') && moduleAllowed(auth, 'media', auth.user.stationId) ? auth : null;
+  }
   router.get('/attachments/:type/:id/:attachmentId', proxy(attachmentPath, { missingStatus: 404, adapt: archiveMediaMetadata }));
   router.get('/attachments/:type/:id/:attachmentId/stream', proxy((req, connection) => {
     const path = attachmentPath(req, connection);
     return path ? path + '/stream' : null;
   }, { media: 'stream', missingStatus: 404 }));
-  router.get('/attachments/:type/:id', (req, res) => {
+  router.get('/attachments/:type/:id', async (req, res) => {
     const dest = target(req);
     if (!dest) return error(res, 404, 'TARGET_NOT_FOUND');
-    return res.json({ items: attachments(db.getMeta(dest.key)).map(item => ({ ...reference(item), removable: canRemove(req, dest, item) })), editable: dest.editable });
+    const items = attachments(db.getMeta(dest.key));
+    if (!items.length) return res.json({ items: [], editable: dest.editable });
+    const connection = readArchiveConnection(db);
+    if (connection.state !== 'configured') return res.json({ items: [], editable: dest.editable });
+    const generation = connectionGeneration;
+    const legacyOrigin = legacyArchiveOrigin(db);
+    const bound = (item: Attachment) => (item.origin ?? legacyOrigin) === connection.base.origin;
+    const materials = [...new Set(items.filter(bound).map(item => item.materialId))];
+    const visible = new Set<string>();
+    const signal = AbortSignal.timeout(20_000);
+    try {
+      // Apply source read grants. Existing references can be visible to readers without play permission.
+      for (let i = 0; i < materials.length; i += 5) {
+        await Promise.all(materials.slice(i, i + 5).map(async materialId => {
+          const material = await call(req, '/materials/' + encodeURIComponent(materialId), connection, signal);
+          if (!material.ok) {
+            await material.body?.cancel();
+            if ([403, 404].includes(material.status)) return;
+            throw new Error('Archive material read failed');
+          }
+          if ((await material.json())?.materialId !== materialId) throw new Error('Incorrect archive material');
+          visible.add(materialId);
+        }));
+      }
+    } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
+    if (generation !== connectionGeneration) return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+    const auth = currentAttachmentReader(req);
+    const current = auth ? target(req, false, auth) : null;
+    if (!auth || !current) return error(res, 404, 'TARGET_NOT_FOUND');
+    return res.json({ items: attachments(db.getMeta(current.key)).filter(item => bound(item) && visible.has(item.materialId))
+      .map(item => ({ ...reference(item), removable: canRemove(auth, current, item) })), editable: current.editable });
   });
   router.post('/attachments/:type/:id', async (req, res) => {
     const dest = target(req);
@@ -377,25 +411,28 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     const connection = readArchiveConnection(db);
     if (connection.state !== 'configured') return error(res, 503, 'ARCHIVE_UNAVAILABLE');
     const origin = connection.base.origin;
+    const generation = connectionGeneration;
     try {
       const material = await call(req, '/materials/' + encodeURIComponent(materialId) + '/availability', connection);
       if (!material.ok) {
         await material.body?.cancel();
         return error(res, material.status, 'MATERIAL_UNAVAILABLE');
       }
-      if (!(await material.json()).canPlay) return error(res, 403, 'ATTACHMENT_FORBIDDEN');
+      if ((await material.json())?.canPlay !== true) return error(res, 403, 'ATTACHMENT_FORBIDDEN');
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
+    if (generation !== connectionGeneration) return error(res, 409, 'ARCHIVE_SOURCE_CHANGED');
     const result = db.transaction(() => {
-      const current = target(req, true);
-      if (!current?.editable) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
+      const auth = currentAttachmentReader(req, true);
+      const current = auth ? target(req, true, auth) : null;
+      if (!auth || !current?.editable) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
       const items = attachments(db.lockMeta(current.key, '[]'));
       const existing = items.find(item => (item.origin ?? legacyArchiveOrigin(db)) === origin &&
         item.materialId === materialId && item.startMs === range.startMs && item.endMs === range.endMs);
-      if (existing) return { status: 200, item: { ...reference(existing), removable: canRemove(req, current, existing) } } as const;
+      if (existing) return { status: 200, item: { ...reference(existing), removable: canRemove(auth, current, existing) } } as const;
       if (items.length >= 50) return { status: 409, code: 'ATTACHMENT_LIMIT' } as const;
-      const item = { id: randomUUID(), materialId, ...range, addedBy: req.auth!.user.id, origin };
+      const item = { id: randomUUID(), materialId, ...range, addedBy: auth.user.id, origin };
       db.setMeta(current.key, JSON.stringify([...items, item]));
-      audit(req.auth!.user, 'ARCHIVE_ATTACHMENT_ADDED', current.type, current.id, 'INFO', item.id, req.ip);
+      audit(auth.user, 'ARCHIVE_ATTACHMENT_ADDED', current.type, current.id, 'INFO', item.id, req.ip);
       return { status: 201, item: { ...reference(item), removable: true } } as const;
     });
     return 'code' in result ? error(res, result.status, result.code) : res.status(result.status).json(result.item);
@@ -408,7 +445,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       const items = attachments(db.lockMeta(dest.key, '[]'));
       const item = items.find(item => item.id === req.params.attachmentId);
       if (!item) return null;
-      if (!canRemove(req, dest, item)) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
+      if (!canRemove(req.auth!, dest, item)) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
       db.setMeta(dest.key, JSON.stringify(items.filter(value => value.id !== item.id)));
       audit(req.auth!.user, 'ARCHIVE_ATTACHMENT_REMOVED', dest.type, dest.id, 'INFO', item.id, req.ip);
       return null;

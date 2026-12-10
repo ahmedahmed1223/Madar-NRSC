@@ -21,6 +21,37 @@ describe('coverage war room', () => {
     expect(coverageTimeline(story, [news], [], [], []).map(event => event.id)).toEqual(['news:news:status', 'news:news', 'coverage:parent']);
   });
 
+  it('keeps a reported calendar day and first publication separate from newsroom activity', () => {
+    const coverage = { id: 'parent', title: 'التغطية', startedAt: '2026-11-21T14:00:00Z' } as Story;
+    const recorded = { id: 'recorded', title: 'الخبر المرتبط', sourceName: 'وكالة المصدر', eventDate: '2026-11-20',
+      publishDate: '2026-11-22T17:35:00+03:00', createdAt: '2026-11-22T15:01:00Z' } as NewsItem;
+    const alternate = { ...recorded, id: 'alternate', sourceName: 'رواية أخرى', eventDate: '2026-11-19' };
+    const events = coverageTimeline(coverage, [recorded, alternate], [], [], []);
+    expect(events.find(event => event.id === 'news:recorded')).toMatchObject({
+      at: recorded.createdAt, link: '/news/recorded',
+      newsDates: {
+        event: { value: '2026-11-20', precision: 'day' },
+        firstPublished: { value: '2026-11-22T14:35:00.000Z', precision: 'instant' },
+        sourceName: 'وكالة المصدر',
+      },
+    });
+    expect(events.find(event => event.id === 'news:alternate')).toMatchObject({
+      newsDates: { event: { value: '2026-11-19', precision: 'day' }, sourceName: 'رواية أخرى' },
+    });
+  });
+
+  it('leaves unknown dates empty and identifies coverage creation when its start is absent', () => {
+    const coverage = { id: 'parent', title: 'التغطية', createdAt: '2026-11-21T14:00:00Z' } as Story;
+    const news = { id: 'news', title: 'خبر بلا تاريخ', eventDate: '2026-02-30',
+      publishDate: '2026-11-22T17:35:00', scheduledDate: '2026-11-23T17:35:00Z',
+      createdAt: '2026-11-22T15:01:00Z', updatedAt: '2026-11-22T16:01:00Z' } as NewsItem;
+    const [article, created] = coverageTimeline(coverage, [news], [], [], []);
+    expect(article).toHaveProperty('newsDates');
+    expect(article.newsDates?.event).toBeUndefined();
+    expect(article.newsDates?.firstPublished).toBeUndefined();
+    expect(created).toMatchObject({ id: 'coverage:parent', at: coverage.createdAt, label: 'أُنشئ ملف التغطية' });
+  });
+
   it('shows confirmed guests due within three hours at their segment time in the station zone', () => {
     const late = { ...episode, id: 'late', startTime: '22:01' };
     const guests = upcomingCoverageGuests([episode, late], now, 'Asia/Riyadh');

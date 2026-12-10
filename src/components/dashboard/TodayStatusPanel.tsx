@@ -75,25 +75,26 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
   // Tonight on air: today's bulletins and episodes not yet aired, in running order.
   const news = apiService.getNews();
   const media = apiService.getMedia();
+  const readinessContext = { requests: apiService.getRequests(), media, timeZone: settings.defaultTimezone };
   const air: AirRow[] = [
     ...apiService
       .getBulletins()
       .filter((b) => b.date === today && b.status !== 'DONE' && !b.deletedAt)
       .map((b): AirRow => {
         const stories = apiService.getBulletinStories(b.id);
-        const issues = evaluateBulletinReadiness(b, stories, news, media, new Date(now));
+        const issues = evaluateBulletinReadiness(b, stories, news, media, new Date(now), readinessContext.timeZone);
         const blockers = issues.filter((i) => i.severity === 'blocker').length;
         const delta = timingDelta(bulletinTiming(b, stories).overUnder);
         const chips: AirRow['chips'] = [];
         if (live.has(b.id)) chips.push({ text: 'على الهواء', tone: 'red' });
         chips.push(blockers ? { text: countLabel(blockers, AR.blocker), tone: 'red' } : { text: 'بلا موانع', tone: 'emerald' });
         if (delta.state !== 'ON_TIME') chips.push({ text: delta.text, tone: delta.state === 'OVER' ? 'red' : 'amber' });
-        return { id: b.id, kind: 'bulletin', time: b.startTime, title: b.title, chips, open: () => openBulletin(b.id) };
+        return { id: b.id, kind: 'bulletin', time: b.startTime || '', title: b.title, chips, open: () => openBulletin(b.id) };
       }),
     ...episodes
       .filter((e) => live.has(e.id) || e.status === 'ON_AIR' || ((e.broadcastDate || '').slice(0, 10) === today && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(e.status)))
       .map((e): AirRow => {
-        const r = episodeReadiness(e, { requests: apiService.getRequests(), media });
+        const r = episodeReadiness(e, readinessContext);
         const chips: AirRow['chips'] = [];
         if (live.has(e.id) || e.status === 'ON_AIR') chips.push({ text: 'على الهواء', tone: 'red' });
         if (r.ready) chips.push({ text: 'جاهزة', tone: 'emerald' });

@@ -176,3 +176,123 @@ test('episode recovery keeps a missing required date and unsaved description fro
     await close();
   }
 });
+
+test('episode details draft remains in its verified database when actor and episode ids match', async ({ browser }) => {
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const episode = await openEditableEpisode(page);
+    const original = await (await page.request.get('/api/v1/data')).json();
+    const edit = page.getByRole('button', { name: `تعديل بيانات الحلقة: ${episode.d.title}`, exact: true });
+    const actor = original.collections.users.find((row: { d: { email: string } }) => row.d.email === 'admin@akhbar.tv');
+    const form = page.getByRole('region', { name: 'تعديل بيانات الحلقة', exact: true });
+    const description = form.getByLabel('مقدمة ووصف الحلقة', { exact: true });
+    const save = form.getByRole('button', { name: 'حفظ بيانات الحلقة', exact: true });
+    const recovered = form.getByRole('status').filter({ hasText: 'استُعيدت مسودة محلية' });
+    const privateDescription = 'مسودة تجريبية لقاعدة العمل الأولى فقط';
+    const replacementId = 'episode-details-replacement-db-fixture';
+    const replacementDescription = 'وصف الخادم في قاعدة العمل الثانية';
+    let switched = false;
+    const writes: unknown[] = [];
+    const releaseRequests: unknown[] = [];
+    let boundary = false;
+    await page.route('**/api/v1/data/locks/release', async route => {
+      if (!boundary) return route.continue();
+      releaseRequests.push(route.request().postDataJSON());
+      await route.abort();
+    });
+    // The replacement is a logical fixture, not another live server. Translate only
+    // its ephemeral lease requests; never forward a changed episode from this case.
+    await page.route('**/api/v1/data/sync', async route => {
+      const body = route.request().postDataJSON();
+      const ops = body?.ops as { c: string }[] | undefined;
+      if (boundary || !ops?.length || ops.some(op => op.c !== 'editLocks')) {
+        writes.push(ops);
+        await route.abort();
+        return;
+      }
+      if (body.syncScope?.dbId !== replacementId) return route.continue();
+      const response = await route.fetch({
+        postData: { ...body, syncScope: { ...body.syncScope, dbId: original.dbId } },
+      });
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, dbId: replacementId } });
+    });
+    await page.route(/\/api\/v1\/data(?:\/changes\?.*)?$/, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (!switched) return route.fulfill({ response, json });
+      if (json.collections?.episodes) {
+        json.collections.episodes = json.collections.episodes.map((row: typeof episode) => row.id === episode.id
+          ? { ...row, d: { ...row.d, description: replacementDescription } } : row);
+      }
+      await route.fulfill({ response, json: { ...json, dbId: replacementId } });
+    });
+    await description.fill(privateDescription);
+    await expect(form.getByRole('status')).toContainText('نسخة الاستعادة محفوظة');
+    const unscoped = 'madar-form-draft:v1:episode-details:' + actor.id + ':' + episode.id;
+    const legacy = await page.evaluate(({ key, sentinel }) => {
+      const old = localStorage.getItem(key);
+      if (old) return old;
+      const scoped = Object.keys(localStorage).find(name => name.startsWith('madar-form-draft:v1:episode-details:db:'));
+      const draft = JSON.parse(localStorage.getItem(scoped!)!);
+      const raw = JSON.stringify({ ...draft, value: { ...draft.value, description: sentinel } });
+      localStorage.setItem(key, raw);
+      return raw;
+    }, { key: unscoped, sentinel: 'مسودة قديمة مجهولة القاعدة' });
+    const refresh = async (dbId: string) => {
+      const refreshed = page.waitForResponse(async response => response.url().endsWith('/api/v1/data') &&
+        response.ok() && (await response.json()).dbId === dbId);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await refreshed;
+    };
+    const oldLock = (await (await page.request.get('/api/v1/data')).json()).collections.editLocks
+      .find((row: { id: string }) => row.id === 'episodes:' + episode.id);
+    expect(oldLock?.d.userId).toBe(actor.id);
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('nrcs-held-locks') || '[]')))
+      .not.toContain(oldLock.id);
+    const pendingTitle = 'عنوان تجريبي قيد تأكيد القاعدة الأولى';
+    await form.getByLabel(/عنوان موضوع الحلقة/).fill(pendingTitle);
+    await save.click();
+    const confirmRename = page.getByRole('button', { name: 'تأكيد التغييرات', exact: true });
+    await expect(confirmRename).toBeVisible();
+
+    boundary = true;
+    switched = true;
+    await refresh(replacementId);
+    await expect(form).toHaveCount(0);
+    await confirmRename.click();
+    await expect(confirmRename).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(releaseRequests).toEqual([]);
+    expect((await (await page.request.get('/api/v1/data')).json()).collections.editLocks
+      .find((row: { id: string }) => row.id === oldLock.id)).toEqual(oldLock);
+    boundary = false;
+    await edit.click();
+    await expect(save).toBeEnabled();
+    await expect(description).toHaveValue(replacementDescription);
+    await expect(recovered).toHaveCount(0);
+    await description.press('Control+s');
+    await expect(description).toHaveValue(replacementDescription);
+    expect((await episodeRows(page)).find(row => row.id === episode.id)).toEqual(episode);
+    expect(writes).toEqual([]);
+
+    boundary = true;
+    switched = false;
+    await refresh(original.dbId);
+    await expect(form).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(releaseRequests).toEqual([]);
+    boundary = false;
+    await edit.click();
+    await expect(save).toBeEnabled();
+    await expect(recovered).toBeVisible();
+    await expect(description).toHaveValue(privateDescription);
+    await expect(form.getByLabel(/عنوان موضوع الحلقة/)).toHaveValue(pendingTitle);
+    expect(await page.evaluate(key => localStorage.getItem(key), unscoped)).toBe(legacy);
+    expect(errors).toEqual([]);
+  } finally {
+    // Restore the live fixture transport before waiting for the editor's lease release.
+    await page.unrouteAll({ behavior: 'wait' });
+    await close();
+  }
+});

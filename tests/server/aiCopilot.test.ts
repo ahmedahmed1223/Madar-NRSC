@@ -1,11 +1,13 @@
+import { ApiError } from '@google/genai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canUseCopilot, getAiStatus, runCopilot } from '../../src/server/ai';
 import { loadConfig } from '../../src/server/config';
 
 const { geminiGenerate } = vi.hoisted(() => ({ geminiGenerate: vi.fn() }));
-vi.mock('@google/genai', () => ({ GoogleGenAI: class {
-  models = { generateContent: geminiGenerate };
-} }));
+vi.mock('@google/genai', async importOriginal => ({
+  ...await importOriginal<typeof import('@google/genai')>(),
+  GoogleGenAI: class { models = { generateContent: geminiGenerate }; },
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -27,6 +29,23 @@ describe('AI provider configuration', () => {
     expect(getAiStatus(loadConfig({ NODE_ENV: 'test', AI_DEFAULT_PROVIDER: 'openrouter', OPENROUTER_API_KEY: 'test' })).defaultProvider).toBe('openrouter');
     expect(() => loadConfig({ NODE_ENV: 'test', AI_DEFAULT_PROVIDER: 'openai' })).toThrow(/AI_DEFAULT_PROVIDER/);
     expect(getAiStatus(loadConfig({ NODE_ENV: 'test', AI_DEFAULT_PROVIDER: '', OPENAI_API_KEY: 'test' })).defaultProvider).toBe('openai');
+    const vault = {
+      NODE_ENV: 'test', STORED_SECRETS_KEY: 'a'.repeat(64),
+      AI_COPILOT_OPENAI_VAULT_PROFILE_ID: 'ca6a8621-9024-4d98-8b61-ecc8efb64352',
+    };
+    expect(loadConfig({ ...vault, AI_DEFAULT_PROVIDER: 'openai' }).defaultAiProvider).toBe('openai');
+    expect(loadConfig({ ...vault, OPENROUTER_API_KEY: 'synthetic-key' }).defaultAiProvider).toBe('openrouter');
+    expect(() => loadConfig({ ...vault, STORED_SECRETS_KEY: '' })).toThrow('require STORED_SECRETS_KEY');
+    const otherVault = {
+      NODE_ENV: 'test', STORED_SECRETS_KEY: vault.STORED_SECRETS_KEY,
+      AI_COPILOT_GEMINI_VAULT_PROFILE_ID: '4fb3921c-59c9-4df1-92c9-297edec6accd',
+      AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: '36ab2486-9e43-412c-8621-3a2e6ddc037a',
+    };
+    expect(loadConfig({ ...otherVault, AI_DEFAULT_PROVIDER: 'openrouter' }).defaultAiProvider).toBe('openrouter');
+    expect(loadConfig({ ...otherVault, AI_DEFAULT_PROVIDER: 'gemini' }).aiCopilotVaultProfiles.gemini)
+      .toBe(otherVault.AI_COPILOT_GEMINI_VAULT_PROFILE_ID);
+    expect(() => loadConfig({ ...otherVault, GEMINI_MODEL: 'https://synthetic.invalid/models/example' }))
+      .toThrow('requires a Google Gemini model ID');
   });
 
   it('keeps the unconfigured status compatible with old clients', () => {
@@ -52,9 +71,24 @@ describe('AI access', () => {
 describe('AI provider requests', () => {
   it('keeps old unqualified requests on Gemini and escapes returned editor HTML', async () => {
     geminiGenerate.mockResolvedValue({ text: JSON.stringify({ notes: ['خطأ إملائي'], paragraphs: ['<script>اختبار</script>'] }) });
-    const result = await runCopilot(config(), { mode: 'PROOFREAD', content: '<article>متن</article>' });
+    const observeUsage = vi.fn();
+    const result = await runCopilot(config(), { mode: 'PROOFREAD', content: '<article>متن</article>' }, undefined, { observeUsage });
     expect(result).toEqual({ type: 'PROOFREAD', correctionsCount: 1, notes: ['خطأ إملائي'], polishedContent: '<p>&lt;script&gt;اختبار&lt;/script&gt;</p>' });
+    expect(observeUsage).toHaveBeenCalledExactlyOnceWith({ latencyMs: expect.any(Number), usage: {}, cost: { kind: 'unknown' } });
+    expect(observeUsage.mock.calls[0][0].latencyMs).toBeGreaterThanOrEqual(0);
     expect(geminiGenerate).toHaveBeenCalledOnce();
+  });
+
+  it('classifies the Gemini SDK HTTP status without trusting an arbitrary error message', async () => {
+    geminiGenerate.mockRejectedValueOnce(new ApiError({ status: 429, message: 'private upstream quota body' }));
+    const run = () => runCopilot(config(), { provider: 'gemini', mode: 'IDEAS' });
+    await expect(run()).rejects.toMatchObject({ message: 'AI_UPSTREAM_ERROR', classification: 'rate-limited' });
+    geminiGenerate.mockRejectedValueOnce(new ApiError({ status: 500, message: 'private SDK body' }));
+    await expect(run()).rejects.toMatchObject({ message: 'AI_UPSTREAM_ERROR', classification: 'provider-failure' });
+    geminiGenerate.mockRejectedValueOnce(Object.assign(new Error('429 timeout from an unknown source'), { status: 429 }));
+    const unknown = await run().catch(error => error);
+    expect(unknown).toMatchObject({ message: 'AI_UPSTREAM_ERROR' });
+    expect(unknown).not.toHaveProperty('classification');
   });
 
   it('bounds explicit editing instructions and excludes them from planning prompts', async () => {
@@ -119,13 +153,35 @@ describe('AI provider requests', () => {
 
   it('calls OpenAI Responses with the server model and returns planning suggestions', async () => {
     const payload = JSON.stringify({ suggestions: [{ title: 'عنوان', reason: 'سبب' }] });
-    const fetch = vi.fn(async () => json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: payload }] }] }));
+    const fetch = vi.fn(async () => json({ status: 'completed', output: [{ type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: payload }] }] }));
     vi.stubGlobal('fetch', fetch);
     expect(await runCopilot(config(), { provider: 'openai', mode: 'IDEAS', title: 'مادة' })).toEqual({ type: 'IDEAS', suggestions: [{ title: 'عنوان', reason: 'سبب' }] });
     expect(fetch).toHaveBeenCalledWith('https://api.openai.com/v1/responses', expect.objectContaining({ redirect: 'error' }));
     const [, options] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(options.body))).toMatchObject({ model: 'gpt-4.1-mini', store: false });
+    expect(JSON.parse(String(options.body))).toMatchObject({
+      model: 'gpt-4.1-mini', store: false, max_output_tokens: 5000,
+      text: { format: { type: 'json_schema', strict: true, schema: {
+        type: 'object', required: ['suggestions'], additionalProperties: false,
+      } } },
+    });
+    expect(fetch).toHaveBeenCalledOnce();
     expect(geminiGenerate).not.toHaveBeenCalled();
+  });
+
+  it('uses the dedicated provider and discards incomplete OpenAI output', async () => {
+    vi.stubEnv('OPENAI_BASE_URL', 'https://synthetic-override.invalid');
+    vi.stubEnv('AI_GATEWAY_API_KEY', 'synthetic-invalid-gateway');
+    const fetch = vi.fn(async () => json({ status: 'incomplete', output: [
+      { type: 'message', id: 'msg_fixture', role: 'assistant', content: [
+        { type: 'output_text', annotations: [], text: '{"suggestions":[]}' },
+      ] },
+    ] }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(runCopilot(config(), { provider: 'openai', mode: 'QUESTIONS' })).rejects.toThrow(/^AI_BAD_RESPONSE$/);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith('https://api.openai.com/v1/responses', expect.objectContaining({
+      headers: { Authorization: 'Bearer fake-openai', 'Content-Type': 'application/json' }, redirect: 'error',
+    }));
   });
 
   it('filters contacts from guest output and adds a durable verification reminder', async () => {

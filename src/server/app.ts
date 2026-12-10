@@ -1,6 +1,18 @@
+import { setImmediate as yieldToPendingIo } from 'node:timers/promises';
+import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
+import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
+import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
+import { coverageRelationsRouter } from './coverageRelations';
+import { coverageFollowUpRouter } from './coverageFollowUp';
+import { coverageClaimComparisonRouter } from './coverageClaimComparison';
+import { episodeResearchRouter } from './episodeResearch';
+import { coverageResearchRouter } from './coverageResearch';
+import { editorialIdeaBankRouter } from './editorialIdeaBank';
+import { wireEditorialIdeaRouter } from './wireEditorialIdea';
+import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
@@ -10,10 +22,13 @@ import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
-import { dataReadRouter } from './dataRead';
+import { dataReadRouter, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
+import { stationsOf } from '../shared/stations';
+import { assistantArchiveSourceRouter } from './assistantArchiveSourceRouter';
 import { assistantReadRouter } from './assistantReadRouter';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
 import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
+import { taskReportThresholdsRouter } from './taskReportThresholds';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
@@ -25,7 +40,7 @@ import compression from 'compression';
 import crypto from 'crypto';
 import type { Episode, User } from '../types/index';
 import { AI_PROVIDERS, type AiProvider, type AppConfig } from './config';
-import type { NewsroomDatabase } from './db';
+import type { NativeTaskLauncherFixture, NewsroomDatabase } from './db';
 import { logger } from './logger';
 import { withRequestCorrelation, currentCorrelationId } from './requestCorrelation';
 import { createRateLimiter } from './rateLimit';
@@ -41,11 +56,20 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
-import { checkOpenAiConnection } from './aiProviderConnectionCheck';
+import type { CopilotWorkspace } from '../shared/aiReview';
+import { dispatchVaultCopilot, getCopilotVaultPin, hasAiVaultSelection, matchesCopilotVaultPin } from './aiCredentialVault';
+import { providerConnectionCheckRouter, providerConnectionCheckStatus } from './providerConnectionCheckRouter';
+import { googleAiRouter } from './googleAiRouter';
+import { GoogleAiCredentialRejected, googleAiGrant, refreshGoogleAiGrant } from './googleAiConnection';
+import { aiProviderCatalogRouter } from './aiProviderCatalogRouter';
+import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
+import { aiAdminUsageRouter } from './aiAdminUsageRouter';
+import { AI_USAGE_REPORT_ENDPOINT } from '../shared/aiAdminUsageReport';
+import { prepareCopilotAccounting } from './aiCopilotAccounting';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
-import { createAiBudget } from './aiBudget';
+import { createAiBudget, isCopilotRequestKey } from './aiBudget';
 import { OfflineAirError, prepareOfflinePacket } from './offlineAir';
 import { importOfflineSession } from './offlineAirSessions';
 import { offlineDraftTarget } from './offlineAirDrafts';
@@ -71,10 +95,12 @@ import {
   CSRF_HEADER,
   buildAuthContext,
   csrfGuard,
+  type AuthContext,
   loadRoles,
   parseCookies,
   passwordChangeGuard,
   SESSION_COOKIE,
+  currentBusinessActor,
   requireAuth,
   requirePermission,
   sessionIdFromToken,
@@ -154,7 +180,7 @@ function securityHeaders(config: AppConfig) {
   };
 }
 
-export function createApp(db: NewsroomDatabase, config: AppConfig) {
+export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { taskLauncherTestReader?: TaskLauncherTestReader; nativeTaskLauncherFixture?: NativeTaskLauncherFixture }) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
@@ -253,9 +279,69 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     });
   });
   app.use('/api', csrfGuard);
-  app.use('/api', sessionMiddleware(db, config));
-  // A temporary (or first) password opens nothing but the change-password screen.
-  app.use('/api', passwordChangeGuard(db));
+  const authenticate = sessionMiddleware(db, config);
+  const checkPasswordChange = passwordChangeGuard(db);
+  const indexedAuth = new WeakMap<AuthContext, { databaseId: string; generation: number }>();
+  const verifiedIndexedDatabaseId = (auth: AuthContext) => {
+    const admitted = indexedAuth.get(auth);
+    return admitted?.generation === db.generation ? admitted.databaseId : undefined;
+  };
+  const searchSaveGate = config.experimentalAssignedTaskSearch && db.engine === 'postgresql'
+    ? createTaskSearchSaveGate() : undefined;
+  if (searchSaveGate) app.post('/api/v1/data/sync', (req, _res, next) => {
+    const ops = req.body?.ops;
+    if (!Array.isArray(ops) || !ops.length || ops.length > MAX_OPS_PER_REQUEST) return next();
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return next();
+    // Provisional priority covers synchronous authentication and validation.
+    // Rejection cannot hold it through delivery of an error response. The accepted
+    // operation obtains its own lease before awaiting the write.
+    searchSaveGate.duringWriteAdmission(next);
+  });
+  let indexedAdmissions = 0;
+  app.use('/api', async (req, res, next) => {
+    const token = req.method === 'POST' && req.path === '/v1/data/task-launcher-search' &&
+      config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !options?.nativeTaskLauncherFixture
+      ? parseCookies(req.headers.cookie)[SESSION_COOKIE] : undefined;
+    const userId = req.body?.scope?.userId;
+    const databaseId = req.body?.scope?.dbId;
+    if (!token || typeof userId !== 'string' || !ENTITY_ID_PATTERN.test(userId) ||
+        typeof databaseId !== 'string' || !databaseId || databaseId.length > 128) {
+      return authenticate(req, res, next);
+    }
+    const unavailable = () => res.setHeader('Cache-Control', 'no-store').status(503)
+      .json({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
+    if (indexedAdmissions >= 50) return unavailable();
+    indexedAdmissions++;
+    try {
+      const admissionDeadline = performance.now() + 1200;
+      const admit = async () => {
+        if (req.aborted || res.destroyed || performance.now() >= admissionDeadline) return false;
+        return !searchSaveGate || await searchSaveGate.waitUntilIdle(admissionDeadline);
+      };
+      // Give a save delivered in the same I/O turn a chance to enter its gate.
+      if (searchSaveGate) await yieldToPendingIo();
+      if (!await admit()) {
+        if (!req.aborted && !res.destroyed) return unavailable();
+        return;
+      }
+      // A queued checkout can become available after a save has already entered the writer.
+      const admitted = await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit);
+      if (req.aborted || res.destroyed) return;
+      if (!admitted || admitted.generation !== db.generation) return authenticate(req, res, next);
+      // This identity belongs to this request and database generation. The
+      // indexed route still re-establishes authorization before release.
+      indexedAuth.set(admitted.auth, { databaseId: admitted.databaseId, generation: admitted.generation });
+      req.auth = admitted.auth;
+      return next();
+    } catch {
+      if (!req.aborted && !res.destroyed) return unavailable();
+    } finally {
+      indexedAdmissions--;
+    }
+  });
+  // The scoped PostgreSQL precheck also requires current credentials and no temporary password.
+  app.use('/api', (req, res, next) => req.auth && verifiedIndexedDatabaseId(req.auth) ? next() : checkPasswordChange(req, res, next));
   app.use('/api', apiLimiter);
 
   const audit = (
@@ -338,13 +424,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.get('/api/v1/admin/runtime', requirePermission('system.settings'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const { user } = req.auth!;
-    const openAiCheckVisible = user.isActive !== false && !user.deletedAt && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
+    const providerAdmin = user.isActive !== false && !user.deletedAt && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
     res.json({ data: { version: APP_VERSION, databaseHealthy: db.isHealthy(),
       sessionTtlHours: config.sessionTtlMs / 3600000, rateLimitPerMinute: config.rateLimitPerMinute,
       backupIntervalHours: config.backupIntervalHours, backupRetention: config.backupRetention,
       externalBackup: !!config.backupDirectory, cloudBackup: !!config.backupRemote, secureCookie: config.cookieSecure,
-      ...(openAiCheckVisible ? { openAiConnectionCheck: !config.openAiConnectionCheckEnabled ? 'disabled' :
-        config.openai.apiKey ? 'available' : 'not-configured' } : {}),
+      ...(providerAdmin && config.aiProviderCatalogEnabled ? { aiProviderCatalogAvailable: true } : {}),
+      ...(providerAdmin ? providerConnectionCheckStatus(db, config) : {}),
     } });
   });
 
@@ -458,8 +544,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
-  app.use('/api/v1/task-rules', taskAutomationPreviewRouter(sync));
+  app.use('/api/v1/task-rules', taskAutomationPreviewRouter(db, sync));
   app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
+  app.use('/api/v1/operational-task-warnings', taskReportThresholdsRouter(db));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
   app.get('/api/v1/planning/booking-suggestion', requireAuth, (req: ApiRequest, res) => {
@@ -562,22 +649,69 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   });
 
   app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  // The injected driver may publish only inside a disposable SQLite test app.
+  // No real PostgreSQL driver or deployment option can enable this branch.
+  const testReader = config.isTest && !config.isProduction && db.engine === 'sqlite' ? options?.taskLauncherTestReader : undefined;
+  const testAuthority: TaskLauncherTestAuthority | undefined = testReader ? ({ userId, sessionId, dbId }) => {
+    if (db.getMeta('db_id') !== dbId || db.maintenance.paused) return;
+    const actor = currentBusinessActor(db, { userId, sessionId });
+    const session = db.getSession(sessionId);
+    const credentials = db.getCredentials(userId);
+    const stationId = actor?.user.stationId;
+    const revision = db.getMeta('rev');
+    if (!actor || actor.user.isActive !== true || !session || session.userId !== userId ||
+      !credentials || credentials.mustChangePassword || !stationId || revision === null ||
+      !stationsOf(db.getRow('settings', SINGLETON_ID)?.d).some(station => station.id === stationId) ||
+      !assignedWorkOnly(actor.can) || !actor.can('tasks.view') ||
+      actor.moduleAllowed?.('tasks') !== true || actor.moduleHasStationLimits?.('tasks') !== false) return;
+    const expiresAtMs = Date.parse(session.expiresAt);
+    if (!Number.isFinite(expiresAtMs) || new Date(expiresAtMs).toISOString() !== session.expiresAt) return;
+    return { schema: 'sqlite_fixture', databaseId: dbId, generation: db.generation, userId, sessionId,
+      stationId, revision, expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false };
+  } : undefined;
+  const nativeFixture = options?.nativeTaskLauncherFixture;
+  const nativeTestReader = config.isTest && !config.isProduction && nativeFixture && db.ownsNativeTaskLauncherFixture(nativeFixture)
+    ? createIndexedTaskLauncherReader(() => nativeFixture)
+    : undefined;
+  const indexedReader = config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !nativeTestReader && !testReader ? (() => {
+    const source = () => db.indexedTaskLauncherSource();
+    const assignedSearch = createIndexedTaskLauncherReader(source, searchSaveGate);
+    const departmentSearch = createIndexedTaskLauncherReader(source, searchSaveGate, {
+      snapshot: readDepartmentTaskLauncherSnapshot, authority: readFreshDepartmentTaskLauncherAuthority,
+    });
+    return {
+      verifiedDatabaseId: verifiedIndexedDatabaseId,
+      appliesTo: (auth: AuthContext) => !!verifiedIndexedDatabaseId(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
+      departmentAppliesTo: (auth: AuthContext) => auth.moduleAllowed?.('tasks') === true && !!auth.departmentTaskMembers?.(),
+      search: queueIndexedTaskLauncherReads(input => input.departmentScoped ? departmentSearch(input) : assignedSearch(input)),
+    };
+  })() : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
-    sessionMiddleware(db, config), passwordChangeGuard(db)));
+    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader, indexedReader));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ rows: db.listCollection('savedNewsFilters').filter(row => row.d?.ownerId === req.auth!.user.id) });
   });
   app.use('/api/v1/shift-handovers', shiftHandoverTransferRouter(sync));
-  app.use('/api/v1/news', newsDraftUndoRouter(sync));
+  app.use('/api/v1/news', newsDraftUndoRouter(db, sync));
+  app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
+  app.use('/api/v1/stories', coverageResearchRouter(db));
+  app.use('/api/v1/episodes', episodeResearchRouter(db));
+  app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
+  app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
+  app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));
+  app.use('/api/v1/stories', coverageFollowUpRouter(db, sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
   // Capability discovery is inert even when answers are disabled.
   app.get('/api/v1/workspace-assistant', requireAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, available: config.workspaceAssistantEnabled });
   });
-  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled));
+  if (config.workspaceAssistantEnabled && config.workspaceAssistantClassifiedPreviewEnabled) {
+    app.use('/api/v1/workspace-assistant/archive-source', assistantArchiveSourceRouter(db));
+  }
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -600,6 +734,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   });
   app.get('/api/v1/air-offline/draft-target/:collection/:id', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const { userId, dbId } = req.query;
+    if ((userId !== undefined || dbId !== undefined) && (userId !== req.auth!.user.id || dbId !== db.dbId)) {
+      throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات.', 'SYNC_SCOPE_MISMATCH');
+    }
     try { res.json({ success: true, row: offlineDraftTarget(db, req.auth!, req.params.collection, req.params.id), dbId: db.dbId, userId: req.auth!.user.id }); }
     catch (error) { if (error instanceof OfflineAirError) throw new HttpError(error.status, error.message); throw error; }
   });
@@ -647,8 +785,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
         throw new HttpError(400, 'المجموعة غير متاحة للمزامنة من مساحة العمل الشخصية.');
       }
     }
-    const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-    res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
+    const finish = searchSaveGate?.startWrite();
+    try {
+      const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
+      res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
+    } finally { finish?.(); }
   });
 
   app.get('/api/v1/trash', requireAuth, (req, res) => {
@@ -710,6 +851,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.post('/api/v1/data/locks/release', requireAuth, async (req, res) => {
     const id = req.body?.id;
     if (typeof id !== 'string' || !parseEditLockId(id)) throw new HttpError(400, 'معرّف القفل غير صالح');
+    const syncScope = req.body?.syncScope;
+    if (syncScope !== undefined && (syncScope?.userId !== req.auth!.user.id || syncScope?.dbId !== db.dbId)) {
+      throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات.', 'SYNC_SCOPE_MISMATCH');
+    }
     const released = await sync.runBusiness(req.auth!, { kind: 'releaseEditLock', input: { id } }, req.ip);
     res.json({ success: true, released });
   });
@@ -737,11 +882,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     };
     // An established stream emits revision notifications without writing to the database.
     db.maintenance.detachRequest();
-    const revCoalescer = createRevCoalescer((rev, collections) => {
-      write(`event: rev\ndata: ${rev}\n\n`);
-      if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);
-    });
-    const onRev = (rev: number, collections?: CollectionName[]) => revCoalescer.push(rev, collections);
+    // Collection details are returned by the scoped changes endpoint, after a fresh authorization check.
+    const revCoalescer = createRevCoalescer((rev) => write(`event: rev\ndata: ${rev}\n\n`));
+    const onRev = (rev: number) => revCoalescer.push(rev);
     const onSessionRevoked = (payload: { userId?: string; sessionId?: string; exceptSessionId?: string }) => {
       if (payload.sessionId === sessionId || (payload.userId === userId && payload.exceptSessionId !== sessionId)) {
         write('event: session-ended\ndata: revoked\n\n');
@@ -821,6 +964,27 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     const subject = record ?? history[0]?.data;
     if (subject && !canRead(req.auth!, collection, subject)) throw new HttpError(403, MODULE_UNAVAILABLE);
     res.json({ success: true, data: history });
+  });
+
+  app.get('/api/v1/episodes/:id/rundown-timing', requireAuth, requireModule('programmes'), (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: readEpisodeTimingReview(db, req.auth!, req.params.id) });
+  });
+  app.post('/api/v1/episodes/:id/rundown-timing', requireAuth, requireModule('programmes'), async (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await sync.runBusiness(req.auth!, { kind: 'episodeTimingReview', input: { id: req.params.id, body: req.body } }, req.ip);
+    res.json({ success: true, data });
+  });
+
+  app.post('/api/v1/episodes/:id/question-import/preview', requireAuth, requireModule('programmes'), async (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await sync.runBusiness(req.auth!, { kind: 'episodeQuestionImportPreview', input: { id: req.params.id, body: req.body } }, req.ip);
+    res.json({ success: true, data });
+  });
+  app.post('/api/v1/episodes/:id/question-import/apply', requireAuth, requireModule('programmes'), async (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await sync.runBusiness(req.auth!, { kind: 'episodeQuestionImportApply', input: { id: req.params.id, body: req.body } }, req.ip);
+    res.json({ success: true, data });
   });
 
   // --- Broadcast exports ----------------------------------------------------
@@ -1066,36 +1230,50 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     })
   );
 
-  // Administrative, explicitly enabled connection probe, separate from editorial generation.
-  const aiConnectionCheckLimiter = createRateLimiter({
-    windowMs: 60_000,
-    max: 8,
-    key: () => 'openai-connection-check',
-    message: 'تم تجاوز حدّ فحص اتصال المزوّد، حاول بعد دقيقة',
-  });
-  app.post('/api/v1/admin/ai/providers/openai/check', requirePermission('system.settings'), (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const { user } = req.auth!;
-    if (user.isActive === false || user.deletedAt || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN'))
-      return next(new HttpError(403, 'لا تملك صلاحية فحص اتصال المزوّد', 'FORBIDDEN'));
-    const body: unknown = req.body;
-    const hasBody = req.get('transfer-encoding') !== undefined || Number(req.get('content-length') || 0) > 0;
-    const unparsedBody = hasBody && !req.is('application/json');
-    if (unparsedBody || (body !== undefined && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0)) ||
-        Object.keys(req.query).length > 0)
-      return next(new HttpError(400, 'فحص الاتصال لا يقبل بيانات مرسلة', 'AI_PROVIDER_CHECK_INVALID'));
-    next();
-  }, aiConnectionCheckLimiter, wrap(async (_req, res) => {
-    res.json({ success: true, check: await checkOpenAiConnection(config) });
-  }));
+  if (config.aiProviderCatalogEnabled) app.use('/api/v1/admin/ai/providers', aiProviderCatalogRouter(db, config));
+
+  for (const provider of AI_PROVIDERS) app.use(providerConnectionCheckRouter(db, config, provider));
+
+  if (config.aiPersonalUsageSummaryEnabled) app.use('/api/v1/ai/usage', aiPersonalUsageRouter(db));
+  app.use(AI_USAGE_REPORT_ENDPOINT, aiAdminUsageRouter(db, config.aiAdminUsageReportEnabled));
 
   // --- AI co-pilot ----------------------------------------------------------
 
   const aiBudget = createAiBudget(db, config.aiUsage);
   const aiRole = (auth: NonNullable<Request['auth']>) => findUserRole(auth.user, auth.roles)?.roleCode ?? auth.user.role;
+  const mayUseCopilot = (auth: NonNullable<Request['auth']>, mode: CopilotMode, workspace?: CopilotWorkspace) =>
+    (!workspace || canOpenScreen(workspace === 'newsroom' ? 'news-preparation' : 'programmes-preparation',
+      findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) &&
+    canUseCopilot(mode, permission => auth.can(permission) &&
+      (workspace !== 'newsroom' || permission.startsWith('news.')) &&
+      (workspace !== 'programmes' || permission.startsWith('episodes.')) &&
+      (permission !== 'cards.work' || moduleAllowed(auth, 'assignments')) &&
+      (!permission.startsWith('news.') || moduleAllowed(auth, 'editorialAi')) &&
+      (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmeAi')));
+  app.use(googleAiRouter(
+    db, config,
+    (actor, workspace) => COPILOT_MODES.some(mode => mayUseCopilot(actor, mode, workspace)),
+    (actor, ip) => audit(actor, 'AI_GOOGLE_SETTINGS_UPDATED', 'settings', SINGLETON_ID, 'INFO', 'تعديل إعداد ربط Gemini عبر Google', ip),
+  ));
+  const accessChanged = () =>
+    new HttpError(403, 'تغيّرت صلاحية استخدام المساعد التحريري أثناء الطلب.', 'AI_ACCESS_CHANGED');
+  const quotaNoticeStation = (auth: NonNullable<Request['auth']>) => {
+    const stationId = auth.user.stationId;
+    if (stationId && config.aiUsage.scopedRequestLimits.station &&
+        stationsOf(db.getRow('settings', SINGLETON_ID)?.d).some(station => station.id === stationId)) return stationId;
+  };
   app.get('/api/v1/ai/status', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, ...getAiStatus(config), budget: aiBudget.status(req.auth!.user.id, aiRole(req.auth!)) });
+    const readyVaultProviders = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id], 'newsroom') ||
+      getCopilotVaultPin(db,id,config.aiCopilotVaultProfiles[id],'programmes'));
+    const managedVaultProviders=AI_PROVIDERS.filter(id=>hasAiVaultSelection(db,id,'copilot'));
+    const auth = req.auth!;
+    const station = COPILOT_MODES.some(mode => mayUseCopilot(auth, mode)) ? quotaNoticeStation(auth) : undefined;
+    const status = getAiStatus(config, readyVaultProviders,managedVaultProviders);
+    const google = COPILOT_MODES.some(mode => mayUseCopilot(auth, mode)) ? googleAiGrant(db, config, auth.user.id) : null;
+    const providers = google ? [...status.providers, { id: 'google-account', model: google.saved.model }] : status.providers;
+    res.json({ success: true, ...status, configured: providers.length > 0, providers,
+      budget: aiBudget.status(auth.user.id, aiRole(auth), Date.now(), station) });
   });
 
   const aiLimiter = createRateLimiter({
@@ -1111,30 +1289,113 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     aiLimiter,
     wrap(async (req, res) => {
       const mode = req.body?.mode as CopilotMode;
-      if (!canUseCopilot(mode, permission => req.auth!.can(permission) &&
-        (permission !== 'cards.work' || moduleAllowed(req.auth!, 'assignments')) &&
-        (!permission.startsWith('news.') || moduleAllowed(req.auth!, 'editorialAi')) &&
-        (!permission.startsWith('episodes.') || moduleAllowed(req.auth!, 'programmes')))) {
+      const workspace = req.body?.workspace;
+      if (workspace !== undefined && workspace !== 'newsroom' && workspace !== 'programmes') {
+        throw new HttpError(400, 'مساحة استخدام المساعد غير معروفة');
+      }
+      const auth = req.auth!;
+      if (!mayUseCopilot(auth, mode, workspace)) {
         throw new HttpError(403, 'لا تملك صلاحية استخدام المساعد التحريري');
       }
       if (!COPILOT_MODES.includes(mode)) throw new HttpError(400, 'وضع غير مدعوم');
-      const provider = req.body?.provider as AiProvider | undefined;
+      const useGoogle = req.body?.provider === 'google-account';
+      const provider = (useGoogle ? 'gemini' : req.body?.provider) as AiProvider | undefined;
       if (provider !== undefined && !AI_PROVIDERS.includes(provider)) throw new HttpError(400, 'خدمة ذكاء اصطناعي غير معروفة');
       if (req.body?.model !== undefined) throw new HttpError(400, 'يُحدَّد نموذج الذكاء الاصطناعي في إعدادات الخادم');
+      if (req.body?.profileId !== undefined || req.body?.credentialProfileId !== undefined || req.body?.apiKey !== undefined) {
+        throw new HttpError(400, 'يُحدَّد مرجع الاتصال في إعدادات الخادم.', 'AI_CREDENTIAL_SERVER_SELECTED');
+      }
       if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
+      const requestKey = req.get('Idempotency-Key');
+      if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
+        throw new HttpError(400, 'معرّف طلب المساعد غير صالح.', 'AI_REQUEST_KEY_INVALID');
+      }
       const text = (value: unknown) => typeof value === 'string' ? value : undefined;
       try {
-        const status = getAiStatus(config);
-        if (!status.providers.some((entry) => entry.id === (provider ?? status.defaultProvider))) throw new Error('AI_NOT_CONFIGURED');
-        const auth = req.auth!;
-        const { allowed, budget } = aiBudget.take(auth.user.id, aiRole(auth));
+        const selected = provider ?? config.defaultAiProvider;
+        const googleGrant = useGoogle ? googleAiGrant(db, config, auth.user.id) : null;
+        if (useGoogle && !googleGrant) throw new HttpError(409, 'أعد ربط حساب Google من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
+        const profileId = !useGoogle && selected && config.aiCopilotVaultProfiles[selected];
+        const pin = !useGoogle&&selected ? getCopilotVaultPin(db, selected, profileId, workspace ?? 'newsroom') : undefined;
+        const managedSelection=!useGoogle&&selected ? hasAiVaultSelection(db,selected,'copilot') : false;
+        const credentialUnavailable = () =>
+          new HttpError(503, 'تعذّر التحقق من مرجع اتصال المزوّد المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
+        const credentialChanged = () =>
+          new HttpError(409, 'تغيّر مرجع اتصال المزوّد أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
+        if ((profileId || pin || managedSelection) && !pin) throw credentialUnavailable();
+        if (!selected || (!useGoogle && !pin && !managedSelection && !config[selected].apiKey)) throw new Error('AI_NOT_CONFIGURED');
+        const matchesGoogle = () => {
+          if (!googleGrant) return true;
+          const current = googleAiGrant(db, config, auth.user.id);
+          return current?.linked.id === googleGrant.linked.id && current.saved.revision === googleGrant.saved.revision;
+        };
+        const actor = { userId: auth.user.id, sessionId: auth.sessionId };
+        const resolveCurrentActor = (holdSession = false) => {
+          const session = db.getSession(actor.sessionId, holdSession);
+          if (session?.userId !== actor.userId || !(Date.parse(session.expiresAt) > Date.now())) return;
+          const current = currentBusinessActor(db, actor);
+          if (current && current.user.stationId === auth.user.stationId &&
+            current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode, workspace)) {
+            return current;
+          }
+        };
+        const resolveCurrentRole = () => {
+          const current = resolveCurrentActor();
+          return current && aiRole(current);
+        };
+        let reservedRole: string | undefined;
+        const requireCurrentAccess = () => {
+          let role: string | undefined;
+          try { role = db.transaction(resolveCurrentRole); }
+          catch {
+            throw new HttpError(503, 'تعذّر التحقق من صلاحية استخدام المساعد التحريري.', 'AI_ACCESS_UNVERIFIED');
+          }
+          if (role === undefined || role !== reservedRole) throw accessChanged();
+        };
+
+        const accounting = config.aiPersonalUsageSummaryEnabled ? prepareCopilotAccounting(db, {
+          actorId: actor.userId, stationId: auth.user.stationId ?? null, departmentId: auth.user.departmentId ?? null,
+          feature: mode, provider: selected, modelId: googleGrant?.saved.model ?? config[selected].model,
+        }, config.aiUsageTextTariffs) : undefined;
+        let staleCredential = false;
+        const { allowed, budget, denial, retryAt } = aiBudget.take(auth.user.id, aiRole(auth), {
+          requestKey,
+          scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
+          noticeStation: quotaNoticeStation(auth),
+          recordAdmission: accounting?.reserve,
+          reauthorize: () => {
+            reservedRole = resolveCurrentRole();
+            if (reservedRole !== undefined && ((pin && !matchesCopilotVaultPin(db, pin)) || !matchesGoogle())) {
+              staleCredential = true;
+              return;
+            }
+            return reservedRole;
+          },
+        });
+        if (staleCredential) throw credentialChanged();
+        if (denial === 'access-changed') throw accessChanged();
+        if (denial === 'request-expired') {
+          throw new HttpError(409, 'انتهت صلاحية معرّف الطلب. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_KEY_EXPIRED');
+        }
+        if (denial === 'request-repeated') {
+          throw new HttpError(409, 'سُجّل هذا الطلب سابقًا ولم يُرسل مرة أخرى. يمكنك بدء محاولة جديدة.', 'AI_REQUEST_ALREADY_RESERVED');
+        }
         if (!allowed) {
+          if (denial === 'scope-exhausted' && retryAt) {
+            res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 1000))));
+            const renewal = new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(Date.parse(retryAt));
+            throw new HttpError(429, 'بلغت الحصة المقررة لاستخدام المساعد. موعد التجديد ' + renewal + ' UTC.', 'AI_SCOPED_BUDGET');
+          }
+          if (budget.blocked === 'unverified-cost') {
+            throw new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
+          }
           if (budget.blocked === 'unverified-ledger') {
             throw new HttpError(503, 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.', 'AI_BUDGET_UNVERIFIED');
           }
           res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(budget.resetsAt) - Date.now()) / 1000))));
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }
+        requireCurrentAccess();
         const result = await runCopilot(config, {
           mode,
           provider,
@@ -1143,11 +1404,42 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
           summary: text(req.body?.summary),
           content: text(req.body?.content),
           instruction: text(req.body?.instruction),
+        }, pin ? start => {
+          const outcome = dispatchVaultCopilot(db, pin, () => {
+            const current = resolveCurrentActor(true);
+            if (current && aiRole(current) === reservedRole) return current;
+          }, start);
+          if (outcome.kind === 'forbidden') throw accessChanged();
+          if (outcome.kind === 'stale') throw credentialChanged();
+          if (outcome.kind !== 'started') throw credentialUnavailable();
+          return outcome.response;
+        } : undefined, {
+          authorizeOpenAi: requireCurrentAccess, observeUsage: accounting?.observe, managedCredential: !!pin,
+          googleAccount: googleGrant ? {
+            model: googleGrant.saved.model, projectId: googleGrant.saved.projectId,
+            authorize: async () => {
+              const token = await refreshGoogleAiGrant(db, config, auth.user.id, googleGrant);
+              requireCurrentAccess();
+              if (!matchesGoogle()) throw credentialChanged();
+              return token;
+            },
+          } : undefined,
+        }).then(async result => {
+          await accounting?.finish({ success: true, empty: 'suggestions' in result && result.suggestions.length === 0 });
+          return result;
+        }, async error => {
+          await accounting?.finish({ success: false, error });
+          throw error;
         });
         res.setHeader('Cache-Control', 'no-store');
+        requireCurrentAccess();
+        if (!matchesGoogle()) throw credentialChanged();
         res.json({ success: true, data: result, budget });
       } catch (err) {
         if (err instanceof HttpError) throw err;
+        if (err instanceof GoogleAiCredentialRejected) {
+          throw new HttpError(409, 'انتهى إذن حساب Google. أعد ربطه من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
+        }
         if (err instanceof Error && err.message === 'AI_NOT_CONFIGURED') {
           throw new HttpError(503, 'خدمة الذكاء الاصطناعي المحددة غير مفعّلة على الخادم', 'AI_NOT_CONFIGURED');
         }
@@ -1220,7 +1512,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       sendErrorAfterDrain(req, res, 400, { success: false, error: 'صيغة JSON غير صالحة', code: 'BAD_JSON' });
       return;
     }
-    logger.error('unhandled error', { path: req.originalUrl, error: String(err?.stack || err) });
+    logger.error('unhandled error', { path: req.path, error: String(err?.stack || err) });
     sendErrorAfterDrain(req, res, 500, { success: false, error: 'حدث خطأ داخلي في الخادم', code: 'INTERNAL' });
   });
 

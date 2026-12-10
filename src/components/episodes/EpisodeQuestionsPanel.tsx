@@ -3,7 +3,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckSquare, CornerDownLeft, Edit2, Plus, Sparkles, Square, Trash2 } from 'lucide-react';
 import type { Episode, EpisodeQuestion } from '../../types';
 import { newId } from '../../shared/ids';
+import { canImportEpisodeQuestions } from '../../shared/episodeQuestionImport';
 import { FormPage } from '../common/FormPage';
+import { EpisodeQuestionImportReview } from './EpisodeQuestionImportReview';
 import { DropEvent, SortableItem, SortableList, SortableScope } from '../dnd/Sortable';
 import { notify } from '../../services/notify';
 import { apiService } from '../../services/api';
@@ -14,6 +16,9 @@ import { episodeGuestList, guestKey, QUESTION_KINDS, QuestionKind, questionKindN
 interface Props {
   episode: Episode;
   canEdit: boolean;
+  canImport: boolean;
+  userId: string;
+  entryIsCurrent: () => boolean;
   onSaveEpisode: (data: Partial<Episode>) => boolean | Promise<boolean>;
   focusSegment?: { id: string; sequence: number };
 }
@@ -34,7 +39,7 @@ const KIND_TONE: Record<string, string> = {
   FOLLOWUP: 'bg-violet-50 text-violet-700',
 };
 
-export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, onSaveEpisode, focusSegment }) => {
+export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canImport, userId, entryIsCurrent, onSaveEpisode, focusSegment }) => {
   const questions = episode.questions || [];
   const segments = (episode.rundown || []).filter((s) => s.segmentType !== 'BREAK');
   const guests = episodeGuestList(episode);
@@ -44,8 +49,8 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, onSav
   const pendingQuestionId = useRef<string | null>(null);
   const [onlyTalk, setOnlyTalk] = useState(true);
   const [copilot, setCopilot] = useState(false);
-  const canSuggest = canEdit && ['episodes.edit', 'episodes.create', 'news.create', 'news.edit_any', 'news.edit_own']
-    .some(permission => RbacService.hasPermission(apiService.getCurrentUser(), permission));
+  const [importSelection, setImportSelection] = useState<string[] | null>(null);
+  const canSuggest = canEdit && RbacService.canOpenScreen(apiService.getCurrentUser(), 'programmes-preparation');
 
   const save = (next: EpisodeQuestion[]) => onSaveEpisode({ id: episode.id, questions: next.map((q, i) => ({ ...q, orderIndex: i + 1 })) });
 
@@ -274,12 +279,15 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, onSav
         </section>
       )}
 
-      <AiNewsCoPilotModal isOpen={copilot && canSuggest} onClose={() => setCopilot(false)} planningOnly initialMode="QUESTIONS" currentTitle={episode.title}
+      <AiNewsCoPilotModal isOpen={copilot && canSuggest} onClose={() => setCopilot(false)} planningOnly workspace="programmes" initialMode="QUESTIONS" currentTitle={episode.title}
+        onReviewQuestions={canImport && canImportEpisodeQuestions(episode.status) ? selected => { if (entryIsCurrent()) setImportSelection(selected); } : undefined}
         onUseQuestion={questionText => {
           pendingQuestionId.current = null;
           setQuestionError('');
           setDraft({ segmentId: '', guestId: '', kind: 'MAIN', parentId: '', questionText, notes: '' });
         }} />
+      {importSelection && <EpisodeQuestionImportReview episode={episode} questions={importSelection} userId={userId}
+        canReview={canImport} entryIsCurrent={entryIsCurrent} onClose={() => setImportSelection(null)} />}
       <FormPage isOpen={!!draft} onClose={() => { if (savingQuestion) return false; setDraft(null); }} title={draft?.id ? 'تعديل السؤال' : 'سؤال جديد'} maxWidth="md">
         {draft && (
           <form onSubmit={submit} className="space-y-3">

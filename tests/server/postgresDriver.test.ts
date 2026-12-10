@@ -109,7 +109,8 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
         'SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = $1 ORDER BY tablename', [schema],
       ).rows.map(row => row.tablename);
       expect([...tables].sort()).toEqual([
-        'entities', 'entity_history', 'meta', 'news_archive_index', 'push_digest_queue', 'push_subscriptions', 'schema_migrations',
+        'ai_usage_attempt_facts', 'ai_usage_request_scopes', 'entities', 'entity_history', 'meta', 'news_archive_index',
+        'push_digest_queue', 'push_subscriptions', 'schema_migrations',
         'sessions', 'share_fetches', 'share_index', 'task_blocked_ledger', 'upload_copies', 'uploads', 'user_credentials',
         'work_log_field_index', 'work_reminders', 'work_uploads',
       ]);

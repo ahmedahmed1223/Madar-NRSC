@@ -42,7 +42,7 @@ const destinations: Partial<Record<SettingsSection, readonly Target[]>> = {
   station: [['identity', 'بيانات البث'], ['directory', 'الفريق والصلاحيات']],
   editorial: [['identity', 'الافتراضات التحريرية'], ['news-templates', 'قوالب الأخبار'], ['stylebook', 'دليل الأسلوب والنشر'], ['pronunciation', 'قاموس النطق']],
   production: [['workflow', 'سير عمل التكليفات'], ['production-lists', 'الموارد والأسماء']],
-  system: [['security', 'الأمان والخادم'], ['backup', 'النسخ والاستعادة'], ['updates', 'تحديثات مدار']],
+  system: [['security', 'الأمان والخادم'], ['ai-providers', 'مزوّدو الذكاء الاصطناعي'], ['ai-accounts', 'ربط حسابات الذكاء الاصطناعي'], ['backup', 'النسخ والاستعادة'], ['updates', 'تحديثات مدار']],
   data: [['trash', 'مدد الاحتفاظ'], ['import-export', 'التصدير والاستعادة'], ['demo-data', 'البيانات التجريبية']],
 };
 

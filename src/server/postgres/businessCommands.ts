@@ -25,7 +25,8 @@ export type BusinessWorkerOptions = {
 
 export type BusinessRequest<K extends keyof Operations = keyof Operations> = { actor: BusinessActor; command: BusinessCommand<K>; flags?: { video: boolean }; taskBlockedLedger?: boolean };
 export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders' | 'personalReminders' | 'bulletinMedia' }
-  | { job: 'housekeeping'; retention: RetentionConfig };
+  | { job: 'housekeeping'; retention: RetentionConfig }
+  | { job: 'aiUsageRetention'; retentionDays: number; now: number; batchSize?: number };
 export type PostgresWork<K extends keyof Operations = keyof Operations> = BusinessRequest<K> | ScheduledWork;
 export type BusinessResponse =
   | { ok: true; output: BusinessOutput }

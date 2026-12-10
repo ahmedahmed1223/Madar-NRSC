@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -111,4 +112,36 @@ it('does not distinguish out-of-scope, trashed, and missing task IDs; revocation
   const getRow = vi.spyOn(server.db, 'getRow');
   expect((await post(manager)).status).toBe(403);
   expect(getRow.mock.calls.filter(([collection]) => collection === 'tasks')).toEqual([]);
+});
+
+it.each(['direct', 'saved'] as const)('refuses %s preview when its login is withdrawn before task facts are read', async kind => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  let url = URL;
+  let body: object = input;
+  if (kind === 'saved') {
+    const draft = '/api/v1/task-rule-drafts/' + randomUUID();
+    await admin.post(draft + '/versions').set(headers)
+      .send({ requestId: randomUUID(), expectedRevision: 0, rule: input.rule }).expect(200);
+    url = draft + '/preview';
+    body = { taskId: task.id, revision: 1 };
+  }
+  const [session] = server.db.listSessions(new Date().toISOString());
+  expect(session).toBeDefined();
+  const getRow = server.db.getRow.bind(server.db);
+  let revoked = false;
+  const read = vi.spyOn(server.db, 'getRow').mockImplementation((collection, id, ...rest) => {
+    const row = getRow(collection, id, ...rest);
+    if (collection === 'settings' && id === 'singleton' && !revoked) {
+      revoked = true;
+      server.db.deleteSession(session.id);
+    }
+    return row;
+  });
+
+  const response = await admin.post(url).set(headers).send(body);
+  expect(revoked).toBe(true);
+  expect(response.status).toBe(403);
+  expect(response.body.code).toBe('FORBIDDEN');
+  expect(response.body.result).toBeUndefined();
+  expect(read.mock.calls.filter(([collection]) => collection === 'tasks')).toEqual([]);
 });

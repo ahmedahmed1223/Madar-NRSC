@@ -60,6 +60,7 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
   const canUpload = RbacService.canUseModule(currentUser, 'media') && RbacService.hasPermission(currentUser, 'media.upload');
   const [adding, setAdding] = useState(false);
   const [copilot, setCopilot] = useState(false);
+  const canSuggestGuests = canEditEpisode && RbacService.canOpenScreen(currentUser, 'programmes-preparation');
   const [newGuestId, setNewGuestId] = useState('');
   const [newStatus, setNewStatus] = useState<BookingStatus>('CANDIDATE');
   const [drafts, setDrafts] = useState<Record<string, { cgName?: string; cgTitle?: string; briefPoints?: string; note?: string }>>({});
@@ -198,9 +199,9 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
           </div>
         </div>
         {canEditEpisode && <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setCopilot(true)} className="min-h-11 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-700">
+          {canSuggestGuests && <button type="button" onClick={() => setCopilot(true)} className="min-h-11 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-700">
             <Sparkles size={16} aria-hidden="true" /> اقتراح ضيوف بالذكاء الاصطناعي
-          </button>
+          </button>}
           <button type="button" onClick={() => setAdding(true)} className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold">
             <UserPlus className="w-4 h-4" /> ترشيح ضيف
           </button>
@@ -435,7 +436,7 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
         })}
       </div>
 
-      <AiNewsCoPilotModal isOpen={copilot && canEditEpisode} onClose={() => setCopilot(false)} planningOnly initialMode="GUESTS" currentTitle={episode.title} />
+      <AiNewsCoPilotModal isOpen={copilot && canSuggestGuests} onClose={() => setCopilot(false)} planningOnly workspace="programmes" initialMode="GUESTS" currentTitle={episode.title} />
       <FormPage isOpen={adding} onClose={() => setAdding(false)} title="ترشيح ضيف للحلقة" maxWidth="md">
         <form onSubmit={addGuest} className="space-y-4">
           <label className="block text-xs font-bold text-slate-700">

@@ -1,6 +1,6 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
-import { minutesGap, minutesLabel, minutesOf } from '../shared/durations';
+import { plannedRundownTiming, rundownTimingSummary } from '../shared/rundown';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
@@ -22,16 +22,18 @@ import { ProductionAssignmentForm } from '../components/bulletins/AssignmentForm
 import { LongTextField } from '../components/common/TextSizeControls';
 import { bookingStatusOf, type Booking } from '../shared/planning';
 import { RbacService } from '../services/rbacService';
-import React, { useState , useRef, useEffect} from 'react';
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore} from 'react';
 import { CalendarPlus, ArrowRight, FileText, Clock, Tv, Save, X, Copy, Check, Lock, Edit2, Radio, Download } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
+import type { EpisodeStage, EpisodeWorkspaceRoute } from '../services/router';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
+import { EpisodeEditorialReview } from '../components/episodes/EpisodeEditorialReview';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
 import { EpisodeDetailsEditor } from '../components/episodes/EpisodeDetailsEditor';
 import { EPISODE_STATUS_INFO, episodeStatusInfo } from '../components/episodes/episodeDetails';
-import { episodeGuestList, segmentGuests } from '../shared/episodePlan';
+import { episodeGuestList, requestMatchesEpisodeSegment, segmentGuests } from '../shared/episodePlan';
 import { Episode, RundownSegment, Guest, NewsItem, User, EpisodeStatus } from '../types';
 import { useEditLock } from '../hooks/useNewsEditLock';
 import { useFormDraft } from '../hooks/useFormDraft';
@@ -40,6 +42,7 @@ import { FormSaveBar } from '../components/common/FormSaveBar';
 import { DraftStatus } from '../components/common/DraftStatus';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { RundownTable } from '../components/rundown/RundownTable';
+import { EpisodeTimingReview } from '../components/rundown/EpisodeTimingReview';
 import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { matchingPronunciations } from '../shared/pronunciation';
@@ -51,14 +54,76 @@ interface EpisodeWorkspaceViewProps {
   allNews: NewsItem[];
   currentUser: User;
   onUpdateRundown: (segments: RundownSegment[]) => void;
-  onSaveEpisode: (episodeData: Partial<Episode>) => boolean | Promise<boolean>;
+  onSaveEpisode: (episodeData: Partial<Episode>, scopeIsCurrent?: () => boolean) => boolean | Promise<boolean>;
   onBack: () => void;
   onOpenNews?: (id: string) => void;
   onOpenRequests?: (segmentId: string) => void;
-  initialSegmentId?: string;
+  route: EpisodeWorkspaceRoute;
+  onStageChange: (stage: EpisodeStage) => EpisodeWorkspaceRoute;
 }
 
-export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
+const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
+
+export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = (props) => {
+  const { currentUser, episode, route, onStageChange } = props;
+  const userId = currentUser.id;
+  const entry = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceEntryScope(userId), () => null);
+  const [openedEntry] = useState(entry);
+  // The notes tab is local to the current episode address.
+  const [notesRoute, setNotesRoute] = useState<EpisodeWorkspaceRoute>();
+  const segmentId = route.episodeSegmentId;
+  const linkedSegment = segmentId && ENTITY_ID_PATTERN.test(segmentId) ? episode.rundown?.find(segment => segment.id === segmentId) : undefined;
+  const stageTab = (route.episodeStage ?? 'plan').toUpperCase() as Uppercase<EpisodeStage>;
+  const activeTab: EpisodePreparationTab = notesRoute === route ? 'NOTES' : linkedSegment ? 'RUNDOWN' : stageTab;
+
+  const setActiveTab = (tab: EpisodePreparationTab) => {
+    if (tab === 'NOTES') {
+      setNotesRoute(route);
+    } else if (tab !== activeTab || segmentId) {
+      setNotesRoute(undefined);
+      return onStageChange(tab.toLowerCase() as EpisodeStage);
+    }
+    return route;
+  };
+  const dbId = dataStore.workspaceDatabase(userId);
+
+  const entryIsCurrent = useCallback(
+    () => !!openedEntry && dataStore.workspaceEntryScope(userId) === openedEntry,
+    [openedEntry, userId],
+  );
+  const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
+  const mayEditEpisode = can('episodes.edit');
+  const lock = useEditLock('episodes', episode.id,
+    mayEditEpisode || can('rundown.edit') || can('rundown.reorder') || can('rundown.presenter_teleprompter'), entryIsCurrent);
+
+  if (!entry || entry !== openedEntry || !dbId) {
+    return (
+      <section className="py-24 text-center space-y-3" aria-label="تغيّر نطاق عمل الحلقة">
+        <p role="status" className="text-sm font-bold text-slate-700">تغيّر نطاق العمل. ارجع إلى قائمة الحلقات للتحقق من صلاحية الوصول.</p>
+        <button type="button" onClick={props.onBack} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
+          العودة لقائمة الحلقات
+        </button>
+      </section>
+    );
+  }
+  // The origin isolates installations; the verified logical DB separates replacements.
+  // Never read legacy keys: their source database is unknown.
+  const draftPrefix = 'episode-workspace:' + JSON.stringify([dbId, userId, episode.id]);
+  // A role downgrade retires already hydrated form state and dialogs, not the lease
+  // or selected tab. The reader remount starts with the authorized server row.
+  return <EpisodeWorkspaceContent {...props} key={mayEditEpisode ? 'editor' : 'reader'}
+    lock={lock} entryIsCurrent={entryIsCurrent} draftPrefix={draftPrefix}
+    activeTab={activeTab} setActiveTab={setActiveTab} linkedSegment={linkedSegment} />;
+};
+
+const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
+  lock: ReturnType<typeof useEditLock>;
+  entryIsCurrent: () => boolean;
+  draftPrefix: string;
+  activeTab: EpisodePreparationTab;
+  setActiveTab: (tab: EpisodePreparationTab) => EpisodeWorkspaceRoute;
+  linkedSegment?: RundownSegment;
+}> = ({
   episode,
   allGuests,
   allNews,
@@ -68,9 +133,14 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   onBack,
   onOpenNews,
   onOpenRequests,
-  initialSegmentId,
+  route,
+  linkedSegment,
+  lock,
+  entryIsCurrent,
+  draftPrefix,
+  activeTab,
+  setActiveTab,
 }) => {
-  const [activeTab, setActiveTab] = useState<EpisodePreparationTab>('PLAN');
 
   // What this user may change (mirrors the server's episodesPolicy).
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
@@ -78,8 +148,6 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   const mayEditRundown = mayEditEpisode || can('rundown.edit') || can('rundown.reorder');
   const mayEditQuestions = mayEditEpisode || can('rundown.presenter_teleprompter');
 
-  // Hold the episode's edit lock while this workspace is open so colleagues cannot save over it.
-  const lock = useEditLock('episodes', episode.id, mayEditRundown || mayEditQuestions);
   const lockedByOther = lock.status === 'locked';
   const users = apiService.getUsers();
   const stations = stationsOf(apiService.getSettings());
@@ -92,7 +160,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   // Script state (follows the server copy unless the user has unsaved edits)
   const [introScript, setIntroScript] = useState(episode.introScript || '');
   const loadedScriptRef = useRef(episode.introScript || '');
-  const scriptDraft = useFormDraft(`episode-script:${currentUser.id}:${episode.id}`, mayEditEpisode, introScript, setIntroScript);
+  const scriptDraft = useFormDraft(draftPrefix + ':script', mayEditEpisode, introScript, setIntroScript);
   useUnsavedChangesGuard(mayEditEpisode && scriptDraft.dirty && !scriptDraft.error);
   const [undoScript, setUndoScript] = useState<string | null>(null);
   const changeScript = (next: string) => {
@@ -121,33 +189,29 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   // Status updates
   const [, refreshPreparation] = useState(0);
   useEffect(() => dataStore.subscribe(event => {
-    if (event.type === 'sync-status' || (event.type === 'data-changed' && event.collections.some(collection => ['requests', 'media', 'bookings', 'resources'].includes(collection)))) {
+    if (event.type === 'sync-status' || (event.type === 'data-changed' && event.collections.some(collection => ['requests', 'media', 'bookings', 'resources', 'onAir'].includes(collection)))) {
       refreshPreparation(revision => revision + 1);
     }
   }), []);
   const requests = apiService.getRequests();
-  const readiness = episodeReadiness(episode, { requests, media: apiService.getMedia() });
-  // Timing plan is separate from material readiness: planned rundown vs the slot.
-  const slotSeconds = (Number(episode.durationMinutes) || 0) * 60;
-  const plannedSeconds = (episode.rundown || []).reduce((sum, seg: any) => sum + (Number(seg.durationSeconds) || 0), 0);
-  const timingGap = plannedSeconds - slotSeconds; // negative = under, positive = over
-  const timingOk = slotSeconds === 0 || Math.abs(timingGap) <= Math.max(60, slotSeconds * 0.05);
-  const gap = minutesGap(plannedSeconds, slotSeconds);
+  const readiness = episodeReadiness(episode, { requests, media: apiService.getMedia(), timeZone: apiService.getSettings().defaultTimezone });
+  const timing = plannedRundownTiming(episode.rundown || [], episode.durationMinutes);
+  const { knownSeconds, slotSeconds } = timing;
+  const timingGap = slotSeconds ? knownSeconds - slotSeconds : 0;
+  const outsideTolerance = !!slotSeconds && Math.abs(timingGap) > Math.max(60, slotSeconds * 0.05);
   const [showBlockers, setShowBlockers] = useState(false);
-  const [focusSegment, setFocusSegment] = useState<{ id: string; key: string; sequence: number } | undefined>();
-  const linkedSegment = initialSegmentId && ENTITY_ID_PATTERN.test(initialSegmentId) ? episode.rundown?.find(segment => segment.id === initialSegmentId) : undefined;
+  const [segmentFocus, setSegmentFocus] = useState<{ route: EpisodeWorkspaceRoute; id: string; key: string; sequence: number }>();
+  const focusSegment = segmentFocus?.route === route ? segmentFocus : undefined;
+  const initialSegmentId = route.episodeSegmentId;
   useEffect(() => {
-    if (!initialSegmentId || !linkedSegment) {
-      setFocusSegment(previous => previous?.key === 'link' ? undefined : previous);
-      return;
+    if (initialSegmentId && linkedSegment) {
+      setSegmentFocus({ route, id: initialSegmentId, key: 'link', sequence: Date.now() });
     }
-    setActiveTab('RUNDOWN');
-    setFocusSegment({ id: initialSegmentId, key: 'link', sequence: Date.now() });
-  }, [episode.id, initialSegmentId, !!linkedSegment]);
+  }, [route, initialSegmentId, !!linkedSegment]);
   const resolveBlocker = (blocker: typeof readiness.blockers[number]) => {
     if (blocker.key.startsWith('req:')) { onOpenRequests?.(blocker.segmentId); return; }
-    setFocusSegment({ id: blocker.segmentId, key: blocker.key, sequence: Date.now() });
-    setActiveTab(blocker.key === 'guest' ? 'GUESTS' : blocker.key === 'questions' ? 'QUESTIONS' : 'RUNDOWN');
+    const target = setActiveTab(blocker.key === 'guest' ? 'GUESTS' : blocker.key === 'questions' ? 'QUESTIONS' : 'RUNDOWN');
+    setSegmentFocus({ route: target, id: blocker.segmentId, key: blocker.key, sequence: Date.now() });
   };
   useEffect(() => {
     if (!focusSegment || activeTab !== 'GUESTS') return;
@@ -204,8 +268,11 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   const [savingStatus, setSavingStatus] = useState(false);
   const savingStatusRef = useRef(false);
   const handleUpdateStatus = async (newStatus: EpisodeStatus) => {
-    if (!canEditEpisode || lock.status === 'acquiring' || savingStatusRef.current) return;
-    if (newStatus === 'READY_FOR_BROADCAST' && episode.status !== 'READY_FOR_BROADCAST' && !readiness.ready) {
+    if (!entryIsCurrent() || !canEditEpisode || lock.status === 'acquiring' || savingStatusRef.current) return;
+    const version = dataStore.confirmedRow('episodes', episode.id)?.v;
+    const reviewIsCurrent = () => entryIsCurrent() && dataStore.confirmedRow('episodes', episode.id)?.v === version;
+    const approving = newStatus === 'READY_FOR_BROADCAST' && episode.status !== 'READY_FOR_BROADCAST';
+    if (approving && !readiness.ready) {
       setShowBlockers(true);
       void alertDialog({ title: 'الحلقة غير جاهزة للبث', message:
         readiness.total === 0
@@ -215,17 +282,21 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
        });
       return;
     }
-    if (newStatus === 'READY_FOR_BROADCAST' && episode.status !== 'READY_FOR_BROADCAST' && !timingOk) {
-      const msg =
-        timingGap < 0
-          ? `الرانداون أقصر من مدة الحلقة بـ ${minutesLabel(timingGap)} (المخطط ${minutesOf(plannedSeconds, slotSeconds)}).`
-          : `الرانداون أطول من مدة الحلقة بـ ${minutesLabel(timingGap)} (المخطط ${minutesOf(plannedSeconds, slotSeconds)}).`;
-      if (!(await confirmDialog(`${msg}\n\nاعتماد الحلقة للبث رغم ذلك؟`))) return;
+    const incompleteTiming = timing.missing > 0 || timing.slotSeconds === null;
+    if (approving && (incompleteTiming || outsideTolerance)) {
+      const timingWarning = incompleteTiming
+        ? 'خطة الوقت غير مكتملة. ' + rundownTimingSummary(timing) + '.'
+        : rundownTimingSummary(timing) + '.';
+      if (!(await confirmDialog(timingWarning + '\n\nاعتماد الحلقة للبث رغم ذلك؟'))) return;
+    }
+    if (!reviewIsCurrent()) {
+      if (entryIsCurrent()) void alertDialog('تغيّرت نسخة الحلقة. راجع آخر توقيت وحالة الجاهزية قبل الحفظ.');
+      return;
     }
     savingStatusRef.current = true;
     setSavingStatus(true);
     try {
-      await onSaveEpisode({ id: episode.id, status: newStatus });
+      await onSaveEpisode({ id: episode.id, status: newStatus }, reviewIsCurrent);
     } finally {
       savingStatusRef.current = false;
       setSavingStatus(false);
@@ -261,7 +332,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-800">
-              جاهزية البث: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
+              جاهزية مواد الفقرات: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
             </h3>
             <p className="text-2xs text-slate-500 mt-0.5">
               {readiness.ready
@@ -288,17 +359,18 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
               <li key={i} className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-amber-50/70 border border-amber-200">
                 <span className="font-bold text-slate-800 break-words min-w-0">{b.segmentTitle}</span>
                 <span className="text-amber-800">{b.detail}</span>
-                <span className="text-xs text-slate-600">المسؤول: {departmentName(b.departmentId)}{requests.filter(r => r.link?.segmentId === b.segmentId && r.departmentId === b.departmentId && ['OPEN', 'ACCEPTED'].includes(r.status)).map(r => [r.assigneeName || r.addressedToName, staffStation(r.assigneeId || r.addressedToId)].filter(Boolean).join(' · ')).filter(Boolean).filter((name, i, all) => all.indexOf(name) === i).map(name => `، ${name}`).join('')}</span>
+                <span className="text-xs text-slate-600">المسؤول: {departmentName(b.departmentId)}{requests.filter(r => !r.deletedAt && requestMatchesEpisodeSegment(r.link, episode.id, b.segmentId) && r.departmentId === b.departmentId && ['OPEN', 'ACCEPTED'].includes(r.status)).map(r => [r.assigneeName || r.addressedToName, staffStation(r.assigneeId || r.addressedToId)].filter(Boolean).join(' · ')).filter(Boolean).filter((name, i, all) => all.indexOf(name) === i).map(name => `، ${name}`).join('')}</span>
                 <button type="button" aria-label={`معالجة النقص: ${b.segmentTitle} - ${b.label}`} onClick={() => resolveBlocker(b)} className="min-h-11 mr-auto px-3 text-blue-700 font-semibold hover:underline">معالجة النقص</button>
               </li>
             ))}
           </ul>
         )}
         </li>
+        <EpisodeEditorialReview episode={episode} onOpen={openPreparationTab} />
         <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
           <div>
             <h3 className="font-bold text-slate-800">خطة الوقت</h3>
-            <p className="text-xs text-slate-600">{slotSeconds > 0 && readiness.total > 0 ? `${minutesOf(plannedSeconds, slotSeconds)} · ${timingOk ? 'ضمن المدة المخططة' : gap.text}` : 'بانتظار تحديد مدة الحلقة وإضافة الفقرات'}</p>
+            <p className="text-xs text-slate-600">{rundownTimingSummary(timing)}</p>
           </div>
           <button type="button" onClick={() => openPreparationTab('RUNDOWN')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">مراجعة الرانداون</button>
         </li>
@@ -541,6 +613,10 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
               segments={episode.rundown || []}
               plannedDurationMinutes={episode.durationMinutes}
               onUpdateRundown={onUpdateRundown}
+              timingReview={(mayEditEpisode || can('rundown.edit')) && (
+                <EpisodeTimingReview episodeId={episode.id} userId={currentUser.id}
+                  entryIsCurrent={entryIsCurrent} canReview={lock.status === 'held'} />
+              )}
               guests={allGuests}
               newsList={allNews}
               defaultPresenter={episode.presenterName}
@@ -553,7 +629,8 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
         </div>
       )}
 
-      {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
+      {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} canImport={mayEditEpisode && lock.status === 'held'}
+        userId={currentUser.id} entryIsCurrent={entryIsCurrent} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
 
       {activeTab === 'GUESTS' && (
         <EpisodeGuestsPanel
@@ -709,6 +786,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
 
       {activeTab === 'PLAN' && (
         <EpisodePlanner
+          draftPrefix={draftPrefix}
           episode={episode}
           allGuests={allGuests}
           allNews={allNews}

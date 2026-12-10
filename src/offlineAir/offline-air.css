@@ -24,3 +24,16 @@ article { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; padd
 .pronunciation-panel summary { min-height: 44px; cursor: pointer; }
 .pronunciation-panel input { width: 100%; }
 .pronunciation-panel ul { padding-inline-start: 24px; }
+
+
+.offline-episode-brief { border-top: 1px solid #52525b; }
+.offline-episode-brief summary { min-height: 44px; padding-block: 10px; cursor: pointer; font-weight: 600; }
+.offline-episode-brief label { margin-block-end: 12px; }
+.offline-episode-brief textarea { min-height: 5rem; }
+.offline-brief-change { display: grid; gap: 8px 24px; padding-block: 8px; border-bottom: 1px solid #52525b; }
+.offline-brief-change h3, .offline-brief-change p, .offline-brief-change pre { margin: 0; }
+.offline-brief-change pre { font: inherit; }
+@media (min-width: 640px) {
+  .offline-brief-change { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .offline-brief-change h3 { grid-column: 1 / -1; }
+}

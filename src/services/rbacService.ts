@@ -9,7 +9,7 @@ import {
 import { workflowAccess } from '../shared/workflowAccess';
 import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
 import { managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
-import { canOpenScreen } from '../shared/screens';
+import { canOpenAiUsageReport, canOpenScreen } from '../shared/screens';
 import { departmentsLedBy, departmentsOf } from '../shared/departments';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { COLLECTIONS } from '../shared/collections';
@@ -120,6 +120,11 @@ export class RbacService {
     });
   }
 
+  static canViewAiUsageReport(user: User): boolean {
+    return this.canUseModule(user, 'reports') &&
+      canOpenAiUsageReport(findUserRole(user, this.getRoleDefinitions()), permission => this.hasPermission(user, permission), user.role === 'SUPER_ADMIN');
+  }
+
   /** Whether the user's role opens a screen (the sidebar, the search and the address bar all ask here). */
   static canOpenScreen(user: User | undefined | null, nav: string, includeDepartmentWork = true): boolean {
     if (!user || !this.isScreenModuleAvailable(user, nav)) return false;
@@ -137,8 +142,10 @@ export class RbacService {
     if (nav === 'trash') return this.availableTrashCollections(user).length > 0;
     if ((nav === 'workload' || nav === 'tasks' || nav === 'roster') && includeDepartmentWork && this.leadsDepartment(user)) return true;
     const can = (permission: string) => this.hasPermission(user, permission);
+    const role = findUserRole(user, roles);
+    if (nav === 'reports' && this.canViewAiUsageReport(user)) return true;
     const workflow = nav === 'cards' && WORKFLOW_TRACKS.some(track => workflowAccess(user, track, { view: can('cards.view'), work: can('cards.work'), manage: can('cards.manage') }).view);
-    return canOpenScreen(nav, findUserRole(user, roles), permission => permission === 'cards.view' && nav === 'cards' ? workflow : can(permission), user.role === 'SUPER_ADMIN');
+    return canOpenScreen(nav, role, permission => permission === 'cards.view' && nav === 'cards' ? workflow : can(permission), user.role === 'SUPER_ADMIN');
   }
 
   static canViewUserSessions(user: User | undefined | null): boolean {

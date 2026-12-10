@@ -29,9 +29,10 @@ import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
+import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
-import { cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
+import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
 import { recordOneTimeMediaUse } from './mediaUsage';
@@ -78,6 +79,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
       return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
     }
     const collection = op.c;
+    if (collection === 'editorialIdeas') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار بنك الأفكار المخصص' };
     if (collection === 'newsCorrections') return { ok: false, code: 'FORBIDDEN', message: 'سجل التصحيحات يكتب من الخادم فقط' };
     const id = COLLECTIONS[collection].kind === 'singleton' ? SINGLETON_ID : op.id;
     if (typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) {
@@ -118,6 +120,28 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
+        let cardWriteOp: SyncOp | undefined;
+        if (!restore && collection === 'productionCards' && !auth.can('media.view') && op.op === 'upsert' && op.d && typeof op.d === 'object') {
+          const attachedIds = Array.isArray(before?.mediaIds) ? before.mediaIds : [];
+          const suppliedIds = (op.d as any).mediaIds;
+          if (suppliedIds !== undefined && (!Array.isArray(suppliedIds) || suppliedIds.length !== attachedIds.length ||
+              [...suppliedIds].sort().some((value, index) => value !== [...attachedIds].sort()[index]))) {
+            throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية تغيير مرفقات مكتبة الوسائط في هذا التكليف');
+          }
+          const submittedLog = Array.isArray((op.d as any).log) ? (op.d as any).log : [];
+          const previousLogCount = Array.isArray(before?.log) ? before.log.length : 0;
+          for (const entry of submittedLog.slice(previousLogCount)) {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+            if (Array.isArray(entry.mediaIds) && entry.mediaIds.length) {
+              throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية إرفاق مواد المكتبة بهذا التسليم');
+            }
+            const rangeMediaId = entry.partial?.range?.mediaId;
+            if (typeof rangeMediaId === 'string' && context.db.getRow('media', rangeMediaId, true)) {
+              throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية ربط نطاق زمني بمادة من مكتبة الوسائط');
+            }
+          }
+          cardWriteOp = restoreHiddenCardMedia(cardPartialBase(context.db, op, current), op);
+        }
         const rehearseNewsStation = collection === 'news' && isNewsStationBindingRehearsal(context.db);
         if (rehearseNewsStation) checkNewsStationWrite(context.db, auth, id, before);
         const rehearseProductionStation = isProductionStationBindingRehearsal(context.db, collection);
@@ -241,20 +265,21 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const kind: WriteKind = current ? 'update' : 'create';
         // A card written from an older version (offline, or while a colleague saved) is merged when
         // the two sides touched different things; the merged card then passes the usual rules.
-        let incoming: any = op.d;
+        const writeOp = cardWriteOp ?? op;
+        let incoming: any = writeOp.d;
         if (collection === 'bulletinStories' && before?.customFieldValues && !Object.hasOwn(incoming, 'customFieldValues')) {
           incoming = { ...incoming, customFieldValues: before.customFieldValues };
         }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
           const base = cardPartialBase(context.db, op, current);
           if (base) {
-            const partial = verifyCardPartialReplay({auth, current, base, op, list: context.listData,
+            const partial = verifyCardPartialReplay({auth, current, base, op: writeOp, list: context.listData,
               lookup: context.lookup, visible: context.visible(auth, current)});
             if (partial === 'match') return { ok: true, row: context.readableRow(auth, current) };
             if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
             if (partial === 'conflict') return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى التسليم أو سبق استخدام معرّفه' };
           }
-          incoming = base ? mergeCardChanges(base, op.d as any, current.d) : null;
+          incoming = base ? mergeCardChanges(base, writeOp.d as any, current.d) : null;
         }
         if (collection === 'bulletinStories' && current && current.v !== op.baseV) incoming = bulletinEdit?.data;
         if (current && op.baseV !== undefined && op.baseV !== current.v && !((MERGE_COLLECTIONS.has(collection) || collection === 'bulletinStories') && incoming)) {
@@ -272,6 +297,28 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
 
         let after: any = { ...incoming };
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
+        if (collection === 'productionCards' && !auth.can('media.view')) {
+          const attachedIds = Array.isArray(before?.mediaIds) ? before.mediaIds : [];
+          const submittedIds = after.mediaIds;
+          const sameIds = Array.isArray(submittedIds) && submittedIds.length === attachedIds.length &&
+            [...submittedIds].sort().every((value, index) => value === [...attachedIds].sort()[index]);
+          if (submittedIds !== undefined && !sameIds) {
+            throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية تغيير مرفقات مكتبة الوسائط في هذا التكليف');
+          }
+          if (before && attachedIds.length) after.mediaIds = attachedIds;
+          const previousLogCount = Array.isArray(before?.log) ? before.log.length : 0;
+          const newEntries = Array.isArray(after.log) ? after.log.slice(previousLogCount) : [];
+          for (const entry of newEntries) {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+            if (Array.isArray(entry.mediaIds) && entry.mediaIds.length) {
+              throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية إرفاق مواد المكتبة بهذا التسليم');
+            }
+            const rangeMediaId = entry.partial?.range?.mediaId;
+            if (typeof rangeMediaId === 'string' && context.db.getRow('media', rangeMediaId, true)) {
+              throw new SyncReject('FORBIDDEN', 'لا تملك صلاحية ربط نطاق زمني بمادة من مكتبة الوسائط');
+            }
+          }
+        }
         const productionStation = rehearseProductionStation
           ? prepareProductionStationCreate(context.db, auth, collection, id, before, after)
           : undefined;
@@ -738,6 +785,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'news' && !after.deletedAt) {
           notifyNewsWorkflow(context.db, before, after, auth);
           alertForNewsKeywords(context.db, before, row.d);
+          if (!restore) alertCoverageFollowers(context.db, before, row);
         }
         if (collection === 'diary' && !after.deletedAt) notifyDiary(context.db, before, after, auth);
         if (collection === 'bookings' && !after.deletedAt) notifyBooking(context.db, before, after, auth);

@@ -5,7 +5,7 @@ import type { AuthContext } from './auth';
 import { canRead } from './policy';
 import { findShow, approvalProgress } from '../shared/bulletins';
 import { canControlOnAir } from '../shared/onair';
-import { offlineAirPacketSchema, type OfflineAirPacket } from '../shared/offlineAir';
+import { offlineAirPacketSchema, offlineEpisodeBriefSchema, type OfflineAirPacket } from '../shared/offlineAir';
 
 export class OfflineAirError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -29,6 +29,10 @@ export function verifyOfflinePacketProof(db: NewsroomDatabase, userId: string, p
   const bytes = Buffer.from(expected);
   return actual.length === bytes.length && crypto.timingSafeEqual(actual, bytes);
 }
+export function episodeBriefIsOnAir(db: NewsroomDatabase, episode: { id: string; status?: string }): boolean {
+  return episode.status === 'ON_AIR' || db.getRow('onAir', episode.id)?.d.status === 'LIVE';
+}
+
 export function prepareOfflinePacket(db: NewsroomDatabase, auth: AuthContext, showId: string, shellVersion: string): OfflineAirPacket {
   const episode = db.getRow('episodes', showId);
   const bulletin = episode ? null : db.getRow('bulletins', showId);
@@ -58,6 +62,10 @@ export function prepareOfflinePacket(db: NewsroomDatabase, auth: AuthContext, sh
     canOperate: canControlOnAir(auth.user, auth.can),
     canEdit: !!db.getRow('settings', 'singleton')?.d.allowOfflineScriptEdits && canEdit,
   };
+  if (episode && packet.canEdit && auth.can('episodes.edit') && !episodeBriefIsOnAir(db, episode.d)) {
+    const brief = offlineEpisodeBriefSchema.safeParse(episode.d.brief ?? {});
+    if (brief.success) packet.episodeBrief = brief.data;
+  }
   packet.proof = crypto.createHmac('sha256', signingKey(db)).update(identity(packet)).digest('hex');
   packet.pronunciationNotes = matchingPronunciations(packet.show.segments.map(s => s.script).join('\n'), db.listCollection('pronunciationTerms').map(r => r.d).filter(term => canRead(auth, 'pronunciationTerms', term)));
   return offlineAirPacketSchema.parse(packet);

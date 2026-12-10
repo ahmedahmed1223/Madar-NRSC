@@ -1,7 +1,7 @@
 import { ENTITY_ID_PATTERN, type EntityRow } from './collections';
 import { NEWS_STATUS_LABELS } from './newsWorkflow';
 import type { NewsStatus } from '../types';
-import { NEWS_COLUMNS, type NewsColumn } from './newsListPreferences';
+import { NEWS_COLUMNS, isNewsListDensity, type NewsColumn, type NewsListDensity } from './newsListPreferences';
 
 export const NEWS_SORT_KEYS = ['updatedAt', 'title', 'category', 'priority', 'author', 'status'] as const;
 export type NewsSortKey = (typeof NEWS_SORT_KEYS)[number];
@@ -18,6 +18,7 @@ export interface SavedNewsFilterDefinition {
   sortDir?: NewsSortDirection;
   /** Visible optional columns. Older presets leave the device's layout alone. */
   columns?: NewsColumn[];
+  density?: NewsListDensity;
   selectedPriority: string;
   onlyMine: boolean;
   authorId: string;
@@ -47,7 +48,7 @@ export const DEFAULT_NEWS_FILTER: SavedNewsFilterDefinition = {
 const tabs = new Set(['ALL', 'BREAKING', 'TRASH', ...Object.keys(NEWS_STATUS_LABELS)]);
 const priorities = new Set(['ALL', 'LOW', 'NORMAL', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']);
 const fields = Object.keys(DEFAULT_NEWS_FILTER) as (keyof SavedNewsFilterDefinition)[];
-const optionalFields = new Set(['selectedSource', 'sortKey', 'sortDir', 'columns']);
+const optionalFields = new Set(['selectedSource', 'sortKey', 'sortDir', 'columns', 'density']);
 
 function validNewsColumns(value: unknown): value is NewsColumn[] {
   return Array.isArray(value) && value.length <= NEWS_COLUMNS.length
@@ -101,6 +102,7 @@ export function newsFilterDefinitionError(value: unknown): string | null {
   if (value.selectedSource !== undefined && !validField('selectedSource', value.selectedSource)) return 'معرّف المصدر غير صالح';
   if ((value.sortKey !== undefined || value.sortDir !== undefined) && !newsSortOf(value)) return 'ترتيب عرض الأخبار غير صالح';
   if (value.columns !== undefined && !validNewsColumns(value.columns)) return 'أعمدة عرض الأخبار غير صالحة';
+  if (value.density !== undefined && !isNewsListDensity(value.density)) return 'كثافة عرض الأخبار غير صالحة';
   if (value.fromDate && value.toDate && String(value.fromDate) > String(value.toDate)) return 'تاريخ البداية يجب ألا يتجاوز تاريخ النهاية';
   return null;
 }
@@ -115,6 +117,7 @@ export function sanitizeNewsFilterDefinition(value: unknown): SavedNewsFilterDef
   const sort = newsSortOf(value);
   if (sort) { next.sortKey = sort.key; next.sortDir = sort.dir; }
   if (validNewsColumns(value.columns)) next.columns = [...value.columns];
+  if (isNewsListDensity(value.density)) next.density = value.density;
   if (next.fromDate && next.toDate && next.fromDate > next.toDate) {
     next.fromDate = '';
     next.toDate = '';
@@ -124,7 +127,7 @@ export function sanitizeNewsFilterDefinition(value: unknown): SavedNewsFilterDef
 
 export function sameNewsFilterDefinition(a: SavedNewsFilterDefinition, b: SavedNewsFilterDefinition): boolean {
   return fields.every(key => a[key] === b[key]) && (a.selectedSource || 'ALL') === (b.selectedSource || 'ALL')
-    && a.sortKey === b.sortKey && a.sortDir === b.sortDir
+    && a.sortKey === b.sortKey && a.sortDir === b.sortDir && a.density === b.density
     && (a.columns === undefined
       ? b.columns === undefined
       : b.columns?.length === a.columns.length && a.columns.every(column => b.columns?.includes(column)));

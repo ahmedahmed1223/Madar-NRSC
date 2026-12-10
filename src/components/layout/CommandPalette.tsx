@@ -63,7 +63,7 @@ const RECENT_GROUP = 'فتح مؤخراً';
 /** Screen names and their keywords also feed the suggestions. */
 const QUICK_WORDS = QUICK_SCREENS.flatMap((s) => [s.label, s.keywords || '']);
 const ACTIONS_GROUP = 'إجراءات سريعة';
-const TASK_SEARCH_UNAVAILABLE = 'تعذّر التحقق من نتائج المهام. حاول مجددًا بعد قليل.';
+const TASK_SEARCH_UNAVAILABLE = 'تعذّر التحقق من نتائج المهام.';
 const SCREENS_GROUP = 'الشاشات';
 const SHORTCUT_GROUP = 'اختصاراتي المثبّتة';
 const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> = {
@@ -161,14 +161,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (!isOpen || !searchTerm.trim()) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void Promise.allSettled(
-        (['episodes', 'guests'] as const).map(collection =>
-          dataStore.searchCollection(collection, searchTerm, controller.signal)
-        )
-      );
+      void dataStore.prefetchLauncherCatalog(searchTerm, controller.signal).catch(() => {});
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [isOpen, searchTerm]);
+  }, [isOpen, searchTerm, userId, recentDatabaseId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -309,11 +305,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     inputRef.current?.focus();
   };
 
-  const filteredResults = results.filter(r => !groupFilter || (groupFilter === SCREENS_GROUP ? !!r.screenNav : !r.screenNav && r.group === groupFilter));
+  const searchUpdating = query.trim() !== searchTerm.trim();
+  const filteredResults = searchUpdating ? [] : results.filter(r => !groupFilter || (groupFilter === SCREENS_GROUP ? !!r.screenNav : !r.screenNav && r.group === groupFilter));
   const visibleResults = filteredResults.slice(0, limit);
   const showsTaskResults = !groupFilter || groupFilter === 'المهام';
   const taskSearchPending = showsTaskResults && typedTasks.pending;
-  const taskSearchUnavailable = showsTaskResults && typedTasks.unavailable;
+  const taskSearchUnavailable = !searchUpdating && showsTaskResults && typedTasks.unavailable;
   const selectedScreen = visibleResults[active];
   const pinOptions = showShortcutManager && currentUser ? matchScreens('', permission => RbacService.hasPermission(currentUser, permission))
     .filter(screen => RbacService.canOpenScreen(currentUser, screen.nav)) : [];
@@ -404,7 +401,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             role="combobox"
             aria-expanded={visibleResults.length > 0}
-            aria-controls="cmdk-results"
+            aria-controls={visibleResults.length ? "cmdk-results" : undefined}
             aria-activedescendant={visibleResults[active] ? `cmdk-${active}` : undefined}
             aria-autocomplete="list"
             aria-label="بحث في الأخبار والبرامج والحلقات والضيوف والمهام"
@@ -456,14 +453,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               {!recentKey || recent.owner !== recentKey || recentTasks.checking ? 'جارٍ التحقق من السجلات الأخيرة…' : 'لا توجد سجلات مفتوحة حديثًا في هذه المساحة.'}
             </p>
           )}
-          {taskSearchUnavailable && visibleResults.length > 0 && (
-            <p role="status" className="px-2 pb-2 text-xs text-slate-700">{TASK_SEARCH_UNAVAILABLE}</p>
+          {taskSearchUnavailable && (
+            <div className="mx-2 mb-2 flex flex-wrap items-center justify-between gap-x-3 rounded-md bg-slate-50 px-3 py-1">
+              <p role="status" className="text-sm text-slate-700">{TASK_SEARCH_UNAVAILABLE}</p>
+              <button
+                type="button"
+                className="min-h-11 rounded-md px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+                onClick={() => {
+                  typedTasks.retry();
+                  inputRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                إعادة محاولة بحث المهام
+              </button>
+            </div>
           )}
-          {!query.trim() && visibleResults.length === 0 ? (
+          {searchUpdating ? (
+            <p role="status" className="p-8 text-center text-sm text-slate-600">جارٍ تحديث النتائج…</p>
+          ) : !query.trim() && visibleResults.length === 0 ? (
             <p className="p-8 text-center text-slate-500 text-xs">اكتب كلمة للبحث في المنظومة الإخبارية كلها</p>
-          ) : visibleResults.length === 0 ? (
+          ) : visibleResults.length === 0 && taskSearchUnavailable ? null : visibleResults.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-sm" role="status">
-              {taskSearchPending ? 'جارٍ التحقق من نتائج المهام…' : taskSearchUnavailable ? TASK_SEARCH_UNAVAILABLE : `لا نتائج لـ«${query.trim()}»`}
+              {taskSearchPending ? 'جارٍ التحقق من نتائج المهام…' : `لا نتائج لـ«${query.trim()}»`}
               <DidYouMean suggestion={correction} onPick={pickQuery} className="mt-2" />
               {groupFilter && <button type="button" onClick={() => { setGroupFilter(''); inputRef.current?.focus(); }} className="block mx-auto mt-3 min-h-11 text-blue-600 font-semibold">البحث في كل الأنواع</button>}
             </div>

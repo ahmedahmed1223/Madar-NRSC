@@ -4,7 +4,7 @@ import { openNav, signIn } from './helpers';
 test('saves task search and sort and restores a personal default only in a fresh tab', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
   try {
-    await page.goto('/tasks');
+    await openNav(page, 'المهام');
     const modes = page.getByRole('group', { name: 'طريقة العرض' });
     await modes.getByRole('button', { name: 'قائمة', exact: true }).click();
     const search = page.getByRole('searchbox', { name: 'بحث في المهام' });
@@ -121,6 +121,15 @@ test('two personal task views restore their filters, columns and density on desk
   await views.getByRole('button', { name: 'وردية المساء', exact: true }).click();
   await expect(assignee).not.toBeChecked();
   await expect(due).toBeChecked();
+  await taskSearch.fill('تجهيز الصباح');
+  await views.getByRole('button', { name: 'تعديل العرض المحفوظ: وردية المساء' }).click();
+  await views.getByRole('textbox', { name: 'اسم العرض المحفوظ' }).fill('وردية انتقالية');
+  await views.getByRole('button', { name: 'حفظ الفلاتر الحالية في العرض' }).click();
+  await taskSearch.clear();
+  await views.getByRole('button', { name: 'وردية انتقالية', exact: true }).click();
+  await expect(taskSearch).toHaveValue('تجهيز الصباح');
+  await expect(views.getByRole('button', { name: 'وردية الصباح', exact: true })).toBeVisible();
+  await expect(views.getByRole('button', { name: 'وردية المساء', exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
   await page.context().close();
 });

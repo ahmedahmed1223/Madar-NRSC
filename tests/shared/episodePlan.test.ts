@@ -13,7 +13,28 @@ import {
   templateFromEpisode,
   withSegmentGuests,
 } from '../../src/shared/episodePlan';
-import { episodeReadiness } from '../../src/shared/production';
+import { episodeReadiness, type DeptRequest } from '../../src/shared/production';
+
+it('checks request status and delivered video against the episode as well as the segment', () => {
+  const episode = { id: 'local-episode', rundown: [{ id: 'reused-segment', title: 'التقرير', segmentType: 'REPORT', scriptText: 'النص' }] };
+  const media = [{ id: 'clip', mediaType: 'VIDEO', videoStatus: 'READY' }];
+  const request: DeptRequest = {
+    id: 'delivery', type: 'MONTAGE', departmentId: 'montage', title: 'تسليم التقرير',
+    priority: 'NORMAL', status: 'DONE', requesterId: 'producer', requesterName: 'معد الحلقة',
+    resultMediaId: 'clip', createdAt: '2026-12-08T08:00:00Z', updatedAt: '2026-12-08T08:05:00Z',
+    link: { kind: 'segment', episodeId: 'other-episode', segmentId: 'reused-segment', title: 'التقرير' },
+  };
+  const check = (...requests: DeptRequest[]) => episodeReadiness(episode, { requests, media });
+  expect(check(request).blockers.map(blocker => blocker.key)).toEqual(['video']);
+
+  const current = { ...request, id: 'current', link: { ...request.link!, episodeId: episode.id } };
+  const pending = { ...request, id: 'pending', status: 'OPEN' as const };
+  expect(check(current, pending).ready).toBe(true);
+  expect(check(current, { ...pending, link: current.link }).blockers.map(blocker => blocker.key)).toEqual(['req:montage']);
+
+  const legacy = { ...current, link: { ...current.link, episodeId: undefined } };
+  expect(check(legacy).ready).toBe(true);
+});
 
 it('treats a trashed package as missing even when a delivery still references it', () => {
   const episode = { rundown: [{ id: 's', title: 'التقرير', segmentType: 'REPORT', scriptText: 'النص', mediaIds: ['clip'] }] };

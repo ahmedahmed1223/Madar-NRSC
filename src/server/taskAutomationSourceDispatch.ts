@@ -103,11 +103,13 @@ export function createTaskAutomationSourceDispatch(
 		if (!(expires > now && expires - now <= maxApprovalMs)) return null;
 		return checked.data;
 	}
-	function match(actor: Actor, command: Command, approval: Approval) {
+	function stillApproved(approval: Approval) {
 		const confirmed = active();
+		return !!confirmed && approvalHash(confirmed) === approvalHash(approval);
+	}
+	function match(actor: Actor, command: Command, approval: Approval) {
 		if (
-			!confirmed ||
-			approvalHash(confirmed) !== approvalHash(approval) ||
+			!stillApproved(approval) ||
 			!approval.actorId ||
 			approval.actorId !== actor.userId ||
 			approval.dbId !== db.getMeta("db_id") ||
@@ -237,6 +239,9 @@ export function createTaskAutomationSourceDispatch(
 					if (!scope) return unavailable();
 					const prior = load(scope.key);
 					if (!prior || !same(prior, command, scope)) return unavailable();
+					// The database row lock can wait. Approval may have expired or
+					// been withdrawn since the command first matched.
+					if (!stillApproved(approval)) return unavailable();
 					const effect = runTaskEscalationAudit(
 						db,
 						scope.auth,
@@ -245,6 +250,10 @@ export function createTaskAutomationSourceDispatch(
 					);
 					if (!("outcome" in effect) || effect.outcome !== "recorded")
 						return unavailable();
+					// A late withdrawal must abort the transaction, not merely
+					// suppress a reply after a new audit or receipt was written.
+					if (!stillApproved(approval))
+						throw new Error("Task rule approval no longer current");
 					if (prior.state === "recorded") {
 						// A lost/altered authoritative receipt is not a licence to repeat a claimed effect.
 						if (!effect.replayed || prior.receiptId !== effect.receiptId)

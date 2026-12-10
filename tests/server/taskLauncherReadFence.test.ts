@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
-import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
+import { createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
+import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
 
-const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1' };
+const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1', stationId: 'gaza' };
 const stamp: LauncherStamp = { ...binding, revision: '9007199254740993', expiresAtMs: 2000,
   active: true, credentialPresent: true, mustChangePassword: false };
 const empty: LauncherSnapshot = { kind: 'complete', stamp, hits: [] };
@@ -57,4 +58,70 @@ it('releases only safe projection when both complete snapshots agree on every vi
     const invalid = { ...empty, hits: [wrong] };
     assert.deepEqual(releaseTaskLauncherSearch(binding, invalid, invalid, stamp, 1000, true), unavailable);
   }
+});
+
+
+it('withholds a station-changed or stationless actor at the same exact revision', () => {
+  const result = { ...empty, hits: [{ id: 'task', title: 'متابعة الخبر', assignee: 'مراسل', status: 'TODO' as const }] };
+  const moved = { ...stamp, stationId: 'beirut' };
+  const movedSnapshot = { ...result, stamp: moved };
+  assert.deepEqual(releaseTaskLauncherSearch(binding, result, result, stamp, 1000, true),
+    { kind: 'complete', hits: result.hits });
+  assert.deepEqual(releaseTaskLauncherSearch(binding, movedSnapshot, result, stamp, 1000, true), unavailable);
+  assert.deepEqual(releaseTaskLauncherSearch(binding, result, movedSnapshot, stamp, 1000, true), unavailable);
+  assert.deepEqual(releaseTaskLauncherSearch(binding, result, result, moved, 1000, true), unavailable);
+  const missing = { ...stamp, stationId: '' };
+  const missingSnapshot = { ...result, stamp: missing };
+  assert.deepEqual(releaseTaskLauncherSearch({ ...binding, stationId: '' }, missingSnapshot, missingSnapshot, missing, 1000, true), unavailable);
+});
+
+
+it('restarts a discarded proof when a commit advances between reads without releasing older hits', () => {
+  const next = { ...stamp, revision: '9007199254740994' };
+  const previous: LauncherSnapshot = { ...empty, hits: [{ id: 'task', title: 'نسخة قديمة', status: 'TODO', assignee: '' }] };
+  const changed = { ...empty, stamp: next };
+  assert.deepEqual(classifyTaskLauncherSearch(binding, previous, changed, next, 1000, true),
+    { kind: 'retry-revision', revision: next.revision });
+  assert.deepEqual(classifyTaskLauncherSearch(binding, changed, previous, next, 1000, true), unavailable);
+  assert.deepEqual(classifyTaskLauncherSearch(binding, previous, previous, stamp, 1000, true, next.revision), unavailable);
+  assert.deepEqual(classifyTaskLauncherSearch(binding, changed, changed, next, 1000, true, next.revision),
+    { kind: 'complete', hits: [] });
+});
+
+
+it('gives a pending save priority without giving an expired search permission to proceed', async () => {
+  const gate = createTaskSearchSaveGate();
+  const done = gate.startWrite();
+  const anotherDone = gate.startWrite();
+  assert.equal(await gate.waitUntilIdle(performance.now() - 1), false);
+  const cancelled = new AbortController();
+  const abortedRead = gate.waitUntilIdle(performance.now() + 1_000, cancelled.signal);
+  cancelled.abort();
+  assert.equal(await abortedRead, false);
+  const ready = gate.waitUntilIdle(performance.now() + 1_000);
+  done();
+  done();
+  assert.equal(await gate.waitUntilIdle(performance.now() + 10), false);
+  anotherDone();
+  assert.equal(await ready, true);
+});
+
+it('ends provisional write priority when synchronous admission rejects without a response event', async () => {
+  const gate = createTaskSearchSaveGate();
+  const deadlineAt = performance.now() + 1_000;
+  assert.throws(() => gate.duringWriteAdmission(() => { throw new Error('rejected request'); }), /rejected request/);
+  assert.equal(await gate.waitUntilIdle(deadlineAt), true);
+});
+
+it('retains the actual save lease after provisional priority ends', async () => {
+  const gate = createTaskSearchSaveGate();
+  let finishSave!: () => void;
+  gate.duringWriteAdmission(() => { finishSave = gate.startWrite(); });
+  const cancelled = new AbortController();
+  const deadlineAt = performance.now() + 1_000;
+  const waiting = gate.waitUntilIdle(deadlineAt, cancelled.signal);
+  cancelled.abort();
+  assert.equal(await waiting, false);
+  finishSave();
+  assert.equal(await gate.waitUntilIdle(deadlineAt), true);
 });

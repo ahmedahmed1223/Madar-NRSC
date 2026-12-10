@@ -39,7 +39,9 @@ import { DepartmentsSettings } from '../components/settings/DepartmentsSettings'
 import { OrgStructureSettings } from '../components/settings/OrgStructureSettings';
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
-import { OpenAiConnectionCheck } from '../components/settings/OpenAiConnectionCheck';
+import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
+import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
+import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { StorageSettings } from '../components/settings/StorageSettings';
@@ -695,6 +697,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <SettingsSectionOverview section={section} omit={[
         ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
+        ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
+        ...(!['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') ||
+          !RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['ai-accounts'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -731,8 +736,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['كوكي الاتصال الآمن', runtime.secureCookie ? 'مفعلة' : 'غير مفعلة', !runtime.secureCookie],
           ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-end">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
         </dl>}
-        {!!runtime && !runtimeError && <OpenAiConnectionCheck availability={runtime.openAiConnectionCheck} />}
+        {!!runtime && !runtimeError && <>
+          <ProviderConnectionCheck provider="openai" availability={runtime.openAiConnectionCheck}
+            reviewRequired={runtime.openAiConnectionCheckReviewRequired === true} />
+          <ProviderConnectionCheck provider="gemini" availability={runtime.geminiConnectionCheck} />
+          <ProviderConnectionCheck provider="openrouter" availability={runtime.openRouterConnectionCheck} />
+        </>}
       </section></SettingsPanelTarget>}
+      {section === 'system' && ['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') &&
+        RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+        <SettingsPanelTarget id="ai-accounts"><GoogleAiSettings /></SettingsPanelTarget>}
+      {section === 'system' && !runtimeError && runtime?.aiProviderCatalogAvailable === true &&
+        <SettingsPanelTarget id="ai-providers"><AiProviderCatalog /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 

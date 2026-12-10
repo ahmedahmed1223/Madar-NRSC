@@ -133,3 +133,83 @@ test('news writing focus keeps the draft and save controls while hiding secondar
     await close();
   }
 });
+
+test('news preview keeps keyboard focus through RTL desktop and phone reflow', async ({ browser }, testInfo) => {
+  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', {
+    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+  });
+  try {
+    await page.goto('/news');
+    const workspace = page.locator('#app-main');
+    const filters = page.locator('button[aria-controls="news-advanced-filters"]');
+    const search = page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true });
+    const row = page.locator('tr[data-news-id="nws-5"]');
+    const title = row.getByTestId('news-preview-title');
+    const preview = row.getByRole('button', { name: 'معاينة وسجل التدقيق', exact: true });
+    const theme = page.getByRole('button', { name: /^المظهر:/ });
+    await expect(title).toBeVisible();
+    await theme.click();
+    const themeMenu = page.getByRole('menu', { name: 'المظهر', exact: true });
+    await themeMenu.getByRole('menuitemradio', { name: 'أكبر', exact: true }).click();
+    await themeMenu.getByRole('menuitemcheckbox', { name: /تقليل الحركة/ }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('html')).toHaveAttribute('data-text-scale', 'larger');
+    await expect(page.locator('html')).toHaveClass(/reduce-motion/);
+    await filters.click();
+    await expect(filters).toHaveAttribute('aria-expanded', 'true');
+
+    const titleHeader = page.getByRole('columnheader', { name: 'عنوان الخبر والموضوع', exact: true });
+    const titleGrip = page.getByRole('separator', { name: 'عرض عمود عنوان الخبر والموضوع' });
+    await page.evaluate(() => document.fonts.ready);
+    const defaultWidth = (await titleHeader.boundingBox())!.width;
+    await titleGrip.press('Shift+ArrowLeft');
+    await expect.poll(async () => (await titleHeader.boundingBox())!.width).toBeGreaterThan(defaultWidth + 24);
+    await titleGrip.press('Home');
+    await expect(titleGrip).toHaveAttribute('aria-valuetext', 'المقاس الافتراضي');
+    await expect.poll(async () => Math.abs((await titleHeader.boundingBox())!.width - defaultWidth)).toBeLessThan(2);
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await expect.poll(() => page.locator('html').evaluate(node => node.classList.contains('dark'))).toBe(colorScheme === 'dark');
+      // 1152, 960 and 720 CSS pixels exercise the reflow widths of a 1440px desk at 125%, 150% and 200%.
+      for (const [width, height] of [[1440, 900], [1152, 720], [960, 600], [720, 450], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        const geometry = await workspace.evaluate(root => ({
+          direction: getComputedStyle(root).direction,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          workspaceOverflow: root.scrollWidth - root.clientWidth,
+        }));
+        expect(geometry, colorScheme + ' at ' + width).toEqual({ direction: 'rtl', pageOverflow: 0, workspaceOverflow: 0 });
+        for (const control of [search, filters]) {
+          const box = (await control.boundingBox())!;
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+      }
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await preview.press('Enter');
+      const panel = page.getByRole('complementary', { name: 'معاينة الخبر' });
+      await expect(panel).toBeFocused();
+      if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
+        await page.screenshot({ path: testInfo.outputPath(colorScheme + '-desktop-news-preview.png'), animations: 'disabled' });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      const dialog = page.getByRole('dialog');
+      await expect(panel).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      const dismiss = dialog.getByRole('button', { name: 'إغلاق', exact: true });
+      await expect(dismiss).toBeFocused();
+      const dismissBox = (await dismiss.boundingBox())!;
+      expect(Math.min(dismissBox.width, dismissBox.height)).toBeGreaterThanOrEqual(44);
+      expect((await title.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
+        await page.screenshot({ path: testInfo.outputPath(colorScheme + '-phone-news-preview.png'), animations: 'disabled' });
+      }
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(title).toBeFocused();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

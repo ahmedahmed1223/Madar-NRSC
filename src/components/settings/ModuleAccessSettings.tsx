@@ -21,7 +21,7 @@ type ModuleRevision = { version: number; changedByName: string; changedAt: strin
 const presets: Record<string, ModuleId[]> = {
   work: ['tasks', 'assignments', 'requests', 'personalTasks'],
   newsroom: ['news', 'bulletins', 'media', 'planning', 'reports', 'editorialAi'],
-  production: ['programmes', 'media', 'planning', 'assignments', 'transcription'],
+  production: ['programmes', 'media', 'planning', 'assignments', 'programmeAi', 'transcription'],
 };
 const modes: { value: ModuleMode; label: string }[] = [
   { value: 'everyone', label: 'متاحة حسب الصلاحيات' },

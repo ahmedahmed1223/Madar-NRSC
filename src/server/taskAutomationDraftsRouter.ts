@@ -8,6 +8,7 @@ import { sameTaskRuleDraftScope, taskRuleDraftScopeHeader, taskRuleDraftScopeSch
 import type { NewsroomDatabase } from './db';
 import { requireModule } from './moduleAccess';
 import type { SyncService } from './sync';
+import { currentTaskPreviewActor } from './taskAutomationPreview';
 import {
   appendTaskRuleVersion, publicTaskRuleVersion, readTaskRuleDrafts, restoreTaskRuleDraft, saveTaskRuleDraft, taskRuleDraftRevision,
 } from './taskAutomationDrafts';
@@ -99,15 +100,21 @@ export function taskAutomationDraftsRouter(db: NewsroomDatabase, sync: Pick<Sync
     const input = preview.safeParse(req.body);
     if (!id.success || !input.success) return fail(res, 'INVALID_DRAFT');
     const { revision, taskId } = input.data;
-    const version = readTaskRuleDrafts(db, req.auth!)
-      .find(value => value.id === id.data)?.versions.find(value => value.revision === revision);
-    if (!version) return fail(res, 'DRAFT_UNAVAILABLE');
-    const [task] = sync.collectionReferences(req.auth!, 'tasks', [taskId]) ?? [];
-    if (!task?.d || task.deleted) return fail(res, 'TASK_UNAVAILABLE');
-    const result = simulateTaskAutomation(version.rule,
-      { kind: version.rule.event, occurredAt: new Date().toISOString() }, task.d,
-      { canSimulateRules: true, canReadTask: true });
-    res.json({ ...base, mode: 'preview', draftId: id.data, revision, taskId, taskVersion: task.v, result, scope: currentScope(req.auth!) });
+    const outcome = db.transaction(() => {
+      const actor = currentTaskPreviewActor(db, req.auth!);
+      if (!actor) return { problem: 'FORBIDDEN' } as const;
+      const version = readTaskRuleDrafts(db, actor)
+        .find(value => value.id === id.data)?.versions.find(value => value.revision === revision);
+      if (!version) return { problem: 'DRAFT_UNAVAILABLE' } as const;
+      const [task] = sync.collectionReferences(actor, 'tasks', [taskId]) ?? [];
+      if (!task?.d || task.deleted) return { problem: 'TASK_UNAVAILABLE' } as const;
+      const result = simulateTaskAutomation(version.rule,
+        { kind: version.rule.event, occurredAt: new Date().toISOString() }, task.d,
+        { canSimulateRules: true, canReadTask: true });
+      return { result, taskVersion: task.v, scope: currentScope(actor) };
+    });
+    if (outcome.problem) return fail(res, outcome.problem);
+    res.json({ ...base, mode: 'preview', draftId: id.data, revision, taskId, ...outcome });
   });
   return router;
 }

@@ -22,8 +22,9 @@ for (const [width, height] of [[1366, 768], [390, 844]] as const) {
         if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) &&
             ['/api/v1/data/sync', '/api/v1/ai/copilot'].includes(path)) writes.push(path);
       });
+      let unavailableAttempts = 0;
       await page.route(taskSearch, async route => {
-        if (route.request().postDataJSON()?.query !== failedQuery) return route.continue();
+        if (route.request().postDataJSON()?.query !== failedQuery || unavailableAttempts++ > 0) return route.continue();
         started();
         await held;
         await route.fulfill({ status: 503, json: { success: false, code: 'SEARCH_UNAVAILABLE' } }).catch(() => {});
@@ -46,6 +47,15 @@ for (const [width, height] of [[1366, 768], [390, 844]] as const) {
       await expect(launcher.getByRole('status').filter({ hasText: /تعذ[ّ]?ر التحقق من نتائج المهام/ })).toBeVisible();
       await expect(launcher.getByText(`لا نتائج لـ«${failedQuery}»`, { exact: true })).toHaveCount(0);
       await expect(launcher.getByRole('listbox', { name: 'نتائج البحث', exact: true }).getByRole('option')).toHaveCount(0);
+      await expect(query).toBeFocused();
+
+      const retried = page.waitForResponse(response => response.url().endsWith('/api/v1/data/task-launcher-search') &&
+        response.request().postDataJSON()?.query === failedQuery);
+      const retry = launcher.getByRole('button', { name: 'إعادة محاولة بحث المهام' });
+      await retry.focus();
+      await retry.press('Enter');
+      expect((await retried).ok()).toBe(true);
+      await expect(launcher.getByRole('status').filter({ hasText: `لا نتائج لـ«${failedQuery}»` })).toBeVisible();
       await expect(query).toBeFocused();
 
       const succeeded = page.waitForResponse(response => response.url().endsWith('/api/v1/data/task-launcher-search') &&

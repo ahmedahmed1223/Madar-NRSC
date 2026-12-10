@@ -1,4 +1,4 @@
-import { sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { LAUNCHER_CATALOG_SOURCES, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
@@ -252,6 +252,7 @@ export class DataStore {
   private lastErrorAt = 0;
   /** Set when a response came from another database: the next pull reloads everything. */
   private dbSwitched = false;
+  private workspaceGeneration = 0;
   private journal = new Map<string, JournalEntry>();
   private journalDbId: string | null = null;
   private journalRev = 0;
@@ -320,6 +321,7 @@ export class DataStore {
     if (typeof dbId !== 'string' || !dbId) return;
     if (this.dbId && this.dbId !== dbId) {
       this.dbSwitched = true;
+      this.workspaceGeneration++;
       this.invalidateRequestEpisodeReference();
       void this.pull();
       this.emit({
@@ -366,6 +368,12 @@ export class DataStore {
   /** Identifies the hydrated database for local workspace references; never guesses a database. */
   workspaceDatabase(userId: string): string | null {
     return this.ready && !this.dbSwitched && this.userId === userId ? this.dbId : null;
+  }
+
+  /** Identifies this verified entry, not merely the logical DB which a later entry can reuse. */
+  workspaceEntryScope(userId: string): string | null {
+    const dbId = this.workspaceDatabase(userId);
+    return dbId ? JSON.stringify([userId, dbId, this.lifecycle, this.workspaceGeneration]) : null;
   }
 
   /** Versions may be compared with an offline packet only while all source records are synchronized. */
@@ -449,6 +457,34 @@ export class DataStore {
     }
     return rows;
   }
+  /** Load authorized catalog matches without replacing the source screen's search cursor. */
+  async prefetchLauncherCatalog(query: string, signal: AbortSignal): Promise<void> {
+    const userId = this.userId;
+    if (!userId) return;
+    const dbId = this.workspaceDatabase(userId);
+    const lifecycle = this.lifecycle;
+    const text = query.trim();
+    if (!dbId || signal.aborted || !this.connectivity.isOnline() ||
+        text.length < 2 || text.length > TASK_LAUNCHER_QUERY_LENGTH) return;
+    const result = await this.request<{
+      success: boolean;
+      scope?: SyncScope;
+      query?: string;
+      sources?: { collection: typeof LAUNCHER_CATALOG_SOURCES[number]; rows: EntityRow[]; hasMore: boolean }[];
+    }>('/api/v1/data/launcher-catalog-search', {
+      method: 'POST', json: { scope: { userId, dbId }, query: text }, signal, cache: 'no-store',
+    });
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        result.query !== text || !Array.isArray(result.sources)) return;
+    const rows = result.sources.flatMap(source =>
+      LAUNCHER_CATALOG_SOURCES.includes(source.collection) && Array.isArray(source.rows) && source.rows.length <= 100
+        ? source.rows.filter(row => row.c === source.collection && ENTITY_ID_PATTERN.test(row.id))
+        : [],
+    );
+    this.mergeSearchRows(rows);
+  }
+
   /** Typed launcher results are ephemeral, with no insertion into generic task caches. */
   async searchTasksForLauncher(userId: string, query: string, signal: AbortSignal): Promise<TaskLauncherHit[]> {
     const dbId = this.workspaceDatabase(userId);

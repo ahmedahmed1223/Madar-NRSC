@@ -6,11 +6,11 @@ export const MODULE_LABELS = {
   programmes: 'البرامج والحلقات', assignments: 'التكليفات', news: 'الأخبار والتحرير',
   bulletins: 'النشرات', tasks: 'المهام', requests: 'طلبات الأقسام', personalTasks: 'المهام الشخصية',
   media: 'مكتبة الوسائط', messaging: 'المراسلات', planning: 'التخطيط والمناوبات', reports: 'التقارير',
-  editorialAi: 'المساعد التحريري للأخبار', transcription: 'تفريغ الوسائط',
+  editorialAi: 'المساعد التحريري للأخبار', programmeAi: 'مساعد إعداد البرامج', transcription: 'تفريغ الوسائط',
 } as const;
 export type ModuleId = keyof typeof MODULE_LABELS;
 export const MODULE_IDS = Object.keys(MODULE_LABELS) as ModuleId[];
-export const FEATURE_PARENTS: Partial<Record<ModuleId, ModuleId>> = { editorialAi: 'news', transcription: 'media' };
+export const FEATURE_PARENTS: Partial<Record<ModuleId, ModuleId>> = { editorialAi: 'news', programmeAi: 'programmes', transcription: 'media' };
 export type ModuleMode = 'everyone' | 'selected' | 'disabled' | 'finishing';
 export type ModuleAudience = { roleIds?: string[]; userIds?: string[]; stationIds?: string[]; departmentIds?: string[] };
 export type ModuleScope = { stationId?: string; departmentId?: string; descendants?: boolean; mode: ModuleMode; audiences?: ModuleAudience[] };
@@ -134,6 +134,7 @@ const COLLECTION_MODULES: Partial<Record<CollectionName, ModuleId>> = {
 };
 
 const SCREEN_MODULES = new Map<string, ModuleId>(Object.entries({
+  'news-preparation': 'editorialAi', 'programmes-preparation': 'programmeAi',
   programs: 'programmes', 'program-detail': 'programmes', program_detail: 'programmes', episodes: 'programmes', 'episode-workspace': 'programmes',
   cards: 'assignments', news: 'news', 'news-editor': 'news', wires: 'news', 'monitor-room': 'news', breaking: 'news', stories: 'news', wallboard: 'news',
   'my-roster': 'planning',

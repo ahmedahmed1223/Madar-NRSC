@@ -28,7 +28,7 @@ import { runStorageSync } from './src/server/storage';
 import { pollMediaDestinations } from './src/server/mediaDestinations';
 
 /** Periodic jobs as the administrator's overview names them. */
-const JOBS = { publish: 'النشر المجدول', bulletins: 'إنشاء النشرات المجدولة', housekeeping: 'التنظيف الدوري', wires: 'جلب البرقيات', delivery: 'إرسال التنبيهات', backup: 'النسخ الاحتياطي', storage: 'نسخ الملفات إلى التخزين' };
+const JOBS = { publish: 'النشر المجدول', bulletins: 'إنشاء النشرات المجدولة', housekeeping: 'التنظيف الدوري', aiUsageRetention: 'تنظيف سجل استخدام المساعد', wires: 'جلب البرقيات', delivery: 'إرسال التنبيهات', backup: 'النسخ الاحتياطي', storage: 'نسخ الملفات إلى التخزين' };
 
 async function main() {
   const config = loadConfig();
@@ -154,6 +154,14 @@ async function main() {
     job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
   });
   timers.push(setInterval(housekeeping, 60 * 60 * 1000));
+  if (config.aiUsageRetentionDays > 0) {
+    registerJob(JOBS.aiUsageRetention, 60);
+    const retention = periodicJob('ai-usage-retention', JOBS.aiUsageRetention, () =>
+      runScheduledWrites(db, { job: 'aiUsageRetention', retentionDays: config.aiUsageRetentionDays,
+        now: Date.now(), batchSize: 250 }));
+    timers.push(setInterval(retention, 60 * 60 * 1000));
+    timers.push(setTimeout(retention, 5_000).unref());
+  }
   // Agency wire feeds.
   if (config.wires.pollMinutes > 0) {
     registerJob(JOBS.wires, config.wires.pollMinutes);

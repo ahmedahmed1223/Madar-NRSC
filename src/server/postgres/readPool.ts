@@ -1,6 +1,9 @@
 import { Pool, types, type PoolClient } from "pg";
 import { PostgresCommandTimeout, withPostgresDeadline } from "./deadline";
 import { compilePostgresStatement } from "./statements";
+import { acquireTaskLauncherConnection } from "./taskLauncherAcquisition";
+
+class ReadPoolDrainError extends Error {}
 
 export interface AsyncReadSession {
 	checkpoint?: () => void;
@@ -13,16 +16,20 @@ export interface AsyncReadSession {
 /** Dedicated, bounded read connections; never used inside synchronous write transactions. */
 export class PostgresReadPool {
 	private readonly pool: Pool;
+	private absoluteReadsPending = 0;
 	constructor(
 		connectionString: string,
 		private readonly schema: string,
 		max = 4,
+		private readonly maxAbsoluteReads = 1,
 	) {
 		if (
 			!/^[a-z_][a-z0-9_]{0,62}$/.test(schema) ||
 			/^(pg_|information_schema$)/.test(schema)
 		)
 			throw new Error("Invalid PostgreSQL read schema");
+		if (!Number.isSafeInteger(maxAbsoluteReads) || maxAbsoluteReads < 1 || maxAbsoluteReads > max)
+			throw new Error("Invalid PostgreSQL absolute read capacity");
 		this.pool = new Pool({
 			connectionString,
 			max,
@@ -47,37 +54,121 @@ export class PostgresReadPool {
 		});
 	}
 
-	async read<T>(read: (session: AsyncReadSession) => Promise<T>, totalTimeoutMs?: number): Promise<T> {
+	async read<T>(read: (session: AsyncReadSession) => Promise<T>, totalTimeoutMs?: number,
+		admit?: () => Promise<boolean>,
+	): Promise<T> {
 		const client = await this.pool.connect();
-		let broken = false;
 		const until = totalTimeoutMs === undefined ? Infinity : performance.now() + totalTimeoutMs;
+		if (admit) {
+			try {
+				if (!await admit()) throw new PostgresCommandTimeout();
+			} catch (error) {
+				client.release();
+				throw error;
+			}
+		}
+		return this.readClient(client, read, until, false);
+	}
+
+	/** Bounded absolute-budget read. Retain admission until drained, even if the result settles first. */
+	readBefore<T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number,
+		admit?: () => Promise<boolean>,
+	): {
+		result: Promise<T>;
+		drained: Promise<void>;
+	} {
+		if (this.absoluteReadsPending >= this.maxAbsoluteReads) return {
+			result: Promise.reject(new Error("Absolute-budget read already pending")),
+			drained: Promise.resolve(),
+		};
+		if (!Number.isFinite(deadlineAt) || performance.now() >= deadlineAt) return {
+			result: Promise.reject(new PostgresCommandTimeout()),
+			drained: Promise.resolve(),
+		};
+		this.absoluteReadsPending++;
+		const attempt = acquireTaskLauncherConnection(() => this.pool.connect(), deadlineAt);
+		const work = attempt.result.then(client => this.readClient(client, read, deadlineAt, true, admit));
+		const settled = work.then(() => undefined, (failure: unknown) => {
+			if (failure instanceof ReadPoolDrainError) throw failure;
+		});
+		const drained = Promise.all([attempt.drained, settled]).then(([checkout]) => {
+			if (checkout === "release-failed") throw new Error("Late read checkout could not be released");
+			this.absoluteReadsPending--;
+		});
+		const result = withPostgresDeadline(() => work, deadlineAt - performance.now()).then(value => {
+			if (performance.now() >= deadlineAt) throw new PostgresCommandTimeout();
+			return value;
+		});
+		return { result, drained };
+	}
+
+	private async readClient<T>(client: PoolClient, read: (session: AsyncReadSession) => Promise<T>, until: number, absolute: boolean,
+		admit?: () => Promise<boolean>,
+	): Promise<T> {
+		let broken = false;
+		let closed = false;
+		let transactionRequested = false;
 		const run = async <V>(execute: () => Promise<V>) => {
-			try { return await withPostgresDeadline(execute, Math.min(12_000, until - performance.now())); }
+			try { return await withPostgresDeadline(() => {
+				if (absolute && (closed || performance.now() >= until)) throw new PostgresCommandTimeout();
+				return execute();
+			}, Math.min(12_000, until - performance.now())); }
 			catch (error) {
 				if (error instanceof PostgresCommandTimeout) broken = true;
 				throw error;
 			}
 		};
 		try {
-			await run(() => client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"));
+			// A save can arrive while the pool is handing off this connection.
+			if (admit && !await admit()) throw new PostgresCommandTimeout();
+			await run(() => {
+				transactionRequested = true;
+				return client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+			});
 			await run(() => client.query(
 				"SELECT set_config('search_path', quote_ident($1), true), set_config('statement_timeout', '10000', true), set_config('lock_timeout', '2000', true), set_config('TimeZone', 'UTC', true)",
 				[this.schema],
 			));
 			const session = this.session(client, run);
 			session.checkpoint = () => { if (performance.now() >= until) throw new PostgresCommandTimeout(); };
-			const result = await read(session);
+			const result = absolute ? await run(() => read(session)) : await read(session);
 			await run(() => client.query("COMMIT"));
 			return result;
 		} catch (error) {
 			try {
-				if (!broken) await withPostgresDeadline(() => client.query("ROLLBACK"), 12_000);
+				if (transactionRequested && absolute && performance.now() >= until) broken = true;
+				if (transactionRequested && !broken) await withPostgresDeadline(() => client.query("ROLLBACK"),
+					absolute ? Math.min(12_000, until - performance.now()) : 12_000);
 			} catch {
 				broken = true;
 			}
 			throw error;
 		} finally {
-			client.release(broken);
+			closed = true;
+			if (absolute && broken) {
+				// Wait for pg-pool to remove the physical connection, not merely for
+				// the caller's promise to have timed out.
+				await new Promise<void>((resolve, reject) => {
+					const removed = (value: PoolClient) => {
+						if (value !== client) return;
+						this.pool.off("remove", removed);
+						resolve();
+					};
+					this.pool.on("remove", removed);
+					try { client.release(true); }
+					catch {
+						this.pool.off("remove", removed);
+						reject(new ReadPoolDrainError("Timed-out read connection could not be removed"));
+					}
+				});
+			} else {
+				try { client.release(broken); }
+				catch (error) {
+					// A failed return cannot certify release of an absolute-read admission.
+					if (absolute) throw new ReadPoolDrainError("Read connection could not be returned to the pool");
+					throw error;
+				}
+			}
 		}
 	}
 

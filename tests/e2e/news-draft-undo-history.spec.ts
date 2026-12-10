@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, openSettingsSection, signIn } from './helpers';
 
 const web = { 'X-NRCS-Client': 'web' };
 const oldTitle = 'عنوان قبل تعديل المسودة';
@@ -152,6 +152,78 @@ for (const width of [390, 1440]) {
     } finally {
       release();
       await writer.close();
+    }
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`configures and applies a saved draft title restoration at ${width}px`, async ({ browser }) => {
+    const administrator = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 } });
+    const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
+    const { page } = writer;
+    const previous = oldTitle + ' ' + width;
+    const edited = currentTitle + ' ' + width;
+    try {
+      const settings = administrator.page;
+      await openNav(settings, 'الإعدادات');
+      await openSettingsSection(settings, 'الأخبار والتحرير');
+      const undoSettings = settings.getByRole('group', { name: 'استعادة عنوان مسودة خبر' });
+      const windowField = undoSettings.getByRole('spinbutton', { name: 'مهلة الاستعادة بالدقائق' });
+      if (width === 390) await expect(windowField).toHaveValue('10');
+      await undoSettings.getByRole('checkbox', { name: /السماح لصاحب المسودة/ }).check();
+      await windowField.fill(width === 390 ? '20' : '25');
+      await settings.getByRole('button', { name: 'حفظ إعدادات التحرير', exact: true }).click();
+      await expect.poll(async () =>
+        (await (await settings.request.get('/api/v1/data')).json()).collections.settings[0].d.editorialPublishing?.draftTitleUndo
+      ).toEqual({ enabled: true, windowMinutes: width === 390 ? 20 : 25 });
+
+      const text = 'يواصل فريق التحرير متابعة العمل ضمن تجربة الحفظ بعد مراجعة البيانات والتحقق من التفاصيل قبل التسليم.';
+      await page.goto('/news/new');
+      await page.locator('#news-headline-input').fill(previous);
+      await page.locator('#news-short-title-input').fill('عنوان مختصر ثابت');
+      await page.locator('#news-summary-textarea').fill(text);
+      await page.locator('[contenteditable="true"]').first().fill(text);
+      const created = page.waitForResponse(response => response.url().endsWith('/api/v1/data/sync') &&
+        response.request().method() === 'POST' && response.request().postDataJSON()?.ops?.some(
+          (op: { c: string; d?: { title?: string } }) => op.c === 'news' && op.d?.title === previous));
+      await page.getByRole('button', { name: 'حفظ كمسودة', exact: true }).click();
+      const createdResult = (await (await created).json()).results[0];
+      expect(createdResult).toMatchObject({ ok: true });
+      const id: string = createdResult.row.id;
+      await expect(page).toHaveURL(url => url.pathname === '/news/' + id);
+      const before = await readFixture(page, id);
+      const title = page.getByLabel(/العنوان الرئيسي للمادة الصحفية/);
+      await expect(title).toHaveValue(previous);
+      await title.fill(edited);
+      await page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).click();
+      await expect.poll(async () => (await readFixture(page, id)).d.title).toBe(edited);
+      const saved = await readFixture(page, id);
+      expect(saved.v).toBe(before.v + 1);
+      expect(saved.d.slug).not.toBe(before.d.slug);
+      await expect(title).toHaveValue(edited);
+      const dialog = page.getByRole('dialog', { name: 'سجل نسخ الخبر', exact: true });
+      const openHistory = page.getByRole('button', { name: 'سجل النسخ', exact: true }).filter({ visible: true });
+      if (width === 390 && !await openHistory.isVisible())
+        await page.locator('summary').filter({ hasText: 'إجراءات إضافية' }).click();
+      await openHistory.click();
+      await dialog.getByRole('button', { name: 'مراجعة استعادة العنوان', exact: true }).click();
+      const review = dialog.getByRole('region', { name: 'استعادة عنوان المسودة' });
+      await expect(review.getByText(previous, { exact: true })).toBeVisible();
+      await expect(review.getByText(edited, { exact: true })).toBeVisible();
+      expect(await readFixture(page, id)).toEqual(saved);
+
+      const confirm = review.getByRole('button', { name: 'تأكيد استعادة العنوان', exact: true });
+      await expect(confirm).toBeEnabled();
+      await confirm.focus();
+      await confirm.press('Enter');
+      await expect(dialog).toBeHidden();
+      await expect(title).toHaveValue(previous);
+      const restored = await readFixture(page, id);
+      expect(restored.v).toBe(saved.v + 1);
+      expect(restored.d).toMatchObject({ status: 'DRAFT', title: previous, slug: before.d.slug, content: saved.d.content });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    } finally {
+      await Promise.all([administrator.close(), writer.close()]);
     }
   });
 }
