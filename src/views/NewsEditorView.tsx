@@ -1705,6 +1705,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           if (newsItem?.id && (!confirmed || confirmed.d?.deletedAt || confirmed.d?.updatedAt !== baseUpdatedAt)) return null;
           return JSON.stringify([actor.id, currentUser.stationId, database, newsItem?.id ?? workspaceDraftId ?? 'new', confirmed?.v ?? 0]);
         }}
+        readinessDraftId={canEditContent && canUseEditorialAi && !isDirty && !saving && !newerVersionAvailable &&
+          newsItem?.status === 'DRAFT' ? newsItem.id : undefined}
+        readinessSavedAt={baseUpdatedAt}
         onApplyChanges={handleApplyAiChanges}
       />
       <div aria-hidden="true" className="sm:hidden" style={{ height: actionBarHeight }} />
