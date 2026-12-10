@@ -880,11 +880,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     };
     // An established stream emits revision notifications without writing to the database.
     db.maintenance.detachRequest();
-    const revCoalescer = createRevCoalescer((rev, collections) => {
-      write(`event: rev\ndata: ${rev}\n\n`);
-      if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);
-    });
-    const onRev = (rev: number, collections?: CollectionName[]) => revCoalescer.push(rev, collections);
+    // Collection details are returned by the scoped changes endpoint, after a fresh authorization check.
+    const revCoalescer = createRevCoalescer((rev) => write(`event: rev\ndata: ${rev}\n\n`));
+    const onRev = (rev: number) => revCoalescer.push(rev);
     const onSessionRevoked = (payload: { userId?: string; sessionId?: string; exceptSessionId?: string }) => {
       if (payload.sessionId === sessionId || (payload.userId === userId && payload.exceptSessionId !== sessionId)) {
         write('event: session-ended\ndata: revoked\n\n');

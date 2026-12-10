@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createTestServer, loginAgent } from '../helpers';
+import request from 'supertest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createTestServer, DEMO_PASSWORD, listen, loginAgent } from '../helpers';
 import { searchArchive } from '../../src/server/archiveSearch';
 
 const headers = { 'X-NRCS-Client': 'web' };
@@ -180,4 +181,61 @@ it('suspends programme assistance without hiding episodes or the independent new
   expect((await save({})).body.results[0].ok).toBe(true);
   expect((await bank()).status).toBe(200);
   expect((await copilot()).status).toBe(400);
+});
+it('sends an invalidation without collection details when a connected producer loses programme access', async () => {
+  const { db } = server;
+  const transport = await listen(server.app);
+  const controller = new AbortController();
+  let stream: Promise<void> | undefined;
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const producer = request.agent(server.app);
+    const login = await producer.post('/api/v1/auth/login').set(headers)
+      .send({ email: 'producer@akhbar.tv', password: DEMO_PASSWORD }).expect(200);
+    const cookies = login.headers['set-cookie'] ?? [];
+    const session = (Array.isArray(cookies) ? cookies : [cookies]).map(value => value.split(';', 1)[0]).join('; ');
+    expect(session).not.toBe('');
+
+    const episode = db.listCollection('episodes')[0];
+    const before = (await producer.get('/api/v1/data').expect(200)).body;
+    expect(before.collections.episodes.some((row: { id: string }) => row.id === episode.id)).toBe(true);
+    const exportPath = '/api/v1/episodes/' + episode.id + '/export/mos';
+    await producer.get(exportPath).expect(200);
+
+    const response = await fetch(transport.baseUrl + '/api/v1/data/stream', {
+      headers: { Cookie: session },
+      signal: controller.signal,
+    });
+    expect(response.ok).toBe(true);
+    let events = '';
+    const decoder = new TextDecoder();
+    stream = response.body!.pipeTo(new WritableStream<Uint8Array>({
+      write(bytes) { events += decoder.decode(bytes, { stream: true }); },
+    })).catch(() => undefined);
+    await vi.waitFor(() => expect(events).toContain('event: rev\n'));
+    const start = events.length;
+    const removal = await admin.post('/api/v1/data/sync').set(headers).send({
+      ops: [settingsOp({ programmes: { mode: 'disabled' } })],
+    }).expect(200);
+    expect(removal.body.results[0].ok).toBe(true);
+    await vi.waitFor(() => expect(events.slice(start)).toMatch(/event: rev\ndata: \d+\n\n/));
+
+    const delta = await producer.get('/api/v1/data/changes').query({ since: before.rev, access: before.access }).expect(200);
+    expect(delta.body.reset).toBe(true);
+    const snapshot = (await producer.get('/api/v1/data').expect(200)).body;
+    expect(snapshot.collections.episodes).toEqual([]);
+    await producer.get(exportPath).expect(403);
+    const denied = await producer.post('/api/v1/data/sync').set(headers).send({
+      ops: [{ c: 'episodes', id: episode.id, op: 'upsert', baseV: episode.v,
+        d: { ...episode.d, title: 'تعديل خارج صلاحية الحساب' } }],
+    }).expect(200);
+    expect(denied.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    expect(db.getRow('episodes', episode.id)).toMatchObject({ v: episode.v, d: { title: episode.d.title } });
+    expect(events.slice(start)).not.toContain('event: collections');
+    expect(events.slice(start)).not.toContain(episode.id);
+  } finally {
+    controller.abort();
+    await stream;
+    await transport.close();
+  }
 });
