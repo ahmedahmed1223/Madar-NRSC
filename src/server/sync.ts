@@ -236,8 +236,12 @@ export class SyncService {
     if (isTaskTrashCollection(row.c) && row.d?.deletedAt) {
       return { c: row.c, id: row.id, v: row.v, p: row.p, deleted: true };
     }
-    if (row.c === 'settings' && row.d?.moduleAccess && !auth.can('system.settings')) {
+    if (row.c === 'settings' && row.d && !auth.can('system.settings')) {
       const { moduleAccess: _moduleAccess, ...settings } = row.d;
+      // Station thresholds are disclosed through the station-authorized report.
+      if (Array.isArray(settings.stations)) {
+        settings.stations = stationsOf(settings).map(({ taskWarnings: _warnings, ...station }) => station);
+      }
       return { ...row, d: settings };
     }
     if (row.c !== 'guests' || row.deleted || auth.can('guests.manage')) return row;
@@ -573,6 +577,7 @@ export class SyncService {
         filters,
         // Department workload visibility uses a narrower cohort than task read visibility.
         !assignedWorkOnly(auth.can) && auth.can('workload.view_all'),
+        auth,
       ),
     };
   }

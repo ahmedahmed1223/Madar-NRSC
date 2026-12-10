@@ -4,6 +4,7 @@ import {
 	taskHistoricalCompletionRows,
 } from "../shared/taskHistoricalCompletion";
 import { TASK_STATUS_LABELS } from "../shared/labels";
+import { stationTaskWarningLabels } from "../shared/taskReportThresholds";
 import { type DocSpec, fileNameOf } from "./documents/model";
 import type { TaskReportData } from "./operationalTaskReport";
 
@@ -198,7 +199,30 @@ function sections(
 				},
 			]
 		: [];
-	return [period, stages, ...history, ...ageSection, exceptions, measurements];
+	const warning = data.stationWarnings;
+	const warningSection: ReportSection[] = warning ? [{
+		heading: "حدود متابعة المحطة",
+		head: ["البيان", "الحالة", "الحد المضبوط", "الدليل المتاح"],
+		rows: [
+			["تجاوز الموعد بالدقائق",
+				stationTaskWarningLabels[warning.thresholdsValid ? warning.deadline.status : "insufficient"],
+				warning.thresholds.overdueMinutes === undefined ? "" : number(warning.thresholds.overdueMinutes),
+				warning.deadline.verifiedBreaches > 0
+					? "مهام ثبت تجاوزها " + number(warning.deadline.verifiedBreaches)
+					: "",
+			],
+			["عدد المهام المفتوحة",
+				stationTaskWarningLabels[warning.thresholdsValid ? warning.capacity.status : "insufficient"],
+				warning.thresholds.maxOpenTasks === undefined ? "" : number(warning.thresholds.maxOpenTasks),
+				warning.capacity.openTasks === null ? "" : number(warning.capacity.openTasks),
+			],
+			["توقّع العبء القادم", stationTaskWarningLabels[warning.forecast.status], "", ""],
+		],
+		note: warning.deadline.unknownCutoffs > 0
+			? "مهام بلا وقت موعد موثّق " + number(warning.deadline.unknownCutoffs) + "."
+			: undefined,
+	}] : [];
+	return [period, stages, ...history, ...warningSection, ...ageSection, exceptions, measurements];
 }
 
 /** Existing CSV writer quotes and adds BOM. Also neutralize formulas hidden behind spacing,
@@ -268,8 +292,16 @@ export function sameTaskExportScope(
 	function snapshot({
 		scope,
 		report: { asOf: _asOf, ...values },
+		stationWarnings,
 	}: TaskReportData) {
-		return JSON.stringify({ scope, report: values });
+		const warnings = stationWarnings && {
+			thresholds: stationWarnings.thresholds,
+			thresholdsValid: stationWarnings.thresholdsValid,
+			deadline: stationWarnings.deadline,
+			capacity: stationWarnings.capacity,
+			forecast: stationWarnings.forecast,
+		};
+		return JSON.stringify({ scope, report: values, warnings });
 	}
 	if (snapshot(a) !== snapshot(b)) return false;
 	const oldAges = visibleQueueAges(a);

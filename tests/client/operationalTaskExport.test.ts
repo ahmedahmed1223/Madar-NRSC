@@ -215,3 +215,28 @@ describe("exact-scope task report export", () => {
 		).toBe(false);
 	});
 });
+
+it("exports station warning evidence and withholds stale snapshots when a threshold or warning changes", () => {
+	const stationWarnings = {
+		thresholds: { overdueMinutes: 30, maxOpenTasks: 6 },
+		thresholdsValid: true,
+		version: 4,
+		canEdit: true,
+		deadline: { status: "breached", verifiedBreaches: 2, unknownCutoffs: 1 },
+		capacity: { status: "insufficient", openTasks: null },
+		forecast: { status: "insufficient" },
+	} satisfies NonNullable<TaskReportData["stationWarnings"]>;
+	const data = { ...report, stationWarnings };
+	const csv = toCsv(taskExportRows(data, "غزة"));
+	expect(csv).toContain('"تجاوز الموعد بالدقائق","تجاوز الحد","30","مهام ثبت تجاوزها 2"');
+	expect(csv).toContain('"عدد المهام المفتوحة","بيانات غير كافية","6",""');
+	expect(csv).toContain('"توقّع العبء القادم","بيانات غير كافية","",""');
+	expect(renderHtml(taskExportDocument(data, "غزة"))).toContain("حدود متابعة المحطة");
+	expect(sameTaskExportScope(data, { ...data, stationWarnings: { ...stationWarnings, version: 5 } })).toBe(true);
+	expect(sameTaskExportScope(data, {
+		...data, stationWarnings: { ...stationWarnings, thresholds: { ...stationWarnings.thresholds, maxOpenTasks: 7 } },
+	})).toBe(false);
+	expect(sameTaskExportScope(data, {
+		...data, stationWarnings: { ...stationWarnings, deadline: { ...stationWarnings.deadline, verifiedBreaches: 3 } },
+	})).toBe(false);
+});

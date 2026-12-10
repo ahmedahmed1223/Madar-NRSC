@@ -26,6 +26,7 @@ import { isOperationalTaskDateRange } from "../../shared/operationalTaskMetrics"
 import { type Station, stationPlacementLabel } from "../../shared/stations";
 import { stationWall } from "../../shared/stationTime";
 import { OperationalTaskQueueAges } from "./OperationalTaskQueueAges";
+import { StationTaskWarnings } from "./StationTaskWarnings";
 import {
 	type OperationalTaskReportResult,
 	useOperationalTaskExport,
@@ -230,6 +231,8 @@ export function OperationalTaskReport({
 						stationName={station.name}
 						threshold={threshold}
 						onThreshold={setThreshold}
+						onWarningsSaved={() => setRequest((active) =>
+							active?.station === data.scope.stationId ? { ...active } : active)}
 					/>
 				</>
 			)}
@@ -238,15 +241,17 @@ export function OperationalTaskReport({
 }
 
 function TaskReportResults({
-	data: { queueAges, report, scope },
+	data: { queueAges, report, scope, stationWarnings },
 	stationName,
 	threshold,
 	onThreshold,
+	onWarningsSaved,
 }: {
 	data: TaskReportData;
 	stationName: string;
 	threshold: string;
 	onThreshold: (value: string) => void;
+	onWarningsSaved: () => void;
 }) {
 	const timingHeading = useId();
 	const timing = report.completedTiming;
@@ -313,6 +318,10 @@ function TaskReportResults({
 						)}
 					</dl>
 				</section>
+			)}
+			{stationWarnings && (
+				<StationTaskWarnings key={scope.stationId + ":" + stationWarnings.version}
+					warning={stationWarnings} station={scope.stationId} onSaved={onWarningsSaved} />
 			)}
 			{queueAges?.asOf === report.asOf && (
 				<OperationalTaskQueueAges ages={queueAges} />

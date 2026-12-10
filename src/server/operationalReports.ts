@@ -8,15 +8,17 @@ import {
 	summarizeProductionStages,
 } from "../shared/operationalReports";
 import { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
-import type { EditorialTask } from "../types";
+import type { EditorialTask, SystemSettings } from "../types";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
-import { stationsOf } from "../shared/stations";
+import { stationGroupsOf, stationsOf } from "../shared/stations";
+import { findUserRole } from "../shared/rbac";
 import { cardWorkflowTrack, workflowAccess } from "../shared/workflowAccess";
 import type { WorkflowTrack } from "../shared/workflowTracks";
 import { moduleAllowed } from "./moduleAccess";
 import { stationBindingVisible } from "./policy";
 import { taskQueueAges } from "./taskQueueAgeMetrics";
+import { evaluateStationTaskWarnings, isStationTaskThresholds } from "../shared/taskReportThresholds";
 
 export function operationalReport(
 	db: NewsroomDatabase,
@@ -132,6 +134,22 @@ export function operationalReport(
 	};
 }
 
+export function canEditStationTaskThresholds(auth: AuthContext, station: string, settings?: SystemSettings): boolean {
+  const stations = stationsOf(settings);
+  if (assignedWorkOnly(auth.can) || !auth.can('tasks.view') || !stations.some(row => row.id === station) ||
+      !stationBindingVisible(auth, station, settings) || !moduleAllowed(auth, 'tasks', station) ||
+      !moduleAllowed(auth, 'reports', station)) return false;
+  if (auth.can('system.settings')) return true;
+  if (!auth.can('tasks.create_assign')) return false;
+  const role = findUserRole(auth.user, auth.roles)?.roleCode ?? auth.user.role;
+  if (role === 'MAIN_STATION_MANAGER' && stations.some(row => row.isMain && row.id === auth.user.stationId)) return true;
+  if (role !== 'STATION_MANAGER' && role !== 'GENERAL_MANAGER') return false;
+  if (auth.user.stationId === station) return true;
+  if (role !== 'GENERAL_MANAGER') return false;
+  return auth.user.managedStationIds?.includes(station) === true ||
+    stationGroupsOf(settings).some(group => auth.user.managedGroupIds?.includes(group.id) && group.stationIds.includes(station));
+}
+
 export interface TaskOperationalFilter {
 	station: string;
 	from: string;
@@ -144,18 +162,25 @@ export function operationalTaskReport(
 	project: (row: EntityRow) => EditorialTask | null,
 	{ station, from, to }: TaskOperationalFilter,
 	aggregateAllowed = false,
+	actor?: AuthContext,
 ) {
-	const configuredZone = stationTimeZone(
-		db.getRow("settings", "singleton")?.d.defaultTimezone,
+	const settings = db.getRow("settings", "singleton");
+	const configuredZone = stationTimeZone(settings?.d.defaultTimezone);
+	// No inferred station from current assignee: transfers must not reattribute older work.
+	const stationTasks = db.listCollection("tasks").filter(
+		(row) => !row.deleted && row.d?.stationId === station && !row.d.deletedAt,
 	);
-	const tasks = db.listCollection("tasks").flatMap((row) => {
-		// No inferred station from current assignee: transfers must not reattribute older work.
-		if (row.deleted || row.d?.stationId !== station || row.d.deletedAt)
-			return [];
+	const tasks = stationTasks.flatMap((row) => {
 		const task = project(row);
 		return task ? [{ ...task, id: row.id }] : [];
 	});
 	const asOf = new Date().toISOString();
+	const savedThresholds: unknown = stationsOf(settings?.d).find(row => row.id === station)?.taskWarnings;
+	const configured = isStationTaskThresholds(savedThresholds) ? savedThresholds : {};
+	const thresholdsValid = savedThresholds === undefined || isStationTaskThresholds(savedThresholds);
+	const canEdit = !!actor && !!settings && canEditStationTaskThresholds(actor, station, settings.d);
+	const scopeComplete = (aggregateAllowed || canEdit) && stationTasks.length === tasks.length;
+	const warnings = evaluateStationTaskWarnings(tasks, asOf, configured, scopeComplete);
 	return {
 		scope: {
 			stationId: station,
@@ -166,6 +191,10 @@ export function operationalTaskReport(
 		},
 		// The report and its queue ages share one clock; exports require a matching snapshot.
 		queueAges: taskQueueAges(tasks, asOf),
+		stationWarnings: {
+			thresholds: configured, thresholdsValid, version: settings?.v ?? 0, canEdit, ...warnings,
+			forecast: { status: "insufficient" as const },
+		},
 		report: summarizeOperationalTasks(tasks, {
 			asOf,
 			timeZone: configuredZone || "UTC",
