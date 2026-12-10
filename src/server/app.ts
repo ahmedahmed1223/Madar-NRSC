@@ -577,7 +577,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, available: config.workspaceAssistantEnabled });
   });
-  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled));
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
