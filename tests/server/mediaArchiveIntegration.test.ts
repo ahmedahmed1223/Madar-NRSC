@@ -206,7 +206,7 @@ it('withholds archive search passages when access changes while MediaDB is respo
 
     const replacement = generateKeyPairSync('rsa', { modulusLength: 2048 });
     beforeResponse = () => vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', replacement.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
-    const stale = await search().expect(409);
+    const stale = await search().expect(409, { code: 'ARCHIVE_SOURCE_CHANGED' });
     expect(stale.text).not.toContain(materialId);
   } finally {
     server.close();

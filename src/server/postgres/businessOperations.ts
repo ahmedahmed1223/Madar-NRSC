@@ -8,6 +8,7 @@ import { currentBusinessActor, markTemporaryPassword, type AuthContext } from '.
 import { changeOwnTotp, executeAccountManagement, prepareOwnTotp, type AccountManagementInputs } from '../accountManagement';
 import { commitBulletinImport } from '../bulletinImportRouter';
 import { changeAiUsageExportSchedule } from '../aiUsageExportSchedule';
+import { AqAdminConfigError, aqAdminErrors, saveAqAdminDraft } from '../aqTasksAdminConfig';
 import { recordAuditEntry } from '../businessAudit';
 import { BulletinMediaReviewError, decideBulletinMediaReview } from '../bulletinMediaReview';
 import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from '../bulletinStoryVersions';
@@ -37,6 +38,16 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 type Context = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string };
 const operations = {
   changeAiUsageExportSchedule,
+  saveAqTasksDraft: ({ db, auth, ip }: Context, input: unknown) => {
+    try { return saveAqAdminDraft(db, { userId: auth.user.id, sessionId: auth.sessionId }, input, ip); }
+    catch (error) {
+      if (error instanceof AqAdminConfigError) {
+        const [status, message] = aqAdminErrors[error.code];
+        throw new BusinessWriteError(status, message, error.code);
+      }
+      throw error;
+    }
+  },
   undoNewsDraftTitle,
   confirmCoverageRelation,
   acceptWireEditorialIdea,

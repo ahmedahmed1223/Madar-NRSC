@@ -14,6 +14,7 @@ import { wireEditorialIdeaRouter } from './wireEditorialIdea';
 import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, parseEditLockId } from '../shared/collections';
+import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -476,6 +477,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
 
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit));
+  app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 

@@ -69,7 +69,9 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
     if (code === 'STORAGE_UNAVAILABLE') throw new Error('تعذّر قراءة هذا المصدر. أعد المحاولة.');
     if (code === 'CURSOR_EXPIRED') throw new Error('انتهت صلاحية هذه الصفحة. ابدأ البحث مجددًا.');
     if (res.status === 403 || res.status === 404) throw new Error('المادة أو الإجراء غير متاح ضمن صلاحياتك.');
-    if (res.status === 409) throw new Error('بلغ هذا السجل الحد الأقصى للمرفقات.');
+    if (code === 'ARCHIVE_SOURCE_CHANGED') throw new Error('تغيّر ربط الأرشيف. أعد البحث أو افتح المادة من جديد.');
+    if (code === 'ATTACHMENT_LIMIT') throw new Error('بلغ هذا السجل الحد الأقصى للمرفقات.');
+    if (res.status === 409) throw new Error('تغيّر هذا السجل. حدّث النتائج وأعد المحاولة.');
     throw new Error('تعذّر إكمال طلب الأرشيف. أعد المحاولة.');
   }
   return res.json() as Promise<T>;

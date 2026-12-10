@@ -173,7 +173,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
           const body: unknown = await result.json();
           if (req.aborted || res.destroyed) return;
           const status = checkScope?.() ?? 200;
-          if (status !== 200) return error(res, status, status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_BINDING_CHANGED');
+          if (status !== 200) return error(res, status, status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
           copyHeaders(result, res, ['X-Request-Id']);
           return res.status(result.status).json(result.ok && adapt ? adapt(body) : body);
         }
