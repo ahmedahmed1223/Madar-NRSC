@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { stationsOf } from '../../src/shared/stations';
 import { signIn } from './helpers';
 
@@ -7,20 +7,23 @@ test('persists station limits on mobile and presents unknown forecast separately
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const headers = { 'X-NRCS-Client': 'web' };
-  const station = 'fixture-measured-station';
-  const peer = 'fixture-measured-peer';
+  const suffix = String(info.repeatEachIndex);
+  const station = 'fixture-measured-station-' + suffix;
+  const peer = 'fixture-measured-peer-' + suffix;
+  const cutoff = 'c06-measured-cutoff-' + suffix;
+  const dateOnly = 'c06-date-only-cutoff-' + suffix;
   try {
     const bootstrap = await (await page.request.get('/api/v1/data')).json();
     const { id, v, d } = bootstrap.collections.settings[0];
     const seed = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
       { c: 'settings', id, op: 'upsert', baseV: v, d: { ...d, stations: [...stationsOf(d),
-        { id: station, name: 'محطة فحص الحدود' }, { id: peer, name: 'محطة منفصلة' },
+        { id: station, name: 'محطة فحص الحدود ' + suffix }, { id: peer, name: 'محطة منفصلة ' + suffix },
       ] } },
-      { c: 'tasks', id: 'c06-measured-cutoff', op: 'upsert', d: {
-        id: 'c06-measured-cutoff', title: 'موعد صريح موثّق', stationId: station, status: 'TODO', priority: 'NORMAL', dueDate: '2024-01-05T10:00:00Z',
+      { c: 'tasks', id: cutoff, op: 'upsert', d: {
+        id: cutoff, title: 'موعد صريح موثّق', stationId: station, status: 'TODO', priority: 'NORMAL', dueDate: '2024-01-05T10:00:00Z',
       } },
-      { c: 'tasks', id: 'c06-date-only-cutoff', op: 'upsert', d: {
-        id: 'c06-date-only-cutoff', title: 'تاريخ موعد بلا ساعة', stationId: station, status: 'TODO', priority: 'NORMAL', dueDate: '2024-01-05',
+      { c: 'tasks', id: dateOnly, op: 'upsert', d: {
+        id: dateOnly, title: 'تاريخ موعد بلا ساعة', stationId: station, status: 'TODO', priority: 'NORMAL', dueDate: '2024-01-05',
       } },
     ] } });
     expect(seed.ok()).toBe(true);
@@ -47,14 +50,21 @@ test('persists station limits on mobile and presents unknown forecast separately
     await expect(limits.getByText('تجاوز الحد', { exact: true })).toHaveCount(2);
     await expect(limits.getByText(/مهام بلا وقت موعد موثّق/)).toBeVisible();
     await expect(limits.getByText('بيانات غير كافية', { exact: true })).toBeVisible();
-    expect(await limits.evaluate(node => node.scrollWidth <= node.clientWidth && getComputedStyle(node).direction === 'rtl')).toBe(true);
-    await limits.screenshot({ path: info.outputPath('c06-station-thresholds-rtl-390.png') });
+    // A committed settings revision may briefly replace the report while its data is rechecked.
+    const checkLayout = (view: Locator) => expect.poll(async () => {
+      try {
+        return await view.evaluate(node => node.isConnected && node.clientWidth > 0 &&
+          node.scrollWidth <= node.clientWidth && getComputedStyle(node).direction === 'rtl');
+      } catch { return false; }
+    }).toBe(true);
+    await checkLayout(limits);
+    await report.screenshot({ path: info.outputPath('c06-station-thresholds-rtl-390.png') });
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     limits = await load(station);
-    expect(await limits.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await limits.screenshot({ path: info.outputPath('c06-station-thresholds-rtl-1440.png') });
+    await checkLayout(limits);
+    await report.screenshot({ path: info.outputPath('c06-station-thresholds-rtl-1440.png') });
     await expect(limits.getByLabel('حد تجاوز الموعد بالدقائق')).toHaveValue('30');
     await expect(limits.getByLabel('حد عدد المهام المفتوحة')).toHaveValue('1');
     limits = await load(peer);
