@@ -1,6 +1,6 @@
 # Source this in the disposable PostgreSQL project before the ordinary smoke.
 rehearse_pinned_upgrade() {
-  local candidate_id previous_id fingerprint_before schema
+  local candidate_id previous_id fingerprint_before schema previous_version
   candidate_id="$(docker image inspect --format '{{.Id}}' "$image")"
   previous_id="$(docker image inspect --format '{{.Id}}' "$previous_image")"
   test "$candidate_id" != "$previous_id"
@@ -13,6 +13,8 @@ rehearse_pinned_upgrade() {
   capture_rollback_revision
   schema="$(compose exec -T nrcs node -e 'process.stdout.write(require("/data/database-engine.json").active.schema)')"
   [[ "$schema" =~ ^[a-z][a-z0-9_]{0,59}$ ]]
+  previous_version="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
+  [[ "$previous_version" =~ ^[1-9][0-9]*$ ]]
   fingerprint_before="$(rollback_schema_fingerprint)"
   compose stop nrcs
   compose exec -T postgres pg_dump -U postgres -d madar --format=custom >"$fixture/rollback-pre.pg"
@@ -28,7 +30,7 @@ rehearse_pinned_upgrade() {
   write_rollback_probe after-upgrade
   write_rollback_idea
   if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
-    rehearse_schema_changed_restore "$previous_id" "$schema" "$fingerprint_before"
+    rehearse_schema_changed_restore "$previous_id" "$schema" "$fingerprint_before" "$previous_version"
     return
   fi
 
@@ -48,18 +50,20 @@ rehearse_pinned_upgrade() {
 }
 
 rehearse_schema_changed_restore() {
-  local previous_id="$1" schema="$2" fingerprint_before="$3"
+  local previous_id="$1" schema="$2" fingerprint_before="$3" previous_version="$4"
   local restore_config="$fixture/rollback-restore.yml"
   local snapshot="$fixture/rollback-pre.pg" data="$fixture/rollback-pre-data.tar"
   local projected=false version
   local -a candidate_files=("${compose_files[@]}")
   local -a omit_usage=( "--exclude-table=$schema.ai_usage_request_scopes" "--exclude-table=$schema.ai_usage_attempt_facts" )
 
-  # Test a write-preserving rollback only for the reviewed, additive migration.
-  # The schema fingerprint of all legacy objects must still match the pinned app.
+  # Migration 14 creates the AI usage tables. Migration 15 changes only the
+  # retention index and timestamp in those tables. The legacy schema still
+  # has to match the pinned artifact before the fixture can preserve new writes.
   compose stop nrcs
   version="$(compose exec -T postgres psql -U postgres -d madar -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
-  if [[ "$pinned_tag" == v7.4.0 && "$version" == 14 && "$(rollback_schema_fingerprint "${omit_usage[@]}")" == "$fingerprint_before" ]]; then
+  if [[ "$pinned_tag" == v7.4.0 && "$previous_version" == 13 && ( "$version" == 14 || "$version" == 15 ) &&
+        "$(rollback_schema_fingerprint "${omit_usage[@]}")" == "$fingerprint_before" ]]; then
     projected=true
     snapshot="$fixture/rollback-projection.pg"
     data="$fixture/rollback-projection-data.tar"
@@ -77,8 +81,11 @@ rehearse_schema_changed_restore() {
   if [[ "$projected" == true ]]; then
     local updated
     updated="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar_rollback_smoke -Atc \
-      "WITH removed AS (DELETE FROM \"$schema\".schema_migrations WHERE version = 14 RETURNING version) SELECT count(*) FROM removed")"
-    test "$updated" = 1
+      "WITH removed AS (DELETE FROM \"$schema\".schema_migrations WHERE version BETWEEN 14 AND $version RETURNING version) SELECT count(*) FROM removed")"
+    test "$updated" = "$((version - previous_version))"
+    local restored_version
+    restored_version="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar_rollback_smoke -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
+    test "$restored_version" = "$previous_version"
   fi
   cat >"$restore_config" <<'EOF'
 services:
