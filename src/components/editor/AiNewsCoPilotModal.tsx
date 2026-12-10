@@ -70,6 +70,7 @@ interface Props {
   readinessDraftId?: string;
   readinessSavedAt?: string;
   onUseQuestion?: (question: string) => void;
+  onReviewQuestions?: (questions: string[]) => void;
 }
 
 function localResult(mode: TextMode, title: string, summary: string, html: string, revision: string | null): Result | null {
@@ -174,7 +175,7 @@ function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) 
 
 function OpenCopilot({
   onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
-  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, getEditorRevision,
+  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
   readinessDraftId, readinessSavedAt, workspace,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -194,6 +195,7 @@ function OpenCopilot({
   const [error, setError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
   const [verifiedGuests, setVerifiedGuests] = useState<Set<number>>(() => new Set());
+  const [selectedQuestions, setSelectedQuestions] = useState<number[]>([]);
   const request = useRef<AbortController | null>(null);
   const [callCopilot] = useState(createCopilotCaller);
   const [chosenProof, setChosenProof] = useState<number[]>([]);
@@ -234,6 +236,7 @@ function OpenCopilot({
     setError('');
     setCopyStatus('');
     setVerifiedGuests(new Set());
+    setSelectedQuestions([]);
     setChosenProof([]);
     setChosenRewrite([]);
   };
@@ -479,6 +482,13 @@ function OpenCopilot({
         {result.suggestions.length === 0 && <p className="text-sm text-slate-600">لم تُرجع الخدمة مقترحات لهذا الموجز. جرّب تحديد الموضوع أو المطلوب أكثر.</p>}
         <ul className="space-y-2">{result.suggestions.map((suggestion, index) => <li key={index} className={resultPanel}>
           <h3 className="font-bold break-words">{suggestion.title}</h3><p className="text-sm break-words">{suggestion.reason}</p>
+          {result.type === 'QUESTIONS' && onReviewQuestions && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800">
+            <input type="checkbox" className="size-5 shrink-0 accent-blue-700" aria-label={'اختيار السؤال ' + suggestion.title}
+              checked={selectedQuestions.includes(index)} onChange={event => {
+                const checked = event.target.checked;
+                setSelectedQuestions(current => checked ? [...current, index] : current.filter(item => item !== index));
+              }} /> اختيار للإدراج
+          </label>}
           {result.type === 'GUESTS' && <label className="flex min-h-11 items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" className="size-4 accent-blue-700" checked={verifiedGuests.has(index)} onChange={event => {
               const checked = event.target.checked;
@@ -490,6 +500,12 @@ function OpenCopilot({
             {result.type === 'QUESTIONS' && onUseQuestion && <button type="button" className={action} onClick={() => { onClose(); onUseQuestion(suggestion.title); }}>فتح مسودة سؤال</button>}
           </div>
         </li>)}</ul>
+        {result.type === 'QUESTIONS' && onReviewQuestions && result.suggestions.length > 0 &&
+          <button type="button" className={action} disabled={!selectedQuestions.length} onClick={() => {
+            const chosen = result.suggestions.flatMap((item, index) => selectedQuestions.includes(index) ? [item.title] : []);
+            onClose();
+            onReviewQuestions(chosen);
+          }}>راجع الأسئلة المختارة ({selectedQuestions.length})</button>}
       </section>}
     </div>
   </Modal>;

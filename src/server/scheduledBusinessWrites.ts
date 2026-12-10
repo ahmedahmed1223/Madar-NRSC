@@ -1,6 +1,7 @@
 import { AI_COPILOT_REQUEST_PREFIX } from './aiBudget';
 import { approveDueBulletinMedia } from './bulletinMediaReview';
 import type { NewsroomDatabase } from './db';
+import { EPISODE_QUESTION_IMPORT_PREFIX } from './episodeQuestionImport';
 import { sendDuePersonalTaskReminders } from './personalTaskReminders';
 import type { ScheduledWork } from './postgres/businessCommands';
 import { runRetention } from './retention';
@@ -35,6 +36,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       db.transaction(() => {
         const now = new Date().toISOString();
         db.pruneExpiringMetadata(AI_COPILOT_REQUEST_PREFIX, now);
+        db.pruneExpiringMetadata(EPISODE_QUESTION_IMPORT_PREFIX, now);
         if (db.engine === 'postgresql') db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, now);
       });
       // Attachments may be sent while housekeeping runs. Select and remove each batch under the same lock.

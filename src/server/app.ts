@@ -976,6 +976,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     res.json({ success: true, data });
   });
 
+  app.post('/api/v1/episodes/:id/question-import/preview', requireAuth, requireModule('programmes'), async (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await sync.runBusiness(req.auth!, { kind: 'episodeQuestionImportPreview', input: { id: req.params.id, body: req.body } }, req.ip);
+    res.json({ success: true, data });
+  });
+  app.post('/api/v1/episodes/:id/question-import/apply', requireAuth, requireModule('programmes'), async (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await sync.runBusiness(req.auth!, { kind: 'episodeQuestionImportApply', input: { id: req.params.id, body: req.body } }, req.ip);
+    res.json({ success: true, data });
+  });
+
   // --- Broadcast exports ----------------------------------------------------
 
   app.get(['/api/v1/episodes/:id/export/mos', '/api/v1/episodes/:id/mos'], requireAuth, (req: ApiRequest, res) => {

@@ -105,7 +105,7 @@ function gapsFor(brief: EpisodeResearch['episode']['brief'], articles: EpisodeRe
   return gaps;
 }
 
-function readResearch(db: NewsroomDatabase, auth: AuthContext, episodeId: string): EpisodeResearch | undefined {
+export function episodeProgrammeAiAccess(db: NewsroomDatabase, auth: AuthContext, episodeId: string) {
   const role = findUserRole(auth.user, auth.roles);
   const opens = (screen: string) => canOpenScreen(screen, role, auth.can, auth.user.role === 'SUPER_ADMIN');
   if (!opens('programmes-preparation')) return;
@@ -117,6 +117,13 @@ function readResearch(db: NewsroomDatabase, auth: AuthContext, episodeId: string
   if (programId && (!program || program.deleted || program.d?.deletedAt)) return;
   const station = declaredStation(episode.d.stationId, episode.d.ownerStationId, program?.d.stationId, program?.d.ownerStationId);
   if (!inScope(auth, access, station) || !moduleAllowed(auth, 'programmeAi', station ?? undefined)) return;
+  return { access, episode, station, opens };
+}
+
+function readResearch(db: NewsroomDatabase, auth: AuthContext, episodeId: string): EpisodeResearch | undefined {
+  const granted = episodeProgrammeAiAccess(db, auth, episodeId);
+  if (!granted) return;
+  const { access, episode, opens } = granted;
   const title = field(episode.d.title, 300);
   if (!title) return;
 

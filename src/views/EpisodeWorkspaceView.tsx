@@ -627,7 +627,8 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         </div>
       )}
 
-      {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
+      {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} canImport={mayEditEpisode && lock.status === 'held'}
+        userId={currentUser.id} entryIsCurrent={entryIsCurrent} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
 
       {activeTab === 'GUESTS' && (
         <EpisodeGuestsPanel

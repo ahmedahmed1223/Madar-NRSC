@@ -14,6 +14,7 @@ import { CardMergeError } from '../cardConsolidation';
 import { OfflineAirError } from '../offlineAir';
 import { applyOfflineDraft } from '../offlineAirDrafts';
 import { applyEpisodeTimingReview } from '../episodeTimingReview';
+import { applyEpisodeQuestionImport, previewEpisodeQuestionImport } from '../episodeQuestionImport';
 import { addBroadcastCorrectionRequest } from '../broadcastCorrectionRequests';
 import { approveCgWork } from '../cgWorkReview';
 import { commitCgWork } from '../cgWorkLog';
@@ -138,6 +139,10 @@ const operations = {
       throw error;
     }
   },
+  episodeQuestionImportPreview: ({ db, auth }: Context, { id, body }: { id: string; body: unknown }) =>
+    previewEpisodeQuestionImport(db, auth, id, body),
+  episodeQuestionImportApply: ({ db, sync, auth, ip }: Context, { id, body }: { id: string; body: unknown }) =>
+    applyEpisodeQuestionImport(db, sync, auth, id, body, ip),
   episodeTimingReview: ({ db, sync, auth, ip }: Context, { id, body }: { id: string; body: unknown }) =>
     applyEpisodeTimingReview(db, sync, auth, id, body, ip),
   offlineDraft: ({ db, sync, auth, ip }: Context, { body }: { body: unknown }) => {

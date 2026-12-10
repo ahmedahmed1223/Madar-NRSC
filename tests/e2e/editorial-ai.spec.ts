@@ -185,3 +185,75 @@ for (const scenario of ['mobile-selection', 'desktop-selection', 'desktop-stale'
     }
   });
 }
+
+
+test('the episode producer confirms only selected questions and recovers a missing save response', async ({ browser }, testInfo) => {
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const first = 'كيف تغيّرت أولويات النقل العام بعد فتح المسار الجديد؟';
+  const unused = 'ما الوجهة التالية للمسار؟';
+  const second = 'ما الخطوات التي بقيت لاستكمال خطة النقل؟';
+  try {
+    const episodeId = 'ep-102';
+    async function savedQuestions() {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return collections.episodes.find((row: { id: string }) => row.id === episodeId).d.questions?.map((question: { questionText: string }) => question.questionText) ?? [];
+    }
+    const original = await savedQuestions();
+    await mockProviders(page);
+    let providerCalls = 0;
+    await page.route('**/api/v1/ai/copilot', route => {
+      providerCalls++;
+      expect(route.request().postDataJSON()).toMatchObject({ mode: 'QUESTIONS', workspace: 'programmes',
+        title: 'النقل العام', content: 'موجز اختاره المحرّر للنقل العام' });
+      return route.fulfill({ json: { success: true, data: { type: 'QUESTIONS',
+        suggestions: [first, unused, second].map(title => ({ title, reason: 'زاوية للمراجعة التحريرية' })) } } });
+    });
+    const submitted: unknown[] = [];
+    await page.route('**/question-import/apply', async route => {
+      submitted.push(route.request().postDataJSON());
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      if (submitted.length === 1) return route.fulfill({ status: 503, json: { error: 'فقد رد الحفظ في الاختبار' } });
+      return route.fulfill({ response: committed });
+    });
+
+    await page.goto('/episodes/' + episodeId);
+    await page.getByRole('button', { name: /أسئلة الحوارات/ }).click();
+    await page.getByRole('button', { name: 'اقتراح أسئلة وأفكار' }).click();
+    const copilot = page.getByRole('dialog', { name: 'المساعد الذكي لإعداد الحلقة' });
+    await copilot.getByLabel('عنوان الموضوع للمساعد').fill('النقل العام');
+    await copilot.getByLabel('موجز الموضوع للمساعد').fill('موجز اختاره المحرّر للنقل العام');
+    expect(providerCalls).toBe(0);
+    await copilot.getByRole('button', { name: 'توليد المقترحات' }).click();
+    const reviewChoice = copilot.getByRole('button', { name: /راجع الأسئلة المختارة/ });
+    await expect(reviewChoice).toBeDisabled();
+    await copilot.getByRole('checkbox', { name: 'اختيار السؤال ' + first }).check();
+    await copilot.getByRole('checkbox', { name: 'اختيار السؤال ' + second }).check();
+    await reviewChoice.click();
+
+    const review = page.getByRole('region', { name: 'مراجعة إدراج الأسئلة' });
+    await expect(review).toBeVisible();
+    await expect(review).not.toContainText(unused);
+    expect(await savedQuestions()).toEqual(original);
+    const checked = page.waitForRequest('**/question-import/preview');
+    await review.getByRole('button', { name: 'راجع النسخة الحالية' }).click();
+    expect((await checked).postDataJSON()).toEqual({ questions: [first, second] });
+    const apply = review.getByRole('button', { name: 'أدرج الأسئلة المحددة' });
+    await expect(apply).toBeEnabled();
+    await expect(review.getByRole('list', { name: 'الأسئلة التي ستُضاف' })).toContainText(first);
+    expect(await savedQuestions()).toEqual(original);
+    await page.screenshot({ path: testInfo.outputPath('episode-questions-review-mobile.png') });
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.screenshot({ path: testInfo.outputPath('episode-questions-review-desktop.png') });
+
+    await apply.click();
+    await expect(review.getByRole('alert')).toContainText('تعذّر تأكيد الحفظ');
+    expect(await savedQuestions()).toEqual([...original, first, second]);
+    await review.getByRole('button', { name: 'أعد محاولة الإدراج' }).click();
+    await expect(review).toHaveCount(0);
+    expect(submitted).toHaveLength(2);
+    expect(submitted[1]).toEqual(submitted[0]);
+    expect(providerCalls).toBe(1);
+    expect(await savedQuestions()).toEqual([...original, first, second]);
+  } finally { await close(); }
+});
