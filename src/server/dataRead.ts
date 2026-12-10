@@ -20,11 +20,13 @@ export type TaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
 export type TaskLauncherTestAuthority = (input: TaskLauncherInput) => LauncherStamp | undefined;
 export type NativeTaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
 	stationId: string;
+	departmentScoped?: boolean;
 	signal: AbortSignal;
 	deadlineAt: number;
 }>) => Promise<TaskLauncherHit[] | undefined>;
 type IndexedTaskLauncherReader = {
   appliesTo(auth: AuthContext): boolean;
+  departmentAppliesTo(auth: AuthContext): boolean;
   search: NativeTaskLauncherTestReader;
 };
 const TASK_LAUNCHER_BUDGET_MS = 1200;
@@ -108,13 +110,12 @@ export function dataReadRouter(
 		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
 			throw error(400, "عبارة البحث غير صالحة");
 		const auth = req.auth!;
-		if (
-			(nativeTestReader || taskLauncherTestReader || indexedReader?.appliesTo(auth)) &&
-			assignedWorkOnly(auth.can) &&
-			auth.can("tasks.view") &&
-			auth.moduleAllowed?.("tasks") === true &&
-			auth.moduleHasStationLimits?.("tasks") === false
-		) {
+		const assignedMode = assignedWorkOnly(auth.can) && auth.can("tasks.view") &&
+			auth.moduleAllowed?.("tasks") === true && auth.moduleHasStationLimits?.("tasks") === false &&
+			(nativeTestReader || taskLauncherTestReader || indexedReader?.appliesTo(auth));
+		const departmentScoped = !nativeTestReader && !taskLauncherTestReader &&
+			!assignedWorkOnly(auth.can) && indexedReader?.departmentAppliesTo(auth) === true;
+		if (assignedMode || departmentScoped) {
 			const unavailable = () => {
 				if (!req.aborted && !res.destroyed)
 					res.status(503).json({ success: false, code: "TASK_LAUNCHER_SEARCH_UNAVAILABLE" });
@@ -134,7 +135,7 @@ export function dataReadRouter(
 					if (!stationId) return unavailable();
 					if (isolatedTest) testReaderOccupied = true;
 					const nativeWork = Promise.resolve().then(() =>
-						nativeReader({ ...input, stationId, signal: controller.signal, deadlineAt }));
+						nativeReader({ ...input, stationId, departmentScoped, signal: controller.signal, deadlineAt }));
 					// Rejection means drain could not be certified; keep admission closed.
 					const hits = await Promise.race([
 						nativeWork.then(value => { if (isolatedTest) testReaderOccupied = false; return value; }),

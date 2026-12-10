@@ -1,5 +1,6 @@
 import { setImmediate as yieldToPendingIo } from 'node:timers/promises';
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
+import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
 import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexedTaskLauncherReads } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
@@ -658,10 +659,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   const nativeTestReader = config.isTest && !config.isProduction && nativeFixture && db.ownsNativeTaskLauncherFixture(nativeFixture)
     ? createIndexedTaskLauncherReader(() => nativeFixture)
     : undefined;
-  const indexedReader = config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !nativeTestReader && !testReader ? {
-    appliesTo: (auth: AuthContext) => indexedAuth.has(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
-    search: queueIndexedTaskLauncherReads(createIndexedTaskLauncherReader(() => db.indexedTaskLauncherSource(), searchSaveGate)),
-  } : undefined;
+  const indexedReader = config.experimentalAssignedTaskSearch && db.engine === 'postgresql' && !nativeTestReader && !testReader ? (() => {
+    const source = () => db.indexedTaskLauncherSource();
+    const assignedSearch = createIndexedTaskLauncherReader(source, searchSaveGate);
+    const departmentSearch = createIndexedTaskLauncherReader(source, searchSaveGate, {
+      snapshot: readDepartmentTaskLauncherSnapshot, authority: readFreshDepartmentTaskLauncherAuthority,
+    });
+    return {
+      appliesTo: (auth: AuthContext) => indexedAuth.has(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
+      departmentAppliesTo: (auth: AuthContext) => auth.moduleAllowed?.('tasks') === true && !!auth.departmentTaskMembers?.(),
+      search: queueIndexedTaskLauncherReads(input => input.departmentScoped ? departmentSearch(input) : assignedSearch(input)),
+    };
+  })() : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
     sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader, indexedReader));
 

@@ -5,6 +5,7 @@ import { assignedWorkOnly } from '../../shared/assignedWork';
 import { matchesQuery } from '../../shared/search';
 import { MAX_STATIONS, stationScope, type Station } from '../../shared/stations';
 import type { SystemSettings, User } from '../../types';
+import type { RoleDefinition } from '../../shared/rbac';
 import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type TaskLauncherHit } from '../../shared/taskLauncherSearch';
 import type { AsyncReadSession,PostgresReadPool } from './readPool';
 import { PostgresCommandTimeout } from './deadline';
@@ -17,7 +18,7 @@ export const assignedTaskSearchReplacementIndexName='idx_g03_assigned_task_seek_
 type IndexName = typeof assignedTaskSearchIndexName | typeof assignedTaskSearchReplacementIndexName;
 // Reviewed PostgreSQL 19 deparse. An unfamiliar definition is not an indexed
 // answer: fail closed rather than falling back to a broad scan under this name.
-const postgres19IndexDefinitionSha256='6575d7110d5ae906f150bf02adafa59f7696733ff60de24961089a18d5bbe6d0';
+export const postgres19IndexDefinitionSha256='6575d7110d5ae906f150bf02adafa59f7696733ff60de24961089a18d5bbe6d0';
 export function assignedTaskSearchIndexFingerprint(definition: string, qualifiedRelation: string,
   name: IndexName = assignedTaskSearchIndexName,
 ): string {
@@ -52,8 +53,8 @@ export const assignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
 
 type Row={id:string;position:number;task:string};
 type Result={kind:'complete';hits:TaskLauncherHit[]}|{kind:'unsupported'|'unavailable'};
-type Binding={userId:string;sessionId:string;databaseId:string;isCurrentGeneration:()=>boolean};
-type SnapshotBinding = Binding & Pick<LauncherStamp, 'schema' | 'generation' | 'stationId'>;
+export type TaskLauncherBinding={userId:string;sessionId:string;databaseId:string;isCurrentGeneration:()=>boolean};
+export type TaskLauncherSnapshotBinding = TaskLauncherBinding & Pick<LauncherStamp, 'schema' | 'generation' | 'stationId'>;
 type PrincipalRow = {
   data: string; schema: string; revision: string | null; db_id: string;
   user_id: string; session_id: string; expires_at: string; last_seen_at: string; now_ms: number;
@@ -85,7 +86,7 @@ export function topologySupportsAssignedSearch(settings:SystemSettings|null,user
   return scope.size===1&&scope.has(user.stationId);
 }
 
-async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext;row:PrincipalRow;stationConfigured:boolean}|null> {
+export async function readTaskLauncherIdentity(s: AsyncReadSession, b: TaskLauncherBinding) {
   const [row]=await s.all<PrincipalRow>(`SELECT e.data::text,current_schema() AS schema,
     (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
     ses.expires_at,ses.last_seen_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
@@ -99,13 +100,20 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext
     JOIN meta m ON m.key='db_id' AND m.value=? WHERE ses.id=? AND ses.user_id=?
     AND c.must_change_password=0 AND ses.expires_at>?`,b.databaseId,b.sessionId,b.userId,new Date().toISOString());
   if(!row)return null;
-  const user=JSON.parse(row.data);
-  if(!user||user.id!==b.userId||user.isActive===false||user.deletedAt)return null;
-  const settings=row.settings_data?JSON.parse(row.settings_data):null;
-  if(!topologySupportsAssignedSearch(settings,user)) return null;
-  const roles=(JSON.parse(row.roles_data) as unknown[]).map(d=>({d}));
-  if(roles.length>128)return null;
-  const auth=buildAuthContext({getRow:()=>({d:settings}),listCollection:()=>roles} as never,user,b.sessionId);
+  const user = JSON.parse(row.data) as User;
+  if (!user || user.id !== b.userId || user.isActive === false || user.deletedAt) return null;
+  const settings = row.settings_data ? JSON.parse(row.settings_data) as SystemSettings : null;
+  const roles = (JSON.parse(row.roles_data) as RoleDefinition[]).map(d => ({ d }));
+  if (roles.length > 128) return null;
+  return { row, user, settings, roles };
+}
+
+async function principal(s: AsyncReadSession, b: TaskLauncherBinding) {
+  const identity = await readTaskLauncherIdentity(s, b);
+  if (!identity) return null;
+  const { row, user, settings, roles } = identity;
+  if (!topologySupportsAssignedSearch(settings, user)) return null;
+  const auth = buildAuthContext({ getRow: () => ({ d: settings }), listCollection: () => roles } as never, user, b.sessionId);
   // With no per-station module conditions, canonical assigned-only task reads
   // are determined by ownership, not site assignment. The owner expression
   // must not omit an authorized assigned task merely because its site differs.
@@ -114,7 +122,7 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<{auth:AuthContext
 /** A positive precheck can use asynchronous request authentication for this narrow route.
  * Unsupported roles and sessions due for presence updates use normal authentication. */
 export async function readIndexedTaskLauncherAuth(
-  session: AsyncReadSession, bound: Binding,
+  session: AsyncReadSession, bound: TaskLauncherBinding,
 ): Promise<AuthContext | null> {
   const current = await principal(session, bound);
   const row = current?.row;
@@ -126,7 +134,7 @@ export async function readIndexedTaskLauncherAuth(
   return current.auth;
 }
 
-async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthContext):Promise<Result> {
+async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:AuthContext):Promise<Result> {
   const auth=known ?? (await principal(s,b))?.auth;
   if(!auth)return unsupported;
   const indexes = await s.all<{name: IndexName; definition: string; qualified_relation: string}>(`
@@ -160,47 +168,50 @@ async function readOnce(s:AsyncReadSession,b:Binding,query:string,known?:AuthCon
   return unavailable;
 }
 
-function validSnapshotBinding(bound: SnapshotBinding): boolean {
+function validSnapshotBinding(bound: TaskLauncherSnapshotBinding): boolean {
   return bound.isCurrentGeneration() && Number.isSafeInteger(bound.generation) && bound.generation >= 0 &&
     typeof bound.stationId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(bound.stationId);
 }
 
-async function readStampedPrincipal(s: AsyncReadSession, bound: SnapshotBinding): Promise<{
-  auth: AuthContext; stamp: LauncherStamp;
-} | undefined> {
+export function stampTaskLauncherIdentity(row: PrincipalRow, user: User, bound: TaskLauncherSnapshotBinding): LauncherStamp | undefined {
   if (!validSnapshotBinding(bound)) return undefined;
-  const established = await principal(s, bound);
-  if (!established?.stationConfigured || !bound.isCurrentGeneration()) return undefined;
-  const { auth, row } = established;
   const expiresAtMs = Date.parse(row.expires_at);
-  const { stationId } = auth.user;
+  const { stationId } = user;
   if (row.schema !== bound.schema || row.db_id !== bound.databaseId ||
       row.user_id !== bound.userId || row.session_id !== bound.sessionId ||
-      stationId !== bound.stationId || auth.user.isActive !== true ||
+      stationId !== bound.stationId || user.isActive !== true ||
       row.credential_present !== true || row.must_change_password !== 0 ||
       !Number.isFinite(row.now_ms) || !Number.isFinite(expiresAtMs) || expiresAtMs <= row.now_ms ||
       new Date(expiresAtMs).toISOString() !== row.expires_at ||
       typeof row.revision !== 'string' || !row.revision || /[^0-9]/.test(row.revision) ||
       (row.revision !== '0' && row.revision[0] === '0')) return undefined;
-  return { auth, stamp: {
+  return {
     schema: row.schema, databaseId: row.db_id, generation: bound.generation,
     userId: row.user_id, sessionId: row.session_id, stationId, revision: row.revision,
     expiresAtMs, active: true, credentialPresent: true, mustChangePassword: false,
-  } };
+  };
+}
+
+async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding) {
+  if (!validSnapshotBinding(bound)) return undefined;
+  const established = await principal(s, bound);
+  if (!established?.stationConfigured) return undefined;
+  const stamp = stampTaskLauncherIdentity(established.row, established.auth.user, bound);
+  return stamp ? { auth: established.auth, stamp } : undefined;
 }
 
 /** Unmounted authority read. Start a distinct read-only RR transaction in the
  * caller's existing, already attested pool. No prior stamp, hit query, or row
  * lock is used. Consumers must honor both result and admission drain. */
 export function readFreshAssignedTaskAuthority(
-  pool: Pick<PostgresReadPool, 'readBefore'>, bound: SnapshotBinding, deadlineAt: number,
+  pool: Pick<PostgresReadPool, 'readBefore'>, bound: TaskLauncherSnapshotBinding, deadlineAt: number,
 ): { result: Promise<LauncherStamp | undefined>; drained: Promise<void> } {
   return pool.readBefore(async session => (await readStampedPrincipal(session, bound))?.stamp, deadlineAt);
 }
 
 /** Capture the matched actor and candidate rows in the caller's same RR transaction.
  * This is in-process evidence only; it does not authorize a response or accept a client stamp. */
-export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: SnapshotBinding, query: string): Promise<LauncherSnapshot> {
+export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, query: string): Promise<LauncherSnapshot> {
   if (!validSnapshotBinding(bound) ||
       typeof query !== 'string' || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH ||
       query !== query.trim()) return unavailable;
@@ -219,7 +230,7 @@ export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: Snaps
  * A second RR read detects known observable changes between snapshots. A future consumer
  * must still reauthorize on open, fence late responses and apply current app ACL/DB identity.
  */
-export async function searchAssignedTasksCandidate(pool:Pick<PostgresReadPool,'read'>,binding:Binding,query:string):Promise<Result> {
+export async function searchAssignedTasksCandidate(pool:Pick<PostgresReadPool,'read'>,binding:TaskLauncherBinding,query:string):Promise<Result> {
   if(!binding.isCurrentGeneration()||!binding.userId||!binding.sessionId||!binding.databaseId||
      typeof query!=='string'||!query.trim()||query.length>TASK_LAUNCHER_QUERY_LENGTH)return unsupported;
   const until=performance.now()+TIME_BUDGET_MS;
