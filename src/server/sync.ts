@@ -545,16 +545,18 @@ export class SyncService {
 
   /** Only task metadata already authorized for this actor may match or be returned. */
   searchTaskLauncher(auth: AuthContext, query: string): TaskLauncherHit[] | null {
-    if (!this.canPageCollection(auth, 'tasks')) return null;
-    const hits: TaskLauncherHit[] = [];
-    const onlyAssignedTo = assignedWorkOnly(auth.can) ? auth.user.id : undefined;
-    for (const row of this.db.listTaskLauncherCandidates(onlyAssignedTo)) {
-      if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
-      const hit = taskLauncherHit(this.readableRow(auth, row).d);
-      if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
-      if (hits.length >= TASK_LAUNCHER_LIMIT) break;
-    }
-    return hits;
+    return this.withReadCache(() => {
+      if (!this.canPageCollection(auth, 'tasks')) return null;
+      const hits: TaskLauncherHit[] = [];
+      const onlyAssignedTo = assignedWorkOnly(auth.can) ? auth.user.id : undefined;
+      for (const row of this.db.listTaskLauncherCandidates(onlyAssignedTo)) {
+        if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
+        const hit = taskLauncherHit(this.readableRow(auth, row).d);
+        if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
+        if (hits.length >= TASK_LAUNCHER_LIMIT) break;
+      }
+      return hits;
+    });
   }
 
   operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {

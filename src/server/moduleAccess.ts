@@ -35,12 +35,13 @@ export function inferredStationPolicyChangeError(before: User, after: User, sett
 
 export function moduleAllowsRecord(auth: AuthContext, module: ModuleId, collection: CollectionName, data: any,
   lookup?: (collection: CollectionName, id: string) => any): boolean {
-  if (!moduleAllowed(auth, module, data?.stationId ?? data?.ownerStationId)) return false;
-  if (!data || !lookup || !auth.moduleHasStationLimits?.(module)) return true;
+  const stationBinding = data?.stationId ?? data?.ownerStationId;
+  if (!moduleAllowed(auth, module, stationBinding)) return false;
+  if (stationBinding != null || !data || !lookup || !auth.moduleHasStationLimits?.(module)) return true;
   const get = (target: CollectionName, id: unknown) => typeof id === 'string' ? lookup(target, id) : undefined;
   const station = collection === 'bulletinStories' ? get('bulletins', data.bulletinId)?.stationId
     : get('users', stationDerivedUserId(collection, data))?.stationId;
-  return moduleAllowed(auth, module, data.stationId ?? data.ownerStationId ?? station);
+  return moduleAllowed(auth, module, station);
 }
 
 export function moduleAvailability(auth: AuthContext): ModuleAvailability {

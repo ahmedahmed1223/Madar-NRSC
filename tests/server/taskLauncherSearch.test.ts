@@ -1,8 +1,9 @@
 import { Client } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { matchesQuery } from '../../src/shared/search';
-import { TASK_LAUNCHER_LIMIT, taskLauncherHit } from '../../src/shared/taskLauncherSearch';
+import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from '../../src/shared/taskLauncherSearch';
 import { currentBusinessActor } from '../../src/server/auth';
+import { loadConfig } from '../../src/server/config';
 import { canRead } from '../../src/server/policy';
 import { assignedTaskSearchCandidateDDL } from '../../src/server/postgres/assignedTaskSearchCandidate';
 import { assignedTaskLauncherCandidatesSql } from '../../src/server/postgres/taskAssignmentSql';
@@ -10,6 +11,20 @@ import { createTestServer, loginAgent } from '../helpers';
 
 const headers = { 'X-NRCS-Client': 'web' };
 const endpoint = '/api/v1/data/task-launcher-search';
+
+it('keeps PostgreSQL indexed task search opt-in in training and disabled in production', () => {
+  const environment = {
+    DATABASE_ENGINE: 'postgresql',
+    POSTGRES_URL: 'postgresql://fixture@127.0.0.1/madar_test',
+    SESSION_SECRET: 'task-search-config-fixture-do-not-use',
+  };
+  const indexed = (NODE_ENV: 'test' | 'production', EXPERIMENTAL_ASSIGNED_TASK_SEARCH?: string) =>
+    loadConfig({ ...environment, NODE_ENV, EXPERIMENTAL_ASSIGNED_TASK_SEARCH }).experimentalAssignedTaskSearch;
+
+  expect(indexed('test')).toBe(false);
+  expect(indexed('test', 'true')).toBe(true);
+  expect(indexed('production', 'true')).toBe(false);
+});
 
 it('binds the actor and database and removes a reassigned task before matching or projecting', async () => {
   const server = await createTestServer();
@@ -60,6 +75,38 @@ it('binds the actor and database and removes a reassigned task before matching o
     const references = await reporter.post('/api/v1/data/references').set(headers)
       .send({ collection: 'tasks', ids: [formerId], scope }).expect(200);
     expect(references.body.rows).toEqual([]);
+  } finally { server.close(); }
+});
+
+it('reuses assignee station reads only within the current task search', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const actor = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+    const coworker = db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+    db.writeRow('users', coworker.id, { ...coworker.d, stationId: 'gaza' }, coworker.p, null);
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: { ...settings.d.moduleAccess,
+      tasks: { mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'disabled' }] },
+    } }, settings.p, null);
+    const query = 'مسار تجربة صلاحية البحث';
+    const boundId = 'launcher-cached-explicit';
+    db.writeRow('tasks', boundId, { id: boundId, title: query, status: 'TODO',
+      assigneeId: coworker.id, stationId: 'gaza' }, 1, null);
+    const inheritedIds = Array.from({ length: 8 }, (_, index) => 'launcher-cached-' + index);
+    for (const id of inheritedIds) {
+      db.writeRow('tasks', id, { id, title: query, status: 'TODO', assigneeId: coworker.id }, 2, null);
+    }
+    const search = () => admin.post(endpoint).set(headers).send({ scope: { userId: actor, dbId: db.dbId }, query }).expect(200);
+    const read = vi.spyOn(db, 'getRow');
+    try {
+      expect((await search()).body.hits.map((hit: TaskLauncherHit) => hit.id)).toEqual([boundId, ...inheritedIds]);
+      expect(read.mock.calls.filter(([collection, id]) => collection === 'users' && id === coworker.id)).toHaveLength(1);
+    } finally { read.mockRestore(); }
+
+    db.writeRow('users', coworker.id, { ...coworker.d, stationId: 'beirut' }, coworker.p, null);
+    expect((await search()).body.hits.map((hit: TaskLauncherHit) => hit.id)).toEqual([boundId]);
   } finally { server.close(); }
 });
 
