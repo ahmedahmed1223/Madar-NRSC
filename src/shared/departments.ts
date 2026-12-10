@@ -18,6 +18,8 @@ export interface Department {
   archived?: boolean;
   /** Shared work-log starter family, independent of station and department name. */
   workLogType?: WorkLogStarterFamily;
+  /** Missing inherits the global task escalation delay; zero disables it here. */
+  taskEscalationMinutes?: number;
   /** Sub-unit of another department (e.g. «المونتاج» under «الإنتاج»). */
   parentId?: string;
   /** Head of the department: follows department work and hears about its requests. */
@@ -53,6 +55,9 @@ export const DEFAULT_DEPARTMENTS: readonly Department[] = [
 ];
 
 export const MAX_DEPARTMENTS = 60;
+export const MAX_DEPARTMENT_ESCALATION_MINUTES = 43200;
+export const isDepartmentEscalationDelay = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DEPARTMENT_ESCALATION_MINUTES;
 const DEPARTMENT_ID = /^[a-zA-Z0-9_-]{1,40}$/;
 
 /** Every known department, archived ones included (names of history). */
@@ -196,6 +201,7 @@ export function departmentsError(value: unknown, ctx: { stationIds?: string[]; u
     if (d.headUserId !== undefined && d.headUserId !== null && (typeof d.headUserId !== 'string' || (ctx.userIds && !ctx.userIds.includes(d.headUserId)))) return `رئيس قسم «${d.name}» غير موجود`;
     if (d.stationIds !== undefined && (!Array.isArray(d.stationIds) || d.stationIds.some((s: unknown) => typeof s !== 'string' || (ctx.stationIds && !ctx.stationIds.includes(s))))) return `محطات قسم «${d.name}» غير موجودة`;
     if (d.workLogType !== undefined && !isWorkLogStarterFamily(d.workLogType)) return `نوع قسم «${d.name}» غير صالح`;
+    if (d.taskEscalationMinutes !== undefined && !isDepartmentEscalationDelay(d.taskEscalationMinutes)) return `مهلة تصعيد قسم «${d.name}» غير صالحة`;
     ids.add(d.id);
   }
   if (!value.some((d) => !d.archived)) return 'يجب أن يبقى قسم نشط واحد على الأقل';
