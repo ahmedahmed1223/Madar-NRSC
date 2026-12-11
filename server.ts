@@ -156,13 +156,20 @@ async function main() {
     job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
   });
   timers.push(setInterval(housekeeping, 60 * 60 * 1000));
-  if (config.aiUsageRetentionDays > 0) {
+  {
     registerJob(JOBS.aiUsageRetention, 60);
     const retention = periodicJob('ai-usage-retention', JOBS.aiUsageRetention, () =>
       runScheduledWrites(db, { job: 'aiUsageRetention', retentionDays: config.aiUsageRetentionDays,
         now: Date.now(), batchSize: 250 }));
     timers.push(setInterval(retention, 60 * 60 * 1000));
     timers.push(setTimeout(retention, 5_000).unref());
+  }
+  {
+    const name = 'تنبيهات ميزانية الذكاء الاصطناعي';
+    registerJob(name, 5);
+    const budgetAlerts = periodicJob('ai-budget-alerts', name, () => runScheduledWrites(db, { job: 'aiBudgetAlerts', now: Date.now() }));
+    timers.push(setInterval(budgetAlerts, 5 * 60_000));
+    timers.push(setTimeout(budgetAlerts, 5_000).unref());
   }
   {
     const name = 'تصدير تقارير المساعد المجدولة';

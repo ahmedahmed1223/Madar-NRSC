@@ -47,7 +47,7 @@ export function CardBriefReview({ title, script, onClose, onUse }: { title: stri
         onChange={event => { setSharedTitle(event.target.value); setAllowed(false); setReview(null); }} /></label>
       <label className="block text-sm font-bold">المعلومات المسموح بمشاركتها<textarea className={field} value={source} rows={4} maxLength={8000} disabled={busy}
         onChange={event => { setSource(event.target.value); setAllowed(false); setReview(null); }} /></label>
-      <p className="text-sm text-slate-600">يرسل مدار الحقلين أعلاه إلى المزوّد الافتراضي الذي حدده مدير النظام. اختر المعلومات التي يمكنك مشاركتها.</p>
+      <p className="text-sm text-slate-600">يرسل مدار الحقلين أعلاه إلى المزوّد المحدّد لهذه الوظيفة في إعدادات النظام. اختر المعلومات التي يمكنك مشاركتها.</p>
       <label className="flex min-h-11 items-center gap-2 text-sm font-bold">
         <input type="checkbox" checked={allowed} disabled={busy} className="size-4 accent-blue-700"
           onChange={event => { setAllowed(event.target.checked); setReview(null); }} /> أوافق على إرسال النص المحدد إلى المزوّد

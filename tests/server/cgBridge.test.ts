@@ -41,10 +41,9 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     const base = '/api/v1/cg/gaza';
     const actor = fixture.db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!.d;
     const employee = fixture.db.listCollection('users').find(row => row.d.role === 'JOURNALIST')!.d;
-    const transport = vi.fn(async (_origin: string, _token: string, _route: string, _query: string,
-      _body?: Buffer, _type?: string, _expiresAt?: number) => ({
+    const transport = vi.fn<typeof import('../../src/server/cgBridgeHttp').cgRequest>().mockResolvedValue({
       status: 200, contentType: 'application/json', body: Buffer.from('{"id":"cg-3","name":"موجز","sceneConfirmed":true}'),
-    }));
+    });
     const audit = vi.fn();
     const app = express();
     app.use(express.json());
@@ -72,7 +71,9 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     await client.post(base + '/bulletins/editor').send({ action: 'add', id: 'cg-3' }).expect(200);
     await client.post(base + '/bulletins/editor').send({ action: 'update', id: 'cg-3' }).expect(200);
     await client.post(base + '/ticker').send({ action: 'publish', revision: 'r' }).expect(200);
-    await client.post(base + '/urgent/manual').send({ action: 'show', itemId: 'a', review: 'r' }).expect(200);
+    await client.post(base + '/urgent/manual').set('X-Newsroom-Operator-Name', 'forged')
+      .send({ action: 'show', itemId: 'a', review: 'r' }).expect(200);
+    expect(transport.mock.calls.at(-1)?.[7]).toMatchObject({ operatorDisplayName: actor.fullName });
     const expiresAt = transport.mock.calls.at(-1)?.[6] ?? 0;
     expect(expiresAt - Date.now()).toBeGreaterThan(0);
     expect(expiresAt - Date.now()).toBeLessThanOrEqual(15_000);
@@ -91,7 +92,8 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     const timedOut = await client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' }).expect(502);
     expect(timedOut.body.outcome).toBe('uncertain');
     await client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' }).expect(409);
-    await client.get(base + '/urgent/manual').expect(200);
+    await client.get(base + '/urgent/manual').set('X-Newsroom-Operator-Name', 'forged').expect(200);
+    expect(transport.mock.calls.at(-1)?.[7]).not.toHaveProperty('operatorDisplayName');
     await client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' }).expect(200);
   } finally {
     fixture.close();
@@ -373,7 +375,7 @@ it('rechecks linked editor and operator permissions between preview and confirma
     await client.post(path).set('Cookie', operatorCookie).send({ action: 'preview', operation: 'hide' }).expect(200);
     await client.post(path).set('Cookie', operatorCookie).send({ ...command, review: 'fresh-fixture-review' }).expect(200);
     const call = transport.mock.calls.at(-1)!;
-    expect(call[7]).toEqual({ subject: 'madar:' + operator.id });
+    expect(call[7]).toEqual({ subject: 'madar:' + operator.id, operatorDisplayName: operator.d.fullName });
     expect(call[6]).toBeGreaterThan(Date.now());
     expect(JSON.parse(call[4]!.toString())).toMatchObject({ review: 'fresh-fixture-review', operation: 'hide' });
     const [actor, event, , target, , , , stamp] = audit.mock.calls.at(-1)!;

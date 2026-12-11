@@ -118,7 +118,7 @@ export function routeToPath(s: RouteState): string {
     case 'work-log-settings':
       return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' || s.focusId === 'cg' || s.focusId === 'bulletins' || s.focusId === 'programme-types' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
+      return s.focusId === 'monitor' || s.focusId === 'cg' || s.focusId === 'bulletins' || s.focusId === 'programme-types' || s.focusId === 'ai' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
     case 'media':
       if (s.focusId?.startsWith('storage/')) return '/media/' + s.focusId;
       return s.focusId ? '/media/' + clean(s.focusId) : '/media';

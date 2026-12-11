@@ -13,7 +13,8 @@ test('administrator can find new settings without enabling AI or connecting a pa
     await expect(page.locator('#settings-panel-messages')).toBeFocused();
 
     await search.fill('إعدادات خدمة الذكاء الاصطناعي');
-    await sections.getByRole('button', { name: 'حالة النظام', exact: true }).click();
+    await sections.getByRole('button', { name: 'الذكاء الاصطناعي', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/ai$/);
     await page.getByRole('button', { name: 'إعدادات خدمة الذكاء الاصطناعي', exact: true }).click();
     await expect(page.locator('#settings-panel-ai-service')).toBeFocused();
     await expect(page.getByRole('heading', { name: 'إعدادات خدمة الذكاء الاصطناعي' })).toBeVisible();

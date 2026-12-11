@@ -61,7 +61,7 @@ test('admin reviews exact provider metadata and refreshes after a conflicting re
     });
     await page.route('**' + endpoint + '/openai/check', route => { attemptedOpenAiChecks++; return route.abort(); });
 
-    await page.goto('/settings');
+    await page.goto('/settings/ai');
     const panel = page.getByRole('region', { name: title });
     const reference = panel.getByRole('listitem').filter({ hasText: profileId });
     const previewButton = reference.getByRole('button', { name: 'مراجعة الإبطال' });
@@ -132,6 +132,7 @@ test('the real server advertises the admin catalog only when enabled', async ({ 
     });
     await page.goto('/settings');
     await expect(page.getByText('كوكي الاتصال الآمن')).toBeVisible();
+    await page.getByRole('button', { name: 'إدارة الذكاء الاصطناعي', exact: true }).click();
     const panel = page.getByRole('region', { name: title });
     if (advertised) {
       await expect(panel.getByRole('list', { name: 'إعداد المزوّدين' }).getByText('OpenRouter', { exact: true })).toBeVisible();
@@ -161,10 +162,10 @@ test('admin creates and replaces a credential using the local encrypted vault', 
     let providerChecks = 0;
     await page.route('**' + endpoint + '/openai/check', route => { providerChecks++; return route.abort(); });
 
-    await page.goto('/settings');
+    await page.goto('/settings/ai');
     const panel = page.getByRole('region', { name: title });
     await panel.getByLabel('مزوّد المرجع الجديد').selectOption('openrouter');
-    await panel.getByRole('button', { name: 'مراجعة إضافة مرجع' }).click();
+    await panel.getByRole('button', { name: 'إضافة مفتاح API' }).click();
     const review = page.getByRole('dialog', { name: 'مراجعة إضافة مرجع' });
     const input = review.getByLabel('مفتاح الاتصال الجديد');
     await expect(input).toHaveAttribute('type', 'password');
@@ -205,7 +206,94 @@ test('admin creates and replaces a credential using the local encrypted vault', 
   } finally { await close(); }
 });
 
-test('admin saves and reloads AI service policy on the real isolated server without a provider request', async ({ browser }) => {
+test('editing a selected credential leaves the create form inactive and guards changes on section switches', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/admin/runtime', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.data.aiProviderCatalogAvailable = true;
+      await route.fulfill({ response, json });
+    });
+    await page.route('**' + endpoint, route => route.fulfill({ json: { success: true, data: {
+      version: 'd'.repeat(64), defaultProvider: 'openai', storageEncryption: 'configured', managedCredentialsEnabled: true,
+      selected: { 'openai:copilot': profileId },
+      providers: [{ id: 'openai', state: 'vault-selected' }],
+      profiles: [{
+        id: profileId, provider: 'openai', name: 'المرجع المحدد',
+        purpose: 'copilot', scopes: ['newsroom'], revision: 1, state: 'active', updatedAt: '2026-11-20T12:00:00.000Z',
+      }],
+    } } }));
+    await page.goto('/settings/ai');
+    const panel = page.getByRole('region', { name: title });
+    const creationName = panel.getByLabel('اسم واضح للمرجع');
+    const creationActivation = panel.getByRole('checkbox', { name: 'تفعيل هذا المرجع بعد الحفظ' });
+    const profile = panel.getByRole('listitem').filter({ hasText: profileId });
+    await profile.getByRole('button', { name: 'تعديل الاسم والنطاق' }).click();
+    await expect(profile.getByRole('checkbox', { name: 'تفعيل لهذا الاستخدام' })).toBeChecked();
+    await expect(creationActivation).not.toBeChecked();
+    await expect(creationName).toHaveValue('');
+    const editedName = profile.getByLabel('اسم المرجع', { exact: true });
+    await editedName.fill('تعديل لم يُحفظ');
+    await creationName.fill('مسودة مرجع جديد');
+    await expect(editedName).toHaveValue('تعديل لم يُحفظ');
+
+    await page.getByLabel('قسم الإعدادات').selectOption('system');
+    const discard = page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' });
+    await discard.getByRole('button', { name: 'البقاء في القسم' }).click();
+    await expect(editedName).toHaveValue('تعديل لم يُحفظ');
+    await expect(creationName).toHaveValue('مسودة مرجع جديد');
+
+    await page.getByLabel('قسم الإعدادات').selectOption('system');
+    await discard.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(panel).toHaveCount(0);
+    await page.getByLabel('قسم الإعدادات').selectOption('ai');
+    await expect(creationName).toHaveValue('');
+    await expect(creationActivation).not.toBeChecked();
+    await expect(editedName).toHaveCount(0);
+  } finally { await close(); }
+});
+
+test('model discovery waits for admin confirmation and selection only changes the draft', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  let reads = 0;
+  let saves = 0;
+  try {
+    await page.route('**/api/v1/admin/ai/service-settings', async route => {
+      if (route.request().method() === 'PUT') { saves++; return route.abort(); }
+      const response = await route.fetch();
+      const json = await response.json();
+      json.data.values.checks.openai = true;
+      return route.fulfill({ response, json });
+    });
+    await page.route('**' + endpoint + '/openai/models-review', route => route.fulfill({ json: {
+      success: true, data: { provider: 'openai', capability: 'model-directory', profile: null, review: null },
+    } }));
+    await page.route('**' + endpoint + '/openai/models', route => {
+      reads++;
+      return route.fulfill({ json: {
+        success: true, data: { provider: 'openai', state: 'available', partial: false, models: [{ id: 'gpt-directory-model' }] },
+      } });
+    });
+    await page.goto('/settings/ai');
+    const launch = page.getByRole('button', { name: 'استعراض نماذج OpenAI' });
+    await expect(launch).toBeVisible();
+    expect(reads).toBe(0);
+    await launch.click();
+    const review = page.getByRole('dialog', { name: 'مراجعة استعراض نماذج OpenAI' });
+    await expect(review).toBeVisible();
+    expect(reads).toBe(0);
+    await review.getByRole('button', { name: 'تحميل النماذج' }).click();
+    await page.getByLabel('اختر من نماذج OpenAI').selectOption('gpt-directory-model');
+    await expect(page.getByLabel('نموذج OpenAI', { exact: true })).toHaveValue('gpt-directory-model');
+    expect(reads).toBe(1);
+    expect(saves).toBe(0);
+    await page.getByRole('button', { name: 'إلغاء التعديلات', exact: true }).click();
+    await expect(page.getByLabel('نموذج OpenAI', { exact: true })).not.toHaveValue('gpt-directory-model');
+  } finally { await close(); }
+});
+
+test('admin saves and reloads AI service policy on the real isolated server without a provider request', async ({ browser }, info) => {
   test.skip(process.env.E2E_EXTERNAL_SERVER !== 'true' || !process.env.E2E_TEST_DATA_DIR, 'Requires the per-file isolated fixture.');
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const service = '/api/v1/admin/ai/service-settings';
@@ -216,12 +304,18 @@ test('admin saves and reloads AI service policy on the real isolated server with
   await page.route('**/api/v1/ai/copilot', route => { outbound++; return route.abort(); });
   await page.route('**/api/v1/admin/ai/providers/*/check', route => { outbound++; return route.abort(); });
   try {
-    await page.goto('/settings');
+    await page.goto('/settings/ai');
     const panel = page.getByRole('region', { name: 'إعدادات خدمة الذكاء الاصطناعي' });
     const generation = panel.getByRole('checkbox', { name: 'السماح بطلبات التوليد' });
     await expect(generation).toBeVisible();
     await expect(generation).toBeChecked({ checked: original.values.generationEnabled });
     await generation.setChecked(!original.values.generationEnabled);
+    const routing = panel.getByRole('region', { name: 'المزوّد والنموذج لكل ميزة' });
+    await routing.getByText('الأخبار', { exact: true }).click();
+    await routing.getByLabel('مزوّد الأخبار · التدقيق', { exact: true }).selectOption('openai');
+    await routing.getByLabel('نموذج الأخبار · التدقيق', { exact: true }).fill('gpt-fixture');
+    const budget = panel.getByRole('region', { name: 'ميزانية الإنفاق بالدولار' });
+    await budget.getByLabel('الحد اليومي').fill('5.50');
     await panel.getByRole('button', { name: 'مراجعة إعدادات الخدمة' }).click();
     await expect(panel.getByRole('group', { name: 'تأكيد إعدادات الخدمة' })).toBeVisible();
     await panel.getByRole('button', { name: 'إلغاء المراجعة' }).click();
@@ -230,10 +324,22 @@ test('admin saves and reloads AI service policy on the real isolated server with
     await panel.getByRole('button', { name: 'تأكيد حفظ إعدادات الخدمة' }).click();
     await expect(panel.getByRole('status').filter({ hasText: 'حُفظت إعدادات الخدمة' })).toBeVisible();
     const saved = (await (await page.request.get(service)).json()).data;
-    expect(saved.values).toEqual({ ...original.values, generationEnabled: !original.values.generationEnabled });
+    expect(saved.values).toEqual({
+      ...original.values, generationEnabled: !original.values.generationEnabled,
+      featureRoutes: {
+        ...original.values.featureRoutes,
+        newsroom: { ...original.values.featureRoutes.newsroom, PROOFREAD: { provider: 'openai', model: 'gpt-fixture' } },
+      },
+      monetaryBudgets: { USD: { ...original.values.monetaryBudgets.USD, daily: '5.50' } },
+    });
     expect(saved.version).not.toBe(original.version);
     await page.reload();
     await expect(generation).toBeChecked({ checked: !original.values.generationEnabled });
+    await expect(budget.getByLabel('الحد اليومي')).toHaveValue('5.50');
+    await routing.getByText('الأخبار', { exact: true }).click();
+    await expect(routing.getByLabel('نموذج الأخبار · التدقيق', { exact: true })).toHaveValue('gpt-fixture');
+    await routing.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('ai-policy-390.png') });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(outbound).toBe(0);
   } finally {

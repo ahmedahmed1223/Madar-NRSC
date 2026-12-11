@@ -1,10 +1,22 @@
 import { useEffect, useId, useState } from 'react';
-import { aiServicePreferencesSchema, aiServiceProviders, aiServiceQuotaScopes, type AiServicePreferences as Preferences } from '../../shared/aiServicePreferences';
+import { aiHostedServiceProviders, aiServicePreferencesSchema, aiServiceProviders, aiServiceQuotaScopes, type AiServicePreferences as Preferences } from '../../shared/aiServicePreferences';
 import { ApiError, apiFetch } from '../../services/http';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
+import { AiFeaturePolicyFields } from './AiFeaturePolicyFields';
+import { AiProviderModelDirectory } from './AiProviderModelDirectory';
+import { AiMonetaryBudgetFields, AiTextTariffFields, type AiSpendSnapshot } from './AiSpendPolicyFields';
+import { AiFinOpsFields } from './AiFinOpsFields';
+import type { AiFinOpsDashboard } from '../../shared/aiFinOps';
 
-type Snapshot = { version: string; values: Preferences; saved: boolean; encryptionConfigured: boolean };
+type Snapshot = {
+  version: string; values: Preferences; saved: boolean; encryptionConfigured: boolean;
+  spend?: AiSpendSnapshot; inheritedTextTariffs?: NonNullable<Preferences['textTariffs']>; finOps?: AiFinOpsDashboard;
+};
 const url = '/api/v1/admin/ai/service-settings';
-const providers = { openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter' };
+const providers = { openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter', anthropic: 'Anthropic', deepseek: 'DeepSeek', ollama: 'Ollama', custom: 'مزوّد مخصّص' };
+function isHostedProvider(id: keyof typeof providers): id is (typeof aiHostedServiceProviders)[number] {
+  return aiHostedServiceProviders.some(provider => provider === id);
+}
 const scopes = { organization: 'المؤسسة', station: 'كل محطة', department: 'كل قسم', user: 'كل موظف', role: 'كل دور', feature: 'كل ميزة' };
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 const button = 'min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-bold disabled:opacity-50';
@@ -16,7 +28,13 @@ const toggles = [
   ['requireKnownAttemptCost', 'رفض الطلب إذا تعذّر ضمان تكلفته قبل الإرسال'],
 ] as const;
 
-export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
+export type AiServiceReadiness = {
+  encrypted: boolean; generationEnabled: boolean; catalogEnabled: boolean;
+};
+
+export function AiServicePreferences({ onSaved, onReadiness }: {
+  onSaved: () => void; onReadiness?: (value: AiServiceReadiness | undefined) => void;
+}) {
   const heading = useId();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [draft, setDraft] = useState<Preferences>();
@@ -34,6 +52,13 @@ export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
     }).catch(() => { if (!controller.signal.aborted) setError('تعذّر تحميل إعدادات خدمة الذكاء الاصطناعي.'); });
     return () => controller.abort();
   }, [reload]);
+  useEffect(() => {
+    onReadiness?.(snapshot && {
+      encrypted: snapshot.encryptionConfigured,
+      generationEnabled: snapshot.values.generationEnabled,
+      catalogEnabled: snapshot.values.catalogEnabled,
+    });
+  }, [snapshot, onReadiness]);
   const change = (next: Preferences) => { setDraft(next); setReview(false); setNotice(''); };
   const save = async () => {
     if (!snapshot || !draft || !review || busy) return;
@@ -51,20 +76,30 @@ export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
       setError(cause instanceof ApiError ? cause.message : 'تعذّر تأكيد الحفظ. حدّث الإعدادات قبل إعادة المحاولة.');
     } finally { setBusy(false); }
   };
-  const dirty = snapshot && draft && JSON.stringify(snapshot.values) !== JSON.stringify(draft);
+  const dirty = !!snapshot && !!draft && JSON.stringify(snapshot.values) !== JSON.stringify(draft);
+  const discard = () => {
+    setDraft(snapshot?.values);
+    setReview(false);
+    setError('');
+    setNotice('');
+  };
+  useSettingsFormGuard(dirty, busy, discard);
   return <section aria-labelledby={heading} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id={heading} className="text-base font-bold text-slate-900">إعدادات خدمة الذكاء الاصطناعي</h2>
-      <button type="button" className={button} disabled={busy} onClick={() => { setNotice(''); setReload(n => n + 1); }}>تحديث الإعدادات</button>
+      <div className="flex flex-wrap gap-2">
+        {dirty && <button type="button" className={button} disabled={busy} onClick={discard}>إلغاء التعديلات</button>}
+        <button type="button" className={button} disabled={busy || dirty} onClick={() => { setNotice(''); setReload(n => n + 1); }}>تحديث الإعدادات</button>
+      </div>
     </div>
-    <p className="text-sm text-slate-600">تُدار إعدادات الخدمة من مدار؛ لا يبدأ اتصال خارجي تلقائيًا عند فتح الصفحة أو حفظها. تبقى المفاتيح في خزنة الأسرار.</p>
+    <p className="text-sm text-slate-600">يحفظ مدار السياسة داخل المؤسسة. يبدأ فحص المزوّد أو تحميل نماذجه عند طلبك.</p>
     {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
     {notice && <p role="status" className="text-sm font-bold text-emerald-700">{notice}</p>}
     {!draft || !snapshot ? (!error && <p role="status">جارٍ تحميل إعدادات الخدمة…</p>) :
       <fieldset disabled={busy || review} className="space-y-5">
         <p className="text-sm text-slate-600">{snapshot.saved ? 'المصدر: إعدادات مدار المحفوظة' : 'المصدر: القيم الحالية على الخادم؛ احفظها لتصبح إعدادات مدار.'}</p>
         {!snapshot.encryptionConfigured && <p role="status" className="rounded-lg border border-amber-300 p-3 text-sm text-amber-800">خزنة المفاتيح تحتاج مفتاح التشفير الدائم على الخادم. لا تُحفظ مفاتيح API بدون تشفير.</p>}
-        <button type="button" className={button} onClick={() => change({ ...draft, catalogEnabled: true, checks: { openai: true, gemini: true, openrouter: true }, meteringEnabled: true, reportsEnabled: true })}>تفعيل أدوات الإدارة والتقارير الموصى بها</button>
+        <button type="button" className={button} onClick={() => change({ ...draft, catalogEnabled: true, checks: { ...draft.checks, openai: true, gemini: true, openrouter: true }, meteringEnabled: true, reportsEnabled: true })}>تفعيل أدوات الإدارة والتقارير الموصى بها</button>
         <div className="grid gap-2 md:grid-cols-2">
           {toggles.map(([key, label]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold">
             <input type="checkbox" checked={draft[key]} disabled={key === 'reportsEnabled' && !draft.meteringEnabled}
@@ -73,7 +108,7 @@ export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
           </label>)}
         </div>
         {!draft.meteringEnabled && <p className="text-sm text-amber-800">عند إيقاف التسجيل، لن تُسجل المحاولات الجديدة في تقرير الاستخدام. تظل حصص الطلبات قائمة.</p>}
-        {draft.requireKnownAttemptCost && <p className="text-sm text-amber-800">المساعد الحالي لا يضمن تكلفة المحاولة المسبقة؛ قد يرفض التوليد عند تفعيل هذا الخيار.</p>}
+        {draft.requireKnownAttemptCost && <p className="text-sm text-amber-800">يحتاج كل نموذج مستخدم إلى تعرفة سارية وسقف تكلفة للمحاولة حتى يسمح مدار بالتوليد.</p>}
         <div className="grid gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm font-bold">المزوّد الافتراضي
             <select className={field} value={draft.defaultProvider ?? ''} onChange={event => change({ ...draft, defaultProvider: event.target.value as Preferences['defaultProvider'] || null })}>
@@ -81,15 +116,31 @@ export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
               {aiServiceProviders.map(id => <option key={id} value={id}>{providers[id]}</option>)}
             </select>
           </label>
-          {aiServiceProviders.map(id => <div key={id} className="space-y-1">
+          {aiServiceProviders.map(id => <div key={id} className="min-w-0 space-y-1">
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" checked={draft.providerEnabled[id]}
+                onChange={event => change({ ...draft, providerEnabled: { ...draft.providerEnabled, [id]: event.target.checked } })} />
+              إتاحة التوليد عبر {providers[id]}
+            </label>
             <label className="flex flex-col gap-1 text-sm font-bold">نموذج {providers[id]}
               <input className={field} dir="ltr" value={draft.models[id]} maxLength={120}
                 onChange={event => change({ ...draft, models: { ...draft.models, [id]: event.target.value } })}/>
             </label>
+            {isHostedProvider(id) && <>
             <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.checks[id]}
               onChange={event => change({ ...draft, checks: { ...draft.checks, [id]: event.target.checked } })}/> إتاحة فحص اتصال {providers[id]}</label>
+            {snapshot.values.checks[id] && <AiProviderModelDirectory provider={id} label={providers[id]} selected={draft.models[id]}
+              onChoose={model => change({ ...draft, models: { ...draft.models, [id]: model } })} />}
+            </>}
           </div>)}
         </div>
+        <AiFeaturePolicyFields routes={draft.featureRoutes} models={draft.models} enabledProviders={draft.providerEnabled}
+          onChange={featureRoutes => change({ ...draft, featureRoutes })} />
+        <AiMonetaryBudgetFields value={draft.monetaryBudgets} spend={snapshot.spend}
+          onChange={monetaryBudgets => change({ ...draft, monetaryBudgets })} />
+        <AiTextTariffFields value={draft.textTariffs} inherited={snapshot.inheritedTextTariffs}
+          onChange={textTariffs => change({ ...draft, textTariffs })} />
+        <AiFinOpsFields value={draft.finOps} dashboard={snapshot.finOps} onChange={finOps => change({ ...draft, finOps })} />
         <div className="space-y-2 border-t border-slate-200 pt-4">
           <h3 className="text-sm font-bold">حصص الطلبات</h3>
           <label className="block text-sm font-semibold">الحد اليومي لكل حساب<input className={field} type="number" min={0} max={1000000} step={1} value={draft.dailyRequests} onChange={event => change({ ...draft, dailyRequests: Number(event.target.value) })}/></label>

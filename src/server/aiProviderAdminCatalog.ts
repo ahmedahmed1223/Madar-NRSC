@@ -1,5 +1,5 @@
 import type { AuthContext } from './auth';
-import { AI_PROVIDERS, type AppConfig } from './config';
+import { AI_PROVIDERS, aiAdapterHasDestination, hasAiEnvironmentConnection, type AppConfig } from './config';
 
 type Actor = Pick<AuthContext, 'can'> & {
   user: Pick<AuthContext['user'], 'role' | 'isActive' | 'deletedAt'>;
@@ -7,19 +7,13 @@ type Actor = Pick<AuthContext, 'can'> & {
 type Settings = Pick<AppConfig, (typeof AI_PROVIDERS)[number] | 'defaultAiProvider'> &
   Partial<Pick<AppConfig, 'aiCopilotVaultProfiles'>>;
 type StorageAvailability = { hasStoredSecretsEncryption(): boolean };
-type VaultSelection = { profiles: readonly {id:string;provider:typeof AI_PROVIDERS[number];purpose:'copilot'|'provider-check';state:'active'|'revoked'}[];
+type VaultSelection = { profiles: readonly {id:string;provider:typeof AI_PROVIDERS[number];purpose:'copilot'|'provider-check';state:'active'|'paused'|'revoked'}[];
   selected:Readonly<Record<string,string|null>> };
 
-const planned = [
-  { id: 'anthropic', kind: 'hosted' },
-  { id: 'deepseek', kind: 'hosted' },
-  { id: 'ollama', kind: 'local' },
-  { id: 'custom', kind: 'custom' },
-] as const;
-const catalog = [
-  ...AI_PROVIDERS.map((id) => ({ id, kind: 'hosted' as const, adapter: 'existing' as const })),
-  ...planned.map((row) => ({ ...row, adapter: 'planned' as const })),
-];
+const catalog = AI_PROVIDERS.map(id => ({
+  id, kind: id === 'ollama' ? 'local' as const : id === 'custom' ? 'custom' as const : 'hosted' as const,
+  adapter: 'existing' as const,
+}));
 
 type Filter = { id?: unknown; kind?: unknown };
 const kinds = ['hosted', 'local', 'custom'] as const;
@@ -45,27 +39,26 @@ export function inspectAiProviderCatalog(auth: Actor, config: Settings, storage:
 
   // Canonical config has already removed blank/placeholder keys. Read only
   // presence, never inspect/serialize a secret, model ID or arbitrary config DTO.
-  const configured = new Set(AI_PROVIDERS.filter((id) => Boolean(config[id].apiKey)));
+  const configured = new Set(AI_PROVIDERS.filter(id =>
+    hasAiEnvironmentConnection(config, id) && !config.aiCopilotVaultProfiles?.[id] && !Object.hasOwn(vault?.selected ?? {}, id + ':copilot')));
   const defaultProvider = config.defaultAiProvider;
   const selected = config.aiCopilotVaultProfiles;
   const selectedProfile=(provider:typeof AI_PROVIDERS[number],purpose:'copilot'|'provider-check')=>{
+    if (!aiAdapterHasDestination(config, provider)) return;
     const key=provider+':'+purpose;
     const id=vault?.selected[key]===undefined?(purpose==='copilot'?selected?.[provider]:undefined):vault.selected[key]??undefined;
     return id?vault?.profiles.find(profile=>profile.id===id&&profile.provider===provider&&profile.purpose===purpose&&profile.state==='active'):undefined;
   };
   const managedCredentialsEnabled = AI_PROVIDERS.some(id => !!selectedProfile(id,'copilot'));
   const providers = matches.map((row) => {
-    if (row.adapter === 'planned') {
-      return { id: row.id, kind: row.kind, adapter: row.adapter,
-        credentialSource: 'none' as const, state: 'adapter-unavailable' as const };
-    }
+    const availability = row.kind === 'hosted' ? {} : { endpointProvisioned: aiAdapterHasDestination(config, row.id) };
     if (selectedProfile(row.id,'copilot')) {
-      return { id: row.id, kind: row.kind, adapter: row.adapter, credentialSource: 'managed-vault' as const,
+      return { ...row, ...availability, credentialSource: 'managed-vault' as const,
         state: 'vault-selected' as const };
     }
     const present = configured.has(row.id);
-    return { id: row.id, kind: row.kind, adapter: row.adapter,
-      credentialSource: present ? 'server-environment' as const : 'none' as const,
+    return { ...row, ...availability,
+      credentialSource: present && row.id !== 'ollama' ? 'server-environment' as const : 'none' as const,
       state: present ? 'configured-unverified' as const : 'not-configured' as const };
   });
   return { kind: 'ready' as const, data: {

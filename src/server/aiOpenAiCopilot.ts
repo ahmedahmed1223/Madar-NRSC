@@ -9,7 +9,7 @@ const baseURL = 'https://api.openai.com/v1';
 const responsesURL = baseURL + '/responses';
 const strings = z.array(z.string());
 const suggestions = z.object({ suggestions: z.array(z.object({ title: z.string(), reason: z.string() })) });
-const schemas = {
+export const copilotOutputSchemas = {
   TV_REWRITE: z.object({ title: z.string(), summary: z.string(), anchorIntro: z.string(), voiceOver: strings }),
   HEADLINES: z.object({ headlines: z.array(z.object({ title: z.string(), type: z.string(), strap: z.string() })) }),
   ANCHOR_LEAD: z.object({ lead1: z.string(), lead2: z.string() }),
@@ -97,7 +97,7 @@ export async function generateOpenAiCopilot(options: {
       model: openai.responses(options.model),
       instructions: options.instructions,
       prompt: options.prompt,
-      output: Output.object({ name: options.mode.toLowerCase(), schema: schemas[options.mode] }),
+      output: Output.object({ name: options.mode.toLowerCase(), schema: copilotOutputSchemas[options.mode] }),
       maxOutputTokens: options.maxOutputTokens,
       maxRetries: 0,
       abortSignal: deadline,

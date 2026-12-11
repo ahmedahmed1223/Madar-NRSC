@@ -177,7 +177,11 @@ describe('AI copilot API', () => {
       const other = await loginAgent(owned.app, 'editor@akhbar.tv');
       const marker = 'synthetic confidential prompt';
       const body = { mode: 'QUESTIONS', content: marker };
-      const key = Date.now() + '.' + randomUUID();
+      const issued = await account.get('/api/v1/ai/request-key').expect(200);
+      expect(issued.headers['cache-control']).toBe('no-store');
+      expect(owned.db.listMetadataWithPrefix('ai_copilot_request:')).toEqual([]);
+      const key = issued.body.data.key as string;
+      expect(Math.abs(Date.now() - Number(key.split('.')[0]))).toBeLessThan(10_000);
       const fetch = vi.fn(async () => { throw new Error('synthetic provider timeout'); });
       vi.stubGlobal('fetch', fetch);
       const submit = (actor: request.Agent, requestKey = key, content = marker) => actor.post(copilot)
@@ -192,6 +196,7 @@ describe('AI copilot API', () => {
       expect(fetch).toHaveBeenCalledOnce();
       expect((await account.get('/api/v1/ai/status')).body.budget.remaining).toBe(1);
       expect((await submit(account, (Date.now() - 86_400_000 - 1000) + '.' + randomUUID())).body.code).toBe('AI_REQUEST_KEY_EXPIRED');
+      expect((await submit(account, (Date.now() + 120_000) + '.' + randomUUID())).body.code).toBe('AI_REQUEST_KEY_EXPIRED');
       expect((await submit(account, 'not-a-valid-key')).body.code).toBe('AI_REQUEST_KEY_INVALID');
       expect(fetch).toHaveBeenCalledOnce();
 

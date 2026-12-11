@@ -1652,11 +1652,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
                 initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
-                  focusId === 'monitor' || focusId === 'cg' || focusId === 'bulletins' || focusId === 'programme-types' ? focusId : settingsTarget?.section}
+                  focusId === 'monitor' || focusId === 'cg' || focusId === 'bulletins' || focusId === 'programme-types' || focusId === 'ai' ? focusId : settingsTarget?.section}
                 workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}
                 onSectionChange={section => {
                   if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNav('settings');
-                  setFocusId(section === 'monitor' || section === 'workLog' || section === 'cg' || section === 'bulletins' || section === 'programme-types' ? section : null);
+                  setFocusId(section === 'monitor' || section === 'workLog' || section === 'cg' || section === 'bulletins' || section === 'programme-types' || section === 'ai' ? section : null);
                   setSettingsTarget(null);
                 }}
                 focusSourceId={settingsTarget?.sourceId}
