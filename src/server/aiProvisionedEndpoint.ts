@@ -82,4 +82,3 @@ export async function postProvisionedAiEndpoint(provider: EndpointProvider, orig
     throw copilotTransportError(signal.aborted ? signal.reason : error, signal, !receivedHttp);
   }
 }
-

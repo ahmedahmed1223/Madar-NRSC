@@ -143,4 +143,3 @@ it('does not fall back when a provider is disabled or settings are unreadable', 
     server.close();
   }
 });
-

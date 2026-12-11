@@ -112,4 +112,3 @@ it('does not configure custom providers with a key alone', async () => {
   const config = loadConfig({ NODE_ENV: 'test', CUSTOM_AI_API_KEY: 'synthetic-custom-key' });
   await expect(runCopilot(config, { mode: 'IDEAS', provider: 'custom' })).rejects.toThrow('AI_NOT_CONFIGURED');
 });
-
