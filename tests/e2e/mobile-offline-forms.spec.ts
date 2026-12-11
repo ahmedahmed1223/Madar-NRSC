@@ -113,12 +113,14 @@ test('install guidance reaches a narrow screen and opens the browser install dia
   } finally { await close(); }
 });
 
-test('a remembered employee records an achievement after reopening offline and retries without duplication', async ({ browser }) => {
+test('a remembered employee records an achievement after reopening offline and retries without duplication', async ({ browser, request }) => {
   const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
   const page = await context.newPage();
   const secret = 'offline-test-vault-2026';
-  const manager = await signIn(browser, 'admin@akhbar.tv');
   try {
+    const headers = { 'X-NRCS-Client': 'web' };
+    const manager = await request.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } });
+    expect(manager.ok()).toBe(true);
     await page.goto('/');
     await page.locator('#login-email').fill('journalist@akhbar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
@@ -129,15 +131,14 @@ test('a remembered employee records an achievement after reopening offline and r
     expect((await context.cookies()).some(cookie => cookie.httpOnly && cookie.expires > Date.now() / 1000)).toBe(true);
     const today = await stationDay(page);
     const api = '/api/v1/work-log';
-    const headers = { 'X-NRCS-Client': 'web' };
     const { configuration } = await (await page.request.get(api + '?metadataOnly=1')).json();
-    const setup = await manager.page.request.put(api + '/configuration', { headers, data: { ...configuration,
+    const setup = await request.put(api + '/configuration', { headers, data: { ...configuration,
       templates: configuration.templates.map((template: { fields: unknown[] }, index: number) => index ? template : {
         ...template, fields: [...template.fields, { id: 'focus', label: 'التغطية الميدانية', kind: 'reference', referenceKind: 'workFocus' }],
       }),
     } });
     expect(setup.status(), await setup.text()).toBe(200);
-    const focus = await manager.page.request.post('/api/v1/work-focus', { headers, data: {
+    const focus = await request.post('/api/v1/work-focus', { headers, data: {
       title: 'متابعة التصوير الميداني', startsOn: today, endsOn: today, priority: 'NORMAL', state: 'OPEN', stationIds: [], departmentIds: [],
     } });
     expect(focus.status(), await focus.text()).toBe(201);
@@ -233,7 +234,7 @@ test('a remembered employee records an achievement after reopening offline and r
       Object.values(row.values).includes('إنجاز محفوظ أثناء انقطاع الشبكة'));
     expect(saved).toHaveLength(1);
     expect(saved[0].values.focus).toBe(topic);
-    const links = await (await manager.page.request.get('/api/v1/work-focus/' + topic)).json();
+    const links = await (await request.get('/api/v1/work-focus/' + topic)).json();
     expect(links.links.map((item: { recordId: string }) => item.recordId)).toEqual([saved[0].id]);
     await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
     await expect(page.locator('#app-main')).toBeVisible();
@@ -243,7 +244,7 @@ test('a remembered employee records an achievement after reopening offline and r
     const record = table.getByRole('row').filter({ hasText: workLogEntryTitle(saved[0]) });
     await expect(record).toHaveCount(1);
     await expect(record).toBeVisible();
-  } finally { await Promise.all([context.close(), manager.page.context().close()]); }
+  } finally { await context.close(); }
 });
 
 test('mobile menu switches between simple and professional and remembers the choice', async ({ browser }) => {
