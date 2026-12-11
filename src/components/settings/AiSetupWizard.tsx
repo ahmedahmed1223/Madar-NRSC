@@ -35,7 +35,9 @@ export function AiSetupWizard({ encrypted, generationEnabled, catalogEnabled, ha
         hasUsableProvider === true ? 'يوجد اتصال مضبوط' : hasUsableProvider === false ? 'بانتظار إضافة اتصال' : 'جارٍ التحقق',
       available: hasUsableProvider === true && credentialsTarget === 'ai-providers',
     },
-    { target: 'ai-connection', label: 'فحص الاتصال', status: 'فحص عند الطلب', available: false },
+    { target: 'ai-connection', label: 'فحص الاتصال',
+      status: hasUsableProvider === true ? 'متاح عند الطلب' : hasUsableProvider === false ? 'أضف اتصالًا أولًا' : 'فحص عند الطلب',
+      available: hasUsableProvider === true },
     {
       target: 'ai-service',
       label: 'ضبط سياسات وميزات المساعد',
