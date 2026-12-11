@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { openSettingsSection, signIn } from './helpers';
+import { enterWorkspace, openSettingsSection, signIn } from './helpers';
 
 const draftEndpoint = '/api/v1/task-rule-drafts';
 const runtimeEndpoint = '/api/v1/task-automation';
@@ -12,7 +12,6 @@ for (const width of [390, 1440]) {
     const userSession = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
     const { page } = userSession;
     const draftId = randomUUID();
-    const requestId = randomUUID();
     const rule = {
       event: 'task.deadline_passed',
       conditions: [{ kind: 'overdue_minutes_at_least', value: 43_200 }],
@@ -31,7 +30,8 @@ for (const width of [390, 1440]) {
         d: { ...current.d, stationId: 'gaza', departmentId: 'newsroom' },
       }] } });
       expect(profile.ok(), await profile.text()).toBe(true);
-      await page.reload();
+      await page.goto('/settings');
+      await enterWorkspace(page);
       const me = await page.request.get('/api/v1/auth/me');
       expect(me.ok()).toBe(true);
       const { user } = await me.json();
@@ -51,7 +51,6 @@ for (const width of [390, 1440]) {
       expect(snapshot.pending).toEqual(expect.any(Array));
       expect(snapshot.recent).toEqual(expect.any(Array));
 
-      await page.goto('/settings');
       await openSettingsSection(page, 'قوائم الإنتاج');
       await page.getByText(panelName, { exact: true }).click();
       const panel = page.getByRole('region', { name: panelName });
