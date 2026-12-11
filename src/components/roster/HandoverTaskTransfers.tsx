@@ -125,12 +125,43 @@ function TransferPanel({ dbId, userId, publicationId }: { dbId: string; userId: 
     if (kind === 'issue' && (!candidate || !selected)) return;
     if (kind === 'accept') {
       if (!data.offers.some(row => row.id === offerId && row.role === 'recipient' && row.state === 'pending')) return;
+      const confirmedEntry = dataStore.workspaceEntryScope(userId);
+      const confirmedRoute = window.location.pathname;
+      const isConfirmedEntryCurrent = () => Boolean(confirmedEntry) &&
+        dataStore.workspaceEntryScope(userId) === confirmedEntry &&
+        window.location.pathname === confirmedRoute;
       const approved = await confirmDialog({
         title: 'قبول مسؤولية هذه المهمة',
         message: 'موعد التسليم لا يتغير. لا تنتقل إليك تذكيرات المسؤول السابق، ولا يتغير استلام الوردية بقبول المهمة.',
         confirmLabel: 'تأكيد نقل المسؤولية', cancelLabel: 'العودة', focusCancel: true,
       });
-      if (!approved || owner?.signal.aborted || generation.current !== issuedGeneration || !valid()) return;
+      if (!approved || !valid() || !isConfirmedEntryCurrent()) return;
+      // A separate shift acknowledgement can advance the shared server revision
+      // while this dialog is open. Re-read the exact recipient offer before acting
+      // instead of silently dropping a valid confirmation or trusting stale state.
+      if (generation.current !== issuedGeneration || owner?.signal.aborted) {
+        try {
+          // This read is independent of the panel's lifetime: the user has already
+          // confirmed. A remount or acknowledgement can abort the old panel while
+          // the global dialog is open, so prove the same offer again before sending.
+          const latest = await discoverTransfers({ dbId, userId }, publicationId, '', new AbortController().signal);
+          const stillPending = latest.scope.userId === userId && latest.scope.dbId === dbId &&
+            latest.offers.some(row => row.id === offerId && row.role === 'recipient' && row.state === 'pending');
+          if (!valid() || !isConfirmedEntryCurrent()) return;
+          if (!owner?.signal.aborted) setData(latest);
+          if (!stillPending) {
+            if (!owner?.signal.aborted) setNotice('تغيّر عرض المسؤولية أو لم يعد متاحًا. راجع الحالة الحالية قبل المتابعة.');
+            return;
+          }
+        } catch {
+          if (!valid()) return;
+          if (!owner?.signal.aborted) {
+            setNotice('تعذّر إعادة التحقق من عرض المسؤولية بعد تحديث الوردية. أعد التحقق قبل المتابعة.');
+            void refresh();
+          }
+          return;
+        }
+      }
     }
     const controller = new AbortController();
     mutation.current = controller;

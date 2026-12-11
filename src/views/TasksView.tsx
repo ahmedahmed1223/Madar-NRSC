@@ -5,10 +5,11 @@ import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
+import { TASK_AUTOMATION_PERMISSION } from '../shared/taskAutomationRuntime';
 import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
+import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks, Workflow } from 'lucide-react';
 import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { readDefaultSavedTaskFilter, TASK_LIST_DENSITIES, TASK_OPTIONAL_LIST_COLUMNS, type TaskListDensity } from '../services/savedTaskFilters';
@@ -56,6 +57,7 @@ import { TaskListTable } from '../components/tasks/TaskListTable';
 import { TaskTimelineView } from '../components/tasks/TaskTimelineView';
 import { UnifiedWorkInboxView } from '../components/tasks/UnifiedWorkInboxView';
 import { TaskFormPage } from '../components/tasks/TaskFormPage';
+
 import { TaskFilterToolbar, taskFilterButton, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
 import type { TaskPageSize } from '../components/tasks/TaskResultsPager';
 import type { UnifiedWorkItem, UnifiedWorkSource } from '../services/unifiedWorkInbox';
@@ -64,6 +66,9 @@ import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
 import { canFocus } from '../shared/focus';
+
+const TaskRuleDraftPreview = React.lazy(() => import('../components/settings/TaskRuleDraftPreview')
+  .then(module => ({ default: module.TaskRuleDraftPreview })));
 
 const viewLabels = {
   UNIFIED: { label: 'الموحّد', accessible: 'عملي الموحّد', icon: Inbox },
@@ -139,6 +144,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const canAssign = scopedManager || RbacService.hasPermission(currentUser, 'tasks.create_assign');
   const canCreateOwn = !canAssign && !assignedOnly && workflow?.allowAssigneeCreateOwn === true && RbacService.hasPermission(currentUser, 'tasks.view');
   const canCreateTask = canAssign || canCreateOwn;
+  const canManageAutomation = canAssign && !!currentUser.stationId && RbacService.hasPermission(currentUser, TASK_AUTOMATION_PERMISSION);
   const canManage = (task: EditorialTask) => {
     if (!teamIds) return canAssign;
     const aid = taskAssigneeId(task);
@@ -200,6 +206,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [automationOpen, setAutomationOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
   const [selection, setSelection] = useState<{ id: string; owner: string; context?: string } | null>(null);
@@ -863,6 +870,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <PanelLeftOpen size={17} aria-hidden="true" />عرض التفاصيل بجانب القائمة
           </button>}
 
+          {canManageAutomation && <button type="button" aria-expanded={automationOpen} aria-controls="task-automation-panel"
+            onClick={() => setAutomationOpen(open => !open)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-700">
+            <Workflow size={17} aria-hidden="true" /> أتمتة المهام
+          </button>}
           {canAssign && (
             <button type="button" onClick={() => handleOpenAdd(true)}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700">
@@ -882,6 +894,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
+      {canManageAutomation && automationOpen && <div id="task-automation-panel">
+        <React.Suspense fallback={<p role="status" className="text-sm text-slate-600">جارٍ فتح قواعد الأتمتة…</p>}>
+          <TaskRuleDraftPreview key={[currentUser.id, currentUser.stationId, currentUser.departmentId].join(':')}
+            actorId={currentUser.id} stationId={currentUser.stationId ?? null} departmentId={currentUser.departmentId ?? null} canManageAutomation />
+        </React.Suspense>
+      </div>}
       {pinned.length > 0 && !selectedTask && <TaskWorkspaceTabs items={pinned}
         checking={resumeAttempt?.key === contextKey && resumeAttempt.checking}
         onOpen={item => void restoreTaskContext(item, true)}

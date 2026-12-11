@@ -154,7 +154,7 @@ test('a chief editor creates a card across stations and the reporter hands it on
   // The new card leads «كل البطاقات»; it has its own address, and Back returns to the list.
   await expect(editor.page.getByText(/^أُنشئ التكليف\./)).toBeVisible();
   await editor.page.unroute(syncPath);
-  await editor.page.getByRole('button', { name: new RegExp(TITLE) }).first().click();
+  await editor.page.locator('main').getByRole('button', { name: new RegExp(TITLE) }).click();
   await expect(editor.page.getByRole('heading', { name: TITLE })).toBeVisible();
   await expect(editor.page).toHaveURL(/\/cards\/crd-/);
   await expect(editor.page.getByText('أُنجز 0 من 7')).toBeVisible();
@@ -168,7 +168,7 @@ test('a chief editor creates a card across stations and the reporter hands it on
   const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
   await reporter.page.goto('/cards');
   await expect(reporter.page.getByText('لا مهام مفتوحة باسمك الآن')).toHaveCount(0);
-  await reporter.page.getByRole('button', { name: new RegExp(TITLE) }).first().click();
+  await reporter.page.locator('main').getByRole('button', { name: new RegExp(TITLE) }).click();
   await expect(reporter.page.getByText('مهمتي')).toBeVisible();
   expect(await overflows(reporter.page)).toBe(false);
   await reporter.page.getByRole('button', { name: 'بدء العمل' }).click();
@@ -223,7 +223,7 @@ test('the editor follows the day, the workload, an employee record and the hando
     await expect(page.getByRole('heading', { name: 'تحتاج قراراً' })).toBeVisible();
     await expect(page.getByText('السبب: التحقق: المصدر لا يرد على الهاتف')).toBeVisible();
     expect(await violations(page)).toEqual([]);
-    await page.getByRole('button', { name: new RegExp(TITLE) }).first().click();
+    await page.locator('main').getByRole('button', { name: new RegExp(TITLE) }).click();
     await expect(page.getByText('إسهام المحطات')).toBeVisible();
     expect(await violations(page)).toEqual([]);
 
@@ -258,7 +258,7 @@ test('the editor follows the day, the workload, an employee record and the hando
     await page.getByRole('button', { name: /^المراسلون الميدانيون/ }).click();
     await page.getByRole('button', { name: 'ليلى النجار', exact: true }).click();
     await expect(page.getByRole('heading', { name: /ملف إنجاز: ليلى النجار/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: new RegExp(TITLE) })).toBeVisible();
+    await expect(page.locator('main').getByRole('button', { name: new RegExp(TITLE) })).toBeVisible();
     await expect(page.getByText('1 س 35 د').first()).toBeVisible();
     if (colorScheme === 'light') {
       const employee = await downloadReport(page, /^ملف-إنجاز-ليلى النجار\.csv$/);

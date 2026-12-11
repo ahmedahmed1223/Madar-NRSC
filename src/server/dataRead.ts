@@ -219,8 +219,10 @@ export function dataReadRouter(
 	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;
 		const ids = req.body?.ids;
+		const scoped = req.body?.scope !== undefined;
+		const scopedCollections = ["news", "tasks", "stories", "programs", "episodes", "bulletins", "productionCards"];
 		if (!isCollectionName(collection) ||
-			(!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && !(collection === "news" && req.body.scope !== undefined))) throw error(400, "المجموعة غير متاحة");
+			(!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && !(scoped && scopedCollections.includes(collection)))) throw error(400, "المجموعة غير متاحة");
 		if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== "string" || id.length > 160)) throw error(400, "قائمة المراجع غير صالحة");
 		res.setHeader("Cache-Control", "no-store");
 		const auth = req.auth!;
@@ -228,7 +230,7 @@ export function dataReadRouter(
 		if (req.body.scope !== undefined) {
 			const expected = req.body.scope;
 			scope = { userId: auth.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
-			if ((collection !== "tasks" && collection !== "episodes" && collection !== "news") || ids.length !== 1 ||
+			if (!scopedCollections.includes(collection) || ids.length !== 1 ||
 				(collection !== "tasks" && (ids[0] === "." || ids[0] === "..")) ||
 				expected?.userId !== scope.userId || expected?.dbId !== scope.dbId) {
 				// Identically reject stale actors/databases before performing the record lookup.

@@ -63,6 +63,7 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
   async function searchArchiveImages() {
     archiveController.current?.abort();
     if (query.trim().length < 2) { setArchiveError('أدخل حرفين على الأقل للبحث.'); return; }
+    if (entry && dataStore.workspaceEntryScope(userId) !== entry) { setArchiveError('انتهت جلسة مساحة العمل. أعد فتح البحث.'); return; }
     const current = new AbortController();
     archiveController.current = current;
     setArchiveBusy(true); setArchiveError(''); setArchiveHits([]); setPreviewId('');
@@ -76,7 +77,7 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
           ? [{ materialId: item.materialId, title: item.title.slice(0, 300), mediaKind: typeof item.mediaKind === 'string' ? item.mediaKind : undefined,
               canThumbnail: item.canThumbnail === true, contentType: typeof item.contentType === 'string' ? item.contentType : undefined }] : [];
       });
-      if (!current.signal.aborted) setArchiveHits(safe.slice(0, 12));
+      if (!current.signal.aborted && (!entry || dataStore.workspaceEntryScope(userId) === entry)) setArchiveHits(safe.slice(0, 12));
     } catch (failure) {
       if (!current.signal.aborted) setArchiveError(failure instanceof ApiError ? failure.message : 'تعذّر البحث في أرشيف الوسائط.');
     } finally {

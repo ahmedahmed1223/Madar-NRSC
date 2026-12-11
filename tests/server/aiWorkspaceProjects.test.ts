@@ -3,7 +3,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { sessionMiddleware } from '../../src/server/auth';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
-import { aiWorkspaceProjectsRouter } from '../../src/server/aiWorkspace/projects';
+import { aiWorkspaceProjectsRouter, resolveInheritedWorkspaceProjectInstructions } from '../../src/server/aiWorkspace/projects';
 import { createTestServer } from '../helpers';
 
 const base = '/api/v1/ai-workspace/projects';
@@ -67,6 +67,10 @@ beforeAll(async () => {
   app = express();
   app.use(express.json());
   app.use(sessionMiddleware(server.db, server.config));
+  app.get('/test/inherited/:id', (req, res) => {
+    const data = server.db.transaction(() => resolveInheritedWorkspaceProjectInstructions(server.db, req, req.params.id));
+    res.json({ data: data ?? null });
+  });
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(server.db));
   app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (error instanceof BusinessWriteError) { res.status(error.status).json({ success: false, error: error.message, code: error.code }); return; }
@@ -157,4 +161,50 @@ it('rechecks station scope for shared access after a member is moved', async () 
     server.db.writeRow('users', user.id, user.d, user.p, null);
   }
   expect((await actor(editorCookie).get(path)).status).toBe(200);
+});
+
+it('inherits program instructions only with current read access to both same-program projects', async () => {
+  const parentResponse = await actor(ownerCookie).post(base).send({ requestId: '2e4ebfea-c7de-4db2-9ec3-bd753c7396ba',
+    title: 'مشروع البرنامج', scope: 'SHARED', programId: 'aw03-program' });
+  expect(parentResponse.status).toBe(201);
+  const parent = parentResponse.body.data;
+  const parentPath = `${base}/${parent.id}`;
+  const saved = await actor(ownerCookie).put(parentPath + '/instructions').send({ version: 0, text: 'توجيهات البرنامج المعتمدة.' });
+  expect(saved.status).toBe(200);
+  const childResponse = await actor(ownerCookie).post(base).send({ requestId: '395e9bb1-a314-4603-a995-28ccb8345066',
+    title: 'مشروع الحلقة', scope: 'SHARED', programId: 'aw03-program', episodeId: 'aw03-episode', parentProjectId: parent.id });
+  expect(childResponse.status).toBe(201);
+  const child = childResponse.body.data;
+  expect(child.parentProjectId).toBe(parent.id);
+  const childPath = `${base}/${child.id}`;
+  await actor(ownerCookie).put(childPath + '/members').send({ version: 1, members: [{ userId: 'usr-2', role: 'EDITOR' }] });
+
+  const inherited = (cookie: string) => actor(cookie).get(`/test/inherited/${child.id}`);
+  expect((await inherited(ownerCookie)).body.data).toMatchObject({ projectId: parent.id, version: 1, text: 'توجيهات البرنامج المعتمدة.' });
+  expect((await inherited(editorCookie)).body.data).toBeNull();
+
+  await actor(ownerCookie).put(parentPath + '/members').send({ version: 1, members: [{ userId: 'usr-2', role: 'VIEWER' }] });
+  expect((await inherited(editorCookie)).body.data).toMatchObject({ projectId: parent.id, text: 'توجيهات البرنامج المعتمدة.' });
+  await actor(ownerCookie).put(parentPath + '/members').send({ version: 2, members: [] });
+  expect((await inherited(editorCookie)).body.data).toBeNull();
+
+  await actor(ownerCookie).put(childPath + '/members').send({ version: 2, members: [] });
+  expect((await inherited(editorCookie)).status).toBe(404);
+});
+
+it('rejects parent projects from another program or another episode', async () => {
+  server.db.writeRow('programs', 'aw03-other-program', { id: 'aw03-other-program', name: 'برنامج آخر', stationId: 'gaza' }, 0, null);
+  const otherProgram = await actor(ownerCookie).post(base).send({ requestId: '41d7f81e-43a4-4200-8a92-5751c486c88a',
+    title: 'مشروع برنامج آخر', scope: 'PERSONAL', programId: 'aw03-other-program' });
+  expect(otherProgram.status).toBe(201);
+  const response = await actor(ownerCookie).post(base).send({ requestId: '7cf971aa-c6bb-41a0-969c-28f4541ce645',
+    title: 'حلقة بربط خاطئ', scope: 'PERSONAL', programId: 'aw03-program', episodeId: 'aw03-episode', parentProjectId: otherProgram.body.data.id });
+  expect(response.status).toBe(400);
+
+  const episodeProject = await actor(ownerCookie).post(base).send({ requestId: '4e61b87f-9608-4609-a83d-e93e01bdc04e',
+    title: 'مشروع حلقة وسيط', scope: 'PERSONAL', programId: 'aw03-program', episodeId: 'aw03-episode' });
+  expect(episodeProject.status).toBe(201);
+  const anotherEpisode = await actor(ownerCookie).post(base).send({ requestId: '1b0ee644-8d54-43a8-8d11-781ce6acb717',
+    title: 'مشروع حلقة تابع', scope: 'PERSONAL', programId: 'aw03-program', episodeId: 'aw03-episode', parentProjectId: episodeProject.body.data.id });
+  expect(anotherEpisode.status).toBe(400);
 });

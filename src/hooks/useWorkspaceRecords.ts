@@ -4,7 +4,7 @@ import { dataStore } from '../services/dataStore';
 import { ApiError } from '../services/http';
 import {
   isWorkspaceRecord, MAX_WORKSPACE_RECORDS, readWorkspaceRecords, workspaceRecordKey,
-  workspaceRecordsStorageKey, type WorkspaceRecord,
+  workspaceRecordKinds, workspaceRecordsStorageKey, type WorkspaceRecord,
 } from '../services/workspaceRecords';
 
 const NO_RECORDS: WorkspaceRecord[] = [];
@@ -32,6 +32,7 @@ export function useWorkspaceRecords(userId: string, database: string | null) {
 
   useEffect(() => {
     if (!key || !scope || !records.length) return;
+    const watched = new Set<string>(['users', 'roles', 'settings', ...records.map(ref => workspaceRecordKinds[ref.kind].collection)]);
     let request: AbortController | null = null;
     const refresh = () => {
       request?.abort();
@@ -50,8 +51,7 @@ export function useWorkspaceRecords(userId: string, database: string | null) {
     };
     const unsubscribe = dataStore.subscribe(event => {
       if (event.type === 'storage-warning' || event.type === 'server-revision' ||
-          (event.type === 'data-changed' && event.collections.some(name =>
-            name === 'news' || name === 'tasks' || name === 'users' || name === 'roles' || name === 'settings'))) refresh();
+          (event.type === 'data-changed' && event.collections.some(name => watched.has(name)))) refresh();
     });
     window.addEventListener('offline', refresh);
     window.addEventListener('online', refresh);

@@ -146,12 +146,16 @@ function timing(task: CoverageTask, asOf: number) {
 	)
 		return null;
 	let last = -Infinity;
-	let runningFrom: number | null = null;
 	let measuredActive = 0;
+	let measuredBlocked = 0;
+	let measuredReview = 0;
+	let startIndex = -1;
+	const timestamps: number[] = [];
 	for (const [i, record] of history.entries()) {
 		const timestamp = instant(record.at);
 		if (
 			!record.byId?.trim() ||
+			!canonicalTaskStages.has(record.status) ||
 			timestamp === null ||
 			timestamp < last ||
 			(i < history.length - 1 &&
@@ -159,16 +163,26 @@ function timing(task: CoverageTask, asOf: number) {
 		)
 			return null;
 		last = timestamp;
-		if (record.status === "IN_PROGRESS") runningFrom ??= timestamp;
-		else if (runningFrom !== null) {
-			measuredActive += Math.floor((timestamp - runningFrom) / 1_000);
-			runningFrom = null;
+		timestamps.push(timestamp);
+		if (record.status === "IN_PROGRESS" && startIndex < 0) startIndex = i;
+	}
+	if (startIndex < 0) return null;
+	for (let i = startIndex; i < history.length - 1; i++) {
+		const seconds = Math.floor((timestamps[i + 1] - timestamps[i]) / 1_000);
+		switch (history[i].status) {
+			case "IN_PROGRESS":
+				measuredActive += seconds;
+				break;
+			case "BLOCKED": measuredBlocked += seconds; break;
+			case "IN_REVIEW": measuredReview += seconds; break;
+			case "TODO": break; // The remainder is the known waiting interval.
+			default: return null;
 		}
 	}
 	const elapsed = Math.floor((end - start) / 1_000);
-	if (active !== measuredActive || active > elapsed) return null;
-	// The remainder excludes time before the first start; it is not a staff productivity score.
-	return { end, active, elapsed, waiting: elapsed - active };
+	if (active !== measuredActive || active > elapsed || measuredBlocked + measuredReview > elapsed - active) return null;
+	// Waiting is only TODO time here. Review and blocked intervals are reported separately.
+	return { end, active, elapsed, waiting: elapsed - active - measuredBlocked - measuredReview, blocked: measuredBlocked, review: measuredReview };
 }
 
 function percentiles(samples: number[]) {
@@ -344,6 +358,8 @@ export function summarizeOperationalTasks(
 			elapsedSeconds: percentiles(samples.map((sample) => sample.elapsed)),
 			activeSeconds: percentiles(samples.map((sample) => sample.active)),
 			waitingSeconds: percentiles(samples.map((sample) => sample.waiting)),
+			blockedSeconds: percentiles(samples.map((sample) => sample.blocked)),
+			reviewSeconds: percentiles(samples.map((sample) => sample.review)),
 		},
 	};
 }

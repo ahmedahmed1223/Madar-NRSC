@@ -13,6 +13,7 @@ import { createScheduledBulletins, publishDueScheduledNews } from './scheduler';
 import { changeBus } from './sync';
 import { SYNC_RECEIPT_PREFIX } from './syncReceipts';
 import { runTaskScheduling } from './taskScheduling';
+import { taskAutomationReceiptPrefix } from './taskAutomationRuntimeWorker';
 import { removeUpload } from './uploads';
 import { sendDueWorkReminders } from './workReminders';
 
@@ -42,6 +43,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
         db.pruneExpiringMetadata(AI_COPILOT_REQUEST_PREFIX, now);
         db.pruneExpiringMetadata(AI_BUDGET_NOTIFICATION_RECEIPT_PREFIX, now);
         db.pruneExpiringMetadata(EPISODE_QUESTION_IMPORT_PREFIX, now);
+        db.pruneExpiringMetadata(taskAutomationReceiptPrefix, now);
         if (db.engine === 'postgresql') db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, now);
       });
       // Attachments may be sent while housekeeping runs. Select and remove each batch under the same lock.

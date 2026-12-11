@@ -6,6 +6,7 @@ import { sessionMiddleware } from '../../src/server/auth';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
 import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
 import { aiWorkspaceMemoryRouter } from '../../src/server/aiWorkspace/memory';
+import { aiWorkspaceSharedMemoryRouter } from '../../src/server/aiWorkspace/sharedMemory';
 import { aiWorkspaceProjectsRouter } from '../../src/server/aiWorkspace/projects';
 import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
 import type { LocalChatEvent } from '../../src/server/aiWorkspace/localChat';
@@ -78,6 +79,7 @@ async function runScenario(server: Fixture) {
   const editorCookie = await loginCookie(server, 'editor@akhbar.tv');
   const viewerCookie = await loginCookie(server, 'presenter@akhbar.tv');
   const outsiderCookie = await loginCookie(server, 'media@akhbar.tv');
+  const adminCookie = await loginCookie(server, 'admin@akhbar.tv');
 
   let app: Express;
   const captured: Array<{ model: string; messages: Array<{ role: string; content: string }> }> = [];
@@ -108,6 +110,7 @@ async function runScenario(server: Fixture) {
   app.use(base, aiWorkspaceProjectsRouter(server.db));
   app.use(base, aiWorkspaceThreadsRouter(server.db));
   app.use(base, aiWorkspaceMemoryRouter(server.db));
+  app.use(base, aiWorkspaceSharedMemoryRouter(server.db));
   app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, { transport: fakeTransport as never, cloudDisabled: () => true }));
   app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (error instanceof BusinessWriteError) { res.status(error.status).json({ success: false, error: error.message, code: error.code }); return; }
@@ -118,6 +121,7 @@ async function runScenario(server: Fixture) {
   const editor = actor(app, editorCookie);
   const viewer = actor(app, viewerCookie);
   const outsider = actor(app, outsiderCookie);
+  const admin = actor(app, adminCookie);
   const availability = await owner.get(base + '/generation');
   expect(availability.status).toBe(200);
   expect(availability.body.data).toMatchObject({ enabled: false, allowedModels: [], defaultModel: null });
@@ -149,6 +153,9 @@ async function runScenario(server: Fixture) {
   const memory = await editor.post(base + '/memory').send({ version: 0, requestId: randomUUID(),
     title: 'تفضيل خاص', text: 'يفضّل المستخدم إجابات موجزة.' });
   expect(memory.status).toBe(201);
+  const sharedText = 'تُكتب أسماء المؤسسات كاملة في أول ذكر.';
+  const shared = await admin.post(base + '/shared-memory/institution').send({ version: 0, key: 'تحرير', text: sharedText });
+  expect(shared.status).toBe(201);
   const projectQuery = `?project=${encodeURIComponent(projectId)}`;
   const threadResponse = await editor.post(base + '/threads' + projectQuery).send({ requestId: randomUUID(), title: 'خطة الحلقة' });
   expect(threadResponse.status).toBe(201);
@@ -176,15 +183,17 @@ async function runScenario(server: Fixture) {
   expect(firstMessages[0]?.content).toContain('يفضّل المستخدم إجابات موجزة.');
   expect(firstMessages[0]?.content).toContain('مقتطف منشور من النشرة التجريبية.');
   expect(firstMessages[0]?.content).toContain('اختصاص المساعد لهذا الطلب');
+  expect(firstMessages[0]?.content).not.toContain(sharedText);
   expect(firstMessages.at(-1)).toEqual({ role: 'user', content: firstText });
 
   const secondKey = requestKey();
-  const second = await editor.post(generatePath).send({ requestKey: secondKey, model, text: 'تابع من الافتتاحية.', useMemory: true });
+  const second = await editor.post(generatePath).send({ requestKey: secondKey, model, text: 'تابع من الافتتاحية.', useMemory: true, useSharedMemory: true });
   expect(second.status).toBe(200);
   const secondMessages = captured.at(-1)!.messages;
   expect(secondMessages.some(message => message.role === 'user' && message.content === firstText)).toBe(true);
   expect(secondMessages.some(message => message.role === 'assistant' && message.content === 'رد مصطنع 1')).toBe(true);
   expect(secondMessages[0]?.content).toContain('يفضّل المستخدم إجابات موجزة.');
+  expect(secondMessages[0]?.content).toContain(sharedText);
 
   const priorStarts = chatStarts;
   const replay = await editor.post(generatePath).send({ requestKey: firstKey, model, text: firstText, useMemory: true, evidence,
@@ -216,6 +225,8 @@ async function runScenario(server: Fixture) {
   expect(temporary.status).toBe(200);
   expect(captured.at(-1)?.messages.at(-1)).toEqual({ role: 'user', content: temporaryText });
   expect(captured.at(-1)?.messages[0]?.content).not.toContain('يفضّل المستخدم إجابات موجزة.');
+  expect(captured.at(-1)?.messages[0]?.content).not.toContain(sharedText);
+  expect((await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'ممنوع', useSharedMemory: true })).status).toBe(400);
   expect(server.db.listMetadataWithPrefix('aiWorkspace:turnIndex:')).toHaveLength(journalCountBeforeTemporary);
   const temporaryAgain = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model,
     text: 'تابع من السؤال السابق.', temporaryHistory: [{ role: 'user', text: temporaryText }, { role: 'assistant', text: 'إجابة مؤقتة سابقة' }] });

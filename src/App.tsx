@@ -13,7 +13,7 @@ import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
 import { WorkspaceRecordTabs } from './components/layout/WorkspaceRecordTabs';
 import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
-import { isWorkspaceRecord, workspaceRecordKey, type WorkspaceRecord } from './services/workspaceRecords';
+import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
 import { newsDraftKey } from './shared/newsDraftKey';
 import type { WorkspaceNewsEditor } from './views/NewsEditorView';
 import { PrintPreviewHost } from './components/common/PrintPreview';
@@ -1022,7 +1022,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const activeProgram = selectedProgramId ? programs.find((p) => p.id === selectedProgramId) : programs[0];
 
   // Deep-linked records can arrive after navigation, e.g. via loadReferences().
-  useLiveData(['bulletins', 'productionCards']);
+  useLiveData(['bulletins', 'productionCards', 'stories']);
   const recentRoute = screenAllowed ? recentRefForScreen(activeNav,
     activeNav === 'news-editor' ? editorNewsItem?.id : activeNav === 'episode-workspace' ? activeEpisode?.id :
       activeNav === 'program-detail' ? selectedProgramId : activeNav === 'bulletins' ? activeBulletinId : focusId) : null;
@@ -1035,14 +1035,22 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, [recentAuthorized, recentKind, recentId, currentUser.id, draftDatabase]);
 
   const activeRecord: WorkspaceRecord | undefined =
-    activeNav === 'news-editor' && editorNewsItem ? { kind: 'news', id: editorNewsItem.id }
-      : activeNav === 'tasks' && (taskWorkspaceId || focusId) ? { kind: 'task', id: (taskWorkspaceId || focusId)! } : undefined;
+    activeNav === 'tasks' && taskWorkspaceId ? { kind: 'task', id: taskWorkspaceId }
+      : isWorkspaceRecord(recentRoute) ? recentRoute : undefined;
   const activeRecordKey = activeRecord && workspaceRecordKey(activeRecord);
   const canOpenWorkspaceNews = RbacService.canOpenScreen(currentUser, 'news') && RbacService.canOpenScreen(currentUser, 'news-editor');
   const canOpenWorkspaceTasks = RbacService.canOpenScreen(currentUser, 'tasks');
-  const showWorkspaceTabs = (canOpenWorkspaceNews || canOpenWorkspaceTasks) &&
+  const workspaceAccess: Record<WorkspaceRecord['kind'], boolean> = {
+    news: canOpenWorkspaceNews, task: canOpenWorkspaceTasks,
+    story: RbacService.canOpenScreen(currentUser, 'stories'),
+    program: RbacService.canOpenScreen(currentUser, 'programs') && RbacService.canOpenScreen(currentUser, 'program-detail'),
+    episode: RbacService.canOpenScreen(currentUser, 'episodes') && RbacService.canOpenScreen(currentUser, 'episode-workspace'),
+    bulletin: RbacService.canOpenScreen(currentUser, 'bulletins'),
+    card: RbacService.canOpenScreen(currentUser, 'cards'),
+  };
+  const showWorkspaceTabs = Object.values(workspaceAccess).some(Boolean) &&
     !['on-air', 'studio-screen', 'wallboard'].includes(activeNav);
-  const canOpenWorkspaceRecord = ({ kind }: WorkspaceRecord) => kind === 'news' ? canOpenWorkspaceNews : canOpenWorkspaceTasks;
+  const canOpenWorkspaceRecord = ({ kind }: WorkspaceRecord) => workspaceAccess[kind];
   const hasRecordDraft = (ref: WorkspaceRecord) => {
     if (ref.kind !== 'news' || !draftDatabase) return false;
     try { return !!localStorage.getItem(newsDraftKey(currentUser.id, ref.id, undefined, draftDatabase)); } catch { return false; }
@@ -1078,7 +1086,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (!canOpenWorkspaceRecord(ref) || activeRecordKey === workspaceRecordKey(ref)) return;
     if (recordEditor.current && !recordEditor.current.prepareSwitch()) return;
     const currentRoute = routePathRef.current;
-    const path = `/${ref.kind === 'news' ? 'news' : 'tasks'}/${encodeURIComponent(ref.id)}`;
+    const path = workspaceRecordPath(ref);
     const result = await workspace.open(ref, () => routePathRef.current === currentRoute, () => {
       setMobileWorkspaceTabsOpen(false);
       openLinkRef.current(path);
@@ -1098,10 +1106,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         if (ref.kind === 'news') {
           setSelectedNewsItem(null);
           setActiveNav(newsReturnDesk);
-        } else {
+        } else if (ref.kind === 'task') {
           taskWorkspaceCloser.current?.();
           setTaskWorkspaceId(null);
           setFocusId(null);
+        } else {
+          openLinkRef.current('/' + workspaceRecordKinds[ref.kind].list);
         }
       };
       if (ref.kind === 'news') recordEditor.current?.requestClose(finish);
@@ -1238,7 +1248,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
             {activeNav === 'dashboard' &&
-              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')} />}
+              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')}
+                showManagementSuggestion={Boolean(currentUser.stationId) && RbacService.hasPermission(currentUser, 'workload.view_all')} />}
             {canUseNewsWorkspace && draftDatabase && (activeNav === 'news' || activeNav === 'breaking' ||
               (activeNav === 'news-editor' && !reviewQueueIds.length && !newsSeed)) &&
               (workspaceDrafts.length > 0 || hasLegacyNewsDraft) && (
@@ -1778,7 +1789,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             programId={activeNav === 'program-detail' ? selectedProgramId : null}
             episodeId={['episode-workspace', 'episode-detail', 'rundown'].includes(activeNav) ? selectedEpisodeId : null}
             canOpenNewsroom={RbacService.canOpenScreen(currentUser, 'news-preparation')}
-            canOpenProgrammes={RbacService.canOpenScreen(currentUser, 'programmes-preparation')} />
+            canOpenProgrammes={RbacService.canOpenScreen(currentUser, 'programmes-preparation')}
+            canOpenArchive={RbacService.canOpenScreen(currentUser, 'media-archive')} />
         </Suspense>
       )}
       {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} toolbarSlot={notesToolbarSlot} />}

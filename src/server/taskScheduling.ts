@@ -12,6 +12,8 @@ import { moduleAllowedForUser } from "./moduleAccess";
 import { writeNotification } from "./notifications";
 import { canRead } from "./policy";
 import { changeBus, SyncService } from "./sync";
+import { readTaskAutomationPolicy, taskAutomationPublicationActive } from "./taskAutomationRuntimePolicy";
+import { drainTaskAutomation, enqueueDueTaskAutomation } from "./taskAutomationRuntimeWorker";
 import {
 	isTaskEscalationRecipient,
 	taskEscalationContext,
@@ -30,6 +32,9 @@ export function runTaskScheduling(
 	let escalated = 0;
 	db.transaction(() => {
 		const settings = db.getRow("settings", "singleton")?.d;
+		const deadlineRules = readTaskAutomationPolicy(db).publications.filter(rule =>
+			rule.rule.event === "task.deadline_passed" && taskAutomationPublicationActive(rule, now.getTime())
+		);
 		const departments = departmentsOf(settings);
 		const users = db
 			.listCollection("users")
@@ -121,6 +126,7 @@ export function runTaskScheduling(
 				}
 			}
 
+			if (deadlineRules.length) enqueueDueTaskAutomation(db, task, deadlineRules, now);
 			const deadline = Date.parse(task.dueDate || "");
 			if (
 				!Number.isFinite(deadline) ||
@@ -171,7 +177,8 @@ export function runTaskScheduling(
 			}
 		}
 	});
-	if (created || escalated)
+	const automated = drainTaskAutomation(db, now);
+	if (created || escalated || automated)
 		db.afterCommit(() => changeBus.emit("rev", db.currentRev()));
 	return { created, escalated };
 }

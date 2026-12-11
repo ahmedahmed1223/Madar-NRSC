@@ -16,6 +16,7 @@ const requestSchema = z.strictObject({
 	newsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	compareNewsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	taskId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	episodeId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	templateId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 });
 
@@ -108,7 +109,7 @@ export function assistantReadRouter(
 	db: NewsroomDatabase,
 	sync: Pick<
 		SyncService,
-		"collectionPage" | "collectionContext" | "collectionReferences"
+		"collectionPage" | "collectionContext" | "collectionReferences" | "operationalTaskSummary"
 	>,
 	classifiedPreviewEnabled = false,
 ) {

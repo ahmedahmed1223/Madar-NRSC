@@ -466,6 +466,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'HIGH',
   },
   {
+    code: 'tasks.manage_automation',
+    nameAr: 'إدارة أتمتة المهام',
+    nameEn: 'Manage Task Automation',
+    description: 'اعتماد إصدار من قاعدة تنبيهات المهام ومتابعة تنفيذها ضمن نطاق المحطة أو القسم',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'tasks.create_assign',
     nameAr: 'إنشاء وتعيين مهام للآخرين',
     nameEn: 'Create & Assign Tasks',

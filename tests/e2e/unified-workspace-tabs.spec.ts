@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { enterWorkspace, openNav, signIn } from './helpers';
+import { enterWorkspace, leaveEditors, openNav, signIn } from './helpers';
 
 test('workspace tabs reuse records, guard unsaved closing, and restore account-scoped references only', async ({ browser }) => {
   const owner = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -131,6 +131,7 @@ test('workspace tabs reuse records, guard unsaved closing, and restore account-s
       await expect(restored.getByText('تم تحديث الخبر على الخادم.', { exact: false })).toBeVisible();
       await restored.getByRole('button', { name: 'قارن النصين', exact: true }).click();
       await expect(restored.locator('ins').filter({ hasText: localTitle })).toBeVisible();
+      await leaveEditors(restored);
     } finally { await reopened.close(); }
 
     const other = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
@@ -145,4 +146,30 @@ test('workspace tabs reuse records, guard unsaved closing, and restore account-s
     if (page.isClosed()) await page.context().close();
     else await owner.close();
   }
+});
+
+test('workspace tabs reopen scoped programmes, episodes and bulletins', async ({ browser }) => {
+  const owner = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const { page } = owner;
+    const bar = page.getByRole('navigation', { name: 'تبويبات مساحة العمل' });
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const references = [
+      { list: 'programs', data: collections.programs.find((row: { d: { name?: string } }) => row.d?.name), title: 'name' },
+      { list: 'episodes', data: collections.episodes.find((row: { d: { title?: string } }) => row.d?.title), title: 'title' },
+      { list: 'bulletins', data: collections.bulletins.find((row: { d: { title?: string } }) => row.d?.title), title: 'title' },
+    ];
+    for (const ref of references) {
+      expect(ref.data).toBeDefined();
+      await page.goto('/' + ref.list + '/' + encodeURIComponent(ref.data.id));
+      await expect(bar.getByRole('button', { name: ref.data.d[ref.title], exact: true })).toHaveAttribute('aria-current', 'page');
+    }
+    const episode = references[1];
+    const button = bar.getByRole('button', { name: episode.data.d.title, exact: true });
+    await button.click();
+    await expect(page).toHaveURL(new RegExp('/episodes/' + episode.data.id + '$'));
+    await bar.getByRole('button', { name: 'إغلاق تبويب ' + episode.data.d.title, exact: true }).click();
+    await expect(page).toHaveURL(/\/episodes$/);
+    await expect(button).toHaveCount(0);
+  } finally { await owner.close(); }
 });
