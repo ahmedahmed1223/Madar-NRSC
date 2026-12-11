@@ -231,8 +231,8 @@ export async function repairDriveDestinationRoot(d: MediaDestination, db: Newsro
 
 export async function prepareDestinationUploadFolder(d: MediaDestination, folder: string, db: NewsroomDatabase) {
   if (d.remote.startsWith(nativeStoragePrefix)) return prepareNativeDestinationFolder(db, d, folder);
-  // Verify the configured root before creating the automatic subfolder.
-  await run(['lsjson', destinationRemotePath(d, ''), '--no-mimetype']);
+  const root = JSON.parse(await run(['lsjson', destinationRemotePath(d, ''), '--stat', '--no-mimetype'])) as { IsDir?: boolean } | null;
+  if (root?.IsDir !== true) throw new UploadError(404, 'مجلد وجهة التخزين غير متاح.');
   await run(['mkdir', destinationRemotePath(d, folder)]);
 }
 

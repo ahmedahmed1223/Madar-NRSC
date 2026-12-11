@@ -4,10 +4,11 @@ import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { destinationBinding, pollMediaDestinations } from '../../src/server/mediaDestinations';
+import { destinationBinding, pollMediaDestinations, prepareDestinationUploadFolder } from '../../src/server/mediaDestinations';
 
 const fixture = vi.hoisted(() => ({
   files: new Map<string, { Name: string; IsDir: boolean; Size: number; ModTime: string }[]>(),
+  stats: new Map<string, boolean | null>(),
   transfers: [] as string[][],
   uploaded: new Map<string, Buffer>(),
   altered: false,
@@ -24,6 +25,12 @@ vi.mock(import('node:child_process'), async original => {
       if (fixture.unavailable) { done(new Error('transport unavailable'), ''); return; }
       if (args[0] === 'listremotes') {
         done(null, 'drive-news: drive newsroom\n' + 'drive-archive: drive archive\n' + 'dropbox-a: dropbox\n' + 'ftp-office: ftp\n' + 'private-disk: local\n');
+        return;
+      }
+      if (args[0] === 'lsjson' && args.includes('--stat')) {
+        const isDir = fixture.stats.has(args[1]) ? fixture.stats.get(args[1]) : true;
+        if (isDir === null) done(new Error('directory not found'), '');
+        else done(null, JSON.stringify({ IsDir: isDir }));
         return;
       }
       if (args[0] === 'copyto' && !/^[A-Za-z0-9_-]+:[^\\]/.test(args[1])) {
@@ -183,6 +190,7 @@ it('uses the permitted station and preserves explicit folders on a shared Drive 
     const automatic = await upload('');
     const automaticPath = automatic.receipt.storageLocation.path as string;
     expect(automaticPath).toMatch(/^Shared\/Dated\/beirut\/\d{4}\/\d{2}\/\d{2}\/.+-coverage\.mp4$/);
+    expect(automatic.transfers[0]).toContain('--stat');
     expect(automatic.transfers.map(args => [args[0], args[0] === 'copyto' ? args[2] : args[1]])).toEqual([
       ['lsjson', 'drive-news:Shared/Dated'],
       ['mkdir', 'drive-news:' + automaticPath.slice(0, automaticPath.lastIndexOf('/'))],
@@ -194,6 +202,24 @@ it('uses the permitted station and preserves explicit folders on a shared Drive 
   } finally {
     await admin.delete(config + '/' + id).set(headers).expect(200);
     server.db.writeRow('users', account.id, account.d, account.p, null);
+  }
+});
+
+it('rejects a file or missing rclone root before attempting to create a dated folder', async () => {
+  const destination = { ...remote('drive-news', 'gdrive', 'main', true), provider: 'gdrive' as const, root: 'Invalid' };
+  const target = 'drive-news:Invalid';
+  try {
+    for (const [isDir, status] of [[false, 404], [null, 502]] as const) {
+      fixture.stats.set(target, isDir);
+      const before = fixture.transfers.length;
+      await expect(prepareDestinationUploadFolder(destination, 'main/2026/12/11', server.db)).rejects.toMatchObject({ status });
+      const [stat] = fixture.transfers.slice(before);
+      expect(stat?.slice(0, 2)).toEqual(['lsjson', target]);
+      expect(stat).toContain('--stat');
+      expect(fixture.transfers).toHaveLength(before + 1);
+    }
+  } finally {
+    fixture.stats.delete(target);
   }
 });
 
