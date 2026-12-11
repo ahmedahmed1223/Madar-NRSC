@@ -124,7 +124,8 @@ test('producer has no provider controls or catalog requests', async ({ browser }
 test('the real server advertises the admin catalog only when enabled', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
-    const advertised = process.env.AI_PROVIDER_CATALOG_ENABLED === 'true';
+    const flag = process.env.AI_PROVIDER_CATALOG_ENABLED;
+    const advertised = flag === undefined || flag === '' || ['1','true','yes','on'].includes(flag.toLowerCase());
     const responses: number[] = [];
     page.on('response', response => {
       if (new URL(response.url()).pathname === endpoint) responses.push(response.status());
@@ -202,4 +203,46 @@ test('admin creates and replaces a credential using the local encrypted vault', 
     expect(listed.status()).toBe(200);
     expect(await listed.text()).not.toContain('synthetic-browser');
   } finally { await close(); }
+});
+
+test('admin saves and reloads AI service policy on the real isolated server without a provider request', async ({ browser }) => {
+  test.skip(process.env.E2E_EXTERNAL_SERVER !== 'true' || !process.env.E2E_TEST_DATA_DIR, 'Requires the per-file isolated fixture.');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const service = '/api/v1/admin/ai/service-settings';
+  const originalResponse = await page.request.get(service);
+  expect(originalResponse.ok()).toBe(true);
+  const original = (await originalResponse.json()).data;
+  let outbound = 0;
+  await page.route('**/api/v1/ai/copilot', route => { outbound++; return route.abort(); });
+  await page.route('**/api/v1/admin/ai/providers/*/check', route => { outbound++; return route.abort(); });
+  try {
+    await page.goto('/settings');
+    const panel = page.getByRole('region', { name: 'إعدادات خدمة الذكاء الاصطناعي' });
+    const generation = panel.getByRole('checkbox', { name: 'السماح بطلبات التوليد' });
+    await expect(generation).toBeVisible();
+    await expect(generation).toBeChecked({ checked: original.values.generationEnabled });
+    await generation.setChecked(!original.values.generationEnabled);
+    await panel.getByRole('button', { name: 'مراجعة إعدادات الخدمة' }).click();
+    await expect(panel.getByRole('group', { name: 'تأكيد إعدادات الخدمة' })).toBeVisible();
+    await panel.getByRole('button', { name: 'إلغاء المراجعة' }).click();
+    expect((await (await page.request.get(service)).json()).data.version).toBe(original.version);
+    await panel.getByRole('button', { name: 'مراجعة إعدادات الخدمة' }).click();
+    await panel.getByRole('button', { name: 'تأكيد حفظ إعدادات الخدمة' }).click();
+    await expect(panel.getByRole('status').filter({ hasText: 'حُفظت إعدادات الخدمة' })).toBeVisible();
+    const saved = (await (await page.request.get(service)).json()).data;
+    expect(saved.values).toEqual({ ...original.values, generationEnabled: !original.values.generationEnabled });
+    expect(saved.version).not.toBe(original.version);
+    await page.reload();
+    await expect(generation).toBeChecked({ checked: !original.values.generationEnabled });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(outbound).toBe(0);
+  } finally {
+    try {
+      const current = (await (await page.request.get(service)).json()).data;
+      if (JSON.stringify(current.values) !== JSON.stringify(original.values)) {
+        const restored = await page.request.put(service, { headers: { 'X-NRCS-Client': 'web' }, data: { expectedVersion: current.version, values: original.values } });
+        expect(restored.ok()).toBe(true);
+      }
+    } finally { await close(); }
+  }
 });

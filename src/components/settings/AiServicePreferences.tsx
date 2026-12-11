@@ -1,0 +1,133 @@
+import { useEffect, useId, useState } from 'react';
+import { aiServicePreferencesSchema, aiServiceProviders, aiServiceQuotaScopes, type AiServicePreferences as Preferences } from '../../shared/aiServicePreferences';
+import { ApiError, apiFetch } from '../../services/http';
+
+type Snapshot = { version: string; values: Preferences; saved: boolean; encryptionConfigured: boolean };
+const url = '/api/v1/admin/ai/service-settings';
+const providers = { openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter' };
+const scopes = { organization: 'المؤسسة', station: 'كل محطة', department: 'كل قسم', user: 'كل موظف', role: 'كل دور', feature: 'كل ميزة' };
+const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
+const button = 'min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-bold disabled:opacity-50';
+const toggles = [
+  ['generationEnabled', 'السماح بطلبات التوليد'],
+  ['catalogEnabled', 'إظهار إدارة المزوّدين ومراجع الاتصال'],
+  ['meteringEnabled', 'تسجيل الاستهلاك وعرض الاستخدام الشخصي'],
+  ['reportsEnabled', 'إتاحة تقارير الاستخدام الإدارية والتصدير'],
+  ['requireKnownAttemptCost', 'رفض الطلب إذا تعذّر ضمان تكلفته قبل الإرسال'],
+] as const;
+
+export function AiServicePreferences({ onSaved }: { onSaved: () => void }) {
+  const heading = useId();
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [draft, setDraft] = useState<Preferences>();
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reload, setReload] = useState(0);
+  const [role, setRole] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setSnapshot(undefined); setDraft(undefined); setReview(false); setError('');
+    void apiFetch<{ data: Snapshot }>(url, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) { setSnapshot(data); setDraft(data.values); }
+    }).catch(() => { if (!controller.signal.aborted) setError('تعذّر تحميل إعدادات خدمة الذكاء الاصطناعي.'); });
+    return () => controller.abort();
+  }, [reload]);
+  const change = (next: Preferences) => { setDraft(next); setReview(false); setNotice(''); };
+  const save = async () => {
+    if (!snapshot || !draft || !review || busy) return;
+    const result = aiServicePreferencesSchema.safeParse(draft);
+    if (!result.success) { setError('تحقق من معرّفات النماذج والحصص. يتطلب التقرير الإداري تسجيل الاستهلاك.'); setReview(false); return; }
+    setBusy(true); setError('');
+    try {
+      const { data } = await apiFetch<{ data: Snapshot }>(url, {
+        method: 'PUT', json: { expectedVersion: snapshot.version, values: result.data },
+      });
+      setSnapshot(data); setDraft(data.values); setReview(false); setNotice('حُفظت إعدادات الخدمة. تُطبّق على الطلبات الجديدة دون إعادة تشغيل.');
+      onSaved();
+    } catch (cause) {
+      setReview(false);
+      setError(cause instanceof ApiError ? cause.message : 'تعذّر تأكيد الحفظ. حدّث الإعدادات قبل إعادة المحاولة.');
+    } finally { setBusy(false); }
+  };
+  const dirty = snapshot && draft && JSON.stringify(snapshot.values) !== JSON.stringify(draft);
+  return <section aria-labelledby={heading} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id={heading} className="text-base font-bold text-slate-900">إعدادات خدمة الذكاء الاصطناعي</h2>
+      <button type="button" className={button} disabled={busy} onClick={() => { setNotice(''); setReload(n => n + 1); }}>تحديث الإعدادات</button>
+    </div>
+    <p className="text-sm text-slate-600">تُدار إعدادات الخدمة من مدار؛ لا يبدأ اتصال خارجي تلقائيًا عند فتح الصفحة أو حفظها. تبقى المفاتيح في خزنة الأسرار.</p>
+    {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
+    {notice && <p role="status" className="text-sm font-bold text-emerald-700">{notice}</p>}
+    {!draft || !snapshot ? (!error && <p role="status">جارٍ تحميل إعدادات الخدمة…</p>) :
+      <fieldset disabled={busy || review} className="space-y-5">
+        <p className="text-sm text-slate-600">{snapshot.saved ? 'المصدر: إعدادات مدار المحفوظة' : 'المصدر: القيم الحالية على الخادم؛ احفظها لتصبح إعدادات مدار.'}</p>
+        {!snapshot.encryptionConfigured && <p role="status" className="rounded-lg border border-amber-300 p-3 text-sm text-amber-800">خزنة المفاتيح تحتاج مفتاح التشفير الدائم على الخادم. لا تُحفظ مفاتيح API بدون تشفير.</p>}
+        <button type="button" className={button} onClick={() => change({ ...draft, catalogEnabled: true, checks: { openai: true, gemini: true, openrouter: true }, meteringEnabled: true, reportsEnabled: true })}>تفعيل أدوات الإدارة والتقارير الموصى بها</button>
+        <div className="grid gap-2 md:grid-cols-2">
+          {toggles.map(([key, label]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={draft[key]} disabled={key === 'reportsEnabled' && !draft.meteringEnabled}
+              onChange={event => change({ ...draft, [key]: event.target.checked, ...(key === 'meteringEnabled' && !event.target.checked ? { reportsEnabled: false } : {}) })} />
+            {label}
+          </label>)}
+        </div>
+        {!draft.meteringEnabled && <p className="text-sm text-amber-800">عند إيقاف التسجيل، لن تُسجل المحاولات الجديدة في تقرير الاستخدام. تظل حصص الطلبات قائمة.</p>}
+        {draft.requireKnownAttemptCost && <p className="text-sm text-amber-800">المساعد الحالي لا يضمن تكلفة المحاولة المسبقة؛ قد يرفض التوليد عند تفعيل هذا الخيار.</p>}
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm font-bold">المزوّد الافتراضي
+            <select className={field} value={draft.defaultProvider ?? ''} onChange={event => change({ ...draft, defaultProvider: event.target.value as Preferences['defaultProvider'] || null })}>
+              <option value="">تلقائي حسب الاتصال المتاح</option>
+              {aiServiceProviders.map(id => <option key={id} value={id}>{providers[id]}</option>)}
+            </select>
+          </label>
+          {aiServiceProviders.map(id => <div key={id} className="space-y-1">
+            <label className="flex flex-col gap-1 text-sm font-bold">نموذج {providers[id]}
+              <input className={field} dir="ltr" value={draft.models[id]} maxLength={120}
+                onChange={event => change({ ...draft, models: { ...draft.models, [id]: event.target.value } })}/>
+            </label>
+            <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.checks[id]}
+              onChange={event => change({ ...draft, checks: { ...draft.checks, [id]: event.target.checked } })}/> إتاحة فحص اتصال {providers[id]}</label>
+          </div>)}
+        </div>
+        <div className="space-y-2 border-t border-slate-200 pt-4">
+          <h3 className="text-sm font-bold">حصص الطلبات</h3>
+          <label className="block text-sm font-semibold">الحد اليومي لكل حساب<input className={field} type="number" min={0} max={1000000} step={1} value={draft.dailyRequests} onChange={event => change({ ...draft, dailyRequests: Number(event.target.value) })}/></label>
+          <p className="text-xs text-slate-600">الصفر يمنع الطلبات، والحقل الفارغ في حصص النطاق يعني عدم ضبط حد إضافي. هذه حدود عدد الطلبات وليست سقوفًا نقدية.</p>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2 items-center">
+            <span className="text-xs font-bold">النطاق</span><span className="text-xs font-bold">يومي</span><span className="text-xs font-bold">شهري</span>
+            {aiServiceQuotaScopes.map(scope => <div key={scope} className="contents">
+              <span className="text-sm">{scopes[scope]}</span>
+              {(['daily','monthly'] as const).map(period => <input key={period} aria-label={scopes[scope] + (period === 'daily' ? ' يومي' : ' شهري')} className={field} type="number" min={0} max={1000000} step={1} value={draft.scopedRequestLimits[scope]?.[period] ?? ''}
+                onChange={event => {
+                  const next = { ...draft.scopedRequestLimits };
+                  const limit = { ...next[scope] };
+                  if (event.target.value === '') delete limit[period]; else limit[period] = Number(event.target.value);
+                  if (!Object.keys(limit).length) delete next[scope]; else next[scope] = limit;
+                  change({ ...draft, scopedRequestLimits: next });
+                }}/>)}
+            </div>)}
+          </div>
+          <h4 className="text-sm font-bold">حد يومي خاص برمز الدور</h4>
+          {Object.entries(draft.roleLimits).map(([code, limit]) => <div key={code} className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-mono">{code}</span><input aria-label={'حد ' + code} type="number" min={0} max={1000000} step={1} className={field + ' sm:w-32'} value={limit}
+              onChange={event => change({ ...draft, roleLimits: { ...draft.roleLimits, [code]: Number(event.target.value) } })}/>
+            <button type="button" className={button} onClick={() => { const next = { ...draft.roleLimits }; delete next[code]; change({ ...draft, roleLimits: next }); }}>إزالة</button>
+          </div>)}
+          <div className="flex flex-wrap gap-2"><input aria-label="رمز الدور" className={field + ' sm:w-52'} dir="ltr" value={role} maxLength={40} onChange={event => setRole(event.target.value.toUpperCase())}/>
+            <button type="button" className={button} disabled={!/^[A-Z][A-Z0-9_]{0,39}$/.test(role) || Object.hasOwn(draft.roleLimits, role)}
+              onClick={() => { change({ ...draft, roleLimits: { ...draft.roleLimits, [role]: draft.dailyRequests } }); setRole(''); }}>إضافة حد للدور</button>
+          </div>
+        </div>
+        <button type="button" className={button} disabled={!dirty && snapshot.saved} onClick={() => {
+          if (!aiServicePreferencesSchema.safeParse(draft).success) setError('تحقق من النماذج والحصص وإعدادات التقارير.');
+          else { setError(''); setReview(true); }
+        }}>مراجعة إعدادات الخدمة</button>
+      </fieldset>}
+    {review && draft && <div role="group" aria-label="تأكيد إعدادات الخدمة" className="space-y-3 rounded-lg border border-slate-300 p-4">
+      <p className="text-sm">سيُطبّق الإعداد المعروض أعلاه على الطلبات الجديدة لكل المستخدمين المخوّلين. لن يُرسل طلب توليد أو اختبار اتصال عند الحفظ. الطلبات التي وصلت بالفعل إلى المزوّد لا يمكن استرجاعها.</p>
+      <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={() => setReview(false)}>إلغاء المراجعة</button>
+        <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-50" disabled={busy} onClick={() => void save()}>تأكيد حفظ إعدادات الخدمة</button></div>
+    </div>}
+  </section>;
+}

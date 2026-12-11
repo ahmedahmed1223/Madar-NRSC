@@ -158,14 +158,16 @@ export function commitAiUsageExport(db: NewsroomDatabase, work: AiUsageExportCom
   });
 }
 
-export async function runAiUsageExportSchedules(db: NewsroomDatabase, now = Date.now()) {
+export async function runAiUsageExportSchedules(db: NewsroomDatabase, now = Date.now(), enabled = () => true) {
   let completed = 0;
   const schedules = db.listMetadataWithPrefix(schedulePrefix);
   for (const { key, value } of schedules) {
+    if (!enabled()) break;
     const schedule = parseSchedule(value);
     if (!schedule || key !== scheduleKey(schedule.userId) || schedule.databaseId !== db.getMeta('db_id')) continue;
     const authorize = () => db.transaction(() => scheduledAuthority(db, schedule));
     const commit = async (report: AiUsageExportCommit['report']) => {
+      if (!enabled()) return false;
       const input = { userId: schedule.userId, scheduleVersion: schedule.version, databaseId: schedule.databaseId, now, report };
       return db.engine === 'postgresql'
         ? (await db.dispatchBusiness({ job: 'aiUsageExport', input })).result === true

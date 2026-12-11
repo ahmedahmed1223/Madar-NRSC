@@ -87,10 +87,11 @@ export function getAiStatus(config: AppConfig, readyVaultProviders: readonly AiP
     const vaultManaged=managedVaultProviders.includes(id)||Boolean(config.aiCopilotVaultProfiles[id]);
     return vaultManaged?readyVaultProviders.includes(id):readyVaultProviders.includes(id)||Boolean(config[id].apiKey);
   }).map(id => ({ id, model: config[id].model }));
+  const preferred = config.defaultAiProvider ?? providers[0]?.id ?? null;
   return {
     configured: providers.length > 0,
-    model: config[config.defaultAiProvider ?? 'gemini'].model,
-    defaultProvider: providers.some(item => item.id === config.defaultAiProvider) ? config.defaultAiProvider : null,
+    model: config[preferred ?? 'gemini'].model,
+    defaultProvider: providers.some(item => item.id === preferred) ? preferred : null,
     providers,
   };
 }
