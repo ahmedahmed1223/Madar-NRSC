@@ -79,6 +79,7 @@ import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import type { MediaProjectDraftSession } from './views/MediaProjectsView';
+const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceHost'));
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaStorageView = lazy(() => import('./views/MediaStorageView').then(module => ({ default: module.MediaStorageView })));
@@ -1402,7 +1403,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               <EditorialArchivePanel key={editorOwner} available={RbacService.canOpenScreen(currentUser, 'media-archive')}>
               <NewsEditorView
                 key={editorOwner}
-                recordWorkspace={editorNewsItem ? recordEditor : undefined}
+                recordWorkspace={recordEditor}
                 recordDatabaseId={draftDatabase ?? undefined}
                 workspaceDraftId={workspaceDraftId}
                 onWorkspaceSave={workspaceDraftId ? handleWorkspaceSave : undefined}
@@ -1765,6 +1766,21 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       </div>
 
       <TourHost currentUser={currentUser} />
+      {workspaceScope && draftDatabase && dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true && (
+        <Suspense fallback={null}>
+          <AiWorkspaceHost key={workspaceScope} userId={currentUser.id} entryScope={workspaceScope} databaseId={draftDatabase}
+            screen={activeNav} onNavigate={openLink}
+            onUseOutput={activeNav === 'news-editor' ? (text) => {
+              const accepted = recordEditor.current?.previewAiInsertion(text) ?? false;
+              if (!accepted) addToast({ type: 'warning', title: 'يتعذّر معاينة الإدراج', message: 'تحقق من صلاحية التحرير وقفل الخبر ومن طول الرد.' });
+              return accepted;
+            } : undefined}
+            programId={activeNav === 'program-detail' ? selectedProgramId : null}
+            episodeId={['episode-workspace', 'episode-detail', 'rundown'].includes(activeNav) ? selectedEpisodeId : null}
+            canOpenNewsroom={RbacService.canOpenScreen(currentUser, 'news-preparation')}
+            canOpenProgrammes={RbacService.canOpenScreen(currentUser, 'programmes-preparation')} />
+        </Suspense>
+      )}
       {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} toolbarSlot={notesToolbarSlot} />}
       {setupOpen && RbacService.hasPermission(currentUser, 'system.settings') && (
         <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />

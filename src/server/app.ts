@@ -10,6 +10,13 @@ import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { episodeResearchRouter } from './episodeResearch';
 import { publishedStudioEvidenceSelection, resolvePublishedStudioEvidence, studioEvidenceRouter } from './studioEvidenceRouter';
+import { aiWorkspaceGenerationRouter } from './aiWorkspace/generation';
+import { aiWorkspaceLocalSettingsRouter } from './aiWorkspace/localSettings';
+import { aiWorkspaceMemoryRouter } from './aiWorkspace/memory';
+import { aiWorkspaceProjectReferencesRouter } from './aiWorkspace/projectReferences';
+import { aiWorkspaceProjectsRouter } from './aiWorkspace/projects';
+import { aiWorkspaceThreadsRouter } from './aiWorkspace/threads';
+import { createAiDispatchGate, prepareAiAttemptRuntime, withAiAttemptSettlement } from './aiWorkspace/attemptGateway';
 import { aiStudioGovernanceRouter } from './aiStudioGovernanceRouter';
 import { programmeStudioDraftsRouter } from './programmeStudioDrafts';
 import { coverageResearchRouter } from './coverageResearch';
@@ -72,8 +79,7 @@ import { aiServicePreferencesRouter, effectiveAiServiceConfig } from './aiServic
 import { aiPersonalUsageRouter } from './aiPersonalUsageRouter';
 import { aiAdminUsageRouter } from './aiAdminUsageRouter';
 import { AI_USAGE_REPORT_ENDPOINT } from '../shared/aiAdminUsageReport';
-import { prepareCopilotAccounting } from './aiCopilotAccounting';
-import { hasAiMonetaryBudgets, isAiCostCeilingBlocked } from './aiMonetaryBudget';
+import { isAiCostCeilingBlocked } from './aiMonetaryBudget';
 import { aiAttemptCostCeiling } from './aiUsagePricing';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
@@ -699,6 +705,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/episodes', episodeResearchRouter(db));
   app.use('/api/v1/studio', studioEvidenceRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceMemoryRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config));
+  app.use(aiWorkspaceLocalSettingsRouter(db));
   app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));
   app.use('/api/v1/ai-studio/governance', aiStudioGovernanceRouter(db));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
@@ -1389,7 +1401,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           throw aiPolicyChanged();
         }
         if (!active.generationEnabled) throw new HttpError(503, 'أوقف مسؤول النظام التوليد من إعدادات الخدمة.', 'AI_SERVICE_DISABLED');
-        const aiBudget = createAiBudget(db, config.aiUsage);
         const scope = workspace ?? defaultCopilotWorkspace(auth, mode);
         const route = featureRoute(active, scope, mode);
         if (route === null) throw new HttpError(503, 'أوقف مسؤول النظام التوليد لهذه الوظيفة.', 'AI_FEATURE_DISABLED');
@@ -1457,22 +1468,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           if (role === undefined || role !== reservedRole) throw accessChanged();
         };
 
-        const requiresCostBound = config.aiUsage.requireKnownAttemptCost || hasAiMonetaryBudgets(config.aiUsage.monetaryBudgets);
         const modelId = googleGrant?.saved.model ?? route?.model ?? config[selected].model;
-        const accountingRequired = config.aiPersonalUsageSummaryEnabled || requiresCostBound;
         const costUnverified = () => new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
-        const accounting = accountingRequired ? prepareCopilotAccounting(db, {
+        const { accounting, take, canDispatchMonetary } = prepareAiAttemptRuntime(db, config, {
           actorId: actor.userId, stationId: auth.user.stationId ?? null, departmentId: auth.user.departmentId ?? null,
           feature: mode, provider: selected, modelId,
-        }, config.aiUsageTextTariffs, config.aiUsage.monetaryBudgets) : undefined;
+        });
         let staleCredential = false;
         let stalePolicy = false;
-        const { allowed, budget, denial, retryAt } = aiBudget.take(auth.user.id, aiRole(auth), {
+        const { allowed, budget, denial, retryAt } = take(aiRole(auth), {
           requestKey,
           scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
           noticeStation: quotaNoticeStation(auth, config),
-          recordAdmission: accounting?.reserve,
-          reserveMonetary: accounting?.reserveMonetary,
           reauthorize: () => {
             if (!policyCurrent()) {
               stalePolicy = true;
@@ -1515,20 +1522,23 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }
         requireCurrentAccess();
-        const canDispatchMonetary = () => !requiresCostBound || accounting?.canDispatchMonetary() === true;
-        const startAuthorized = (start: (secret: string) => Promise<unknown>, secret: string, checkConnection: () => boolean) =>
-          db.transaction(() => {
-            if (!checkConnection()) throw credentialChanged();
-            if (!policyCurrent(true)) throw aiPolicyChanged();
-            const current = resolveCurrentActor(true);
-            if (!current || aiRole(current) !== reservedRole) throw accessChanged();
-            if (!evidenceCurrent(current)) throw evidenceChanged();
-            if (!canDispatchMonetary()) throw costUnverified();
-            const response = start(secret);
-            void response.catch(() => {});
-            return { response };
-          }).response;
-        const result = await runCopilot(config, {
+        const startAuthorized = createAiDispatchGate({
+          transaction: <T,>(work: () => T) => db.transaction(work),
+          policyCurrent,
+          actorForDispatch: resolveCurrentActor,
+          roleOf: aiRole,
+          expectedRole: () => reservedRole,
+          evidenceCurrent,
+          canDispatchMonetary,
+          errors: {
+            connectionChanged: credentialChanged,
+            policyChanged: aiPolicyChanged,
+            accessChanged,
+            evidenceChanged,
+            costUnverified,
+          },
+        });
+        const result = await withAiAttemptSettlement(accounting, () => runCopilot(config, {
           mode,
           provider: selected,
           tone: text(req.body?.tone),
@@ -1573,13 +1583,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
               return startAuthorized(start, token, () => matchesGoogle(true));
             },
           } : undefined,
-        }).then(async result => {
-          await accounting?.finish({ success: true, empty: 'suggestions' in result && result.suggestions.length === 0 });
-          return result;
-        }, async error => {
-          await accounting?.finish({ success: false, error });
-          throw error;
-        });
+        }), result => 'suggestions' in result && result.suggestions.length === 0);
         res.setHeader('Cache-Control', 'no-store');
         requireCurrentAccess();
         if (!matchesGoogle()) throw credentialChanged();

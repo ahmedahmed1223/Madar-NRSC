@@ -1,0 +1,47 @@
+.aiw-restore {
+  position: fixed;
+  z-index: 67;
+  inset-inline-end: 1rem;
+  inset-block-end: 1rem;
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  border: 1px solid var(--color-slate-300);
+  border-radius: .5rem;
+  background: var(--color-slate-50);
+  color: var(--color-blue-800);
+}
+.aiw-restore:focus-visible {
+  outline: 2px solid var(--color-blue-600);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .aiw-restore { inset-block-end: calc(4.5rem + env(safe-area-inset-bottom)); }
+}
+
+
+.aiw-generation-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .5rem 1rem;
+  min-inline-size: 0;
+  font-size: .8125rem;
+}
+.aiw-generation-options label { display: grid; gap: .25rem; min-inline-size: 0; }
+.aiw-generation-options select {
+  max-inline-size: min(16rem, 70vw);
+  min-block-size: 2.75rem;
+  padding-inline: .625rem;
+  border: 1px solid var(--color-slate-300);
+  border-radius: .375rem;
+  background: var(--color-slate-50);
+  color: var(--color-slate-900);
+}
+.aiw-generation-options .aiw-option-check {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 2.75rem;
+}

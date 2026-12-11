@@ -7,6 +7,7 @@ export const MODULE_LABELS = {
   bulletins: 'النشرات', tasks: 'المهام', requests: 'طلبات الأقسام', personalTasks: 'المهام الشخصية',
   media: 'مكتبة الوسائط', messaging: 'المراسلات', planning: 'التخطيط والمناوبات', reports: 'التقارير',
   editorialAi: 'المساعد التحريري للأخبار', programmeAi: 'مساعد إعداد البرامج', transcription: 'تفريغ الوسائط',
+  aiWorkspace: 'مساحة الذكاء الاصطناعي',
 } as const;
 export type ModuleId = keyof typeof MODULE_LABELS;
 export const MODULE_IDS = Object.keys(MODULE_LABELS) as ModuleId[];
@@ -34,7 +35,7 @@ export function moduleSubject(user: { id: string; stationId?: string | null; dep
 export const MODULE_UNAVAILABLE = 'هذه الوحدة غير متاحة لهذا الحساب';
 
 export function moduleRule(settings: ModuleAccessSettings | undefined, id: ModuleId): ModuleRule {
-  return settings?.[id] ?? { mode: 'everyone' };
+  return settings?.[id] ?? { mode: id === 'aiWorkspace' ? 'disabled' : 'everyone' };
 }
 
 const audienceKeys = {
