@@ -20,7 +20,8 @@ test('rejected save-and-close preserves the edited text and local recovery draft
   await page.getByRole('button', { name: 'حفظ وإغلاق', exact: true }).click();
   await expect(page.getByRole('button', { name: 'حفظ وإغلاق', exact: true })).toBeEnabled();
   await expect(page.locator('#news-headline-input')).toHaveValue(headline);
-  const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'), `nrcs_draft_${me.user.id}_${id}`);
+  const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'),
+    'nrcs_record_draft:' + JSON.stringify([data.dbId, me.user.id, id]));
   expect(draft.title).toBe(headline);
   await page.unroute('**/api/v1/data/sync');
   await close();

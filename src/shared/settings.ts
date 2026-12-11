@@ -12,6 +12,7 @@ import { editorialPublishingError } from './editorialStylebook';
 import { moduleAccessError } from './moduleAccess';
 import { isColorPalette } from './appearancePalette';
 import { trashRetentionError } from './trash';
+import { isMessageChangeMinutes } from './chat';
 import { contributorDropLinkSettingsError } from './contributorDropLinkSettings';
 
 export const INITIAL_SETTINGS: SystemSettings = {
@@ -33,6 +34,9 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
   if (retentionError) return retentionError;
   const linkError = contributorDropLinkSettingsError(settings);
   if (linkError) return linkError;
+  if (settings.messageChangeMinutes !== undefined && !isMessageChangeMinutes(settings.messageChangeMinutes)) {
+    return 'مهلة تعديل وحذف الرسائل عدد صحيح بين 0 و1440 دقيقة';
+  }
   if (settings.colorPalette !== undefined && !isColorPalette(settings.colorPalette)) return 'لوحة الألوان غير معروفة';
   const modulesError = moduleAccessError(settings.moduleAccess);
   if (modulesError) return modulesError;

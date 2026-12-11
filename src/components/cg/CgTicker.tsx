@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ListChecks, ListOrdered, Pause, Pencil, RefreshCw, Timer, Trash2, Undo2 } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import { ListChecks, ListOrdered, ListPlus, Pause, Pencil, RefreshCw, Timer, Trash2, Undo2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { normalizeArabic } from '../../shared/search';
@@ -12,6 +12,7 @@ import { SelectionCheckbox } from '../common/SelectionCheckbox';
 export interface Draft {
   items: string[]; revision: string; canManage: boolean; canRemove: boolean; canClear: boolean;
   scheduledAt?: string; sharedDraftKey?: string; rowKeys?: string[]; maxItems?: number;
+  canInsert?: boolean;
   paused?: { items: string[]; offset: number; page: number; pageCount: number; total: number };
 }
 export interface TickerState {
@@ -19,7 +20,7 @@ export interface TickerState {
   lock?: { revision?: string; canRequest: boolean; canForce: boolean; response?: string; requester?: string; waiting?: boolean; expiresAt?: string };
   conflict?: { review: string; items: string[] }; canRestore: boolean; canPullSheet: boolean;
 }
-type Edit = { index?: number; text: string; revision: string; review?: string };
+type Edit = { index?: number; beforeIndex?: number; text: string; revision: string; review?: string };
 type Move = { revision: string; index: number; position: string; text: string };
 type Publication = { revision: string; items: string[]; conflict?: TickerState['conflict']; scheduledAt?: string };
 const draftState: Record<string, string> = { open: 'مسودة متاحة للتسليم', locked: 'المسودة قيد التحرير', shared: 'مسودة مشتركة', available: 'لا توجد مسودة نشطة' };
@@ -58,14 +59,18 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   const draftPageCount = Math.max(1, Math.ceil(draftRows.length / draftPageSize));
   const visibleDraftPage = Math.min(draftPage, draftPageCount - 1);
   const pageRows = draftRows.slice(visibleDraftPage * draftPageSize, (visibleDraftPage + 1) * draftPageSize);
+  const draftFull = draft?.maxItems !== undefined && draft.items.length >= draft.maxItems;
   const actionsDisabled = command.busy || Boolean(ticker.error || edit || move);
   const destination = move && move.position !== '' ? Number(move.position) - 1 : -1;
   const canMove = !!move && !!draft && manageable && !ticker.error && draft.revision === move.revision &&
     Number.isInteger(destination) && destination >= 0 && destination < draft.items.length && destination !== move.index;
   const readBack = () => Promise.all([ticker.refresh(), published.refresh()]);
-  const perform = (body: object, done?: () => void) => command.run(async () => {
+  const perform = (body: { action: string } & Record<string, unknown>, done?: () => void) => command.run(async () => {
     try {
-      await cgCommand<TickerState>(station.id, '/ticker', body);
+      const saved = await cgCommand<TickerState>(station.id, '/ticker', body);
+      if (body.action === 'insert' && (!draft || !saved?.draft?.revision || saved.draft.revision === body.revision || saved.draft.items.length !== draft.items.length + 1)) {
+        throw new Error('تعذّر تأكيد موضع الخبر. راجع المسودة قبل إعادة المحاولة.');
+      }
       done?.();
     } finally { await ticker.refresh(); }
   });
@@ -120,12 +125,13 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   };
   const closeEditor = () => { setEdit(null); command.clearError(); };
   const canSave = !!edit && editable && !ticker.error && !command.busy &&
-    draft?.revision === edit.revision && !!edit.text.trim();
-  const editor = edit && <CgEditorForm title={edit.index === undefined ? 'إضافة خبر للشريط' : 'تعديل خبر الشريط'}
+    draft?.revision === edit.revision && !!edit.text.trim() &&
+    (edit.beforeIndex === undefined || Boolean(draft.canInsert && !draftFull && edit.beforeIndex < draft.items.length));
+  const editor = edit && <CgEditorForm title={edit.beforeIndex !== undefined ? 'إدراج خبر قبل العنوان ' + (edit.beforeIndex + 1) : edit.index === undefined ? 'إضافة خبر للشريط' : 'تعديل خبر الشريط'}
     onSubmit={event => {
       event.preventDefault();
-      if (canSave) void perform({ action: edit.index === undefined ? 'add' : 'update', text: edit.text.trim(),
-        revision: edit.revision, index: edit.index, review: edit.review }, closeEditor);
+      if (canSave) void perform({ action: edit.beforeIndex !== undefined ? 'insert' : edit.index === undefined ? 'add' : 'update', text: edit.text.trim(),
+        revision: edit.revision, index: edit.index ?? edit.beforeIndex, review: edit.review }, closeEditor);
     }}>
     <CgTextField label="نص الخبر" multiline rows={4} required counter disabled={command.busy}
       maxLength={data?.maxItemLength} value={edit.text} onChange={text => setEdit({ ...edit, text })} />
@@ -144,7 +150,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           <button type="button" className={cgPrimary} disabled={command.busy} onClick={() => void perform({ action: 'start' })}>{data.state === 'open' ? 'تسلّم المسودة' : 'بدء مسودة خاصة'}</button>
           <button type="button" className={cgButton} disabled={command.busy} onClick={() => void perform({ action: 'start_shared' })}>{data.state === 'open' ? 'تسلّم ومشاركة المسودة' : 'بدء مسودة مشتركة'}</button>
         </>}
-        {draft && editable && <button type="button" className={cgPrimary} disabled={actionsDisabled || (draft.maxItems !== undefined && draft.items.length >= draft.maxItems)} onClick={() => { command.clearError(); setEdit({ text: '', revision: draft.revision, review: draft.sharedDraftKey }); }}>إضافة خبر</button>}
+        {draft && editable && <button type="button" className={cgPrimary} disabled={actionsDisabled || draftFull} onClick={() => { command.clearError(); setEdit({ text: '', revision: draft.revision, review: draft.sharedDraftKey }); }}>إضافة خبر</button>}
       </CgTitle>
       <CgError error={ticker.error || (!edit && !review ? command.error : '')} />
       {ticker.pending && <p role="status">جارٍ تحميل مسودة الشريط…</p>}
@@ -171,7 +177,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
         </>}
       </div>}
       {draft && <>
-        {edit && edit.index === undefined && editor}
+        {edit && edit.index === undefined && (edit.beforeIndex === undefined || draft.revision !== edit.revision) && editor}
         {draft.items.length === 0 && <p className="text-sm text-slate-600">المسودة خالية من الأخبار.</p>}
         {deleteNotice && <p role="status">{deleteNotice}</p>}
         {(draft.items.length > 0 || draftSearch) && <div className={cgRow}>
@@ -194,12 +200,17 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
               حذف كل أخبار المسودة ({draft.items.length})
             </button>}
         </>}
-        <ol className="divide-y divide-slate-200">{pageRows.map(({ item, index }) => <li key={draft.rowKeys?.[index] ?? index} className="grid min-w-0 items-center gap-1.5 py-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <ol className="divide-y divide-slate-200">{pageRows.map(({ item, index }) => <Fragment key={draft.rowKeys?.[index] ?? index}>
+          {edit?.beforeIndex === index && edit.revision === draft.revision && <li className="py-2">{editor}</li>}
+          <li className="grid min-w-0 items-center gap-1.5 py-2 lg:grid-cols-[minmax(0,1fr)_auto]">
           <p className="min-w-0 flex-1 break-words"><span className="me-2 font-mono text-xs">{index + 1}</span><bdi>{item}</bdi></p>
           {(editable || manageable) && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
             {editable && <CgIconButton icon={Pencil} label={'تعديل الخبر ' + (index + 1)} tooltip="تعديل الخبر"
               disabled={actionsDisabled || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-expanded={edit?.index === index}
               onClick={() => { command.clearError(); setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey }); }} />}
+            {editable && draft.canInsert && <CgIconButton icon={ListPlus} label={'إدراج قبل خبر الشريط ' + (index + 1)}
+              tooltip="إدراج قبله في ترتيب الشريط" disabled={actionsDisabled || draftFull} aria-expanded={edit?.beforeIndex === index}
+              onClick={() => { command.clearError(); setEdit({ text: '', beforeIndex: index, revision: draft.revision, review: draft.sharedDraftKey }); }} />}
             {manageable && <>
               {draft.canRemove && !draft.scheduledAt && <SelectionCheckbox label={'تحديد خبر المسودة ' + (index + 1)} disabled={actionsDisabled}
                 checked={indices.includes(index)} onChange={checked => selection.setSelected(updateCgSelection(indices, [index], checked))} />}
@@ -215,7 +226,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
             </>}
           </div>}
           {edit?.index === index && <div className="lg:col-span-2">{editor}</div>}
-        </li>)}</ol>
+        </li></Fragment>)}</ol>
         <CgPager page={visibleDraftPage} count={draftPageCount} disabled={actionsDisabled} onPage={setDraftPage} />
         {draft.paused?.total ? <details className="space-y-2 border-t border-slate-200 pt-2">
           <summary className="cursor-pointer font-semibold">الأخبار الموقوفة مؤقتًا ({draft.paused.total})</summary>

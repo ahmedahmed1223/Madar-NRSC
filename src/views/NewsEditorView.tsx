@@ -21,7 +21,8 @@ import { toLocalInputValue, fromLocalInputValue } from '../shared/dates';
 import { RequestFormPage, RequestDraft } from '../components/requests/RequestFormPage';
 import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
 import { apiService } from '../services/api';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useImperativeHandle, type Ref } from 'react';
+import { Modal } from '../components/common/Modal';
 import { useNewsDraftPersistence } from '../hooks/useNewsDraftPersistence';
 import { NewsDraftRecoveryPanel } from '../components/editor/NewsDraftRecoveryPanel';
 import { newsDraftKey } from '../shared/newsDraftKey';
@@ -67,7 +68,14 @@ export type WorkspaceNewsSaveOutcome = { state: 'saved'; item: NewsItem } | { st
 
 type NewsEditorPayload = Partial<NewsItem> & { expectedUpdatedAt?: string };
 
+export type WorkspaceNewsEditor = {
+  prepareSwitch: () => boolean;
+  requestClose: (finish: () => void) => void;
+};
+
 interface NewsEditorViewProps {
+  recordWorkspace?: Ref<WorkspaceNewsEditor>;
+  recordDatabaseId?: string;
   newsItem?: NewsItem | null;
   initialBreaking?: boolean;
   /** Stable identity of a new story tab; omitted for existing stories and explicit legacy recovery. */
@@ -95,6 +103,8 @@ interface NewsEditorViewProps {
 }
 
 export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
+  recordWorkspace,
+  recordDatabaseId,
   newsItem,
   initialBreaking,
   workspaceDraftId,
@@ -203,7 +213,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const standbyDraftDatabase = standaloneFieldDraft ? dataStore.workspaceDatabase(currentUser.id) : null;
   const supportsLocalDraft = !standaloneFieldDraft || !!standbyDraftDatabase;
   const draftKey = newsDraftKey(currentUser.id, newsItem?.id,
-    standaloneFieldDraft ? 'standalone-field-breaking:' + (standbyDraftDatabase || '') : workspaceDraftId);
+    standaloneFieldDraft ? 'standalone-field-breaking:' + (standbyDraftDatabase || '') : workspaceDraftId, recordDatabaseId);
 
   const handleApplyAiChanges = (data: {
     title?: string;
@@ -809,6 +819,21 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const scheduleInvalid = pendingStatus === 'SCHEDULED' && (!scheduleAt || Date.parse(fromLocalInputValue(scheduleAt)) < Date.now());
 
   const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const [workspaceClose, setWorkspaceClose] = useState<{ finish: () => void }>();
+  const stayInWorkspace = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(recordWorkspace, () => ({
+    prepareSwitch: () => {
+      if (savingRef.current || statusSubmitting || workspaceClose) return false;
+      if (!isDirty || persistDraft()) return true;
+      notify({ type: 'warning', title: 'تعذّر حفظ المسودة على الجهاز', message: 'احفظ تعديلات الخبر أو تجاهلها قبل تبديل التبويب.' });
+      return false;
+    },
+    requestClose: finish => {
+      if (savingRef.current || statusSubmitting || workspaceClose) return;
+      if (isDirty || hasEmergencyDraft) setWorkspaceClose({ finish });
+      else finish();
+    },
+  }));
 
   async function discardNewStory() {
     if (newsItem || savingRef.current || statusSubmitting) return;
@@ -978,6 +1003,28 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           تعذر حفظ النسخة المحلية. احفظ تغييراتك قبل تحديث الصفحة أو إغلاقها.
         </p>
       )}
+      <Modal isOpen={!!workspaceClose} onClose={() => { if (!savingRef.current) setWorkspaceClose(undefined); }}
+        title="إغلاق تبويب الخبر" subtitle="توجد تعديلات غير محفوظة في هذا الخبر." initialFocusRef={stayInWorkspace} maxWidth="sm">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={!isDirty || hasEmergencyDraft || saving || !canEditContent || lock.status === 'acquiring'}
+            className="min-h-11 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50"
+            onClick={async () => {
+              if (!workspaceClose || !await saveContent(true)) return;
+              workspaceClose.finish();
+              setWorkspaceClose(undefined);
+            }}>حفظ وإغلاق التبويب</button>
+          <button type="button" ref={stayInWorkspace} disabled={saving} onClick={() => setWorkspaceClose(undefined)}
+            className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold">البقاء</button>
+          <button type="button" disabled={saving} onClick={() => {
+            if (!clearDraft()) {
+              notify({ type: 'error', title: 'تعذّر حذف المسودة المحلية', message: 'بقي التبويب مفتوحًا لمتابعة العمل.' });
+              return;
+            }
+            workspaceClose?.finish();
+            setWorkspaceClose(undefined);
+          }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700">تجاهل التعديلات وإغلاق</button>
+        </div>
+      </Modal>
       {hasEmergencyDraft && (
         <NewsDraftRecoveryPanel
           versionChanged={draftVersionChanged}

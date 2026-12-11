@@ -192,7 +192,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     const seen = ApiService.getChatReads()?.seen ?? {};
     const groups = new Set(ApiService.getConversations().map(group => group.id));
     const unread = ApiService.getMessages().filter(message => {
-      if (message.userId === userId || !message.timestamp) return false;
+      if (message.userId === userId || !message.timestamp || message.removedAt) return false;
       const channel = canonicalMessageChannel(message.channel);
       const parsed = parseChannel(channel);
       return (parsed?.kind !== 'group' || groups.has(parsed.id)) && message.timestamp > (seen[channel] || '');

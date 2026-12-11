@@ -37,7 +37,7 @@ const historyQuery = z.object({
 const previewAction = /(^|[-_])(preview|review|inspect)([-_]|$)|^(previewExit|inspectExit|options|rehearse)$/;
 // These endpoints accept a body without validating an action string; audit their fixed operation instead.
 const fixedAuditAction: Record<string, string> = {
-  '/bulletins/photo': 'upload', '/bulletins/photo-row': 'upload', '/ticker/txt': 'upload',
+  '/bulletins/photo': 'upload', '/bulletins/photo-row': 'upload', '/bulletins/photo-row/insert': 'insert-image', '/ticker/txt': 'upload',
   '/bulletins/scene-images': 'save-image', '/bulletins/management/review': 'review',
   '/bulletins/after-urgent/review': 'review', '/bulletins/management/confirm': 'confirm',
   '/bulletins/after-urgent/confirm': 'confirm', '/output/captures': 'capture',
@@ -80,7 +80,7 @@ const stateFor = (route: string) => {
 const stateReads = new Set(['/urgent/manual', '/urgent/on-air', '/urgent/playback', '/urgent/timing', '/bulletins', '/ticker/published']);
 const uploadType = /^(multipart\/form-data;|(?:text\/plain|application\/octet-stream)(?:;|$))/i;
 const controlStatus = /^\/bulletins\/[a-zA-Z0-9_-]+\/(playback|schedule)$/;
-const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'field', 'revision', 'from', 'to', 'actor', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
+const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'beforeRowId', 'field', 'revision', 'from', 'to', 'actor', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
 const linkedIdentityError = { code: 'cg_identity_unavailable', error: 'تعذّر اعتماد حسابك في الجسر. اطلب من مسؤول المحطة مراجعة ربط حساب مدار وصلاحية مفتاح التكامل.' };
 const errorMessages: Record<string, string> = {
   integration_air_disabled: 'أوامر البث معطّلة في الجسر.',

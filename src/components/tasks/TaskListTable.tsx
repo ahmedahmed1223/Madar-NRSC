@@ -10,6 +10,7 @@ import { Badge } from '../common/Badge';
 import { TaskResultsPager, useTaskResultsPage, type TaskPageSize } from './TaskResultsPager';
 import { OverdueBadge, TaskExecution, cmp, compareForBoard, dueTime, explicitTaskOrder, priorityVariant, type TaskSort } from './taskUiHelpers';
 import { dataStore } from '../../services/dataStore';
+import { consumeTaskQueuePosition, readTaskQueuePosition } from '../../services/taskQueueHistory';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import {
@@ -44,6 +45,7 @@ interface TaskListTableProps {
   focusId?: string | null;
   now: number;
   resetKey: string;
+  queuePositionScope?: string | null;
   reviewUserId: string;
   reviewStationId?: string;
   pageSize: TaskPageSize;
@@ -84,6 +86,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   focusId,
   now,
   resetKey,
+  queuePositionScope,
   reviewUserId,
   reviewStationId,
   pageSize,
@@ -148,6 +151,24 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   const firstIds = new Set(first.map(task => task.id));
   const ranked = first.length ? [...first, ...listTasks.filter(task => !firstIds.has(task.id))] : listTasks;
   const taskListPage = useTaskResultsPage(ranked, pageSize, resetKey);
+  const { page, onPage } = taskListPage;
+  useEffect(() => {
+    if (!queuePositionScope || !dataStore.isReady()) return;
+    const position = readTaskQueuePosition(queuePositionScope);
+    if (!position) return;
+    const index = ranked.findIndex(task => task.id === position.id);
+    if (index < 0) {
+      consumeTaskQueuePosition(position, false);
+      return;
+    }
+    const targetPage = Math.floor(index / Number(pageSize)) + 1;
+    if (page !== targetPage) {
+      onPage(targetPage);
+      return;
+    }
+    const frame = requestAnimationFrame(() => consumeTaskQueuePosition(position, true));
+    return () => cancelAnimationFrame(frame);
+  }, [queuePositionScope, ranked, pageSize, page, onPage]);
   const visibleListTasks = taskListPage.items;
   const canLoadMore = !focusId && (searchQuery.trim()
     ? dataStore.collectionSearchHasMore('tasks', searchQuery)

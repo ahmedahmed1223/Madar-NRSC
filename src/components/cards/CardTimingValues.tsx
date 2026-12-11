@@ -10,10 +10,11 @@ function duration(minutes: number | null) {
 }
 
 export function CardTimingValues({ card, now }: { card: ProductionCard; now: number }) {
-  const { laborMinutes, elapsedMinutes, waitingMinutes } = cardExecutionTiming(card, now);
+  const { laborMinutes, elapsedMinutes, initialWaitingMinutes, blockedMinutes } = cardExecutionTiming(card, now);
   return <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
     <span>العمل المسجل <strong className="tabular-nums">{duration(laborMinutes)}</strong></span>
     <span>الزمن منذ البدء <strong className="tabular-nums">{duration(elapsedMinutes)}</strong></span>
-    <span>الانتظار المرصود <strong className="tabular-nums">{duration(waitingMinutes)}</strong></span>
+    <span>الانتظار قبل البدء <strong className="tabular-nums">{duration(initialWaitingMinutes)}</strong></span>
+    <span>التعطّل المسجّل <strong className="tabular-nums">{duration(blockedMinutes)}</strong></span>
   </span>;
 }

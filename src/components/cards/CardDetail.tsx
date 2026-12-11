@@ -561,7 +561,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
         <section aria-label="توقيت تنفيذ التكليف" className="space-y-2 border-y border-slate-200 py-3">
           <h2 className="text-sm font-bold text-slate-900">توقيت تنفيذ التكليف</h2>
           <CardTimingValues card={card} now={now} />
-          <p className="text-xs text-slate-700">العمل المسجل يجمع جلسات الفريق. الزمن منذ أول بدء يشمل التوقفات حتى اكتمال المهام. الانتظار المرصود يجمع الانتظار قبل البدء وفترات التعطل الموثقة، ويُحسب الوقت المتداخل مرة واحدة.</p>
+          <p className="text-xs text-slate-700">العمل المسجّل يجمع جلسات الفريق. الزمن منذ أول بدء يشمل التوقفات حتى اكتمال المهام. أي تعطّل قبل البدء يُحسب ضمن التعطّل المسجّل، وتُحسب فترات التعطّل المتداخلة مرة واحدة.</p>
         </section>
 
         <WorkflowFlowchart

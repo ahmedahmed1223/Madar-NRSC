@@ -1,3 +1,4 @@
+import { MessagePolicySettings } from '../components/settings/MessagePolicySettings';
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
@@ -697,11 +698,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
       <SettingsSectionOverview section={section} omit={[
-        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
+        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types', 'messages'] : []),
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
         ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
         ...(!['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') ||
-          !RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['ai-accounts'] : []),
+          !RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['ai-accounts', 'ai-service'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -750,9 +751,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <SettingsPanelTarget id="ai-accounts"><GoogleAiSettings /></SettingsPanelTarget>}
       {section === 'system' && ['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') &&
         RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
-        <AiServicePreferences onSaved={() => setRuntimeRevision(value => value + 1)} />}
+        <SettingsPanelTarget id="ai-service"><AiServicePreferences onSaved={() => setRuntimeRevision(value => value + 1)} /></SettingsPanelTarget>}
       {section === 'system' && !runtimeError && runtime?.aiProviderCatalogAvailable === true &&
         <SettingsPanelTarget id="ai-providers"><AiProviderCatalog /></SettingsPanelTarget>}
+      {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+        <SettingsPanelTarget id="messages"><MessagePolicySettings /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 

@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { loadConfig } from '../../src/server/config';
 import { effectiveAiServiceConfig } from '../../src/server/aiServicePreferences';
+import { runScheduledWrites } from '../../src/server/scheduledBusinessWrites';
+import { AI_USAGE_SCHEDULE_ENDPOINT } from '../../src/shared/aiAdminUsageReport';
 import { createTestServer, loginAgent } from '../helpers';
 
 const route = '/api/v1/admin/ai/service-settings';
@@ -77,4 +79,33 @@ it('uses the reviewed model, default provider and request cap on the next dispat
     vi.unstubAllGlobals();
     server.close();
   }
+});
+
+it('blocks a queued CSV write after the administrator disables usage reports', async () => {
+  const server = await createTestServer({ AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true', AI_ADMIN_USAGE_REPORT_ENABLED: 'true' });
+  try {
+    const { app, db } = server;
+    const row = db.getRow('users', 'usr-1')!;
+    db.writeRow('users', row.id, { ...row.d, stationId: 'gaza', departmentId: 'newsroom' }, row.p, null);
+    const admin = await loginAgent(app, row.d.email);
+    await admin.put(AI_USAGE_SCHEDULE_ENDPOINT).set(headers).send({ cadence: 'weekly' }).expect(200);
+    const initial = (await admin.get(route).expect(200)).body.data;
+    const [schedule] = db.listMetadataWithPrefix('ai_usage.export_schedule.');
+    const { version: scheduleVersion } = JSON.parse(schedule.value);
+    const input = {
+      userId: row.id, scheduleVersion, databaseId: db.dbId, now: Date.parse('2026-12-10T08:00:00Z'),
+      report: { window: { from: '2026-11-30', until: '2026-12-07' }, csv: 'fixture-csv' },
+    };
+
+    const disabled = (await admin.put(route).set(headers).send({ expectedVersion: initial.version,
+      values: { ...initial.values, reportsEnabled: false } }).expect(200)).body.data;
+    expect(await runScheduledWrites(db, { job: 'aiUsageExport', input })).toBe(false);
+    expect(db.listMetadataWithPrefix('ai_usage.export_schedule.')).toEqual([schedule]);
+    expect(db.listMetadataWithPrefix('ai_usage.scheduled_report.')).toEqual([
+      expect.objectContaining({ value: '{}' }),
+    ]);
+
+    await admin.put(route).set(headers).send({ expectedVersion: disabled.version, values: initial.values }).expect(200);
+    expect(await runScheduledWrites(db, { job: 'aiUsageExport', input })).toBe(true);
+  } finally { server.close(); }
 });

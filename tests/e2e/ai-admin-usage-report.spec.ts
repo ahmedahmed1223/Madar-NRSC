@@ -73,7 +73,10 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
           ...report, totals: { ...report.totals, latency: { measured: 0, unmeasured: 3, p50Ms: null, p95Ms: null } },
         } } }));
     });
-    await openNav(page, 'التقارير');
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: 'البحث الموحد', exact: true });
+    await search.getByRole('combobox', { name: /بحث في الأخبار/ }).fill('استخدام المساعد');
+    await search.getByRole('option', { name: 'التقارير', exact: true }).click();
     await expect(page).toHaveURL(/\/reports$/);
     const panel = page.getByRole('region', { name: title });
     await expect(panel).toBeVisible();

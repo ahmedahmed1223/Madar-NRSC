@@ -47,6 +47,7 @@ import {
 import { dataStore } from '../services/dataStore';
 import { ApiError } from '../services/http';
 import { pinnedTaskContextKey, readPinnedTaskContexts, readTaskContext, sameTaskSnapshot, setPinnedTaskContext, storeTaskContext, taskContextKey, type TaskContextReference } from '../services/taskContextResume';
+import { rememberTaskQueuePosition } from '../services/taskQueueHistory';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { QueueDateRange } from '../components/common/QueueDateRange';
@@ -95,6 +96,7 @@ interface TasksViewProps {
   onDeleteTask: (taskId: string, quiet?: boolean) => Promise<boolean>;
   /** Opens an in-app address (e.g. '/bulletins/<id>') for the record a task was created from. */
   onOpenLink?: (path: string) => void;
+  onWorkspaceTaskOpen?: (id: string | null, close?: () => void) => void;
   openNewRequest?: boolean;
   onOpenNewHandled?: () => void;
 }
@@ -108,6 +110,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onSaveTask,
   onDeleteTask,
   onOpenLink,
+  onWorkspaceTaskOpen,
   openNewRequest,
   onOpenNewHandled,
 }) => {
@@ -383,10 +386,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
       detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setSelection({ id, owner: currentUser.id });
       const task = tasks.find(entry => entry.id === id);
-      if (!focusId && !workQueue && task && canReadVisibleTask(task)) {
-        storeTaskContext(contextKey, { id, view: activeTab, sort, split: splitEnabled });
+      if (task && canReadVisibleTask(task)) {
+        onWorkspaceTaskOpen?.(id, closeTaskDetails);
+        if (!focusId && !workQueue) storeTaskContext(contextKey, { id, view: activeTab, sort, split: splitEnabled });
       }
     } else {
+      onWorkspaceTaskOpen?.(null);
       if (selection && readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value))?.id === selection.id) storeTaskContext(contextKey, null);
       setSelection(null);
     }
@@ -593,8 +598,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   // A bulletin story opens its bulletin; the story itself has no address of its own.
   const bulletinOfStory = (storyId: string) => apiService.getBulletinStories().find((s) => s.id === storyId)?.bulletinId;
+  const queuePositionScope = activeTab === 'LIST' && !focusId && !workQueue ? contextKey : null;
+  const openTaskReference = (path: string, id: string) => {
+    if (queuePositionScope && resumeScope() === queuePositionScope) rememberTaskQueuePosition(queuePositionScope, id);
+    onOpenLink?.(path);
+  };
   const relatedChip = (task: EditorialTask) => (
-    <RelatedWorkChip task={task} currentUser={currentUser} bulletinOfStory={bulletinOfStory} onOpenLink={onOpenLink} />
+    <RelatedWorkChip task={task} currentUser={currentUser} bulletinOfStory={bulletinOfStory}
+      onOpenLink={onOpenLink && (path => openTaskReference(path, task.id))} />
   );
 
   // A focused record bypasses queue filters without overwriting the saved queue.
@@ -1041,6 +1052,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           now={now}
           sort={sort}
           resetKey={resetKey}
+          queuePositionScope={queuePositionScope}
           reviewUserId={currentUser.id}
           reviewStationId={currentUser.stationId}
           pageSize={pageSize}
@@ -1121,7 +1133,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           setSelectedTaskId(null);
           onOpenLink?.('/cards');
         }}
-        onOpenLink={onOpenLink}
+        onOpenLink={onOpenLink && selectedTask ? path => openTaskReference(path, selectedTask.id) : onOpenLink}
         relatedPath={selectedTask ? relatedTaskPath(selectedTask, bulletinOfStory) : null}
       />
       </div>

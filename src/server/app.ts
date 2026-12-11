@@ -629,7 +629,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
 
   app.use('/api/v1/chat', chatSearchRouter(db, (status, message) => new HttpError(status, message)));
 
-  app.use('/api/v1/chat', chatEntriesRouter(db, () => changeBus.emit('rev', db.currentRev()), (status, message) => new HttpError(status, message)));
+  app.use('/api/v1/chat', chatEntriesRouter(db, sync, () => changeBus.emit('rev', db.currentRev()), (status, message) => new HttpError(status, message)));
 
   // --- Data synchronisation -------------------------------------------------
 

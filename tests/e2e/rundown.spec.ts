@@ -1,6 +1,33 @@
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
+test('inserts a new episode segment before the selected segment and keeps air state unchanged', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const id = 'ep-101';
+    const read = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
+    const before = await read();
+    const seed = before.episodes.find((row: { id: string }) => row.id === id);
+    const rundown = ['افتتاح الحلقة', 'ختام الحلقة'].map((title, index) => ({
+      ...seed.d.rundown[0], id: 'episode-insertion-' + index, title, orderIndex: index + 1,
+    }));
+    const response = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: [{ c: 'episodes', op: 'upsert', id, baseV: seed.v, d: { ...seed.d, status: 'PLANNING', rundown } }] },
+    });
+    expect((await response.json()).results).toMatchObject([{ ok: true }]);
+    await page.goto('/episodes/' + id + '?stage=rundown');
+    await page.getByRole('button', { name: 'إدراج فقرة قبل: ختام الحلقة', exact: true }).click();
+    await page.locator('#segment-title-input').fill('فقرة بين الصفّين');
+    await page.getByRole('button', { name: 'إضافة إلى الرانداون', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'إدراج فقرة قبل: فقرة بين الصفّين', exact: true })).toBeVisible();
+    await expect.poll(async () => (await read()).episodes.find((row: { id: string }) => row.id === id).d.rundown
+      .map((row: { title: string }) => row.title)).toEqual(['افتتاح الحلقة', 'فقرة بين الصفّين', 'ختام الحلقة']);
+    expect((await read()).onAir).toEqual(before.onAir);
+  } finally { await close(); }
+});
+
+
 test('story status can be changed straight from the bulletin rundown', async ({ browser }) => {
   const { page, errors, close } = await signIn(browser, 'producer@akhbar.tv');
   await openNav(page, 'النشرات');
@@ -61,5 +88,39 @@ test('rundown keeps stories and keyboard row actions reachable on phone, tablet 
     await page.keyboard.press('Escape');
     await expect(actions).toBeFocused();
     expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+test('inserts a draft before the selected editorial story and keeps its neighbors in order', async ({ browser }, info) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const read = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
+    const seed = (await read()).bulletins[0].d;
+    const id = 'bul-insert-before';
+    const titles = ['افتتاح النشرة', 'ختام النشرة'];
+    const ops = [
+      { c: 'bulletins', op: 'upsert', id, d: { ...seed, id, title: 'نشرة ترتيب الاختبار', status: 'PLANNING' } },
+      ...titles.map((slug, index) => ({ c: 'bulletinStories', op: 'upsert', id: 'bst-placement-' + index,
+        d: { bulletinId: id, rank: (index + 1) * 1000, slug, script: 'نص جاهز للتحرير', status: 'DRAFT', type: 'READER' } })),
+    ];
+    const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops } });
+    expect((await response.json()).results.map((row: { ok: boolean }) => row.ok)).toEqual([true, true, true]);
+    await page.goto('/bulletins/' + id);
+    await page.getByRole('button', { name: 'إجراءات القصة: ختام النشرة', exact: true }).click();
+    await page.getByRole('dialog', { name: 'إجراءات القصة: ختام النشرة' }).getByRole('button', { name: 'إدراج قصة قبلها' }).click();
+    const form = page.getByTestId('story-editor');
+    await form.locator('#story-slug').fill('قصة بين صفّين');
+    await form.locator('#story-script').fill('هذا النص يختبر حفظ قصة في موضع محدد داخل النشرة.');
+    await form.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(form).toHaveCount(0);
+    const list = (await read()).bulletinStories.filter((row: { d: { bulletinId: string } }) => row.d.bulletinId === id)
+      .map((row: { d: { rank: number; slug: string; status: string } }) => row.d)
+      .sort((a: { rank: number }, b: { rank: number }) => a.rank - b.rank);
+    expect(list.map((row: { slug: string }) => row.slug)).toEqual(['افتتاح النشرة', 'قصة بين صفّين', 'ختام النشرة']);
+    expect(list[1].status).toBe('DRAFT');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'إدراج قصة قبل: قصة بين صفّين', exact: true }).focus();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath('madar-bulletin-desktop.png') });
   } finally { await close(); }
 });

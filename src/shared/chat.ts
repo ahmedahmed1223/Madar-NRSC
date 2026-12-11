@@ -182,6 +182,9 @@ export interface ChatMessage {
   userRole?: string;
   userAvatar?: string;
   timestamp?: string;
+  /** Server timestamps for changes after sending. */
+  editedAt?: string;
+  removedAt?: string;
 }
 
 /** A group conversation. */
@@ -207,6 +210,20 @@ export interface ChatReads {
 }
 
 export const MAX_MESSAGE_CHARS = 4000;
+export const DEFAULT_MESSAGE_CHANGE_MINUTES = 30;
+export const MAX_MESSAGE_CHANGE_MINUTES = 24 * 60;
+
+export const isMessageChangeMinutes = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_MESSAGE_CHANGE_MINUTES;
+
+export function messageChangeMinutes(value: unknown): number {
+  return isMessageChangeMinutes(value) ? value : DEFAULT_MESSAGE_CHANGE_MINUTES;
+}
+
+export function messageChangeDeadline(timestamp: string | undefined, policy: unknown): number {
+  const minutes = messageChangeMinutes(policy);
+  return minutes ? Date.parse(timestamp ?? '') + minutes * 60_000 : 0;
+}
 export const MAX_ATTACHMENTS = 10;
 export const MAX_GROUP_MEMBERS = 200;
 
@@ -338,7 +355,7 @@ export function chatReadsError(reads: any, userId: string, departments?: readonl
 export function unreadByChannel(messages: ChatMessage[], reads: ChatReads | undefined, userId: string): Map<string, number> {
   const counts = new Map<string, number>();
   for (const message of messages) {
-    if (message.userId === userId || !message.timestamp) continue;
+    if (message.userId === userId || !message.timestamp || message.removedAt) continue;
     const seen = reads?.seen?.[message.channel];
     if (seen === undefined && !isPrivateChannel(message.channel)) continue;
     if (message.timestamp > (seen || '')) counts.set(message.channel, (counts.get(message.channel) || 0) + 1);

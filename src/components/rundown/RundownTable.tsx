@@ -9,7 +9,7 @@ import {
   Guest,
   NewsItem,
 } from '../../types';
-import { ArrowUp, ArrowDown, Edit2, Trash2, Plus, Clock, Printer, CheckCircle2, Video, FileText, User as UserIcon, Download, Database, Tv, Search, X } from 'lucide-react';
+import { ArrowUp, ArrowDown, Edit2, Trash2, Plus, ListPlus, Clock, Printer, CheckCircle2, Video, FileText, User as UserIcon, Download, Database, Tv, Search, X } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { SegmentModal } from './SegmentModal';
 import { DropEvent, SortableItem, SortableList, SortableScope } from '../dnd/Sortable';
@@ -63,6 +63,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
   const episodeRecord = episodeId ? apiService.getEpisodes().find((e) => e.id === episodeId) : undefined;
   const readinessCtx = { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: apiService.getSettings().defaultTimezone };
   const [editingSegment, setEditingSegment] = useState<RundownSegment | null>(null);
+  const [insertBefore, setInsertBefore] = useState<Pick<RundownSegment, 'id' | 'title' | 'topicId'>>();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSyncingDb, setIsSyncingDb] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
@@ -74,7 +75,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
     const segment = segments.find(s => s.id === focusSegment.id);
     if (!segment) return;
     setSearchQuery(''); setFilterType('ALL');
-    if (canEdit && focusSegment.key !== 'link') { setEditingSegment(segment); setIsAddModalOpen(true); return; }
+    if (canEdit && focusSegment.key !== 'link') { setInsertBefore(undefined); setEditingSegment(segment); setIsAddModalOpen(true); return; }
     const frame = requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(`[data-sortable-item="${CSS.escape(segment.id)}"]`);
       row?.scrollIntoView({ block: 'center' });
@@ -162,7 +163,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
     });
   };
 
-  const handleSaveSegment = (segmentData: Partial<RundownSegment>) => {
+  const handleSaveSegment = (segmentData: Partial<RundownSegment>): void | false => {
+    if (!canEdit) return false;
     if (editingSegment) {
       const updated = segments.map((s) =>
         s.id === editingSegment.id ? ({ ...s, ...segmentData } as RundownSegment) : s
@@ -190,7 +192,14 @@ export const RundownTable: React.FC<RundownTableProps> = ({
         notes: segmentData.notes || '',
         isCompleted: false,
       };
-      onUpdateRundown(insertIntoTopic(segments, newSeg));
+      if (insertBefore) {
+        const index = segments.findIndex(segment => segment.id === insertBefore.id);
+        if (index < 0 || (episodeId && apiService.getOnAir(episodeId)?.status === 'LIVE')) {
+          notify({ type: 'error', message: 'تعذّر الإدراج في الموضع المحدد. بقيت بيانات الفقرة في النموذج.' });
+          return false;
+        }
+        onUpdateRundown([...segments.slice(0, index), newSeg, ...segments.slice(index)]);
+      } else onUpdateRundown(insertIntoTopic(segments, newSeg));
     }
   };
 
@@ -334,6 +343,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
             <button
               type="button"
               onClick={() => {
+                setInsertBefore(undefined);
                 setEditingSegment(null);
                 setIsAddModalOpen(true);
               }}
@@ -634,9 +644,16 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
                             </button>
+                            <button type="button" disabled={broadcast?.status === 'LIVE'}
+                              onClick={() => { setEditingSegment(null); setInsertBefore(seg); setIsAddModalOpen(true); }}
+                              className="grid size-11 shrink-0 place-items-center rounded-md text-blue-700 hover:bg-blue-50 disabled:opacity-40 pointer-fine:size-8"
+                              aria-label={'إدراج فقرة قبل: ' + seg.title} title="إدراج فقرة قبلها">
+                              <ListPlus size={16} aria-hidden="true" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
+                                setInsertBefore(undefined);
                                 setEditingSegment(seg);
                                 setIsAddModalOpen(true);
                               }}
@@ -678,9 +695,12 @@ export const RundownTable: React.FC<RundownTableProps> = ({
         onClose={() => {
           setIsAddModalOpen(false);
           setEditingSegment(null);
+          setInsertBefore(undefined);
         }}
         onSave={handleSaveSegment}
         segment={editingSegment}
+        insertBeforeTitle={insertBefore?.title}
+        defaultTopicId={insertBefore?.topicId}
         rundown={segments}
         plannedDurationMinutes={plannedDurationMinutes}
         guests={guests}

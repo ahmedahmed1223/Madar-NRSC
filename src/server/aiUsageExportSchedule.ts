@@ -6,6 +6,7 @@ import {
 } from '../shared/aiAdminUsageReport';
 import { aiAdminUsageCsv } from './aiAdminUsageCsv';
 import { aiAdminUsageReportScope, authorizeReport, readReport } from './aiAdminUsageReports';
+import { lockSavedAiUsageReportPolicy } from './aiServicePreferences';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -133,9 +134,10 @@ export type AiUsageExportCommit = {
   report: { window: Pick<AiAdminUsageReport, 'from' | 'until'>; csv: string } | null;
 };
 
-/** The writer rechecks ownership, scope, retention and the scheduled period before replacing the only saved file. */
+/** The writer rechecks policy, ownership, scope, retention and period before replacing the only saved file. */
 export function commitAiUsageExport(db: NewsroomDatabase, work: AiUsageExportCommit) {
   return db.transaction(() => {
+    if (!lockSavedAiUsageReportPolicy(db)) return false;
     const schedule = parseSchedule(db.lockMeta(scheduleKey(work.userId)));
     if (!schedule || schedule.version !== work.scheduleVersion || schedule.databaseId !== work.databaseId ||
         db.getMeta('db_id') !== work.databaseId) return false;

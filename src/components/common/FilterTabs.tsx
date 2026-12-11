@@ -43,12 +43,14 @@ export function FilterTabs<K extends string>({
   onChange,
   label,
   className = '',
+  visibleOnMobile = false,
 }: {
   tabs: FilterTab<K>[];
   active: K;
   onChange: (id: K) => void;
   label: string;
   className?: string;
+  visibleOnMobile?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -67,7 +69,7 @@ export function FilterTabs<K extends string>({
 
   return (
     <div className={className}>
-      <label className="grid min-w-0 gap-1 sm:hidden">
+      {!visibleOnMobile && <label className="grid min-w-0 gap-1 sm:hidden">
         <span className="text-xs font-semibold text-slate-600">{label}</span>
         <select aria-label={label} value={active} onChange={(e) => onChange(e.target.value as K)} className="block w-full min-w-0 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-base font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500">
           {tabs.map((t) => (
@@ -77,13 +79,13 @@ export function FilterTabs<K extends string>({
             </option>
           ))}
         </select>
-      </label>
+      </label>}
 
       <div
         ref={listRef}
         role="tablist"
         aria-label={label}
-        className="hidden sm:flex flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold"
+        className={(visibleOnMobile ? 'flex' : 'hidden sm:flex') + ' flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold'}
       >
         {(() => {
           const renderTab = (t: FilterTab<K>) => {
@@ -100,7 +102,7 @@ export function FilterTabs<K extends string>({
                 tabIndex={on ? 0 : -1}
                 onClick={() => onChange(t.id)}
                 onKeyDown={onKeyDown}
-                className={`min-h-9 max-w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-start transition-colors ${
+                className={`${visibleOnMobile ? 'min-h-11 sm:min-h-9' : 'min-h-9'} max-w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-start transition-colors ${
                   on ? 'bg-blue-50 text-blue-900 ring-1 ring-inset ring-blue-400' : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                 }`}
               >

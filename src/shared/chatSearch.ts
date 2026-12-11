@@ -36,6 +36,7 @@ export function chatMessageLinks(text: string) {
 }
 
 export function chatSearchMatches(message: ChatMessage, query: string, kind: ChatSearchKind): boolean {
+  if (message.removedAt) return false;
   if (kind === 'media' && !message.attachments?.some(isChatMedia)) return false;
   if (kind === 'files' && !message.attachments?.some(file => !isChatMedia(file))) return false;
   if (kind === 'links' && !message.ref && !chatMessageLinks(message.text).length) return false;

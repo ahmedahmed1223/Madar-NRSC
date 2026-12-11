@@ -11,6 +11,8 @@ const preferenceKey = 'integrations.aiGateway.servicePreferences.v1';
 const stored = z.strictObject({ revision: z.uuid(), values: aiServicePreferencesSchema });
 type PreferenceStore = Pick<NewsroomDatabase, 'dbId' | 'generation' | 'getMeta'>;
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+const parseStoredPreferences = (raw: string | null) => raw ? stored.parse(JSON.parse(raw)) : undefined;
+const reportsEnabled = (values: AiServicePreferences) => values.meteringEnabled && values.reportsEnabled;
 
 function fromEnvironment(base: AppConfig): AiServicePreferences {
   return {
@@ -26,7 +28,7 @@ function fromEnvironment(base: AppConfig): AiServicePreferences {
 }
 
 function project(db: PreferenceStore, base: AppConfig, raw: string | null) {
-  const saved = raw ? stored.parse(JSON.parse(raw)) : undefined;
+  const saved = parseStoredPreferences(raw);
   const values = saved?.values ?? fromEnvironment(base);
   return {
     values, saved: !!saved,
@@ -37,6 +39,12 @@ function project(db: PreferenceStore, base: AppConfig, raw: string | null) {
 /** Read-only runtime snapshot. No credential is stored in this record or returned by its admin API. */
 export function readAiServicePreferences(db: PreferenceStore, base: AppConfig) {
   return project(db, base, db.getMeta(preferenceKey));
+}
+
+/** The scheduler has checked the environment defaults. Lock the override, including its first save, through the export commit. */
+export function lockSavedAiUsageReportPolicy(db: Pick<NewsroomDatabase, 'lockMeta'>) {
+  const saved = parseStoredPreferences(db.lockMeta(preferenceKey, ''));
+  return !saved || reportsEnabled(saved.values);
 }
 
 export function effectiveAiServiceConfig(db: PreferenceStore, base: AppConfig) {
@@ -53,7 +61,7 @@ export function effectiveAiServiceConfig(db: PreferenceStore, base: AppConfig) {
     geminiConnectionCheckEnabled: value.checks.gemini,
     openRouterConnectionCheckEnabled: value.checks.openrouter,
     aiPersonalUsageSummaryEnabled: value.meteringEnabled,
-    aiAdminUsageReportEnabled: value.meteringEnabled && value.reportsEnabled,
+    aiAdminUsageReportEnabled: reportsEnabled(value),
     aiUsage: {
       ...base.aiUsage, dailyRequests: value.dailyRequests, roleLimits: value.roleLimits,
       scopedRequestLimits: value.scopedRequestLimits, requireKnownAttemptCost: value.requireKnownAttemptCost,

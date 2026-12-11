@@ -676,6 +676,7 @@ export interface SystemSettings {
   /** Dropbox and the station's shared folder (see shared/storage). */
   storage?: import('../shared/storage').StorageSettings;
   trashRetentionDays?: import('../shared/trash').TrashRetentionDays;
+  messageChangeMinutes?: number;
   contributorDropLinkDailyLimit?: number;
   contributorDropLinkExpiryHours?: number;
   onAirDisplayMode?: 'OPERATIONAL' | 'TEXT';

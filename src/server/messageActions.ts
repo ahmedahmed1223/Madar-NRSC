@@ -29,7 +29,7 @@ type WorkWithAttachments = {
 export function readableActionMessage(db: NewsroomDatabase, auth: AuthContext, id: unknown): ChatMessage | undefined {
   if (assignedWorkOnly(auth.can) || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) return undefined;
   const message = db.getRow('messages', id)?.d;
-  return message && !message.deletedAt && canReadMessage(message, auth.user.id) ? message : undefined;
+  return message && !message.deletedAt && !message.removedAt && canReadMessage(message, auth.user.id) ? message : undefined;
 }
 
 function privateReferenceId(userId: string, messageId: string, uploadId: string, work?: MessageWork): string {

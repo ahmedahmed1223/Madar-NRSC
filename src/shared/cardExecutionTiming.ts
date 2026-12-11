@@ -15,7 +15,7 @@ export function stepLaborMinutes(step: Pick<CardStep, 'spentMinutes' | 'timeLog'
   return Math.max(total || 0, sessions.reduce((sum, entry) => sum + entry.minutes, 0));
 }
 
-function combinedMinutes(intervals: Interval[]) {
+function combinedDuration(intervals: Interval[]) {
   let end = -Infinity;
   let duration = 0;
   for (const window of intervals.sort((a, b) => a.from - b.from)) {
@@ -23,7 +23,7 @@ function combinedMinutes(intervals: Interval[]) {
     duration += window.to - Math.max(end, window.from);
     end = window.to;
   }
-  return duration / 60_000;
+  return duration;
 }
 
 export function cardExecutionTiming(card: Pick<ProductionCard, 'status' | 'createdAt' | 'closedAt' | 'steps' | 'log'>, now: number) {
@@ -45,7 +45,6 @@ export function cardExecutionTiming(card: Pick<ProductionCard, 'status' | 'creat
   const closedAt = instant(card.closedAt);
   const end = finishedAt ?? (card.status === 'OPEN' && !finished ? now : closedAt);
 
-  const waits: Interval[] = [];
   const created = instant(card.createdAt);
   const registered = new Set(events.filter(entry => !entry.fromStatus && (entry.toStatus === 'TODO' || entry.toStatus === 'BLOCKED')).map(entry => entry.stepId));
   const observedPastWork = events.some(entry => [entry.fromStatus, entry.toStatus].some(status => status === 'IN_PROGRESS' || status === 'DONE'));
@@ -53,7 +52,10 @@ export function cardExecutionTiming(card: Pick<ProductionCard, 'status' | 'creat
   const neverStarted = card.status === 'OPEN' && !observedPastWork && required.length > 0
     && required.every(step => (step.status === 'TODO' || step.status === 'BLOCKED') && !step.doneAt && (!legacyStepLog || registered.has(step.id)));
   const beforeWork = start ?? (neverStarted ? now : null);
-  if (created !== null && beforeWork !== null && created <= beforeWork) waits.push({ from: created, to: beforeWork });
+  const initialWait = created !== null && beforeWork !== null && created <= beforeWork
+    ? { from: created, to: beforeWork }
+    : null;
+  const blocks: Interval[] = [];
   const blocked = new Map<string, number>();
   for (const entry of events) {
     if (entry.toStatus === 'BLOCKED') {
@@ -62,18 +64,22 @@ export function cardExecutionTiming(card: Pick<ProductionCard, 'status' | 'creat
     }
     const since = blocked.get(entry.stepId);
     if (since === undefined) continue;
-    if (end === null || entry.at <= end) waits.push({ from: since, to: entry.at });
+    if (end === null || entry.at <= end) blocks.push({ from: since, to: entry.at });
     blocked.delete(entry.stepId);
   }
   for (const step of steps) {
     const since = blocked.get(step.id);
-    if (step.status === 'BLOCKED' && since !== undefined && end !== null && end >= since) waits.push({ from: since, to: end });
+    if (step.status === 'BLOCKED' && since !== undefined && end !== null && end >= since) blocks.push({ from: since, to: end });
   }
 
+  const blockedDuration = combinedDuration(blocks);
+  const waitingDuration = initialWait ? combinedDuration([initialWait, ...blocks]) : blockedDuration;
   const labor = steps.map(stepLaborMinutes).filter(minutes => minutes !== null);
   return {
     laborMinutes: labor.length ? labor.reduce((sum, minutes) => sum + minutes, 0) : null,
     elapsedMinutes: start !== null && end !== null && end >= start && end <= now ? (end - start) / 60_000 : null,
-    waitingMinutes: waits.length ? combinedMinutes(waits) : null,
+    waitingMinutes: initialWait || blocks.length ? waitingDuration / 60_000 : null,
+    initialWaitingMinutes: initialWait ? (waitingDuration - blockedDuration) / 60_000 : null,
+    blockedMinutes: blocks.length ? blockedDuration / 60_000 : null,
   };
 }

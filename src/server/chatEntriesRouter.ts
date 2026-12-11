@@ -1,20 +1,21 @@
 import { Router } from 'express';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import {
-  canPinAnnouncement, canonicalMessageChannel, chatStickerLabel, isChatReaction, isMessageEntryAddress,
-  messageChannelVariants, parseChannel, type ChatMessage, type Conversation,
+  canPinAnnouncement, isChatReaction, messageChannelVariants,
 } from '../shared/chat';
 import type { CollectionName } from '../shared/collections';
 import { departmentsOf } from '../shared/departments';
-import { requireAuth, type AuthContext } from './auth';
+import { requireAuth } from './auth';
+import { chatMessageChangeInput, chatMessageExcerpt, resolveChatEntry } from './chatMessageChanges';
 import type { NewsroomDatabase } from './db';
 import { requireModule } from './moduleAccess';
 import { canRead } from './policy';
+import type { SyncService } from './sync';
 
 const pageSize = 20;
 const unavailable = 'الرسالة غير متاحة في هذه المحادثة';
 
-export function chatEntriesRouter(db: NewsroomDatabase, changed: () => void, error: (status: number, message: string) => Error) {
+export function chatEntriesRouter(db: NewsroomDatabase, sync: Pick<SyncService, 'runBusiness'>, changed: () => void, error: (status: number, message: string) => Error) {
   const router = Router();
   router.use(requireAuth, requireModule('messaging'), (req, res, next) => {
     if (assignedWorkOnly(req.auth!.can)) throw error(403, 'المراسلات غير متاحة لهذا الحساب');
@@ -24,22 +25,21 @@ export function chatEntriesRouter(db: NewsroomDatabase, changed: () => void, err
   const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
   const departments = () => departmentsOf(lookup('settings', 'singleton'));
 
-  function resolveEntry(auth: AuthContext, channelName: unknown, id: unknown) {
-    if (typeof channelName !== 'string' || typeof id !== 'string' || !isMessageEntryAddress(channelName, id))
-      throw error(400, 'عنوان الرسالة غير صالح');
-    const channelId = canonicalMessageChannel(channelName);
-    const channel = parseChannel(channelId, departments());
-    if (!channel) throw error(404, unavailable);
-    const row = db.getRow('messages', id);
-    const message = row?.d as ChatMessage | undefined;
-    const group = channel.kind === 'group' ? lookup('conversations', channel.id) as Conversation | undefined : undefined;
-    if (!row || !message || canonicalMessageChannel(message.channel) !== channelId ||
-        !canRead(auth, 'messages', message, lookup) ||
-        (channel.kind === 'group' && (!group?.memberIds.includes(auth.user.id) || group.deletedAt))) {
-      throw error(404, unavailable);
-    }
-    return { row, message, channel, channelId, group };
-  }
+  const resolveEntry = resolveChatEntry.bind(null, db);
+
+  router.put('/entry/:id/content', async (req, res) => {
+    const data = await sync.runBusiness(req.auth!, {
+      kind: 'changeChatMessage', input: chatMessageChangeInput('edit', req.params.id, req.body),
+    }, req.ip);
+    res.json({ success: true, data });
+  });
+
+  router.delete('/entry/:id/content', async (req, res) => {
+    const data = await sync.runBusiness(req.auth!, {
+      kind: 'changeChatMessage', input: chatMessageChangeInput('withdraw', req.params.id, req.body),
+    }, req.ip);
+    res.json({ success: true, data });
+  });
 
   router.get('/entry/:id', (req, res) => {
     const auth = req.auth!;
@@ -63,6 +63,7 @@ export function chatEntriesRouter(db: NewsroomDatabase, changed: () => void, err
     const auth = req.auth!;
     const result = db.transaction(() => {
       const { row, message } = resolveEntry(auth, channel, req.params.id);
+      if (message.removedAt) throw error(404, unavailable);
       const reactions = { ...message.reactions };
       if ((reactions[auth.user.id] ?? null) === reaction) return { reactions, changed: false };
       if (reaction === null) delete reactions[auth.user.id];
@@ -81,6 +82,7 @@ export function chatEntriesRouter(db: NewsroomDatabase, changed: () => void, err
     db.transaction(() => {
       const entry = resolveEntry(auth, channel, messageId);
       const { channelId, group, message } = entry;
+      if (message.removedAt) throw error(404, unavailable);
       const allowed = entry.channel.kind === 'dm' || (entry.channel.kind === 'group'
         ? group?.ownerId === auth.user.id || group?.adminIds?.includes(auth.user.id)
         : canPinAnnouncement(channelId, auth.user.id, departments(), auth.can('tasks.intercom_broadcast') || auth.can('system.settings')));
@@ -91,7 +93,7 @@ export function chatEntriesRouter(db: NewsroomDatabase, changed: () => void, err
         // Keep the audience on the tombstone so a private channel ID does not leak via polling.
         db.deleteRow('chatPins', channelId, auth.user.id);
       } else {
-        const excerpt = (message.text || chatStickerLabel(message.stickerId) || message.ref?.title || message.attachments?.[0]?.name || 'رسالة').slice(0, 350);
+        const excerpt = chatMessageExcerpt(message);
         db.writeRow('chatPins', channelId, { id: channelId, messageId, excerpt,
           ...(entry.channel.kind === 'group' ? { to: message.to } : {}),
         }, 0, auth.user.id);
