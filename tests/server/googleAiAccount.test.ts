@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
+import { reserveAiMonetaryBudget, settleAiMonetaryBudget } from '../../src/server/aiMonetaryBudget';
 
 const header = { 'X-NRCS-Client': 'web' };
 const settingsPath = '/api/v1/admin/ai/google/settings';
@@ -155,4 +156,60 @@ describe('administrable Google AI connection', () => {
     expect((await producer.post('/api/v1/ai/copilot').set(header).send(request)).body.code).toBe('AI_GOOGLE_RECONNECT');
     expect(fetch).toHaveBeenCalledTimes(4);
   });
+});
+
+it.each(['new UTC window', 'shared budget breach'])('blocks Gemini dispatch if OAuth refresh crosses a %s', async (scenario) => {
+  const now = Date.parse('2027-01-11T23:59:58Z');
+  vi.setSystemTime(now);
+  try {
+    const { admin } = await configure();
+    const producer = await login('producer');
+    const start = await producer.post(accountPath).set(header).send({ workspace: 'programmes' }).expect(200);
+    const state = new URL(start.body.url).searchParams.get('state')!;
+    const limits = { USD: { daily: '2', monthly: '3' } };
+    const serviceSettings = '/api/v1/admin/ai/service-settings';
+    const initial = (await admin.get(serviceSettings).expect(200)).body.data;
+    await admin.put(serviceSettings).set(header).send({ expectedVersion: initial.version, values: {
+      ...initial.values, monetaryBudgets: limits, textTariffs: [{
+        provider: 'gemini', modelId: credential.model, currency: 'USD', priceRef: 'fixture-gemini',
+        pricedAt: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z',
+        inputPerMillion: '2', outputPerMillion: '8', maxChargePerAttempt: '0.40',
+      }],
+    } }).expect(200);
+
+    const generate = vi.fn(() => Response.json({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"suggestions":[]}' }] } }],
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.startsWith('https://aiplatform.googleapis.com/')) return generate();
+      expect(url).toBe('https://oauth2.googleapis.com/token');
+      const body = init.body as URLSearchParams;
+      if (body.get('grant_type') === 'authorization_code') {
+        return Response.json({ access_token: 'initial-fixture', refresh_token: 'fixture-refresh', token_type: 'Bearer',
+          scope: 'https://www.googleapis.com/auth/cloud-platform' });
+      }
+
+      expect(body.get('grant_type')).toBe('refresh_token');
+      if (scenario === 'new UTC window') {
+        vi.setSystemTime(now + 3000);
+      } else {
+        const other = { provider: 'openai', modelId: 'fixture-model', currency: 'USD', maximum: '0.40',
+          priceRef: 'other-tariff', pricedAt: now - 1, at: now } as const;
+        server.db.transaction(() => {
+          reserveAiMonetaryBudget(server.db, limits, other, now);
+          settleAiMonetaryBudget(server.db, other, { kind: 'actual', amount: '0.41', currency: 'USD' });
+        });
+      }
+      return Response.json({ access_token: 'fixture-access', token_type: 'Bearer' });
+    }));
+    await producer.get(callbackPath + '?' + new URLSearchParams({ state, code: 'fixture-code' })).expect(303);
+    const result = await producer.post('/api/v1/ai/copilot').set(header).send({
+      mode: 'QUESTIONS', workspace: 'programmes', provider: 'google-account', content: 'تحضير مقابلة',
+    });
+    expect(result.status, result.text).toBe(503);
+    expect(result.body.code).toBe('AI_COST_UNVERIFIED');
+    expect(generate).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

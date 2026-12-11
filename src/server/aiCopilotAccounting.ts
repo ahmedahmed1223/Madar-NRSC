@@ -6,7 +6,9 @@ import type { AiUsageAttempt } from './aiUsageRollup';
 import type { NewsroomDatabase } from './db';
 import { logger } from './logger';
 import { aiAttemptCostCeiling, estimateAiUsageCost, type AiTokenTariff } from './aiUsagePricing';
-import { AiMonetaryLimitError, reserveAiMonetaryBudget, settleAiMonetaryBudget, type AiMonetaryBudgets } from './aiMonetaryBudget';
+import {
+  AiMonetaryLimitError, canDispatchAiMonetaryReservation, reserveAiMonetaryBudget, settleAiMonetaryBudget, type AiMonetaryBudgets,
+} from './aiMonetaryBudget';
 
 type Identity = Pick<AiUsageAttempt, 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId' | 'feature'>;
 
@@ -38,6 +40,10 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
       monetary = pin;
     },
     reserve: () => { fence = db.reserveAiUsageAttempt(reserved); },
+    canDispatchMonetary: () => {
+      const now = Date.now();
+      return !!(fence && monetary && aiAttemptCostCeiling(tariff, now) && canDispatchAiMonetaryReservation(db, monetary, now));
+    },
     observe: (report: CopilotMeasurement) => { measurement = report; },
     async finish(result: { success: true; empty: boolean } | { success: false; error: unknown }) {
       if (!fence) return;

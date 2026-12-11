@@ -138,6 +138,25 @@ export function reserveAiMonetaryBudget(store: Store, policy: AiMonetaryBudgets,
   store.setMeta(AI_MONETARY_LEDGER_KEY, JSON.stringify(ledgerSchema.parse(ledger)));
 }
 
+/** Recheck the original hold under the same database lock as dispatch and settlement. */
+export function canDispatchAiMonetaryReservation(store: Pick<Store, 'getMeta' | 'lockMeta'>, pin: Pin, now: number) {
+  const today = toDay(now);
+  const ceiling = parseAiMoney(pin.maximum);
+  if (toDay(pin.at) !== today || ceiling === null || ceiling === 0n) return false;
+  try {
+    const raw = store.lockMeta(AI_MONETARY_LEDGER_KEY);
+    if (raw === null || isAiCostCeilingBlocked(store, pin)) return false;
+    const ledger = ledgerSchema.parse(JSON.parse(raw));
+    return ledger.day === today && periods.every(period => {
+      const window = ledger[period];
+      const held = parseAiMoney(window.currencies[pin.currency]?.held);
+      return !window.blocked && held !== null && held >= ceiling;
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Called only on a successful terminal compare-and-set of the paired usage fact. */
 export function settleAiMonetaryBudget(store: Store, pin: Pin, cost: AiUsageAttempt['cost']) {
   const day = toDay(pin.at);

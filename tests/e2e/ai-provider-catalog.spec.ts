@@ -206,6 +206,54 @@ test('admin creates and replaces a credential using the local encrypted vault', 
   } finally { await close(); }
 });
 
+test('editing a selected credential leaves the create form inactive and guards changes on section switches', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/admin/runtime', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.data.aiProviderCatalogAvailable = true;
+      await route.fulfill({ response, json });
+    });
+    await page.route('**' + endpoint, route => route.fulfill({ json: { success: true, data: {
+      version: 'd'.repeat(64), defaultProvider: 'openai', storageEncryption: 'configured', managedCredentialsEnabled: true,
+      selected: { 'openai:copilot': profileId },
+      providers: [{ id: 'openai', state: 'vault-selected' }],
+      profiles: [{
+        id: profileId, provider: 'openai', name: 'المرجع المحدد',
+        purpose: 'copilot', scopes: ['newsroom'], revision: 1, state: 'active', updatedAt: '2026-11-20T12:00:00.000Z',
+      }],
+    } } }));
+    await page.goto('/settings/ai');
+    const panel = page.getByRole('region', { name: title });
+    const creationName = panel.getByLabel('اسم واضح للمرجع');
+    const creationActivation = panel.getByRole('checkbox', { name: 'تفعيل هذا المرجع بعد الحفظ' });
+    const profile = panel.getByRole('listitem').filter({ hasText: profileId });
+    await profile.getByRole('button', { name: 'تعديل الاسم والنطاق' }).click();
+    await expect(profile.getByRole('checkbox', { name: 'تفعيل لهذا الاستخدام' })).toBeChecked();
+    await expect(creationActivation).not.toBeChecked();
+    await expect(creationName).toHaveValue('');
+    const editedName = profile.getByLabel('اسم المرجع', { exact: true });
+    await editedName.fill('تعديل لم يُحفظ');
+    await creationName.fill('مسودة مرجع جديد');
+    await expect(editedName).toHaveValue('تعديل لم يُحفظ');
+
+    await page.getByLabel('قسم الإعدادات').selectOption('system');
+    const discard = page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' });
+    await discard.getByRole('button', { name: 'البقاء في القسم' }).click();
+    await expect(editedName).toHaveValue('تعديل لم يُحفظ');
+    await expect(creationName).toHaveValue('مسودة مرجع جديد');
+
+    await page.getByLabel('قسم الإعدادات').selectOption('system');
+    await discard.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(panel).toHaveCount(0);
+    await page.getByLabel('قسم الإعدادات').selectOption('ai');
+    await expect(creationName).toHaveValue('');
+    await expect(creationActivation).not.toBeChecked();
+    await expect(editedName).toHaveCount(0);
+  } finally { await close(); }
+});
+
 test('model discovery waits for admin confirmation and selection only changes the draft', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   let reads = 0;

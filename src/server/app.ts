@@ -1439,14 +1439,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         const modelId = googleGrant?.saved.model ?? route?.model ?? config[selected].model;
         const accountingRequired = config.aiPersonalUsageSummaryEnabled || requiresCostBound;
         const costUnverified = () => new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
-        const costCheckAt = Date.now();
-        const tariff = requiresCostBound ? config.aiUsageTextTariffs.find(row => row.provider === selected && row.modelId === modelId &&
-          row.pricedAt <= costCheckAt && row.validUntil > costCheckAt) : undefined;
-        const requireCurrentCost = () => {
-          if (!requiresCostBound) return;
-          const bound = aiAttemptCostCeiling(tariff);
-          if (!bound || isAiCostCeilingBlocked(db, bound)) throw costUnverified();
-        };
         const accounting = accountingRequired ? prepareCopilotAccounting(db, {
           actorId: actor.userId, stationId: auth.user.stationId ?? null, departmentId: auth.user.departmentId ?? null,
           feature: mode, provider: selected, modelId,
@@ -1501,14 +1493,14 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }
         requireCurrentAccess();
-        requireCurrentCost();
+        const canDispatchMonetary = () => !requiresCostBound || accounting?.canDispatchMonetary() === true;
         const startAuthorized = (start: (secret: string) => Promise<unknown>, secret: string, checkConnection: () => boolean) =>
           db.transaction(() => {
             if (!checkConnection()) throw credentialChanged();
             if (!policyCurrent(true)) throw aiPolicyChanged();
             const role = resolveCurrentRole(true);
             if (role === undefined || role !== reservedRole) throw accessChanged();
-            requireCurrentCost();
+            if (!canDispatchMonetary()) throw costUnverified();
             const response = start(secret);
             void response.catch(() => {});
             return { response };
@@ -1522,6 +1514,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           content: text(req.body?.content),
           instruction: text(req.body?.instruction),
         }, pin ? start => {
+          let blockedAtDispatch = false;
           const outcome = dispatchVaultCopilot(db, pin, () => {
             if (!policyCurrent(true)) {
               stalePolicy = true;
@@ -1530,9 +1523,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
             const current = resolveCurrentActor(true);
             if (current && aiRole(current) === reservedRole) return current;
           }, secret => {
-            requireCurrentCost();
+            if (!canDispatchMonetary()) {
+              blockedAtDispatch = true;
+              throw costUnverified();
+            }
             return start(secret);
           });
+          if (blockedAtDispatch) throw costUnverified();
           if (stalePolicy) throw aiPolicyChanged();
           if (outcome.kind === 'forbidden') throw accessChanged();
           if (outcome.kind === 'stale') throw credentialChanged();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
 import { ApiError, apiFetch } from '../../services/http';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { Modal } from '../common/Modal';
 
 const endpoint = '/api/v1/admin/ai/providers';
@@ -41,6 +42,23 @@ type Catalog = z.infer<typeof catalog>;
 type Profile = z.infer<typeof profile>;
 type Purpose='copilot'|'provider-check';
 type Scope='newsroom'|'programmes'|'system-admin';
+type ReferenceDraft = { name: string; purpose: Purpose; scopes: Scope[]; selected: boolean };
+type EditDraft = { profileId: string; original: ReferenceDraft; values: ReferenceDraft };
+const emptyReference: ReferenceDraft = { name: '', purpose: 'copilot', scopes: ['newsroom', 'programmes'], selected: false };
+
+function purposeFields(purpose: Purpose): Pick<ReferenceDraft, 'purpose' | 'scopes'> {
+  return { purpose, scopes: purpose === 'copilot' ? ['newsroom', 'programmes'] : ['system-admin'] };
+}
+
+function changeScope(scopes: Scope[], scope: Scope, checked: boolean) {
+  return checked ? [...new Set([...scopes, scope])] : scopes.filter(value => value !== scope);
+}
+
+function sameReferenceDraft(a: ReferenceDraft, b: ReferenceDraft) {
+  return a.name === b.name && a.purpose === b.purpose && a.selected === b.selected &&
+    a.scopes.length === b.scopes.length && a.scopes.every(scope => b.scopes.includes(scope));
+}
+
 type Intent = {action: 'create'; provider: Profile['provider'];name:string;purpose:Purpose;scopes:Scope[];selected:boolean} |
   {action: 'rotate' | 'revoke' | 'pause' | 'resume'; target: Profile} |
   {action:'configure';target:Profile;name:string;purpose:Purpose;scopes:Scope[];selected:boolean};
@@ -101,7 +119,6 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
   const heading = useId();
   const providerField = useId();
   const credentialField = useId();
-  const providerSelect = useRef<HTMLSelectElement>(null);
   const credentialInput = useRef<HTMLInputElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -109,13 +126,26 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
   const [current, setCurrent] = useState<Catalog>();
   const [pending, setPending] = useState<Action | null>('load');
   const [preview, setPreview] = useState<Review>();
-  const [referenceName,setReferenceName]=useState('');
-  const [referencePurpose,setReferencePurpose]=useState<Purpose>('copilot');
-  const [referenceScopes,setReferenceScopes]=useState<Scope[]>(['newsroom','programmes']);
-  const [referenceSelected,setReferenceSelected]=useState(false);
-  const [editingProfileId,setEditingProfileId]=useState<string>();
+  const [createProvider, setCreateProvider] = useState<Profile['provider'] | ''>('');
+  const [createDraft, setCreateDraft] = useState<ReferenceDraft>(emptyReference);
+  const [editDraft, setEditDraft] = useState<EditDraft>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  const updateCreate = (change: Partial<ReferenceDraft>) => setCreateDraft(values => ({ ...values, ...change }));
+  const updateEdit = (change: Partial<ReferenceDraft>) => setEditDraft(draft =>
+    draft && { ...draft, values: { ...draft.values, ...change } });
+  const resetCreate = () => {
+    setCreateProvider('');
+    setCreateDraft(emptyReference);
+  };
+  const draftChanged = !!createProvider || !sameReferenceDraft(createDraft, emptyReference) ||
+    (!!editDraft && !sameReferenceDraft(editDraft.values, editDraft.original));
+  useSettingsFormGuard(draftChanged || !!preview, pending === 'apply', () => {
+    resetCreate();
+    setEditDraft(undefined);
+    setPreview(undefined);
+  });
 
   const begin = useCallback((action: Action) => {
     if (inflight.current) return;
@@ -253,8 +283,9 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
         profiles: intent.action === 'create' ? [...current.profiles, result.profile] :
           current.profiles.map(item => item.id === result.profile.id ? result.profile : item),
       });
-      if (intent.action === 'configure' || intent.action === 'pause') setEditingProfileId(undefined);
-      if (intent.action !== 'rotate' && intent.action !== 'revoke') setReferenceSelected(false);
+      if (intent.action === 'create') resetCreate();
+      if ((intent.action === 'configure' || intent.action === 'pause' || intent.action === 'revoke') &&
+        editDraft?.profileId === intent.target.id) setEditDraft(undefined);
       setNotice(changeCopy[intent.action].done);
       onSaved?.();
     } catch (failure) {
@@ -272,7 +303,7 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
   const unavailable = pending !== null || !!preview;
   const eligibleProviders = current?.providers.filter(item => item.id !== 'ollama' &&
     item.state !== 'adapter-unavailable' && item.endpointProvisioned !== false &&
-    (item.id !== 'custom' || referencePurpose === 'copilot')) ?? [];
+    (item.id !== 'custom' || createDraft.purpose === 'copilot')) ?? [];
   const copy = preview && changeCopy[preview.action];
   const selectedIntent = preview?.intent.action === 'create' || preview?.intent.action === 'configure' ? preview.intent : undefined;
   const selectedProvider = selectedIntent && (selectedIntent.action === 'create' ? selectedIntent.provider : selectedIntent.target.provider);
@@ -308,43 +339,49 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
         {current.storageEncryption !== 'configured' ? <p className="text-sm text-slate-700">تتطلب إدارة المراجع تفعيل تشفير الخزنة.</p> :
           <form className="flex flex-wrap items-end gap-x-3 gap-y-2 py-2" onSubmit={event => {
             event.preventDefault();
-            const provider = providerId.safeParse(providerSelect.current?.value);
-            if (!unavailable && provider.success && eligibleProviders.some(item => item.id === provider.data)) {
-              void prepare({ action: 'create', provider: provider.data,name:referenceName.trim()||'مرجع '+providerNames[provider.data],
-                purpose:referencePurpose,scopes:referenceScopes,selected:referenceSelected });
+            if (!unavailable && createProvider && eligibleProviders.some(item => item.id === createProvider)) {
+              void prepare({ action: 'create', provider: createProvider, ...createDraft,
+                name: createDraft.name.trim() || 'مرجع ' + providerNames[createProvider] });
             }
           }}>
             <label htmlFor={providerField} className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-800">
               مزوّد المرجع الجديد
-              <select ref={providerSelect} id={providerField} className={field} defaultValue="" required disabled={unavailable}>
+              <select id={providerField} className={field} value={createProvider} required disabled={unavailable}
+                onChange={event => {
+                  const parsed = providerId.safeParse(event.target.value);
+                  setCreateProvider(parsed.success ? parsed.data : '');
+                }}>
                 <option value="" disabled>اختر المزوّد</option>
                 {eligibleProviders.map(item =>
                   <option key={item.id} value={item.id}>{providerNames[item.id]}</option>)}
               </select>
             </label>
             <label className="flex min-w-48 flex-col gap-1 text-sm font-semibold text-slate-800">اسم واضح للمرجع
-              <input className={field} value={referenceName} maxLength={80} onChange={event=>setReferenceName(event.target.value)} placeholder="مثال: مساعد غرفة الأخبار" disabled={unavailable}/>
+              <input className={field} value={createDraft.name} maxLength={80} onChange={event => updateCreate({ name: event.target.value })}
+                placeholder="مثال: مساعد غرفة الأخبار" disabled={unavailable} />
             </label>
             <label className="flex min-w-40 flex-col gap-1 text-sm font-semibold text-slate-800">الغرض
-              <select className={field} value={referencePurpose} onChange={event=>{
-                const next=event.target.value as Purpose;setReferencePurpose(next);
-                setReferenceScopes(next==='copilot'?['newsroom','programmes']:['system-admin']);
+              <select className={field} value={createDraft.purpose} onChange={event => {
+                const purpose = event.target.value as Purpose;
+                updateCreate(purposeFields(purpose));
+                if (purpose === 'provider-check' && createProvider === 'custom') setCreateProvider('');
               }} disabled={unavailable}>
                 <option value="copilot">المساعد التحريري</option><option value="provider-check">فحص اتصال المزوّد</option>
               </select>
             </label>
-            {referencePurpose==='copilot'&&<fieldset className="flex min-h-11 flex-wrap items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm">
+            {createDraft.purpose === 'copilot' && <fieldset className="flex min-h-11 flex-wrap items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm">
               <legend className="px-1 text-xs font-semibold">المساحات المسموح بها</legend>
               {(['newsroom','programmes'] as const).map(scope=><label key={scope} className="flex items-center gap-2">
-                <input type="checkbox" checked={referenceScopes.includes(scope)} disabled={unavailable} onChange={event=>setReferenceScopes(old=>event.target.checked?[...new Set([...old,scope])]:old.filter(item=>item!==scope))}/>
+                <input type="checkbox" checked={createDraft.scopes.includes(scope)} disabled={unavailable}
+                  onChange={event => updateCreate({ scopes: changeScope(createDraft.scopes, scope, event.target.checked) })} />
                 {scope==='newsroom'?'الأخبار':'البرامج'}
               </label>)}
             </fieldset>}
             <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-800">
-              <input type="checkbox" checked={referenceSelected} onChange={event=>setReferenceSelected(event.target.checked)} disabled={unavailable}/>
+              <input type="checkbox" checked={createDraft.selected} onChange={event => updateCreate({ selected: event.target.checked })} disabled={unavailable} />
               تفعيل هذا المرجع بعد الحفظ
             </label>
-            <button type="submit" className={secondary} disabled={unavailable || referenceScopes.length === 0}>إضافة مفتاح API</button>
+            <button type="submit" className={secondary} disabled={unavailable || createDraft.scopes.length === 0}>إضافة مفتاح API</button>
           </form>}
         {current.profiles.length === 0 ? <p className="text-sm text-slate-700">لا توجد مراجع اتصال محفوظة.</p> :
           <ul aria-label="مراجع الاتصال المحفوظة" className="divide-y divide-slate-200">
@@ -370,12 +407,15 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
                   {item.state === 'active' && <>
                   <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
                     aria-disabled={unavailable} onClick={() => {
-                      if(unavailable)return;
-                      setEditingProfileId(editingProfileId===item.id?undefined:item.id);
-                      setReferenceName(item.name);setReferencePurpose(item.purpose);setReferenceScopes(item.scopes);
-                      setReferenceSelected(current.selected[item.provider+':'+item.purpose]===item.id);
+                      if (unavailable) return;
+                      if (editDraft?.profileId === item.id) { setEditDraft(undefined); return; }
+                      const values: ReferenceDraft = {
+                        name: item.name, purpose: item.purpose, scopes: item.scopes,
+                        selected: current.selected[item.provider + ':' + item.purpose] === item.id,
+                      };
+                      setEditDraft({ profileId: item.id, original: values, values });
                     }}>
-                    {editingProfileId===item.id?'إغلاق التعديل':'تعديل الاسم والنطاق'}
+                    {editDraft?.profileId === item.id ? 'إغلاق التعديل' : 'تعديل الاسم والنطاق'}
                   </button>
                   <button type="button" className={secondary + ' aria-disabled:opacity-60'} aria-describedby={heading + item.id}
                     aria-disabled={unavailable} onClick={() => { if (!unavailable) void prepare({ action:'configure',target:item,name:item.name,
@@ -396,37 +436,38 @@ export function AiProviderCatalog({ onConfigured, onSaved }: {
                     مراجعة الإبطال
                   </button>
                 </div>}
-              {editingProfileId===item.id&&item.state==='active'&&<form className="grid w-full grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
+              {editDraft?.profileId === item.id && item.state === 'active' && <form className="grid w-full grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
                 onSubmit={event=>{
                   event.preventDefault();
-                  if(unavailable||referenceName.trim().length<2||referenceScopes.length===0)return;
-                  void prepare({action:'configure',target:item,name:referenceName.trim(),purpose:referencePurpose,scopes:referenceScopes,
-                    selected:referenceSelected});
+                  if (unavailable || editDraft.values.name.trim().length < 2 || editDraft.values.scopes.length === 0) return;
+                  void prepare({ action: 'configure', target: item, ...editDraft.values, name: editDraft.values.name.trim() });
                 }}>
                 <label className="flex flex-col gap-1 text-sm font-semibold text-slate-800">اسم المرجع
-                  <input className={field} value={referenceName} maxLength={80} onChange={event=>setReferenceName(event.target.value)} disabled={unavailable}/>
+                  <input className={field} value={editDraft.values.name} maxLength={80}
+                    onChange={event => updateEdit({ name: event.target.value })} disabled={unavailable} />
                 </label>
                 <label className="flex flex-col gap-1 text-sm font-semibold text-slate-800">الغرض
-                  <select className={field} value={referencePurpose} onChange={event=>{
-                    const next=event.target.value as Purpose;setReferencePurpose(next);
-                    setReferenceScopes(next==='copilot'?['newsroom','programmes']:['system-admin']);
-                  }} disabled={unavailable}>
+                  <select className={field} value={editDraft.values.purpose}
+                    onChange={event => updateEdit(purposeFields(event.target.value as Purpose))} disabled={unavailable}>
                     <option value="copilot">المساعد التحريري</option>
                     {item.provider !== 'custom' && <option value="provider-check">فحص اتصال المزوّد</option>}
                   </select>
                 </label>
-                {referencePurpose==='copilot'&&<fieldset className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm sm:col-span-2">
+                {editDraft.values.purpose === 'copilot' && <fieldset className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm sm:col-span-2">
                   <legend className="px-1 text-xs font-semibold">المساحات المسموح بها</legend>
                   {(['newsroom','programmes'] as const).map(scope=><label key={scope} className="flex items-center gap-2">
-                    <input type="checkbox" checked={referenceScopes.includes(scope)} disabled={unavailable} onChange={event=>setReferenceScopes(old=>event.target.checked?[...new Set([...old,scope])]:old.filter(currentScope=>currentScope!==scope))}/>
+                    <input type="checkbox" checked={editDraft.values.scopes.includes(scope)} disabled={unavailable}
+                      onChange={event => updateEdit({ scopes: changeScope(editDraft.values.scopes, scope, event.target.checked) })} />
                     {scope==='newsroom'?'الأخبار':'البرامج'}
                   </label>)}
                 </fieldset>}
                 <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-800">
-                  <input type="checkbox" checked={referenceSelected} onChange={event=>setReferenceSelected(event.target.checked)} disabled={unavailable}/>
+                  <input type="checkbox" checked={editDraft.values.selected}
+                    onChange={event => updateEdit({ selected: event.target.checked })} disabled={unavailable} />
                   تفعيل لهذا الاستخدام
                 </label>
-                <button type="submit" className={secondary+' sm:justify-self-end'} disabled={unavailable||referenceName.trim().length<2||referenceScopes.length===0}>مراجعة التغييرات</button>
+                <button type="submit" className={secondary + ' sm:justify-self-end'}
+                  disabled={unavailable || editDraft.values.name.trim().length < 2 || editDraft.values.scopes.length === 0}>مراجعة التغييرات</button>
               </form>}
             </li>)}
           </ul>}
