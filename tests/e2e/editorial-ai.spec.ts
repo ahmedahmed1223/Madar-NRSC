@@ -51,7 +51,7 @@ test('the newsroom previews a proofreading result with the chosen provider befor
 });
 
 test('the episode copilot opens a question draft and treats guest names as suggestions', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
   try {
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     const episodeId = collections.episodes[0].id;

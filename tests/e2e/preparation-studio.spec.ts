@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 
 const headers = { 'X-NRCS-Client': 'web' };
@@ -8,6 +8,14 @@ const wireId = 'wire-manual-ais01';
 const sourceTitle = 'مادة مسجلة عن ظروف الميدان';
 const newsTitle = 'تحرير تقرير ميداني عن الأمطار';
 const episodeTitle = 'إعداد حلقة شبكة المراسلين';
+
+async function openWorkspaceAddress(page: Page, path: string) {
+  // Use the address handler without tearing down the document while offline preparation is running.
+  await page.evaluate(address => {
+    history.pushState({}, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+}
 
 test('editors and producers have independent preparation screens and can resume a selected record', async ({ browser }, info) => {
   const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -59,9 +67,9 @@ test('editors and producers have independent preparation screens and can resume 
 
     const editor = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
     accounts.push(editor);
-    await editor.page.goto('/programmes-preparation');
+    await openWorkspaceAddress(editor.page, '/programmes-preparation');
     await expect(editor.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك' })).toBeVisible();
-    await editor.page.goto('/news');
+    await openWorkspaceAddress(editor.page, '/news');
     await editor.page.getByRole('button', { name: 'الإعداد الذكي للأخبار' }).click();
     await expect(editor.page).toHaveURL(/\/news-preparation$/);
     await expect(editor.page.getByRole('heading', { name: 'قائمة العمل' })).toBeVisible();
@@ -135,10 +143,10 @@ test('editors and producers have independent preparation screens and can resume 
 
     const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     accounts.push(producer);
-    await producer.page.goto('/news-preparation');
+    await openWorkspaceAddress(producer.page, '/news-preparation');
     await expect(producer.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك' })).toBeVisible();
     await producer.page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-    await producer.page.goto('/episodes');
+    await openWorkspaceAddress(producer.page, '/episodes');
     await producer.page.getByRole('button', { name: 'الإعداد الذكي للبرامج' }).click();
     await expect(producer.page).toHaveURL(/\/programmes-preparation$/);
     await expect(producer.page.getByRole('heading', { name: 'من أين تبدأ الحلقة؟' })).toBeVisible();
@@ -240,9 +248,9 @@ test('editors and producers have independent preparation screens and can resume 
         await account.page.locator('#app-main').screenshot({ path: info.outputPath('studio-' + width + '.png'), animations: 'disabled' });
       }
     }
-    await admin.page.goto('/news-preparation');
+    await openWorkspaceAddress(admin.page, '/news-preparation');
     await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للأخبار' })).toBeVisible();
-    await admin.page.goto('/programmes-preparation');
+    await openWorkspaceAddress(admin.page, '/programmes-preparation');
     await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للبرامج' })).toBeVisible();
     await admin.page.getByRole('button', { name: 'العمل المتاح لي', exact: true }).click();
     await admin.page.getByRole('searchbox', { name: 'ابحث في الحلقات' }).fill('شبكة المراسلين');
