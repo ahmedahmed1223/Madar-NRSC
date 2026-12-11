@@ -339,7 +339,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
       </>}
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
-      {canManageAutomation && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId} departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined} disabled={locked} />}
+      {canManageAutomation && stationId && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId} departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined} disabled={locked} />}
       {preview && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
         <p className="font-bold">نتيجة معاينة الإصدار {revision}</p>
         {preview.status === 'blocked' ? <p>لم تنطبق القاعدة: {blockedText[preview.reason]}

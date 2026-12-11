@@ -30,7 +30,7 @@ for (const width of [390, 1440]) {
         d: { ...current.d, stationId: 'gaza', departmentId: 'newsroom' },
       }] } });
       expect(profile.ok(), await profile.text()).toBe(true);
-      await page.goto('/settings');
+      await page.goto(width === 390 ? '/tasks' : '/settings');
       await enterWorkspace(page);
       const me = await page.request.get('/api/v1/auth/me');
       expect(me.ok()).toBe(true);
@@ -51,7 +51,11 @@ for (const width of [390, 1440]) {
       expect(snapshot.pending).toEqual(expect.any(Array));
       expect(snapshot.recent).toEqual(expect.any(Array));
 
-      await openSettingsSection(page, 'قوائم الإنتاج');
+      if (width === 390) {
+        await page.getByRole('button', { name: 'أتمتة المهام', exact: true }).click();
+      } else {
+        await openSettingsSection(page, 'قوائم الإنتاج');
+      }
       await page.getByText(panelName, { exact: true }).click();
       const panel = page.getByRole('region', { name: panelName });
       const runtime = panel.getByRole('region', { name: 'نشر قواعد الأتمتة ومراجعة الطابور' });

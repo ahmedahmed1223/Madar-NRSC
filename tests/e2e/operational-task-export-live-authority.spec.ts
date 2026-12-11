@@ -205,7 +205,13 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 		expect(filteredCsv).toContain('"من تاريخ","' + selectedDay + '"');
 		expect(filteredCsv).toContain('"إلى تاريخ","' + selectedDay + '"');
 		expect(filteredCsv).toContain('"عدد المهام ذات التوقيت الموثق","1"');
-		for (const [name, value] of [['من بدء العمل إلى الإكمال', timing.elapsedSeconds], ['وقت العمل الفعلي', timing.activeSeconds], ['وقت خارج التنفيذ', timing.waitingSeconds]] as const) {
+		for (const [name, value] of [
+			['من بدء العمل إلى الإكمال', timing.elapsedSeconds],
+			['وقت العمل الفعلي', timing.activeSeconds],
+			['وقت انتظار التنفيذ', timing.waitingSeconds],
+			['وقت المراجعة', timing.reviewSeconds],
+			['وقت التعطل', timing.blockedSeconds],
+		] as const) {
 			expect(filteredCsv).toContain('"' + name + '","' + value.p50 + '","' + value.p95 + '"');
 		}
 		expect(filteredCsv).not.toContain(privateDelivery);

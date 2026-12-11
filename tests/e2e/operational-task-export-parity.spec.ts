@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { formatTaskReportDuration } from '../../src/services/operationalTaskExport';
 import { signIn } from './helpers';
 
 const entered = '2024-01-06T10:00:00.000Z';
@@ -42,7 +43,9 @@ for (const reader of ['admin', 'journalist']) {
 							stage: code, flags: ['overdue'], stageEnteredAt: null, dueDate: deadline,
 						}))] },
 						completedTiming: { from: '2024-01-01', to: '2024-01-31', sampleSize: 1,
-							elapsedSeconds: { p50: 120, p95: 120 }, activeSeconds: { p50: 65, p95: 65 }, waitingSeconds: { p50: 55, p95: 55 } },
+							coverage: canSeeReason ? { datedTotal: 1, missingTiming: 0, ratio: 1 } : undefined,
+							elapsedSeconds: { p50: 120, p95: 120 }, activeSeconds: { p50: 65, p95: 65 },
+							waitingSeconds: { p50: 55, p95: 55 }, reviewSeconds: { p50: 35, p95: 35 }, blockedSeconds: { p50: 20, p95: 20 } },
 					},
 				} } });
 			});
@@ -63,6 +66,17 @@ for (const reader of ['admin', 'journalist']) {
 			const since = await row.locator('time').first().innerText();
 			const due = await row.locator('time').last().innerText();
 			const elapsed = await panel.getByRole('row', { name: /من بدء العمل إلى الإكمال/ }).getByRole('cell').first().innerText();
+			const timings = [
+				['من بدء العمل إلى الإكمال', { p50: 120, p95: 120 }],
+				['وقت العمل الفعلي', { p50: 65, p95: 65 }],
+				['وقت انتظار التنفيذ', { p50: 55, p95: 55 }],
+				['وقت المراجعة', { p50: 35, p95: 35 }],
+				['وقت التعطل', { p50: 20, p95: 20 }],
+			] as const;
+			for (const [label, values] of timings) {
+				const measuredRow = panel.getByRole('row', { name: new RegExp(label) });
+				await expect(measuredRow).toContainText(formatTaskReportDuration(values.p50));
+			}
 			await expect(row).not.toContainText(masked);
 			if (!canSeeReason) await expect(row).not.toContainText(reason);
 			const [file] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'تصدير تقرير المهام CSV' }).click()]);
@@ -76,6 +90,8 @@ for (const reader of ['admin', 'journalist']) {
 			expect.soft(csv).toContain('"عدد الصفوف المصدّرة","3"');
 			for (const stage of stages) expect.soft(csv).toContain(`"${stage.title}","${stage.label}","متأخرة"`);
 			expect.soft(csv).not.toMatch(/TODO|IN_PROGRESS/);
+			for (const [label, values] of timings)
+				expect.soft(csv).toContain(`"${label}","${values.p50}","${values.p95}"`);
 			expect.soft(csv).toContain(title);
 			expect.soft(csv).not.toContain(masked);
 			if (canSeeReason) expect.soft(csv).toContain(reason);
@@ -88,6 +104,8 @@ for (const reader of ['admin', 'journalist']) {
 			expect.soft(await printed.innerText()).toContain(since);
 			expect.soft(await printed.innerText()).toContain(due);
 			expect.soft(await print.getByRole('row', { name: /من بدء العمل إلى الإكمال/ }).innerText()).toContain(elapsed);
+			for (const [label, values] of timings)
+				await expect.soft(print.getByRole('row', { name: new RegExp(label) })).toContainText(formatTaskReportDuration(values.p50));
 			expect.soft(await print.getByRole('row', { name: /عدد الاستثناءات المتاحة/ }).innerText()).toMatch(/[5٥]/);
 			expect.soft(await print.getByRole('row', { name: /عدد الصفوف المصدّرة/ }).innerText()).toMatch(/[3٣]/);
 			for (const stage of stages) {

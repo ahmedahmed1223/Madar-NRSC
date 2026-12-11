@@ -17,7 +17,7 @@ export const taskExceptionLabels = {
 
 const title = "تقرير تشغيل المهام حسب المحطة";
 const definition =
-	"الاستثناءات تعكس وقت تحديث التقرير. فترة القياس تخصّ مدد المهام المكتملة فقط. لا يشمل وقت خارج التنفيذ ما قبل بدء العمل.";
+	"الاستثناءات تعكس وقت تحديث التقرير. فترة القياس تخصّ مدد المهام المكتملة فقط. يبدأ زمن الدورة من بدء العمل، وتُعرض مدد انتظار التنفيذ والمراجعة والتعطل منفصلة.";
 const count = new Intl.NumberFormat("ar");
 const fractionalCount = new Intl.NumberFormat("ar", {
 	maximumFractionDigits: 1,
