@@ -60,8 +60,14 @@ jobs:
           tests/server/aiCopilotRoutes.test.ts tests/server/googleAiAccount.test.ts
           tests/server/aiCredentialVault.test.ts tests/server/aiProviderCatalogRoutes.test.ts
           tests/server/aiOpenAiConnectionCheck.test.ts tests/server/cardPartialReview.test.ts
+      - name: Check scheduled exports during 50-account PostgreSQL save load
+        env:
+          MADAR_AI_USAGE_EXPORT_REHEARSAL: '1'
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: npm test -- tests/server/aiUsageExportRehearsal.test.ts
       - name: Full suite with real PostgreSQL fixtures
         env:
+          MADAR_AQ_TRAINING_PG_FIXTURE: '1'
           TEST_DATABASE_ENGINE: postgresql
           POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: npm test

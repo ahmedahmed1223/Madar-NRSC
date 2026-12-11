@@ -1,3 +1,4 @@
+import { commitAiUsageExport, pruneAiUsageExportFiles } from './aiUsageExportSchedule';
 import { AI_COPILOT_REQUEST_PREFIX } from './aiBudget';
 import { approveDueBulletinMedia } from './bulletinMediaReview';
 import type { NewsroomDatabase } from './db';
@@ -52,8 +53,16 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       }
       break;
     }
+    case 'aiUsageExport': {
+      result = commitAiUsageExport(db, request.input);
+      break;
+    }
     case 'aiUsageRetention': {
-      result = db.pruneAiUsageAttempts(request.retentionDays, request.now, request.batchSize ?? 250);
+      result = db.transaction(() => {
+        const retention = db.pruneAiUsageAttempts(request.retentionDays, request.now, request.batchSize ?? 250);
+        pruneAiUsageExportFiles(db, retention.coverageFloor);
+        return retention;
+      });
       break;
     }
   }

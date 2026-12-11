@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { recordedNewsDate, recordedWireDates } from '../shared/coverageSourceDate';
-import { EPISODE_RESEARCH_REFERENCE_LIMIT, EPISODE_RESEARCH_TOPIC_LIMIT, type EpisodeResearch, type EpisodeResearchArticle, type EpisodeResearchGap, type EpisodeResearchSource } from '../shared/episodeResearch';
+import { EPISODE_RESEARCH_REFERENCE_LIMIT, EPISODE_RESEARCH_TOPIC_LIMIT, type EpisodeResearch, type EpisodeResearchArticle, type EpisodeResearchEpisode, type EpisodeResearchGap, type EpisodeResearchSource } from '../shared/episodeResearch';
 import { plainText } from '../shared/newsWorkflow';
 import { findUserRole } from '../shared/rbac';
 import { canOpenScreen } from '../shared/screens';
@@ -117,12 +117,34 @@ export function episodeProgrammeAiAccess(db: NewsroomDatabase, auth: AuthContext
   if (programId && (!program || program.deleted || program.d?.deletedAt)) return;
   const station = declaredStation(episode.d.stationId, episode.d.ownerStationId, program?.d.stationId, program?.d.ownerStationId);
   if (!inScope(auth, access, station) || !moduleAllowed(auth, 'programmeAi', station ?? undefined)) return;
-  return { access, episode, station, opens };
+  return { access, episode, station, opens, program };
 }
 
-function readResearch(db: NewsroomDatabase, auth: AuthContext, episodeId: string): EpisodeResearch | undefined {
-  const granted = episodeProgrammeAiAccess(db, auth, episodeId);
-  if (!granted) return;
+function previousEpisodes(db: NewsroomDatabase, auth: AuthContext, { access, episode, opens, program }: NonNullable<ReturnType<typeof episodeProgrammeAiAccess>>,
+  ids: string[], beforeDate: string): EpisodeResearchEpisode[] {
+  if (!opens('episodes') || !access.canRead('programs', program)) return [];
+  const references: EpisodeResearchEpisode[] = [];
+  for (const candidateId of ids) {
+    if (candidateId === episode.id) continue;
+    const record = db.getRow('episodes', candidateId);
+    if (!access.canRead('episodes', record) || record.d.programId !== program.id ||
+        !inScope(auth, access, declaredStation(record.d.stationId, record.d.ownerStationId, program.d.stationId, program.d.ownerStationId))) continue;
+    const broadcastDate = recordedNewsDate(record.d.broadcastDate);
+    const title = field(record.d.title, 300);
+    if (!broadcastDate || broadcastDate.value.slice(0, 10) >= beforeDate || !title) continue;
+    references.push({ id: record.id, title, path: link('episodes', record.id), broadcastDate });
+    if (references.length === 6) break;
+  }
+  return references;
+}
+
+function researchHistoryDate(value: unknown) {
+  return recordedNewsDate(value)?.value.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
+}
+
+function readResearch(db: NewsroomDatabase, auth: AuthContext, granted: NonNullable<ReturnType<typeof episodeProgrammeAiAccess>>,
+  history: { ids: string[]; beforeDate: string; unavailable: boolean },
+): EpisodeResearch | undefined {
   const { access, episode, opens } = granted;
   const title = field(episode.d.title, 300);
   if (!title) return;
@@ -140,18 +162,49 @@ function readResearch(db: NewsroomDatabase, auth: AuthContext, episodeId: string
   const brief = idea || angle ? { idea, angle } : undefined;
   return { scope: { userId: auth.user.id, dbId: db.dbId },
     episode: { id: episode.id, title, path: link('episodes', episode.id), version: episode.v, brief },
-    topics, articles, gaps: gapsFor(brief, articles, topicsWithoutVisibleNews), newsAccess, archive: 'separate-rights-check' };
+    topics, articles, previousEpisodes: previousEpisodes(db, auth, granted, history.ids, history.beforeDate),
+    episodeHistoryUnavailable: history.unavailable || undefined,
+    gaps: gapsFor(brief, articles, topicsWithoutVisibleNews), newsAccess, archive: 'separate-rights-check' };
 }
 
 export function episodeResearchRouter(db: NewsroomDatabase): Router {
   const router = Router();
-  router.get('/:episodeId/research', requireAuth, (req, res) => {
+  router.get('/:episodeId/research', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const episodeId = id.safeParse(req.params.episodeId);
     if (!episodeId.success || Object.keys(req.query).length) throw new BusinessWriteError(400, 'اختر حلقة محفوظة لعرض مراجعها.');
+    const identity = { userId: req.auth!.user.id, sessionId: req.auth!.sessionId };
+    const pin = db.transaction(() => {
+      const actor = currentBusinessActor(db, identity);
+      if (!actor) return null;
+      const granted = episodeProgrammeAiAccess(db, actor, episodeId.data);
+      if (!granted) return null;
+      const { program, episode, access, opens } = granted;
+      return {
+        dbId: db.dbId, revision: episode.v, programmeRevision: program?.v,
+        stationId: actor.user.stationId, departmentId: actor.user.departmentId,
+        programId: opens('episodes') && access.canRead('programs', program) ? program.id : null,
+        beforeDate: researchHistoryDate(episode.d.broadcastDate),
+      };
+    });
+    if (!pin) throw new BusinessWriteError(404, 'ملف بحث الحلقة غير متاح.');
+    let previousIds: string[] = [];
+    let unavailable = false;
+    if (pin.programId) {
+      try { previousIds = await db.previousProgrammeEpisodeIds(pin.programId, pin.beforeDate); }
+      catch { unavailable = true; }
+    }
+    if (req.aborted || res.destroyed) return;
     const data = db.transaction(() => {
-      const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
-      return actor && readResearch(db, actor, episodeId.data);
+      if (db.getMeta('db_id') !== pin.dbId) return;
+      const actor = currentBusinessActor(db, identity, true);
+      if (!actor || actor.user.stationId !== pin.stationId || actor.user.departmentId !== pin.departmentId) return;
+      const granted = episodeProgrammeAiAccess(db, actor, episodeId.data);
+      if (!granted || granted.episode.v !== pin.revision || granted.program?.v !== pin.programmeRevision) return;
+      return readResearch(db, actor, granted, {
+        ids: previousIds, beforeDate: pin.beforeDate,
+        unavailable: unavailable && granted.opens('episodes') && granted.access.canRead('programs', granted.program),
+      });
     });
     if (!data) throw new BusinessWriteError(404, 'ملف بحث الحلقة غير متاح.');
     res.json({ data });

@@ -1,6 +1,7 @@
 import { DurableJobs, type JobLane } from './src/server/durableJobs';
 import { DatabaseMaintenanceBusy } from './src/server/databaseMaintenance';
 import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
+import { runAiUsageExportSchedules } from './src/server/aiUsageExportSchedule';
 import type { ScheduledWork } from './src/server/postgres/businessCommands';
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
@@ -161,6 +162,13 @@ async function main() {
         now: Date.now(), batchSize: 250 }));
     timers.push(setInterval(retention, 60 * 60 * 1000));
     timers.push(setTimeout(retention, 5_000).unref());
+  }
+  if (config.aiAdminUsageReportEnabled) {
+    const name = 'تصدير تقارير المساعد المجدولة';
+    registerJob(name, 5);
+    const exportUsage = periodicJob('ai-usage-export', name, () => runAiUsageExportSchedules(db));
+    timers.push(setInterval(exportUsage, 5 * 60_000));
+    timers.push(setTimeout(exportUsage, 5_000).unref());
   }
   // Agency wire feeds.
   if (config.wires.pollMinutes > 0) {

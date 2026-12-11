@@ -115,7 +115,7 @@ const referenceApi = createReferenceApi(domainDeps);
 const newsApi = createNewsApi(domainDeps);
 const productionApi = createProductionApi(domainDeps);
 const tasksApi = createTasksApi(domainDeps);
-const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: url => ApiService.markNotificationsReadFor(url) });
+const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: matches => ApiService.markNotificationsReadFor(matches) });
 
 export class ApiService {
   static getEpisodeSummaries(signal?: AbortSignal): Promise<EpisodeSummaries> {
@@ -880,8 +880,8 @@ export class ApiService {
 
   // --- INTERNAL CHAT ---
   static getMessages(): (ChatMessage & { isUrgent?: boolean })[] { return chatApi.getMessages(); }
-  static sendMessage(channel: ChatMessage['channel'], text: string, isUrgent = false, extra: { attachments?: ChatAttachment[]; ref?: ChatRef } = {}): string { return chatApi.sendMessage(channel, text, isUrgent, extra); }
-  static loadOlderMessages(channel: string, before: string): Promise<ChatMessage[]> { return chatApi.loadOlderMessages(channel, before); }
+  static sendMessage(channel: ChatMessage['channel'], text: string, isUrgent = false, extra: Parameters<typeof chatApi.sendMessage>[3] = {}): string { return chatApi.sendMessage(channel, text, isUrgent, extra); }
+  static loadOlderMessages(channel: string, before: string, beforeId?: string): Promise<ChatMessage[]> { return chatApi.loadOlderMessages(channel, before, beforeId); }
   static getConversations(): Conversation[] { return chatApi.getConversations(); }
   static saveConversation(data: Pick<Conversation, 'name' | 'memberIds'> & { id?: string; adminIds?: string[]; ownerId?: string }): Conversation { return chatApi.saveConversation(data); }
   static leaveConversation(id: string): void { return chatApi.leaveConversation(id); }
@@ -934,10 +934,10 @@ export class ApiService {
   }
 
   /** Marks my unread notifications that lead to one place as read (the place was just opened). */
-  static markNotificationsReadFor(linkUrl: string): void {
+  static markNotificationsReadFor(target: string | ((notice: AppNotification) => boolean)): void {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
-    const mine = all.filter((n) => n.userId === me && !n.isRead && n.linkUrl === linkUrl && !requiresNotificationAcknowledgment(n));
+    const mine = all.filter((n) => n.userId === me && !n.isRead && (typeof target === 'string' ? n.linkUrl === target : target(n)) && !requiresNotificationAcknowledgment(n));
     if (!mine.length) return;
     mine.forEach((n) => (n.isRead = true));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);

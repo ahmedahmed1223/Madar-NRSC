@@ -5,6 +5,8 @@ import { dataStore } from '../../services/dataStore';
 import { NewsItem, Program, Episode, Guest, User } from '../../types';
 import { statusLabel } from '../../shared/labels';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useLauncherSourceSearch } from '../../hooks/useLauncherSourceSearch';
+import { EXTENDED_LAUNCHER_SOURCES, type ExtendedLauncherSource } from '../../shared/taskLauncherSearch';
 import { useTypedTaskSearch } from '../../hooks/useTypedTaskSearch';
 import { useRecentTaskAccess } from '../../hooks/useRecentTaskAccess';
 import { RbacService } from '../../services/rbacService';
@@ -149,6 +151,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     isOpen && query.trim() === searchTerm.trim() && !!currentUser && RbacService.canOpenScreen(currentUser, 'tasks'),
     searchTerm.trim(), userId, recentDatabaseId,
   );
+  const selectedSource = (Object.keys(EXTENDED_LAUNCHER_SOURCES) as ExtendedLauncherSource[])
+    .find(source => EXTENDED_LAUNCHER_SOURCES[source].group === groupFilter);
+  const catalogSearch = useLauncherSourceSearch(
+    isOpen && onOpenLink && currentUser && query.trim() === searchTerm.trim() && selectedSource &&
+      RbacService.canOpenScreen(currentUser, EXTENDED_LAUNCHER_SOURCES[selectedSource].screen) ? selectedSource : undefined,
+    searchTerm.trim(), userId, recentDatabaseId,
+  );
   const recentTasks = useRecentTaskAccess(isOpen && !hasQuery && !query.trim(), recent, recentKey, userId, recentDatabaseId);
   // The newsroom's own words, for suggestions and «هل تقصد»; built once per data change, on first use.
   const vocabulary = useMemo(
@@ -259,12 +268,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const bulletins = canScreen('bulletins') ? r.bulletins : [];
     const cards = canScreen('cards') ? r.cards : [];
     const extra: Result[] = [];
+    const matchingMedia = onOpenLink && canOpen('media') ? ApiService.getMedia().filter(asset =>
+      matchesQuery(searchTerm, asset.title, asset.fileName, asset.description, ...(asset.tags || []))) : [];
     if (onOpenLink && currentUser) {
       if (canOpen('personal-notes')) for (const note of ApiService.getPersonalNotes()) if (note.ownerId === currentUser.id && matchesQuery(searchTerm, note.title, note.body)) extra.push({ key: `note-${note.id}`, group: 'ملاحظاتي', icon: FileText, title: note.title, meta: note.body.slice(0, 150), open: run(() => onOpenLink(`/personal-notes/${encodeURIComponent(note.id)}`)) });
       if (canOpen('personal-tasks')) for (const task of ApiService.getPersonalTasks()) if (task.ownerId === currentUser.id && matchesQuery(searchTerm, task.title, task.notes)) extra.push({ key: `pt-${task.id}`, group: 'مهامي الشخصية', icon: CheckSquare, title: task.title, meta: task.notes.slice(0, 150), open: run(() => onOpenLink(`/personal-tasks/${encodeURIComponent(task.id)}`)) });
       if (canOpen('media')) {
-        for (const asset of ApiService.getMedia()) if (matchesQuery(searchTerm, asset.title, asset.fileName, asset.description, ...(asset.tags || []))) extra.push({ key: `media-${asset.id}`, group: 'الوسائط', icon: Video, title: asset.title || asset.fileName, meta: asset.description, open: run(() => onOpenLink(`/media/${encodeURIComponent(asset.id)}`)) });
+        for (const asset of matchingMedia) extra.push({ key: `media-${asset.id}`, group: 'الوسائط', icon: Video, title: asset.title || asset.fileName, meta: asset.description, open: run(() => onOpenLink(`/media/${encodeURIComponent(asset.id)}`)) });
         for (const folder of dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, [])) if (!folder.deletedAt && matchesQuery(searchTerm, folder.name)) extra.push({ key: `folder-${folder.id}`, group: 'مجلدات الوسائط', icon: ClipboardList, title: folder.name, open: run(() => onOpenLink(`/media/${encodeURIComponent(`folder:${folder.id}`)}`)) });
+      }
+    }
+    if (selectedSource && catalogSearch.hits && onOpenLink) {
+      const source = EXTENDED_LAUNCHER_SOURCES[selectedSource];
+      const existing = new Set((selectedSource === 'bulletins' ? bulletins : selectedSource === 'productionCards'
+        ? cards : matchingMedia).map(record => record.id));
+      const icon = selectedSource === 'bulletins' ? ListVideo : selectedSource === 'productionCards' ? ClipboardList : Video;
+      for (const hit of catalogSearch.hits) {
+        if (existing.has(hit.id)) continue;
+        extra.push({
+          key: `older-${selectedSource}-${hit.id}`, group: source.group, title: hit.title, icon,
+          open: run(() => onOpenLink(`/${source.screen}/${encodeURIComponent(hit.id)}`)),
+        });
       }
     }
     return [
@@ -282,7 +306,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, shortcutKey, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [searchTerm, dataVersion, catalogSearch.hits, selectedSource, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, shortcutKey, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
   const recordCount = results.filter((r) => !r.screenNav && RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
@@ -468,13 +492,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               </button>
             </div>
           )}
+          {selectedSource && (catalogSearch.unavailable || catalogSearch.incomplete) && (
+            <p role="status" className="mx-2 mb-2 rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              {catalogSearch.unavailable ? 'تعذّر التحقق من نتائج المصدر.' : 'عُرض جزء من نتائج المصدر. ضيّق عبارة البحث للمزيد.'}
+            </p>
+          )}
           {searchUpdating ? (
             <p role="status" className="p-8 text-center text-sm text-slate-600">جارٍ تحديث النتائج…</p>
           ) : !query.trim() && visibleResults.length === 0 ? (
             <p className="p-8 text-center text-slate-500 text-xs">اكتب كلمة للبحث في المنظومة الإخبارية كلها</p>
-          ) : visibleResults.length === 0 && taskSearchUnavailable ? null : visibleResults.length === 0 ? (
+          ) : visibleResults.length === 0 && (taskSearchUnavailable || catalogSearch.unavailable || catalogSearch.incomplete) ? null : visibleResults.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-sm" role="status">
-              {taskSearchPending ? 'جارٍ التحقق من نتائج المهام…' : `لا نتائج لـ«${query.trim()}»`}
+              {catalogSearch.pending ? 'جارٍ البحث في المصدر…' : taskSearchPending ? 'جارٍ التحقق من نتائج المهام…' : `لا نتائج لـ«${query.trim()}»`}
               <DidYouMean suggestion={correction} onPick={pickQuery} className="mt-2" />
               {groupFilter && <button type="button" onClick={() => { setGroupFilter(''); inputRef.current?.focus(); }} className="block mx-auto mt-3 min-h-11 text-blue-600 font-semibold">البحث في كل الأنواع</button>}
             </div>

@@ -68,6 +68,11 @@ jobs:
         run: >-
           npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts
           --grep 'remembered employee|prepares the workspace at sign-in'
+      - name: WebKit exact chat notifications and message stickers
+        if: matrix.shard == 1
+        run: >-
+          npx playwright test --browser=webkit tests/e2e/chat-inbox-search.spec.ts
+          --grep 'opens exact archived-window'
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

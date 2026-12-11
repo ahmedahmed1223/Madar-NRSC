@@ -6,7 +6,7 @@
 import webpush from 'web-push';
 import { Agent } from 'node:https';
 import { createHash } from 'node:crypto';
-import { parseChannel } from '../shared/chat';
+import { canonicalMessageChannel, parseChannel } from '../shared/chat';
 import { taskAssignedTo } from '../shared/assignedWork';
 import { isTaskClosed } from '../shared/taskWorkflow';
 import { isTaskEscalationRecipient, taskEscalationContext, taskEscalationNoticeId, taskEscalationNoticeKey } from './taskEscalation';
@@ -206,7 +206,7 @@ function protectedPushAllowed(
   if (entry !== undefined) {
     if (!ENTITY_ID_PATTERN.test(entry)) return false;
     const msg = lookup('messages', entry);
-    return !!msg && !msg.deletedAt && msg.channel === id && canRead(auth, 'messages', msg, lookup);
+    return !!msg && !msg.deletedAt && canonicalMessageChannel(msg.channel) === canonicalMessageChannel(id) && canRead(auth, 'messages', msg, lookup);
   }
   if (channel.kind === 'dm' || channel.kind === 'group') return true;
   return canRead(auth, 'messages', { channel: id }, lookup);
@@ -219,7 +219,7 @@ function pushGroupLabel(
   n: { linkUrl?: string; category?: string; urgent?: boolean; senderId?: string; priority?: string },
 ): string | undefined {
   if (n.urgent || /^(urgent|critical|high)$/i.test(n.priority || '') || !n.linkUrl) return undefined;
-  const match = /^\/(messages|tasks)\/([^/?#]+)$/.exec(n.linkUrl);
+  const match = /^\/(messages|tasks)\/([^/?#]+)(?:\/entry\/([^/?#]+))?$/.exec(n.linkUrl);
   if (!match) return undefined;
   let id: string;
   try { id = decodeURIComponent(match[2]); } catch { return undefined; }
@@ -243,7 +243,7 @@ function pushGroupLabel(
       }
     }
   }
-  if (match[1] === 'tasks' && ENTITY_ID_PATTERN.test(id) &&
+  if (match[1] === 'tasks' && !match[3] && ENTITY_ID_PATTERN.test(id) &&
       (n.category === 'assignment' || n.category === 'assignment-reminder' || n.category === 'mention')) {
     const task = db.getRow('tasks', id)?.d;
     if (!task || task.deletedAt || !/^(normal|medium|low)$/i.test(task.priority || '')) return undefined;
@@ -389,7 +389,7 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
             // Group display is not the inbox: do not expose an excerpt or claim an unread count.
             body: group ? 'افتح مدار للاطلاع على التفاصيل.' : n.message,
             url: openUrl(config, n.linkUrl).replace(/^https?:\/\/[^/]+/, ''),
-            tag: group ? 'madar-group-' + createHash('sha256').update(JSON.stringify([n.userId, n.linkUrl])).digest('hex') : n.id,
+            tag: group ? 'madar-group-' + createHash('sha256').update(JSON.stringify([n.userId, n.linkUrl?.split('/entry/', 1)[0]])).digest('hex') : n.id,
             ...(group ? { grouped: true } : {}),
             urgent: !!n.urgent,
             eventId: n.id,

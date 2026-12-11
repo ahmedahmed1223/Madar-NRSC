@@ -17,6 +17,13 @@ export interface EpisodeResearchArticle {
   source?: EpisodeResearchSource;
 }
 
+export interface EpisodeResearchEpisode {
+  id: string;
+  title: string;
+  path: string;
+  broadcastDate: CoverageNewsDate;
+}
+
 export type EpisodeResearchGap =
   | { kind: 'missing-brief' | 'no-visible-news' }
   | { kind: 'missing-event-date' | 'missing-publication-date' | 'missing-source-record'; articleIds: string[] }
@@ -27,6 +34,8 @@ export interface EpisodeResearch {
   episode: { id: string; title: string; path: string; version: number; brief?: { idea?: string; angle?: string } };
   topics: { id: string; title: string; articleIds: string[] }[];
   articles: EpisodeResearchArticle[];
+  previousEpisodes: EpisodeResearchEpisode[];
+  episodeHistoryUnavailable?: boolean;
   gaps: EpisodeResearchGap[];
   newsAccess: boolean;
   archive: 'separate-rights-check';

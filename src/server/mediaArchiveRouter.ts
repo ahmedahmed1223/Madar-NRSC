@@ -30,7 +30,13 @@ type Audit = (actor: NonNullable<Request['auth']>['user'], action: string, type:
 
 type Connection = ReturnType<typeof readArchiveConnection>;
 type MediaAction = 'stream' | 'thumbnail';
-type ProxyOptions = { media?: MediaAction; missingStatus?: number; adapt?: (body: unknown) => unknown; redactUpstreamErrors?: boolean };
+type ProxyOptions = {
+  media?: MediaAction;
+  missingStatus?: number;
+  adapt?: (body: unknown) => unknown;
+  redactUpstreamErrors?: boolean;
+  verifySearchScope?: boolean;
+};
 
 function copyHeaders(result: globalThis.Response, res: Response, names: string[]) {
   for (const name of names) {
@@ -129,12 +135,28 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     });
   }
 
+  function archiveSearchFence(auth: AuthContext, connection: Connection) {
+    const startedAt = { database: db.getMeta('db_id'), databaseGeneration: db.generation, connectionGeneration };
+    return () => db.transaction(() => {
+      const current = currentBusinessActor(db, { userId: auth.user.id, sessionId: auth.sessionId }, true);
+      if (!current || !current.can('media.view') || !moduleAllowed(current, 'media', current.user.stationId) ||
+          current.user.stationId !== auth.user.stationId || current.user.departmentId !== auth.user.departmentId) return 403;
+      if (db.maintenance.paused || startedAt.database !== db.getMeta('db_id') || startedAt.databaseGeneration !== db.generation ||
+          startedAt.connectionGeneration !== connectionGeneration || connection.state !== 'configured') return 409;
+      const binding = readArchiveConnection(db);
+      if (binding.state !== 'configured' || binding.base.origin !== connection.base.origin ||
+          !createPublicKey(binding.key).equals(createPublicKey(connection.key))) return 409;
+      return 200;
+    });
+  }
+
   function proxy(pathFor: (req: Request, connection: Connection) => string | null,
-    { media, missingStatus = 400, adapt, redactUpstreamErrors = false }: ProxyOptions = {}) {
+    { media, missingStatus = 400, adapt, redactUpstreamErrors = false, verifySearchScope = false }: ProxyOptions = {}) {
     return async (req: Request, res: Response) => {
       const connection = readArchiveConnection(db);
       const path = pathFor(req, connection);
       if (!path) return error(res, missingStatus, 'INVALID_ARCHIVE_REQUEST');
+      const checkScope = verifySearchScope ? archiveSearchFence(req.auth!, connection) : undefined;
       if (media) db.maintenance.detachRequest();
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), 20_000);
@@ -147,11 +169,15 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
           if (result.status === 401 || result.status === 403) return error(res, 403, 'ARCHIVE_FORBIDDEN');
           return error(res, 503, 'ARCHIVE_UNAVAILABLE');
         }
-        copyHeaders(result, res, ['X-Request-Id']);
         if (!media) {
           const body: unknown = await result.json();
+          if (req.aborted || res.destroyed) return;
+          const status = checkScope?.() ?? 200;
+          if (status !== 200) return error(res, status, status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
+          copyHeaders(result, res, ['X-Request-Id']);
           return res.status(result.status).json(result.ok && adapt ? adapt(body) : body);
         }
+        copyHeaders(result, res, ['X-Request-Id']);
         if (!result.ok) {
           if (media === 'stream' && result.status === 416) copyHeaders(result, res, ['Content-Range', 'Accept-Ranges']);
           if (result.headers.get('Content-Type')?.includes('application/json') && result.body) {
@@ -234,7 +260,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       return res.json(parsed.data);
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
-  router.get('/materials', proxy(req => '/materials' + query(req, filters, true), { adapt: archiveMediaPage }));
+  router.get('/materials', proxy(req => '/materials' + query(req, filters, true), { adapt: archiveMediaPage, verifySearchScope: true }));
   router.get('/project-workspace', (_req, res) => {
     const connection = readArchiveConnection(db);
     const href = connection.state === 'configured' && connection.base.protocol === 'https:'
@@ -292,8 +318,8 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
   router.get('/projects/:id', projectTimeline);
   router.put('/projects/:id', projectTimeline);
-  router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets }));
-  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveTranscriptPage, redactUpstreamErrors: true }));
+  router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets, verifySearchScope: true }));
+  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveTranscriptPage, redactUpstreamErrors: true, verifySearchScope: true }));
   router.get('/storage/sources', proxy(() => '/storage/sources'));
   router.get('/storage/:source/entries', proxy(req => idLike(req.params.source)
     ? '/storage/' + encodeURIComponent(req.params.source) + '/entries' + query(req, ['q', 'folder', 'cursor', 'deep'], req.query.deep !== '1')

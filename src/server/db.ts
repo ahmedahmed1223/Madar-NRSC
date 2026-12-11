@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../shared/chat';
+import type { ChatMessage, ChatPin } from '../shared/chat';
 import { ADMIN_SESSION_ACTIONS, type AdminSessionAction } from '../shared/adminSessions';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
 import type { ChatSearchCursor } from '../shared/chatSearch';
@@ -694,6 +694,18 @@ export class NewsroomDatabase {
       found.push(...rows.map(this.decodeEntityRow));
     }
     return found;
+  }
+
+  async previousProgrammeEpisodeIds(programId: string, beforeDate: string) {
+    const broadcast = "json_extract(data, '$.broadcastDate')";
+    const sql = `SELECT id FROM entities WHERE collection = 'episodes' AND deleted = 0
+      AND json_extract(data, '$.programId') = ? AND ${broadcast} < ?
+      ORDER BY ${broadcast} DESC, id LIMIT 48`;
+    type Reference = { id: string };
+    const rows = this.engine === 'postgresql'
+      ? await this.readSnapshot(session => session.all<Reference>(sql, programId, beforeDate), 600)
+      : this.db.prepare(sql).all(programId, beforeDate) as Reference[];
+    return rows.map(row => row.id);
   }
 
   listBulletinStories(bulletinId: string): EntityRow[] {
@@ -1404,6 +1416,10 @@ export class NewsroomDatabase {
     return typeof data?.userId === 'string' ? data.userId : null;
   }
 
+  chatPinTombstone(id: string): ChatPin | null {
+    return this.storedEntityData('chatPins', id);
+  }
+
   /** Read server-side ownership metadata even after the public payload becomes a tombstone. */
   private storedEntityData(collection: CollectionName, id: string) {
     const row = this.db.prepare('SELECT data FROM entities WHERE collection = ? AND id = ?').get(collection, id) as { data: string } | undefined;
@@ -2001,30 +2017,21 @@ export class NewsroomDatabase {
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
   }
 
-  /** Messages of one channel sent before a moment, newest first (older history than a browser holds). */
-  messagesBefore(channel: string, beforeIso: string, limit: number): any[] {
-    const rows = this.db
-      .prepare(
-        `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0
-           AND json_extract(data, '$.channel') = ? AND json_extract(data, '$.timestamp') < ?
-         ORDER BY json_extract(data, '$.timestamp') DESC LIMIT ?`
-      )
-      .all(channel, beforeIso, limit) as { data: string }[];
-    return rows.map((r) => JSON.parse(r.data));
-  }
-
   /** Bounded, permission-scoped history scan for Arabic matching and attachments. */
-  chatSearchRows(channels: string[], before: ChatSearchCursor, limit: number, groupMemberId?: string): ChatMessage[] {
+  chatSearchRows(channels: string[], cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
+    direction: 'before' | 'after' = 'before'): ChatMessage[] {
+    const comparison = direction === 'after' ? '>' : '<';
+    const order = direction === 'after' ? 'ASC' : 'DESC';
     const audience = groupMemberId ? this.engine === 'postgresql'
       ? "AND data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
       : "AND EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)"
       : '';
-    const params = [...channels, before.timestamp, before.timestamp, before.id, ...(groupMemberId ? [groupMemberId] : []), limit];
+    const params = [...channels, cursor.timestamp, cursor.timestamp, cursor.id, ...(groupMemberId ? [groupMemberId] : []), limit];
     const rows = this.db.prepare(
       "SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 " +
       "AND json_extract(data, '$.channel') IN (" + channels.map(() => '?').join(', ') + ") " +
-      "AND (json_extract(data, '$.timestamp') < ? OR (json_extract(data, '$.timestamp') = ? AND id < ?)) " +
-      audience + " ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT ?"
+      `AND (json_extract(data, '$.timestamp') ${comparison} ? OR (json_extract(data, '$.timestamp') = ? AND id ${comparison} ?)) ` +
+      audience + ` ORDER BY json_extract(data, '$.timestamp') ${order}, id ${order} LIMIT ?`
     ).all(...params) as { data: string }[];
     return rows.map(row => JSON.parse(row.data));
   }

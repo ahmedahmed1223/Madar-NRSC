@@ -2,7 +2,7 @@ import { isNewsDraftRefId } from './newsWorkspace';
 import { APP_NAME } from '../shared/brand';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { shiftHandoverPath } from '../shared/shiftHandovers';
-import { messageEntryPath, publicMessageOrigin, splitMessageFocus } from '../shared/chat';
+import { isMessageEntryAddress, messageEntryPath, splitChatEntryFocus } from '../shared/chat';
 
 /**
  * Screen ⇄ URL mapping for the browser History API: every screen has its own address
@@ -123,7 +123,7 @@ export function routeToPath(s: RouteState): string {
       if (s.focusId?.startsWith('storage/')) return '/media/' + s.focusId;
       return s.focusId ? '/media/' + clean(s.focusId) : '/media';
     case 'messages': {
-      const { channel, messageId } = splitMessageFocus(s.focusId);
+      const { channel, messageId } = splitChatEntryFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
       return s.focusId ? `/messages/${clean(s.focusId)}` : '/messages';
     }
@@ -187,7 +187,7 @@ export function parsePath(address: string): {
   }
   if (view === 'messages' && id && rawTarget === 'entry' && !rest.some(Boolean)) {
     const messageId = decodePathPart(rawSegmentId);
-    if (publicMessageOrigin(id, messageId)) return { view, id: `${id}/entry/${messageId}` };
+    if (isMessageEntryAddress(id, messageId)) return { view, id: `${id}/entry/${messageId}` };
   }
   return { view: view || 'dashboard', id: id || null };
 }

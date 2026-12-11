@@ -173,6 +173,48 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
 });
 
 
+it('withholds archive search passages when access changes while MediaDB is responding', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+  const upstream = express();
+  let beforeResponse: (() => void) | undefined;
+  const materialId = 'sensitive-archive-result-fixture';
+  upstream.get('/internal/v1/archive/transcripts', (_req, res) => {
+    beforeResponse?.();
+    res.set('X-Request-Id', 'restricted-upstream-request').json({
+      items: [{ materialId, title: 'عنوان أرشيفي مصطنع', state: 'ready', canPlay: true,
+        matches: [{ text: 'مقطع نص مصطنع محمي', startMs: 600 }] }],
+      nextCursor: null,
+    });
+  });
+  const remote = await listen(upstream);
+  vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
+  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', pem);
+  const server = await createTestServer();
+  try {
+    const { db } = server;
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const search = () => editor.get(base + '/transcripts?q=بحث');
+    expect((await search().expect(200)).body.items[0]).toMatchObject({ materialId });
+
+    const member = db.getRow('users', 'usr-2')!;
+    beforeResponse = () => db.writeRow('users', member.id, { ...member.d, customPermissions: ['!media.view'] }, member.p, null);
+    const denied = await search().expect(403);
+    expect(denied.text).not.toMatch(/sensitive-archive-result|عنوان أرشيفي|مقطع نص/);
+    expect(denied.headers['x-request-id']).not.toBe('restricted-upstream-request');
+    db.writeRow('users', member.id, member.d, member.p, null);
+
+    const replacement = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    beforeResponse = () => vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', replacement.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+    const stale = await search().expect(409, { code: 'ARCHIVE_SOURCE_CHANGED' });
+    expect(stale.text).not.toContain(materialId);
+  } finally {
+    server.close();
+    vi.unstubAllEnvs();
+    await remote.close();
+  }
+});
+
 it('saves a signing key from settings without exposing it and connects without a restart', async () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const privatePem = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();

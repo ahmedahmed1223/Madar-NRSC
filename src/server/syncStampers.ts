@@ -483,7 +483,7 @@ export function stampMessage(db: NewsroomDatabase, message: any, auth: AuthConte
     if (!upload || upload.uploadedBy !== auth.user.id) throw new SyncReject('INVALID', 'المرفق غير موجود أو ليس من رفعك');
     return { id, name: upload.originalName, mimeType: upload.mimeType, size: upload.sizeBytes };
   });
-  const { attachments: _a, to: _t, ref, ...rest } = message;
+  const { attachments: _a, to: _t, reactions: _r, ref, ...rest } = message;
   return {
     ...rest,
     text: String(message.text).trim(),
