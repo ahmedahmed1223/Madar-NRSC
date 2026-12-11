@@ -81,11 +81,12 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     setError(null);
   }
 
-  async function send(text: string, model: string, memory: boolean, options: { evidence?: readonly AiWorkspaceEvidenceReference[]; editorialDomain?: 'news' | 'programmes'; agent?: AiWorkspaceAgentId } = {}) {
+  async function send(text: string, model: string, memory: boolean, options: { useSharedMemory?: boolean; evidence?: readonly AiWorkspaceEvidenceReference[]; editorialDomain?: 'news' | 'programmes'; agent?: AiWorkspaceAgentId } = {}) {
     if (controller.current || !text.trim() || !model || !temporary && !threadId) return false;
     const request = new AbortController();
     controller.current = request;
     const useMemory = memory && !temporary;
+    const useSharedMemory = options.useSharedMemory === true && !temporary;
     const evidence = temporary ? [] : options.evidence ?? [];
     const editorialDomain = temporary ? undefined : options.editorialDomain;
     const agent = temporary ? undefined : options.agent;
@@ -96,7 +97,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       availableHistory -= content.length;
       return content ? [{ role: item.role, text: content }] : [];
     }).reverse() : [];
-    const evidenceKey = JSON.stringify([editorialDomain, evidence, temporaryHistory, agent]);
+    const evidenceKey = JSON.stringify([editorialDomain, evidence, temporaryHistory, agent, useSharedMemory]);
     const previous = attempt.current;
     const reusable = previous?.text === text && previous.model === model && previous.target === key && previous.useMemory === useMemory && previous.evidenceKey === evidenceKey;
     let turn: TurnEvent | null = null;
@@ -114,7 +115,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       attempt.current = { key: requestKey, target: key, model, text, useMemory, evidenceKey };
       const path = temporary ? '/temporary/generate' : '/threads/' + encodeURIComponent(threadId!) + '/generate' + projectQuery(projectId);
       const response = await streamApiResponse(base + path, { method: 'POST', cache: 'no-store', signal: request.signal,
-        json: { requestKey, model, text, useMemory, evidence, editorialDomain, temporaryHistory, agent } });
+        json: { requestKey, model, text, useMemory, useSharedMemory, evidence, editorialDomain, temporaryHistory, agent } });
       await readEvents(response, raw => {
         const event = aiWorkspaceGenerationEvent.parse(raw);
         if (terminal) throw new Error('وصلت بيانات بعد اكتمال الرد.');

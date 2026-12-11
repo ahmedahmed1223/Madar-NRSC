@@ -19,6 +19,19 @@ test('staff find the Academy in Help and can practice according to their permiss
     await expect(page).toHaveURL(/\/help\/academy$/);
     await expect(page.getByRole('heading', { name: 'أكاديمية مدار' })).toBeVisible();
     await expect(page.getByText('تجهيز ترتيب فقرات الحلقة', { exact: true })).toHaveCount(0);
+    const reporterPath = page.locator('details').filter({ has: page.getByText('رحلة المراسل', { exact: true }) }).first();
+    await expect(reporterPath).toBeVisible();
+    await reporterPath.locator('summary').click();
+    const simulatedSteps = reporterPath.locator('fieldset');
+    await expect(simulatedSteps).toHaveCount(5);
+    for (let index = 0; index < 5; index += 1) {
+      await simulatedSteps.nth(index).getByRole('radio').first().check();
+    }
+    await reporterPath.getByRole('button', { name: 'مراجعة نتيجة المحاكاة' }).click();
+    await expect(reporterPath.getByRole('status')).toContainText('اجتزت المحاكاة');
+    await reporterPath.getByRole('button', { name: 'فتح الأخبار', exact: true }).click();
+    await expect(page).toHaveURL(/\/news$/);
+    await page.goto('/help/academy');
     const exercise = page.locator('summary').filter({ hasText: 'من المعلومة إلى مسودة خبر' });
     await exercise.focus();
     await page.keyboard.press('Enter');
@@ -40,12 +53,14 @@ test('staff find the Academy in Help and can practice according to their permiss
 
     await producer.page.goto('/help/academy');
     const episodeExercise = producer.page.locator('summary').filter({ hasText: 'تجهيز ترتيب فقرات الحلقة' });
+    await expect(producer.page.getByText('رحلة المنتج', { exact: true })).toBeVisible();
     await expect(episodeExercise).toBeVisible();
     await episodeExercise.click();
     await producer.page.evaluate(() => document.fonts.ready);
     await producer.page.screenshot({ path: info.outputPath('madar-academy-desktop.png') });
     await trainee.page.goto('/help/academy');
     await expect(trainee.page.getByText('استلام العمل في بداية المناوبة', { exact: true })).toBeVisible();
+    await expect(trainee.page.getByText('رحلة مسؤول النظام', { exact: true })).toHaveCount(0);
     await expect(trainee.page.getByText('مراجعة الخبر قبل اعتماده', { exact: true })).toHaveCount(0);
     await expect(trainee.page.getByText('فحص الرانداون قبل الهواء', { exact: true })).toHaveCount(0);
     expect(reporter.errors).toEqual([]);

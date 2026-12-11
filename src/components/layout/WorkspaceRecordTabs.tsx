@@ -1,5 +1,8 @@
-import { ClipboardList, Files, Newspaper, X } from 'lucide-react';
+import { CalendarDays, ClipboardList, Clapperboard, Files, ListVideo, Newspaper, PanelsTopLeft, Route, X } from 'lucide-react';
 import { workspaceRecordKey, type WorkspaceRecord } from '../../services/workspaceRecords';
+
+const recordIcons = { news: Newspaper, task: ClipboardList, story: Route, program: Clapperboard, episode: ListVideo,
+  bulletin: CalendarDays, card: PanelsTopLeft } satisfies Record<WorkspaceRecord['kind'], typeof Newspaper>;
 
 type VisibleRecord = WorkspaceRecord & { title: string; draft?: boolean };
 
@@ -27,7 +30,7 @@ export function WorkspaceRecordTabs({ records, active, checking, mobileOpen, onT
           {records.map(ref => {
             const id = workspaceRecordKey(ref);
             const selected = active === id;
-            const Icon = ref.kind === 'news' ? Newspaper : ClipboardList;
+            const Icon = recordIcons[ref.kind];
             return (
               <li key={id} className={`flex min-w-0 max-w-full shrink-0 items-center rounded-lg border ${selected ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-800'}`}>
                 <button type="button" onClick={() => onOpen(ref)} aria-label={ref.title} aria-current={selected ? 'page' : undefined}
@@ -46,7 +49,7 @@ export function WorkspaceRecordTabs({ records, active, checking, mobileOpen, onT
         </ul>
       ) : (
         <div className="flex min-w-0 items-center gap-2 text-xs text-slate-700 sm:text-sm">
-          <span role="status" className="sr-only lg:not-sr-only">{checking ? 'جارٍ التحقق من التبويبات المحفوظة…' : 'تظهر هنا الأخبار والمهام التي تفتحها.'}</span>
+          <span role="status" className="sr-only lg:not-sr-only">{checking ? 'جارٍ التحقق من التبويبات المحفوظة…' : 'تظهر هنا سجلات العمل التي تفتحها.'}</span>
           {onNews && <button type="button" aria-label="فتح الأخبار" title="فتح الأخبار" onClick={onNews}
             className="inline-flex size-11 shrink-0 items-center justify-center gap-1 rounded-lg text-blue-700 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600 sm:w-auto sm:px-2">
             <Newspaper size={16} aria-hidden="true" /><span className="hidden sm:inline">الأخبار</span>

@@ -63,6 +63,7 @@ export async function askWorkspaceAssistant(
 		newsId?: string;
 		taskId?: string;
 		templateId?: string;
+		episodeId?: string;
 	},
 	signal: AbortSignal,
 ) {

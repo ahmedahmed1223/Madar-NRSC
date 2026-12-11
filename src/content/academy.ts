@@ -89,3 +89,5 @@ export const ACADEMY_EXERCISES: readonly AcademyExercise[] = [
     feedback: 'تحقّق من الجاهزية والبديل قبل أمر التشغيل. أوامر الهواء تتطلب مراجعة الهدف في شاشة العمل المصرّح بها.',
   },
 ];
+
+export { ACADEMY_TRAINING_PATHS } from './academyTrainingPaths';

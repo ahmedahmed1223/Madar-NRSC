@@ -506,7 +506,9 @@ function TaskReportResults({
 									[
 										["من بدء العمل إلى الإكمال", timing.elapsedSeconds],
 										["وقت العمل الفعلي", timing.activeSeconds],
-										["وقت خارج التنفيذ", timing.waitingSeconds],
+										["وقت انتظار التنفيذ", timing.waitingSeconds],
+										["وقت المراجعة", timing.reviewSeconds],
+										["وقت التعطل", timing.blockedSeconds],
 									] as const
 								).map(([label, values]) => (
 									<tr key={label}>
@@ -527,8 +529,8 @@ function TaskReportResults({
 							</tbody>
 						</table>
 						<p className="mt-2 text-xs text-slate-600">
-							المئين ٩٥ هو الحدّ الذي لم تتجاوزه ٩٥٪ على الأقل من مدد العينة. وقت
-							خارج التنفيذ لا يشمل ما قبل بدء العمل.
+							المئين ٩٥ هو الحدّ الذي لم تتجاوزه ٩٥٪ على الأقل من مدد العينة. تُفصل
+							فترات الانتظار والمراجعة والتعطل من أول بدء للعمل حتى الإكمال.
 						</p>
 					</>
 				)}

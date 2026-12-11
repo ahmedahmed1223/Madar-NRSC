@@ -173,7 +173,9 @@ function sections(
 						[
 							["من بدء العمل إلى الإكمال", timing.elapsedSeconds],
 							["وقت العمل الفعلي", timing.activeSeconds],
-							["وقت خارج التنفيذ", timing.waitingSeconds],
+							["وقت انتظار التنفيذ", timing.waitingSeconds],
+							["وقت المراجعة", timing.reviewSeconds],
+							["وقت التعطل", timing.blockedSeconds],
 						] as const
 					).map(([name, value]) => [
 						name,

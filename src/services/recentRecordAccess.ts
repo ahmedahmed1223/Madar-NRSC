@@ -7,7 +7,7 @@ import { RbacService } from './rbacService';
 
 const RECORD_SCREENS: Record<RecentKind, readonly string[]> = {
   news: ['news', 'news-editor'], program: ['programs', 'program-detail'], episode: ['episodes', 'episode-workspace'],
-  guest: ['guests'], task: ['tasks'], bulletin: ['bulletins'], card: ['cards'],
+  guest: ['guests'], task: ['tasks'], bulletin: ['bulletins'], card: ['cards'], story: ['stories'],
 };
 
 /** Resolves display data only from the current account's authorized cache, never from storage. */
@@ -17,6 +17,7 @@ export function currentRecentTitle(entry: RecentEntry, user: User | undefined, d
   const assignedOnly = () => assignedWorkOnly(permission => RbacService.hasPermission(user, permission));
   switch (entry.kind) {
     case 'news': return ApiService.getNewsById(entry.id)?.title ?? null;
+    case 'story': return ApiService.getStories().find(story => story.id === entry.id)?.title ?? null;
     case 'program': return ApiService.getProgramById(entry.id)?.name ?? null;
     case 'episode': return ApiService.getEpisodeById(entry.id)?.title ?? null;
     case 'guest': return ApiService.getGuests().find(guest => guest.id === entry.id)?.fullName ?? null;

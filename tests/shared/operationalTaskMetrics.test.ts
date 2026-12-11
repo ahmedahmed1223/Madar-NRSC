@@ -121,7 +121,23 @@ describe("confirmed task operational metrics", () => {
 			sampleSize: 4,
 			elapsedSeconds: { p50: 600, p95: 1200 },
 			activeSeconds: { p50: 60, p95: 60 },
-			waitingSeconds: { p50: 540, p95: 1140 },
+			waitingSeconds: { p50: 0, p95: 0 },
+			reviewSeconds: { p50: 540, p95: 1140 },
+			blockedSeconds: { p50: 0, p95: 0 },
+		});
+		let paused = stampTaskWorkflow(null, task("paused", "TODO"), "editor", at("09:00"));
+		paused = stampTaskWorkflow(paused, { ...paused, status: "IN_PROGRESS" }, "worker", at("09:01"));
+		paused = stampTaskWorkflow(paused, { ...paused, status: "BLOCKED", blockedReason: "ينتظر المادة" }, "worker", at("09:02"));
+		paused = stampTaskWorkflow(paused, { ...paused, status: "IN_PROGRESS" }, "worker", at("09:07"));
+		paused = stampTaskWorkflow(paused, { ...paused, status: "IN_REVIEW" }, "worker", at("09:08"));
+		paused = stampTaskWorkflow(paused, { ...paused, status: "COMPLETED" }, "editor", at("09:12"));
+		expect(summarizeOperationalTasks([paused], options).completedTiming).toMatchObject({
+			sampleSize: 1,
+			elapsedSeconds: { p50: 660, p95: 660 },
+			activeSeconds: { p50: 120, p95: 120 },
+			waitingSeconds: { p50: 0, p95: 0 },
+			blockedSeconds: { p50: 300, p95: 300 },
+			reviewSeconds: { p50: 240, p95: 240 },
 		});
 		expect(
 			summarizeOperationalTasks([completed("next", 2)], {

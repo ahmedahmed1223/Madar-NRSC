@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
@@ -7,7 +7,10 @@ import { dataStore } from '../../services/dataStore';
 import { confirmRuleDraftScope, requireRuleDraftScope, ruleDraftHeaders, taskRuleDraftEndpoint as endpoint } from '../../services/taskRuleDraftScope';
 import type { TaskRuleDraftScope } from '../../shared/taskRuleDraftScope';
 import type { TaskAutomationPreview, taskAutomationRuleSchema } from '../../shared/automationSimulation';
+
 import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
+import { TaskAutomationPublicationPanel } from './TaskAutomationPublicationPanel';
+import { TaskAutomationRuleDisplay } from './TaskAutomationRuleDisplay';
 
 type Rule = z.infer<typeof taskAutomationRuleSchema>;
 type DraftSummary = { draftId: string; event: Rule['event']; revision: number; updatedAt: string };
@@ -41,35 +44,29 @@ const timestamp = new Intl.DateTimeFormat('ar', { dateStyle: 'short', timeStyle:
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50';
 
-function RuleDescription({ rule }: { rule: Rule }) {
-  return <dl className="grid min-w-0 gap-2 text-sm">
-    <div><dt className="font-bold">الحدث</dt><dd>{eventLabel[rule.event]}</dd></div>
-    <div><dt className="font-bold">الشروط</dt><dd>{rule.conditions.length ? <ol className="list-decimal ps-5">
-      {rule.conditions.map((condition, index) => <li key={index}>{condition.kind === 'status_is'
-        ? 'حالة المهمة: ' + statusLabel[condition.value] : 'تجاوز الموعد بالدقائق (على الأقل): ' + condition.value}</li>)}
-    </ol> : 'بلا شروط إضافية'}</dd></div>
-    <div><dt className="font-bold">الإجراءات المقترحة</dt><dd>{rule.actions.map(action => actionLabel[action]).join('، ')}</dd></div>
-  </dl>;
-}
-
 const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(event => {
   if (event.type === 'sync-status' || event.type === 'storage-warning' || event.type === 'server-revision') notify();
 });
-type Workspace = Pick<TaskRuleDraftScope, 'dbId' | 'userId' | 'stationId'>;
+type Workspace = Pick<TaskRuleDraftScope, 'dbId' | 'userId' | 'stationId'> & { departmentId: string | null };
 
-export function TaskRuleDraftPreview({ actorId, stationId }: { actorId: string; stationId: string | null }) {
+export function TaskRuleDraftPreview({ actorId, stationId, departmentId, canManageAutomation }: {
+  actorId: string; stationId: string | null; departmentId: string | null; canManageAutomation: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const dbId = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceDatabase(actorId), () => null);
   return <details className="rounded-lg border border-slate-200" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="min-h-11 cursor-pointer px-3 py-2 text-sm font-bold text-slate-900">{title}</summary>
-    {open && (dbId ? <PrivateDrafts key={dbId + ':' + epoch} dbId={dbId} userId={actorId} stationId={stationId}
+    {open && (dbId ? <PrivateDrafts key={dbId + ':' + actorId + ':' + (stationId ?? '') + ':' + (departmentId ?? '') + ':' + epoch}
+      dbId={dbId} userId={actorId} stationId={stationId} departmentId={departmentId} canManageAutomation={canManageAutomation}
       onReloadScope={() => setEpoch(value => value + 1)} /> :
       <p role="status" className="border-t border-slate-200 px-3 py-3 text-sm text-slate-700">جارٍ التحقق من مساحة العمل قبل عرض المسودات…</p>)}
   </details>;
 }
 
-function PrivateDrafts({ dbId, userId, stationId, onReloadScope }: Workspace & { onReloadScope: () => void }) {
+function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomation, onReloadScope }: Workspace & {
+  canManageAutomation: boolean; onReloadScope: () => void;
+}) {
   useLiveData(['tasks']);
   const tasks = apiService.getTasks();
   const [items, setItems] = useState<DraftSummary[]>();
@@ -265,7 +262,7 @@ function PrivateDrafts({ dbId, userId, stationId, onReloadScope }: Workspace & {
     </div> : denied ? <p role="alert" className="text-sm text-rose-700">لم تعد مسودات القواعد متاحة لهذا الحساب.</p> : <>
       <p className="text-sm text-slate-700">مسودات خاصة بحسابك ومحطتك الحالية. المعاينة تحاكي ما كان سيحدث بناءً على حالة المهمة الآن؛ لا تفعّل القاعدة، ولا تعدّل مهمة، ولا ترسل إشعارًا.</p>
       {!items && !error && <p role="status" className="text-sm text-slate-700">جارٍ جلب مسوداتك المحفوظة…</p>}
-      {items && scope && !locked && <TaskRuleDraftCreate scope={scope} onScopeChanged={() => handleError(new ApiError(409, '', 'DRAFT_SCOPE_CHANGED'))} onCreated={id => {
+        {items && scope && !locked && <TaskRuleDraftCreate scope={scope} onScopeChanged={() => handleError(new ApiError(409, '', 'DRAFT_SCOPE_CHANGED'))} onCreated={id => {
         setDraftId(id); setVersions(undefined); setRevision(0); setPreview(undefined); setError('');
         setListReload(count => count + 1);
       }} />}
@@ -292,7 +289,7 @@ function PrivateDrafts({ dbId, userId, stationId, onReloadScope }: Workspace & {
         </select>
       </label>}
       {selected && <>
-        {!compareOpen && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><RuleDescription rule={selected.rule} /></div>}
+        {!compareOpen && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><TaskAutomationRuleDisplay rule={selected.rule} /></div>}
         {latest && latest.revision !== selected.revision && <div>
           <button ref={restoreButton} type="button" className={secondary} disabled={pending || compareOpen}
             aria-expanded={compareOpen} onClick={() => {
@@ -305,11 +302,11 @@ function PrivateDrafts({ dbId, userId, stationId, onReloadScope }: Workspace & {
           <div className="grid min-w-0 gap-3 md:grid-cols-2">
             <div className="min-w-0 border-s-2 border-slate-300 ps-3">
               <h4 className="mb-1 text-sm font-bold">الإصدار الحالي {latest.revision}</h4>
-              <RuleDescription rule={latest.rule} />
+              <TaskAutomationRuleDisplay rule={latest.rule} />
             </div>
             <div className="min-w-0 border-s-2 border-blue-600 ps-3">
               <h4 className="mb-1 text-sm font-bold">الإصدار المختار {selected.revision}</h4>
-              <RuleDescription rule={selected.rule} />
+              <TaskAutomationRuleDisplay rule={selected.rule} />
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -342,6 +339,7 @@ function PrivateDrafts({ dbId, userId, stationId, onReloadScope }: Workspace & {
       </>}
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
+      {canManageAutomation && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId} departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined} disabled={locked} />}
       {preview && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
         <p className="font-bold">نتيجة معاينة الإصدار {revision}</p>
         {preview.status === 'blocked' ? <p>لم تنطبق القاعدة: {blockedText[preview.reason]}

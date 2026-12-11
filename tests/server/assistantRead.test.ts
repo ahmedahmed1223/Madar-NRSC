@@ -128,6 +128,46 @@ it("does not treat a denied task screen as a successfully empty result", async (
 	}
 });
 
+it("answers management wait questions from the same station-level C04 snapshot and refuses personal or guessed cross-scope queries", async () => {
+	const { db, close, employee, ask } = await fixture();
+	try {
+		const admin = employee("admin");
+		db.writeRow("users", admin.id, { ...admin.d, stationId: "gaza" }, admin.p, null);
+		const settings = db.getRow("settings", "singleton")!;
+		db.writeRow("settings", settings.id, { ...settings.d, defaultTimezone: undefined }, settings.p, null);
+		const before = db.currentRev();
+		const answer = ask("مُلخّص انتظار المهام؟", "admin");
+		expect(answer).toMatchObject({
+			kind: "management-task-wait",
+			source: {
+				path: "/work-log-reports",
+				stationId: "gaza",
+				from: expect.any(String),
+				to: expect.any(String),
+				timeZone: "UTC",
+				timeZoneSource: "utc-fallback",
+			},
+			definition: {
+				basis: "current-stage-at-as-of",
+				p50: "median",
+				p95: "nearest-rank",
+			},
+			forecast: { status: "insufficient", reason: "registered-time-zone-required" },
+		});
+		if (answer.kind !== "management-task-wait") throw new Error("expected scoped wait metrics");
+		expect(answer.forecastNote).toContain("ليس فترة ثقة إحصائية");
+		expect(JSON.stringify(answer)).not.toMatch(/employee|assigneeId|taskId|fixture-operator/);
+		expect(ask("ملخص انتظار المهام", "editor")).toEqual({
+			kind: "unavailable",
+			intent: "management-task-wait",
+		});
+		expect(ask("ملخص انتظار المهام لقسم آخر", "admin")).toEqual({ kind: "unsupported" });
+		expect(db.currentRev()).toBe(before);
+	} finally {
+		close();
+	}
+});
+
 it("uses the canonical published-handover and linked-record permissions, without acknowledging it", async () => {
 	const { db, close, employee, ask } = await fixture();
 	try {

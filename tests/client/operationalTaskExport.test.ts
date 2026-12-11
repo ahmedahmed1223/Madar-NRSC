@@ -45,6 +45,8 @@ const report: TaskReportData = {
 			elapsedSeconds: { p50: null, p95: null },
 			activeSeconds: { p50: null, p95: null },
 			waitingSeconds: { p50: null, p95: null },
+			blockedSeconds: { p50: null, p95: null },
+			reviewSeconds: { p50: null, p95: null },
 		},
 	},
 };
@@ -70,6 +72,19 @@ const withQueueAges = (asOf = report.report.asOf) => ({
 });
 
 describe("exact-scope task report export", () => {
+	it("exports work, waiting, review and blocked intervals as separate rows", () => {
+		const data = structuredClone(report);
+		data.report.completedTiming.sampleSize = 1;
+		data.report.completedTiming.elapsedSeconds = { p50: 660, p95: 660 };
+		data.report.completedTiming.activeSeconds = { p50: 120, p95: 120 };
+		data.report.completedTiming.waitingSeconds = { p50: 0, p95: 0 };
+		data.report.completedTiming.reviewSeconds = { p50: 240, p95: 240 };
+		data.report.completedTiming.blockedSeconds = { p50: 300, p95: 300 };
+		const output = toCsv(taskExportRows(data, "غزة"));
+		for (const label of ["وقت العمل الفعلي", "وقت انتظار التنفيذ", "وقت المراجعة", "وقت التعطل"])
+			expect(output).toContain(label);
+	});
+
 	it("keeps the same historical denominator and refuses stale exports when aggregate eligibility changes", () => {
 		const data: TaskReportData = {
 			...report,

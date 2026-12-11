@@ -12,6 +12,7 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
   model: z.string().min(1).max(120),
   text: z.string().min(1).max(12_000).refine(text => text.trim().length > 0),
   useMemory: z.boolean().default(false),
+  useSharedMemory: z.boolean().default(false),
   editorialDomain: z.enum(['news', 'programmes']).optional(),
   agent: aiWorkspaceAgentIdSchema.optional(),
   temporaryHistory: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(2500) }))

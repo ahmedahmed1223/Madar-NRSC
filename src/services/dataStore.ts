@@ -1,3 +1,4 @@
+import { workspaceRecordKinds, type WorkspaceRecord } from './workspaceRecords';
 import { EXTENDED_LAUNCHER_RESULT_LIMIT, LAUNCHER_CATALOG_SOURCES, type ExtendedLauncherResults, type ExtendedLauncherSource, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
@@ -527,14 +528,14 @@ export class DataStore {
 
   /** Workspace tabs resolve an exact reference in the current account and database. Only activation hydrates it. */
   async readWorkspaceRecord(
-    userId: string, ref: { kind: 'news' | 'task' | 'story'; id: string }, signal: AbortSignal, hydrate = false,
+    userId: string, ref: WorkspaceRecord, signal: AbortSignal, hydrate = false,
   ): Promise<string | null> {
     const dbId = this.workspaceDatabase(userId);
     const entry = this.workspaceEntryScope(userId);
     const access = this.accessRevision;
     const { kind, id } = ref;
     if (!dbId || !entry || signal.aborted || !ENTITY_ID_PATTERN.test(id) || !this.connectivity.isOnline()) return null;
-    const collection = kind === 'news' ? 'news' : kind === 'story' ? 'stories' : 'tasks';
+    const collection = workspaceRecordKinds[kind].collection;
     const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
       method: 'POST', json: { collection, ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
     });
@@ -542,13 +543,14 @@ export class DataStore {
         !this.connectivity.isOnline() || !result?.success || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
         !Array.isArray(result.rows) || result.rows.length !== 1) return null;
     const [row] = result.rows;
+    const title = kind === 'program' ? row.d?.name : row.d?.title;
     if (row.c !== collection || row.id !== id || row.deleted || row.d?.id !== id || row.d.deletedAt ||
-        typeof row.d.title !== 'string' || !row.d.title.trim() || !this.allowsLocalRecord(collection, id, row.d)) return null;
+        typeof title !== 'string' || !title.trim() || !this.allowsLocalRecord(collection, id, row.d)) return null;
     if (hydrate && !this.hasPendingWrite(collection, id)) {
       const touched = this.mergeCollectionRows([row]);
       if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
     }
-    return row.d.title;
+    return title;
   }
 
   /** Read the exact task under the current authorized session, without hydrating or retaining it in the list cache. */

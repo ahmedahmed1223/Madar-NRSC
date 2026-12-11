@@ -585,10 +585,10 @@ export class NewsroomDatabase {
       : this.db.prepare(sql).all(...args) as Fact[];
   }
 
-  listMetadataWithPrefix(prefix: string): { key: string; value: string }[] {
+  listMetadataWithPrefix(prefix: string, limit?: number): { key: string; value: string }[] {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
-    const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')
-      .all(prefix, end) as { key: string; value: string }[];
+    const sql = 'SELECT key, value FROM meta WHERE key >= ? AND key < ?' + (limit === undefined ? '' : ' ORDER BY key ASC LIMIT ?');
+    const rows = this.db.prepare(sql).all(...(limit === undefined ? [prefix, end] : [prefix, end, limit])) as { key: string; value: string }[];
     return rows.filter(row => row.key !== AI_VAULT_CREDENTIALS)
       .map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
   }
@@ -615,6 +615,11 @@ export class NewsroomDatabase {
   setMeta(key: string, value: string) {
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run(key, this.storedSecrets.encodeMeta(key, value));
+  }
+
+  deleteMeta(key: string) {
+    if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
+    this.db.prepare('DELETE FROM meta WHERE key = ?').run(key);
   }
 
   /** Vault-only capability. The caller must already hold the paired registry lock. */
@@ -1312,7 +1317,7 @@ export class NewsroomDatabase {
       WHERE collection = 'tasks' AND id = ? AND version = ? AND deleted = 0
       ON CONFLICT(version) DO NOTHING
     `).run(stationId, actorId, occurredAt, row.id, row.v);
-    // This bounded ring has no consumer or dispatch. Oldest entries are expendable.
+    // Keep the latest transition evidence. The automation queue has its own durable copy.
     this.db.prepare(`DELETE FROM task_blocked_ledger WHERE version <
       (SELECT version FROM task_blocked_ledger ORDER BY version DESC LIMIT 1 OFFSET 1023)`).run();
   }

@@ -11,6 +11,7 @@ import { isEditingTarget, matchesShortcutKey } from '../../shared/keyboard';
 import { aiWorkspaceThreadSchema, type AiWorkspaceThread } from '../../shared/aiWorkspace';
 import { AiWorkspaceAgentLibrary } from './AiWorkspaceAgentLibrary';
 import { AiWorkspaceMemory } from './AiWorkspaceMemory';
+import { AiWorkspaceSharedMemory } from './AiWorkspaceSharedMemory';
 import { AiWorkspaceProjectReferences } from './AiWorkspaceProjectReferences';
 import { AiWorkspaceProjects } from './AiWorkspaceProjects';
 import { EvidenceSearchPanel } from '../preparation/evidence/EvidenceSearchPanel';
@@ -27,6 +28,22 @@ const contextualLabels: Readonly<Record<string, string>> = {
   reports: 'التقارير', 'work-log-reports': 'تقارير الإنجازات', 'media-archive': 'الأرشيف',
   settings: 'الإعدادات',
 };
+const pageStarters: Readonly<Record<string, string>> = {
+  'news-editor': 'ساعدني في مراجعة صياغة فقرة واحدة. سأضع النص الذي أريد مراجعته.',
+  news: 'ساعدني في بناء زاوية تحريرية واقتراح مصادر للتحقق من الموضوع الذي سأذكره.',
+  stories: 'اقترح طريقة لترتيب أحداث التغطية ورصد المعلومات التي تحتاج إلى تحقق.',
+  bulletins: 'ساعدني في حساب مدة النشرة وترتيب الفقرات حسب الأولوية بعد أن أزوّدك بالقائمة.',
+  programs: 'ساعدني في تطوير فكرة برنامج إلى محاور مناسبة للجمهور المستهدف.',
+  'program-detail': 'اقترح زوايا للحلقة التالية ومبررات اختيار كل زاوية.',
+  'episode-workspace': 'ساعدني في وضع أسئلة الضيف وخطة إعداد الحلقة حسب الملخص الذي سأكتبه.',
+  tasks: 'رتّب معي خطوات تنفيذ المهمة وحدد الأسئلة التي أحتاج إلى حسمها قبل البدء.',
+  cards: 'حوّل وصف التكليف الذي سأكتبه إلى خطوات قابلة للتسليم ومراجعات واضحة.',
+  'work-log': 'ساعدني في تلخيص الإنجازات من النقاط التي سأزوّدك بها.',
+  'work-log-reports': 'ساعدني في تفسير المؤشرات التي سأكتبها وفصل الوقائع عن التوقعات.',
+  reports: 'فسّر المؤشر الذي سأحدده واقترح طريقة لمقارنته عبر الفترات.',
+  'media-archive': 'اقترح كلمات مفتاحية للعثور على مواد تخص الموضوع الذي سأذكره.',
+  settings: 'ساعدني في فهم طريقة عمل أحد إعدادات مدار وتأثيره على الاستخدام.',
+};
 const newsroomContext = new Set(['news', 'news-editor', 'stories', 'wires', 'bulletins']);
 const programmeContext = new Set(['programs', 'program-detail', 'episodes', 'episode-workspace', 'rundown']);
 const broadcastScreens = new Set(['onair', 'on-air', 'studio', 'studio-screen', 'wallboard', 'prompter', 'teleprompter', 'cg-newsroom']);
@@ -40,6 +57,7 @@ interface Props {
   episodeId?: string | null;
   canOpenNewsroom: boolean;
   canOpenProgrammes: boolean;
+  canOpenArchive?: boolean;
   onNavigate: (path: string) => void;
   onUseOutput?: (text: string) => boolean;
 }
@@ -52,7 +70,7 @@ interface JournalEntry {
   createdAt: number;
 }
 
-export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen, programId, episodeId, canOpenNewsroom, canOpenProgrammes, onNavigate, onUseOutput }: Props) {
+export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen, programId, episodeId, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, onNavigate, onUseOutput }: Props) {
   const hiddenKey = 'madar-ai-workspace:hidden:' + JSON.stringify([userId, databaseId]);
   const [hidden, setHidden] = useState(() => {
     try { return localStorage.getItem(hiddenKey) === 'true'; }
@@ -76,6 +94,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const forkInFlight = useRef(false);
   const [temporary, setTemporary] = useState(false);
   const [useMemory, setUseMemory] = useState(false);
+  const [useSharedMemory, setUseSharedMemory] = useState(false);
   const [agentId, setAgentId] = useState<AiWorkspaceAgentId | null>(null);
   const modelKey = 'madar-ai-workspace:model:' + JSON.stringify([userId, databaseId]);
   const [preferredModel, setPreferredModel] = useState(() => {
@@ -175,7 +194,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   if (canOpenNewsroom) availableAreas.push('newsroom');
   if (canOpenProgrammes) availableAreas.push('programmes');
   availableAreas.push('projects');
-  if (canOpenNewsroom || canOpenProgrammes) availableAreas.push('knowledge');
+  if (canOpenNewsroom || canOpenProgrammes || canOpenArchive) availableAreas.push('knowledge');
   availableAreas.push('memory');
   if (allowedAgentIds.length && !isTemporary) availableAreas.push('agents');
   const activeArea = availableAreas.includes(area) ? area : 'chat';
@@ -228,7 +247,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     const screenDomain = canOpenProgrammes && (programmeContext.has(screen) || projectOpen && (project?.programId || project?.episodeId))
       ? 'programmes' as const : canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
     const editorialDomain = selectedAgent && screenDomain && !selectedAgent.domains.includes(screenDomain) ? undefined : screenDomain;
-    const sent = await generation.send(text, model, useMemory, { evidence: references, editorialDomain, agent: selectedAgent?.id });
+    const sent = await generation.send(text, model, useMemory, { useSharedMemory, evidence: references, editorialDomain, agent: selectedAgent?.id });
     if (sent && references.length) setEvidenceSelection(null);
     return sent;
   };
@@ -283,6 +302,10 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       <input type="checkbox" checked={useMemory} disabled={generation.sending} onChange={event => setUseMemory(event.target.checked)} />
       استخدام ذاكرتي
     </label>}
+    {!isTemporary && <label className="aiw-option-check">
+      <input type="checkbox" checked={useSharedMemory} disabled={generation.sending} onChange={event => setUseSharedMemory(event.target.checked)} />
+      استخدام ذاكرة العمل المشتركة
+    </label>}
   </fieldset>
     {selectedAgent && <div className="flex items-center gap-2 text-xs">
       <span>{selectedAgent.label}</span>
@@ -304,6 +327,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   </> : undefined;
 
   const contextTitle = Object.hasOwn(contextualLabels, screen) ? contextualLabels[screen] : undefined;
+  const starter = Object.hasOwn(pageStarters, screen) ? pageStarters[screen] : undefined;
   const contextualAction = newsroomContext.has(screen) && canOpenNewsroom
     ? { label: 'أدوات التحرير', open: () => changeArea('newsroom') }
     : programmeContext.has(screen) && canOpenProgrammes
@@ -318,7 +342,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     <AiWorkspaceDock
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
       availableAreas={availableAreas} area={activeArea} onAreaChange={changeArea}
-      context={contextTitle ? { label: contextTitle, action: contextualAction } : undefined}
+      context={contextTitle ? { label: contextTitle, action: contextualAction, starter } : undefined}
       renderArea={current => {
         if (current === 'projects') return (
           <div className="grid min-w-0 gap-3">
@@ -344,7 +368,10 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
           </div>
         );
         if (current === 'memory') return (
-          <div className="min-h-0 overflow-auto p-4"><AiWorkspaceMemory userId={userId} dbScope={entryScope} /></div>
+          <div className="min-h-0 space-y-4 overflow-auto p-4">
+            <AiWorkspaceMemory userId={userId} dbScope={entryScope} />
+            <AiWorkspaceSharedMemory userId={userId} dbScope={entryScope} />
+          </div>
         );
         if (current !== 'knowledge') return null;
         return (
@@ -356,17 +383,19 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
               <option value="newsroom">الأخبار</option><option value="programmes">البرامج</option>
             </select>
           </label>}
-          <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
-            readOnly={!enabled || !thread || isTemporary} showArchive={false} publishedOnly selectedEvidence={evidence}
+          {canOpenArchive && <button type="button" className="mb-3 min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700"
+            onClick={() => { onNavigate('/media-archive'); setPresentation('quick'); }}>فتح أرشيف الوسائط</button>}
+          {(canOpenNewsroom || canOpenProgrammes) && <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
+            readOnly={!enabled || !thread || isTemporary} showArchive={canOpenArchive} publishedOnly selectedEvidence={evidence}
             onSelectionChange={items => { if (thread && enabled && !isTemporary) setEvidenceSelection({ threadId: thread.id, items: items.slice(-6) }); }}
-            onOpen={item => { onNavigate(item.href); setPresentation('quick'); }} />
+            onOpen={item => { onNavigate(item.href); setPresentation('quick'); }} />}
         </div>
         );
       }}
       onPresentationChange={setPresentation} onHide={() => setPresentation('quick')}
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || projectOpen}
       selectedThreadId={thread?.id} onSelectThread={setThread}
-      messages={!projectOpen ? messages : undefined} temporary={isTemporary} composerOptions={composerOptions}
+      messages={!projectOpen ? messages : undefined} temporary={isTemporary} composerOptions={composerOptions} localVoice={enabled}
       onForkMessage={!isTemporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
@@ -377,11 +406,12 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     {project && <AiWorkspaceDock key={project.id}
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
       projectId={project.id} projectTitle={project.title} availableAreas={['chat', 'projects']}
+      context={contextTitle ? { label: contextTitle, starter } : undefined}
       area="chat" onAreaChange={next => { if (next === 'projects') { setProjectOpen(false); setArea('projects'); } }}
       onPresentationChange={setPresentation} onHide={() => setPresentation('quick')}
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || !projectOpen}
       selectedThreadId={projectThread?.id} onSelectThread={setProjectThread}
-      onDirtyChange={dirty => { projectDirty.current = dirty; }} composerOptions={composerOptions}
+      onDirtyChange={dirty => { projectDirty.current = dirty; }} composerOptions={composerOptions} localVoice={enabled}
       messages={projectOpen ? messages : undefined}
       onForkMessage={projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}

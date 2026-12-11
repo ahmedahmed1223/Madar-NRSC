@@ -20,6 +20,20 @@ const taskQuestion = "مهامي اليوم";
 const bulletinQuestion = "ما الذي ينقص هذه النشرة؟";
 const handoverQuestion = "لخّص تسليم الوردية";
 const achievementQuestion = "جهّز مسودة إنجاز";
+const managementWaitQuestion = "ملخص انتظار المهام";
+const episodePlanQuestion = "لخص خطة الحلقة";
+const queueStageLabels = {
+	TODO: "مطلوبة",
+	IN_REVIEW: "قيد المراجعة",
+	BLOCKED: "متوقفة",
+} as const;
+const forecastReasons: Record<string, string> = {
+	"aggregate-scope-required": "يتطلب عرض الأعباء المجمعة للمحطة.",
+	"registered-time-zone-required": "اضبط توقيت المحطة قبل احتساب الأسابيع المحلية.",
+	"incomplete-source": "سجل الوارد أو تغيّرات الحالات غير مكتمل أو غير موثّق.",
+	"closed-four-week-window-required": "لا تتوفر أربعة أسابيع محلية مكتملة بعد.",
+	"insufficient-sample": "العينة المرصودة أقل من الحد المعتمد للمحطة.",
+};
 const handoverDateLabels: Record<HandoverSummaryDate["kind"], string> = {
 	event: "تاريخ الحدث",
 	published: "تاريخ النشر المسجّل",
@@ -367,14 +381,66 @@ function Facts({
 					/>
 				</div>
 			);
+		case "management-task-wait":
+			return (
+				<section aria-label="مؤشرات انتظار المهام" className="space-y-3 text-sm text-slate-700">
+					<div className="flex flex-wrap items-center gap-x-3">
+						{link(answer.source.path, `تقرير انتظار المهام · ${answer.source.stationName}`)}
+						<span>فترة عينة التوقع: <time dateTime={answer.source.from}>{formatDay(answer.source.from)}</time> – <time dateTime={answer.source.to}>{formatDay(answer.source.to)}</time></span>
+						<bdi dir="ltr">{answer.source.timeZone}</bdi>
+					</div>
+					<SourceTime label="وقت القياس" value={answer.measuredAt} />
+					<p>مؤشرات الانتظار التالية لقطة عند وقت القياس أعلاه. {answer.definition.label}: {answer.definition.note}</p>
+					<dl className="grid gap-2 sm:grid-cols-3">
+						{(Object.keys(queueStageLabels) as (keyof typeof queueStageLabels)[]).map((stage) => {
+							const bucket = answer.byStage[stage];
+							return <div key={stage} className="rounded-lg border border-slate-200 p-3">
+								<dt className="font-semibold">{queueStageLabels[stage]}</dt>
+								<dd>المهام: {bucket.total} · المعلوم: {bucket.known} · غير المعلوم: {bucket.unknown}</dd>
+								<dd>p50: {bucket.p50Seconds === null ? "غير متاح" : durationWords(bucket.p50Seconds)} · p95: {bucket.p95Seconds === null ? "غير متاح" : durationWords(bucket.p95Seconds)}</dd>
+							</div>;
+						})}
+					</dl>
+					<div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+						<h3 className="font-bold">توقع عبء المحطة · ليس قياسًا محققًا</h3>
+						{answer.forecast.status === "observed" ? (
+							<p>من {formatDay(answer.forecast.window.from)} إلى {formatDay(answer.forecast.window.to)}، يتراوح عدد المهام المفتوحة المتوقع بعد {answer.forecast.horizonDays} أيام بين {answer.forecast.projectedOpenTasks.minimum} و{answer.forecast.projectedOpenTasks.maximum}، استنادًا إلى {answer.forecast.sample.incomingTasks} مهمة واردة و{answer.forecast.sample.completedTasks} إتمام موثق. العدد المفتوح الآن: {answer.forecast.currentOpenTasks}.</p>
+						) : (
+							<p>لا يعرض التقرير رقمًا متوقعًا: {forecastReasons[answer.forecast.reason] || "العينة غير كافية."} الحد المطلوب: {answer.forecast.minimumSample.incomingTasks} واردة، {answer.forecast.minimumSample.completedTasks} مكتملة، و{answer.forecast.minimumSample.activeDays} أيام نشاط.{answer.forecast.sample ? ` المتاح: ${answer.forecast.sample.incomingTasks} واردة و${answer.forecast.sample.completedTasks} مكتملة.` : ""}</p>
+						)}
+						<p className="mt-1">{answer.forecastNote}</p>
+					</div>
+				</section>
+			);
+		case "episode-plan":
+			return (
+				<section aria-label="ملخص خطة الحلقة" className="space-y-3 text-sm text-slate-700">
+					<div className="flex flex-wrap items-center gap-3">
+						{link(answer.source.path, `فتح الحلقة: ${answer.source.title}`)}
+						<span>نسخة الخطة {answer.source.revision}</span>
+						<SourceTime label="آخر حفظ" value={answer.source.updatedAt} />
+					</div>
+					{answer.source.programTitle && <p>البرنامج: {answer.source.programTitle}</p>}
+					{Object.entries({ "فكرة الحلقة": answer.brief.idea, "الزاوية": answer.brief.angle, "الرسالة": answer.brief.message, "الجمهور": answer.brief.audience, "المصادر": answer.brief.sources }).filter(([, value]) => value).map(([label, value]) => <div key={label} className="rounded-lg border border-slate-200 p-3"><h3 className="font-semibold">{label}</h3><p className="whitespace-pre-wrap">{value}</p></div>)}
+					{answer.topics.length > 0 && <div><h3 className="font-semibold">المحاور</h3><ul className="list-disc ps-5">{answer.topics.map((topic) => <li key={topic.id}>{topic.title}{topic.angle ? ` — ${topic.angle}` : ""}</li>)}</ul></div>}
+					{answer.questions.length > 0 && <div><h3 className="font-semibold">الأسئلة المحفوظة</h3><ul className="list-disc ps-5">{answer.questions.map((question) => <li key={question.id}>{question.text}</li>)}</ul></div>}
+					{answer.guestSuggestions.length > 0 && <div><h3 className="font-semibold">ضيوف مرتبطون بمحاور الخطة</h3><ul className="list-disc ps-5">{answer.guestSuggestions.map((suggestion, index) => <li key={`${suggestion.topicId}-${suggestion.guestId}-${index}`}>{suggestion.guestName} — {suggestion.topicTitle}{suggestion.jobTitle ? ` · ${suggestion.jobTitle}` : ""}</li>)}</ul></div>}
+					{!answer.guestKnowledgeAvailable && <p>لا تتوفر صلاحية قراءة دليل الضيوف؛ أُخفيت تفاصيل الضيوف والأسئلة المرتبطة بهم.</p>}
+					<p className="rounded-lg bg-slate-50 p-3">{answer.limitation}</p>
+				</section>
+			);
 		case "context-required":
 			return (
 				<p className="text-sm text-slate-700">
-					{answer.intent === "achievement-draft"
+					{answer.intent === "episode-plan"
+						? "افتح الحلقة المحفوظة أولًا لعرض ملخص خطتها ضمن صلاحياتك."
+						: answer.intent === "achievement-draft"
 						? "افتح مهمة مكتملة ومسندة إليك أولًا لإعداد معاينة الإنجاز."
 						: answer.intent === "bulletin-readiness"
 							? "افتح النشرة أولًا واطلب فحص الجاهزية من داخلها."
-							: "افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم."}
+							: answer.intent === "management-task-wait"
+								? "لا توجد محطة مرتبطة بحسابك لعرض مؤشرات الانتظار."
+								: "افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم."}
 				</p>
 			);
 		case "guide-results":
@@ -413,14 +479,18 @@ function Facts({
 export function WorkspaceAssistant({
 	handoverId,
 	bulletinId,
+	episodeId,
 	taskId,
 	showTaskSuggestion = true,
+	showManagementSuggestion = false,
 	onNavigate,
 }: {
 	handoverId?: string;
 	bulletinId?: string;
+	episodeId?: string;
 	taskId?: string;
 	showTaskSuggestion?: boolean;
+	showManagementSuggestion?: boolean;
 	onNavigate: (path: string) => void;
 }) {
 	const region = useId();
@@ -504,7 +574,7 @@ export function WorkspaceAssistant({
 		try {
 			const result = await askWorkspaceAssistant(
 				trimmed,
-				{ handoverId, bulletinId, taskId, templateId },
+				{ handoverId, bulletinId, episodeId, taskId, templateId },
 				controller.signal,
 			);
 			if (!controller.signal.aborted && pendingRequest.current === controller) {
@@ -525,7 +595,9 @@ export function WorkspaceAssistant({
 	}
 
 	if (!available && !open) return null;
-	const suggested = handoverId
+	const suggested = episodeId
+		? episodePlanQuestion
+		: handoverId
 		? handoverQuestion
 		: bulletinId
 			? bulletinQuestion
@@ -600,7 +672,12 @@ export function WorkspaceAssistant({
 								</div>
 							</form>
 							<div className="flex flex-wrap gap-2">
-								{(handoverId || bulletinId || taskId || showTaskSuggestion) && (
+								{showManagementSuggestion && !handoverId && !bulletinId && !taskId && (
+									<button type="button" className={secondary} disabled={working} onClick={() => void ask(managementWaitQuestion)}>
+										{managementWaitQuestion}
+									</button>
+								)}
+								{(episodeId || handoverId || bulletinId || taskId || showTaskSuggestion) && (
 									<button
 										type="button"
 										className={secondary}

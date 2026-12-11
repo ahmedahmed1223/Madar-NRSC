@@ -10,6 +10,7 @@ import { canonicalMediaAsset, canonicalNewsItem } from '../shared/mediaCompatibi
 import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIONS, LOCKABLE_COLLECTIONS, MERGE_COLLECTIONS, MERGE_HISTORY_KEEP, isLockActive, lockIdFor, parseEditLockId, ENTITY_ID_PATTERN, EntityRow, SINGLETON_ID, SyncOp, SyncOpResult, isCollectionName, isPrivateRecord } from '../shared/collections';
 import { changeBus } from './changeBus';
 import { buildAuthContext, type AuthContext } from './auth';
+import { enqueueBlockedTaskAutomation, taskHasPublishedBlockedAutomation } from './taskAutomationRuntimeWorker';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
@@ -708,7 +709,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (rehearseProductionStation && productionStation?.binding) {
           persistProductionStationBinding(context.db, collection, id, productionStation.binding);
         }
-        if (context.taskBlockedLedger && collection === 'tasks' && !restore && before && !before.deletedAt &&
+        if (collection === 'tasks' && !restore && before && !before.deletedAt &&
             !row.d.deletedAt && normalizeTaskStatus(before.status) !== 'BLOCKED' && row.d.status === 'BLOCKED') {
           const stationId = row.d.stationId;
           const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
@@ -719,10 +720,14 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             const session = context.db.getSession(auth.sessionId, true);
             const now = new Date().toISOString();
             if (session?.userId === auth.user.id && session.expiresAt > now) {
-              context.db.recordTaskBlockedTransition(row, stationId, auth.user.id, now);
-              // A scoped A06 rehearsal uses explicit post-commit drain, never the alternate A03 inline effect.
-              if (!rehearseCanonicalTaskOutbox(context.db, auth, row, stationId))
+              const published = taskHasPublishedBlockedAutomation(context.db, row, Date.parse(now));
+              if (context.taskBlockedLedger || published) {
+                context.db.recordTaskBlockedTransition(row, stationId, auth.user.id, now);
+                if (published) enqueueBlockedTaskAutomation(context.db, row, context.db.currentRev(), now);
+              }
+              if (context.taskBlockedLedger && !rehearseCanonicalTaskOutbox(context.db, auth, row, stationId)) {
                 rehearseCanonicalTaskAuditReceipt(context.db, auth, row, stationId);
+              }
             }
           }
         }

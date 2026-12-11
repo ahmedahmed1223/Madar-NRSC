@@ -21,6 +21,7 @@ import { copyTextToClipboard } from "../../services/clipboard";
 import { notify } from "../../services/notify";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
+import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
@@ -62,7 +63,7 @@ export interface AiWorkspaceDockProps {
 	preferenceScope?: string;
 	projectId?: string;
 	projectTitle?: string;
-	context?: { label: string; action?: { label: string; open: () => void } };
+	context?: { label: string; action?: { label: string; open: () => void }; starter?: string };
 	area: AiWorkspaceArea;
 	onAreaChange: (area: AiWorkspaceArea) => void;
 	selectedThreadId?: string | null;
@@ -72,6 +73,7 @@ export interface AiWorkspaceDockProps {
 	historyError?: string | null;
 	onRetryHistory?: () => void;
 	composerOptions?: React.ReactNode;
+	localVoice?: boolean;
 	generationNotice?: string;
 	temporary?: boolean;
 	onDraftChange?: (draft: string) => void;
@@ -139,6 +141,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		historyError,
 		onRetryHistory,
 		composerOptions,
+		localVoice,
 		generationNotice,
 		temporary = false,
 		onDraftChange,
@@ -177,6 +180,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 	const [ephemeralDraft, setEphemeralDraft] = useState("");
 	const [copyAnnouncement, setCopyAnnouncement] = useState("");
+	const [voiceOpen, setVoiceOpen] = useState(false);
 	const launcherRef = useRef<HTMLButtonElement>(null);
 	const copySequence = useRef(0);
 	const dockRef = useRef<HTMLElement>(null);
@@ -203,6 +207,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		list.threads.find((thread) => thread.id === selectedThreadId) ?? null;
 	const title = selected?.title ?? "محادثة جديدة";
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
+	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
+	const canDraft = areaAvailable && (temporary || Boolean(selected && !list.draftLoading && selected.state !== 'archived'));
 	const changeComposerDraft = (text: string) => {
 		if (temporary) setEphemeralDraft(text);
 		else list.setDraft(text);
@@ -989,6 +995,15 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									مؤقتة · لن تُحفظ في سجل المحادثة
 								</span>
 							)}
+							{context?.starter && canDraft && !composerDraft.trim() && !sending && (
+								<button type="button" className="min-h-11 justify-self-start rounded-lg border border-slate-200 px-3 text-xs font-medium text-blue-700 hover:bg-slate-100"
+									onClick={() => {
+										if (context.starter) changeComposerDraft(context.starter);
+										dockRef.current?.querySelector("textarea")?.focus();
+									}}>
+									اقتراح طلب لهذا القسم
+								</button>
+							)}
 							<label htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
@@ -1007,6 +1022,21 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 											selected.state === "archived"))
 								}
 							/>
+							{localVoice && canDraft && !sending && (
+								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
+									<summary className="min-h-8 cursor-pointer font-medium">الصوت على الجهاز</summary>
+									{voiceOpen && <AiWorkspaceVoice key={temporary ? 'temporary' : selectedThreadId}
+										text={lastReply?.text}
+										onInsertTranscript={text => {
+											const next = (composerDraft ? composerDraft + '\n' : '') + text;
+											if (next.length > 12_000) {
+												notify({ type: 'warning', message: 'بلغت المسودة حدها ولا تتسع للنص المملى.' });
+												return;
+											}
+											changeComposerDraft(next);
+										}} />}
+								</details>
+							)}
 							{!temporary && list.draftLoading && (
 								<span className="aiw-draft-status" role="status">
 									جارٍ تحميل المسودة…

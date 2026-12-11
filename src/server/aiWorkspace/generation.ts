@@ -15,6 +15,7 @@ import { prepareLocalAiAttemptRuntime, withAiAttemptSettlement } from './attempt
 import { createLocalChatAdapter } from './localChat';
 import { permittedWorkspaceAgents, workspaceAgentFor } from './localAgents';
 import { localWorkspaceContext } from './localContext';
+import { resolveInheritedWorkspaceProjectInstructions } from './projects';
 import { localWorkspaceServiceCloudDisabled, readLocalWorkspacePolicy } from './localSettings';
 import { refreshWorkspaceThreadActivity, requireActiveWorkspaceThread, workspaceActorScope } from './threads';
 import { workspaceTurnJournal } from './turnJournal';
@@ -70,11 +71,11 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const parsedId = req.params.id === undefined ? undefined : aiWorkspaceThreadId.safeParse(req.params.id);
     if (parsedId && !parsedId.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
     const threadId = parsedId?.data;
-    if (!threadId && (input.data.useMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
+    if (!threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
       throw new BusinessWriteError(400, 'المحادثة المؤقتة مستقلة عن المشاريع والذاكرة الشخصية.');
     }
     if (threadId && input.data.temporaryHistory.length) throw new BusinessWriteError(400, 'لا تدمج سجل المحادثة المؤقتة بمحادثة دائمة.');
-    const { requestKey, model, text, useMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references } = input.data;
+    const { requestKey, model, text, useMemory, useSharedMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references } = input.data;
     const start = db.transaction(() => {
       const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);
@@ -86,7 +87,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const evidence = references.length ? resolvePublishedStudioEvidence(db, actor, references) : [];
       if (!evidence) throw new BusinessWriteError(409, 'تغيّرت إحدى المواد المختارة أو لم تعد متاحة. راجع الأدلة وأعد اختيارها.');
       const journal = threadId ? workspaceTurnJournal(db, scope, threadId) : undefined;
-      const generationOptions = createHash('sha256').update(JSON.stringify([useMemory, editorialDomain, references, agentId])).digest('hex');
+      const generationOptions = createHash('sha256').update(JSON.stringify([useMemory, useSharedMemory, editorialDomain, references, agentId])).digest('hex');
       const creation = journal?.begin(requestKey, { provider: 'ollama', model, input: text, options: generationOptions });
       if (creation?.replay === true) return { kind: 'replay' as const, turn: creation.turn };
       const identity = {
@@ -108,7 +109,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         if (count.budget.blocked) throw new BusinessWriteError(503, 'يتعذّر التحقق من حد الطلبات حاليًا.');
         throw new BusinessWriteError(429, 'بلغت حد طلبات الذكاء الاصطناعي المسموح.');
       }
-      const contextOptions = { actor, projectId, useMemory, editorialDomain, agent, evidence, temporaryHistory,
+      const programmeInstructions = projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, projectId, true) : undefined;
+      const contextOptions = { actor, projectId, programmeInstructions, useMemory, useSharedMemory, editorialDomain, agent, evidence, temporaryHistory,
         history: journal?.list() ?? [], text };
       return {
         kind: 'generate' as const, runtime, scope, journal, attempt, contextOptions,
@@ -138,6 +140,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (threadId) requireActiveWorkspaceThread(db, start.scope, threadId, true);
       if (agentId && !workspaceAgentFor(fresh.actor, agentId, editorialDomain)) throw changed();
       if (references.length && !resolvePublishedStudioEvidence(db, fresh.actor, references)) throw changed();
+      const programmeInstructions = fresh.projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, fresh.projectId, true) : undefined;
+      if (JSON.stringify(programmeInstructions) !== JSON.stringify(start.contextOptions.programmeInstructions)) throw changed();
       return fresh.actor;
     });
     const adapter = makeAdapter({ enabled: start.runtime.enabled, cloudDisabled: cloudDisabled(), models: start.runtime.policy.allowedModels });
@@ -158,7 +162,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           for await (const event of adapter.stream({ model, messages: start.context.messages, signal: controller.signal, beforeChat })) {
             if (controller.signal.aborted) throw new CopilotConnectorError('delivery-unknown');
             if (Date.now() - lastAccessCheck > 1000 || event.type === 'done') {
-              recheck();
+              beforeChat();
               lastAccessCheck = Date.now();
             }
             if (event.type === 'delta') {
@@ -180,7 +184,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           }
           if (!completed) throw new CopilotConnectorError('provider-invalid');
           db.transaction(() => {
-            recheck();
+            beforeChat();
             start.journal?.write(start.turn.id, output, 'complete');
             if (threadId) refreshWorkspaceThreadActivity(db, start.scope, threadId);
           });

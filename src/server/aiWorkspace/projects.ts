@@ -97,6 +97,15 @@ function contextFor(db: NewsroomDatabase, actor: AuthContext, programId?: string
   return { programId: program.id, episodeId: undefined, stationId };
 }
 
+function validateParentProject(db: NewsroomDatabase, req: Request, childProgramId: string | undefined, childEpisodeId: string | undefined, parentId: string) {
+  if (!childEpisodeId || !childProgramId) throw new BusinessWriteError(400, 'يرتبط مشروع البرنامج بمشروع حلقة محدد فقط.');
+  const parent = workspaceProjectAccess(db, req, parentId, false).project;
+  if (parent.episodeId || !parent.programId || parent.programId !== childProgramId) {
+    throw new BusinessWriteError(400, 'يجب اختيار مشروع برنامج مقروء من البرنامج نفسه.');
+  }
+  return parent;
+}
+
 function memberRole(project: AiWorkspaceProject, userId: string) {
   return project.ownerId === userId ? 'OWNER' : project.members.find(member => member.userId === userId)?.role;
 }
@@ -189,6 +198,23 @@ export function readWorkspaceProjectInstructions(db: NewsroomDatabase, projectId
   return instructionView(parseStoredInstructions(hold ? db.lockMeta(key, JSON.stringify(instructionsEmpty())) : db.getMeta(key)));
 }
 
+/** Resolve optional parent instructions only when the current actor can read both projects. */
+export function resolveInheritedWorkspaceProjectInstructions(db: NewsroomDatabase, req: Request, episodeProjectId: string, hold = false) {
+  const child = workspaceProjectAccess(db, req, episodeProjectId, false).project;
+  const parentId = child.parentProjectId;
+  if (!parentId || !child.episodeId || !child.programId) return undefined;
+  let parent: AiWorkspaceProject;
+  try {
+    parent = workspaceProjectAccess(db, req, parentId, false).project;
+  } catch (error) {
+    if (error instanceof BusinessWriteError && (error.status === 403 || error.status === 404)) return undefined;
+    throw error;
+  }
+  if (parent.episodeId || parent.programId !== child.programId) return undefined;
+  const instructions = readWorkspaceProjectInstructions(db, parent.id, hold);
+  return { projectId: parent.id, version: instructions.version, text: instructions.text };
+}
+
 function instructionView(state: StoredInstructions) {
   const latest = state.versions.at(-1);
   return { version: state.version, text: latest?.text || '', versions: state.versions };
@@ -223,6 +249,7 @@ export function aiWorkspaceProjectsRouter(db: NewsroomDatabase): Router {
     const result = db.transaction(() => {
       const actor = currentActor(db, req, true);
       const context = contextFor(db, actor, input.data.programId, input.data.episodeId);
+      if (input.data.parentProjectId) validateParentProject(db, req, context.programId, context.episodeId, input.data.parentProjectId);
       const stationId = context.stationId || actor.user.stationId || undefined;
       if (input.data.scope === 'SHARED' && (!stationId || actor.user.stationId !== stationId ||
         !stationsOf(db.getRow('settings', 'singleton')?.d).some(station => station.id === stationId))) {
@@ -244,6 +271,7 @@ export function aiWorkspaceProjectsRouter(db: NewsroomDatabase): Router {
       const project: AiWorkspaceProject = {
         id, title: input.data.title, description: input.data.description, scope: input.data.scope,
         ownerId: actor.user.id, stationId, programId: context.programId, episodeId: context.episodeId,
+        ...(input.data.parentProjectId && { parentProjectId: input.data.parentProjectId }),
         members: [], version: 1, createdAt: now, updatedAt: now,
       };
       const parsedProject = aiWorkspaceProjectSchema.parse(project);
@@ -276,8 +304,12 @@ export function aiWorkspaceProjectsRouter(db: NewsroomDatabase): Router {
       if (input.data.version !== project.version) throw new BusinessWriteError(409, 'تغيّرت نسخة المشروع. أعد تحميلها قبل الحفظ.');
       const title = input.data.title ?? project.title;
       const description = input.data.description ?? project.description;
-      if (title === project.title && description === project.description) return project;
-      const next = aiWorkspaceProjectSchema.parse({ ...project, title, description, version: project.version + 1, updatedAt: new Date().toISOString() });
+      const parentProjectId = input.data.parentProjectId === undefined ? project.parentProjectId : input.data.parentProjectId || undefined;
+      if (input.data.parentProjectId && input.data.parentProjectId !== project.parentProjectId) {
+        validateParentProject(db, req, project.programId, project.episodeId, input.data.parentProjectId);
+      }
+      if (title === project.title && description === project.description && parentProjectId === project.parentProjectId) return project;
+      const next = aiWorkspaceProjectSchema.parse({ ...project, title, description, parentProjectId, version: project.version + 1, updatedAt: new Date().toISOString() });
       db.setMeta(projectKey(id.data), JSON.stringify({ ...stored, project: next } satisfies StoredProject));
       recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_UPDATED', 'AI_WORKSPACE_PROJECT', id.data, 'INFO', 'تحديث بيانات مشروع مساحة الذكاء الاصطناعي', req.ip);
       return next;

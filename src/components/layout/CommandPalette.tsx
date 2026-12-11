@@ -76,6 +76,7 @@ const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> 
   task: { icon: CheckSquare, label: 'مهمة' },
   bulletin: { icon: ListVideo, label: 'نشرة' },
   card: { icon: ClipboardList, label: 'تكليف' },
+  story: { icon: FileText, label: 'تغطية' },
 };
 const RESULT_GROUPS = ['الأخبار', 'النشرات', 'التكليفات', 'البرامج', 'الحلقات', 'الضيوف', 'المهام', 'ملاحظاتي', 'مهامي الشخصية', 'الوسائط', 'مجلدات الوسائط'];
 const EMPTY_SEARCH_HISTORY: string[] = [];
@@ -203,6 +204,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const openers: Record<RecentKind, (id: string) => void> = {
       news: onSelectNews, program: onSelectProgram, episode: onSelectEpisode, guest: onSelectGuest, task: onSelectTask,
       bulletin: (id) => openLink(`/bulletins/${encodeURIComponent(id)}`), card: (id) => openLink(`/cards/${encodeURIComponent(id)}`),
+      story: (id) => openLink(`/stories/${encodeURIComponent(id)}`),
     };
     const pick = (kind: RecentKind, id: string) => () => {
       if (kind !== 'task' && userId && historyScope && searchTerm.trim()) rememberSearch(userId, historyScope, searchTerm);

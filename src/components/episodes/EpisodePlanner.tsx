@@ -35,6 +35,8 @@ import { DropEvent, moveInArray, SortableItem, SortableList, SortableScope } fro
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { templateFromEpisode } from '../../shared/episodePlan';
+import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
+import { navigateTo } from '../../services/uiEvents';
 
 interface EpisodePlannerProps {
   episode: Episode;
@@ -382,6 +384,8 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
           </div>
         ))}
       </div>
+
+      <WorkspaceAssistant episodeId={episode.id} showTaskSuggestion={false} onNavigate={(path) => navigateTo.emit(path)} />
 
       {/* Brief */}
       <section className="bg-white rounded-2xl border border-slate-200 p-4" aria-label="ملخص الحلقة">

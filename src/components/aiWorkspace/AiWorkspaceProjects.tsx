@@ -29,9 +29,9 @@ export interface AiWorkspaceProjectsProps {
   onOpenConversations?: (project: AiWorkspaceProject) => void;
 }
 
-type ProjectDraft = { title: string; description: string };
+type ProjectDraft = { title: string; description: string; parentProjectId: string };
 type ProjectMemberDraft = { userId: string; role: AiWorkspaceProjectMemberRole };
-type CreateInput = { title: string; scope: 'PERSONAL' | 'SHARED'; programId?: string; episodeId?: string };
+type CreateInput = { title: string; scope: 'PERSONAL' | 'SHARED'; programId?: string; episodeId?: string; parentProjectId?: string };
 
 export function canEditAiWorkspaceProject(project: AiWorkspaceProject, userId: string) {
   return project.ownerId === userId || project.members.some(member => member.userId === userId && member.role === 'EDITOR');
@@ -57,6 +57,7 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
   const [query, setQuery] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newScope, setNewScope] = useState<'PERSONAL' | 'SHARED'>('PERSONAL');
+  const [newParentProjectId, setNewParentProjectId] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,10 +80,12 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
   const editor = selected ? instructions[selected.id] : undefined;
   const canEdit = selected ? canEditAiWorkspaceProject(selected, userId) : false;
   const canManageMembers = !!selected && selected.scope === 'SHARED' && selected.ownerId === userId;
-  const currentProjectDraft = selected ? projectDrafts[selected.id] ?? { title: selected.title, description: selected.description } : undefined;
+  const currentProjectDraft = selected ? projectDrafts[selected.id] ?? { title: selected.title, description: selected.description, parentProjectId: selected.parentProjectId ?? '' } : undefined;
   const currentMemberDraft = selected ? memberDrafts[selected.id] ?? selected.members.map(member => ({ userId: member.userId, role: member.role })) : [];
   const projectDirty = !!selected && !!currentProjectDraft &&
-    (currentProjectDraft.title !== selected.title || currentProjectDraft.description !== selected.description);
+    (currentProjectDraft.title !== selected.title || currentProjectDraft.description !== selected.description || currentProjectDraft.parentProjectId !== (selected.parentProjectId ?? ''));
+  const parentOptions = useMemo(() => projects.filter(project => !project.episodeId && project.programId === (selected?.programId || programId)), [projects, selected?.programId, programId]);
+  const createParentOptions = useMemo(() => projects.filter(project => !project.episodeId && project.programId === programId), [projects, programId]);
   const membersDirty = !!selected && JSON.stringify(currentMemberDraft) !== JSON.stringify(selected.members.map(member => ({ userId: member.userId, role: member.role })));
   const instructionsDirty = !!editor && editor.text !== (editor.versions.at(-1)?.text || '');
   const selectedBusy = busy || instructionBusy || membersBusy;
@@ -139,7 +142,7 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
 
   const replaceProject = (next: AiWorkspaceProject) => {
     setProjects(current => current.map(project => project.id === next.id ? next : project));
-    setProjectDrafts(current => ({ ...current, [next.id]: { title: next.title, description: next.description } }));
+    setProjectDrafts(current => ({ ...current, [next.id]: { title: next.title, description: next.description, parentProjectId: next.parentProjectId ?? '' } }));
     setMemberDrafts(current => ({ ...current, [next.id]: next.members.map(member => ({ userId: member.userId, role: member.role })) }));
   };
 
@@ -166,7 +169,8 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
     setDetailError('');
     try {
       const response = await apiFetch<{ data: unknown }>(`${projectBase}/${encodeURIComponent(selected.id)}`, {
-        method: 'PATCH', json: { version: selected.version, ...currentProjectDraft },
+        method: 'PATCH', json: { version: selected.version, title: currentProjectDraft.title, description: currentProjectDraft.description,
+          parentProjectId: currentProjectDraft.parentProjectId || null },
       });
       const next = aiWorkspaceProjectSchema.parse(response.data);
       replaceProject(next);
@@ -251,6 +255,7 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
     const input: CreateInput = {
       title, scope: newScope,
       ...(programId && { programId }), ...(episodeId && { episodeId }),
+      ...(episodeId && newParentProjectId && { parentProjectId: newParentProjectId }),
     };
     const fingerprint = JSON.stringify(input);
     if (!createRequest.current || createRequest.current.key !== fingerprint) {
@@ -265,8 +270,9 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
       const project = aiWorkspaceProjectSchema.parse(response.data);
       createRequest.current = null;
       setNewTitle('');
+      setNewParentProjectId('');
       setProjects(current => [project, ...current.filter(item => item.id !== project.id)]);
-      setProjectDrafts(current => ({ ...current, [project.id]: { title: project.title, description: project.description } }));
+      setProjectDrafts(current => ({ ...current, [project.id]: { title: project.title, description: project.description, parentProjectId: project.parentProjectId ?? '' } }));
       setMemberDrafts(current => ({ ...current, [project.id]: [] }));
       commitSelection(project);
     } catch (error) { setCreateError(messageFor(error, 'تعذّر إنشاء المشروع.')); }
@@ -330,6 +336,13 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
           </select>
         </label>
         {(programId || episodeId) && <p className="aiw-projects-context">سيُربط المشروع بسياق البرنامج أو الحلقة المفتوحة حاليًا.</p>}
+        {episodeId && <label>مشروع البرنامج المرتبط (اختياري)
+          <select value={newParentProjectId} onChange={event => setNewParentProjectId(event.target.value)}>
+            <option value="">دون وراثة تعليمات</option>
+            {createParentOptions.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+          </select>
+          <small>تُستخدم تعليمات المشروع الأب محليًا فقط عند امتلاك المستخدم صلاحية قراءة المشروعين.</small>
+        </label>}
         <button type="submit" disabled={!newTitle.trim() || createBusy}>{createBusy ? 'جارٍ الإنشاء…' : 'إنشاء مشروع'}</button>
       </form>
       {createError && <p className="aiw-projects-error" role="alert">{createError}</p>}
@@ -375,12 +388,21 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
           <div className="aiw-project-metadata">
             <label>عنوان المشروع
               <input value={currentProjectDraft?.title ?? selected.title} maxLength={160} disabled={!canEdit || busy}
-                onChange={event => setProjectDrafts(current => ({ ...current, [selected.id]: { ...(current[selected.id] ?? { title: selected.title, description: selected.description }), title: event.target.value } }))} />
+                onChange={event => setProjectDrafts(current => ({ ...current, [selected.id]: { ...(current[selected.id] ?? { title: selected.title, description: selected.description, parentProjectId: selected.parentProjectId ?? '' }), title: event.target.value } }))} />
             </label>
             <label>وصف المشروع
               <textarea value={currentProjectDraft?.description ?? selected.description} maxLength={2000} rows={2} disabled={!canEdit || busy}
-                onChange={event => setProjectDrafts(current => ({ ...current, [selected.id]: { ...(current[selected.id] ?? { title: selected.title, description: selected.description }), description: event.target.value } }))} />
+                onChange={event => setProjectDrafts(current => ({ ...current, [selected.id]: { ...(current[selected.id] ?? { title: selected.title, description: selected.description, parentProjectId: selected.parentProjectId ?? '' }), description: event.target.value } }))} />
             </label>
+            {selected.episodeId && <label>مشروع البرنامج المرتبط (اختياري)
+              <select value={currentProjectDraft?.parentProjectId ?? ''} disabled={!canEdit || busy}
+                onChange={event => setProjectDrafts(current => ({ ...current, [selected.id]: { ...(current[selected.id] ?? { title: selected.title, description: selected.description, parentProjectId: selected.parentProjectId ?? '' }), parentProjectId: event.target.value } }))}>
+                <option value="">دون وراثة تعليمات</option>
+                {parentOptions.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+              </select>
+              {selected.parentProjectId && !parentOptions.some(project => project.id === selected.parentProjectId) && <small>تعذّر عرض المشروع المرتبط أو قراءته؛ لن تُدرج تعليماته.</small>}
+              <small>تُقرأ التعليمات الموروثة من الخادم بعد إعادة التحقق من صلاحية قراءة المشروعين.</small>
+            </label>}
             {projectDirty && <button type="button" onClick={() => void saveProject()} disabled={busy || !currentProjectDraft?.title.trim()}>{busy ? 'جارٍ حفظ المشروع…' : 'حفظ بيانات المشروع'}</button>}
           </div>
 

@@ -1,0 +1,97 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { Router } from 'express';
+import { taskAutomationControlSchema, TASK_AUTOMATION_PERMISSION, type TaskAutomationPublication } from '../shared/taskAutomationRuntime';
+import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
+import { recordAuditEntry } from './businessAudit';
+import type { NewsroomDatabase } from './db';
+import { BusinessWriteError } from './postgres/businessCommands';
+import { readTaskRuleDrafts } from './taskAutomationDrafts';
+import {
+  canPublishTaskAutomation, readTaskAutomationPolicy, taskAutomationPublicationLimit, writeTaskAutomationPolicy,
+} from './taskAutomationRuntimePolicy';
+import { readTaskAutomationRuns } from './taskAutomationRuntimeWorker';
+
+const changed = () => new BusinessWriteError(409, 'تغيّرت قواعد التشغيل. أعد عرضها قبل اعتماد التغيير.');
+
+export function taskAutomationRuntimeRouter(db: NewsroomDatabase) {
+  const router = Router();
+  const epoch = randomUUID();
+  const scopeFor = ({ user }: AuthContext) => createHash('sha256').update(JSON.stringify([
+    db.dbId, db.generation, db.tombstoneFloor(), epoch, user.id, user.stationId, user.departmentId,
+  ])).digest('hex');
+  router.use(requirePermission(TASK_AUTOMATION_PERMISSION), (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+  const authorize = (auth: AuthContext, hold = false) => {
+    const actor = currentBusinessActor(db, { userId: auth.user.id, sessionId: auth.sessionId }, hold);
+    if (!actor || !canPublishTaskAutomation(db, actor)) throw new BusinessWriteError(403, 'يتطلب اعتماد القواعد محطة محددة وصلاحية إدارة الأتمتة.');
+    return actor;
+  };
+
+  router.get('/', (req, res) => {
+    const data = db.transaction(() => {
+      const actor = authorize(req.auth!);
+      const current = readTaskAutomationPolicy(db);
+      const publications = current.publications.filter(item => item.ownerId === actor.user.id &&
+        item.stationId === actor.user.stationId && item.departmentId === (actor.user.departmentId ?? null));
+      const ids = new Set(publications.map(item => item.id));
+      const runs = readTaskAutomationRuns(db, actor.user.id);
+      return { scope: scopeFor(actor), version: current.version, publications,
+        pending: runs.pending.filter(run => ids.has(run.publicationId)), recent: runs.recent.filter(run => ids.has(run.publicationId)) };
+    });
+    res.json({ data });
+  });
+
+  router.put('/', (req, res) => {
+    const parsed = taskAutomationControlSchema.safeParse(req.body);
+    if (!parsed.success) throw new BusinessWriteError(400, 'راجع إجراء الأتمتة والإصدار قبل التأكيد.');
+    const input = parsed.data;
+    const data = db.transaction(() => {
+      const actor = authorize(req.auth!, true);
+      if (input.scope !== scopeFor(actor)) throw changed();
+      const state = readTaskAutomationPolicy(db, true);
+      const sameScope = (item: TaskAutomationPublication) => item.ownerId === actor.user.id &&
+        item.stationId === actor.user.stationId && item.departmentId === (actor.user.departmentId ?? null);
+      const anchor = state.publications.find(item => item.id === (input.action === 'publish' ? input.requestId : input.publicationId));
+      if (anchor && !sameScope(anchor)) throw new BusinessWriteError(404, 'القاعدة غير متاحة لهذا النطاق.');
+      if (input.action === 'publish' && anchor) {
+        if (anchor.draftId !== input.draftId || anchor.revision !== input.revision ||
+          Date.parse(anchor.expiresAt) - Date.parse(anchor.publishedAt) !== input.activeHours * 3_600_000) throw changed();
+        return { version: state.version, publication: anchor };
+      }
+      if (input.action === 'disable' && anchor?.disabledAt) return { version: state.version, publication: anchor };
+      if (state.version !== input.expectedVersion) throw changed();
+
+      const now = new Date();
+      let publication: TaskAutomationPublication;
+      let publications: TaskAutomationPublication[];
+      if (input.action === 'publish') {
+        const rule = readTaskRuleDrafts(db, actor).find(item => item.id === input.draftId)?.versions.find(v => v.revision === input.revision);
+        if (!rule) throw new BusinessWriteError(404, 'إصدار المسودة المطلوب غير متاح.');
+        const remaining = state.publications.filter(item => Date.parse(item.expiresAt) + 32 * 86_400_000 > now.getTime());
+        if (remaining.length >= taskAutomationPublicationLimit) throw new BusinessWriteError(409, 'بلغت القواعد المحفوظة حدها الحالي.');
+        publication = {
+          id: input.requestId, draftId: input.draftId, revision: input.revision, rule: rule.rule,
+          ownerId: actor.user.id, stationId: actor.user.stationId!, departmentId: actor.user.departmentId ?? null,
+          publishedAt: now.toISOString(), expiresAt: new Date(now.getTime() + input.activeHours * 3_600_000).toISOString(),
+          disabledAt: null,
+        };
+        publications = remaining.map(item => sameScope(item) && item.draftId === publication.draftId && !item.disabledAt
+          ? { ...item, disabledAt: now.toISOString() } : item);
+        publications.push(publication);
+      } else {
+        if (!anchor) throw new BusinessWriteError(404, 'القاعدة غير متاحة لهذا النطاق.');
+        publication = { ...anchor, disabledAt: now.toISOString() };
+        publications = state.publications.map(item => item.id === anchor.id ? publication : item);
+      }
+      const version = state.version + 1;
+      writeTaskAutomationPolicy(db, { version, publications });
+      recordAuditEntry(db, actor.user, input.action === 'publish' ? 'TASK_AUTOMATION_PUBLISHED' : 'TASK_AUTOMATION_DISABLED',
+        'TASK_AUTOMATION', publication.id, 'INFO', 'إصدار قاعدة المهام ' + publication.revision, req.ip);
+      return { version, publication };
+    });
+    res.json({ data });
+  });
+  return router;
+}
