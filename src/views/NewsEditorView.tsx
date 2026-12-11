@@ -55,6 +55,7 @@ import { NEWS_STATUS_LABELS, availableTransitions, canEditNewsContent, transitio
 import type { Story, NewsDraftSeed } from '../types';
 import { LowerThirdGeneratorModal } from '../components/editor/LowerThirdGeneratorModal';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
+import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
 import { wordDiff, type DiffRun } from '../shared/textDiff';
 import { plainText } from '../shared/bulletins';
 import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
@@ -71,6 +72,7 @@ type NewsEditorPayload = Partial<NewsItem> & { expectedUpdatedAt?: string };
 export type WorkspaceNewsEditor = {
   prepareSwitch: () => boolean;
   requestClose: (finish: () => void) => void;
+  previewAiInsertion: (text: string) => boolean;
 };
 
 interface NewsEditorViewProps {
@@ -183,6 +185,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   // Broadcast Production State
   const [isCgModalOpen, setIsCgModalOpen] = useState(false);
   const [isAiCopilotOpen, setIsAiCopilotOpen] = useState(false);
+  const [workspaceAiInsertion, setWorkspaceAiInsertion] = useState<{ key: number; text: string; original: WorkspaceAiInsertionOriginal } | null>(null);
+  const workspaceAiInsertionKey = useRef(0);
   const [hasEmergencyDraft, setHasEmergencyDraft] = useState(false);
   const [draftComparison, setDraftComparison] = useState<{ key: string; fields: { label: string; runs: DiffRun[] }[] }>();
   const [draftVersionChanged, setDraftVersionChanged] = useState(false);
@@ -822,6 +826,27 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const statusSubmittingRef = useRef(false);
   const [workspaceClose, setWorkspaceClose] = useState<{ finish: () => void }>();
   const stayInWorkspace = useRef<HTMLButtonElement>(null);
+  const workspaceAiInsertionIsCurrent = (expected?: WorkspaceAiInsertionOriginal) => {
+    const actor = authClient.getSession()?.user;
+    if (!canEditContent || saving || savingRef.current || statusSubmitting || statusSubmittingRef.current ||
+      lockedByOther || (newsItem?.id && lock.status !== 'held') || newerVersionAvailable || !actor || actor.id !== currentUser.id ||
+      actor.stationId !== currentUser.stationId || actor.departmentId !== currentUser.departmentId ||
+      !dataStore.workspaceEntryScope(actor.id)) return false;
+    const freshCanEdit = (permission: string) => RbacService.hasPermission(actor, permission);
+    if (!canEditNewsContent(freshCanEdit, actor.id, newsItem)) return false;
+    if (newsItem?.id) {
+      const confirmed = dataStore.confirmedRow('news', newsItem.id);
+      if (!confirmed || confirmed.d?.deletedAt || confirmed.d?.updatedAt !== baseUpdatedAt) return false;
+    }
+    return !expected || (summary === expected.summary && content === expected.content);
+  };
+  const applyWorkspaceAiInsertion = (target: WorkspaceAiInsertionTarget, expected: WorkspaceAiInsertionOriginal, value: string) => {
+    if (!workspaceAiInsertionIsCurrent(expected)) return false;
+    if (target === 'content') setContent(value);
+    else setSummary(value);
+    setWorkspaceAiInsertion(null);
+    return true;
+  };
   useImperativeHandle(recordWorkspace, () => ({
     prepareSwitch: () => {
       if (savingRef.current || statusSubmittingRef.current || workspaceClose) return false;
@@ -833,6 +858,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       if (savingRef.current || statusSubmittingRef.current || workspaceClose) return;
       if (isDirty || hasEmergencyDraft) setWorkspaceClose({ finish });
       else finish();
+    },
+    previewAiInsertion: text => {
+      if (!workspaceAiInsertionIsCurrent()) return false;
+      const paragraphs = workspaceAiInsertionParagraphs(text);
+      if (!paragraphs) return false;
+      workspaceAiInsertionKey.current += 1;
+      setWorkspaceAiInsertion({ key: workspaceAiInsertionKey.current, text, original: { summary, content } });
+      return true;
     },
   }));
 
@@ -1771,6 +1804,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           newsItem?.status === 'DRAFT' ? newsItem.id : undefined}
         readinessSavedAt={baseUpdatedAt}
         onApplyChanges={handleApplyAiChanges}
+      />
+      <WorkspaceAiInsertionReview
+        key={workspaceAiInsertion?.key ?? 0}
+        isOpen={!!workspaceAiInsertion}
+        original={workspaceAiInsertion?.original ?? { summary, content }}
+        text={workspaceAiInsertion?.text ?? ''}
+        canApply={() => !!workspaceAiInsertion && workspaceAiInsertionIsCurrent(workspaceAiInsertion.original)}
+        onClose={() => setWorkspaceAiInsertion(null)}
+        onApply={applyWorkspaceAiInsertion}
       />
       <div aria-hidden="true" className="sm:hidden" style={{ height: actionBarHeight }} />
     </div>

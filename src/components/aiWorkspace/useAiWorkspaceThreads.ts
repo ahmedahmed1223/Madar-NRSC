@@ -1,0 +1,438 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { apiFetch } from "../../services/http";
+import {
+	type AiWorkspaceDraft,
+	type AiWorkspaceThread,
+	aiWorkspaceDraftSchema,
+	aiWorkspaceThreadSchema,
+} from "../../shared/aiWorkspace";
+
+type ThreadState = "active" | "archived";
+type ListResponse = { data: AiWorkspaceThread[] };
+type ThreadResponse = { data: AiWorkspaceThread };
+type DraftResponse = { data: AiWorkspaceDraft };
+
+export function draftAfterSave(
+	latestText: string,
+	submittedText: string,
+	savedText: string,
+) {
+	return latestText === submittedText
+		? { text: savedText, dirty: false }
+		: { text: latestText, dirty: true };
+}
+
+export function withAiProjectScope(path: string, projectId?: string) {
+	if (!projectId) return path;
+	return `${path}${path.includes("?") ? "&" : "?"}project=${encodeURIComponent(projectId)}`;
+}
+
+export function shouldLoadAiThreadDraft(
+	currentThreadId: string | null,
+	requestedThreadId: string | null,
+	hydrated: boolean,
+) {
+	return currentThreadId !== requestedThreadId || !hydrated;
+}
+
+function scopedKey(userId: string, dbScope: string) {
+	return `madar-ai-workspace:create:${encodeURIComponent(userId)}:${encodeURIComponent(dbScope)}`;
+}
+function readPending(key: string): { requestId: string; title: string } | null {
+	try {
+		const value = JSON.parse(sessionStorage.getItem(key) || "null");
+		return value &&
+			typeof value.requestId === "string" &&
+			typeof value.title === "string"
+			? value
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+export interface UseAiWorkspaceThreadsResult {
+	threads: AiWorkspaceThread[];
+	state: ThreadState;
+	query: string;
+	setState: (state: ThreadState) => void;
+	setQuery: (query: string) => void;
+	loading: boolean;
+	error: string | null;
+	refresh: (options?: {
+		state?: ThreadState;
+		query?: string;
+	}) => Promise<AiWorkspaceThread[]>;
+	create: (title: string) => Promise<AiWorkspaceThread | null>;
+	rename: (
+		thread: AiWorkspaceThread,
+		title: string,
+	) => Promise<AiWorkspaceThread | null>;
+	setArchived: (
+		thread: AiWorkspaceThread,
+		archived: boolean,
+	) => Promise<AiWorkspaceThread | null>;
+	draft: string;
+	setDraft: (text: string) => void;
+	discardDraft: () => void;
+	draftVersion: number;
+	draftDirty: boolean;
+	draftLoading: boolean;
+	draftSaving: boolean;
+	draftError: string | null;
+	loadDraft: (
+		threadId: string | null,
+		options?: { discard?: boolean },
+	) => Promise<void>;
+	saveDraft: () => Promise<boolean>;
+}
+
+/** Thread index and explicitly saved text draft only. No provider or message-generation calls. */
+export function useAiWorkspaceThreads(
+	userId: string,
+	dbScope: string,
+	enabled = true,
+	projectId?: string,
+): UseAiWorkspaceThreadsResult {
+	const [threads, setThreads] = useState<AiWorkspaceThread[]>([]);
+	const [state, setState] = useState<ThreadState>("active");
+	const [query, setQuery] = useState("");
+	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [draft, setDraft] = useState("");
+	const [draftVersion, setDraftVersion] = useState(0);
+	const [draftDirty, setDraftDirty] = useState(false);
+	const [draftLoading, setDraftLoading] = useState(false);
+	const [draftSaving, setDraftSaving] = useState(false);
+	const [draftError, setDraftError] = useState<string | null>(null);
+	const draftRef = useRef({
+		threadId: null as string | null,
+		version: 0,
+		text: "",
+	});
+	const draftTextRef = useRef("");
+	const draftDirtyRef = useRef(false);
+	const draftHydratedRef = useRef(false);
+	const draftSavingRef = useRef(false);
+	const scopeRef = useRef(JSON.stringify([userId, dbScope, projectId ?? null]));
+	const draftSequence = useRef(0);
+	const sequence = useRef(0);
+	const pendingCreate = useRef<{
+		key: string;
+		requestId: string;
+		title: string;
+	} | null>(null);
+	const key = scopedKey(userId, JSON.stringify([dbScope, projectId ?? null]));
+	useEffect(() => {
+		const nextScope = JSON.stringify([userId, dbScope, projectId ?? null]);
+		if (scopeRef.current === nextScope) return;
+		scopeRef.current = nextScope;
+		draftSequence.current++;
+		draftRef.current = { threadId: null, version: 0, text: "" };
+		draftTextRef.current = "";
+		draftDirtyRef.current = false;
+		draftHydratedRef.current = false;
+		setDraft("");
+		setDraftVersion(0);
+		setDraftDirty(false);
+		setDraftError(null);
+	}, [userId, dbScope, projectId]);
+
+	const refresh = useCallback(
+		async (options?: { state?: ThreadState; query?: string }) => {
+			const current = ++sequence.current;
+			if (!enabled || !userId || !dbScope) {
+				setThreads([]);
+				setLoading(false);
+				return [];
+			}
+			setLoading(true);
+			setError(null);
+			try {
+				const requestedState = options?.state ?? state;
+				const requestedQuery = options?.query ?? query;
+				const params = new URLSearchParams({ state: requestedState });
+				if (requestedQuery.trim()) params.set("q", requestedQuery.trim());
+				const response = await apiFetch<ListResponse>(
+					withAiProjectScope(
+						`/api/v1/ai-workspace/threads?${params}`,
+						projectId,
+					),
+				);
+				const rows = Array.isArray(response?.data)
+					? response.data.flatMap((row) => {
+							const parsed = aiWorkspaceThreadSchema.safeParse(row);
+							return parsed.success ? [parsed.data] : [];
+						})
+					: [];
+				if (current === sequence.current) setThreads(rows);
+				return rows;
+			} catch (cause) {
+				if (current === sequence.current)
+					setError(
+						cause instanceof Error ? cause.message : "تعذّر تحميل المحادثات.",
+					);
+				return [];
+			} finally {
+				if (current === sequence.current) setLoading(false);
+			}
+		},
+		[userId, dbScope, state, query, enabled, projectId],
+	);
+	useEffect(() => {
+		void refresh();
+		return () => {
+			sequence.current++;
+		};
+	}, [refresh]);
+
+	const loadDraft = useCallback(
+		async (threadId: string | null, options?: { discard?: boolean }) => {
+			if (!enabled) {
+				draftSequence.current++;
+				return;
+			}
+			if (
+				!shouldLoadAiThreadDraft(
+					draftRef.current.threadId,
+					threadId,
+					draftHydratedRef.current,
+				)
+			)
+				return;
+			if (
+				draftDirtyRef.current &&
+				draftRef.current.threadId !== threadId &&
+				!options?.discard
+			) {
+				setDraftError(
+					"احفظ المسودة الحالية أو تجاهلها قبل الانتقال إلى محادثة أخرى.",
+				);
+				return;
+			}
+			const current = ++draftSequence.current;
+			draftRef.current = { threadId, version: 0, text: "" };
+			draftTextRef.current = "";
+			draftDirtyRef.current = false;
+			draftHydratedRef.current = false;
+			setDraftError(null);
+			setDraftDirty(false);
+			setDraft("");
+			setDraftVersion(0);
+			if (!threadId) {
+				draftRef.current = { threadId: null, version: 0, text: "" };
+				draftHydratedRef.current = true;
+				setDraft("");
+				setDraftVersion(0);
+				setDraftLoading(false);
+				return;
+			}
+			setDraftLoading(true);
+			try {
+				const response = await apiFetch<DraftResponse>(
+					withAiProjectScope(
+						`/api/v1/ai-workspace/threads/${encodeURIComponent(threadId)}/draft`,
+						projectId,
+					),
+				);
+				const saved = aiWorkspaceDraftSchema.parse(response?.data);
+				if (current !== draftSequence.current) return;
+				draftRef.current = {
+					threadId,
+					version: saved.version,
+					text: saved.text,
+				};
+				draftTextRef.current = saved.text;
+				draftHydratedRef.current = true;
+				setDraft(saved.text);
+				setDraftVersion(saved.version);
+			} catch (cause) {
+				if (current === draftSequence.current)
+					setDraftError(
+						cause instanceof Error
+							? cause.message
+							: "تعذّر تحميل مسودة المحادثة.",
+					);
+			} finally {
+				if (current === draftSequence.current) setDraftLoading(false);
+			}
+		},
+		[enabled, userId, dbScope, projectId],
+	);
+
+	const changeDraft = useCallback((text: string) => {
+		draftTextRef.current = text;
+		draftHydratedRef.current = true;
+		draftDirtyRef.current = text !== draftRef.current.text;
+		setDraft(text);
+		setDraftDirty(draftDirtyRef.current);
+		setDraftError(null);
+	}, []);
+	const discardDraft = useCallback(() => {
+		draftRef.current = { ...draftRef.current, text: "" };
+		draftTextRef.current = "";
+		draftDirtyRef.current = false;
+		setDraft("");
+		setDraftDirty(false);
+		setDraftError(null);
+	}, []);
+	const saveDraft = useCallback(async () => {
+		const base = draftRef.current;
+		const scopeSnapshot = scopeRef.current;
+		const textToSave = draftTextRef.current;
+		if (!base.threadId || textToSave.length > 12_000 || draftSavingRef.current)
+			return false;
+		draftSavingRef.current = true;
+		setDraftSaving(true);
+		setDraftError(null);
+		try {
+			const response = await apiFetch<DraftResponse>(
+				withAiProjectScope(
+					`/api/v1/ai-workspace/threads/${encodeURIComponent(base.threadId)}/draft`,
+					projectId,
+				),
+				{
+					method: "PUT",
+					json: { version: base.version, text: textToSave },
+				},
+			);
+			const saved = aiWorkspaceDraftSchema.parse(response?.data);
+			if (
+				scopeRef.current !== scopeSnapshot ||
+				draftRef.current.threadId !== base.threadId
+			)
+				return false;
+			draftRef.current = {
+				threadId: base.threadId,
+				version: saved.version,
+				text: saved.text,
+			};
+			const result = draftAfterSave(
+				draftTextRef.current,
+				textToSave,
+				saved.text,
+			);
+			const newerTextExists = result.dirty;
+			draftTextRef.current = result.text;
+			setDraft(result.text);
+			setDraftVersion(saved.version);
+			draftDirtyRef.current = newerTextExists;
+			setDraftDirty(newerTextExists);
+			return !newerTextExists;
+		} catch (cause) {
+			setDraftError(
+				cause instanceof Error
+					? cause.message
+					: "تعذّر حفظ المسودة. بقي نصك محفوظًا في المحرر.",
+			);
+			return false;
+		} finally {
+			draftSavingRef.current = false;
+			setDraftSaving(false);
+		}
+	}, [projectId]);
+
+	const create = useCallback(
+		async (title: string) => {
+			const normalized = title.trim() || "محادثة جديدة";
+			const pending = readPending(key);
+			const cached = pendingCreate.current;
+			const operation =
+				pending?.title === normalized
+					? pending
+					: cached?.key === key && cached.title === normalized
+						? { requestId: cached.requestId, title: cached.title }
+						: { requestId: crypto.randomUUID(), title: normalized };
+			pendingCreate.current = { key, ...operation };
+			try {
+				sessionStorage.setItem(key, JSON.stringify(operation));
+			} catch {
+				/* idempotency still applies for the request */
+			}
+			setLoading(true);
+			setError(null);
+			try {
+				const response = await apiFetch<ThreadResponse>(
+					withAiProjectScope("/api/v1/ai-workspace/threads", projectId),
+					{ method: "POST", json: operation },
+				);
+				const thread = aiWorkspaceThreadSchema.parse(response?.data);
+				pendingCreate.current = null;
+				try {
+					sessionStorage.removeItem(key);
+				} catch {
+					/* storage may be unavailable */
+				}
+				await refresh();
+				return thread;
+			} catch (cause) {
+				setError(
+					cause instanceof Error
+						? cause.message
+						: "تعذّر إنشاء المحادثة. يمكنك إعادة المحاولة بأمان.",
+				);
+				return null;
+			} finally {
+				setLoading(false);
+			}
+		},
+		[key, projectId, refresh],
+	);
+
+	const update = useCallback(
+		async (
+			thread: AiWorkspaceThread,
+			patch: { title?: string; state?: ThreadState },
+		) => {
+			setLoading(true);
+			setError(null);
+			try {
+				const response = await apiFetch<ThreadResponse>(
+					withAiProjectScope(
+						`/api/v1/ai-workspace/threads/${encodeURIComponent(thread.id)}`,
+						projectId,
+					),
+					{ method: "PATCH", json: { version: thread.version, ...patch } },
+				);
+				const updated = aiWorkspaceThreadSchema.parse(response?.data);
+				await refresh();
+				return updated;
+			} catch (cause) {
+				setError(
+					cause instanceof Error
+						? cause.message
+						: "تعذّر حفظ التغيير. أعد تحميل القائمة قبل المحاولة.",
+				);
+				return null;
+			} finally {
+				setLoading(false);
+			}
+		},
+		[projectId, refresh],
+	);
+
+	return {
+		threads,
+		state,
+		query,
+		setState,
+		setQuery,
+		loading,
+		error,
+		refresh,
+		create,
+		rename: (thread, title) => update(thread, { title }),
+		setArchived: (thread, archived) =>
+			update(thread, { state: archived ? "archived" : "active" }),
+		draft,
+		setDraft: changeDraft,
+		discardDraft,
+		draftVersion,
+		draftDirty,
+		draftLoading,
+		draftSaving,
+		draftError,
+		loadDraft,
+		saveDraft,
+	};
+}

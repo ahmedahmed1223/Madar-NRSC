@@ -42,6 +42,7 @@ import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
 import { AiServicePreferences, type AiServiceReadiness } from '../components/settings/AiServicePreferences';
+import { AiWorkspaceLocalSettings } from '../components/settings/AiWorkspaceLocalSettings';
 import { AiProviderAccountCredits } from '../components/settings/AiProviderAccountCredits';
 import { AiSetupWizard } from '../components/settings/AiSetupWizard';
 import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
@@ -712,7 +713,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
         ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
         ...(runtimeError || !runtime ? ['ai-connection'] : []),
-        ...(!canManageAi ? ['ai-accounts', 'ai-service'] : []),
+        ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -766,6 +767,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {!runtime && !runtimeError && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من حالة المزوّدين…</p>}
         {runtime?.aiProviderCatalogAvailable === true && !runtimeError &&
           <SettingsPanelTarget id="ai-providers"><AiProviderCatalog onConfigured={setAiConnectionConfigured} onSaved={() => setRuntimeRevision(value => value + 1)} /></SettingsPanelTarget>}
+        <SettingsPanelTarget id="ai-workspace-local"><AiWorkspaceLocalSettings /></SettingsPanelTarget>
         <SettingsPanelTarget id="ai-service">
           <AiServicePreferences onReadiness={setAiReadiness} onSaved={() => setRuntimeRevision(value => value + 1)} />
         </SettingsPanelTarget>

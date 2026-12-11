@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, apiFetch } from '../../../services/http';
 import { dataStore } from '../../../services/dataStore';
 import type { StudioEvidenceHit, StudioEvidenceSearch, StudioEvidenceWorkspace } from '../../../shared/studioEvidence';
@@ -13,6 +13,9 @@ export interface EvidenceSearchPanelProps {
   onSelect?: (item: StudioEvidenceHit) => void;
   onOpen?: (item: StudioEvidenceHit) => void;
   entry?: string;
+  readOnly?: boolean;
+  showArchive?: boolean;
+  publishedOnly?: boolean;
 }
 
 interface ArchiveImageHit { materialId: string; title: string; mediaKind?: string; canThumbnail?: boolean; contentType?: string }
@@ -20,7 +23,8 @@ interface ArchiveImageHit { materialId: string; title: string; mediaKind?: strin
 const kindLabel = { news: 'خبر مدار', wire: 'مادة مصدر', story: 'تغطية', episode: 'حلقة', program: 'برنامج' } as const;
 
 /** Local, permission-filtered search for newsroom/programme evidence. Parent owns persistence/insertion. */
-export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, selectedEvidence = [], onSelectionChange, onSelect, onOpen, entry }: EvidenceSearchPanelProps) {
+export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, selectedEvidence = [], onSelectionChange, onSelect, onOpen, entry, readOnly = false, showArchive = true, publishedOnly = false }: EvidenceSearchPanelProps) {
+  const queryId = useId();
   const [query, setQuery] = useState('');
   const [data, setData] = useState<StudioEvidenceSearch | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,12 +97,12 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
       <p className="text-xs text-slate-600">بحث في السجلات والمصادر التي تسمح بها صلاحيات حسابك ومحطتك.</p>
     </div>
     <form onSubmit={event => void search(event)} className="flex flex-wrap gap-2">
-      <label className="sr-only" htmlFor="studio-evidence-query">ابحث في الأدلة</label>
-      <input id="studio-evidence-query" value={query} onChange={event => setQuery(event.target.value)} maxLength={100}
+      <label className="sr-only" htmlFor={queryId}>ابحث في الأدلة</label>
+      <input id={queryId} value={query} onChange={event => setQuery(event.target.value)} maxLength={100}
         className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-start" placeholder="عنوان، اسم، أو عبارة من المادة" />
       <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-blue-700 px-4 font-semibold text-white disabled:opacity-50">{busy ? 'جارٍ البحث…' : 'بحث'}</button>
     </form>
-    <div className="space-y-2 border-t border-slate-200 pt-3">
+    {showArchive && <div className="space-y-2 border-t border-slate-200 pt-3">
       <button type="button" disabled={archiveBusy} onClick={() => void searchArchiveImages()} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-800 disabled:opacity-50">
         {archiveBusy ? 'جارٍ البحث في أرشيف الصور…' : 'البحث في أرشيف الصور'}
       </button>
@@ -117,7 +121,7 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
           </>}
         </li>;
       })}</ul>}
-    </div>
+    </div>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {busy && <p role="status">جارٍ البحث في السجلات المسموح بها…</p>}
     {data && <div className="space-y-2">
@@ -126,21 +130,22 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
       <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
         {data.items.map(item => {
           const checked = chips.some(selected => selected.kind === item.kind && selected.id === item.id);
+          const attachable = publishedOnly ? item.kind === 'news' && !!item.publishedExcerpt : item.canAttach !== false;
           return <li key={`${item.kind}:${item.id}`} className="flex min-h-14 items-start gap-3 p-3">
-            <input type="checkbox" aria-label={`اختيار ${kindLabel[item.kind]}: ${item.title}`} checked={checked} disabled={item.canAttach === false} onChange={() => toggle(item)} className="mt-1 size-5 shrink-0 disabled:opacity-40" />
+            {!readOnly && <input type="checkbox" aria-label={`اختيار ${kindLabel[item.kind]}: ${item.title}`} checked={checked} disabled={!attachable} onChange={() => toggle(item)} className="mt-1 size-5 shrink-0 disabled:opacity-40" />}
             <div className="min-w-0 flex-1">
-              {item.kind === 'story' && onOpen
+              {onOpen && (readOnly || item.kind === 'story')
                 ? <button type="button" onClick={() => onOpen(item)} className="font-semibold text-blue-700 hover:underline wrap-anywhere">{item.title}</button>
                 : <a href={item.href} className="font-semibold text-blue-700 hover:underline wrap-anywhere">{item.title}</a>}
               <p className="mt-1 text-xs text-slate-600">{kindLabel[item.kind]}{item.source ? ` · ${item.source}` : ''}{item.eventDate ? ` · حدث: ${item.eventDate}` : ''}{item.publishedAt ? ` · نشر: ${item.publishedAt}` : ''}{item.retrievedAt ? ` · جلب: ${item.retrievedAt}` : ''}</p>
               {item.excerpt && <p className="mt-1 text-xs leading-5 text-slate-700">{item.excerpt}</p>}
-              {item.canAttach === false && <p className="mt-1 text-xs text-amber-800">{item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
+              {!readOnly && !attachable && <p className="mt-1 text-xs text-amber-800">{publishedOnly ? 'تتاح الإضافة من الأخبار المنشورة المتاحة للحساب.' : item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
             </div>
           </li>;
         })}
       </ul>
     </div>}
-    {chips.length > 0 && <div className="space-y-1" aria-label="الأدلة المختارة">
+    {!readOnly && chips.length > 0 && <div className="space-y-1" aria-label="الأدلة المختارة">
       <h4 className="font-semibold">مختار لهذه الجلسة</h4>
       <ul className="flex flex-wrap gap-2">{chips.map(item => <li key={`${item.kind}:${item.id}`}>
         <button type="button" onClick={() => toggle(item)} className="min-h-11 max-w-full rounded-full border border-blue-200 bg-blue-50 px-3 text-start text-xs text-blue-900" aria-label={`إزالة ${item.title} من الأدلة المختارة`}>

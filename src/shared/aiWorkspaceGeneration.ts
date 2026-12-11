@@ -1,0 +1,38 @@
+import { z } from 'zod';
+import { ENTITY_ID_PATTERN } from './collections';
+import { aiWorkspaceAgentIdSchema, type AiWorkspaceAgentId } from './aiWorkspaceAgents';
+
+export const aiWorkspaceEvidenceReference = z.strictObject({
+  kind: z.literal('news'), id: z.string().regex(ENTITY_ID_PATTERN).refine(id => id !== '.' && id !== '..'), version: z.int().positive(),
+});
+export type AiWorkspaceEvidenceReference = z.infer<typeof aiWorkspaceEvidenceReference>;
+
+export const aiWorkspaceGenerationRequest = z.strictObject({
+  requestKey: z.string().max(65),
+  model: z.string().min(1).max(120),
+  text: z.string().min(1).max(12_000).refine(text => text.trim().length > 0),
+  useMemory: z.boolean().default(false),
+  editorialDomain: z.enum(['news', 'programmes']).optional(),
+  agent: aiWorkspaceAgentIdSchema.optional(),
+  temporaryHistory: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(2500) }))
+    .max(6).refine(items => items.reduce((size, item) => size + item.text.length, 0) <= 8000).default([]),
+  evidence: z.array(aiWorkspaceEvidenceReference).max(6)
+    .refine(items => new Set(items.map(item => item.id)).size === items.length).default([]),
+});
+export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationRequest>;
+
+export interface AiWorkspaceGenerationAvailability {
+  enabled: boolean;
+  allowedModels: readonly string[];
+  defaultModel: string | null;
+  requestKey: string;
+  allowedAgentIds?: readonly AiWorkspaceAgentId[];
+}
+
+export const aiWorkspaceGenerationEvent = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('accepted'), id: z.string(), createdAt: z.int().nonnegative(), model: z.string(), instructions: z.array(z.string()).max(12).optional() }),
+  z.strictObject({ type: z.literal('delta'), text: z.string().max(24_000) }),
+  z.strictObject({ type: z.literal('complete') }),
+  z.strictObject({ type: z.literal('interrupted'), message: z.string() }),
+]);
+export type AiWorkspaceGenerationEvent = z.infer<typeof aiWorkspaceGenerationEvent>;

@@ -51,6 +51,11 @@ export async function apiFetch<T = any>(url: string, init: ApiRequestInit = {}):
   return (await requestApi(url, init)).payload as T;
 }
 
+/** Reuse normal session and CSRF handling for bounded same-origin response streams. */
+export async function streamApiResponse(url: string, init: ApiRequestInit = {}) {
+  return (await requestApi(url, init)).res;
+}
+
 export async function downloadDatabaseFile(url: string, json: { fileName?: string; confirmationToken: string }) {
   const { res } = await requestApi(url, { method: 'POST', json, confirmationErrors: true });
   const disposition = res.headers.get('content-disposition') || '';

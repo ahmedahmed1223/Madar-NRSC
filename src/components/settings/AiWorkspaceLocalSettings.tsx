@@ -1,0 +1,183 @@
+import { useCallback, useEffect, useState } from 'react';
+import { z } from 'zod';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
+import { ApiError, apiFetch } from '../../services/http';
+import {
+  defaultLocalWorkspacePolicy, localWorkspacePolicySchema, type LocalWorkspacePolicyValues,
+} from '../../shared/aiWorkspaceLocalSettings';
+
+const endpoint = '/api/v1/admin/ai/workspace-local-settings';
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const snapshotSchema = z.object({
+  version: digest,
+  policy: z.object({ revision: z.uuid().nullable(), ...localWorkspacePolicySchema.shape }),
+  saved: z.boolean(),
+  serviceCloudDisabled: z.boolean(),
+});
+type Snapshot = z.infer<typeof snapshotSchema>;
+type Draft = { enabled: boolean; modelsText: string; defaultModel: string };
+const checkResultSchema = z.strictObject({ model: z.string(), status: z.literal('available'), checkedAt: z.iso.datetime() });
+type CheckResult = z.infer<typeof checkResultSchema>;
+const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
+const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60';
+const initialDraft = (): Draft => ({ enabled: false, modelsText: '', defaultModel: '' });
+const makeDraft = (policy: LocalWorkspacePolicyValues): Draft => ({
+  enabled: policy.enabled, modelsText: policy.allowedModels.join('\n'), defaultModel: policy.defaultModel ?? '',
+});
+const modelsFrom = (draft: Draft) => draft.modelsText.split(/\r?\n/).map(model => model.trim()).filter(Boolean);
+
+export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [draft, setDraft] = useState<Draft>(initialDraft);
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reload, setReload] = useState(0);
+  const [checkModel, setCheckModel] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState('');
+  const [checkResult, setCheckResult] = useState<CheckResult | null>(null);
+
+  const refresh = useCallback(async () => {
+    setError(''); setNotice('');
+    try {
+      const response = await apiFetch<{ data: unknown }>(endpoint);
+      const parsed = snapshotSchema.parse(response?.data);
+      setSnapshot(parsed); setDraft(makeDraft(parsed.policy)); setReview(false);
+      setCheckModel(parsed.policy.defaultModel ?? parsed.policy.allowedModels[0] ?? '');
+      setCheckError(''); setCheckResult(null);
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'تعذّرت قراءة إعداد التوليد المحلي.');
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh, reload]);
+
+  const values = (): LocalWorkspacePolicyValues => ({
+    enabled: draft.enabled,
+    allowedModels: modelsFrom(draft),
+    defaultModel: draft.defaultModel || null,
+  });
+  const dirty = !!snapshot && JSON.stringify(values()) !== JSON.stringify({
+    enabled: snapshot.policy.enabled, allowedModels: snapshot.policy.allowedModels,
+    defaultModel: snapshot.policy.defaultModel,
+  });
+  const discard = () => { setDraft(snapshot ? makeDraft(snapshot.policy) : initialDraft()); setReview(false); setError(''); setNotice(''); };
+  useSettingsFormGuard(dirty, busy, discard);
+
+  async function save() {
+    if (!snapshot || busy) return;
+    const parsed = localWorkspacePolicySchema.safeParse(values());
+    if (!parsed.success) { setReview(false); setError('استخدم أسماء نماذج محلية دقيقة بلا عنوان أو نطاق بعيد، واختر الافتراضي من القائمة.'); return; }
+    setBusy(true); setError('');
+    try {
+      const response = await apiFetch<{ data: unknown }>(endpoint, {
+        method: 'PUT', json: { expectedVersion: snapshot.version, values: parsed.data },
+      });
+      const next = snapshotSchema.parse(response?.data);
+      setSnapshot(next); setDraft(makeDraft(next.policy)); setReview(false);
+      setCheckModel(next.policy.defaultModel ?? next.policy.allowedModels[0] ?? ''); setCheckResult(null); setCheckError('');
+      setNotice('حُفظت سياسة الخدمة المحلية. الحفظ لا يشغّل نموذجًا ولا يبدأ محادثة.');
+      onSaved?.();
+    } catch (cause) {
+      setReview(false);
+      setError(cause instanceof ApiError ? cause.message : 'تعذّر تأكيد الحفظ. حدّث الإعدادات قبل إعادة المحاولة.');
+    } finally { setBusy(false); }
+  }
+
+  async function checkSavedModel() {
+    if (!snapshot || !checkModel || dirty || checking || !snapshot.serviceCloudDisabled || !snapshot.policy.allowedModels.includes(checkModel)) return;
+    setChecking(true); setCheckError(''); setCheckResult(null);
+    try {
+      const response = await apiFetch<{ data: unknown }>(endpoint + '/check', {
+        method: 'POST', json: { expectedVersion: snapshot.version, model: checkModel },
+      });
+      const result = checkResultSchema.parse(response?.data);
+      setCheckResult(result);
+    } catch (cause) {
+      setCheckError(cause instanceof ApiError ? cause.message : 'تعذّر فحص النموذج المحلي. حدّث الإعداد ثم أعد الفحص.');
+    } finally { setChecking(false); }
+  }
+
+  const modelList = modelsFrom(draft);
+  const activateDisabled = !snapshot?.serviceCloudDisabled;
+  return <section aria-labelledby="ai-workspace-local-settings-title" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 id="ai-workspace-local-settings-title" className="text-base font-bold text-slate-900">التوليد المحلي لمساحة العمل</h2>
+      <button type="button" className={button} disabled={busy || dirty || review} onClick={() => setReload(value => value + 1)}>تحديث الإعداد</button>
+    </div>
+    <p className="text-sm leading-6 text-slate-700">يتيح هذا الخيار خدمة Ollama المحلية فقط بعد إعدادها مستقلًا. لا يقبل مدار عنوان خدمة أو مفتاح مزوّد، ولا يشغّل النموذج عند حفظ الإعداد.</p>
+    {!snapshot && error ? <p role="alert" className="text-sm font-bold text-red-800">{error}</p> : !snapshot ? <p role="status">جارٍ تحميل الإعداد…</p> : <>
+      <p role="status" className={'rounded-lg border p-3 text-sm ' + (snapshot.serviceCloudDisabled ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-amber-300 bg-amber-50 text-amber-900')}>
+        {snapshot.serviceCloudDisabled ? 'أكد إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.' : 'التفعيل متاح بعد أن يثبت إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.'}
+      </p>
+      <AiWorkspaceLocalModelCheck models={snapshot.policy.allowedModels} model={checkModel}
+        disabled={!snapshot.serviceCloudDisabled || dirty || !snapshot.policy.allowedModels.length}
+        busy={checking} error={checkError} result={checkResult}
+        onModelChange={value => { setCheckModel(value); setCheckError(''); setCheckResult(null); }}
+        onCheck={() => void checkSavedModel()} />
+      {!snapshot.saved && <p className="text-xs text-slate-600">السياسة غير محفوظة وتبدأ معطّلة.</p>}
+      <fieldset disabled={busy || review} className="space-y-4">
+        <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-900">
+          <input type="checkbox" checked={draft.enabled} disabled={activateDisabled && !draft.enabled}
+            onChange={event => setDraft(value => ({ ...value, enabled: event.target.checked }))} />
+          إتاحة التوليد المحلي
+        </label>
+        {activateDisabled && <p className="text-sm text-amber-800">لا يمكن التفعيل قبل إعداد خدمة Ollama المنفصلة بوضع `OLLAMA_NO_CLOUD=true`.</p>}
+        <label className="block text-sm font-semibold text-slate-900">النماذج المحلية المسموح بها
+          <textarea className={field + ' mt-1 min-h-28'} dir="ltr" value={draft.modelsText} maxLength={2_500}
+            placeholder={'qwen3:8b\nllama3.2:3b'} onChange={event => setDraft(value => ({ ...value, modelsText: event.target.value }))} />
+          <span className="mt-1 block text-xs font-normal text-slate-600">أدخل اسمًا دقيقًا محليًا في كل سطر، بحد أقصى 20 نموذجًا. لا تُقبل الروابط أو أسماء النطاقات.</span>
+        </label>
+        <label className="block text-sm font-semibold text-slate-900">النموذج الافتراضي
+          <select className={field + ' mt-1'} dir="ltr" value={draft.defaultModel}
+            onChange={event => setDraft(value => ({ ...value, defaultModel: event.target.value }))}>
+            <option value="">بلا نموذج افتراضي</option>
+            {modelList.map((model, index) => <option key={`${model}-${index}`} value={model}>{model}</option>)}
+          </select>
+        </label>
+      </fieldset>
+      {error && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {notice && <p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
+      {review ? <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+        <p className="text-sm font-bold">راجع التغيير قبل الحفظ</p>
+        <p className="mt-1 text-sm">{draft.enabled ? 'التوليد المحلي متاح' : 'التوليد المحلي متوقف'} · {modelList.length} نموذج محلي · الافتراضي: <bdi>{draft.defaultModel || 'غير محدد'}</bdi></p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={busy} onClick={() => void save()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد الحفظ'}</button>
+          <button type="button" className={button} disabled={busy} onClick={() => setReview(false)}>العودة إلى التحرير</button>
+        </div>
+      </div> : <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || !dirty} onClick={() => {
+          if (!localWorkspacePolicySchema.safeParse(values()).success) { setError('تحقق من أسماء النماذج الفريدة واختر الافتراضي من القائمة.'); return; }
+          setError(''); setReview(true);
+        }}>مراجعة الحفظ</button>
+        <button type="button" className={button} disabled={busy || !dirty} onClick={discard}>إلغاء التغييرات</button>
+      </div>}
+    </>}
+  </section>;
+}
+
+export function AiWorkspaceLocalModelCheck({ models, model, disabled, busy, error, result, onModelChange, onCheck }: {
+  models: readonly string[]; model: string; disabled: boolean; busy: boolean; error: string; result: CheckResult | null;
+  onModelChange: (model: string) => void; onCheck: () => void;
+}) {
+  return <section aria-label="فحص نموذج Ollama محلي" className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+    <div><h3 className="text-sm font-bold text-slate-900">فحص نموذج محلي</h3>
+      <p className="mt-1 text-xs leading-5 text-slate-600">يفحص وجود النموذج المحلي فقط؛ لا يرسل نصًا ولا يبدأ توليدًا.</p></div>
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="min-w-48 flex-1 text-sm font-semibold text-slate-900">النموذج المحفوظ
+        <select aria-label="النموذج المحلي للفحص" className={field + ' mt-1'} dir="ltr" value={model}
+          disabled={disabled || busy} onChange={event => onModelChange(event.target.value)}>
+          {models.map(value => <option key={value} value={value}>{value}</option>)}
+        </select>
+      </label>
+      <button type="button" className={button} disabled={disabled || busy || !model} onClick={onCheck}>
+        {busy ? 'جارٍ فحص النموذج…' : 'فحص الآن'}
+      </button>
+    </div>
+    {disabled && models.length > 0 && <p className="text-xs text-slate-600">احفظ تغييرات القائمة أولًا، وتأكد من تعطيل الاتصالات السحابية.</p>}
+    {busy && <p role="status" className="text-sm text-blue-800">جارٍ التحقق من النموذج عبر خدمة Ollama المحلية.</p>}
+    {error && <p role="alert" className="text-sm font-bold text-red-800">{error}</p>}
+    {result && <p role="status" className="text-sm font-bold text-emerald-800">النموذج <bdi>{result.model}</bdi> متاح محليًا · {new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(result.checkedAt))}</p>}
+  </section>;
+}

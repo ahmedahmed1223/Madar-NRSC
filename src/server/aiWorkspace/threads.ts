@@ -1,0 +1,241 @@
+import { createHash } from 'node:crypto';
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import {
+  aiWorkspaceDraftSchema, aiWorkspaceThreadId, aiWorkspaceThreadLimit, aiWorkspaceThreadSchema, aiWorkspaceThreadState, aiWorkspaceThreadTitle,
+  createAiWorkspaceThreadSchema, forkAiWorkspaceThreadSchema, updateAiWorkspaceThreadSchema, type AiWorkspaceDraft, type AiWorkspaceThread,
+} from '../../shared/aiWorkspace';
+import { matchesSearch } from '../../shared/arabicSearch';
+import { aiWorkspaceProjectId } from '../../shared/aiWorkspaceProjects';
+import { currentBusinessActor, requireAuth } from '../auth';
+import type { NewsroomDatabase } from '../db';
+import { BusinessWriteError } from '../postgres/businessCommands';
+import { workspaceProjectAccess } from './projects';
+import { workspaceTurnJournal } from './turnJournal';
+
+const listQuery = z.strictObject({
+  q: z.string().trim().max(100).optional(),
+  state: aiWorkspaceThreadState.default('active'),
+  project: aiWorkspaceProjectId.optional(),
+});
+const storedThread = z.strictObject({ thread: aiWorkspaceThreadSchema, initialTitle: aiWorkspaceThreadTitle });
+type StoredThread = z.infer<typeof storedThread>;
+
+function parseStoredThread(value: string | null): StoredThread | undefined {
+  if (value === null) return;
+  try {
+    const parsed = storedThread.safeParse(JSON.parse(value));
+    if (parsed.success) return parsed.data;
+  } catch { /* A damaged row is refused without exposing its contents. */ }
+  throw new BusinessWriteError(503, 'تعذّر التحقق من المحادثة المحفوظة.');
+}
+
+export function workspaceActorScope(db: NewsroomDatabase, req: Request, write = false) {
+  const project = aiWorkspaceProjectId.optional().safeParse(req.query.project);
+  if (!project.success) throw new BusinessWriteError(400, 'معرّف المشروع غير صالح.');
+  const actor = project.data
+    ? workspaceProjectAccess(db, req, project.data, write).actor
+    : currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, write);
+  if (!actor) throw new BusinessWriteError(401, 'انتهت صلاحية الجلسة. سجّل الدخول مجددًا.');
+  const allowed = write ? actor.moduleAllowsNewWork?.('aiWorkspace') : actor.moduleAllowed?.('aiWorkspace');
+  if (!allowed) throw new BusinessWriteError(403, 'مساحة الذكاء الاصطناعي غير متاحة لهذا الحساب.');
+  const dimensions = [actor.user.id, actor.user.stationId ?? null, actor.user.departmentId ?? null];
+  if (project.data) dimensions.push(project.data);
+  const scope = JSON.stringify(dimensions);
+  return { actor, scope: createHash('sha256').update(scope).digest('hex'), projectId: project.data };
+}
+
+const threadPrefix = (scope: string) => 'aiWorkspace:thread:' + scope + ':';
+const threadKey = (scope: string, id: string) => threadPrefix(scope) + id;
+const draftKey = (scope: string, id: string) => 'aiWorkspace:draft:' + scope + ':' + id;
+const ownerScope = (db: NewsroomDatabase, req: Request, write = false) => workspaceActorScope(db, req, write).scope;
+
+export function requireActiveWorkspaceThread(db: NewsroomDatabase, scope: string, id: string, hold = false) {
+  const key = threadKey(scope, id);
+  const { thread } = currentThread(hold ? db.lockMeta(key) : db.getMeta(key));
+  if (thread.state !== 'active') throw new BusinessWriteError(409, 'استعد المحادثة المؤرشفة قبل متابعة الرد.');
+  return thread;
+}
+
+export function refreshWorkspaceThreadActivity(db: NewsroomDatabase, scope: string, id: string) {
+  const key = threadKey(scope, id);
+  const stored = currentThread(db.lockMeta(key));
+  db.setMeta(key, JSON.stringify({ ...stored, thread: { ...stored.thread, updatedAt: new Date().toISOString() } } satisfies StoredThread));
+}
+
+function savedDraft(value: string | null): AiWorkspaceDraft {
+  if (value === null) return { version: 0, text: '' };
+  try {
+    const parsed = aiWorkspaceDraftSchema.safeParse(JSON.parse(value));
+    if (parsed.success) return parsed.data;
+  } catch { /* Keep the damaged value for recovery and refuse to overwrite it. */ }
+  throw new BusinessWriteError(503, 'تعذّر التحقق من المسودة المحفوظة.');
+}
+
+function currentThread(value: string | null) {
+  const row = parseStoredThread(value);
+  if (!row) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+  return row;
+}
+
+function sortRecent(left: AiWorkspaceThread, right: AiWorkspaceThread) {
+  return right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id);
+}
+
+/** Bound per-account indexes that participate in the existing SQLite/PostgreSQL backups. */
+export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
+  const router = Router();
+  router.use(requireAuth, (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+
+  router.get('/threads', (req, res) => {
+    const query = listQuery.safeParse(req.query);
+    if (!query.success) throw new BusinessWriteError(400, 'خيارات البحث غير صالحة.');
+    const { q, state } = query.data;
+    const data = db.transaction(() => db.listMetadataWithPrefix(threadPrefix(ownerScope(db, req)))
+      .flatMap(({ value }) => {
+        const thread = parseStoredThread(value)?.thread;
+        return thread?.state === state && (!q || matchesSearch(q, thread.title)) ? [thread] : [];
+      }).sort(sortRecent));
+    res.json({ data });
+  });
+
+  router.post('/threads', (req, res) => {
+    const input = createAiWorkspaceThreadSchema.safeParse(req.body);
+    if (!input.success) throw new BusinessWriteError(400, 'بيانات المحادثة غير صالحة.');
+    const { requestId, title } = input.data;
+    const result = db.transaction(() => {
+      const scope = ownerScope(db, req, true);
+      const id = 'ai-thread-' + createHash('sha256').update(scope).update(requestId).digest('hex');
+      const key = threadKey(scope, id);
+      db.lockMeta('aiWorkspace:threadCreation:' + scope, '1');
+      const existing = parseStoredThread(db.getMeta(key));
+      if (existing) {
+        if (existing.initialTitle !== title) throw new BusinessWriteError(409, 'معرّف الطلب مستخدم لمحادثة أخرى.');
+        return { status: 200, data: existing.thread };
+      }
+      if (db.listMetadataWithPrefix(threadPrefix(scope)).length >= aiWorkspaceThreadLimit) {
+        throw new BusinessWriteError(409, 'بلغت الحد الأقصى للمحادثات المحفوظة.');
+      }
+      const now = new Date().toISOString();
+      const thread: AiWorkspaceThread = { id, title, state: 'active', version: 1, createdAt: now, updatedAt: now };
+      db.setMeta(key, JSON.stringify({ thread, initialTitle: title } satisfies StoredThread));
+      return { status: 201, data: thread };
+    });
+    res.status(result.status).json({ data: result.data });
+  });
+
+  router.get('/threads/:id', (req, res) => {
+    const id = aiWorkspaceThreadId.safeParse(req.params.id);
+    if (!id.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+    const data = db.transaction(() => currentThread(db.getMeta(threadKey(ownerScope(db, req), id.data))).thread);
+    res.json({ data });
+  });
+
+  router.get('/threads/:id/turns', (req, res) => {
+    const id = aiWorkspaceThreadId.safeParse(req.params.id);
+    if (!id.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+    const data = db.transaction(() => {
+      const scope = ownerScope(db, req);
+      currentThread(db.getMeta(threadKey(scope, id.data)));
+      return workspaceTurnJournal(db, scope, id.data).list().map(({ id, input, output, state, createdAt }) => (
+        { id, input, output, state, createdAt }
+      ));
+    });
+    res.json({ data });
+  });
+
+  router.post('/threads/:id/fork', (req, res) => {
+    const sourceId = aiWorkspaceThreadId.safeParse(req.params.id);
+    const input = forkAiWorkspaceThreadSchema.safeParse(req.body);
+    if (!sourceId.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+    if (!input.success) throw new BusinessWriteError(400, 'بيانات تفرّع المحادثة غير صالحة.');
+    const { requestId, turnId } = input.data;
+    const result = db.transaction(() => {
+      const scope = ownerScope(db, req, true);
+      const source = currentThread(db.getMeta(threadKey(scope, sourceId.data))).thread;
+      const id = 'ai-thread-' + createHash('sha256').update(scope).update('fork').update(requestId).digest('hex');
+      const key = threadKey(scope, id);
+      db.lockMeta('aiWorkspace:threadCreation:' + scope, '1');
+      const existing = parseStoredThread(db.getMeta(key))?.thread;
+      if (existing) {
+        if (existing.forkedFrom?.threadId !== source.id || existing.forkedFrom.turnId !== turnId) {
+          throw new BusinessWriteError(409, 'معرّف الطلب مستخدم لتفرّع آخر.');
+        }
+        return { data: existing, status: 200 };
+      }
+      if (db.listMetadataWithPrefix(threadPrefix(scope)).length >= aiWorkspaceThreadLimit) {
+        throw new BusinessWriteError(409, 'بلغت الحد الأقصى للمحادثات المحفوظة.');
+      }
+      const turns = workspaceTurnJournal(db, scope, source.id).list();
+      const index = turns.findIndex(turn => turn.id === turnId);
+      const selected = turns[index];
+      if (!selected || selected.state === 'pending') throw new BusinessWriteError(404, 'الرسالة المختارة غير متاحة للتفرّع.');
+      const title = ('تفرّع من ' + source.title).slice(0, 160);
+      const now = new Date().toISOString();
+      const thread: AiWorkspaceThread = { id, title, state: 'active', version: 1, createdAt: now, updatedAt: now,
+        forkedFrom: { threadId: source.id, turnId } };
+      db.setMeta(key, JSON.stringify({ thread, initialTitle: title } satisfies StoredThread));
+      db.setMeta(draftKey(scope, id), JSON.stringify({ version: 1, text: selected.input } satisfies AiWorkspaceDraft));
+      workspaceTurnJournal(db, scope, id).initializeHistory(turns.slice(0, index));
+      return { data: thread, status: 201 };
+    });
+    res.status(result.status).json({ data: result.data });
+  });
+
+  router.patch('/threads/:id', (req, res) => {
+    const id = aiWorkspaceThreadId.safeParse(req.params.id);
+    const input = updateAiWorkspaceThreadSchema.safeParse(req.body);
+    if (!id.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+    if (!input.success) throw new BusinessWriteError(400, 'بيانات التعديل غير صالحة.');
+    const { title, state, version } = input.data;
+    const data = db.transaction(() => {
+      const key = threadKey(ownerScope(db, req, true), id.data);
+      const { thread, initialTitle } = currentThread(db.lockMeta(key));
+      if (thread.version !== version) throw new BusinessWriteError(409, 'تغيّرت المحادثة. أعد فتح نسختها الحالية.');
+      const next: AiWorkspaceThread = {
+        ...thread, title: title ?? thread.title, state: state ?? thread.state,
+        version: version + 1, updatedAt: new Date().toISOString(),
+      };
+      db.setMeta(key, JSON.stringify({ thread: next, initialTitle } satisfies StoredThread));
+      return next;
+    });
+    res.json({ data });
+  });
+
+  router.get('/threads/:id/draft', (req, res) => {
+    const id = aiWorkspaceThreadId.safeParse(req.params.id);
+    if (!id.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+    const data = db.transaction(() => {
+      const scope = ownerScope(db, req);
+      currentThread(db.getMeta(threadKey(scope, id.data)));
+      return savedDraft(db.getMeta(draftKey(scope, id.data)));
+    });
+    res.json({ data });
+  });
+
+  router.put('/threads/:id/draft', (req, res) => {
+    const id = aiWorkspaceThreadId.safeParse(req.params.id);
+    const input = aiWorkspaceDraftSchema.safeParse(req.body);
+    if (!id.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
+    if (!input.success) throw new BusinessWriteError(400, 'بيانات المسودة غير صالحة.');
+    const { text, version } = input.data;
+    const data = db.transaction(() => {
+      const scope = ownerScope(db, req, true);
+      const { thread } = currentThread(db.lockMeta(threadKey(scope, id.data)));
+      if (thread.state === 'archived') throw new BusinessWriteError(409, 'أعد المحادثة من الأرشيف لتعديل مسودتها.');
+      const key = draftKey(scope, id.data);
+      const current = savedDraft(db.lockMeta(key, JSON.stringify({ version: 0, text: '' } satisfies AiWorkspaceDraft)));
+      if ((version === current.version || version === current.version - 1) && text === current.text) return current;
+      if (version !== current.version) throw new BusinessWriteError(409, 'حُفظت مسودة أحدث. افتح نسختها قبل المتابعة.');
+      const next: AiWorkspaceDraft = { version: version + 1, text };
+      db.setMeta(key, JSON.stringify(next));
+      return next;
+    });
+    res.json({ data });
+  });
+
+  return router;
+}
