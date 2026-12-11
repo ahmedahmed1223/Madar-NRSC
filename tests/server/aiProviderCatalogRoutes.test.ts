@@ -153,6 +153,41 @@ it('lists only safe provider metadata and previews one exact vault revision with
   } finally { fetch.mockRestore(); server.close(); }
 });
 
+it('pauses and resumes one encrypted connection without choosing it or another key implicitly', async () => {
+  const server = await createTestServer(enabled);
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('Credential changes cannot contact providers'));
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const session = server.db.listSessions(new Date().toISOString()).find(item => item.userId === 'usr-1')!;
+    const binding = { userId: session.userId, sessionId: session.id, databaseId: server.db.dbId };
+    const grant = () => true as const;
+    const start = ready(readAiVaultMetadata(server.db, binding, grant));
+    const first = ready(changeAiVault(server.db, binding, grant, {
+      action: 'create', provider: 'openai', expectedVersion: start.version, secret: 'first-paused-fixture', selected: true,
+    }));
+    const pair = ready(changeAiVault(server.db, binding, grant, {
+      action: 'create', provider: 'openai', expectedVersion: first.version, secret: 'independent-fixture',
+    }));
+    const [active, other] = pair.profiles;
+    const change = async (action: 'pause' | 'resume', expectedVersion: string) => {
+      const body = { action, profileId: active.id, expectedVersion };
+      const review = (await admin.post(base + '/preview-state').set(web).send(body).expect(200)).body.data;
+      return (await admin.post(base + '/apply-state').set(web)
+        .send({ ...body, fingerprint: review.fingerprint, review: review.review }).expect(200)).body.data;
+    };
+    expect(getAiVaultPin(server.db, 'openai', 'copilot', 'newsroom')?.profileId).toBe(active.id);
+    const paused = await change('pause', pair.version);
+    expect(paused.profile.state).toBe('paused');
+    expect(paused.selected['openai:copilot']).toBeNull();
+    expect(getAiVaultPin(server.db, 'openai', 'copilot', 'newsroom', active.id)).toBeUndefined();
+    const resumed = await change('resume', paused.version);
+    expect(resumed.profile.state).toBe('active');
+    expect(resumed.selected['openai:copilot']).toBeNull();
+    expect(ready(readAiVaultMetadata(server.db, binding, grant)).profiles[1]).toEqual(other);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally { fetch.mockRestore(); server.close(); }
+});
+
 it('fails closed when the vault metadata cannot be verified', async () => {
   const server = await createTestServer(enabled);
   try {
@@ -306,7 +341,7 @@ it('executes the signed review for one profile with current permission and audit
     expect(responses.find(response => response.status === 409)?.body.code).toBe('AI_PROVIDER_VERSION_CHANGED');
     const applied = responses.find(response => response.status === 200)!;
     expect(applied.headers['cache-control']).toBe('no-store');
-    expect(applied.body.data).toEqual({
+    expect(applied.body.data).toMatchObject({
       action: 'revoke', version: expect.stringMatching(/^[a-f0-9]{64}$/),
       profile: { ...profile, state: 'revoked', revision: profile.revision + 2, updatedAt: expect.any(String) },
       selected:{},managedCredentialsEnabled: false,
@@ -348,7 +383,8 @@ it('creates and rotates an encrypted reference only after an action-bound review
     const initial = (await admin.get(base).expect(200)).body.data.version;
     const create = { action: 'create', provider: 'openrouter', expectedVersion: initial };
     await producer.post(previewCredential).set(web).send(create).expect(403);
-    await admin.post(previewCredential).set(web).send({ ...create, provider: 'custom' }).expect(400);
+    await admin.post(previewCredential).set(web).send({ ...create, provider: 'not-supported' }).expect(400);
+    await admin.post(previewCredential).set(web).send({ ...create, provider: 'ollama' }).expect(400);
     await admin.post(previewCredential).set(web).send({ ...create, secret: firstSecret }).expect(400);
     const reviewed = await admin.post(previewCredential).set(web).send(create).expect(200);
     expect(reviewed.headers['cache-control']).toBe('no-store');

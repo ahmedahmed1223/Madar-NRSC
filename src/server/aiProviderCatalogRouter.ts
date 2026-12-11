@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { inspectAiProviderCatalog } from './aiProviderAdminCatalog';
 import { changeAiVault, readAiVaultMetadata } from './aiCredentialVault';
 import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
-import { AI_PROVIDERS, type AppConfig } from './config';
+import { AI_HOSTED_PROVIDERS, AI_PROVIDERS, type AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
 const reviewTtlMs = 2 * 60_000;
@@ -33,6 +33,8 @@ const configure = revocation.extend({
 });
 const rotate = revocation.extend({ action: z.literal('rotate') });
 const configureConfirmation = configure.extend(reviewFields);
+const stateChange = revocation.extend({ action: z.enum(['pause', 'resume']) });
+const stateConfirmation = stateChange.extend(reviewFields);
 const secret = z.string().min(8).max(512).refine(value => !/[^\x21-\x7e]/.test(value));
 const credential = z.discriminatedUnion('action', [create, rotate]);
 const credentialConfirmation = z.discriminatedUnion('action', [
@@ -40,9 +42,9 @@ const credentialConfirmation = z.discriminatedUnion('action', [
   rotate.extend({ ...reviewFields, secret }),
 ]);
 
-type Intent = (z.infer<typeof revocation> & {action: 'revoke'}) | z.infer<typeof credential> | z.infer<typeof configure>;
+type Intent = (z.infer<typeof revocation> & {action: 'revoke'}) | z.infer<typeof credential> | z.infer<typeof configure> | z.infer<typeof stateChange>;
 type Confirmation = (z.infer<typeof confirmation> & {action: 'revoke'}) | z.infer<typeof credentialConfirmation> |
-  z.infer<typeof configureConfirmation>;
+  z.infer<typeof configureConfirmation> | z.infer<typeof stateConfirmation>;
 
 const errors = {
   FORBIDDEN: { status: 403, error: 'لا تملك صلاحية إدارة مراجع اتصال الذكاء الاصطناعي' },
@@ -61,6 +63,10 @@ function validPurposeScope(input:{purpose:'copilot'|'provider-check';scopes:('ne
   return input.purpose==='copilot'
     ? input.scopes.length>0&&input.scopes.length<=2&&new Set(input.scopes).size===input.scopes.length&&input.scopes.every(scope=>scope==='newsroom'||scope==='programmes')
     : input.scopes.length===1&&input.scopes[0]==='system-admin';
+}
+
+function acceptsCredential(provider: typeof AI_PROVIDERS[number], purpose: 'copilot' | 'provider-check') {
+  return provider !== 'ollama' && (purpose === 'copilot' || AI_HOSTED_PROVIDERS.some(id => id === provider));
 }
 
 function fail(res: Response, code: ErrorCode) {
@@ -110,14 +116,18 @@ function reviewTarget(catalog: Catalog, input: Intent) {
     return { provider: input.provider, profile: undefined, fingerprint };
   }
   const profile = catalog.profiles.find(value => value.id === input.profileId);
-  if (profile?.state !== 'active') return { code: 'AI_PROVIDER_PROFILE_UNAVAILABLE' } as const;
+  if (!profile || profile.state === 'revoked' ||
+      ((input.action === 'pause' || input.action === 'configure') && profile.state !== 'active') ||
+      (input.action === 'resume' && profile.state !== 'paused')) return { code: 'AI_PROVIDER_PROFILE_UNAVAILABLE' } as const;
   if(input.action==='configure'){
+    if (!acceptsCredential(profile.provider, input.purpose)) return { code: 'AI_PROVIDER_CATALOG_INVALID' } as const;
     const {id: _id,...current}=profile;
     const fingerprint=createHash('sha256').update(JSON.stringify(['ai-provider-configure-v1',catalog.version,profile.id,current,
       input.name,input.purpose,input.scopes,input.selected])).digest('hex');
     return {provider:profile.provider,profile,fingerprint};
   }
-  const domain = input.action === 'revoke' ? 'ai-provider-revocation-v1' : 'ai-provider-rotation-v1';
+  const domain = input.action === 'revoke' ? 'ai-provider-revocation-v1'
+    : input.action === 'rotate' ? 'ai-provider-rotation-v1' : 'ai-provider-' + input.action + '-v1';
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([domain, catalog.version, profile.id, profile.provider, profile.revision]))
     .digest('hex');
@@ -156,7 +166,8 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig,
   }
 
   function applyOperation(initial: AuthContext, input: Confirmation) {
-    const current = snapshot(db, resolveConfig(), initial);
+    const effectiveConfig = resolveConfig();
+    const current = snapshot(db, effectiveConfig, initial);
     if (current.kind === 'forbidden') return { code: 'FORBIDDEN' } as const;
     if (current.kind !== 'ready') return { code: 'AI_PROVIDER_CATALOG_UNAVAILABLE' } as const;
 
@@ -195,13 +206,15 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig,
     const profile = input.action === 'create'
       ? changed.profiles.find(item => !current.data.profiles.some(prior => prior.id === item.id))
       : changed.profiles.find(item => item.id === input.profileId);
-    const expectedState = input.action === 'revoke' ? 'revoked' : 'active';
+    const expectedState = input.action === 'revoke' ? 'revoked' : input.action === 'pause' ? 'paused' : input.action === 'rotate' ? target.profile?.state : 'active';
     if (profile?.state !== expectedState || profile.provider !== target.provider ||
         profile.revision !== (target.profile?.revision ?? 0) + 1) {
       throw new Error('Vault did not return the reviewed change');
     }
+    const updated = inspectAiProviderCatalog(initial, effectiveConfig, db, {}, changed);
     return { data: {
-      action: input.action, version: changed.version, profile, selected:changed.selected, managedCredentialsEnabled: current.data.managedCredentialsEnabled,
+      ...(updated.kind === 'ready' && updated.data),
+      action: input.action, version: changed.version, profile, selected: changed.selected,
     } } as const;
   }
 
@@ -249,13 +262,31 @@ export function aiProviderCatalogRouter(db: NewsroomDatabase, config: AppConfig,
 
   router.post('/preview-credential', ...guard, (req, res) => {
     const input = credential.safeParse(req.body);
-    if (!input.success || (input.data.action==='create'&&!validPurposeScope(input.data)) || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    if (!input.success || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    if (input.data.action === 'create' && (!validPurposeScope(input.data) || !acceptsCredential(input.data.provider, input.data.purpose))) {
+      return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    }
     return preview(res, req.auth!, input.data);
   });
 
   router.post('/apply-credential', ...guard, (req, res) => {
     const input = credentialConfirmation.safeParse(req.body);
-    if (!input.success || (input.data.action==='create'&&!validPurposeScope(input.data)) || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    if (!input.success || Object.keys(req.query).length > 0) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    if (input.data.action === 'create' && (!validPurposeScope(input.data) || !acceptsCredential(input.data.provider, input.data.purpose))) {
+      return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    }
+    return apply(res, req.auth!, input.data);
+  });
+
+  router.post('/preview-state', ...guard, (req, res) => {
+    const input = stateChange.safeParse(req.body);
+    if (!input.success || Object.keys(req.query).length) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
+    return preview(res, req.auth!, input.data);
+  });
+
+  router.post('/apply-state', ...guard, (req, res) => {
+    const input = stateConfirmation.safeParse(req.body);
+    if (!input.success || Object.keys(req.query).length) return fail(res, 'AI_PROVIDER_CATALOG_INVALID');
     return apply(res, req.auth!, input.data);
   });
 

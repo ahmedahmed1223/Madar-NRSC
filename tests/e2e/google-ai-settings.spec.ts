@@ -34,7 +34,7 @@ test('مدير النظام يحفظ إعداد Google أو يلغي التعد�
       }
       await route.fulfill({ json: saved });
     });
-    await page.goto('/settings');
+    await page.goto('/settings/ai');
     const title = 'الربط بحسابات الذكاء الاصطناعي';
     const panel = page.getByRole('region', { name: title });
     await expect(panel).toBeVisible();

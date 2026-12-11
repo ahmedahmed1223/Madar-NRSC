@@ -122,8 +122,10 @@ test('editors and producers have independent preparation screens and can resume 
     expect(blockedNews.status()).toBe(403);
 
     const requests: Record<string, unknown>[] = [];
-    await producer.page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
-      defaultProvider: 'openai', providers: [{ id: 'openai', model: 'qa-openai' }],
+    await producer.page.route(/\/api\/v1\/ai\/status(?:\?.*)?$/, route => route.fulfill({ json: {
+      defaultProvider: 'openai', providers: [{ id: 'openai', model: 'qa-openai' }, { id: 'openrouter', model: 'fixture/general' }],
+      featureProviders: { IDEAS: null, QUESTIONS: { provider: 'openrouter', model: 'fixture/programme-questions' } },
+      featurePolicyRevision: 'test-programmes-revision',
     } }));
     await producer.page.route('**/api/v1/ai/copilot', route => {
       const input = route.request().postDataJSON();
@@ -136,11 +138,16 @@ test('editors and producers have independent preparation screens and can resume 
     await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المساعد', exact: true }).click();
     const dialog = producer.page.getByRole('region', { name: 'المحادثة مع المساعد' });
     await expect(producer.page.getByRole('button', { name: 'العودة للمراجعة' })).toHaveCount(0);
+    await expect(dialog.getByText('التوليد الخارجي لهذه الوظيفة غير متاح وفق إعدادات الخدمة.')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'إرسال', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: 'أسئلة المقابلة' }).click();
+    await expect(dialog.getByText('fixture/programme-questions', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('combobox')).toHaveCount(0);
     await dialog.getByRole('textbox', { name: 'طلبك للمساعد' }).fill('ما الأسئلة المناسبة عن التنسيق الميداني؟');
     await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
     await expect(dialog.getByRole('log').getByText('تنظيم العمل بين المراسلين')).toBeVisible();
-    expect(requests[0]).toMatchObject({ workspace: 'programmes', mode: 'QUESTIONS', provider: 'openai', content: 'ما الأسئلة المناسبة عن التنسيق الميداني؟' });
+    expect(requests[0]).toMatchObject({ workspace: 'programmes', mode: 'QUESTIONS', provider: 'openrouter',
+      featurePolicyRevision: 'test-programmes-revision', content: 'ما الأسئلة المناسبة عن التنسيق الميداني؟' });
     expect(JSON.stringify(requests[0])).not.toContain('موجز حلقة');
     await dialog.getByRole('button', { name: 'تابع هذا الرد' }).click();
     await dialog.getByRole('textbox', { name: 'طلبك للمساعد' }).fill('اقترح سؤال متابعة عن التحقق.');

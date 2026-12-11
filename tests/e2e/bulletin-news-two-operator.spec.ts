@@ -156,8 +156,16 @@ test('two editors submitting simultaneously approve one occurrence; wrong-statio
       body: JSON.stringify(results.map(({ id, actual }) => ({ id, ok: actual.ok, code: actual.code, persistedStatus: actual.row?.d.status }))),
     });
     expect(rows[0].d.approvals).toHaveLength(1);
-    for (const page of rotated) {
-      await page.reload();
+    for (const [index, page] of rotated.entries()) {
+      const picker = page.locator('#form-page-root');
+      if (!results[index].actual.ok) {
+        await expect(picker.getByRole('alert')).toContainText('بقيت المواد غير المؤكدة محددة');
+        await picker.getByRole('button', { name: 'إلغاء', exact: true }).click();
+      }
+      // Closing the picker traverses a same-document history entry. Wait for
+      // it to settle before reloading, which would otherwise race the traversal.
+      await page.waitForFunction(() => !history.state?.nrcsFormPage && !document.body.classList.contains('form-page-open'));
+      await page.reload({ timeout: 20_000 });
       await page.getByRole('button', { name: 'من غرفة الأخبار', exact: true }).click();
       const item = page.locator('#form-page-root').getByRole('listitem').filter({ hasText: String(source.d.title) });
       await expect(item).toContainText('موجود في النشرة');

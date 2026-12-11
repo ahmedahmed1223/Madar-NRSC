@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpLeft, BookmarkPlus, MessageSquareText, Send, Square, X } from 'lucide-react';
-import { apiFetch } from '../../services/http';
+import { ApiError, apiFetch } from '../../services/http';
+import type { AiServiceFeatureStatus } from '../../shared/aiServicePreferences';
 import { createCopilotCaller } from '../../services/copilot';
 import { dataStore } from '../../services/dataStore';
 import type { IdeaSeed } from './StudioIdeaBank';
@@ -13,9 +14,11 @@ type Exchange = { id: number; question: string; proposals: Suggestion[] };
 type ProviderStatus = {
   providers: { id: AiProviderId; model: string }[];
   defaultProvider: AiProviderId | null;
+  featureProviders?: AiServiceFeatureStatus;
+  featurePolicyRevision?: string;
   budget?: { remaining: number; blocked?: string };
 };
-const providerNames: Record<AiProviderId, string> = { openai: 'OpenAI', openrouter: 'OpenRouter', gemini: 'Gemini API', 'google-account': 'Gemini عبر Google' };
+const providerNames: Record<AiProviderId, string> = { openai: 'OpenAI', openrouter: 'OpenRouter', gemini: 'Gemini API', anthropic: 'Anthropic', deepseek: 'DeepSeek', ollama: 'Ollama', custom: 'اتصال مخصّص', 'google-account': 'Gemini عبر Google' };
 const prompts: Record<CopilotWorkspace, { intent: Intent; label: string; starter: string }[]> = {
   newsroom: [
     { intent: 'IDEAS', label: 'زوايا التغطية', starter: 'اقترح زوايا لتغطية موضوع' },
@@ -40,7 +43,9 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
   const [draft, setDraft] = useState('');
   const [mode, setMode] = useState<Intent>('IDEAS');
   const [status, setStatus] = useState<ProviderStatus>();
-  const [provider, setProvider] = useState<AiProviderId | ''>('');
+  const [chosenProvider, setProvider] = useState<AiProviderId | ''>('');
+  const route = status?.featureProviders?.[mode];
+  const provider = route === null ? '' : route?.provider ?? chosenProvider;
   const [reload, setReload] = useState(0);
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,7 +58,9 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiFetch<ProviderStatus>('/api/v1/ai/status', { signal: controller.signal }).then(result => {
+    setStatus(undefined);
+    setProvider('');
+    void apiFetch<ProviderStatus>('/api/v1/ai/status?workspace=' + workspace, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       setStatus(result);
       setProvider(result.defaultProvider || '');
@@ -61,7 +68,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
       if (!controller.signal.aborted) setFailure('تعذّر تحميل إعدادات المساعد.');
     });
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, workspace]);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -88,7 +95,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
     setFailure('');
     try {
       const result = await caller<{ data: { type: Intent; suggestions: Suggestion[] }; budget?: ProviderStatus['budget'] }>(
-        { ...payload, workspace }, controller.signal,
+        { ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision }, controller.signal,
       );
       if (controller.signal.aborted || dataStore.workspaceEntryScope(userId) !== entry) return;
       if (result.data?.type !== mode || !Array.isArray(result.data.suggestions)) throw new Error('تعذّر قراءة رد المساعد.');
@@ -99,6 +106,8 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
     } catch (error) {
       if (!controller.signal.aborted && dataStore.workspaceEntryScope(userId) === entry) {
         setFailure(error instanceof Error ? error.message : 'تعذّر الحصول على رد. أعد المحاولة.');
+        if (error instanceof ApiError && ['AI_FEATURE_ROUTE_CONFLICT', 'AI_SERVICE_SETTINGS_CHANGED',
+          'AI_FEATURE_DISABLED', 'AI_PROVIDER_DISABLED'].includes(error.code ?? '')) setReload(value => value + 1);
       }
     } finally {
       if (active.current === controller) {
@@ -112,7 +121,8 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
     <section aria-labelledby="studio-assistant" className="min-w-0 rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-4">
         <h2 id="studio-assistant" tabIndex={-1} className="flex items-center gap-2 font-bold text-slate-900"><MessageSquareText size={18} aria-hidden="true" />المحادثة مع المساعد</h2>
-        {status && status.providers.length > 0 && <label className="min-w-0">
+        {route && <p className="text-sm font-semibold" role="status">{providerNames[route.provider]} · <bdi>{route.model}</bdi></p>}
+        {route === undefined && status && status.providers.length > 0 && <label className="min-w-0">
           <span className="sr-only">مزوّد المساعد</span>
           <select className={control + ' max-w-full'} disabled={busy} value={provider} onChange={event => setProvider(event.target.value as AiProviderId)}>
             <option value="" disabled>اختر المزوّد</option>
@@ -172,7 +182,8 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
         </label>
         <p className="text-xs text-slate-600">يُرسل النص الذي تكتبه إلى المزوّد المحدّد عند الضغط على «إرسال». تجنّب إدخال البيانات الحساسة.</p>
         {!status && !failure && <p role="status" className="text-sm">جارٍ فحص اتصال المساعد…</p>}
-        {status?.providers.length === 0 && <p role="status" className="text-sm">المحادثة تحتاج إلى مزوّد يُفعّله مسؤول النظام.</p>}
+        {route === null && <p role="status" className="text-sm">التوليد الخارجي لهذه الوظيفة غير متاح وفق إعدادات الخدمة.</p>}
+        {route === undefined && status?.providers.length === 0 && <p role="status" className="text-sm">المحادثة تحتاج إلى مزوّد يُفعّله مسؤول النظام.</p>}
         {blocked && <p role="status" className="text-sm text-amber-800">الرصيد المتاح لهذا الحساب لا يسمح بطلب جديد حاليًا.</p>}
         {failure && <p role="alert" className="text-sm text-rose-700">{failure}</p>}
         <div className="flex flex-wrap gap-2">

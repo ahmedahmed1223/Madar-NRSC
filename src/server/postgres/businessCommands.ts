@@ -28,6 +28,7 @@ export type BusinessRequest<K extends keyof Operations = keyof Operations> = { a
 export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders' | 'personalReminders' | 'bulletinMedia' }
   | { job: 'housekeeping'; retention: RetentionConfig }
   | { job: 'aiUsageRetention'; retentionDays: number; now: number; batchSize?: number }
+  | { job: 'aiBudgetAlerts'; now: number }
   | { job: 'aiUsageExport'; input: AiUsageExportCommit };
 export type PostgresWork<K extends keyof Operations = keyof Operations> = BusinessRequest<K> | ScheduledWork;
 export type BusinessResponse =

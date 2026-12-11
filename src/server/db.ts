@@ -1245,6 +1245,7 @@ export class NewsroomDatabase {
   /** Record one observation. Timeouts or ambiguous sends retain their unresolved reservation. */
   async settleAiUsageAttempt(fence: AiUsageReservationFence, reserved: AiUsageAttempt,
     completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost' | 'latencyMs' | 'classification'>,
+    settleMonetary?: () => void,
   ) {
     const previous = canonicalAiUsageAttempt(reserved);
     const next = canonicalAiUsageAttempt({ ...reserved, ...completed });
@@ -1254,7 +1255,7 @@ export class NewsroomDatabase {
       throw new Error('Invalid AI usage outcome');
     }
     if (this.generation !== fence.generation || this.dbId !== fence.dbId) return false;
-    const context = this.postgresWriteContext();
+    const context = settleMonetary ? undefined : this.postgresWriteContext();
     const schema = context ? '"' + context.schema + '".' : '';
     const update = `UPDATE ${schema}ai_usage_attempt_facts SET fact = @next, state = @state
       WHERE attempt_id = @attemptId AND request_id = @requestId AND state = 'reserved' AND fact = @previous
@@ -1263,6 +1264,11 @@ export class NewsroomDatabase {
       RETURNING attempt_id`;
     const args = { attemptId: reserved.attemptId, requestId: reserved.requestId, dbId: fence.dbId, floor: fence.floor,
       previous: JSON.stringify(previous), next: JSON.stringify(next), state };
+    if (settleMonetary) return this.transaction(() => {
+      const written = !!this.db.prepare(update).get(args);
+      if (written && state === 'settled') settleMonetary();
+      return written;
+    });
     return context ? !!await context.writer.command(update, args) : !!this.db.prepare(update).get(args);
   }
 
