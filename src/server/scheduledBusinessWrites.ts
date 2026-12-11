@@ -1,5 +1,7 @@
 import { commitAiUsageExport, pruneAiUsageExportFiles } from './aiUsageExportSchedule';
 import { AI_COPILOT_REQUEST_PREFIX } from './aiBudget';
+import { AI_BUDGET_NOTIFICATION_RECEIPT_PREFIX, writeAiBudgetNotifications } from './aiFinOps';
+import { lockSavedAiFinOpsAlertPolicy, lockSavedAiUsageRetentionPolicy } from './aiServicePreferences';
 import { approveDueBulletinMedia } from './bulletinMediaReview';
 import type { NewsroomDatabase } from './db';
 import { EPISODE_QUESTION_IMPORT_PREFIX } from './episodeQuestionImport';
@@ -38,6 +40,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       db.transaction(() => {
         const now = new Date().toISOString();
         db.pruneExpiringMetadata(AI_COPILOT_REQUEST_PREFIX, now);
+        db.pruneExpiringMetadata(AI_BUDGET_NOTIFICATION_RECEIPT_PREFIX, now);
         db.pruneExpiringMetadata(EPISODE_QUESTION_IMPORT_PREFIX, now);
         if (db.engine === 'postgresql') db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, now);
       });
@@ -57,9 +60,18 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       result = commitAiUsageExport(db, request.input);
       break;
     }
+    case 'aiBudgetAlerts': {
+      result = db.transaction(() => {
+        const saved = lockSavedAiFinOpsAlertPolicy(db);
+        return saved ? writeAiBudgetNotifications(db, saved.policy, saved.budgets, request.now) : 0;
+      });
+      break;
+    }
     case 'aiUsageRetention': {
       result = db.transaction(() => {
-        const retention = db.pruneAiUsageAttempts(request.retentionDays, request.now, request.batchSize ?? 250);
+        const days = lockSavedAiUsageRetentionPolicy(db, request.retentionDays);
+        if (days === 0) return { skipped: 'disabled' };
+        const retention = db.pruneAiUsageAttempts(days, request.now, request.batchSize ?? 250);
         pruneAiUsageExportFiles(db, retention.coverageFloor);
         return retention;
       });
@@ -72,8 +84,8 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
 
 export async function runScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {
   const output = db.engine === 'postgresql' ? await db.dispatchBusiness(request) : executeScheduledWrites(db, request);
-  // The SQLite helpers publish locally after commit, except for bulletin media review.
-  if (output.collections.length && (db.engine === 'postgresql' || request.job === 'bulletinMedia')) {
+  // Most SQLite helpers publish their own revisions. These jobs publish here after commit.
+  if (output.collections.length && (db.engine === 'postgresql' || request.job === 'bulletinMedia' || request.job === 'aiBudgetAlerts')) {
     changeBus.emit('rev', output.revision, output.collections);
   }
   return output.result;

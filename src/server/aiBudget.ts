@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type AiRequestScope, reserveScopedRequests, scopedRequestCounts, stationQuotaNotices } from './aiScopedRequestLimits';
 import type { AiStationQuotaNotice } from '../shared/aiStationQuotaNotice';
+import { AiMonetaryLimitError, hasAiMonetaryBudgets, type AiMonetaryBudgets } from './aiMonetaryBudget';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
@@ -15,7 +16,7 @@ type BudgetStatus = {
 type Reservation = {
   allowed: boolean;
   budget: BudgetStatus;
-  denial?: 'access-changed' | 'request-expired' | 'request-repeated' | 'scope-exhausted';
+  denial?: 'access-changed' | 'request-expired' | 'request-repeated' | 'scope-exhausted' | 'monetary-exhausted';
   retryAt?: string;
 };
 type ReservationOptions = {
@@ -24,6 +25,7 @@ type ReservationOptions = {
   requestKey?: string;
   scope?: AiRequestScope;
   recordAdmission?: () => void;
+  reserveMonetary?: () => void;
   noticeStation?: string;
 };
 const DAY_MS = 86_400_000;
@@ -43,7 +45,10 @@ const validCount = (count: unknown): count is number =>
   typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
 
 /** Count upstream attempts once, across sessions and restarts. Keep the current UTC day and month. */
-export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
+export function createAiBudget(store: Store, config: AppConfig['aiUsage'] & { monetaryBudgets?: AiMonetaryBudgets },
+  hasTrustedCostBound = false,
+) {
+  const requiresMonetaryAdmission = config.requireKnownAttemptCost || hasAiMonetaryBudgets(config.monetaryBudgets);
   const bounds = (roleCode: string, now: number) => {
     const day = new Date(now).toISOString().slice(0, 10);
     const limit = Object.hasOwn(config.roleLimits, roleCode) ? config.roleLimits[roleCode] : config.dailyRequests;
@@ -58,10 +63,6 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
     const { day, limit, resetsAt } = bounds(roleCode, now);
     let counts: Record<string, number> = {};
     let scoped = scopedRequestCounts(undefined, false, false);
-    // Legacy Copilot does not have a trusted cost bound for a pending upstream attempt.
-    if (config.requireKnownAttemptCost) {
-      return { day, counts, count: 0, scoped, budget: { limit, remaining: 0, resetsAt, blocked: 'unverified-cost' } };
-    }
     try {
       const raw = store.getMeta(LEDGER_KEY);
       if (raw != null) {
@@ -91,10 +92,14 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
   return {
     status: (userId: string, roleCode: string, now = Date.now(), stationId?: string) => {
       const { budget, scoped, day } = read(userId, roleCode, now);
+      if (!budget.blocked && requiresMonetaryAdmission && !hasTrustedCostBound) {
+        return { ...budget, remaining: 0, blocked: 'unverified-cost' } as const;
+      }
       return withStationNotices(budget, scoped, day, stationId);
     },
     take: (userId: string, roleCode: string, options: ReservationOptions = {}): Reservation => {
-      const { now = Date.now(), reauthorize, requestKey, scope, recordAdmission, noticeStation } = options;
+      const { now = Date.now(), reauthorize, requestKey, scope, recordAdmission, reserveMonetary, noticeStation } = options;
+      let beforeAdmission: BudgetStatus | undefined;
       try {
         return store.transaction(() => {
           const currentRole = reauthorize ? reauthorize() : roleCode;
@@ -104,6 +109,10 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
           }
           const { day, counts, count, budget, scoped } = read(userId, currentRole, now);
           if (budget.blocked) return { allowed: false, budget };
+          beforeAdmission = budget;
+          if (requiresMonetaryAdmission && (!reserveMonetary || !recordAdmission)) {
+            throw new AiMonetaryLimitError('unverified-cost');
+          }
           if (!scope && Object.keys(config.scopedRequestLimits).length) {
             return { allowed: false, budget: unverified(budget.limit, budget.resetsAt) };
           }
@@ -124,6 +133,7 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
           if (budget.remaining === 0) return { allowed: false, budget };
           const next = scope && reserveScopedRequests(config.scopedRequestLimits, scoped, scope, userId, currentRole, day, budget.resetsAt);
           if (next?.retryAt) return { allowed: false, budget, denial: 'scope-exhausted', retryAt: next.retryAt };
+          if (requiresMonetaryAdmission) reserveMonetary!();
           store.setMeta(LEDGER_KEY, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 },
             ...(next ? { scoped: { daily: next.daily, monthly: next.monthly } } : {}),
           }));
@@ -134,7 +144,12 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage']) {
             noticeStation === scope?.stationId ? noticeStation : undefined,
           ) };
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof AiMonetaryLimitError && beforeAdmission) {
+          return error.reason === 'monetary-exhausted'
+            ? { allowed: false, budget: beforeAdmission, denial: error.reason, retryAt: error.retryAt }
+            : { allowed: false, budget: { ...beforeAdmission, remaining: 0, blocked: 'unverified-cost' } };
+        }
         // Let storage roll back before denial; a failed acknowledgement does not prove a refund is safe.
         const { limit, resetsAt } = bounds(roleCode, now);
         return { allowed: false, budget: unverified(limit, resetsAt) };

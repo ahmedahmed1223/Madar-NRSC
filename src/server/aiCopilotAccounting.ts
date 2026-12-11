@@ -5,12 +5,15 @@ import type { CopilotMeasurement } from './copilotMeasurement';
 import type { AiUsageAttempt } from './aiUsageRollup';
 import type { NewsroomDatabase } from './db';
 import { logger } from './logger';
-import { estimateAiUsageCost, type AiTokenTariff } from './aiUsagePricing';
+import { aiAttemptCostCeiling, estimateAiUsageCost, type AiTokenTariff } from './aiUsagePricing';
+import { AiMonetaryLimitError, reserveAiMonetaryBudget, settleAiMonetaryBudget, type AiMonetaryBudgets } from './aiMonetaryBudget';
 
 type Identity = Pick<AiUsageAttempt, 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId' | 'feature'>;
 
 /** Start with an unknown fact. A process loss or missing reply cannot become free usage. */
-export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identity, tariffs: readonly AiTokenTariff[]) {
+export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identity, tariffs: readonly AiTokenTariff[],
+  monetaryBudgets: AiMonetaryBudgets = {},
+) {
   const reserved: AiUsageAttempt = {
     ...identity,
     requestId: randomUUID(),
@@ -24,7 +27,16 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
     rate.pricedAt <= reserved.at && rate.validUntil > reserved.at);
   let measurement: CopilotMeasurement | undefined;
   let fence: ReturnType<NewsroomDatabase['reserveAiUsageAttempt']> | undefined;
+  let monetary: (NonNullable<ReturnType<typeof aiAttemptCostCeiling>> & { at: number }) | undefined;
   return {
+    reserveMonetary: () => {
+      const now = Date.now();
+      const ceiling = aiAttemptCostCeiling(tariff, now);
+      if (!ceiling) throw new AiMonetaryLimitError('unverified-cost');
+      const pin = { ...ceiling, at: reserved.at };
+      reserveAiMonetaryBudget(db, monetaryBudgets, pin, now);
+      monetary = pin;
+    },
     reserve: () => { fence = db.reserveAiUsageAttempt(reserved); },
     observe: (report: CopilotMeasurement) => { measurement = report; },
     async finish(result: { success: true; empty: boolean } | { success: false; error: unknown }) {
@@ -42,8 +54,19 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
           latencyMs: measurement?.latencyMs,
           cost: measurement?.cost ?? { kind: 'unknown' as const },
         };
-        const written = await db.settleAiUsageAttempt(fence, reserved, { ...outcome, cost: estimateAiUsageCost(outcome, tariff) });
+        const cost = estimateAiUsageCost(outcome, tariff);
+        const pin = monetary;
+        const { input, output, total } = outcome.usage;
+        // A model can report billable categories the flat tariff cannot price. Keep the full hold
+        // when its measured input and output do not account for all of its reported tokens.
+        const completeTokens = input !== undefined && output !== undefined && total !== undefined && total - input === output;
+        const budgetCost: AiUsageAttempt['cost'] = cost.kind === 'estimated' && !completeTokens ? { kind: 'unknown' } : cost;
+        let ceilingBreached = false;
+        const written = await db.settleAiUsageAttempt(fence, reserved, { ...outcome, cost }, pin ? () => {
+          ceilingBreached = settleAiMonetaryBudget(db, pin, budgetCost);
+        } : undefined);
         if (!written) logger.warn('AI accounting settlement was not confirmed');
+        if (written && ceilingBreached) logger.warn('AI monetary cost ceiling breached', { provider: reserved.provider });
       } catch {
         logger.warn('AI accounting settlement was not confirmed');
       }

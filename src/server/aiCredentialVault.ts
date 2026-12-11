@@ -11,14 +11,14 @@ const MAX_PROFILES=64;
 const PROFILE_ID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
 type Binding={userId:string;sessionId:string;databaseId:string};
-type Action='create'|'rotate'|'revoke'|'configure';
+type Action='create'|'rotate'|'revoke'|'configure'|'pause'|'resume';
 type Grant=(actor:AuthContext,action:'inspect'|Action)=>boolean;
 export type AiCredentialPurpose='copilot'|'provider-check';
 export type AiCredentialScope='newsroom'|'programmes'|'system-admin';
-type Profile={id:string;provider:AiProvider;name:string;purpose:AiCredentialPurpose;scopes:AiCredentialScope[];state:'active'|'revoked';revision:number;updatedAt:string};
+type Profile={id:string;provider:AiProvider;name:string;purpose:AiCredentialPurpose;scopes:AiCredentialScope[];state:'active'|'paused'|'revoked';revision:number;updatedAt:string};
 type Registry={dbId:string;revision:number;profiles:Profile[];selected:Record<string,string|null>};
 type Envelope={dbId:string;revision:number;secrets:Record<string,string>};
-type Input=({action:'create';provider:AiProvider;secret:string;name:string;purpose:AiCredentialPurpose;scopes:AiCredentialScope[];selected:boolean}|{action:'rotate';id:string;secret:string}|{action:'revoke';id:string}|{action:'configure';id:string;name:string;purpose:AiCredentialPurpose;scopes:AiCredentialScope[];selected:boolean}) & {expectedVersion:string};
+type Input=({action:'create';provider:AiProvider;secret:string;name:string;purpose:AiCredentialPurpose;scopes:AiCredentialScope[];selected:boolean}|{action:'rotate';id:string;secret:string}|{action:'revoke'|'pause'|'resume';id:string}|{action:'configure';id:string;name:string;purpose:AiCredentialPurpose;scopes:AiCredentialScope[];selected:boolean}) & {expectedVersion:string};
 type Failure='forbidden'|'invalid'|'stale'|'not-found'|'encryption-required'|'unavailable'|'capacity';
 type Result={kind:'ready';version:string;profiles:Profile[];selected:Record<string,string|null>;storageEncryption:boolean}|{kind:Failure};
 class Rejected extends Error {constructor(readonly kind:Failure){super('AI vault operation rejected');}}
@@ -40,7 +40,7 @@ function registry(raw:string|null,dbId:string):Registry {
   const seen=new Set<string>();
   const profiles=obj.profiles.map((item):Profile=>{
     if(!object(item)||typeof item.id!=='string'||!PROFILE_ID.test(item.id)||seen.has(item.id)||!provider(item.provider)||
-       (item.state!=='active'&&item.state!=='revoked')||!revision(item.revision)||!item.revision||!timestamp(item.updatedAt))return abort('unavailable');
+       (item.state!=='active'&&item.state!=='paused'&&item.state!=='revoked')||!revision(item.revision)||!item.revision||!timestamp(item.updatedAt))return abort('unavailable');
     seen.add(item.id);
     const legacyPurpose:AiCredentialPurpose='copilot';
     const profilePurpose=item.purpose===undefined?legacyPurpose:item.purpose;
@@ -50,7 +50,7 @@ function registry(raw:string|null,dbId:string):Registry {
     return {id:item.id,provider:item.provider,name:profileName,purpose:profilePurpose,scopes:[...profileScopesValue],state:item.state,revision:item.revision,updatedAt:item.updatedAt};
   });
   const selectedRaw=obj.selected===undefined?{}:obj.selected;
-  if(!object(selectedRaw)||Object.keys(selectedRaw).some(key=>! /^(openai|gemini|openrouter):(copilot|provider-check)$/.test(key)))return abort('unavailable');
+  if(!object(selectedRaw)||Object.keys(selectedRaw).some(key=>!AI_PROVIDERS.some(id=>key===selectionKey(id,'copilot')||key===selectionKey(id,'provider-check'))) )return abort('unavailable');
   const selected:Record<string,string|null>={};
   for(const [key,id] of Object.entries(selectedRaw)){
     if(id!==null&&(typeof id!=='string'||!PROFILE_ID.test(id)||!profiles.some(profile=>profile.id===id&&profile.state==='active'&&selectionKey(profile.provider,profile.purpose)===key)))return abort('unavailable');
@@ -63,7 +63,7 @@ function envelope(raw:string|null,state:Registry):Envelope {
   if(!raw)return abort('unavailable');
   const entry=JSON.parse(raw);
   if(!object(entry)||entry.dbId!==state.dbId||entry.revision!==state.revision||!object(entry.secrets))return abort('unavailable');
-  const active=new Set(state.profiles.filter(p=>p.state==='active').map(p=>p.id));
+  const active=new Set(state.profiles.filter(p=>p.state!=='revoked').map(p=>p.id));
   const entries=Object.entries(entry.secrets);
   if(entries.length!==active.size||entries.some(([id,key])=>!active.has(id)||!validSecret(key)))return abort('unavailable');
   return {dbId:state.dbId,revision:state.revision,secrets:Object.fromEntries(entries) as Record<string,string>};
@@ -101,7 +101,7 @@ function parseInput(raw:unknown):Input {
   if(typeof raw.id!=='string'||!PROFILE_ID.test(raw.id))return abort('invalid');
   if(action==='rotate'&&keys.every(key=>['action','expectedVersion','id','secret'].includes(key))&&validSecret(raw.secret))
     return {action,expectedVersion,id:raw.id,secret:raw.secret};
-  if(action==='revoke'&&keys.every(key=>['action','expectedVersion','id'].includes(key)))return {action,expectedVersion,id:raw.id};
+  if((action==='revoke'||action==='pause'||action==='resume')&&keys.every(key=>['action','expectedVersion','id'].includes(key)))return {action,expectedVersion,id:raw.id};
   return abort('invalid');
 }
 const errorResult=(err:unknown):Result=>({kind:err instanceof Rejected?err.kind:'unavailable'});
@@ -118,7 +118,7 @@ export function readAiVaultMetadata(db:NewsroomDatabase,binding:Binding,grant:Gr
  * Secrets are consumed only inside an existing transaction and never returned, logged or used for network requests.
  */
 export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|undefined,raw:unknown):Result {
-  const action=object(raw)&&(raw.action==='create'||raw.action==='rotate'||raw.action==='revoke'||raw.action==='configure')?raw.action:null;
+  const action=object(raw)&&(raw.action==='create'||raw.action==='rotate'||raw.action==='revoke'||raw.action==='configure'||raw.action==='pause'||raw.action==='resume')?raw.action:null;
   try {
     return db.transaction(()=>{
       const actor=authorized(db,binding,grant,action??'inspect',true);
@@ -133,13 +133,16 @@ export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|un
       const id=input.action==='create'?randomUUID():input.id;
       const prior=locked.profiles.find(p=>p.id===id);
       if(input.action==='create'&&locked.profiles.length>=MAX_PROFILES)return abort('capacity');
-      if(input.action!=='create'&&(!prior||prior.state!=='active'))return abort('not-found');
+      if(input.action!=='create'&&(!prior||prior.state==='revoked'||
+         ((input.action==='pause'||input.action==='configure')&&prior.state!=='active')||
+         (input.action==='resume'&&prior.state!=='paused')))return abort('not-found');
       if(!revision(locked.revision+1)||!revision((prior?.revision??0)+1))return abort('unavailable');
       const profile:Profile={id,provider:input.action==='create'?input.provider:prior!.provider,
         name:input.action==='create'||input.action==='configure'?input.name:prior!.name,
         purpose:input.action==='create'||input.action==='configure'?input.purpose:prior!.purpose,
         scopes:input.action==='create'||input.action==='configure'?input.scopes:prior!.scopes,
-        state:input.action==='revoke'?'revoked':'active',revision:(prior?.revision??0)+1,updatedAt:new Date().toISOString()};
+        state:input.action==='revoke'?'revoked':input.action==='pause'?'paused':input.action==='rotate'?prior!.state:'active',
+        revision:(prior?.revision??0)+1,updatedAt:new Date().toISOString()};
       const selected={...locked.selected};
       const previousKey=prior&&selectionKey(prior.provider,prior.purpose);
       const nextKey=selectionKey(profile.provider,profile.purpose);
@@ -149,7 +152,7 @@ export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|un
         if(input.selected)selected[nextKey]=id;
         else if(selected[nextKey]===id)selected[nextKey]=null;
       }
-      if(input.action==='revoke'&&selected[nextKey]===id)selected[nextKey]=null;
+      if((input.action==='revoke'||input.action==='pause')&&selected[nextKey]===id)selected[nextKey]=null;
       const next:Registry={dbId:locked.dbId,revision:locked.revision+1,selected,
         profiles:prior?locked.profiles.map(p=>p.id===id?profile:p):[...locked.profiles,profile]};
       db[mutateAiVaultEnvelope](plain=>{
@@ -261,6 +264,13 @@ export function hasAiVaultSelection(db:NewsroomDatabase,providerValue:AiProvider
     // callers must block environment fallback until an administrator repairs it.
     return true;
   }
+}
+
+/** Keep the absence of a managed choice stable through launch of a legacy request. */
+export function lockUnmanagedCopilotCredential(db: NewsroomDatabase, providerValue: AiProvider) {
+  const databaseId = db.dbId;
+  const state = registry(db.lockMeta(AI_VAULT_REGISTRY, JSON.stringify(registry(null, databaseId))), databaseId);
+  return !Object.hasOwn(state.selected, selectionKey(providerValue, 'copilot'));
 }
 
 /** Backwards-compatible server adapter; explicit registry selection always takes precedence over environment defaults. */

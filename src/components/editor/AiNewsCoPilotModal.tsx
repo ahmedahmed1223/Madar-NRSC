@@ -38,7 +38,13 @@ type Budget = {
   stationNotices?: AiStationQuotaNotice[];
 };
 const quotaResetFormat = new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
-type ProviderStatus = { defaultProvider: Provider | null; providers: { id: Provider; model: string }[]; budget?: Budget };
+type ProviderStatus = {
+  defaultProvider: Provider | null;
+  providers: { id: Provider; model: string }[];
+  featureProviders?: import('../../shared/aiServicePreferences').AiServiceFeatureStatus;
+  featurePolicyRevision?: string;
+  budget?: Budget;
+};
 type Suggestion = { title: string; reason: string };
 type Result =
   | { type: 'TV_REWRITE'; title: string; summary: string; content: string }
@@ -57,7 +63,7 @@ const REWRITE_FIELDS = [
 type RewriteField = typeof REWRITE_FIELDS[number]['field'];
 const staleEdit = 'تغيّرت نسخة التحرير. أعد توليد المقترح للنسخة الحالية.';
 
-const PROVIDER_NAMES: Record<Provider, string> = { gemini: 'Gemini API', openai: 'OpenAI', openrouter: 'OpenRouter', 'google-account': 'Gemini عبر Google' };
+const PROVIDER_NAMES: Record<Provider, string> = { gemini: 'Gemini API', openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', deepseek: 'DeepSeek', ollama: 'Ollama', custom: 'اتصال مخصّص', 'google-account': 'Gemini عبر Google' };
 const control = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 disabled:opacity-50';
 const action = 'min-h-11 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50 aria-disabled:opacity-50';
 const resultPanel = 'space-y-3 rounded-xl border border-slate-200 p-3';
@@ -191,7 +197,7 @@ function OpenCopilot({
   const [budgetCheckFailed, setBudgetCheckFailed] = useState<'ledger' | 'cost' | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [reload, setReload] = useState(0);
-  const [provider, setProvider] = useState<Provider | ''>('');
+  const [chosenProvider, setProvider] = useState<Provider | ''>('');
   const [tone, setTone] = useState('NEUTRAL_FORMAL');
   const [briefTitle, setBriefTitle] = useState(currentTitle);
   const [brief, setBrief] = useState('');
@@ -213,6 +219,8 @@ function OpenCopilot({
   const snapshot = useRef({ title: '', shortTitle: '', summary: '', content: '' });
   const planning = isPlanning(mode);
   const localProofreading = localOnly && mode === 'PROOFREAD';
+  const route = status?.featureProviders?.[mode];
+  const provider = route === null ? '' : route?.provider ?? chosenProvider;
   const canSendExternally = !localOnly && !!provider;
   const stationNotices = status?.budget?.stationNotices ?? [];
   const externalCostBlocked = canSendExternally && (budgetCheckFailed === 'cost' || status?.budget?.blocked === 'unverified-cost');
@@ -221,14 +229,15 @@ function OpenCopilot({
   const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD'
     ? !!plainText(currentContent) : !!(currentTitle.trim() || currentSummary.trim() || plainText(currentContent));
   const waitingForProvider = !localOnly && !!status?.providers.length && !provider;
-  const canGenerate = validInput && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
+  const canGenerate = validInput && (localOnly || route !== null) && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
 
   useEffect(() => {
     const abort = new AbortController();
     setStatusError(false);
     setStatus(null);
     setBudgetCheckFailed(null);
-    void apiFetch<ProviderStatus>('/api/v1/ai/status', { signal: abort.signal }).then(data => {
+    const statusPath = '/api/v1/ai/status' + (workspace ? '?workspace=' + workspace : '');
+    void apiFetch<ProviderStatus>(statusPath, { signal: abort.signal }).then(data => {
       if (abort.signal.aborted) return;
       setStatus(data);
       setProvider(current => data.providers.some(item => item.id === current) ? current : data.defaultProvider || '');
@@ -236,7 +245,7 @@ function OpenCopilot({
       if (!abort.signal.aborted) setStatusError(true);
     });
     return () => abort.abort();
-  }, [reload]);
+  }, [reload, workspace]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -278,7 +287,9 @@ function OpenCopilot({
     setBusy(true);
     setLocal(false);
     try {
-      const response = await callCopilot<{ data: Result; budget?: Budget }>(workspace ? { ...payload, workspace } : payload, controller.signal);
+      const response = await callCopilot<{ data: Result; budget?: Budget }>({
+        ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision,
+      }, controller.signal);
       if (controller.signal.aborted) return;
       if (response.data?.type !== mode) throw new Error('تعذر قراءة المقترح');
       if (response.budget) setStatus(current => current ? { ...current, budget: response.budget } : current);
@@ -300,7 +311,8 @@ function OpenCopilot({
         if (cause instanceof ApiError && cause.code === 'AI_DAILY_BUDGET') {
           setStatus(current => current?.budget ? { ...current, budget: { ...current.budget, remaining: 0 } } : current);
         }
-        if (cause instanceof ApiError && cause.code === 'AI_SCOPED_BUDGET') setReload(value => value + 1);
+        if (cause instanceof ApiError && ['AI_SCOPED_BUDGET', 'AI_FEATURE_ROUTE_CONFLICT', 'AI_SERVICE_SETTINGS_CHANGED',
+          'AI_FEATURE_DISABLED', 'AI_PROVIDER_DISABLED'].includes(cause.code ?? '')) setReload(value => value + 1);
         setError(cause instanceof Error ? cause.message : 'تعذر توليد المقترحات');
       }
     } finally {
@@ -354,7 +366,9 @@ function OpenCopilot({
       {localOnly && <p role="status" className="text-sm text-slate-700">{localProofreading
         ? 'يفحص متن الخبر على هذا الجهاز ولا يرسله إلى مزوّد.'
         : 'يعمل التدقيق والقالب المحلي في المحرر. إعداد الأفكار والأسئلة والضيوف يتطلب الإرسال إلى مزوّد.'}</p>}
-      {!localProofreading && status && status.providers.length > 0 && <label className="block space-y-1 text-sm font-semibold">
+      {!localOnly && route && <p className="text-sm font-semibold" role="status">مزوّد هذه الوظيفة · {PROVIDER_NAMES[route.provider]} · <bdi>{route.model}</bdi></p>}
+      {!localOnly && route === null && <p className="text-sm text-slate-600" role="status">التوليد الخارجي لهذه الوظيفة غير متاح وفق إعدادات الخدمة.</p>}
+      {!localProofreading && route === undefined && status && status.providers.length > 0 && <label className="block space-y-1 text-sm font-semibold">
         <span>مزوّد الذكاء الاصطناعي</span>
         <select aria-label="مزوّد الذكاء الاصطناعي" className={control + ' block max-w-full'} value={provider} disabled={busy || localOnly}
           onChange={event => { setProvider(event.target.value as Provider); clearResult(); }}>
@@ -362,7 +376,7 @@ function OpenCopilot({
           {status.providers.map(item => <option key={item.id} value={item.id}>{PROVIDER_NAMES[item.id]} · {item.model}</option>)}
         </select>
       </label>}
-      {!localProofreading && status?.providers.length === 0 && <p role="status" className="text-sm text-slate-600">
+      {!localProofreading && route === undefined && status?.providers.length === 0 && <p role="status" className="text-sm text-slate-600">
         يحتاج الاقتراح عبر الإنترنت إلى مزوّد مفعّل على الخادم. يبقى التدقيق والقالب المحلي متاحين في محرر الأخبار.
       </p>}
       {!localProofreading && statusError && <div className="flex flex-wrap items-center gap-2 text-sm">

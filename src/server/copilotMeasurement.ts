@@ -15,6 +15,10 @@ const tokenKeys = {
   openai: ['input_tokens', 'output_tokens', 'total_tokens'],
   gemini: ['promptTokenCount', 'candidatesTokenCount', 'totalTokenCount'],
   openrouter: ['prompt_tokens', 'completion_tokens', 'total_tokens'],
+  anthropic: ['input_tokens', 'output_tokens', 'total_tokens'],
+  deepseek: ['prompt_tokens', 'completion_tokens', 'total_tokens'],
+  ollama: ['prompt_eval_count', 'eval_count', 'total_tokens'],
+  custom: ['prompt_tokens', 'completion_tokens', 'total_tokens'],
 } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

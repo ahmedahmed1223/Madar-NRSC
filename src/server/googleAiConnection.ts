@@ -193,9 +193,9 @@ export function disconnectGoogleAccount(db: NewsroomDatabase, config: AppConfig,
   accountStore(db, config, userId).write({});
 }
 
-export function googleAiGrant(db: NewsroomDatabase, config: AppConfig, userId: string) {
-  const saved = readSetting(db, config);
-  const { linked, reconnect } = accountStore(db, config, userId).read();
+export function googleAiGrant(db: NewsroomDatabase, config: AppConfig, userId: string, hold = false) {
+  const saved = readSetting(db, config, hold);
+  const { linked, reconnect } = accountStore(db, config, userId).read(hold);
   if (!saved?.enabled || !callbackUrl(config) || reconnect || !linked || linked.credentialRevision !== saved.credentialRevision) return null;
   return { saved, linked };
 }

@@ -14,8 +14,8 @@ async function simulateRuntime(page: Page, advertised?: string, reviewRequired =
     body.data.openAiConnectionCheckReviewRequired = reviewRequired;
     await route.fulfill({ response, json: body });
   });
-  await page.goto('/settings');
-  await expect(page.getByRole('heading', { name: 'حالة الأمان والخادم' })).toBeVisible();
+  await page.goto('/settings/ai');
+  await expect(page.getByRole('heading', { name: 'إعدادات خدمة الذكاء الاصطناعي' })).toBeVisible();
 }
 
 test('mobile disabled or absent capability does not offer or send an OpenAI check', async ({ browser }, info) => {
@@ -32,7 +32,7 @@ test('mobile disabled or absent capability does not offer or send an OpenAI chec
     await page.screenshot({ path: info.outputPath('openai-check-disabled-390.png') });
     await page.unroute('**/api/v1/admin/runtime');
     await simulateRuntime(page, undefined);
-    await expect(page.getByText('كوكي الاتصال الآمن')).toBeVisible();
+    await expect(page.getByText('جارٍ التحقق من حالة المزوّدين…')).toHaveCount(0);
     await expect(panel).toHaveCount(0);
     expect(sent).toBe(0);
   } finally { await close(); }
@@ -167,7 +167,7 @@ for (const fixture of [
           provider: fixture.provider, capability: fixture.capability, state: fixture.state,
         } } });
       });
-      await page.goto('/settings');
+      await page.goto('/settings/ai');
       const panel = page.getByRole('region', { name: fixture.title, exact: true });
       await panel.getByRole('button', { name: 'مراجعة الفحص' }).click();
       const dialog = page.getByRole('dialog', { name: fixture.reviewTitle });

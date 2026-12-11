@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Modal } from '../common/Modal';
 import { ApiError, apiFetch } from '../../services/http';
+import { aiServiceProvider } from '../../shared/aiServicePreferences';
 
 const messages: Readonly<Record<string, string>> = {
   disabled: 'فحص الاتصال معطّل في إعدادات الخادم.',
@@ -14,12 +15,12 @@ const messages: Readonly<Record<string, string>> = {
   unsupported: 'الفحص غير متاح على هذا الإصدار من الخادم.',
 };
 
-const providers = { openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter' } as const;
+const providers = { openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter', anthropic: 'Anthropic', deepseek: 'DeepSeek' } as const;
 type Provider = keyof typeof providers;
 const reviewData = z.object({
   success: z.literal(true),
   data: z.object({
-    provider: z.enum(['openai', 'gemini', 'openrouter']), capability: z.enum(['model-lookup', 'key-authentication']),
+    provider: aiServiceProvider, capability: z.enum(['model-lookup', 'key-authentication']),
     model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/).optional(),
     profile: z.object({ id: z.uuidv4(), revision: z.int().positive() }),
     review: z.object({

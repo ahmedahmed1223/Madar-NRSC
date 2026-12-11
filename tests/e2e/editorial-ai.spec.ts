@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 
 async function mockProviders(page: Page) {
-  await page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+  await page.route(/\/api\/v1\/ai\/status(?:\?.*)?$/, route => route.fulfill({ json: {
     success: true, configured: true, defaultProvider: 'gemini', model: 'test-gemini',
     providers: [
       { id: 'gemini', model: 'test-gemini' }, { id: 'openai', model: 'test-openai' }, { id: 'openrouter', model: 'test-router' },
@@ -263,7 +263,7 @@ test('the Copilot refreshes a single warning per exhausted station period and re
   try {
     let reached = false;
     let requests = 0;
-    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+    await page.route(/\/api\/v1\/ai\/status(?:\?.*)?$/, route => route.fulfill({ json: {
       success: true, configured: true, defaultProvider: 'gemini',
       providers: [{ id: 'gemini', model: 'synthetic' }, { id: 'openai', model: 'synthetic' }],
       budget: { limit: 10, remaining: 10, resetsAt: '2026-12-11T00:00:00.000Z',

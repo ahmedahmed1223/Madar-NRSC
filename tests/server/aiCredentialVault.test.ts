@@ -66,7 +66,7 @@ it('gates writes by current authenticated actor and explicit grant and rotates/r
     expect(changeAiVault(f.db,admin,optIn,{...draft,expectedVersion:start.version})).toEqual({kind:'stale'});
     const id=created.profiles[0].id;
     expect(changeAiVault(f.db,admin,optIn,{action:'rotate',expectedVersion:created.version,id,secret:'fake',endpoint:'https://invalid.example'})).toEqual({kind:'invalid'});
-    expect(changeAiVault(f.db,admin,optIn,{action:'create',expectedVersion:created.version,provider:'custom',secret:value()})).toEqual({kind:'invalid'});
+    expect(changeAiVault(f.db,admin,optIn,{action:'create',expectedVersion:created.version,provider:'unsupported-provider',secret:value()})).toEqual({kind:'invalid'});
     const second=value();
     const rotated=ready(changeAiVault(f.db,admin,optIn,{action:'rotate',id,expectedVersion:created.version,secret:second}));
     expect(rotated.profiles).toEqual([expect.objectContaining({id,provider:'openai',state:'active',revision:2})]);
