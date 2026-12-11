@@ -13,7 +13,7 @@ export function cgOrigin(raw: string): string | undefined {
   return origin;
 }
 
-type CgRequestOptions = { subject?: string; method?: 'POST' };
+type CgRequestOptions = { subject?: string; method?: 'POST'; operatorDisplayName?: string };
 
 export function cgRequest(origin: string, token: string, route: string, query: string, body?: Buffer,
   contentType?: string, expiresAt?: number, options?: CgRequestOptions) {
@@ -32,6 +32,9 @@ export function cgRequest(origin: string, token: string, route: string, query: s
         ...(body && { 'Content-Type': contentType ?? 'application/json', 'Content-Length': body.length }),
         ...(options?.subject && { 'X-Newsroom-Subject': options.subject }),
         ...(expiresAt && { 'X-Command-Expires-At': String(expiresAt) }),
+        ...(options?.operatorDisplayName && {
+          'X-Newsroom-Operator-Name': Buffer.from(options.operatorDisplayName, 'utf8').toString('base64url'),
+        }),
       },
     }, res => {
       const chunks: Buffer[] = [];

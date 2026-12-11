@@ -338,12 +338,19 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         console.warn('Graphics audit entry could not be stored');
       }
     };
+    const operatorDisplayName = command === 'air'
+      ? auth.user.fullName?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, 100)
+      : undefined;
     if (command === 'air') pending.add(pendingKey);
     const sent = command === 'read' || command === 'capture' ? undefined :
       upload ? req.body as Buffer : Buffer.from(JSON.stringify(body));
     try {
       const reply = await transport(config.url, config.token, route, query.toString(), sent, upload ? type : undefined,
-        command === 'air' ? Date.now() + 10_000 : undefined, { subject, ...(command === 'capture' && { method: 'POST' }) });
+        command === 'air' ? Date.now() + 10_000 : undefined, {
+          subject,
+          ...(operatorDisplayName && { operatorDisplayName }),
+          ...(command === 'capture' && { method: 'POST' }),
+        });
       if (subject && reply.status === 401) {
         if (command !== 'read' || file) detail('rejected');
         res.status(424).json(linkedIdentityError); return;
