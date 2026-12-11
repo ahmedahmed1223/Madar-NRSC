@@ -136,12 +136,14 @@ test('opens exact archived-window notifications and supports private pins, react
     // Install the smaller local window before boot so the real notification route can find older messages.
     recipient = await signIn(browser, 'reporter@akhbar.tv', {
       viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
-      beforeNavigate: page => page.route('**/api/v1/data', async route => {
-        const response = await route.fetch();
-        const body = await response.json();
-        if (response.ok()) body.collections.messages = body.collections.messages.filter((row: { id: string }) => !old.has(row.id));
-        await route.fulfill({ response, json: body });
-      }),
+      beforeNavigate: async page => {
+        await page.route('**/api/v1/data', async route => {
+          const response = await route.fetch();
+          const body = await response.json();
+          if (response.ok()) body.collections.messages = body.collections.messages.filter((row: { id: string }) => !old.has(row.id));
+          await route.fulfill({ response, json: body });
+        });
+      },
     });
     const page = recipient.page;
     await page.getByRole('button', { name: /المحادثة الداخلية.*رسالة جديدة/ }).click();
