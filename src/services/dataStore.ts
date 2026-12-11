@@ -527,14 +527,14 @@ export class DataStore {
 
   /** Workspace tabs resolve an exact reference in the current account and database. Only activation hydrates it. */
   async readWorkspaceRecord(
-    userId: string, ref: { kind: 'news' | 'task'; id: string }, signal: AbortSignal, hydrate = false,
+    userId: string, ref: { kind: 'news' | 'task' | 'story'; id: string }, signal: AbortSignal, hydrate = false,
   ): Promise<string | null> {
     const dbId = this.workspaceDatabase(userId);
     const entry = this.workspaceEntryScope(userId);
     const access = this.accessRevision;
     const { kind, id } = ref;
     if (!dbId || !entry || signal.aborted || !ENTITY_ID_PATTERN.test(id) || !this.connectivity.isOnline()) return null;
-    const collection = kind === 'news' ? 'news' : 'tasks';
+    const collection = kind === 'news' ? 'news' : kind === 'story' ? 'stories' : 'tasks';
     const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
       method: 'POST', json: { collection, ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
     });

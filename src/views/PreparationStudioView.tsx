@@ -1,14 +1,22 @@
-import { useMemo, useRef, useState } from 'react';
-import { ArrowUpLeft, BookmarkPlus, FileText, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpLeft, BookmarkPlus, ClipboardCheck, FileText, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
 import { StudioConversation } from '../components/preparation/StudioConversation';
 import { StudioIdeaBank, type IdeaProgrammeOption, type IdeaSeed } from '../components/preparation/StudioIdeaBank';
-import { EpisodeResearchPanel } from '../components/preparation/EpisodeResearchPanel';
+import { Modal } from '../components/common/Modal';
+import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
+import { ProgramsStudioPanel } from '../components/preparation/programmes/ProgramsStudioPanel';
+import { EvidenceSearchPanel } from '../components/preparation/evidence/EvidenceSearchPanel';
+import type { StudioEvidenceHit } from '../shared/studioEvidence';
+import { CoverageResearchPanel } from '../components/stories/CoverageResearchPanel';
+import { CoverageRelationsPanel } from '../components/stories/CoverageRelationsPanel';
+import { CoverageFollowUpPanel } from '../components/stories/CoverageFollowUpPanel';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
+import { confirmDialog } from '../services/dialogs';
 import { routeToPath, type EpisodeStage } from '../services/router';
 import { RbacService } from '../services/rbacService';
 import { arabicDate, localDateString } from '../shared/dates';
@@ -100,6 +108,37 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const [activePanel, setActivePanel] = useState<Panel>('record');
   const [conversationVisited, setConversationVisited] = useState(false);
   const [ideasVisited, setIdeasVisited] = useState(false);
+  const [evidence, setEvidence] = useState<StudioEvidenceHit[]>([]);
+  const [sourceRevision, setSourceRevision] = useState(0);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const [qualityOpen, setQualityOpen] = useState(false);
+  const [qualityDirty, setQualityDirty] = useState(false);
+  const closeQuality = async () => {
+    if (qualityDirty && !(await confirmDialog({
+      title: 'تعديلات جودة غير محفوظة', message: 'هل تريد تجاهل التعديلات وإغلاق مركز الجودة؟',
+      confirmLabel: 'تجاهل التعديلات', cancelLabel: 'متابعة العمل',
+    }))) return;
+    setQualityOpen(false);
+    setQualityDirty(false);
+  };
+  useEffect(() => dataStore.subscribe(event => {
+    if (event.type !== 'data-changed') return;
+    if (event.collections.some(name => name === 'settings' || name === 'users' || name === 'roles' || name === 'sources')) {
+      setEvidence([]);
+      setSourceRevision(revision => revision + 1);
+      return;
+    }
+    const collections = { news: 'news', wire: 'wires', story: 'stories', episode: 'episodes', program: 'programs' } as const;
+    setEvidence(items => {
+      const retained = items.filter(item => {
+        const collection = collections[item.kind];
+        if (!event.collections.includes(collection)) return true;
+        const row = dataStore.confirmedRow(collection, item.id);
+        return !row || (row.v === item.version && !row.d.deletedAt);
+      });
+      return retained.length === items.length ? items : retained;
+    });
+  }), []);
   const [ideaSeed, setIdeaSeed] = useState<IdeaSeed>();
   const [ideaWireId, setIdeaWireId] = useState<string | null>(null);
   const [assistant, setAssistant] = useState<{ id: string; mode: Mode; revision: number } | null>(null);
@@ -109,6 +148,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const can = (permission: string) => RbacService.hasPermission(user, permission);
   const opens = (screen: string) => RbacService.canOpenScreen(user, screen);
   const canStartConversation = (newsroom ? ['news.create', 'news.edit_any', 'news.edit_own'] : ['episodes.create', 'episodes.edit']).some(can);
+  const canOpenQuality = (newsroom ? ['news.edit_any', 'news.review', 'news.approve'] : ['programs.manage', 'episodes.edit']).some(can);
   const openPanel = (value: Panel, focusTarget?: string) => {
     setActivePanel(value);
     if (value === 'assistant') setConversationVisited(true);
@@ -194,7 +234,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
     .sort((a, b) => (b.publishedAt || b.fetchedAt || '').localeCompare(a.publishedAt || a.fetchedAt || '')).slice(0, 3) : [], [newsroom, wires]);
   const related = article ? [
     linkedWire ? { href: `/wires/${encodeURIComponent(linkedWire.id)}`, text: linkedWire.title, detail: linkedWire.sourceName } : null,
-    linkedCoverage ? { href: '/stories', text: linkedCoverage.title, detail: 'ملف التغطية' } : null,
+    linkedCoverage ? { href: '/stories/' + encodeURIComponent(linkedCoverage.id), text: linkedCoverage.title, detail: 'ملف التغطية' } : null,
     article.diaryId && opens('diary') ? { href: `/diary/${encodeURIComponent(article.diaryId)}`, text: 'فتح الموعد المرتبط' } : null,
   ] : episode ? [
     opens('program-detail') && programs.some(item => item.id === episode.programId)
@@ -210,6 +250,8 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   const select = (record: WorkRecord) => {
     setSelection(record.id);
     setAssistant(null);
+    setEvidence([]);
+    setCoverageOpen(false);
     setActivePanel('record');
     if (window.matchMedia('(max-width: 1023px)').matches) {
       window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
@@ -241,6 +283,10 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           <p className="text-sm text-slate-600">{newsroom ? 'تابع الأخبار الجاري إعدادها وراجع النص ومصادره.' : 'تابع إعداد الحلقات من موجز الحلقة إلى الأسئلة والرانداون.'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={button + ' hidden lg:inline-flex'} aria-pressed={activePanel === 'sources'}
+            onClick={() => openPanel('sources', 'prep-sources')}>
+            <Search size={16} aria-hidden="true" />البحث التحريري
+          </button>
           {canStartConversation && <div className="hidden lg:block">
             <button type="button" className={button} aria-pressed={activePanel === 'assistant'}
               onClick={() => activePanel === 'assistant' ? openPanel('record', 'prep-record') : openPanel('assistant', 'studio-assistant')}>
@@ -253,6 +299,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               <BookmarkPlus size={17} aria-hidden="true" />بنك الأفكار
             </button>
           </div>
+          {canOpenQuality && <button type="button" className={button} onClick={() => setQualityOpen(true)}>
+            <ClipboardCheck size={16} aria-hidden="true" />دليل الأسلوب والجودة
+          </button>}
           {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', button)}
         </div>
       </header>
@@ -277,7 +326,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           </button>)}
         </div>
       </section>
-      <div className="grid items-start gap-3 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.4fr)] xl:grid-cols-[minmax(16rem,0.95fr)_minmax(0,1.55fr)_minmax(12rem,0.7fr)]">
+      <div className={`grid items-start gap-3 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.4fr)] ${activePanel === 'assistant'
+        ? 'xl:grid-cols-[minmax(13rem,0.8fr)_minmax(0,1.35fr)_minmax(20rem,1fr)]'
+        : 'xl:grid-cols-[minmax(16rem,0.95fr)_minmax(0,1.55fr)_minmax(13rem,0.8fr)]'}`}>
         <section className={`${panel} ${visible('queue')}`} aria-labelledby="prep-queue">
           <div className="space-y-3 border-b border-slate-200 p-3">
             <h2 id="prep-queue" className="font-bold text-slate-900">قائمة العمل</h2>
@@ -339,13 +390,10 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             </button>
           </div>}
         </section>
-        {conversationVisited && canStartConversation && <div className={activePanel === 'assistant' ? 'min-w-0' : 'hidden'}>
-          <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title} onKeepIdea={keepIdea} />
-        </div>}
         {ideasVisited && <div className={activePanel === 'ideas' ? 'min-w-0' : 'hidden'}>
           <StudioIdeaBank domain={kind} userId={user.id} seed={ideaSeed} programmeOptions={programmeOptions} onNavigate={onNavigate} />
         </div>}
-        <section className={`${panel} ${activePanel === 'ideas' || (activePanel === 'assistant' && canStartConversation) ? 'hidden' : visible('record')}`} aria-labelledby="prep-record">
+        <section className={`${panel} ${activePanel === 'ideas' ? 'hidden' : visible('record')}`} aria-labelledby="prep-record">
           <h2 id="prep-record" ref={reviewTitle} tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{selected ? 'المراجعة' : 'البداية'}</h2>
           {selected ? <div className="space-y-4 p-4">
             <div className="space-y-2">
@@ -386,8 +434,17 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                   <Sparkles size={16} aria-hidden="true" />{label}
                 </button>)}
             </div>
-            {episode && canOpenSelected && <EpisodeResearchPanel key={episode.id}
-              episodeId={episode.id} userId={user.id} onNavigate={onNavigate} />}
+            {episode && canOpenSelected && <ProgramsStudioPanel key={'programme:' + episode.id}
+              episode={episode} user={user} onNavigate={onNavigate} />}
+            {linkedCoverage && <details className="rounded-lg border border-slate-200" open={coverageOpen} onToggle={event => setCoverageOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer px-3 py-3 font-semibold text-blue-800">أدلة التغطية ومتابعتها</summary>
+              {coverageOpen && <div className="space-y-4 border-t border-slate-200 px-3 py-3">
+                <CoverageResearchPanel storyId={linkedCoverage.id} userId={user.id}
+                  articleIds={news.filter(item => item.storyId === linkedCoverage.id && !item.deletedAt).map(item => item.id)} />
+                <CoverageRelationsPanel storyId={linkedCoverage.id} userId={user.id} onOpenCoverage={id => onNavigate('/stories/' + encodeURIComponent(id))} />
+                <CoverageFollowUpPanel storyId={linkedCoverage.id} userId={user.id} />
+              </div>}
+            </details>}
             {!saved && <p className="text-xs text-slate-600">تُتاح اقتراحات المساعد بعد تأكيد حفظ السجل.</p>}
             {assistant?.id === selected.id && assistant.revision !== saved?.v && (
               <p role="status" className="text-sm text-slate-700">تغيّرت نسخة السجل. افتح المساعدة من جديد للنسخة الحالية.</p>
@@ -415,9 +472,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
                 {canStartConversation && <button type="button" className={button} onClick={() => keepIdea({})}>
                   <BookmarkPlus size={16} aria-hidden="true" />سجّل فكرة
                 </button>}
-                {newsroom && opens('wires') && <button type="button" className={button} onClick={() => openPanel('sources', 'prep-sources')}>
-                  <Radio size={16} aria-hidden="true" />ابدأ من مادة واردة
-                </button>}
+                <button type="button" className={button} onClick={() => openPanel('sources', 'prep-sources')}>
+                  <Radio size={16} aria-hidden="true" />{newsroom ? 'ابدأ من مادة واردة أو مصدر' : 'ابدأ من مصدر مرتبط'}
+                </button>
                 {(newsroom ? can('news.create') : can('episodes.create')) && <button type="button" className={button}
                   onClick={() => newsroom ? onNavigate('/news/new') : onCreateEpisode()}>
                   <Plus size={16} aria-hidden="true" />{newsroom ? 'إنشاء مسودة خبر' : 'إعداد حلقة جديدة'}
@@ -426,9 +483,19 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             </div>
           )}
         </section>
-        <aside aria-labelledby="prep-sources" className={`${panel} ${activePanel === 'sources' ? '' : 'hidden'} lg:col-span-2 lg:block xl:col-span-1`}>
+        {conversationVisited && canStartConversation && <div
+          className={activePanel === 'assistant' ? 'min-w-0 lg:col-span-2 xl:col-span-1' : 'hidden'}>
+          <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title}
+            selectedEvidence={evidence} onRemoveEvidence={(kind, id) => setEvidence(items => items.filter(item => item.kind !== kind || item.id !== id))}
+            onOpenEvidence={() => openPanel('sources', 'prep-sources')} onKeepIdea={keepIdea} />
+        </div>}
+        <aside aria-labelledby="prep-sources" className={`${panel} ${activePanel === 'assistant' ? 'hidden' :
+          activePanel === 'sources' ? 'lg:col-span-2 lg:block xl:col-span-1' : 'hidden lg:col-span-2 lg:block xl:col-span-1'}`}>
           <h2 id="prep-sources" tabIndex={-1} className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{newsroom ? 'المصادر والسياق' : 'مراجع الإعداد'}</h2>
           <div className="space-y-3 p-3">
+            <EvidenceSearchPanel key={`${selected?.id ?? 'start'}:${sourceRevision}`} workspace={newsroom ? 'newsroom' : 'programmes'}
+              userId={user.id} storyId={linkedCoverage?.id} episodeId={episode?.id}
+              selectedEvidence={evidence} onSelectionChange={setEvidence} />
             {related.some(Boolean) ? <ul className="space-y-1">
               {related.map(item => item && <li key={item.href}>
                 {item.detail && <p className="text-xs text-slate-600">{item.detail}</p>}
@@ -456,6 +523,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           </div>
         </aside>
       </div>
+      {qualityOpen && canOpenQuality && <Modal isOpen title="دليل الأسلوب وجودة المساعد" maxWidth="4xl" onClose={() => { void closeQuality(); }}>
+        <AiStudioQualityCenter onDirtyChange={setQualityDirty} />
+      </Modal>}
       {ideaWireId && can('news.create') && opens('wires') && wires.some(item => item.id === ideaWireId && !item.deletedAt) && (
         <WireEditorialIdeaModal wireId={ideaWireId} userId={user.id} onClose={() => setIdeaWireId(null)} onKeepIdea={keepIdea} />
       )}

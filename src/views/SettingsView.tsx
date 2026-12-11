@@ -44,6 +44,7 @@ import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
 import { AiServicePreferences, type AiServiceReadiness } from '../components/settings/AiServicePreferences';
 import { AiProviderAccountCredits } from '../components/settings/AiProviderAccountCredits';
 import { AiSetupWizard } from '../components/settings/AiSetupWizard';
+import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
 import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
 import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
@@ -782,6 +783,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             reviewRequired={runtime.deepSeekConnectionCheckReviewRequired === true} />
         </SettingsPanelTarget>}
         <SettingsPanelTarget id="ai-accounts"><GoogleAiSettings /></SettingsPanelTarget>
+        <SettingsPanelTarget id="ai-quality"><AiStudioQualityCenter /></SettingsPanelTarget>
       </>}
       {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
         <SettingsPanelTarget id="messages"><MessagePolicySettings /></SettingsPanelTarget>}

@@ -56,12 +56,18 @@ test('Arabic claim review cites both records and gives the permitted editor the 
       headers: web, data: { action: 'prepare', articleId, evidenceArticleIds: related.map(item => item.id) },
     });
     expect(unauthorised.status()).toBe(404);
-    await foreign.page.goto('/stories');
-    await expect(foreign.page.getByRole('button', { name: 'فتح ملف التغطية: ' + title, exact: true })).toHaveCount(0);
+    await foreign.page.goto('/stories/' + story);
+    await expect(foreign.page.getByRole('heading', { name: 'ملف التغطية: ' + title, exact: true })).toHaveCount(0);
 
     const { page } = editor;
-    await page.goto('/stories');
-    await page.getByRole('button', { name: 'فتح ملف التغطية: ' + title, exact: true }).click();
+    await page.goto('/news-preparation');
+    const sources = page.getByRole('region', { name: 'البحث في الأدلة' });
+    await sources.getByRole('textbox', { name: 'ابحث في الأدلة' }).fill(title);
+    await sources.getByRole('button', { name: 'بحث', exact: true }).click();
+    const matchingCoverage = sources.getByRole('link', { name: title, exact: true });
+    await expect(matchingCoverage).toHaveAttribute('href', '/stories/' + story);
+    await matchingCoverage.click();
+    await expect(page.getByRole('heading', { name: 'ملف التغطية: ' + title, exact: true })).toBeVisible();
     await page.getByRole('tab', { name: 'غرفة العمليات', exact: true }).click();
     const research = page.getByRole('region', { name: 'المراجعة التحريرية', exact: true });
     await research.getByRole('button', { name: 'مراجعة الأدلة', exact: true }).click();

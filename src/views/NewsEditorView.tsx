@@ -1758,6 +1758,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         currentShortTitle={shortTitle}
         currentSummary={summary}
         currentContent={content}
+        broadcastSettings={apiService.getSettings()}
         getEditorRevision={() => {
           const actor = authClient.getSession()?.user;
           const entry = actor && dataStore.workspaceEntryScope(actor.id);

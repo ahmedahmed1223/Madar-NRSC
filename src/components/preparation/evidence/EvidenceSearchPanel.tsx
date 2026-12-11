@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, apiFetch } from '../../../services/http';
+import { dataStore } from '../../../services/dataStore';
+import type { StudioEvidenceHit, StudioEvidenceSearch, StudioEvidenceWorkspace } from '../../../shared/studioEvidence';
+
+export interface EvidenceSearchPanelProps {
+  workspace: StudioEvidenceWorkspace;
+  userId: string;
+  storyId?: string;
+  episodeId?: string;
+  selectedEvidence?: StudioEvidenceHit[];
+  onSelectionChange?: (items: StudioEvidenceHit[]) => void;
+  onSelect?: (item: StudioEvidenceHit) => void;
+  onOpen?: (item: StudioEvidenceHit) => void;
+  entry?: string;
+}
+
+interface ArchiveImageHit { materialId: string; title: string; mediaKind?: string; canThumbnail?: boolean; contentType?: string }
+
+const kindLabel = { news: 'خبر مدار', wire: 'مادة مصدر', story: 'تغطية', episode: 'حلقة', program: 'برنامج' } as const;
+
+/** Local, permission-filtered search for newsroom/programme evidence. Parent owns persistence/insertion. */
+export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, selectedEvidence = [], onSelectionChange, onSelect, onOpen, entry }: EvidenceSearchPanelProps) {
+  const [query, setQuery] = useState('');
+  const [data, setData] = useState<StudioEvidenceSearch | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [archiveHits, setArchiveHits] = useState<ArchiveImageHit[]>([]);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const [previewId, setPreviewId] = useState('');
+  const controller = useRef<AbortController | null>(null);
+  const archiveController = useRef<AbortController | null>(null);
+  const chips = selectedEvidence.slice(0, 12);
+  useEffect(() => () => { controller.current?.abort(); archiveController.current?.abort(); }, []);
+
+  async function search(event: React.FormEvent) {
+    event.preventDefault();
+    controller.current?.abort();
+    if (query.trim().length < 2) { setError('أدخل حرفين على الأقل للبحث.'); return; }
+    if (entry && dataStore.workspaceEntryScope(userId) !== entry) { setError('انتهت جلسة مساحة العمل. أعد فتح البحث.'); return; }
+    const current = new AbortController();
+    controller.current = current;
+    setBusy(true); setError(''); setData(null);
+    try {
+      const params = new URLSearchParams({ workspace, q: query.trim(), limit: '12' });
+      if (storyId) params.set('storyId', storyId);
+      if (episodeId) params.set('episodeId', episodeId);
+      const response = await apiFetch<{ data: StudioEvidenceSearch }>('/api/v1/studio/evidence?' + params, { signal: current.signal });
+      if (!current.signal.aborted && (!entry || dataStore.workspaceEntryScope(userId) === entry) && response.data.scope.userId === userId &&
+          response.data.scope.dbId === dataStore.workspaceDatabase(userId) && response.data.workspace === workspace) setData(response.data);
+    } catch (failure) {
+      if (!current.signal.aborted) setError(failure instanceof ApiError ? failure.message : 'تعذّر البحث في الأدلة المتاحة.');
+    } finally {
+      if (controller.current === current) { controller.current = null; setBusy(false); }
+    }
+  }
+
+  async function searchArchiveImages() {
+    archiveController.current?.abort();
+    if (query.trim().length < 2) { setArchiveError('أدخل حرفين على الأقل للبحث.'); return; }
+    const current = new AbortController();
+    archiveController.current = current;
+    setArchiveBusy(true); setArchiveError(''); setArchiveHits([]); setPreviewId('');
+    try {
+      const params = new URLSearchParams({ q: query.trim(), type: 'image', limit: '12', state: 'all' });
+      const response = await apiFetch<{ items?: unknown[] }>('/api/v1/media-archive/materials?' + params, { signal: current.signal, cache: 'no-store' });
+      const safe = (response.items || []).flatMap(value => {
+        if (!value || typeof value !== 'object') return [];
+        const item = value as Record<string, unknown>;
+        return typeof item.materialId === 'string' && /^[\w:.-]{1,200}$/.test(item.materialId) && typeof item.title === 'string'
+          ? [{ materialId: item.materialId, title: item.title.slice(0, 300), mediaKind: typeof item.mediaKind === 'string' ? item.mediaKind : undefined,
+              canThumbnail: item.canThumbnail === true, contentType: typeof item.contentType === 'string' ? item.contentType : undefined }] : [];
+      });
+      if (!current.signal.aborted) setArchiveHits(safe.slice(0, 12));
+    } catch (failure) {
+      if (!current.signal.aborted) setArchiveError(failure instanceof ApiError ? failure.message : 'تعذّر البحث في أرشيف الوسائط.');
+    } finally {
+      if (archiveController.current === current) { archiveController.current = null; setArchiveBusy(false); }
+    }
+  }
+
+  function toggle(item: StudioEvidenceHit) {
+    const present = chips.some(selected => selected.kind === item.kind && selected.id === item.id);
+    const next = present ? chips.filter(selected => selected.kind !== item.kind || selected.id !== item.id) : [...chips, item].slice(-12);
+    onSelectionChange?.(next);
+    if (!present) onSelect?.(item);
+  }
+
+  return <section dir="rtl" aria-label="البحث في الأدلة" className="space-y-3 text-sm">
+    <div>
+      <h3 className="font-bold text-slate-900">الأدلة والمصادر</h3>
+      <p className="text-xs text-slate-600">بحث في السجلات والمصادر التي تسمح بها صلاحيات حسابك ومحطتك.</p>
+    </div>
+    <form onSubmit={event => void search(event)} className="flex flex-wrap gap-2">
+      <label className="sr-only" htmlFor="studio-evidence-query">ابحث في الأدلة</label>
+      <input id="studio-evidence-query" value={query} onChange={event => setQuery(event.target.value)} maxLength={100}
+        className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-start" placeholder="عنوان، اسم، أو عبارة من المادة" />
+      <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-blue-700 px-4 font-semibold text-white disabled:opacity-50">{busy ? 'جارٍ البحث…' : 'بحث'}</button>
+    </form>
+    <div className="space-y-2 border-t border-slate-200 pt-3">
+      <button type="button" disabled={archiveBusy} onClick={() => void searchArchiveImages()} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-800 disabled:opacity-50">
+        {archiveBusy ? 'جارٍ البحث في أرشيف الصور…' : 'البحث في أرشيف الصور'}
+      </button>
+      <p className="text-xs text-slate-600">المعاينة عبر وسيط الأرشيف المعتمد. صور الأرشيف لا تُضاف إلى الأدلة التي يرسلها المساعد.</p>
+      {archiveError && <p role="alert" className="text-rose-700">{archiveError}</p>}
+      {archiveHits.length > 0 && <ul className="grid gap-2 sm:grid-cols-2">{archiveHits.map(item => {
+        const previewUrl = '/api/v1/media-archive/materials/' + encodeURIComponent(item.materialId) + '/thumbnail';
+        const canPreview = item.canThumbnail && (item.mediaKind === 'image' || item.contentType?.startsWith('image/'));
+        return <li key={item.materialId} className="rounded-lg border border-slate-200 p-3">
+          <p className="font-semibold wrap-anywhere">{item.title}</p>
+          {canPreview && <>
+            <button type="button" className="mt-2 min-h-11 text-blue-700 underline" onClick={() => setPreviewId(previewId === item.materialId ? '' : item.materialId)}>
+              {previewId === item.materialId ? 'إخفاء المعاينة' : 'معاينة الصورة'}
+            </button>
+            {previewId === item.materialId && <img src={previewUrl} alt={`معاينة ${item.title}`} className="mt-2 max-h-64 w-full rounded-lg bg-slate-100 object-contain" loading="lazy" />}
+          </>}
+        </li>;
+      })}</ul>}
+    </div>
+    {error && <p role="alert" className="text-rose-700">{error}</p>}
+    {busy && <p role="status">جارٍ البحث في السجلات المسموح بها…</p>}
+    {data && <div className="space-y-2">
+      <p className="text-xs text-slate-600">{data.total ? `عُثر على ${data.total} نتيجة` : 'لا توجد نتائج في نطاقك الحالي.'}</p>
+      {data.partial && <p role="status" className="text-xs text-amber-800">النتائج جزئية: فُحصت أول 2,000 مادة في مجموعة واحدة أو أكثر. استخدم عبارة أدق أو حدّد السياق.</p>}
+      <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+        {data.items.map(item => {
+          const checked = chips.some(selected => selected.kind === item.kind && selected.id === item.id);
+          return <li key={`${item.kind}:${item.id}`} className="flex min-h-14 items-start gap-3 p-3">
+            <input type="checkbox" aria-label={`اختيار ${kindLabel[item.kind]}: ${item.title}`} checked={checked} disabled={item.canAttach === false} onChange={() => toggle(item)} className="mt-1 size-5 shrink-0 disabled:opacity-40" />
+            <div className="min-w-0 flex-1">
+              {item.kind === 'story' && onOpen
+                ? <button type="button" onClick={() => onOpen(item)} className="font-semibold text-blue-700 hover:underline wrap-anywhere">{item.title}</button>
+                : <a href={item.href} className="font-semibold text-blue-700 hover:underline wrap-anywhere">{item.title}</a>}
+              <p className="mt-1 text-xs text-slate-600">{kindLabel[item.kind]}{item.source ? ` · ${item.source}` : ''}{item.eventDate ? ` · حدث: ${item.eventDate}` : ''}{item.publishedAt ? ` · نشر: ${item.publishedAt}` : ''}{item.retrievedAt ? ` · جلب: ${item.retrievedAt}` : ''}</p>
+              {item.excerpt && <p className="mt-1 text-xs leading-5 text-slate-700">{item.excerpt}</p>}
+              {item.canAttach === false && <p className="mt-1 text-xs text-amber-800">{item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
+            </div>
+          </li>;
+        })}
+      </ul>
+    </div>}
+    {chips.length > 0 && <div className="space-y-1" aria-label="الأدلة المختارة">
+      <h4 className="font-semibold">مختار لهذه الجلسة</h4>
+      <ul className="flex flex-wrap gap-2">{chips.map(item => <li key={`${item.kind}:${item.id}`}>
+        <button type="button" onClick={() => toggle(item)} className="min-h-11 max-w-full rounded-full border border-blue-200 bg-blue-50 px-3 text-start text-xs text-blue-900" aria-label={`إزالة ${item.title} من الأدلة المختارة`}>
+          {kindLabel[item.kind]}: {item.title} <span aria-hidden="true">×</span>
+        </button>
+      </li>)}</ul>
+    </div>}
+  </section>;
+}

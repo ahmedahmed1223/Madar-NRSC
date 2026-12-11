@@ -84,6 +84,50 @@ test('editors and producers have independent preparation screens and can resume 
     await editor.page.reload();
     await expect(editor.page.getByRole('heading', { exact: true, name: newsTitle })).toBeVisible();
 
+    const evidenceRequests: Record<string, unknown>[] = [];
+    await editor.page.route(/\/api\/v1\/studio\/evidence\?/, async route => {
+      const response = await route.fetch();
+      const { data } = await response.json();
+      await route.fulfill({ response, json: { data: { ...data, total: 2, items: [
+        { id: 'published-test', kind: 'news', title: 'خبر منشور تجريبي', excerpt: 'فقرة من الخبر المنشور', version: 3,
+          href: '/news/published-test', publishedExcerpt: { title: 'خبر منشور تجريبي', text: 'فقرة من الخبر المنشور' } },
+        { id: 'internal-test', kind: 'story', title: 'تغطية داخلية تجريبية', version: 5, href: '/stories/internal-test' },
+      ] } } });
+    });
+    await editor.page.route(/\/api\/v1\/ai\/status(?:\?.*)?$/, route => route.fulfill({ json: {
+      defaultProvider: 'openai', providers: [{ id: 'openai', model: 'qa-openai' }],
+    } }));
+    await editor.page.route('**/api/v1/ai/copilot', route => {
+      const input = route.request().postDataJSON();
+      evidenceRequests.push(input);
+      return route.fulfill({ json: { data: { type: input.mode, suggestions: [] } } });
+    });
+    await editor.page.getByRole('button', { name: 'البحث التحريري', exact: true }).click();
+    const evidencePanel = editor.page.getByRole('region', { name: 'البحث في الأدلة' });
+    await evidencePanel.getByLabel('ابحث في الأدلة').fill('مواد اختبار');
+    await evidencePanel.getByRole('button', { name: 'بحث', exact: true }).click();
+    await evidencePanel.getByRole('checkbox', { name: 'اختيار خبر مدار: خبر منشور تجريبي' }).check();
+    await evidencePanel.getByRole('checkbox', { name: 'اختيار تغطية: تغطية داخلية تجريبية' }).check();
+    await editor.page.getByRole('button', { name: 'تحدث مع المساعد' }).click();
+    const editorConversation = editor.page.getByRole('region', { name: 'المحادثة مع المساعد' });
+    const consent = editorConversation.getByRole('checkbox', { name: 'أوافق على إرسال هذه المقتطفات للمزوّد في هذا الطلب' });
+    const prompt = editorConversation.getByRole('textbox', { name: 'طلبك للمساعد' });
+    const send = editorConversation.getByRole('button', { name: 'إرسال', exact: true });
+    await expect(editorConversation.getByText('فقرة من الخبر المنشور')).toBeVisible();
+    await expect(consent).not.toBeChecked();
+    await prompt.fill('أفكار اصطناعية قبل الموافقة');
+    await send.click();
+    await expect(editorConversation.getByRole('log').getByText('أفكار اصطناعية قبل الموافقة')).toBeVisible();
+    expect(evidenceRequests[0].publishedEvidence).toBeUndefined();
+    await prompt.fill('أفكار اصطناعية بعد الموافقة');
+    await consent.check();
+    await send.click();
+    await expect(editorConversation.getByRole('log').getByText('أفكار اصطناعية بعد الموافقة')).toBeVisible();
+    expect(evidenceRequests[1].publishedEvidence).toEqual({
+      confirmed: true, references: [{ kind: 'news', id: 'published-test', version: 3 }],
+    });
+    expect(JSON.stringify(evidenceRequests[1])).not.toContain('تغطية داخلية تجريبية');
+    await expect(consent).not.toBeChecked();
     const blockedProgrammes = await editor.page.request.post('/api/v1/ai/copilot', { headers, data: {
       workspace: 'programmes', mode: 'IDEAS', provider: 'openai', content: 'بيانات الاختبار فقط',
     } });
@@ -200,6 +244,20 @@ test('editors and producers have independent preparation screens and can resume 
     await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للأخبار' })).toBeVisible();
     await admin.page.goto('/programmes-preparation');
     await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للبرامج' })).toBeVisible();
+    await admin.page.getByRole('button', { name: 'العمل المتاح لي', exact: true }).click();
+    await admin.page.getByRole('searchbox', { name: 'ابحث في الحلقات' }).fill('شبكة المراسلين');
+    await admin.page.getByRole('button', { name: new RegExp(episodeTitle) }).click();
+    await admin.page.getByRole('button', { name: 'الإنتاج والترويج' }).click();
+    const proposalTitle = 'استكمال بحث: ' + episodeTitle;
+    await admin.page.getByRole('checkbox', { name: new RegExp(proposalTitle) }).check();
+    await admin.page.getByRole('button', { name: /مراجعة 1 مسودة تكليف/ }).click();
+    await admin.page.getByRole('button', { name: 'حفظ مسودات المراجعة' }).click();
+    const saved = admin.page.getByRole('region', { name: 'مسودات الإنتاج المحفوظة' });
+    await expect(saved.getByText(proposalTitle, { exact: true })).toBeVisible();
+    await saved.getByRole('button', { name: 'فتح المسودة في معالج التكليف' }).click();
+    await expect(admin.page.getByLabel('عنوان المهمة *')).toHaveValue(proposalTitle);
+    const taskRows = (await (await admin.page.request.get('/api/v1/data')).json()).collections.tasks;
+    expect(taskRows.some((row: { d: { title: string } }) => row.d.title === proposalTitle)).toBe(false);
     const freshSettings = (await (await admin.page.request.get('/api/v1/data')).json()).collections.settings[0];
     await apply([{ c: 'settings', id: freshSettings.id, baseV: freshSettings.v, op: 'upsert',
       d: { ...freshSettings.d, moduleAccess: { ...freshSettings.d.moduleAccess, editorialAi: { mode: 'disabled' } } } }]);
