@@ -13,6 +13,7 @@ import {
   Plus,
   ChevronDown,
   FileText,
+  Files,
   Tv,
   Video,
   CheckSquare,
@@ -79,6 +80,8 @@ interface TopbarProps {
   isLiveLockActive?: boolean;
   onToggleLiveLock?: () => void;
   notesSlotRef?: React.Ref<HTMLDivElement>;
+  mobileWorkspaceTabsOpen?: boolean;
+  onToggleWorkspaceTabs?: () => void;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -102,6 +105,8 @@ export const Topbar: React.FC<TopbarProps> = ({
   isLiveLockActive = false,
   onToggleLiveLock = () => {},
   notesSlotRef,
+  mobileWorkspaceTabsOpen = false,
+  onToggleWorkspaceTabs,
 }) => {
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -319,6 +324,15 @@ export const Topbar: React.FC<TopbarProps> = ({
           <Search className="w-4 h-4" />
         </button>
 
+        {onToggleWorkspaceTabs && (
+          <button id="workspace-tabs-open" type="button" onClick={onToggleWorkspaceTabs}
+            className="workspace-icon-button hidden min-[420px]:max-sm:inline-grid sm:[@media(max-height:499px)]:inline-grid"
+            aria-label="تبويبات مساحة العمل" title="تبويبات مساحة العمل"
+            aria-controls="workspace-records" aria-expanded={mobileWorkspaceTabsOpen}>
+            <Files size={17} aria-hidden="true" />
+          </button>
+        )}
+
         {/* Global Search Button (Desktop) */}
         <button
           type="button"
@@ -489,6 +503,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           <button
             type="button"
             ref={accountButton}
+            id="workspace-account-button"
             onClick={() => {
               setIsNotifOpen(false);
               setIsCreateMenuOpen(false);
@@ -527,6 +542,14 @@ export const Topbar: React.FC<TopbarProps> = ({
                   </span>
                 </div>
                 <div className="py-1 space-y-0.5">
+                  {onToggleWorkspaceTabs && <button type="button" className="workspace-popover-item min-[420px]:hidden"
+                    aria-expanded={mobileWorkspaceTabsOpen} aria-controls="workspace-records" onClick={() => {
+                      setIsUserMenuOpen(false);
+                      onToggleWorkspaceTabs();
+                    }}>
+                    <Files className="size-4 text-slate-500" aria-hidden="true" />
+                    <span>تبويبات مساحة العمل</span>
+                  </button>}
                   {activeScreen && contextArticle[activeScreen] && RbacService.canOpenScreen(currentUser, 'help') && (
                     <button type="button" className="workspace-popover-item" onClick={() => {
                       setIsUserMenuOpen(false);

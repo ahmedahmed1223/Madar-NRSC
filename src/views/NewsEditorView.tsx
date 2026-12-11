@@ -819,17 +819,18 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const scheduleInvalid = pendingStatus === 'SCHEDULED' && (!scheduleAt || Date.parse(fromLocalInputValue(scheduleAt)) < Date.now());
 
   const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const statusSubmittingRef = useRef(false);
   const [workspaceClose, setWorkspaceClose] = useState<{ finish: () => void }>();
   const stayInWorkspace = useRef<HTMLButtonElement>(null);
   useImperativeHandle(recordWorkspace, () => ({
     prepareSwitch: () => {
-      if (savingRef.current || statusSubmitting || workspaceClose) return false;
+      if (savingRef.current || statusSubmittingRef.current || workspaceClose) return false;
       if (!isDirty || persistDraft()) return true;
       notify({ type: 'warning', title: 'تعذّر حفظ المسودة على الجهاز', message: 'احفظ تعديلات الخبر أو تجاهلها قبل تبديل التبويب.' });
       return false;
     },
     requestClose: finish => {
-      if (savingRef.current || statusSubmitting || workspaceClose) return;
+      if (savingRef.current || statusSubmittingRef.current || workspaceClose) return;
       if (isDirty || hasEmergencyDraft) setWorkspaceClose({ finish });
       else finish();
     },
@@ -848,10 +849,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     onCancel();
   }
   const handleConfirmStatus = async () => {
-    if (!newsItem?.id || !pendingStatus || statusSubmitting) return;
+    if (!newsItem?.id || !pendingStatus || statusSubmittingRef.current) return;
     if (needsComment && !statusComment.trim()) return;
     if (scheduleInvalid) return;
+    statusSubmittingRef.current = true;
     setStatusSubmitting(true);
+    let nextConfirmedReview: string | undefined;
     try {
       // Confirm the text save before changing its editorial status.
       let queued = false;
@@ -883,12 +886,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       setShowCommentModal(false);
       setStatusComment('');
       // Leave the editor to release its lock for the next colleague.
-      if (continueReview && nextReviewId && onNextReview && ['APPROVED', 'NEEDS_REVISION', 'REJECTED'].includes(pendingStatus)) onNextReview(nextReviewId);
+      if (continueReview && nextReviewId && onNextReview && ['APPROVED', 'NEEDS_REVISION', 'REJECTED'].includes(pendingStatus)) nextConfirmedReview = nextReviewId;
       else if (reviewing && continueReview && ['APPROVED', 'NEEDS_REVISION', 'REJECTED'].includes(pendingStatus)) onCancel();
       else if (['NEEDS_REVISION', 'UNDER_REVIEW', 'REJECTED'].includes(pendingStatus)) onCancel();
     } finally {
+      statusSubmittingRef.current = false;
       setStatusSubmitting(false);
     }
+    if (nextConfirmedReview) onNextReview?.(nextConfirmedReview);
   };
 
   /** Review bookkeeping (claim, release, quality pass, breaking request): written, then confirmed. */

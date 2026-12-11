@@ -116,6 +116,10 @@ test('workspace tabs reuse records, guard unsaved closing, and restore account-s
       await restored.goto('/');
       await enterWorkspace(restored);
       const restoredBar = restored.getByRole('navigation', { name: 'تبويبات مساحة العمل' });
+      await expect(restoredBar).toBeHidden();
+      await restored.getByRole('button', { name: /^الحساب / }).click();
+      await restored.getByRole('button', { name: 'تبويبات مساحة العمل', exact: true }).click();
+      await expect(restoredBar).toBeFocused();
       const restoredNews = restoredBar.getByRole('button', { name: latestTitle, exact: true });
       await expect(restoredNews).toBeVisible();
       await expect(restoredBar.getByRole('button', { name: taskTitle, exact: true })).toBeVisible();

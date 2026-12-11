@@ -81,7 +81,7 @@ test('edits self-created task details and corrects an old task with a server-aut
       await page.goto('/tasks/' + id);
       const modal = page.getByRole('dialog', { name });
       if (!await modal.isVisible()) {
-        await page.getByText(name, { exact: true }).filter({ visible: true }).first().click();
+        await page.locator('#app-main').getByRole('button', { name: 'التفاصيل والتسليم', exact: true }).click();
       }
       await expect(modal).toBeVisible();
       return modal;

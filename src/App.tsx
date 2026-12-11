@@ -152,6 +152,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [currentUser, setCurrentUser] = useState<User>(() => apiService.getCurrentUser());
   useChatPresenceHeartbeat(currentUser?.id, RbacService.canOpenScreen(currentUser, 'messages'));
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [mobileWorkspaceTabsOpen, setMobileWorkspaceTabsOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   // Shared across all workstations and enforced by the server.
@@ -1062,12 +1063,25 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screenAllowed, recentAuthorized, recentKind, recentId, workspaceScope]);
 
+  const toggleMobileWorkspaceTabs = () => {
+    const next = !mobileWorkspaceTabsOpen;
+    setMobileWorkspaceTabsOpen(next);
+    requestAnimationFrame(() => {
+      const trigger = document.getElementById('workspace-tabs-open');
+      const target = next ? document.getElementById('workspace-records')
+        : trigger?.getClientRects().length ? trigger : document.getElementById('workspace-account-button');
+      target?.focus();
+    });
+  };
   const activateWorkspaceRecord = async (ref: WorkspaceRecord) => {
     if (!canOpenWorkspaceRecord(ref) || activeRecordKey === workspaceRecordKey(ref)) return;
     if (recordEditor.current && !recordEditor.current.prepareSwitch()) return;
     const currentRoute = routePathRef.current;
     const path = `/${ref.kind === 'news' ? 'news' : 'tasks'}/${encodeURIComponent(ref.id)}`;
-    const result = await workspace.open(ref, () => routePathRef.current === currentRoute, () => openLinkRef.current(path));
+    const result = await workspace.open(ref, () => routePathRef.current === currentRoute, () => {
+      setMobileWorkspaceTabsOpen(false);
+      openLinkRef.current(path);
+    });
     if (result === 'unavailable') {
       workspace.close(ref);
       addToast({ type: 'warning', title: 'السجل غير متاح الآن', message: 'قد يكون حُذف أو تغيّرت صلاحية الوصول إليه.' });
@@ -1185,10 +1199,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             onCreateTask={() => openCreate('tasks')}
             onCreateCard={() => openCreate('cards')}
             notesSlotRef={setNotesToolbarSlot}
+            mobileWorkspaceTabsOpen={mobileWorkspaceTabsOpen}
+            onToggleWorkspaceTabs={showWorkspaceTabs ? toggleMobileWorkspaceTabs : undefined}
           />
 
           {showWorkspaceTabs && <WorkspaceRecordTabs
             records={visibleWorkspaceRecords} active={activeRecordKey}
+            mobileOpen={mobileWorkspaceTabsOpen} onToggleMobile={toggleMobileWorkspaceTabs}
             checking={workspace.records.length > 0 && !workspace.names && dataStore.syncState().browserOnline}
             onOpen={ref => void activateWorkspaceRecord(ref)} onClose={ref => void closeWorkspaceRecord(ref)}
             onNews={canOpenWorkspaceNews && activeNav !== 'news' ? () => openLink('/news') : undefined}

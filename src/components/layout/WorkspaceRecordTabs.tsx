@@ -3,23 +3,27 @@ import { workspaceRecordKey, type WorkspaceRecord } from '../../services/workspa
 
 type VisibleRecord = WorkspaceRecord & { title: string; draft?: boolean };
 
-export function WorkspaceRecordTabs({ records, active, checking, onOpen, onClose, onNews, onTasks }: {
+export function WorkspaceRecordTabs({ records, active, checking, mobileOpen, onToggleMobile, onOpen, onClose, onNews, onTasks }: {
   records: VisibleRecord[];
   active?: string;
   checking: boolean;
+  mobileOpen: boolean;
+  onToggleMobile: () => void;
   onOpen: (ref: WorkspaceRecord) => void;
   onClose: (ref: WorkspaceRecord) => void;
   onNews?: () => void;
   onTasks?: () => void;
 }) {
   return (
-    <nav aria-label="تبويبات مساحة العمل" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-300 bg-slate-100 px-4 py-1.5 sm:px-6">
-      <div className="flex shrink-0 items-center gap-2 text-sm font-bold text-slate-800">
+    <nav id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
+      className={(mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'}
+      onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm">
         <Files className="size-4 text-blue-700" aria-hidden="true" />
-        تبويبات مساحة العمل
+        <span className={records.length ? 'sr-only sm:not-sr-only' : ''}>تبويبات مساحة العمل</span>
       </div>
       {records.length ? (
-        <ul className="flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto pb-1 sm:basis-0 sm:flex-1">
+        <ul className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
           {records.map(ref => {
             const id = workspaceRecordKey(ref);
             const selected = active === id;
@@ -41,12 +45,22 @@ export function WorkspaceRecordTabs({ records, active, checking, onOpen, onClose
           })}
         </ul>
       ) : (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-slate-700">
-          <span role="status">{checking ? 'جارٍ التحقق من التبويبات المحفوظة…' : 'تظهر هنا الأخبار والمهام التي تفتحها.'}</span>
-          {onNews && <button type="button" className="min-h-11 px-1 font-semibold text-blue-700 hover:underline" onClick={onNews}>فتح الأخبار</button>}
-          {onTasks && <button type="button" className="min-h-11 px-1 font-semibold text-blue-700 hover:underline" onClick={onTasks}>فتح المهام</button>}
+        <div className="flex min-w-0 items-center gap-2 text-xs text-slate-700 sm:text-sm">
+          <span role="status" className="sr-only lg:not-sr-only">{checking ? 'جارٍ التحقق من التبويبات المحفوظة…' : 'تظهر هنا الأخبار والمهام التي تفتحها.'}</span>
+          {onNews && <button type="button" aria-label="فتح الأخبار" title="فتح الأخبار" onClick={onNews}
+            className="inline-flex size-11 shrink-0 items-center justify-center gap-1 rounded-lg text-blue-700 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600 sm:w-auto sm:px-2">
+            <Newspaper size={16} aria-hidden="true" /><span className="hidden sm:inline">الأخبار</span>
+          </button>}
+          {onTasks && <button type="button" aria-label="فتح المهام" title="فتح المهام" onClick={onTasks}
+            className="inline-flex size-11 shrink-0 items-center justify-center gap-1 rounded-lg text-blue-700 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600 sm:w-auto sm:px-2">
+            <ClipboardList size={16} aria-hidden="true" /><span className="hidden sm:inline">المهام</span>
+          </button>}
         </div>
       )}
+      {mobileOpen && <button type="button" onClick={onToggleMobile} aria-label="طي تبويبات مساحة العمل" title="طي التبويبات"
+        className="ms-auto grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-blue-600 sm:[@media(min-height:500px)]:hidden">
+        <X size={16} aria-hidden="true" />
+      </button>}
     </nav>
   );
 }
