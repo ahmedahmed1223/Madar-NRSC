@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch } from '../../services/http';
+import { createCopilotCaller } from '../../services/copilot';
 import { Modal } from '../common/Modal';
 import { AiEditComparison } from '../editor/AiEditComparison';
 
@@ -15,6 +15,7 @@ export function CardBriefReview({ title, script, onClose, onUse }: { title: stri
   const [error, setError] = useState('');
   const [review, setReview] = useState<{ before: string; result: Brief } | null>(null);
   const request = useRef<AbortController | null>(null);
+  const [callCopilot] = useState(createCopilotCaller);
   useEffect(() => () => request.current?.abort(), []);
 
   const generate = async () => {
@@ -25,10 +26,9 @@ export function CardBriefReview({ title, script, onClose, onUse }: { title: stri
     setError('');
     setReview(null);
     try {
-      const { data } = await apiFetch<{ data: Brief }>('/api/v1/ai/copilot', {
-        method: 'POST', signal: controller.signal,
-        json: { mode: 'BRIEF', title: sharedTitle.trim(), content: source.trim() },
-      });
+      const { data } = await callCopilot<{ data: Brief }>(
+        { mode: 'BRIEF', title: sharedTitle.trim(), content: source.trim() }, controller.signal,
+      );
       if (controller.signal.aborted) return;
       if (!data.brief.trim()) throw new Error('لم يُرجع المساعد نصاً صالحاً للمراجعة.');
       setReview({ before: script, result: data });
@@ -47,7 +47,7 @@ export function CardBriefReview({ title, script, onClose, onUse }: { title: stri
         onChange={event => { setSharedTitle(event.target.value); setAllowed(false); setReview(null); }} /></label>
       <label className="block text-sm font-bold">المعلومات المسموح بمشاركتها<textarea className={field} value={source} rows={4} maxLength={8000} disabled={busy}
         onChange={event => { setSource(event.target.value); setAllowed(false); setReview(null); }} /></label>
-      <p className="text-sm text-slate-600">يرسل مدار الحقلين أعلاه إلى المزوّد الافتراضي الذي حدده مدير النظام. اختر المعلومات التي يمكنك مشاركتها.</p>
+      <p className="text-sm text-slate-600">يرسل مدار الحقلين أعلاه إلى المزوّد المحدّد لهذه الوظيفة في إعدادات النظام. اختر المعلومات التي يمكنك مشاركتها.</p>
       <label className="flex min-h-11 items-center gap-2 text-sm font-bold">
         <input type="checkbox" checked={allowed} disabled={busy} className="size-4 accent-blue-700"
           onChange={event => { setAllowed(event.target.checked); setReview(null); }} /> أوافق على إرسال النص المحدد إلى المزوّد

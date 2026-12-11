@@ -1,6 +1,8 @@
 import { DurableJobs, type JobLane } from './src/server/durableJobs';
 import { DatabaseMaintenanceBusy } from './src/server/databaseMaintenance';
 import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
+import { runAiUsageExportSchedules } from './src/server/aiUsageExportSchedule';
+import { effectiveAiServiceConfig } from './src/server/aiServicePreferences';
 import type { ScheduledWork } from './src/server/postgres/businessCommands';
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
@@ -28,7 +30,7 @@ import { runStorageSync } from './src/server/storage';
 import { pollMediaDestinations } from './src/server/mediaDestinations';
 
 /** Periodic jobs as the administrator's overview names them. */
-const JOBS = { publish: 'النشر المجدول', bulletins: 'إنشاء النشرات المجدولة', housekeeping: 'التنظيف الدوري', wires: 'جلب البرقيات', delivery: 'إرسال التنبيهات', backup: 'النسخ الاحتياطي', storage: 'نسخ الملفات إلى التخزين' };
+const JOBS = { publish: 'النشر المجدول', bulletins: 'إنشاء النشرات المجدولة', housekeeping: 'التنظيف الدوري', aiUsageRetention: 'تنظيف سجل استخدام المساعد', wires: 'جلب البرقيات', delivery: 'إرسال التنبيهات', backup: 'النسخ الاحتياطي', storage: 'نسخ الملفات إلى التخزين' };
 
 async function main() {
   const config = loadConfig();
@@ -154,6 +156,29 @@ async function main() {
     job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
   });
   timers.push(setInterval(housekeeping, 60 * 60 * 1000));
+  {
+    registerJob(JOBS.aiUsageRetention, 60);
+    const retention = periodicJob('ai-usage-retention', JOBS.aiUsageRetention, () =>
+      runScheduledWrites(db, { job: 'aiUsageRetention', retentionDays: config.aiUsageRetentionDays,
+        now: Date.now(), batchSize: 250 }));
+    timers.push(setInterval(retention, 60 * 60 * 1000));
+    timers.push(setTimeout(retention, 5_000).unref());
+  }
+  {
+    const name = 'تنبيهات ميزانية الذكاء الاصطناعي';
+    registerJob(name, 5);
+    const budgetAlerts = periodicJob('ai-budget-alerts', name, () => runScheduledWrites(db, { job: 'aiBudgetAlerts', now: Date.now() }));
+    timers.push(setInterval(budgetAlerts, 5 * 60_000));
+    timers.push(setTimeout(budgetAlerts, 5_000).unref());
+  }
+  {
+    const name = 'تصدير تقارير المساعد المجدولة';
+    registerJob(name, 5);
+    const exportEnabled = () => effectiveAiServiceConfig(db, config).config.aiAdminUsageReportEnabled;
+    const exportUsage = periodicJob('ai-usage-export', name, async () => exportEnabled() ? runAiUsageExportSchedules(db, Date.now(), exportEnabled) : 0);
+    timers.push(setInterval(exportUsage, 5 * 60_000));
+    timers.push(setTimeout(exportUsage, 5_000).unref());
+  }
   // Agency wire feeds.
   if (config.wires.pollMinutes > 0) {
     registerJob(JOBS.wires, config.wires.pollMinutes);

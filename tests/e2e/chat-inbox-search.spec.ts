@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
+import { dmChannel } from '../../src/shared/chat';
 
 test('mobile messaging organizes a conversation privately and searches its shared content', async ({ browser }, testInfo) => {
   const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
@@ -109,6 +110,85 @@ test('mobile messaging organizes a conversation privately and searches its share
     expect(errors).toEqual([]);
   } finally {
     await close();
+  }
+});
+
+test('opens exact archived-window notifications and supports private pins, reactions and stickers', async ({ browser }, testInfo) => {
+  const sender = await signIn(browser, 'editor@akhbar.tv');
+  let recipient: Awaited<ReturnType<typeof signIn>> | undefined;
+  try {
+    const senderId = (await (await sender.page.request.get('/api/v1/auth/me')).json()).user.id;
+    const { collections } = await (await sender.page.request.get('/api/v1/data')).json();
+    const recipientId = collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv')?.id;
+    expect(recipientId).toBeTruthy();
+    const channel = dmChannel(senderId, recipientId);
+    const prefix = 'msg-exact-' + Date.now();
+    const ids = ['first', 'second', 'recent'].map(suffix => prefix + '-' + suffix);
+    const old = new Set(ids.slice(0, 2));
+    const labels = ['الرسالة المحفوظة من المناوبة الأولى', 'رسالة التنبيه القديمة الثانية', 'أحدث رسالة في هذه المحادثة'];
+    const response = await sender.page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: ids.map((id, index) => ({
+        c: 'messages', op: 'upsert', id, d: { channel, text: labels[index], isUrgent: index === 1 },
+      })) },
+    });
+    expect((await response.json()).results.every((row: { ok: boolean }) => row.ok)).toBe(true);
+    // Install the smaller local window before boot so the real notification route can find older messages.
+    recipient = await signIn(browser, 'reporter@akhbar.tv', {
+      viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+      beforeNavigate: async page => {
+        await page.route('**/api/v1/data', async route => {
+          const response = await route.fetch();
+          const body = await response.json();
+          if (response.ok()) body.collections.messages = body.collections.messages.filter((row: { id: string }) => !old.has(row.id));
+          await route.fulfill({ response, json: body });
+        });
+      },
+    });
+    const page = recipient.page;
+    await page.getByRole('button', { name: /المحادثة الداخلية.*رسالة جديدة/ }).click();
+    await expect(page).toHaveURL(new RegExp('/entry/' + ids[2] + '$'));
+    await expect(page.locator('[data-chat-message="' + ids[2] + '"]')).toHaveClass(/outline-blue/);
+
+    const entryResponse = page.waitForResponse(http => http.url().includes('/api/v1/chat/entry/' + ids[0]) && http.request().method() === 'GET');
+    await page.getByRole('button', { name: /^الإشعارات/ }).click();
+    const notice = page.getByRole('listitem').filter({ hasText: labels[0] });
+    await notice.getByRole('button', { name: /رسالة من/ }).click();
+    expect((await entryResponse).ok()).toBe(true);
+    const first = page.locator('[data-chat-message="' + ids[0] + '"]');
+    await expect(first).toBeVisible();
+    await expect(first).toHaveClass(/outline-blue/);
+
+    // A different saved notification in the same thread still opens its exact earlier message.
+    const nextOld = page.waitForResponse(http => http.url().includes('/api/v1/chat/entry/' + ids[1]) && http.request().method() === 'GET');
+    await page.getByRole('button', { name: /^الإشعارات/ }).click();
+    await page.getByRole('listitem').filter({ hasText: labels[1] }).getByRole('button', { name: /رسالة.*من/ }).click();
+    await expect(page).toHaveURL(new RegExp('/entry/' + ids[1] + '$'));
+    expect((await nextOld).ok()).toBe(true);
+    const second = page.locator('[data-chat-message="' + ids[1] + '"]');
+    await second.getByRole('button', { name: 'إضافة تفاعل' }).click();
+    await second.getByRole('button', { name: 'إعجاب', exact: true }).click();
+    await expect(second.getByRole('button', { name: /إعجاب/ })).toHaveAttribute('aria-pressed', 'true');
+    await second.getByRole('button', { name: 'تثبيت الرسالة', exact: true }).click();
+    await expect(page.getByRole('button', { name: labels[1], exact: true })).toBeVisible();
+
+    const composer = page.getByLabel('نص الرسالة');
+    await composer.fill('مسودة تبقى أثناء إرسال الملصق');
+    await page.getByLabel('مرفقات الرسالة', { exact: true }).click();
+    await page.getByRole('button', { name: 'الملصقات', exact: true }).click();
+    await page.getByRole('button', { name: 'إرسال ملصق وصلت', exact: true }).click();
+    await expect(composer).toHaveValue('مسودة تبقى أثناء إرسال الملصق');
+    await expect(page.getByRole('log').getByText('وصلت', { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('message-actions-mobile.png'), animations: 'disabled' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: testInfo.outputPath('message-actions-desktop.png'), animations: 'disabled' });
+    await page.getByRole('button', { name: 'إلغاء التثبيت', exact: true }).click();
+    await expect(page.getByRole('button', { name: labels[1], exact: true })).toHaveCount(0);
+    expect(recipient.errors).toEqual([]);
+  } finally {
+    await recipient?.close();
+    await sender.close();
   }
 });
 

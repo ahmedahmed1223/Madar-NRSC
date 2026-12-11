@@ -13,6 +13,7 @@ import {
   Plus,
   ChevronDown,
   FileText,
+  Files,
   Tv,
   Video,
   CheckSquare,
@@ -40,6 +41,9 @@ import { RbacService } from '../../services/rbacService';
 import { groupNotifications, isNotificationSnoozed, notificationInboxPath } from '../../shared/notificationInbox';
 import { requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
+import { useLiveData } from '../../hooks/useLiveData';
+import { canonicalMessageChannel, messageEntryPath, parseChannel } from '../../shared/chat';
+import { parsePath } from '../../services/router';
 
 const EMPTY_NOTIFICATIONS: AppNotification[] = [];
 
@@ -76,6 +80,8 @@ interface TopbarProps {
   isLiveLockActive?: boolean;
   onToggleLiveLock?: () => void;
   notesSlotRef?: React.Ref<HTMLDivElement>;
+  mobileWorkspaceTabsOpen?: boolean;
+  onToggleWorkspaceTabs?: () => void;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -99,6 +105,8 @@ export const Topbar: React.FC<TopbarProps> = ({
   isLiveLockActive = false,
   onToggleLiveLock = () => {},
   notesSlotRef,
+  mobileWorkspaceTabsOpen = false,
+  onToggleWorkspaceTabs,
 }) => {
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -184,6 +192,23 @@ export const Topbar: React.FC<TopbarProps> = ({
   // Floating menus close on Esc and whenever the screen changes.
   const [chat, setChat] = useState(intercomState.last || { open: false, unread: 0 });
   useEffect(() => intercomState.on(setChat), []);
+  const chatVersion = useLiveData(['messages', 'chatReads', 'conversations']);
+  const chatSummary = useMemo(() => {
+    const seen = ApiService.getChatReads()?.seen ?? {};
+    const groups = new Set(ApiService.getConversations().map(group => group.id));
+    const unread = ApiService.getMessages().filter(message => {
+      if (message.userId === userId || !message.timestamp || message.removedAt) return false;
+      const channel = canonicalMessageChannel(message.channel);
+      const parsed = parseChannel(channel);
+      return (parsed?.kind !== 'group' || groups.has(parsed.id)) && message.timestamp > (seen[channel] || '');
+    });
+    const last = unread.reduce<(typeof unread)[number] | undefined>((latest, message) =>
+      !latest || (message.timestamp ?? '') >= (latest.timestamp ?? '') ? message : latest, undefined);
+    return { count: unread.length, last, groups };
+  }, [userId, chatVersion]);
+  const chatNotices = notifications.filter(notice => !notice.isRead &&
+    (notice.category === 'message' || notice.category === 'channel-message') && !isNotificationSnoozed(notice, entries, now));
+  const chatUnread = Math.max(chatSummary.count, chatNotices.length);
   useEffect(() => {
     const closeAll = () => {
       setIsNotifOpen(false);
@@ -299,6 +324,15 @@ export const Topbar: React.FC<TopbarProps> = ({
           <Search className="w-4 h-4" />
         </button>
 
+        {onToggleWorkspaceTabs && (
+          <button id="workspace-tabs-open" type="button" onClick={onToggleWorkspaceTabs}
+            className="workspace-icon-button hidden min-[420px]:max-sm:inline-grid sm:[@media(max-height:499px)]:inline-grid"
+            aria-label="تبويبات مساحة العمل" title="تبويبات مساحة العمل"
+            aria-controls="workspace-records" aria-expanded={mobileWorkspaceTabsOpen}>
+            <Files size={17} aria-hidden="true" />
+          </button>
+        )}
+
         {/* Global Search Button (Desktop) */}
         <button
           type="button"
@@ -367,18 +401,37 @@ export const Topbar: React.FC<TopbarProps> = ({
           type="button"
           onClick={event => {
             setIsNotifOpen(false);
+            const newest = chatSummary.last;
+            const notice = [...chatNotices].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).find(item => {
+              const path = pathFor(item);
+              if (!path) return false;
+              const route = parsePath(path);
+              const channel = route.id?.split('/entry/')[0];
+              const parsed = parseChannel(channel);
+              return route.view === 'messages' && (parsed?.kind !== 'group' || chatSummary.groups.has(parsed.id));
+            });
+            const noticePath = notice && pathFor(notice);
+            const target = newest && (!noticePath || (newest.timestamp ?? '') >= (notice?.createdAt ?? ''))
+              ? messageEntryPath(canonicalMessageChannel(newest.channel), newest.id)
+              : noticePath;
+            if (target && onNavigate) {
+              intercomCommand.emit('close');
+              if (noticePath === target && notice && !requiresNotificationAcknowledgment(notice)) ApiService.markNotificationRead(notice.id);
+              onNavigate(target);
+              return;
+            }
             intercomCommand.emit({ action: 'toggle', opener: event.currentTarget });
           }}
-          aria-label={chat.unread > 0 ? `المحادثة الداخلية (${chat.unread} رسالة جديدة)` : 'المحادثة الداخلية'}
+          aria-label={chatUnread > 0 ? `المحادثة الداخلية (${chatUnread} رسالة جديدة)` : 'المحادثة الداخلية'}
           aria-expanded={chat.open}
-          title="المحادثة الداخلية بين الأقسام"
+          title={chatUnread ? 'فتح أحدث رسالة غير مقروءة' : 'المحادثة الداخلية بين الأقسام'}
           className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 sm:px-2 rounded-lg transition-colors relative ${chat.open ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:text-slate-800 hover:bg-slate-100'}`}
         >
           <MessageSquare className="w-5 h-5" />
           <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">محادثة الأقسام</span>
-          {chat.unread > 0 && (
+          {chatUnread > 0 && (
             <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 bg-blue-600 text-white rounded-full text-3xs leading-4 text-center font-bold tabular-nums">
-              {chat.unread > 9 ? '9+' : chat.unread}
+              {chatUnread > 9 ? '9+' : chatUnread}
             </span>
           )}
         </button>}
@@ -450,6 +503,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           <button
             type="button"
             ref={accountButton}
+            id="workspace-account-button"
             onClick={() => {
               setIsNotifOpen(false);
               setIsCreateMenuOpen(false);
@@ -488,6 +542,14 @@ export const Topbar: React.FC<TopbarProps> = ({
                   </span>
                 </div>
                 <div className="py-1 space-y-0.5">
+                  {onToggleWorkspaceTabs && <button type="button" className="workspace-popover-item min-[420px]:hidden"
+                    aria-expanded={mobileWorkspaceTabsOpen} aria-controls="workspace-records" onClick={() => {
+                      setIsUserMenuOpen(false);
+                      onToggleWorkspaceTabs();
+                    }}>
+                    <Files className="size-4 text-slate-500" aria-hidden="true" />
+                    <span>تبويبات مساحة العمل</span>
+                  </button>}
                   {activeScreen && contextArticle[activeScreen] && RbacService.canOpenScreen(currentUser, 'help') && (
                     <button type="button" className="workspace-popover-item" onClick={() => {
                       setIsUserMenuOpen(false);

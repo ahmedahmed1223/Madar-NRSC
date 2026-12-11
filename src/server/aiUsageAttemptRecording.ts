@@ -1,9 +1,10 @@
+import { estimateAiUsageCost, type AiTokenTariff } from './aiUsagePricing';
 import { aiUsageRequestScope, type AiUsageAttempt, canonicalAiUsageAttempt } from './aiUsageRollup';
 
 type AttemptIdentity = Pick<AiUsageAttempt,
   'requestId' | 'attemptId' | 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId'> & { databaseId: string };
-/** Supplied only by a future canonical gateway, from a live actor and its exact reservation. */
-export type AiAttemptAdmission = AttemptIdentity & { active: boolean };
+/** Supplied by a trusted writer from a live actor and the exact attempt. */
+export type AiAttemptAdmission = AttemptIdentity & { active: boolean; pricing?: AiTokenTariff };
 type FactCandidate = AiUsageAttempt & { databaseId: string };
 type Outcome = { kind: 'unavailable' | 'recorded' | 'duplicate' | 'conflict' };
 
@@ -24,9 +25,9 @@ const databaseIdPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 const identityFields = ['requestId', 'attemptId', 'actorId', 'stationId', 'departmentId', 'provider', 'modelId'] as const;
 
 /**
- * Dormant immutable meter transaction. Tables are provisioned only by a separate
- * reviewed schema installer (currently synthetic fixtures); no route, provider,
- * retention, quota or migration is mounted. The identities must be app-generated.
+ * Record a terminal fact atomically. The live Copilot first reserves a fact and
+ * uses the database's one-time settlement operation. This entry point handles
+ * sources that already have a terminal fact. Identities must be app-generated.
  */
 export async function recordAiUsageAttempt(
   store: AiAttemptDatabase,
@@ -40,7 +41,8 @@ export async function recordAiUsageAttempt(
   const row = canonicalAiUsageAttempt(candidate);
   if (!row) return unavailable;
   const scope = aiUsageRequestScope(row);
-  const text = JSON.stringify(row); // Whitelisted, canonical fields only; money stays text.
+  const fact = { ...row, cost: estimateAiUsageCost(row, admission.pricing) };
+  const text = JSON.stringify(fact); // Whitelisted, canonical fields only; money stays text.
   try {
     return await store.transaction(async tx => {
       if (await tx.pinDatabaseId() !== databaseId) throw unavailable;
@@ -48,8 +50,8 @@ export async function recordAiUsageAttempt(
       const [request] = await tx.query('SELECT scope FROM ai_usage_request_scopes WHERE request_id = ?', [row.requestId]);
       if (request?.scope !== scope) throw unavailable;
       const inserted = await tx.query(
-        'INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact) VALUES (?, ?, ?) ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id',
-        [row.attemptId, row.requestId, text],
+        'INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, occurred_at) VALUES (?, ?, ?, ?) ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id',
+        [row.attemptId, row.requestId, text, row.at],
       );
       if (inserted[0]?.attempt_id === row.attemptId) return { kind: 'recorded' };
       const [previous] = await tx.query('SELECT request_id, fact FROM ai_usage_attempt_facts WHERE attempt_id = ?', [row.attemptId]);

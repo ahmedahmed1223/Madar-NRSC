@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
 import { buildAuthContext, currentBusinessActor, loadRoles, requirePermission } from './auth';
-import { ALL_STORAGE_STATIONS, storageDestinationServesStation, storageOf } from '../shared/storage';
+import { ALL_STORAGE_STATIONS, storageDestinationServesStation, storageOf, usesDatedDestinationFolder } from '../shared/storage';
 import { requireModule } from './moduleAccess';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { departmentsOf, departmentStationIds, findDepartmentId, type Department } from '../shared/departments';
@@ -11,12 +11,12 @@ import type { NewsroomDatabase } from './db';
 import type { ResumableDestination } from './resumableUploads';
 import { MEDIA_FILE_URL_PREFIX, receiveUpload, UploadError } from './uploads';
 import type { AppConfig } from './config';
-import { dropboxCredentials, dropboxDayFolder, mediaUploadPersistence, mimeForName } from './storage';
+import { dropboxCredentials, cloudUploadDayFolder, mediaUploadPersistence, mimeForName } from './storage';
 import { createMissingNativeDropboxRoot } from './nativeMediaDestination';
 import { commitManagedMedia, managedPaths, mediaDestinationPlace, relocateManagedPaths } from './managedMediaDestination';
 import {
   accessibleDestinations, allMediaDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, isDestinationOperation, repairDriveDestinationRoot, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
-  requireDestination, replaceUploadDefault, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient, type MediaDestination,
+  prepareDestinationUploadFolder, requireDestination, resolveDestinationUploadStation, replaceUploadDefault, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient, type MediaDestination,
 } from './mediaDestinations';
 
 type Audit = (actor: Pick<User, 'id' | 'fullName' | 'role'>, action: string, entity: string,
@@ -47,6 +47,9 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
     if (destinationBinding(destination) !== choice.binding) {
       throw new UploadError(409, 'تغيّرت وجهة الرفع. ابدأ رفع الملف إلى الوجهة الجديدة.');
     }
+    if (choice.stationId !== undefined && resolveDestinationUploadStation(db, auth, destination) !== choice.stationId) {
+      throw new UploadError(409, 'تغيّرت محطة الرفع. ابدأ رفع الملف إلى وجهة المحطة الحالية.');
+    }
     return { destination, auth };
   };
   return {
@@ -57,20 +60,24 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       const binding = destinationBinding(d);
       if (choice.binding !== undefined && choice.binding !== binding) throw new UploadError(409, 'تغيّرت وجهة التخزين بعد اختيارها. راجع إعدادها قبل الرفع.');
       const requestedFolder = destinationPath(choice?.folder);
-      let folder = requestedFolder;
-      if (!folder && d.provider === 'dropbox' && (req.body.clientUploadId || req.body.registerInLibrary === true || req.body.registerInLibrary === 'catalog')) {
-        const station = d.stationId === ALL_STORAGE_STATIONS ? req.auth!.user.stationId : d.stationId;
-        folder = dropboxDayFolder(db, d.root, station);
-      }
-      return { id: d.id, folder, binding, ...(folder !== requestedFolder && { requestedFolder }) };
+      const libraryUpload = req.body.clientUploadId || req.body.registerInLibrary === true || req.body.registerInLibrary === 'catalog';
+      if (!libraryUpload || !usesDatedDestinationFolder(d.provider, requestedFolder)) return { id: d.id, folder: requestedFolder, binding };
+      const stationId = resolveDestinationUploadStation(db, req.auth!, d);
+      if (!stationId) throw new UploadError(403, 'لا توجد محطة متاحة للرفع إلى هذه الوجهة.');
+      return { id: d.id, folder: cloudUploadDayFolder(db, d.root, stationId), binding, requestedFolder, stationId };
     },
     authorize: authorizedDestination,
     async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string, registerInLibrary: boolean) {
-      const { destination: d, auth } = authorizedDestination(choice, req);
+      let { destination: d, auth } = authorizedDestination(choice, req);
+      if (choice.requestedFolder === '' && choice.folder && usesDatedDestinationFolder(d.provider, choice.requestedFolder)) {
+        await prepareDestinationUploadFolder(d, choice.folder, db);
+        ({ destination: d, auth } = authorizedDestination(choice, req));
+      }
       const name = await (registerInLibrary ? commitManagedMedia(db, d, choice.folder, localFile, record)
         : uploadToDestination(d, choice.folder, localFile, record.originalName, db));
       audit(auth.user, 'STORAGE_FILE_UPLOAD', destinationAuditEntity, d.id, 'INFO', activityName(choice.folder, name), req.ip);
-      return { stationId: d.stationId === ALL_STORAGE_STATIONS ? auth.user.stationId : d.stationId, url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
+      const stationId = choice.stationId ?? (d.stationId === ALL_STORAGE_STATIONS ? auth.user.stationId : d.stationId);
+      return { stationId, url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
     },
   };
 }

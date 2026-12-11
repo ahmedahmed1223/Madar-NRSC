@@ -2,8 +2,10 @@ import { createPortal } from 'react-dom';
 import { Modal } from '../common/Modal';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { ChatSearchPanel } from './ChatSearchPanel';
+import { MessageReactions, StickerArt, StickerPicker } from './MessageExpressions';
+import { useChatEntry } from '../../hooks/useChatEntry';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowRight, BellRing, Bookmark, Check, CheckSquare, Clock3, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, BellRing, Bookmark, Check, CheckSquare, Clock3, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, Sticker, X } from 'lucide-react';
 import type { User } from '../../types';
 import type { ChatPresence } from '../../shared/chatPresence';
 import { chatTextParts } from '../../shared/chatSearch';
@@ -19,10 +21,11 @@ import { appLocale, formatDay, zoneOptions } from '../../shared/dateFormat';
 import { matchesQuery } from '../../shared/search';
 import { clearSentMessageDraft, messagePosition, queueMessageTask, rememberMessagePosition, scrollToMessage } from '../../services/messageWorkspace';
 import { dataStore } from '../../services/dataStore';
+import { confirmDialog } from '../../services/dialogs';
 import { MessageActionsDialog } from './MessageActionsDialog';
 import {
   CHAT_REF_KINDS, CHAT_UPLOAD_TYPES, MAX_ATTACHMENTS, MAX_MESSAGE_CHARS,
-  chatFileUrl, chatRefLink, isPrivateChannel, publicMessageOrigin, type ChatAttachment, type ChatMessage,
+  chatFileUrl, chatRefLink, chatStickerLabel, isChatSticker, isPrivateChannel, messageChangeMinutes, messageEntryPath, publicMessageOrigin, type ChatAttachment, type ChatMessage, type ChatSticker,
   type ChatRef, type Conversation,
 } from '../../shared/chat';
 
@@ -124,15 +127,22 @@ interface Pending {
 
 export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUser, userById, messages, seen, draft, onDraft, onBack, onOpenLink, onGroupSettings, focusMessageId, inboxActions, savedMessages, onToggleSaved, savingInbox, presence }) => {
   const pin = usePinnedAnnouncement(thread.channel);
-  const canPin = canPinAnnouncement(thread.channel, currentUser.id, departmentsOf(apiService.getSettings()),
-    RbacService.hasPermission(currentUser, 'tasks.intercom_broadcast') || RbacService.hasPermission(currentUser, 'system.settings'));
+  const canPin = thread.kind === 'dm' || (thread.kind === 'group'
+    ? group?.ownerId === currentUser.id || group?.adminIds?.includes(currentUser.id)
+    : canPinAnnouncement(thread.channel, currentUser.id, departmentsOf(apiService.getSettings()),
+      RbacService.hasPermission(currentUser, 'tasks.intercom_broadcast') || RbacService.hasPermission(currentUser, 'system.settings')));
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState('');
   const updatePin = async (messageId: string, remove: boolean) => {
+    if (!remove && pin && pin.messageId !== messageId && !await confirmDialog({
+      title: 'استبدال الرسالة المثبّتة',
+      message: 'ستظهر الرسالة الجديدة أعلى المحادثة بدل الرسالة الحالية.',
+      confirmLabel: 'استبدال التثبيت',
+    })) return;
     setPinBusy(true);
     setPinError('');
     try { await changeAnnouncementPin(thread.channel, messageId, remove); }
-    catch (error) { setPinError(error instanceof Error ? error.message : 'تعذّر تحديث البلاغ المثبّت'); }
+    catch (error) { setPinError(error instanceof Error ? error.message : 'تعذّر تحديث الرسالة المثبّتة'); }
     finally { setPinBusy(false); }
   };
   const me = currentUser.id;
@@ -143,6 +153,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [ref, setRef] = useState<ChatRef | null>(null);
   const [refOpen, setRefOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [stickersOpen, setStickersOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<{ userName: string; excerpt: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sendStatus, setSendStatus] = useState('');
@@ -152,14 +163,23 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [actionMessage, setActionMessage] = useState<ChatMessage>();
   const [olderState, setOlderState] = useState<'idle' | 'loading' | 'done'>('idle');
   const [firstUnreadId] = useState(() => messages.find(message => message.channel === thread.channel
-    && message.userId !== me && !!message.timestamp && message.timestamp > (seen || ''))?.id);
+    && !message.removedAt && message.userId !== me && !!message.timestamp && message.timestamp > (seen || ''))?.id);
   const savedPosition = useRef(focusMessageId || messagePosition(me, thread.channel) || firstUnreadId);
   const [atLatest, setAtLatest] = useState(!savedPosition.current);
   const runningUploads = useRef(new Map<string, () => void>());
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const attachmentMenu = useRef<HTMLDetailsElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      const menu = attachmentMenu.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
   // With the keyboard open the conversation fits above it, and the newest message stays in view.
   const viewport = useThreadViewport(sectionRef, () =>
     requestAnimationFrame(() => {
@@ -169,13 +189,15 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   );
 
   const recent = useMemo(() => messages.filter((m) => m.channel === thread.channel), [messages, thread.channel]);
+  const loaded = recent.some(message => message.id === focusMessageId) || older.some(message => message.id === focusMessageId);
+  const entry = useChatEntry(thread.channel, focusMessageId, loaded);
   const shown = useMemo(() => {
-    const ids = new Set(recent.map((m) => m.id));
-    return [...older.filter((m) => !ids.has(m.id)), ...recent];
-  }, [older, recent]);
+    const rows = new Map([...entry.messages, ...older, ...recent].map(message => [message.id, message]));
+    return [...rows.values()].sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? '') || a.id.localeCompare(b.id));
+  }, [older, recent, entry.messages]);
   const newest = recent[recent.length - 1]?.timestamp;
   const waiting = atLatest ? 0 : recent.filter(message =>
-    message.userId !== me && !!message.timestamp && message.timestamp > (seen || '')).length;
+    !message.removedAt && message.userId !== me && !!message.timestamp && message.timestamp > (seen || '')).length;
   const focusAvailable = shown.some(message => message.id === focusMessageId);
   const canCreateTask = RbacService.hasPermission(currentUser, 'tasks.create_assign') && RbacService.canOpenScreen(currentUser, 'tasks');
 
@@ -190,6 +212,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     const list = listRef.current;
     if (!list || !savedPosition.current) return;
     if (scrollToMessage(list, savedPosition.current)) {
+      const opened = shown.find(message => message.id === focusMessageId);
+      if (opened?.timestamp) apiService.markChannelRead(thread.channel, opened.timestamp);
       const anchor = savedPosition.current === firstUnreadId ? list.querySelector('[data-chat-unread-start]') : null;
       if (anchor) list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top;
       savedPosition.current = undefined;
@@ -198,7 +222,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
       savedPosition.current = undefined;
       setAtLatest(true);
     }
-  }, [recent, shown, focusMessageId, firstUnreadId]);
+  }, [recent, shown, focusMessageId, firstUnreadId, thread.channel]);
 
   // Keep the reader's place when a new message arrives while they are reading older messages.
   useEffect(() => {
@@ -225,11 +249,11 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   };
 
   const loadOlder = async () => {
-    const first = shown[0]?.timestamp;
-    if (!first) return;
+    const first = shown[0];
+    if (!first?.timestamp) return;
     setOlderState('loading');
     try {
-      const rows = await apiService.loadOlderMessages(thread.channel, first);
+      const rows = await apiService.loadOlderMessages(thread.channel, first.timestamp, first.id);
       const list = listRef.current;
       const height = list?.scrollHeight || 0;
       setOlder((current) => [...rows, ...current]);
@@ -265,8 +289,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const ready = pending.filter((p) => p.attachment).map((p) => p.attachment!);
   const canSend = ready.length === pending.length && (!!text.trim() || ready.length > 0 || !!ref);
 
-  const send = async () => {
-    if (!canSend || sending) return;
+  const send = async (stickerId?: ChatSticker) => {
+    if ((!canSend && !stickerId) || sending) return;
     setSending(true);
     setError(null);
     setSendStatus('');
@@ -275,13 +299,16 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
       const outgoing = replyTo
         ? `> ${replyTo.userName}: ${replyTo.excerpt}\n${baseText}`.slice(0, MAX_MESSAGE_CHARS)
         : baseText;
-      const id = apiService.sendMessage(thread.channel, outgoing, urgent, { attachments: ready, ref: ref || undefined });
+      const id = apiService.sendMessage(thread.channel, stickerId ? '' : outgoing, urgent,
+        stickerId ? { stickerId } : { attachments: ready, ref: ref || undefined });
       const result = await dataStore.awaitWrite('messages', id);
       if (!result.ok && !result.pending) throw new Error(result.message || 'لم يؤكد الخادم إرسال الرسالة.');
-      clearSentMessageDraft(me, thread.channel, { text, urgent });
-      setPending([]);
-      setRef(null);
-      setReplyTo(null);
+      if (!stickerId) {
+        clearSentMessageDraft(me, thread.channel, { text, urgent });
+        setPending([]);
+        setRef(null);
+        setReplyTo(null);
+      }
       setSendStatus(result.ok ? 'أُرسلت الرسالة' : 'الرسالة محفوظة بانتظار المزامنة');
     } catch (err: any) {
       setError(err?.message || 'تعذر إرسال الرسالة');
@@ -290,6 +317,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     }
   };
 
+  const activeActionMessage = actionMessage && shown.find(message => message.id === actionMessage.id && !message.removedAt);
   const lastSeen = presence?.lastSeenAt ? new Date(presence.lastSeenAt) : undefined;
   const lastSeenLabel = lastSeen && Number.isFinite(lastSeen.getTime())
     ? new Intl.DateTimeFormat(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }).format(lastSeen)
@@ -346,8 +374,12 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           savedPosition.current = id;
           setAtLatest(false);
           if (listRef.current && scrollToMessage(listRef.current, id)) savedPosition.current = undefined;
+          else onOpenLink(messageEntryPath(thread.channel, id));
         }} />}
-      {focusMessageId && !focusAvailable && <p className="px-3 py-2 text-xs text-slate-600" role="status">الرسالة غير ظاهرة في الرسائل المحمّلة. يمكنك تحميل رسائل أقدم من القناة.</p>}
+      {focusMessageId && !focusAvailable && <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-1 text-xs text-slate-700">
+        <p role="status">{entry.error || 'جارٍ فتح الرسالة من السجل…'}</p>
+        {entry.error && <button type="button" className="min-h-11 shrink-0 px-2 font-semibold text-blue-800 hover:underline" onClick={entry.retry}>إعادة المحاولة</button>}
+      </div>}
 
       <div ref={listRef} role="log" aria-live={atLatest ? 'polite' : 'off'} aria-label="الرسائل" tabIndex={0}
         onScroll={(e) => {
@@ -364,7 +396,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             </button>
           </div>
         )}
-        {shown.length === 0 && <p className="text-center text-xs text-slate-500 py-10">لا رسائل بعد. اكتب أول رسالة.</p>}
+        {shown.length === 0 && !focusMessageId && <p className="text-center text-xs text-slate-500 py-10">لا رسائل بعد. اكتب أول رسالة.</p>}
         {shown.map((m) => {
           const mine = m.userId === me;
           const sendingLocal = dataStore.hasPendingWrite('messages', m.id);
@@ -376,13 +408,15 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               {newDay && day && (
                 <p className="mx-auto w-fit rounded-full border border-slate-200 bg-white px-3 py-1 text-center text-xs font-semibold text-slate-600">{formatDay(day)}</p>
               )}
-              {m.id === firstUnreadId && <p data-chat-unread-start className="flex items-center gap-3 py-1 text-center text-xs font-semibold text-blue-800 before:h-px before:flex-1 before:bg-blue-200 after:h-px after:flex-1 after:bg-blue-200">
+              {!m.removedAt && m.id === firstUnreadId && <p data-chat-unread-start className="flex items-center gap-3 py-1 text-center text-xs font-semibold text-blue-800 before:h-px before:flex-1 before:bg-blue-200 after:h-px after:flex-1 after:bg-blue-200">
                 بداية الرسائل الجديدة
               </p>}
-              <div data-chat-message={m.id} className={`flex ${mine ? 'justify-start' : 'justify-end'} ${m.id === focusMessageId ? 'rounded-lg outline-2 outline-blue-600 outline-offset-2' : ''}`}>
-                <div className={`min-w-0 max-w-[90%] sm:max-w-[min(78%,65ch)] rounded-xl px-3 py-2 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'}`}>
+              <div className={`flex ${mine ? 'justify-start' : 'justify-end'}`}>
+                <div data-chat-message={m.id} className={`min-w-0 max-w-[90%] sm:max-w-[min(78%,65ch)] rounded-xl px-3 py-2 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'} ${m.id === focusMessageId ? 'outline-2 outline-blue-600 outline-offset-2' : ''}`}>
                   {!mine && thread.kind !== 'dm' && <p className={'text-2xs font-bold ' + (m.isUrgent ? 'text-red-900' : 'text-slate-600')}>{m.userName}</p>}
+                  {m.removedAt ? <p className="text-sm italic">حُذفت الرسالة</p> : <>
                   {m.isUrgent && <span className={`inline-block px-1.5 py-0.5 rounded text-3xs font-bold ${mine ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>عاجل</span>}
+                  {isChatSticker(m.stickerId) && <StickerArt id={m.stickerId} />}
                   {m.text && <p dir="auto" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere] leading-6">
                     {chatTextParts(m.text).map((part, index) => part.href
                       ? <a key={index} href={part.href} dir="ltr" target="_blank" rel="noopener noreferrer"
@@ -423,8 +457,11 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       </a>
                     )
                   )}
+                  </>}
                   <div className="flex flex-wrap items-center gap-x-0.5">
                     <p className={`text-2xs tabular-nums ${mine ? 'text-white' : 'text-slate-500'}`}>{timeOnly(m.timestamp)}</p>
+                    {!m.removedAt && m.editedAt && <span title={timeOnly(m.editedAt)} className={'ms-1 text-2xs ' + (mine ? 'text-white' : 'text-slate-600')}>معدّلة</span>}
+                    {!m.removedAt && <>
                     {mine && <span className="inline-flex text-white" role="img"
                       title={sendingLocal ? 'بانتظار المزامنة' : 'وصلت إلى خادم مدار'}
                       aria-label={sendingLocal ? 'بانتظار المزامنة' : 'وصلت إلى خادم مدار'}>
@@ -435,7 +472,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       aria-label="رد" title="رد"
                       className={`inline-flex size-11 items-center justify-center rounded-md text-xs font-semibold pointer-fine:size-8 hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
                       onClick={() => {
-                        const excerpt = (m.text || m.ref?.title || m.attachments?.[0]?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+                        const excerpt = (m.text || chatStickerLabel(m.stickerId) || m.ref?.title || m.attachments?.[0]?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
                         setReplyTo({ userName: m.userName || 'زميل', excerpt: excerpt || 'رسالة' });
                         requestAnimationFrame(() => textareaRef.current?.focus());
                       }}
@@ -453,12 +490,14 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                     </button>}
                     {!sendingLocal && <button type="button" aria-label="إجراءات الرسالة" title="إجراءات الرسالة" className={actionClass(mine)}
                       onClick={() => setActionMessage(m)}><Ellipsis size={17} aria-hidden="true" /></button>}
-                    {canPin && pin?.messageId !== m.id && !sendingLocal && <button type="button" aria-label="تثبيت البلاغ" title="تثبيت البلاغ" disabled={pinBusy} className={actionClass(mine)}
+                    {canPin && pin?.messageId !== m.id && !sendingLocal && <button type="button" aria-label={thread.kind === 'channel' ? 'تثبيت البلاغ' : 'تثبيت الرسالة'} title={thread.kind === 'channel' ? 'تثبيت البلاغ' : 'تثبيت الرسالة'} disabled={pinBusy} className={actionClass(mine)}
                       onClick={() => void updatePin(m.id, false)}><Pin size={16} aria-hidden="true" /></button>}
                     {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !sendingLocal && <button type="button" aria-label="إنشاء مهمة" title="إنشاء مهمة" className={actionClass(mine)} onClick={() => {
                       queueMessageTask(me, { channel: thread.channel, messageId: m.id, label: thread.name, suggestedTitle: m.text.replace(/\s+/g, ' ').trim().slice(0, 120) });
                       onOpenLink('/tasks');
                     }}><CheckSquare size={16} aria-hidden="true" /></button>}
+                    {!sendingLocal && <MessageReactions message={m} channel={thread.channel} userId={me} own={mine} />}
+                    </>}
                   </div>
                 </div>
               </div>
@@ -466,7 +505,13 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           );
         })}
       </div>
-      {actionMessage && <MessageActionsDialog key={actionMessage.id} message={actionMessage} user={currentUser} onClose={() => setActionMessage(undefined)} onNavigate={onOpenLink} />}
+      {activeActionMessage && <MessageActionsDialog key={activeActionMessage.id} message={activeActionMessage} user={currentUser}
+        policy={messageChangeMinutes(apiService.getSettings().messageChangeMinutes)} onClose={() => setActionMessage(undefined)} onNavigate={onOpenLink}
+        onChanged={updated => {
+          setOlder(previous => previous.map(message => message.id === updated.id ? updated : message));
+          entry.adoptMessage(updated);
+          void dataStore.pull();
+        }} />}
       {!atLatest && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 self-center px-4 text-xs font-bold text-blue-700 hover:underline" onClick={() => {
         if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
         setAtLatest(true);
@@ -530,18 +575,30 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             ))}
           </ul>
         )}
+        {stickersOpen && <StickerPicker onClose={() => {
+          setStickersOpen(false);
+          attachmentMenu.current?.querySelector('summary')?.focus();
+        }} onSend={id => {
+          setStickersOpen(false);
+          attachmentMenu.current?.querySelector('summary')?.focus();
+          void send(id);
+        }} />}
         <div className="flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={e => addFiles(e.target.files)} />
-          <details className="relative shrink-0" onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-          }} onKeyDown={event => {
-            if (event.key === 'Escape' && event.currentTarget.open) {
+          <details ref={attachmentMenu} className="relative shrink-0" onKeyDown={event => {
+            const menu = event.currentTarget;
+            if (!menu.open) return;
+            if (event.key === 'Escape') {
               event.stopPropagation();
-              event.currentTarget.open = false;
-              event.currentTarget.querySelector('summary')?.focus();
+              menu.open = false;
+              menu.querySelector('summary')?.focus();
             }
+            // WebKit moves focus outside the menu during pointer presses on its buttons.
+            if (event.key === 'Tab') requestAnimationFrame(() => {
+              if (!menu.contains(document.activeElement)) menu.open = false;
+            });
           }}>
-            <summary aria-label="مرفقات الرسالة" title="مرفقات الرسالة"
+            <summary aria-label="مرفقات الرسالة" title="مرفقات الرسالة والملصقات"
               className="grid size-11 cursor-pointer list-none place-items-center rounded-lg text-slate-700 hover:bg-slate-50 focus-visible:outline-2">
               <Paperclip size={18} aria-hidden="true" />
             </summary>
@@ -552,6 +609,9 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                 menu?.querySelector('summary')?.focus();
                 if (menu) menu.open = false;
               }}>
+              <button type="button" className={attachmentActionClass} onClick={() => setStickersOpen(value => !value)}>
+                <Sticker size={16} aria-hidden="true" /> الملصقات
+              </button>
               <button type="button" className={attachmentActionClass} onClick={() => fileRef.current?.click()}>
                 <Paperclip size={16} aria-hidden="true" /> إرفاق ملف
               </button>

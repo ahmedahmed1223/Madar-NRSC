@@ -17,7 +17,7 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
   const fieldsRef = useRef<() => Record<string, unknown>>(() => fields);
   const isDirty = serializedFields !== baseline.current;
   const renderBaseline = baseline.current;
-  const persistRef = useRef<(key: string, report: boolean) => void>(() => {});
+  const persistRef = useRef<(key: string, report: boolean) => boolean>(() => false);
   const cleared = useRef<{ key: string; snapshot: string } | undefined>(undefined);
 
   // An editor switching keys during a commit must flush its previous, committed snapshot, not
@@ -27,8 +27,8 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
     if (cleared.current?.key === draftKey && cleared.current.snapshot !== serializedFields) cleared.current = undefined;
     persistRef.current = (key, report) => {
       // A callback from before the server story loaded must not persist its blank form as a draft.
-      if (key !== draftKey || !baseline.current || baseline.current !== renderBaseline || !isDirty || !canPersist) return;
-      if (cleared.current?.key === key && cleared.current.snapshot === serializedFields) return;
+      if (!isDirty || (cleared.current?.key === key && cleared.current.snapshot === serializedFields)) return true;
+      if (key !== draftKey || !baseline.current || baseline.current !== renderBaseline || !canPersist) return false;
       try {
         const savedAt = new Date();
         localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt }));
@@ -36,14 +36,16 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
           setDraftStorageFailed(false);
           setDraftSavedMinute(Math.floor(savedAt.getTime() / 60_000));
         }
+        return true;
       } catch {
         if (report) setDraftStorageFailed(true);
+        return false;
       }
     };
   });
 
   // In-app navigation (including tab changes and history) does not send beforeunload.
-  useLayoutEffect(() => () => persistRef.current(draftKey, false), [draftKey]);
+  useLayoutEffect(() => () => { persistRef.current(draftKey, false); }, [draftKey]);
   useUnsavedChangesGuard(isDirty, { onBeforeUnload: () => persistRef.current(draftKey, true) });
   useEffect(() => {
     const timer = window.setTimeout(() => persistRef.current(draftKey, true), 400);

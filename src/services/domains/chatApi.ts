@@ -1,12 +1,16 @@
 import { COLLECTIONS, type ChatMessage } from "../../shared/collections";
+import type { AppNotification } from "../../types";
 import {
+	canonicalMessageChannel,
 	chatReadsError,
 	compactChatReads,
 	conversationChangeError,
+	isMessageThreadLink,
 	messageError,
 	type ChatAttachment,
 	type ChatReads,
 	type ChatRef,
+	type ChatSticker,
 	type Conversation,
 } from "../../shared/chat";
 import { newId } from "../../shared/ids";
@@ -20,7 +24,7 @@ import {
 } from "./storeContext";
 
 type ChatDeps = Pick<ApiDomainDeps, "getCurrentUser" | "getUsers"> & {
-	markNotificationsReadFor: (url: string) => void;
+	markNotificationsReadFor: (matches: (notice: AppNotification) => boolean) => void;
 };
 export function createChatApi(deps: ChatDeps) {
 	// --- INTERNAL CHAT ---
@@ -35,7 +39,7 @@ export function createChatApi(deps: ChatDeps) {
 		channel: ChatMessage["channel"],
 		text: string,
 		isUrgent = false,
-		extra: { attachments?: ChatAttachment[]; ref?: ChatRef } = {},
+		extra: { attachments?: ChatAttachment[]; ref?: ChatRef; stickerId?: ChatSticker } = {},
 	): string {
 		const me = deps.getCurrentUser();
 		const message = {
@@ -45,6 +49,7 @@ export function createChatApi(deps: ChatDeps) {
 			isUrgent,
 			...(extra.attachments?.length ? { attachments: extra.attachments } : {}),
 			...(extra.ref ? { ref: extra.ref } : {}),
+			...(extra.stickerId ? { stickerId: extra.stickerId } : {}),
 		};
 		const error = messageError(message);
 		if (error) throw new Error(error);
@@ -67,9 +72,10 @@ export function createChatApi(deps: ChatDeps) {
 	async function loadOlderMessages(
 		channel: string,
 		before: string,
+		beforeId?: string,
 	): Promise<ChatMessage[]> {
 		const res = await apiFetch<{ data: ChatMessage[] }>(
-			`/api/v1/chat/history?channel=${encodeURIComponent(channel)}&before=${encodeURIComponent(before)}`,
+			'/api/v1/chat/history?' + new URLSearchParams({ channel, before, ...(beforeId ? { beforeId } : {}) }),
 		);
 		return res.data;
 	}
@@ -189,7 +195,13 @@ export function createChatApi(deps: ChatDeps) {
 			...all.filter((r) => r.id !== me),
 		]);
 		// Reading the conversation is reading its notification; the next message notifies again.
-		deps.markNotificationsReadFor(`/messages/${encodeURIComponent(channel)}`);
+		const seenIds = new Set(getMessages().filter(message => canonicalMessageChannel(message.channel) === channel &&
+			message.timestamp && message.timestamp <= timestamp).map(message => encodeURIComponent(message.id)));
+		deps.markNotificationsReadFor(notice => {
+			if (!isMessageThreadLink(notice.linkUrl, channel)) return false;
+			const id = notice.linkUrl!.split('/entry/')[1];
+			return (id && seenIds.has(id)) || notice.createdAt <= timestamp;
+		});
 	}
 
 	return {

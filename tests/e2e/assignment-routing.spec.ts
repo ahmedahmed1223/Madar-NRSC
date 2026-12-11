@@ -30,7 +30,8 @@ test('a manager keeps explicit template choices and can find a saved assignment 
   await page.goto('/cards');
   await page.getByRole('tab', { name: /كل التكليفات/ }).click();
   await page.getByLabel('فيها مهام بلا إسناد').check();
-  await expect(page.getByRole('button', { name: new RegExp(title) }).first()).toBeVisible();
+  const allCards = page.getByRole('region', { name: 'كل التكليفات' });
+  await expect(allCards.getByRole('button', { name: new RegExp(title) })).toBeVisible();
   await page.getByRole('button', { name: 'تكليف حر', exact: true }).click();
   const pooled = 'تسليم نسخة النشرة إلى غرفة التحرير';
   await page.getByLabel('عنوان المادة *').fill(pooled);
@@ -41,7 +42,7 @@ test('a manager keeps explicit template choices and can find a saved assignment 
   await recipient.selectOption(poolTarget);
   await page.getByRole('button', { name: 'إنشاء التكليف', exact: true }).click();
   await expect(page.getByText('أُنشئ التكليف.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: new RegExp(pooled) })).toHaveCount(0);
+  await expect(page.locator('main').getByRole('button', { name: new RegExp(pooled) })).toHaveCount(0);
   await page.getByRole('button', { name: 'فتح التكليف', exact: true }).click();
   await expect(page.getByRole('heading', { name: pooled })).toBeVisible();
   await page.getByRole('button', { name: 'تعديل التكليف والمهام' }).click();
@@ -56,7 +57,7 @@ test('a manager keeps explicit template choices and can find a saved assignment 
   await confirmation.getByRole('button', { name: 'حفظ التعديل', exact: true }).click();
   await expect(page.getByText('حُفظ التكليف', { exact: true })).toBeVisible();
   await page.goto('/cards');
-  await expect(page.getByRole('button', { name: new RegExp(pooled) })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'كل التكليفات' }).getByRole('button', { name: new RegExp(pooled) })).toBeVisible();
   expect(session.errors).toEqual([]);
   await session.close();
 });

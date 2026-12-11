@@ -36,12 +36,12 @@ it('uses an exact catalog, reports only masked config status, and performs no fe
       {id:'gemini',kind:'hosted',adapter:'existing',credentialSource:'none',state:'not-configured'},
       {id:'openai',kind:'hosted',adapter:'existing',credentialSource:'server-environment',state:'configured-unverified'},
       {id:'openrouter',kind:'hosted',adapter:'existing',credentialSource:'none',state:'not-configured'},
-      {id:'anthropic',kind:'hosted',adapter:'planned',credentialSource:'none',state:'adapter-unavailable'},
-      {id:'deepseek',kind:'hosted',adapter:'planned',credentialSource:'none',state:'adapter-unavailable'},
-      {id:'ollama',kind:'local',adapter:'planned',credentialSource:'none',state:'adapter-unavailable'},
-      {id:'custom',kind:'custom',adapter:'planned',credentialSource:'none',state:'adapter-unavailable'},
+      {id:'anthropic',kind:'hosted',adapter:'existing',credentialSource:'none',state:'not-configured'},
+      {id:'deepseek',kind:'hosted',adapter:'existing',credentialSource:'none',state:'not-configured'},
+      {id:'ollama',kind:'local',adapter:'existing',credentialSource:'none',state:'not-configured',endpointProvisioned:false},
+      {id:'custom',kind:'custom',adapter:'existing',credentialSource:'none',state:'not-configured',endpointProvisioned:false},
     ]}});
-    expect(JSON.stringify(result)).not.toMatch(/fixture-canary|fixture-model|apiKey|endpoint|password|secret/i);
+    expect(JSON.stringify(result)).not.toMatch(/fixture-canary|fixture-model|apiKey|https?:|password|secret/i);
     expect(inspectAiProviderCatalog(actor('ADMIN'),fake('second-synthetic-value'),storage(true))).toEqual(result);
     for(const fn of [calls,info,error,warn])expect(fn).not.toHaveBeenCalled();
   }finally{vi.unstubAllGlobals();vi.restoreAllMocks();}
@@ -55,6 +55,6 @@ it('rejects unsupported and wrong-kind lookup without accepting arbitrary URL or
   expect(inspectAiProviderCatalog(auth,cfg,storage(false),[])).toEqual({kind:'not-found'});
   expect(inspectAiProviderCatalog(auth,cfg,storage(false),{id:'custom',kind:'custom'})).toMatchObject({
     kind:'ready',data:{storageEncryption:'not-configured',managedCredentialsEnabled:false,
-      providers:[{id:'custom',kind:'custom',state:'adapter-unavailable'}]},
+      providers:[{id:'custom',kind:'custom',state:'not-configured',endpointProvisioned:false}]},
   });
 });

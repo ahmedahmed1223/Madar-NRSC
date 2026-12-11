@@ -37,6 +37,7 @@ import {
 } from '../types';
 
 import { dataStore } from './dataStore';
+import type { SyncScope } from './dataSyncOutbox';
 import { authClient } from './authClient';
 import { apiFetch } from './http';
 import { newId } from '../shared/ids';
@@ -114,7 +115,7 @@ const referenceApi = createReferenceApi(domainDeps);
 const newsApi = createNewsApi(domainDeps);
 const productionApi = createProductionApi(domainDeps);
 const tasksApi = createTasksApi(domainDeps);
-const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: url => ApiService.markNotificationsReadFor(url) });
+const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: matches => ApiService.markNotificationsReadFor(matches) });
 
 export class ApiService {
   static getEpisodeSummaries(signal?: AbortSignal): Promise<EpisodeSummaries> {
@@ -823,18 +824,14 @@ export class ApiService {
    * Asks the server to drop the lock if, and only if, this user holds it. Works while the page is
    * unloading (keepalive) and before the local data has loaded, when the store cannot write yet.
    */
-  static releaseEditLockOnServer(collection: EditLockTarget, entityId: string): Promise<boolean> {
-    return this.releaseLockIdOnServer(lockIdFor(collection, entityId));
-  }
-
-  static async releaseLockIdOnServer(id: string): Promise<boolean> {
+  static async releaseLockIdOnServer(id: string, syncScope: SyncScope): Promise<boolean> {
     try {
       const response = await fetch('/api/v1/data/locks/release', {
         method: 'POST',
         keepalive: true,
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ id, syncScope }),
       });
       return response.ok;
     } catch {
@@ -842,14 +839,16 @@ export class ApiService {
     }
   }
 
-  static async releaseEditLock(collection: EditLockTarget, entityId: string): Promise<boolean> {
+  static async releaseEditLock(collection: EditLockTarget, entityId: string, expectedScope?: SyncScope): Promise<boolean> {
+    const userId = authClient.getSession()?.user.id;
+    const dbId = userId && dataStore.workspaceDatabase(userId);
+    if (!userId || !dbId || (expectedScope && (expectedScope.userId !== userId || expectedScope.dbId !== dbId))) return false;
     const id = lockIdFor(collection, entityId);
-    const me = authClient.getSession()?.user.id;
     const locks = this.getEditLocks();
     const lock = locks.find((l) => l.id === id);
-    // The store may not have received our lease yet. The direct endpoint checks the owner.
-    if (!lock) return this.releaseLockIdOnServer(id);
-    if (lock.revokedAt || !isOwnLock(lock, me)) return true;
+    // The store may not have received our lease yet. The direct endpoint checks scope and owner.
+    if (!lock) return this.releaseLockIdOnServer(id, { userId, dbId });
+    if (lock.revokedAt || !isOwnLock(lock, userId)) return true;
     setStored(COLLECTIONS.editLocks.storageKey, locks.filter((l) => l.id !== id));
     void dataStore.flush();
     return (await dataStore.awaitWrite('editLocks', id)).ok;
@@ -881,8 +880,8 @@ export class ApiService {
 
   // --- INTERNAL CHAT ---
   static getMessages(): (ChatMessage & { isUrgent?: boolean })[] { return chatApi.getMessages(); }
-  static sendMessage(channel: ChatMessage['channel'], text: string, isUrgent = false, extra: { attachments?: ChatAttachment[]; ref?: ChatRef } = {}): string { return chatApi.sendMessage(channel, text, isUrgent, extra); }
-  static loadOlderMessages(channel: string, before: string): Promise<ChatMessage[]> { return chatApi.loadOlderMessages(channel, before); }
+  static sendMessage(channel: ChatMessage['channel'], text: string, isUrgent = false, extra: Parameters<typeof chatApi.sendMessage>[3] = {}): string { return chatApi.sendMessage(channel, text, isUrgent, extra); }
+  static loadOlderMessages(channel: string, before: string, beforeId?: string): Promise<ChatMessage[]> { return chatApi.loadOlderMessages(channel, before, beforeId); }
   static getConversations(): Conversation[] { return chatApi.getConversations(); }
   static saveConversation(data: Pick<Conversation, 'name' | 'memberIds'> & { id?: string; adminIds?: string[]; ownerId?: string }): Conversation { return chatApi.saveConversation(data); }
   static leaveConversation(id: string): void { return chatApi.leaveConversation(id); }
@@ -935,10 +934,10 @@ export class ApiService {
   }
 
   /** Marks my unread notifications that lead to one place as read (the place was just opened). */
-  static markNotificationsReadFor(linkUrl: string): void {
+  static markNotificationsReadFor(target: string | ((notice: AppNotification) => boolean)): void {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
-    const mine = all.filter((n) => n.userId === me && !n.isRead && n.linkUrl === linkUrl && !requiresNotificationAcknowledgment(n));
+    const mine = all.filter((n) => n.userId === me && !n.isRead && (typeof target === 'string' ? n.linkUrl === target : target(n)) && !requiresNotificationAcknowledgment(n));
     if (!mine.length) return;
     mine.forEach((n) => (n.isRead = true));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);

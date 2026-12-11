@@ -2,7 +2,7 @@ import { isNewsDraftRefId } from './newsWorkspace';
 import { APP_NAME } from '../shared/brand';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { shiftHandoverPath } from '../shared/shiftHandovers';
-import { messageEntryPath, publicMessageOrigin, splitMessageFocus } from '../shared/chat';
+import { isMessageEntryAddress, messageEntryPath, splitChatEntryFocus } from '../shared/chat';
 
 /**
  * Screen ⇄ URL mapping for the browser History API: every screen has its own address
@@ -16,14 +16,24 @@ export const WORK_QUEUE_LABELS: Record<WorkQueue, string> = {
   mine: 'أعمالي الجارية', open: 'الأعمال الجارية', blocked: 'الأعمال المتوقفة', late: 'الأعمال المتأخرة',
 };
 
-export interface RouteState {
+const EPISODE_STAGES = ['plan', 'rundown', 'questions', 'guests', 'script'] as const;
+export type EpisodeStage = (typeof EPISODE_STAGES)[number];
+
+export interface EpisodeWorkspaceRoute {
+  episodeStage?: EpisodeStage;
+  episodeSegmentId?: string;
+}
+
+const isEpisodeStage = (value?: string | null): value is EpisodeStage =>
+  EPISODE_STAGES.some(stage => stage === value);
+
+export interface RouteState extends EpisodeWorkspaceRoute {
   workQueue?: WorkQueue;
   nav: string;
   newsId?: string | null;
   newsBreaking?: boolean;
   newsDraftId?: string;
   episodeId?: string | null;
-  episodeSegmentId?: string;
   programId?: string | null;
   bulletinId?: string | null;
   bulletinStoryId?: string;
@@ -68,6 +78,8 @@ export function routeToPath(s: RouteState): string {
     }
     case 'dashboard':
       return '/';
+    case 'stories':
+      return validId(s.focusId) ? '/stories/' + clean(s.focusId) : '/stories';
     case 'users':
       return s.focusId === 'sessions' ? '/users/sessions' : '/users';
     case 'news-editor': {
@@ -89,7 +101,8 @@ export function routeToPath(s: RouteState): string {
     case 'episode-workspace': {
       if (!s.episodeId) return '/episodes';
       const path = `/episodes/${clean(s.episodeId)}`;
-      return s.episodeSegmentId && ENTITY_ID_PATTERN.test(s.episodeSegmentId) ? `${path}/segments/${clean(s.episodeSegmentId)}` : path;
+      if (validId(s.episodeSegmentId)) return `${path}/segments/${clean(s.episodeSegmentId)}`;
+      return isEpisodeStage(s.episodeStage) ? `${path}?stage=${s.episodeStage}` : path;
     }
     case 'program-detail':
     case 'program_detail':
@@ -107,12 +120,12 @@ export function routeToPath(s: RouteState): string {
     case 'work-log-settings':
       return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' || s.focusId === 'cg' || s.focusId === 'bulletins' || s.focusId === 'programme-types' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
+      return s.focusId === 'monitor' || s.focusId === 'cg' || s.focusId === 'bulletins' || s.focusId === 'programme-types' || s.focusId === 'ai' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
     case 'media':
       if (s.focusId?.startsWith('storage/')) return '/media/' + s.focusId;
       return s.focusId ? '/media/' + clean(s.focusId) : '/media';
     case 'messages': {
-      const { channel, messageId } = splitMessageFocus(s.focusId);
+      const { channel, messageId } = splitChatEntryFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
       return s.focusId ? `/messages/${clean(s.focusId)}` : '/messages';
     }
@@ -132,9 +145,9 @@ function decodePathPart(value: string): string {
 
 /** Splits an address into the screen and optional item id ("/news/abc" → news, abc). */
 export function parsePath(address: string): {
-  view: string; id: string | null; episodeSegmentId?: string; newsBreaking?: boolean; newsDraftId?: string;
+  view: string; id: string | null; newsBreaking?: boolean; newsDraftId?: string;
   episodeProgramId?: string; requestSegmentId?: string; bulletinStoryId?: string; workQueue?: WorkQueue;
-} {
+} & EpisodeWorkspaceRoute {
   const withoutHash = address.split('#', 1)[0];
   const question = withoutHash.indexOf('?');
   const path = question < 0 ? withoutHash : withoutHash.slice(0, question);
@@ -166,13 +179,17 @@ export function parsePath(address: string): {
     const episodeSegmentId = decodePathPart(rawSegmentId);
     if (ENTITY_ID_PATTERN.test(episodeSegmentId)) return { view, id, episodeSegmentId };
   }
+  if (view === 'episodes' && validId(id) && !rawTarget && !rawSegmentId && !rest.some(Boolean)) {
+    const [stage, ...duplicates] = params.getAll('stage');
+    if (!duplicates.length && isEpisodeStage(stage)) return { view, id, episodeStage: stage };
+  }
   if (view === 'media' && id === 'storage' && validId(rawTarget) && !rest.some(Boolean)) {
     const folder = decodePathPart(rawSegmentId);
     if (folder.length <= 1024) return { view, id: 'storage/' + rawTarget + (folder ? '/' + clean(folder) : '') };
   }
   if (view === 'messages' && id && rawTarget === 'entry' && !rest.some(Boolean)) {
     const messageId = decodePathPart(rawSegmentId);
-    if (publicMessageOrigin(id, messageId)) return { view, id: `${id}/entry/${messageId}` };
+    if (isMessageEntryAddress(id, messageId)) return { view, id: `${id}/entry/${messageId}` };
   }
   return { view: view || 'dashboard', id: id || null };
 }
@@ -188,6 +205,8 @@ const TITLES: Record<string, string> = {
   'monitor-room': 'غرفة المراقبة',
   news: 'الأخبار',
   'news-editor': 'محرر الخبر',
+  'news-preparation': 'الإعداد الذكي للأخبار',
+  'programmes-preparation': 'الإعداد الذكي للبرامج',
   breaking: 'العاجل والجرافيك',
   bulletins: 'النشرات',
   stories: 'التغطيات',
@@ -249,5 +268,6 @@ export function sameScreenAddress(current: string, target: string): boolean {
   const right = parsePath(target);
   return left.newsBreaking === right.newsBreaking && left.newsDraftId === right.newsDraftId &&
     left.workQueue === right.workQueue && left.episodeProgramId === right.episodeProgramId &&
+    left.episodeStage === right.episodeStage &&
     left.requestSegmentId === right.requestSegmentId && left.bulletinStoryId === right.bulletinStoryId;
 }

@@ -5,6 +5,7 @@ import { Save, ChevronDown, ChevronUp, Edit2, Film, Layers, Lightbulb, Mic, News
 import type { Episode, Guest, NewsItem, RundownSegment, RundownSegmentType, User } from '../../types';
 import { apiService } from '../../services/api';
 import { minutesLabel, minutesOf, segmentClock } from '../../shared/durations';
+import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
 import { countLabel } from '../../shared/arabicPlural';
 import { EP_NOUNS } from '../../shared/episodeNouns';
 import { newId } from '../../shared/ids';
@@ -34,6 +35,8 @@ import { DropEvent, moveInArray, SortableItem, SortableList, SortableScope } fro
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { templateFromEpisode } from '../../shared/episodePlan';
+import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
+import { navigateTo } from '../../services/uiEvents';
 
 interface EpisodePlannerProps {
   episode: Episode;
@@ -41,6 +44,7 @@ interface EpisodePlannerProps {
   allNews: NewsItem[];
   currentUser: User;
   canEditEpisode: boolean;
+  draftPrefix: string;
   canEditRundown: boolean;
   onSaveEpisode: (data: Partial<Episode>) => boolean | Promise<boolean>;
   onUpdateRundown: (segments: RundownSegment[]) => void;
@@ -89,6 +93,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   allNews,
   currentUser,
   canEditEpisode,
+  draftPrefix,
   canEditRundown,
   onSaveEpisode,
   onUpdateRundown,
@@ -103,7 +108,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   const [briefOpen, setBriefOpen] = useState(!episode.brief?.idea);
   const [brief, setBrief] = useState<EpisodeBrief>(episode.brief || {});
   const briefDirty = JSON.stringify(brief) !== JSON.stringify(episode.brief || {});
-  const briefDraft = useFormDraft(`episode-brief:${currentUser.id}:${episode.id}`, canEditEpisode, brief, setBrief);
+  const briefDraft = useFormDraft(draftPrefix + ':brief', canEditEpisode, brief, setBrief);
   const [savingBrief, setSavingBrief] = useState(false);
   const saveBrief = async () => {
     if (savingBrief) return;
@@ -116,9 +121,9 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   // Topic form
   const [topicForm, setTopicForm] = useState<(EpisodeTopic & { minutes: string }) | null>(null);
   const [newsFilter, setNewsFilter] = useState('');
-  const [topicDraftId, setTopicDraftId] = useState('new');
-  const topicDraft = useFormDraft(`episode-topic:${currentUser.id}:${episode.id}:${topicDraftId}`,
-    !!topicForm, topicForm, setTopicForm);
+  const [topicDraftId, setTopicDraftId] = useState<string | null>(null);
+  const topicDraft = useFormDraft(draftPrefix + ':topic:' + JSON.stringify(topicDraftId),
+    canEditEpisode && !!topicForm, topicForm, setTopicForm);
 
   // Segment form
   const [segmentForm, setSegmentForm] = useState<{ segment: RundownSegment | null; topicId?: string; type?: RundownSegmentType } | null>(null);
@@ -212,8 +217,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   };
 
   // Summary figures
-  const totalSeconds = sumSeconds(rundown);
-  const plannedSeconds = (episode.durationMinutes || 0) * 60;
+  const timing = plannedRundownTiming(rundown, episode.durationMinutes);
   const guestsInShow = new Map<string, any>();
   rundown.forEach((s) => segmentGuests(s).forEach((g) => guestsInShow.set(g.guestId, g)));
   const bookedGuests = [...guestsInShow.keys()].filter((id) => {
@@ -362,7 +366,10 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
       {/* Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
         {[
-          { label: 'المدة المخططة', value: plannedSeconds > 0 ? minutesOf(totalSeconds, plannedSeconds) : minutesLabel(totalSeconds), warn: plannedSeconds > 0 && Math.abs(totalSeconds - plannedSeconds) > 60 },
+          { label: 'المدة المخططة',
+            value: timing.gap && timing.slotSeconds ? minutesOf(timing.knownSeconds, timing.slotSeconds) : timing.knownSeconds ? minutesLabel(timing.knownSeconds) : '—',
+            note: !timing.gap ? rundownTimingSummary(timing) : undefined,
+            warn: timing.missing > 0 || (!!timing.slotSeconds && !!timing.gap && Math.abs(timing.knownSeconds - timing.slotSeconds) > 60) },
           { label: 'المحاور', value: String(topics.length), warn: topics.length === 0 },
           { label: 'الضيوف المؤكدون', value: `${bookedGuests} من ${guestsInShow.size}`, warn: bookedGuests < guestsInShow.size },
           { label: 'حوارات لها أسئلة', value: `${talkWithQuestions} من ${talk.length}`, warn: talkWithQuestions < talk.length },
@@ -373,9 +380,12 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
             <div className="text-lg font-bold text-slate-800 tabular-nums">
               {c.value}
             </div>
+            {c.note && <p className="text-xs text-slate-700">{c.note}</p>}
           </div>
         ))}
       </div>
+
+      <WorkspaceAssistant episodeId={episode.id} showTaskSuggestion={false} onNavigate={(path) => navigateTo.emit(path)} />
 
       {/* Brief */}
       <section className="bg-white rounded-2xl border border-slate-200 p-4" aria-label="ملخص الحلقة">
@@ -429,7 +439,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
         {canEditEpisode && (
           <button
             type="button"
-            onClick={() => { setTopicDraftId('new'); setTopicForm({ id: newId('topic'), title: '', minutes: '' }); }}
+            onClick={() => { setTopicDraftId(null); setTopicForm({ id: newId('topic'), title: '', minutes: '' }); }}
             className="min-h-10 flex items-center gap-1.5 px-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
           >
             <Plus className="w-4 h-4" /> محور جديد
@@ -613,6 +623,8 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
         onClose={() => setSegmentForm(null)}
         onSave={saveSegment}
         segment={segmentForm?.segment || null}
+        rundown={rundown}
+        plannedDurationMinutes={episode.durationMinutes}
         guests={allGuests}
         newsList={allNews}
         defaultPresenter={episode.presenterName}

@@ -1,9 +1,10 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Lock } from 'lucide-react';
 import type { Episode, User } from '../../types';
 import { FormPage } from '../common/FormPage';
 import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
+import { dataStore } from '../../services/dataStore';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { useEditLock, type EditLockStatus } from '../../hooks/useNewsEditLock';
 import { RbacService } from '../../services/rbacService';
@@ -27,7 +28,7 @@ interface EpisodeDetailsEditorProps {
   episodes: Episode[];
   currentUser: User;
   onClose: () => void;
-  onSaveEpisode: (episode: Partial<Episode>) => boolean | Promise<boolean>;
+  onSaveEpisode: (episode: Partial<Episode>, scopeIsCurrent?: () => boolean) => boolean | Promise<boolean>;
   /**
    * The edit lock the caller already holds (the episode workspace). Without it the form takes
    * the episode's lock itself while it is open, as the workspace does.
@@ -35,17 +36,51 @@ interface EpisodeDetailsEditorProps {
   lock?: { status: EditLockStatus; holderName?: string | null };
 }
 
+const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
+
 /**
  * «تعديل بيانات الحلقة»: title, numbering, air slot and crew of an existing episode. Mount it
  * only while open; save just the changed fields, with an in-place keyboard shortcut.
  */
-export const EpisodeDetailsEditor: React.FC<EpisodeDetailsEditorProps> = ({ episode, episodes, currentUser, onClose, onSaveEpisode, lock }) => {
+export const EpisodeDetailsEditor: React.FC<EpisodeDetailsEditorProps> = (props) => {
+  const { currentUser, episode } = props;
+  const entry = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceEntryScope(currentUser.id), () => null);
+  const dbId = dataStore.workspaceDatabase(currentUser.id);
   const mayEdit = RbacService.hasPermission(currentUser, 'episodes.edit');
-  const ownLock = useEditLock('episodes', episode.id, mayEdit && !lock);
+  const scope = JSON.stringify([entry, episode.id, mayEdit]);
+  const openedScope = useRef(scope);
+  const scopeChanged = !dbId || openedScope.current !== scope;
+  // Close rather than remount the FormPage in place: it owns a browser-history entry,
+  // and a new workspace must explicitly open its own record.
+  useLayoutEffect(() => {
+    if (scopeChanged) props.onClose();
+  }, [scopeChanged, props.onClose]);
+  // The caller may still hold a row from the previous database while its list refreshes.
+  const currentEpisode = dbId && apiService.getEpisodeById(episode.id);
+  if (scopeChanged || !entry || !dbId || !currentEpisode) return null;
+  // Legacy browser drafts have no database provenance. Leave their bytes untouched;
+  // never infer their database from a matching account and episode ID.
+  const draftKey = 'episode-details:db:' + JSON.stringify([currentUser.id, dbId, currentEpisode.id]);
+  return <ScopedEpisodeDetailsEditor
+    {...props}
+    episode={currentEpisode}
+    entry={entry}
+    draftKey={draftKey}
+    mayEdit={mayEdit}
+  />;
+};
+
+type ScopedEditorProps = EpisodeDetailsEditorProps & { entry: string; draftKey: string; mayEdit: boolean };
+
+const ScopedEpisodeDetailsEditor: React.FC<ScopedEditorProps> = ({
+  episode, episodes, currentUser, onClose, onSaveEpisode, lock, entry, draftKey, mayEdit,
+}) => {
+  const entryIsCurrent = useCallback(() => dataStore.workspaceEntryScope(currentUser.id) === entry, [currentUser.id, entry]);
+  const ownLock = useEditLock('episodes', episode.id, mayEdit && !lock, entryIsCurrent);
   const lockStatus = lock ? lock.status : ownLock.status;
   const holderName = lock ? lock.holderName : ownLock.holder?.userName;
   const [values, setValues] = useState<EpisodeDetailsValues>(() => episodeDetailsOf(episode));
-  const draft = useFormDraft(`episode-details:${currentUser.id}:${episode.id}`, true, values, setValues);
+  const draft = useFormDraft(draftKey, mayEdit, values, setValues);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,8 +106,10 @@ export const EpisodeDetailsEditor: React.FC<EpisodeDetailsEditorProps> = ({ epis
   });
   const acquiring = lockStatus === 'acquiring';
 
+  const scopeStillCurrent = () => !!formRef.current && entryIsCurrent();
+
   const save = async (stayOpen: boolean, focusTarget?: EventTarget | null) => {
-    if (savingRef.current || block || acquiring) return;
+    if (savingRef.current || block || acquiring || !scopeStillCurrent()) return;
     setError(null);
     const invalid = episodeDetailsIssue(values);
     setIssue(invalid);
@@ -102,7 +139,10 @@ export const EpisodeDetailsEditor: React.FC<EpisodeDetailsEditorProps> = ({ epis
           return;
         }
       }
-      if (await onSaveEpisode(patch)) {
+      if (!scopeStillCurrent()) return;
+      const saved = await onSaveEpisode(patch, scopeStillCurrent);
+      if (!scopeStillCurrent()) return;
+      if (saved) {
         draft.clearDraft();
         if (!stayOpen) onClose();
       } else {

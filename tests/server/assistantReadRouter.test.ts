@@ -104,6 +104,28 @@ it("answers from the authenticated account only and rejects cross-account input"
 	}
 });
 
+it("exposes the I08 station report only to aggregate managers and never accepts client scope selectors", async () => {
+	const { app, db, close } = await createTestServer({ WORKSPACE_ASSISTANT_ENABLED: "true" });
+	try {
+		const admin = await loginAgent(app, "admin@akhbar.tv");
+		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const user = db.listCollection("users").find((row) => row.d.email === "admin@akhbar.tv")!;
+		db.writeRow("users", user.id, { ...user.d, stationId: "gaza" }, user.p, null);
+		const report = await withWeb(admin, { question: "ملخص انتظار المهام" }).expect(200);
+		expect(report.body.data).toMatchObject({
+			kind: "management-task-wait",
+			source: { stationId: "gaza", path: "/work-log-reports" },
+			definition: { basis: "current-stage-at-as-of", p50: "median", p95: "nearest-rank" },
+		});
+		expect(JSON.stringify(report.body)).not.toMatch(/assigneeId|employeeId|taskId|fullName/);
+		const denied = await withWeb(editor, { question: "ملخص انتظار المهام" }).expect(404);
+		expect(denied.body.code).toBe("ASSISTANT_SOURCE_UNAVAILABLE");
+		await withWeb(admin, { question: "ملخص انتظار المهام", stationId: "beirut" }).expect(400);
+	} finally {
+		close();
+	}
+});
+
 it("keeps unavailable handovers indistinguishable from guessed references", async () => {
 	const { app, db, close } = await createTestServer({
 		WORKSPACE_ASSISTANT_ENABLED: "true",

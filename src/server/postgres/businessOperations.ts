@@ -7,15 +7,20 @@ import type { CreateCorrectionInput } from '../../shared/newsCorrections';
 import { currentBusinessActor, markTemporaryPassword, type AuthContext } from '../auth';
 import { changeOwnTotp, executeAccountManagement, prepareOwnTotp, type AccountManagementInputs } from '../accountManagement';
 import { commitBulletinImport } from '../bulletinImportRouter';
+import { changeAiUsageExportSchedule } from '../aiUsageExportSchedule';
+import { AqAdminConfigError, aqAdminErrors, saveAqAdminDraft } from '../aqTasksAdminConfig';
 import { recordAuditEntry } from '../businessAudit';
 import { BulletinMediaReviewError, decideBulletinMediaReview } from '../bulletinMediaReview';
 import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from '../bulletinStoryVersions';
 import { CardMergeError } from '../cardConsolidation';
 import { OfflineAirError } from '../offlineAir';
 import { applyOfflineDraft } from '../offlineAirDrafts';
+import { applyEpisodeTimingReview } from '../episodeTimingReview';
+import { applyEpisodeQuestionImport, previewEpisodeQuestionImport } from '../episodeQuestionImport';
 import { addBroadcastCorrectionRequest } from '../broadcastCorrectionRequests';
 import { approveCgWork } from '../cgWorkReview';
 import { commitCgWork } from '../cgWorkLog';
+import { changeChatMessage } from '../chatMessageChanges';
 import type { NewsroomDatabase } from '../db';
 import { revokeEditLock } from '../editLockAdministration';
 import { moduleAllowed } from '../moduleAccess';
@@ -24,12 +29,32 @@ import { updatePermissionsWorkspace } from '../permissionsWorkspace';
 import { removeStation, StationRemovalError } from '../stationRemoval';
 import { executeShiftHandoverTransfer } from '../shiftHandoverTransfer';
 import { undoNewsDraftTitle } from '../newsDraftUndo';
+import { changeCoverageFollowUp } from '../coverageFollowUp';
+import { confirmCoverageRelation } from '../coverageRelations';
+import { changeEditorialIdeaBank } from '../editorialIdeaBank';
+import { acceptWireEditorialIdea } from '../wireEditorialIdea';
 import type { SyncService } from '../sync';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessRequest, type BusinessResult } from './businessCommands';
 
 type Context = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string };
 const operations = {
+  changeAiUsageExportSchedule,
+  changeChatMessage,
+  saveAqTasksDraft: ({ db, auth, ip }: Context, input: unknown) => {
+    try { return saveAqAdminDraft(db, { userId: auth.user.id, sessionId: auth.sessionId }, input, ip); }
+    catch (error) {
+      if (error instanceof AqAdminConfigError) {
+        const [status, message] = aqAdminErrors[error.code];
+        throw new BusinessWriteError(status, message, error.code);
+      }
+      throw error;
+    }
+  },
   undoNewsDraftTitle,
+  confirmCoverageRelation,
+  acceptWireEditorialIdea,
+  changeEditorialIdeaBank,
+  changeCoverageFollowUp,
   shiftHandoverTransfer: executeShiftHandoverTransfer,
   sync: ({ sync, auth, ip }: Context, { op }: { op: SyncOp }) => sync.applyBusinessOperation(auth, op, ip),
   restore: ({ sync, auth, ip }: Context, { collection, id, baseV }: { collection: TrashCollection; id: string; baseV: number }) =>
@@ -129,6 +154,12 @@ const operations = {
       throw error;
     }
   },
+  episodeQuestionImportPreview: ({ db, auth }: Context, { id, body }: { id: string; body: unknown }) =>
+    previewEpisodeQuestionImport(db, auth, id, body),
+  episodeQuestionImportApply: ({ db, sync, auth, ip }: Context, { id, body }: { id: string; body: unknown }) =>
+    applyEpisodeQuestionImport(db, sync, auth, id, body, ip),
+  episodeTimingReview: ({ db, sync, auth, ip }: Context, { id, body }: { id: string; body: unknown }) =>
+    applyEpisodeTimingReview(db, sync, auth, id, body, ip),
   offlineDraft: ({ db, sync, auth, ip }: Context, { body }: { body: unknown }) => {
     try { return applyOfflineDraft(db, sync, auth, body, ip); }
     catch (error) {

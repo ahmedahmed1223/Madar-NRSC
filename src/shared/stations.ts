@@ -9,6 +9,8 @@
  * the main station and its direct cooperation links.
  */
 
+import { isStationTaskThresholds, type StationTaskThresholds } from './taskReportThresholds';
+
 export interface Station {
   id: string;
   name: string;
@@ -18,6 +20,7 @@ export interface Station {
   parentStationId?: string;
   /** Field points are leaves. Older records without a kind are stations. */
   kind?: 'field';
+  taskWarnings?: StationTaskThresholds;
   /**
    * Stations this one works with (links count in both directions).
    * Absent retains open cooperation between unattached stations.
@@ -207,6 +210,7 @@ export function stationsError(value: unknown): string | null {
     if (ids.has(station.id) || names.has(name)) return 'اسم المحطة أو معرّفها مكرر';
     if (station.isMain !== undefined && typeof station.isMain !== 'boolean') return 'تحديد المحطة الرئيسية غير صالح';
     if (station.kind !== undefined && station.kind !== 'field') return 'نوع المحطة غير صالح';
+    if (station.taskWarnings !== undefined && !isStationTaskThresholds(station.taskWarnings)) return 'حدود متابعة مهام المحطة غير صالحة';
     ids.add(station.id);
     names.add(name);
   }

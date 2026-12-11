@@ -99,14 +99,14 @@ for (const width of [1440, 390]) {
         await observedLock;
         // A lock hydrated into this open workspace shows the post-pull render, not
         // the transient title that can briefly appear before the lock revision.
-        await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
+        await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toBeVisible();
         await expect(page.getByText('هذه الحلقة لم تعد متاحة (ربما حُذفت).', { exact: true })).toHaveCount(0);
       }
-      await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
+      await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toBeVisible();
       expect(writes).toEqual([]);
       if (width === 1440) {
         await page.context().setOffline(true);
-        await expect(page.getByText(target!.title, { exact: true })).toHaveCount(0);
+        await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toHaveCount(0);
         await page.goBack();
         await expect(row).toBeVisible();
         await trigger.click();
@@ -118,7 +118,7 @@ for (const width of [1440, 390]) {
         await expect(page.locator('[aria-label="متصل بالخادم"]')).toBeVisible();
         await trigger.click();
         await expect(page).toHaveURL(new RegExp('/episodes/' + target!.id + '$'));
-        await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
+        await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toBeVisible();
         const producerNow = (await read()).users.find((row: { id: string }) => row.id === producer.id);
         await add([{ c: 'users', id: producer.id, op: 'upsert', baseV: producerNow.v,
           d: { ...producerNow.d, customPermissions: [
@@ -126,7 +126,7 @@ for (const width of [1440, 390]) {
             '!rundown.edit', '!rundown.reorder', '!rundown.presenter_teleprompter',
           ] },
         }]);
-        await expect(page.getByText(target!.title, { exact: true })).toHaveCount(0);
+        await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toHaveCount(0);
         await page.goto('/requests/' + requestId);
         await expect(row).toBeVisible();
         await expect(row.getByText('الحلقة المرتبطة غير متاحة.', { exact: true })).toBeVisible();
@@ -137,14 +137,14 @@ for (const width of [1440, 390]) {
         await expect(trigger).toBeVisible();
         await trigger.click();
         await expect(page).toHaveURL(new RegExp('/episodes/' + target!.id + '$'));
-        await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
+        await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toBeVisible();
       }
       // An already opened transient target cannot remain visible after its source is deleted.
       const linked = await admin.post('/api/v1/data/references', { headers: csrf,
         data: { collection: 'episodes', ids: [target!.id] } });
       const record = (await linked.json()).rows[0];
       await add([{ c: 'episodes', id: target!.id, op: 'delete', baseV: record.v }]);
-      await expect(page.getByText(target!.title, { exact: true })).toHaveCount(0);
+      await expect(page.locator('main').getByRole('heading', { level: 1, name: target!.title, exact: true })).toHaveCount(0);
       await page.goBack();
       await expect(row).toBeVisible();
       await trigger.click();

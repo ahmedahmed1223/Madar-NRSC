@@ -72,3 +72,82 @@ test('desktop distinguishes a lost quota check from genuine daily exhaustion', a
     expect(requests).toBe(2);
   } finally { await close(); }
 });
+
+test('after an interrupted reply the editor checks the same request before starting a new one', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: { success: true, defaultProvider: 'openai',
+      providers: [{ id: 'openai', model: 'training-only' }], budget: statusBudget } }));
+    const keys: string[] = [];
+    await page.route('**/api/v1/ai/copilot', route => {
+      keys.push(route.request().headers()['idempotency-key']);
+      if (keys.length === 1) return route.abort();
+      if (keys.length === 2) return route.fulfill({ status: 409, json: {
+        success: false, code: 'AI_REQUEST_ALREADY_RESERVED', error: 'يمكنك بدء محاولة جديدة.',
+      } });
+      return route.fulfill({ json: { success: true, data: {
+        type: 'PROOFREAD', notes: [], polishedContent: '<p>وصل أحمد إلى المكان.</p>',
+      } } });
+    });
+    const dialog = await openNewsCopilot(page);
+    const generate = dialog.getByRole('button', { name: 'توليد المقترحات' });
+    await generate.click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await generate.click();
+    await expect(dialog.getByRole('alert')).toHaveText('يمكنك بدء محاولة جديدة.');
+    await generate.click();
+    await expect(dialog.getByRole('button', { name: 'تطبيق النص المصوب' })).toBeVisible();
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toMatch(/^\d{13}\.[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  } finally { await close(); }
+});
+
+test('unknown attempt cost blocks provider dispatch and preserves local proofreading', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: { success: true, defaultProvider: 'openai',
+      providers: [{ id: 'openai', model: 'training-only' }],
+      budget: { ...statusBudget, remaining: 0, blocked: 'unverified-cost' } } }));
+    let requests = 0;
+    await page.route('**/api/v1/ai/copilot', route => { requests++; return route.abort(); });
+    const dialog = await openNewsCopilot(page);
+    await expect(dialog.getByRole('status').filter({ hasText: 'تعذّر تحديد تكلفة محاولة المساعد' })).toBeVisible();
+    await expect(dialog.getByText(/يتجدد الحد عند منتصف الليل/)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'توليد المقترحات' })).toBeDisabled();
+    await dialog.getByRole('checkbox', { name: 'إبقاء المحتوى الحساس على هذا الجهاز' }).check();
+    await dialog.getByRole('button', { name: 'فحص النص محليًا' }).click();
+    await expect(dialog.getByRole('region', { name: 'تصحيحات التدقيق المحلي' })).toBeVisible();
+    expect(requests).toBe(0);
+  } finally { await close(); }
+});
+
+test('an unavailable default provider requires an explicit alternate selection before sending', async ({ browser }, info) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/ai/status', route => route.fulfill({ json: {
+      success: true, defaultProvider: null, providers: [{ id: 'openrouter', model: 'synthetic-alternate' }], budget: statusBudget,
+    } }));
+    const attempts: unknown[] = [];
+    await page.route('**/api/v1/ai/copilot', route => {
+      attempts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true, data: {
+        type: 'PROOFREAD', notes: [], polishedContent: '<p>وصل أحمد إلى المكان.</p>',
+      } } });
+    });
+    const dialog = await openNewsCopilot(page);
+    const providers = dialog.getByRole('combobox', { name: 'مزوّد الذكاء الاصطناعي' });
+    const generate = dialog.getByRole('button', { name: 'توليد المقترحات' });
+    await expect(providers).toBeVisible();
+    await expect(providers).toHaveValue('');
+    await expect(generate).toBeDisabled();
+    expect(attempts).toHaveLength(0);
+    await dialog.screenshot({ path: info.outputPath('copilot-select-alternate-390.png') });
+    await providers.selectOption('openrouter');
+    await expect(dialog.getByText(/عند التوليد يُرسل إلى OpenRouter/)).toBeVisible();
+    await generate.click();
+    await expect(dialog.getByRole('button', { name: 'تطبيق النص المصوب' })).toBeVisible();
+    expect(attempts).toEqual([expect.objectContaining({ provider: 'openrouter', mode: 'PROOFREAD' })]);
+  } finally { await close(); }
+});

@@ -5,11 +5,14 @@ import { cgCommandAccess } from '../../src/server/cgBridgeContract';
 import { cgOrigin } from '../../src/server/cgBridgeHttp';
 import { recordCgWork } from '../../src/server/cgWorkLog';
 import { cgBridgeRouter } from '../../src/server/cgBridgeRouter';
-import { buildAuthContext } from '../../src/server/auth';
+import { buildAuthContext, requireAuth, SESSION_COOKIE, sessionIdFromToken, sessionMiddleware } from '../../src/server/auth';
 import { createTestServer, loginAgent } from '../helpers';
 
 it('classifies sensitive commands from the bridge contract and accepts only public HTTPS origins', () => {
   expect(cgCommandAccess('POST', '/ticker', { action: 'replace' })).toBe('air');
+  for (const route of ['/urgent', '/bulletins/editor', '/ticker', '/bulletins/photo-row/insert']) {
+    expect(cgCommandAccess('POST', route, { action: 'insert' })).toBe('edit');
+  }
   expect(cgCommandAccess('POST', '/ticker/sets', { action: 'replace' })).toBe('edit');
   expect(cgCommandAccess('POST', '/ticker/sheet', { action: 'apply', target: 'air' })).toBe('air');
   expect(cgCommandAccess('POST', '/urgent/layers/20/exit-timer', { action: 'applyExit' })).toBe('air');
@@ -38,10 +41,9 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     const base = '/api/v1/cg/gaza';
     const actor = fixture.db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!.d;
     const employee = fixture.db.listCollection('users').find(row => row.d.role === 'JOURNALIST')!.d;
-    const transport = vi.fn(async (_origin: string, _token: string, _route: string, _query: string,
-      _body?: Buffer, _type?: string, _expiresAt?: number) => ({
+    const transport = vi.fn<typeof import('../../src/server/cgBridgeHttp').cgRequest>().mockResolvedValue({
       status: 200, contentType: 'application/json', body: Buffer.from('{"id":"cg-3","name":"موجز","sceneConfirmed":true}'),
-    }));
+    });
     const audit = vi.fn();
     const app = express();
     app.use(express.json());
@@ -69,7 +71,9 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     await client.post(base + '/bulletins/editor').send({ action: 'add', id: 'cg-3' }).expect(200);
     await client.post(base + '/bulletins/editor').send({ action: 'update', id: 'cg-3' }).expect(200);
     await client.post(base + '/ticker').send({ action: 'publish', revision: 'r' }).expect(200);
-    await client.post(base + '/urgent/manual').send({ action: 'show', itemId: 'a', review: 'r' }).expect(200);
+    await client.post(base + '/urgent/manual').set('X-Newsroom-Operator-Name', 'forged')
+      .send({ action: 'show', itemId: 'a', review: 'r' }).expect(200);
+    expect(transport.mock.calls.at(-1)?.[7]).toMatchObject({ operatorDisplayName: actor.fullName });
     const expiresAt = transport.mock.calls.at(-1)?.[6] ?? 0;
     expect(expiresAt - Date.now()).toBeGreaterThan(0);
     expect(expiresAt - Date.now()).toBeLessThanOrEqual(15_000);
@@ -88,7 +92,8 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     const timedOut = await client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' }).expect(502);
     expect(timedOut.body.outcome).toBe('uncertain');
     await client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' }).expect(409);
-    await client.get(base + '/urgent/manual').expect(200);
+    await client.get(base + '/urgent/manual').set('X-Newsroom-Operator-Name', 'forged').expect(200);
+    expect(transport.mock.calls.at(-1)?.[7]).not.toHaveProperty('operatorDisplayName');
     await client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' }).expect(200);
   } finally {
     fixture.close();
@@ -314,6 +319,73 @@ it('keeps the Cinegy exit timer refusal code from its ErrorResponse payload', as
     expect(write.body).toMatchObject({ code: 'live_timer_save_failed', outcome: 'uncertain' });
     expect(JSON.stringify(audit.mock.calls)).not.toContain('review-test');
   } finally { fixture.close(); }
+});
+
+it('rechecks linked editor and operator permissions between preview and confirmation', async () => {
+  const fixture = await createTestServer();
+  try {
+    const { db } = fixture;
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, stations: [
+      { id: 'gaza', name: 'محطة التدريب', linkedIds: [] }, { id: 'beirut', name: 'محطة أخرى', linkedIds: [] },
+    ] }, settings.p, null);
+    const administrator = db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!;
+    const editor = db.getRow('users', 'usr-2')!;
+    const operator = db.getRow('users', 'usr-10')!;
+    const editGrants = ['cg.view', 'cg.edit'];
+    const setGrants = (row: typeof operator, customPermissions: string[], stationId = 'gaza') =>
+      db.writeRow('users', row.id, { ...row.d, role: 'JOURNALIST', stationId, customPermissions }, row.p, null);
+    setGrants(editor, [...editGrants, '!cg.air']);
+    setGrants(operator, [...editGrants, 'cg.air']);
+    const cookies = [administrator, editor, operator].map(row => {
+      const token = 'fictional-session-' + row.id;
+      db.createSession(sessionIdFromToken(token), row.id, 3600000, undefined, undefined);
+      return SESSION_COOKIE + '=' + token;
+    });
+    const [adminCookie, editCookie, operatorCookie] = cookies;
+    const accepted = (payload: object) => ({ status: 200, contentType: 'application/json', body: Buffer.from(JSON.stringify(payload)) });
+    const transport = vi.fn<typeof import('../../src/server/cgBridgeHttp').cgRequest>().mockResolvedValue(accepted({ ok: true }));
+    const audit = vi.fn();
+    const app = express();
+    app.use(express.json(), sessionMiddleware(db, fixture.config));
+    app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, transport));
+    const client = supertest(app);
+    const base = '/api/v1/cg/gaza';
+    const token = '9'.repeat(64);
+    await client.put(base + '/settings').set('Cookie', adminCookie).send({
+      url: 'https://bridge.example.net', token, allowAir: true, modules: ['urgent'], identityMode: 'linked',
+    }).expect(200);
+    await client.post(base + '/urgent').set('Cookie', editCookie).send({ action: 'update', id: 'example', revision: '1' }).expect(200);
+    expect(transport.mock.calls.at(-1)?.[7]).toEqual({ subject: 'madar:' + editor.id });
+    const command = { action: 'apply', operation: 'hide', review: 'fixture-review' };
+    const path = base + '/urgent/layers/7/removal';
+    await client.post(path).set('Cookie', editCookie).send(command).expect(403);
+    await client.post(path.replace('/gaza/', '/beirut/')).set('Cookie', operatorCookie).send(command).expect(403);
+    expect(transport).toHaveBeenCalledTimes(1);
+
+    transport.mockResolvedValueOnce(accepted({ review: command.review }));
+    await client.post(path).set('Cookie', operatorCookie).send({ action: 'preview', operation: 'hide' }).expect(200);
+    expect(transport.mock.calls.at(-1)?.slice(6)).toEqual([undefined, { subject: 'madar:' + operator.id }]);
+    setGrants(operator, [...editGrants, '!cg.air']);
+    await client.post(path).set('Cookie', operatorCookie).send(command).expect(403);
+    expect(transport).toHaveBeenCalledTimes(2);
+
+    setGrants(operator, [...editGrants, 'cg.air']);
+    transport.mockResolvedValueOnce(accepted({ review: 'fresh-fixture-review' }));
+    await client.post(path).set('Cookie', operatorCookie).send({ action: 'preview', operation: 'hide' }).expect(200);
+    await client.post(path).set('Cookie', operatorCookie).send({ ...command, review: 'fresh-fixture-review' }).expect(200);
+    const call = transport.mock.calls.at(-1)!;
+    expect(call[7]).toEqual({ subject: 'madar:' + operator.id, operatorDisplayName: operator.d.fullName });
+    expect(call[6]).toBeGreaterThan(Date.now());
+    expect(JSON.parse(call[4]!.toString())).toMatchObject({ review: 'fresh-fixture-review', operation: 'hide' });
+    const [actor, event, , target, , , , stamp] = audit.mock.calls.at(-1)!;
+    expect(actor.id).toBe(operator.id);
+    expect([event, target]).toEqual(['CG_COMMAND', '7']);
+    expect(stamp).toMatchObject({ stationId: 'gaza', action: 'apply', category: 'send', outcome: 'accepted' });
+    expect(JSON.stringify(audit.mock.calls)).not.toMatch(new RegExp(token + '|fixture-review'));
+  } finally {
+    fixture.close();
+  }
 });
 
 

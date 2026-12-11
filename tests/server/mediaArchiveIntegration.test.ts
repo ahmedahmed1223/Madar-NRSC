@@ -11,6 +11,8 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
   const upstream = express();
   const subjects: string[] = [];
   let revoked = false;
+  let playBlocked = false;
+  let onAvailability: (() => void) | undefined;
   let title = 'لقطة من المحطة';
   upstream.use((req, res, next) => {
     const [header, payload, signature] = (req.get('Authorization') || '').replace(/^Bearer /, '').split('.');
@@ -22,6 +24,7 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
       res.status(401).json({ code: 'BAD_CLAIMS' }); return;
     }
     subjects.push(claims.sub);
+    res.locals.archiveSubject = claims.sub;
     next();
   });
   const projectId = '06e714d1-c499-4288-ab07-0bf00d106654';
@@ -38,14 +41,20 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
   });
   upstream.get('/internal/v1/archive/materials/:id/stream', (req, res) => {
     if (revoked) return res.status(404).json({ code: 'MEDIA_NOT_FOUND' });
+    if (playBlocked) return res.status(403).json({ code: 'ARCHIVE_FORBIDDEN' });
     if (req.get('Range') !== 'bytes=0-3') return res.status(416).end();
     res.status(206).set({ 'Content-Range': 'bytes 0-3/12', 'Accept-Ranges': 'bytes' }).type('video/mp4').send(Buffer.from('clip'));
   });
-  upstream.get('/internal/v1/archive/materials/:id/availability', (_req, res) =>
-    revoked ? res.status(404).json({ code: 'MEDIA_NOT_FOUND' }) : res.json({ canPlay: true }));
-  upstream.get('/internal/v1/archive/materials/:id', (_req, res) => revoked
+  upstream.get('/internal/v1/archive/materials/:id/availability', (_req, res) => {
+    onAvailability?.();
+    onAvailability = undefined;
+    if (playBlocked) return res.status(403).json({ code: 'ARCHIVE_FORBIDDEN' });
+    return revoked && res.locals.archiveSubject === 'usr-2'
+      ? res.status(404).json({ code: 'MEDIA_NOT_FOUND' }) : res.json({ canPlay: true });
+  });
+  upstream.get('/internal/v1/archive/materials/:id', (_req, res) => revoked && res.locals.archiveSubject === 'usr-2'
     ? res.status(404).json({ code: 'MEDIA_NOT_FOUND' })
-    : res.json({ materialId: 'id:archive-fixture', title, canPlay: true }));
+    : res.json({ materialId: 'id:archive-fixture', title, canPlay: !playBlocked }));
   const remote = await listen(upstream);
   vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
   vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString().split('\n').join('\\n'));
@@ -118,6 +127,11 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     expect(results[1].body.id).toBe(id);
     expect(subjects.at(-1)).toBe(editorRow.id);
     await editor.get(path).expect(200, { items: [{ id, startMs: 1000, endMs: 3000, removable: true }], editable: true });
+    playBlocked = true;
+    await editor.get(path).expect(200, { items: [{ id, startMs: 1000, endMs: 3000, removable: true }], editable: true });
+    expect((await editor.get(path + '/' + id).expect(200)).body.canPlay).toBe(false);
+    await editor.get(path + '/' + id + '/stream').set('Range', 'bytes=0-3').expect(403);
+    playBlocked = false;
 
     title = 'اللقطة بعد إعادة التسمية';
     expect((await editor.get(path + '/' + id).expect(200)).body.title).toBe(title);
@@ -140,6 +154,14 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     await editor.get(focusPath + '/' + attachedToFocus.id + '/stream').set('Range', 'bytes=0-3').expect(404);
     await editor.post(path).set(browser).send({ ...body, endMs: 4000 }).expect(404);
     await editor.get(path + '/' + id + '/stream').set('Range', 'bytes=0-3').expect(404);
+    await editor.get(path).expect(200, { items: [], editable: true });
+    await editor.get(focusPath).expect(200, { items: [], editable: false });
+    expect(subjects.at(-1)).toBe(editorRow.id);
+    await admin.get(path).expect(200, { items: [{ id, startMs: 1000, endMs: 3000, removable: true }], editable: true });
+    revoked = false;
+    onAvailability = () => db.writeRow('users', editorRow.id, { ...editorRow.d, stationId: 'beirut' }, editorRow.p, null);
+    await editor.post(path).set(browser).send({ ...body, endMs: 4500 }).expect(403);
+    db.writeRow('users', editorRow.id, { ...editorRow.d, stationId: 'gaza' }, editorRow.p, null);
     await editor.get(path).expect(200, { items: [{ id, startMs: 1000, endMs: 3000, removable: true }], editable: true });
     await editor.delete(path + '/' + id).set(browser).expect(204);
     await editor.get(path + '/' + id + '/stream').expect(404);
@@ -150,6 +172,48 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
   }
 });
 
+
+it('withholds archive search passages when access changes while MediaDB is responding', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+  const upstream = express();
+  let beforeResponse: (() => void) | undefined;
+  const materialId = 'sensitive-archive-result-fixture';
+  upstream.get('/internal/v1/archive/transcripts', (_req, res) => {
+    beforeResponse?.();
+    res.set('X-Request-Id', 'restricted-upstream-request').json({
+      items: [{ materialId, title: 'عنوان أرشيفي مصطنع', state: 'ready', canPlay: true,
+        matches: [{ text: 'مقطع نص مصطنع محمي', startMs: 600 }] }],
+      nextCursor: null,
+    });
+  });
+  const remote = await listen(upstream);
+  vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
+  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', pem);
+  const server = await createTestServer();
+  try {
+    const { db } = server;
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const search = () => editor.get(base + '/transcripts?q=بحث');
+    expect((await search().expect(200)).body.items[0]).toMatchObject({ materialId });
+
+    const member = db.getRow('users', 'usr-2')!;
+    beforeResponse = () => db.writeRow('users', member.id, { ...member.d, customPermissions: ['!media.view'] }, member.p, null);
+    const denied = await search().expect(403);
+    expect(denied.text).not.toMatch(/sensitive-archive-result|عنوان أرشيفي|مقطع نص/);
+    expect(denied.headers['x-request-id']).not.toBe('restricted-upstream-request');
+    db.writeRow('users', member.id, member.d, member.p, null);
+
+    const replacement = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    beforeResponse = () => vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', replacement.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+    const stale = await search().expect(409, { code: 'ARCHIVE_SOURCE_CHANGED' });
+    expect(stale.text).not.toContain(materialId);
+  } finally {
+    server.close();
+    vi.unstubAllEnvs();
+    await remote.close();
+  }
+});
 
 it('saves a signing key from settings without exposing it and connects without a restart', async () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });

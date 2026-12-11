@@ -1,0 +1,228 @@
+# Source this in the disposable PostgreSQL project before the ordinary smoke.
+rehearse_pinned_upgrade() {
+  local candidate_id previous_id fingerprint_before schema previous_version
+  candidate_id="$(docker image inspect --format '{{.Id}}' "$image")"
+  previous_id="$(docker image inspect --format '{{.Id}}' "$previous_image")"
+  test "$candidate_id" != "$previous_id"
+
+  export MADAR_IMAGE="$previous_image"
+  start "${pinned_tag#v}"
+  change_password
+  assert_engine postgresql
+  write_rollback_probe before-upgrade
+  capture_rollback_revision
+  schema="$(compose exec -T nrcs node -e 'process.stdout.write(require("/data/database-engine.json").active.schema)')"
+  [[ "$schema" =~ ^[a-z][a-z0-9_]{0,59}$ ]]
+  previous_version="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
+  [[ "$previous_version" =~ ^[1-9][0-9]*$ ]]
+  fingerprint_before="$(rollback_schema_fingerprint)"
+  compose stop nrcs
+  compose exec -T postgres pg_dump -U postgres -d madar --format=custom >"$fixture/rollback-pre.pg"
+  compose run --rm --no-deps -T --entrypoint tar nrcs -C /data -cf - . >"$fixture/rollback-pre-data.tar"
+  test -s "$fixture/rollback-pre.pg"
+  test -s "$fixture/rollback-pre-data.tar"
+
+  export MADAR_IMAGE="$image"
+  start "$RELEASE_VERSION" --force-recreate nrcs
+  assert_rollback_image "$candidate_id"
+  assert_engine postgresql
+  read_rollback_probe before-upgrade
+  write_rollback_probe after-upgrade
+  write_rollback_idea
+  if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
+    rehearse_schema_changed_restore "$previous_id" "$schema" "$fingerprint_before" "$previous_version"
+    return
+  fi
+
+  export MADAR_IMAGE="$previous_image"
+  start "${pinned_tag#v}" --force-recreate nrcs
+  assert_rollback_image "$previous_id"
+  assert_engine postgresql
+  read_rollback_probe before-upgrade
+  read_rollback_probe after-upgrade
+  assert_rollback_idea_access
+  echo "Verified pinned $pinned_tag rollback against a compatible schema and both uploaded files."
+
+  export MADAR_IMAGE="$image"
+  start "$RELEASE_VERSION" --force-recreate nrcs
+  assert_engine postgresql
+  read_rollback_idea
+}
+
+rehearse_schema_changed_restore() {
+  local previous_id="$1" schema="$2" fingerprint_before="$3" previous_version="$4"
+  local restore_config="$fixture/rollback-restore.yml"
+  local snapshot="$fixture/rollback-pre.pg" data="$fixture/rollback-pre-data.tar"
+  local projected=false version
+  local -a candidate_files=("${compose_files[@]}")
+  local -a omit_usage=( "--exclude-table=$schema.ai_usage_request_scopes" "--exclude-table=$schema.ai_usage_attempt_facts" )
+
+  # Migration 14 creates the AI usage tables. Migration 15 changes only the
+  # retention index and timestamp in those tables. The legacy schema still
+  # has to match the pinned artifact before the fixture can preserve new writes.
+  compose stop nrcs
+  version="$(compose exec -T postgres psql -U postgres -d madar -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
+  if [[ "$pinned_tag" == v7.4.0 && "$previous_version" == 13 && ( "$version" == 14 || "$version" == 15 ) &&
+        "$(rollback_schema_fingerprint "${omit_usage[@]}")" == "$fingerprint_before" ]]; then
+    projected=true
+    snapshot="$fixture/rollback-projection.pg"
+    data="$fixture/rollback-projection-data.tar"
+    compose exec -T postgres pg_dump -U postgres -d madar --format=custom >"$fixture/rollback-candidate-full.pg"
+    compose exec -T postgres pg_dump -U postgres -d madar --format=custom "${omit_usage[@]}" >"$snapshot"
+    compose run --rm --no-deps -T --entrypoint tar nrcs -C /data -cf - . >"$data"
+    test -s "$fixture/rollback-candidate-full.pg"
+  fi
+  test -s "$snapshot"
+  test -s "$data"
+
+  # The pinned image runs only against this private database and media volume.
+  compose exec -T postgres createdb -U postgres -O madar madar_rollback_smoke
+  compose exec -T postgres pg_restore -U postgres --exit-on-error --dbname=madar_rollback_smoke <"$snapshot"
+  if [[ "$projected" == true ]]; then
+    local updated
+    updated="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar_rollback_smoke -Atc \
+      "WITH removed AS (DELETE FROM \"$schema\".schema_migrations WHERE version BETWEEN 14 AND $version RETURNING version) SELECT count(*) FROM removed")"
+    test "$updated" = "$((version - previous_version))"
+    local restored_version
+    restored_version="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar_rollback_smoke -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
+    test "$restored_version" = "$previous_version"
+  fi
+  cat >"$restore_config" <<'EOF'
+services:
+  nrcs:
+    environment:
+      POSTGRES_URL: postgresql://madar:${MADAR_POSTGRES_PASSWORD:?Set MADAR_POSTGRES_PASSWORD}@postgres:5432/madar_rollback_smoke
+    volumes:
+      - nrcs-rollback-data:/data
+      - nrcs-rollback-backups:/backups
+volumes:
+  nrcs-rollback-data:
+  nrcs-rollback-backups:
+EOF
+  compose_files+=(-f "$restore_config")
+  export MADAR_IMAGE="$previous_image"
+  compose run --rm --no-deps -T --entrypoint tar nrcs -C /data -xf - <"$data"
+  start "${pinned_tag#v}" --force-recreate nrcs
+  assert_rollback_image "$previous_id"
+  assert_engine postgresql
+  read_rollback_probe before-upgrade
+  if [[ "$projected" == true ]]; then
+    read_rollback_probe after-upgrade
+    assert_rollback_idea_access
+    echo "Verified pinned $pinned_tag against the isolated compatibility copy with both uploaded files."
+  else
+    local code
+    code="$(curl -sS -b "$credentials" -o /dev/null -w '%{http_code}' "$endpoint$(cat "$fixture/after-upgrade.url")")"
+    test "$code" = 404
+    echo "Verified restoration with pinned $pinned_tag at the pre-upgrade recovery point. Later writes are outside that snapshot."
+  fi
+
+  compose_files=("${candidate_files[@]}")
+  export MADAR_IMAGE="$image"
+  start "$RELEASE_VERSION" --force-recreate nrcs
+  assert_engine postgresql
+  read_rollback_probe before-upgrade
+  read_rollback_probe after-upgrade
+  read_rollback_idea
+  echo 'Verified both files on the unchanged candidate database and volume.'
+  if [[ "$projected" != true ]]; then
+    echo 'Restoring the pre-upgrade snapshot alone does not pass the write-preserving rollback gate.' >&2
+    return 1
+  fi
+}
+
+assert_rollback_image() {
+  local container
+  container="$(compose ps -q nrcs)"
+  test "$(docker inspect --format '{{.Image}}' "$container")" = "$1"
+}
+
+rollback_schema_fingerprint() {
+  # pg_dump emits a random psql restrict token even when the schema is unchanged.
+  compose exec -T postgres pg_dump -U postgres -d madar --schema-only --no-owner --no-privileges "$@" |
+    sed -E '/^\\(un)?restrict /d' | sha256sum | cut -d ' ' -f1
+}
+
+write_rollback_probe() {
+  local label="$1"
+  node -e '
+    const label = Buffer.from(process.argv[1], "utf8");
+    const data = Buffer.alloc(256);
+    Buffer.from("000000146674797069736f6d0000020069736f6d", "hex").copy(data);
+    data.writeUInt32BE(data.length - 20, 20);
+    data.write("mdat", 24);
+    label.copy(data, 28);
+    process.stdout.write(data);
+  ' "$label" >"$fixture/$label.mp4"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: video/mp4' \
+    -H "X-File-Name: $label.mp4" --data-binary "@$fixture/$label.mp4" "$endpoint/api/v1/media/upload" |
+    node -e '
+      const { url } = JSON.parse(require("node:fs").readFileSync(0)).data;
+      if (typeof url !== "string" || !/^\/api\/v1\/media\/files\/[A-Za-z0-9_-]+$/.test(url)) throw new Error("Upload did not return a local URL");
+      process.stdout.write(url);
+    ' >"$fixture/$label.url"
+}
+
+read_rollback_probe() {
+  local label="$1"
+  curl -fsS -b "$credentials" "$endpoint$(cat "$fixture/$label.url")" -o "$fixture/download.mp4"
+  cmp "$fixture/$label.mp4" "$fixture/download.mp4"
+}
+
+capture_rollback_revision() {
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const { rev } = JSON.parse(require("node:fs").readFileSync(0));
+    if (!Number.isSafeInteger(rev) || rev < 0) throw new Error("No rollback revision");
+    process.stdout.write(String(rev));
+  ' >"$fixture/rollback-rev"
+}
+
+write_rollback_idea() {
+  local bank="$endpoint/api/v1/editorial-ideas/news"
+  curl -fsS -b "$credentials" "$bank" | node -e '
+    const { data } = JSON.parse(require("node:fs").readFileSync(0));
+    if (!data?.scope || !data.canCreate) throw new Error("Idea vault is unavailable to the rehearsal account");
+    process.stdout.write(JSON.stringify({
+      action: "create", scope: data.scope, requestId: require("node:crypto").randomUUID(),
+      title: "Release rehearsal private idea", angle: "Compatibility marker", reason: "Verify privacy across rollback"
+    }));
+  ' >"$fixture/rollback-idea-request.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/rollback-idea-request.json" "$bank" | node -e '
+      const { idea } = JSON.parse(require("node:fs").readFileSync(0)).data;
+      if (!/^idea-[a-f0-9]{64}$/.test(idea?.id) || idea.visibility !== "private") throw new Error("No private idea receipt");
+      process.stdout.write(idea.id);
+    ' >"$fixture/rollback-idea-id"
+}
+
+assert_rollback_idea_access() {
+  local rev id code
+  rev="$(cat "$fixture/rollback-rev")"
+  id="$(cat "$fixture/rollback-idea-id")"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data/changes?since=$rev" | node -e '
+    const rev = Number(process.argv[1]), id = process.argv[2];
+    const delta = JSON.parse(require("node:fs").readFileSync(0));
+    if (delta.reset !== false || !(delta.rev > rev) || !Array.isArray(delta.changes) ||
+        delta.changes.some(row => row.c === "editorialIdeas" || row.id === id)) {
+      throw new Error("Pinned sync did not prove the newer private idea is hidden");
+    }
+  ' "$rev" "$id"
+  if [[ "$pinned_tag" == v7.4.0 ]]; then
+    code="$(curl -sS -b "$credentials" -o /dev/null -w '%{http_code}' "$endpoint/api/v1/editorial-ideas/news/$id")"
+    test "$code" = 404
+  else
+    read_rollback_idea
+  fi
+  echo 'Verified that pinned sync excludes the private idea written after upgrade.'
+}
+
+read_rollback_idea() {
+  local id
+  id="$(cat "$fixture/rollback-idea-id")"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/editorial-ideas/news/$id" | node -e '
+    const { idea } = JSON.parse(require("node:fs").readFileSync(0)).data;
+    if (idea.id !== process.argv[1] || idea.title !== "Release rehearsal private idea" ||
+        idea.visibility !== "private") throw new Error("Private idea was lost after rollback rehearsal");
+  ' "$id"
+  echo 'Verified that the private idea remains available to its owner after switching images.'
+}

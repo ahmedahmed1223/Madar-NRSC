@@ -33,8 +33,8 @@ type CgWorkInput = { stationId: string; at: string; evidence: AcknowledgedAction
 export function cgWorkEvidenceInput(stationId: string, route: string, action: string, payload: Record<string, unknown>,
   response: Record<string, unknown>, now: Date): CgWorkInput | undefined {
   let evidence: AcknowledgedAction;
-  if (route === '/bulletins/editor' || route === '/bulletins/paste' || route === '/bulletins/photo-row' || route === '/bulletins/scene-images') {
-    if (route === '/bulletins/editor' && !['create', 'copy', 'add', 'update'].includes(action)) return;
+  if (route === '/bulletins/editor' || route === '/bulletins/paste' || route === '/bulletins/photo-row' || route === '/bulletins/photo-row/insert' || route === '/bulletins/scene-images') {
+    if (route === '/bulletins/editor' && !['create', 'copy', 'add', 'insert', 'update'].includes(action)) return;
     if (route === '/bulletins/paste' && action !== 'commit') return;
     const saved = response.savedPage && typeof response.savedPage === 'object' ? response.savedPage as Record<string, unknown> : response;
     const item = saved.id ?? payload.id;
@@ -45,7 +45,7 @@ export function cgWorkEvidenceInput(stationId: string, route: string, action: st
   } else if (route === '/urgent/manual' && action === 'show') {
     if (response.sceneConfirmed !== true || typeof payload.itemId !== 'string' || !payload.itemId || payload.itemId.length > 160) return;
     evidence = { area: 'urgent', itemId: payload.itemId };
-  } else if ((route === '/ticker' && ['add', 'update', 'remove', 'move', 'up', 'down', 'clear', 'pause', 'resume',
+  } else if ((route === '/ticker' && ['add', 'insert', 'update', 'remove', 'move', 'up', 'down', 'clear', 'pause', 'resume',
       'apply_paste', 'publish', 'append', 'replace'].includes(action))
       || (route === '/ticker/sheet' && action === 'apply' && payload.target === 'draft')
       || (route === '/ticker/sets' && action === 'load')) {

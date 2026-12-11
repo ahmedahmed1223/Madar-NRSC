@@ -1,9 +1,24 @@
 import path from 'path';
 import { z } from 'zod';
+import { parseAiRequestLimits } from './aiScopedRequestLimits';
+import { parseAiTextTariffs } from './aiUsagePricing';
 import { storedSecretKeyFormat } from './storedSecrets';
 
-export const AI_PROVIDERS = ['gemini', 'openai', 'openrouter'] as const;
+import { aiHostedServiceProviders, aiServiceProviders, aiEndpointModelSchemas, defaultAnthropicModel, defaultDeepSeekModel,
+  defaultOllamaModel, defaultCustomModel, type AiServicePreferences } from '../shared/aiServicePreferences';
+import { provisionedAiOrigin } from './aiProvisionedEndpoint';
+
+export const AI_HOSTED_PROVIDERS = aiHostedServiceProviders;
+export type HostedAiProvider = (typeof AI_HOSTED_PROVIDERS)[number];
+export const AI_PROVIDERS = aiServiceProviders;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+const vaultProfileId = z.uuidv4().transform(id => id.toLowerCase()).optional().or(z.literal('').transform(() => undefined));
+
+export function managedGeminiModelId(model: string) {
+  const id = model.replace(/^models\//, '');
+  return /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$/.test(id) ? id : undefined;
+}
 
 const bool = (fallback: boolean) =>
   z
@@ -65,6 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
     ENABLE_SQL_CONSOLE: bool(!isProduction),
     EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
+    EXPERIMENTAL_ASSIGNED_TASK_SEARCH: bool(false),
     ALLOW_DB_RESET: bool(!isProduction),
     SHUTDOWN_GRACE_SECONDS: int(isProduction ? 60 : 10, 5).refine(seconds => seconds <= 3600, 'must be no more than 3600 seconds'),
     BACKUP_INTERVAL_HOURS: int(24, 0),
@@ -110,7 +126,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
     OPENAI_API_KEY: z.string().optional(),
     OPENAI_MODEL: z.string().trim().min(1).max(120).default('gpt-4.1-mini'),
-    AI_OPENAI_CONNECTION_CHECK_ENABLED: bool(false),
+    AI_OPENAI_CONNECTION_CHECK_ENABLED: bool(!isTest),
+    AI_GEMINI_CONNECTION_CHECK_ENABLED: bool(!isTest),
+    AI_OPENROUTER_CONNECTION_CHECK_ENABLED: bool(!isTest),
+    AI_PROVIDER_CATALOG_ENABLED: bool(!isTest),
+    AI_COPILOT_OPENAI_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_GEMINI_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_ANTHROPIC_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_DEEPSEEK_VAULT_PROFILE_ID: vaultProfileId,
+    AI_COPILOT_CUSTOM_VAULT_PROFILE_ID: vaultProfileId,
+    AI_OLLAMA_ORIGIN: z.string().trim().max(300).optional(),
+    AI_CUSTOM_ORIGIN: z.string().trim().max(300).optional(),
+    CUSTOM_AI_API_KEY: z.string().optional(),
+    OLLAMA_MODEL: aiEndpointModelSchemas.ollama.default(defaultOllamaModel),
+    CUSTOM_AI_MODEL: aiEndpointModelSchemas.custom.default(defaultCustomModel),
+    AI_ANTHROPIC_CONNECTION_CHECK_ENABLED: bool(!isTest),
+    AI_DEEPSEEK_CONNECTION_CHECK_ENABLED: bool(!isTest),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    ANTHROPIC_MODEL: z.string().trim().max(120).regex(/^claude-[A-Za-z0-9][A-Za-z0-9._-]*$/).default(defaultAnthropicModel),
+    DEEPSEEK_API_KEY: z.string().optional(),
+    DEEPSEEK_MODEL: z.string().trim().max(120).regex(/^deepseek-[A-Za-z0-9][A-Za-z0-9._-]*$/).default(defaultDeepSeekModel),
+    AI_PERSONAL_USAGE_SUMMARY_ENABLED: bool(!isTest),
+    AI_ADMIN_USAGE_REPORT_ENABLED: bool(!isTest),
+    // 0 keeps detailed usage history until an administrator explicitly configures a retention window.
+    AI_USAGE_RETENTION_DAYS: int(0).refine(days => days === 0 || (days >= 32 && days <= 3650), 'must be 0 (disabled) or between 32 and 3650 days'),
+    AI_USAGE_TEXT_TARIFFS: z.string().optional(),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
     MEDIA_TRANSCRIPTION_FFMPEG: z.string().trim().optional(),
@@ -120,7 +161,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_DEFAULT_PROVIDER: z.enum(AI_PROVIDERS).optional().or(z.literal('').transform(() => undefined)),
     AI_DAILY_REQUESTS: int(120),
     AI_DAILY_REQUESTS_BY_ROLE: z.string().optional(),
+    AI_REQUEST_LIMITS: z.string().optional(),
+    AI_REQUIRE_KNOWN_ATTEMPT_COST: bool(false),
     WORKSPACE_ASSISTANT_ENABLED: bool(false),
+    WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED: bool(false),
   });
 
   const parsed = schema.safeParse(env);
@@ -151,15 +195,39 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('SEED_DEMO_DATA=true is refused in production: demo accounts share a published password. Set SEED_DEMO_DATA=false (or ALLOW_DEMO_IN_PRODUCTION=true for a demo server only).');
   }
 
+  const aiProviderEnabled: Record<AiProvider, boolean> = { gemini: true, openai: true, openrouter: true, anthropic: true, deepseek: true, ollama: true, custom: true };
   const providers = {
     gemini: { apiKey: c.GEMINI_API_KEY?.trim() === 'MY_GEMINI_API_KEY' ? undefined : c.GEMINI_API_KEY?.trim() || undefined, model: c.GEMINI_MODEL },
     openai: { apiKey: c.OPENAI_API_KEY?.trim() || undefined, model: c.OPENAI_MODEL },
     openrouter: { apiKey: c.OPENROUTER_API_KEY?.trim() || undefined, model: c.OPENROUTER_MODEL },
+    anthropic: { apiKey: c.ANTHROPIC_API_KEY?.trim() || undefined, model: c.ANTHROPIC_MODEL },
+    deepseek: { apiKey: c.DEEPSEEK_API_KEY?.trim() || undefined, model: c.DEEPSEEK_MODEL },
+    ollama: { apiKey: undefined, model: c.OLLAMA_MODEL, origin: provisionedAiOrigin('ollama', c.AI_OLLAMA_ORIGIN) },
+    custom: { apiKey: c.CUSTOM_AI_API_KEY?.trim() || undefined, model: c.CUSTOM_AI_MODEL, origin: provisionedAiOrigin('custom', c.AI_CUSTOM_ORIGIN) },
   };
-  if (c.AI_DEFAULT_PROVIDER && !providers[c.AI_DEFAULT_PROVIDER].apiKey) {
-    throw new Error('AI_DEFAULT_PROVIDER requires a key for the selected provider');
+  const aiCopilotVaultProfiles: Partial<Record<AiProvider, string>> = {
+    openai: c.AI_COPILOT_OPENAI_VAULT_PROFILE_ID,
+    gemini: c.AI_COPILOT_GEMINI_VAULT_PROFILE_ID,
+    openrouter: c.AI_COPILOT_OPENROUTER_VAULT_PROFILE_ID,
+    anthropic: c.AI_COPILOT_ANTHROPIC_VAULT_PROFILE_ID,
+    deepseek: c.AI_COPILOT_DEEPSEEK_VAULT_PROFILE_ID,
+    custom: c.AI_COPILOT_CUSTOM_VAULT_PROFILE_ID,
+  };
+  if (Object.values(aiCopilotVaultProfiles).some(Boolean) && !c.STORED_SECRETS_KEY) {
+    throw new Error('Copilot vault profiles require STORED_SECRETS_KEY');
   }
-  const defaultAiProvider = c.AI_DEFAULT_PROVIDER ?? AI_PROVIDERS.find((id) => providers[id].apiKey) ?? null;
+  if (aiCopilotVaultProfiles.gemini && !managedGeminiModelId(c.GEMINI_MODEL)) {
+    throw new Error('Managed Gemini requires a Google Gemini model ID');
+  }
+  if ((c.AI_DEFAULT_PROVIDER === 'ollama' || c.AI_DEFAULT_PROVIDER === 'custom') && !providers[c.AI_DEFAULT_PROVIDER].origin) {
+    throw new Error('AI_DEFAULT_PROVIDER requires a server-provisioned destination for the selected provider');
+  }
+  if (c.AI_DEFAULT_PROVIDER && c.AI_DEFAULT_PROVIDER !== 'ollama' &&
+      !providers[c.AI_DEFAULT_PROVIDER].apiKey && !aiCopilotVaultProfiles[c.AI_DEFAULT_PROVIDER]) {
+    throw new Error('AI_DEFAULT_PROVIDER requires a key or vault profile for the selected provider');
+  }
+  const defaultAiProvider = c.AI_DEFAULT_PROVIDER ?? AI_HOSTED_PROVIDERS.find(id => providers[id].apiKey) ??
+    AI_HOSTED_PROVIDERS.find(id => aiCopilotVaultProfiles[id]) ?? null;
 
   let trustProxy: boolean | number | string = false;
   if (c.TRUST_PROXY) {
@@ -172,6 +240,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     isProduction,
     experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
+    experimentalAssignedTaskSearch: !isProduction && c.EXPERIMENTAL_ASSIGNED_TASK_SEARCH,
     shutdownGraceMs: c.SHUTDOWN_GRACE_SECONDS * 1000,
     isTest,
     port: c.PORT,
@@ -236,9 +305,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     backgroundJobQueue: c.BACKGROUND_JOB_QUEUE,
     ...providers,
     defaultAiProvider,
+    aiProviderEnabled,
     openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
-    aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },
+    geminiConnectionCheckEnabled: c.AI_GEMINI_CONNECTION_CHECK_ENABLED,
+    openRouterConnectionCheckEnabled: c.AI_OPENROUTER_CONNECTION_CHECK_ENABLED,
+    anthropicConnectionCheckEnabled: c.AI_ANTHROPIC_CONNECTION_CHECK_ENABLED,
+    deepSeekConnectionCheckEnabled: c.AI_DEEPSEEK_CONNECTION_CHECK_ENABLED,
+    aiProviderCatalogEnabled: c.AI_PROVIDER_CATALOG_ENABLED,
+    aiCopilotVaultProfiles,
+    aiPersonalUsageSummaryEnabled: c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiAdminUsageReportEnabled: c.AI_ADMIN_USAGE_REPORT_ENABLED && c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
+    aiUsageRetentionDays: c.AI_USAGE_RETENTION_DAYS,
+    aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
+    aiUsage: {
+      monetaryBudgets: {} as AiServicePreferences['monetaryBudgets'],
+      dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
+      scopedRequestLimits: parseAiRequestLimits(c.AI_REQUEST_LIMITS),
+      requireKnownAttemptCost: c.AI_REQUIRE_KNOWN_ATTEMPT_COST,
+    },
     workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,
+    workspaceAssistantClassifiedPreviewEnabled: c.WORKSPACE_ASSISTANT_CLASSIFIED_PREVIEW_ENABLED,
     mail: c.SMTP_HOST
       ? {
           host: c.SMTP_HOST,
@@ -260,3 +346,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 
 export type AppConfig = ReturnType<typeof loadConfig>;
+
+type AiConnections = Pick<AppConfig, AiProvider>;
+export function aiAdapterHasDestination(config: AiConnections, provider: AiProvider) {
+  return (provider !== 'ollama' && provider !== 'custom') || !!config[provider].origin;
+}
+
+export function hasAiEnvironmentConnection(config: AiConnections, provider: AiProvider) {
+  return aiAdapterHasDestination(config, provider) && (provider === 'ollama' || !!config[provider].apiKey);
+}

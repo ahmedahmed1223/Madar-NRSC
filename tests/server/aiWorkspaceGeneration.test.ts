@@ -1,0 +1,276 @@
+import express, { type Express } from 'express';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { afterAll, expect, it, vi } from 'vitest';
+import { sessionMiddleware } from '../../src/server/auth';
+import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
+import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
+import { aiWorkspaceMemoryRouter } from '../../src/server/aiWorkspace/memory';
+import { aiWorkspaceSharedMemoryRouter } from '../../src/server/aiWorkspace/sharedMemory';
+import { aiWorkspaceProjectsRouter } from '../../src/server/aiWorkspace/projects';
+import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
+import type { LocalChatEvent } from '../../src/server/aiWorkspace/localChat';
+import { createTestServer, DEMO_PASSWORD } from '../helpers';
+
+const base = '/api/v1/ai-workspace';
+const headers = { 'X-NRCS-Client': 'web' };
+const model = 'qwen3:8b';
+const policyKey = 'integrations.aiWorkspace.localPolicy.v1';
+type Fixture = Awaited<ReturnType<typeof createTestServer>>;
+
+function setPolicy(db: Fixture['db'], enabled: boolean) {
+  db.transaction(() => db.setMeta(policyKey, JSON.stringify({ revision: randomUUID(), values: {
+    enabled, allowedModels: [model], defaultModel: model,
+  } })));
+}
+
+function stationUser(server: Fixture, id: string, stationId: string) {
+  const row = server.db.getRow('users', id)!;
+  server.db.writeRow('users', id, { ...row.d, stationId, departmentId: 'production',
+    customPermissions: ['episodes.view', 'programs.view'] }, row.p, null);
+}
+
+function enableWorkspaceModule(server: Fixture) {
+  const row = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', 'singleton', { ...row.d, stations: [
+    { id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] },
+  ], moduleAccess: { ...row.d.moduleAccess, aiWorkspace: { mode: 'everyone' } } }, row.p, null);
+  for (const role of server.db.listCollection('roles').filter(item => ['PRODUCER', 'EDITOR', 'PRESENTER'].includes(item.d.roleCode))) {
+    server.db.writeRow('roles', role.id, { ...role.d, screens: ['episodes', 'news', 'wires'] }, role.p, null);
+  }
+}
+
+async function loginCookie(server: Fixture, email: string) {
+  const response = await request(server.app).post('/api/v1/auth/login').set(headers).send({ email, password: DEMO_PASSWORD });
+  expect(response.status).toBe(200);
+  const header = response.headers['set-cookie'];
+  const cookie = Array.isArray(header) ? header[0] : header;
+  if (!cookie) throw new Error('Session fixture did not return a cookie');
+  return cookie.split(';')[0];
+}
+
+function actor(app: Express, cookie: string) {
+  return {
+    get: (path: string) => request(app).get(path).set('Cookie', cookie),
+    post: (path: string) => request(app).post(path).set('Cookie', cookie).set(headers),
+    put: (path: string) => request(app).put(path).set('Cookie', cookie).set(headers),
+  };
+}
+
+function requestKey() { return `${Date.now()}.${randomUUID()}`; }
+
+function parseEvents(response: request.Response) {
+  return String(response.text ?? '').split(/\r?\n/).flatMap(line => {
+    if (!line.startsWith('data: ')) return [];
+    try { return [JSON.parse(line.slice(6)) as Record<string, unknown>]; } catch { return []; }
+  });
+}
+
+async function runScenario(server: Fixture) {
+  enableWorkspaceModule(server);
+  stationUser(server, 'usr-4', 'gaza');
+  stationUser(server, 'usr-2', 'gaza');
+  stationUser(server, 'usr-5', 'gaza');
+  server.config.aiUsage.dailyRequests = 100;
+  server.config.aiUsage.roleLimits = {};
+  setPolicy(server.db, false);
+
+  const ownerCookie = await loginCookie(server, 'producer@akhbar.tv');
+  const editorCookie = await loginCookie(server, 'editor@akhbar.tv');
+  const viewerCookie = await loginCookie(server, 'presenter@akhbar.tv');
+  const outsiderCookie = await loginCookie(server, 'media@akhbar.tv');
+  const adminCookie = await loginCookie(server, 'admin@akhbar.tv');
+
+  let app: Express;
+  const captured: Array<{ model: string; messages: Array<{ role: string; content: string }> }> = [];
+  let adapterCreations = 0;
+  let chatStarts = 0;
+  let beforeChatAction: (() => Promise<void>) | undefined;
+  let fakeReply = 0;
+  const fakeTransport = vi.fn((_config: { enabled: boolean; cloudDisabled: boolean; models: readonly string[] }) => {
+    adapterCreations++;
+    return {
+      stream: (input: { model: string; messages: readonly { role: string; content: string }[]; beforeChat?: () => void }) => (async function* (): AsyncGenerator<LocalChatEvent> {
+        if (beforeChatAction) { const action = beforeChatAction; beforeChatAction = undefined; await action(); }
+        input.beforeChat?.();
+        chatStarts++;
+        captured.push({ model: input.model, messages: input.messages.map(message => ({ ...message })) });
+        const sequence = ++fakeReply;
+        yield { type: 'delta', sequence: 0, text: `رد مصطنع ${sequence}` };
+        yield { type: 'usage', promptEvalCount: 12, evalCount: 4, elapsedMs: 2 };
+        yield { type: 'done', finishReason: 'stop' };
+      })(),
+    };
+  });
+
+  // Mount the exact production router against a synthetic test database and a transport with no network implementation.
+  app = express();
+  app.use(express.json());
+  app.use(sessionMiddleware(server.db, server.config));
+  app.use(base, aiWorkspaceProjectsRouter(server.db));
+  app.use(base, aiWorkspaceThreadsRouter(server.db));
+  app.use(base, aiWorkspaceMemoryRouter(server.db));
+  app.use(base, aiWorkspaceSharedMemoryRouter(server.db));
+  app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, { transport: fakeTransport as never, cloudDisabled: () => true }));
+  app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (error instanceof BusinessWriteError) { res.status(error.status).json({ success: false, error: error.message, code: error.code }); return; }
+    next(error);
+  });
+
+  const owner = actor(app, ownerCookie);
+  const editor = actor(app, editorCookie);
+  const viewer = actor(app, viewerCookie);
+  const outsider = actor(app, outsiderCookie);
+  const admin = actor(app, adminCookie);
+  const availability = await owner.get(base + '/generation');
+  expect(availability.status).toBe(200);
+  expect(availability.body.data).toMatchObject({ enabled: false, allowedModels: [], defaultModel: null });
+  const disabled = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'لن يُرسل هذا النص' });
+  expect(disabled.status).toBe(503);
+  expect(adapterCreations).toBe(0);
+  expect(fakeTransport).not.toHaveBeenCalled();
+
+  setPolicy(server.db, true);
+  const enabled = await owner.get(base + '/generation');
+  expect(enabled.body.data).toMatchObject({ enabled: true, allowedModels: [model], defaultModel: model });
+  expect(enabled.headers['cache-control']).toContain('private');
+  const editorAvailability = await editor.get(base + '/generation');
+  expect(editorAvailability.body.data.allowedAgentIds).toContain('editor');
+
+  const projectResponse = await owner.post(base + '/projects').send({
+    requestId: randomUUID(), title: 'مشروع حلقة', scope: 'SHARED',
+  });
+  expect(projectResponse.status).toBe(201);
+  const projectId = projectResponse.body.data.id as string;
+  const projectPath = `${base}/projects/${projectId}`;
+  const members = await owner.put(projectPath + '/members').send({ version: 1, members: [
+    { userId: 'usr-2', role: 'EDITOR' }, { userId: 'usr-5', role: 'VIEWER' },
+  ] });
+  expect(members.status).toBe(200);
+  const instruction = await owner.put(projectPath + '/instructions').send({ version: 0, text: 'استخدم أسلوبًا إذاعيًا واضحًا.' });
+  expect(instruction.status).toBe(200);
+
+  const memory = await editor.post(base + '/memory').send({ version: 0, requestId: randomUUID(),
+    title: 'تفضيل خاص', text: 'يفضّل المستخدم إجابات موجزة.' });
+  expect(memory.status).toBe(201);
+  const sharedText = 'تُكتب أسماء المؤسسات كاملة في أول ذكر.';
+  const shared = await admin.post(base + '/shared-memory/institution').send({ version: 0, key: 'تحرير', text: sharedText });
+  expect(shared.status).toBe(201);
+  const projectQuery = `?project=${encodeURIComponent(projectId)}`;
+  const threadResponse = await editor.post(base + '/threads' + projectQuery).send({ requestId: randomUUID(), title: 'خطة الحلقة' });
+  expect(threadResponse.status).toBe(201);
+  const threadId = threadResponse.body.data.id as string;
+  const generatePath = `${base}/threads/${threadId}/generate${projectQuery}`;
+
+  const item = 'aw78-published-fixture';
+  server.db.writeRow('news', item, { id: item, title: 'مرجع معلن',
+    summary: 'مقتطف منشور من النشرة التجريبية.', content: 'مقتطف منشور من النشرة التجريبية.',
+    status: 'PUBLISHED', stationId: 'gaza', authorId: 'usr-2' }, 0, null);
+  const version = server.db.getRow('news', item)!.v;
+  const evidence = [{ kind: 'news', id: item, version }];
+  const stale = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'مرجع قديم',
+    evidence: [{ kind: 'news', id: item, version: version + 1 }] });
+  expect(stale.status).toBe(409);
+  expect(chatStarts).toBe(0);
+  const firstKey = requestKey();
+  const firstText = 'اقترح افتتاحية للحلقة.';
+  const first = await editor.post(generatePath).send({ requestKey: firstKey, model, text: firstText, useMemory: true, evidence,
+    agent: 'editor', editorialDomain: 'news' });
+  expect(first.status).toBe(200);
+  expect(parseEvents(first).map(event => event.type)).toEqual(['accepted', 'delta', 'complete']);
+  const firstMessages = captured.at(-1)!.messages;
+  expect(firstMessages[0]?.content).toContain('استخدم أسلوبًا إذاعيًا واضحًا.');
+  expect(firstMessages[0]?.content).toContain('يفضّل المستخدم إجابات موجزة.');
+  expect(firstMessages[0]?.content).toContain('مقتطف منشور من النشرة التجريبية.');
+  expect(firstMessages[0]?.content).toContain('اختصاص المساعد لهذا الطلب');
+  expect(firstMessages[0]?.content).not.toContain(sharedText);
+  expect(firstMessages.at(-1)).toEqual({ role: 'user', content: firstText });
+
+  const secondKey = requestKey();
+  const second = await editor.post(generatePath).send({ requestKey: secondKey, model, text: 'تابع من الافتتاحية.', useMemory: true, useSharedMemory: true });
+  expect(second.status).toBe(200);
+  const secondMessages = captured.at(-1)!.messages;
+  expect(secondMessages.some(message => message.role === 'user' && message.content === firstText)).toBe(true);
+  expect(secondMessages.some(message => message.role === 'assistant' && message.content === 'رد مصطنع 1')).toBe(true);
+  expect(secondMessages[0]?.content).toContain('يفضّل المستخدم إجابات موجزة.');
+  expect(secondMessages[0]?.content).toContain(sharedText);
+
+  const priorStarts = chatStarts;
+  const replay = await editor.post(generatePath).send({ requestKey: firstKey, model, text: firstText, useMemory: true, evidence,
+    agent: 'editor', editorialDomain: 'news' });
+  expect(replay.status).toBe(200);
+  expect(parseEvents(replay).map(event => event.type)).toEqual(['accepted', 'delta', 'complete']);
+  expect(parseEvents(replay).some(event => event.type === 'delta' && event.text === 'رد مصطنع 1')).toBe(true);
+  expect(chatStarts).toBe(priorStarts);
+  const turns = await editor.get(`${base}/threads/${threadId}/turns${projectQuery}`);
+  expect(turns.body.data).toHaveLength(2);
+  expect(turns.text).not.toContain('تفضيل خاص');
+
+  const forkEndpoint = `${base}/threads/${threadId}/fork${projectQuery}`;
+  const targetTurn = turns.body.data[1];
+  const forkRequest = { requestId: randomUUID(), turnId: targetTurn.id };
+  const fork = await editor.post(forkEndpoint).send(forkRequest);
+  expect(fork.status).toBe(201);
+  expect(fork.body.data.forkedFrom).toEqual({ threadId, turnId: targetTurn.id });
+  const forkId = fork.body.data.id;
+  expect((await editor.post(forkEndpoint).send(forkRequest)).body.data.id).toBe(forkId);
+  expect((await editor.get(`${base}/threads/${forkId}/draft${projectQuery}`)).body.data.text).toBe(targetTurn.input);
+  expect((await editor.get(`${base}/threads/${forkId}/turns${projectQuery}`)).body.data.map((turn: { id: string }) => turn.id))
+    .toEqual([turns.body.data[0].id]);
+  expect((await viewer.post(forkEndpoint).send({ requestId: randomUUID(), turnId: targetTurn.id })).status).toBe(403);
+
+  const temporaryText = 'سؤال مؤقت بلا سجل.';
+  const journalCountBeforeTemporary = server.db.listMetadataWithPrefix('aiWorkspace:turnIndex:').length;
+  const temporary = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: temporaryText, useMemory: false });
+  expect(temporary.status).toBe(200);
+  expect(captured.at(-1)?.messages.at(-1)).toEqual({ role: 'user', content: temporaryText });
+  expect(captured.at(-1)?.messages[0]?.content).not.toContain('يفضّل المستخدم إجابات موجزة.');
+  expect(captured.at(-1)?.messages[0]?.content).not.toContain(sharedText);
+  expect((await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'ممنوع', useSharedMemory: true })).status).toBe(400);
+  expect(server.db.listMetadataWithPrefix('aiWorkspace:turnIndex:')).toHaveLength(journalCountBeforeTemporary);
+  const temporaryAgain = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model,
+    text: 'تابع من السؤال السابق.', temporaryHistory: [{ role: 'user', text: temporaryText }, { role: 'assistant', text: 'إجابة مؤقتة سابقة' }] });
+  expect(temporaryAgain.status).toBe(200);
+  expect(captured.at(-1)?.messages).toContainEqual({ role: 'assistant', content: 'إجابة مؤقتة سابقة' });
+  expect(server.db.listMetadataWithPrefix('aiWorkspace:turnIndex:')).toHaveLength(journalCountBeforeTemporary);
+  expect((await editor.get(base + '/threads' + projectQuery)).body.data).toHaveLength(2);
+  expect((await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'ممنوع', useMemory: true })).status).toBe(400);
+  expect((await owner.post(base + '/temporary/generate?project=' + projectId).send({ requestKey: requestKey(), model, text: 'ممنوع', useMemory: false })).status).toBe(400);
+
+  const beforeRevocationStarts = chatStarts;
+  expect((await viewer.post(`${base}/temporary/generate`).send({ requestKey: requestKey(), model, text: 'محاولة غير مصرّح بها' })).status).toBe(200);
+  // Temporary work remains account scoped. A named project is available only to its current members.
+  const viewerProjectThread = await viewer.post(base + '/threads' + projectQuery).send({ requestId: randomUUID(), title: 'ممنوع' });
+  expect([403, 404]).toContain(viewerProjectThread.status);
+  expect(chatStarts).toBe(beforeRevocationStarts + 1);
+  expect((await outsider.post(base + '/threads' + projectQuery).send({ requestId: randomUUID() })).status).toBe(404);
+
+  // Revoke the editor after request setup but before the simulated transport's final dispatch gate.
+  beforeChatAction = async () => {
+    const revoked = await owner.put(projectPath + '/members').send({ version: 2, members: [{ userId: 'usr-5', role: 'VIEWER' }] });
+    expect(revoked.status).toBe(200);
+  };
+  const startsBeforeRevokedDispatch = chatStarts;
+  const revokedRequest = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'يجب ألا يصل بعد سحب عضويتي.', useMemory: true });
+  expect(revokedRequest.status).toBe(200);
+  expect(parseEvents(revokedRequest).at(-1)?.type).toBe('interrupted');
+  expect(chatStarts).toBe(startsBeforeRevokedDispatch);
+
+  server.config.aiUsage.dailyRequests = 0;
+  const startsBeforeBudget = chatStarts;
+  const exhausted = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'لا يتجاوز الحصة.' });
+  expect(exhausted.status).toBe(429);
+  expect(chatStarts).toBe(startsBeforeBudget);
+  expect(fakeTransport).toHaveBeenCalledTimes(adapterCreations);
+  expect(captured.every(item => item.model === model)).toBe(true);
+}
+
+it('gates, streams, scopes, replays, and accounts for synthetic local generation on SQLite', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
+  try { await runScenario(server); } finally { server.close(); }
+});
+
+it.skipIf(!process.env.POSTGRES_TEST_URL)('runs the same generation authorization and journal flow on owned PostgreSQL', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
+  try { await runScenario(server); } finally { server.close(); }
+});

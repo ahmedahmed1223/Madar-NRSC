@@ -1,7 +1,7 @@
-import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { EXTENDED_LAUNCHER_RESULT_LIMIT, TASK_LAUNCHER_LIMIT, taskLauncherHit, type ExtendedLauncherResults, type ExtendedLauncherSource, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
-import { cardPartialAppend, cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
+import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
@@ -187,7 +187,7 @@ export class SyncService {
     if (row.c === 'media' && !moduleAllowed(auth, 'media')) {
       return row.deleted ? auth.can('media.view') && linkedMediaIds(this.db, auth).has(row.id) : !!linkedMediaAsset(this.db, auth, row.id);
     }
-    if (row.c === 'shiftHandovers' || row.c === 'handoverReceipts') return false;
+    if (row.c === 'editorialIdeas' || row.c === 'storyRelations' || row.c === 'shiftHandovers' || row.c === 'handoverReceipts') return false;
     if (isPrivateRecord(row.c) && row.deleted) return this.db.privateRecordOwner(row.c, row.id) === auth.user.id;
     if (row.c === 'notifications' && row.deleted) {
       const recipient = this.db.notificationTombstoneRecipient(row.id);
@@ -195,6 +195,7 @@ export class SyncService {
     }
     // A changed assigned-work scope prompts a fresh bootstrap; no hidden IDs travel as tombstones.
     if (row.deleted && assignedWorkOnly(auth.can)) return false;
+    if (row.deleted && row.c === 'chatPins') return canRead(auth, row.c, this.db.chatPinTombstone(row.id), this.lookup);
     if (row.deleted && row.c === 'tasks' && auth.departmentTaskMembers?.()) return false;
     if (row.deleted) {
       const module = moduleForRecord(row.c, row.id, row.d, id => !!this.lookup('episodes', id));
@@ -211,6 +212,26 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'productionCards' && row.d && !auth.can('media.view')) {
+      // A card's assignment access does not grant access to its linked library assets.
+      // Strip IDs and titles from the card payload, including the append-only audit entries,
+      // so a revoked media permission cannot be bypassed through a still-visible work card.
+      const log = Array.isArray(row.d.log) ? row.d.log.map((entry: any) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+        const { mediaIds: _mediaIds, ...safeEntry } = entry;
+        const text = typeof entry.text === 'string' && entry.text.startsWith('أُرفق من المكتبة:')
+          ? 'أُرفق مرفق من مكتبة الوسائط'
+          : entry.text;
+        const range = safeEntry.partial?.range;
+        if (range && typeof range.mediaId === 'string' && this.db.getRow('media', range.mediaId, true)) {
+          const { range: _range, ...partial } = safeEntry.partial;
+          safeEntry.partial = partial;
+        }
+        return { ...safeEntry, ...(text !== undefined ? { text } : {}) };
+      }) : row.d.log;
+      const { mediaIds: _mediaIds, ...safeCard } = row.d;
+      return { ...row, d: { ...safeCard, ...(log !== undefined ? { log } : {}) } };
+    }
     if (row.c === 'notifications' && row.d && !row.deleted) {
       // The inbox may legitimately outlive a task assignment. Only the scoped task reference may expose its current name.
       const generic = taskNoticeSnapshot(row.d);
@@ -236,8 +257,12 @@ export class SyncService {
     if (isTaskTrashCollection(row.c) && row.d?.deletedAt) {
       return { c: row.c, id: row.id, v: row.v, p: row.p, deleted: true };
     }
-    if (row.c === 'settings' && row.d?.moduleAccess && !auth.can('system.settings')) {
+    if (row.c === 'settings' && row.d && !auth.can('system.settings')) {
       const { moduleAccess: _moduleAccess, ...settings } = row.d;
+      // Station thresholds are disclosed through the station-authorized report.
+      if (Array.isArray(settings.stations)) {
+        settings.stations = stationsOf(settings).map(({ taskWarnings: _warnings, ...station }) => station);
+      }
       return { ...row, d: settings };
     }
     if (row.c !== 'guests' || row.deleted || auth.can('guests.manage')) return row;
@@ -246,6 +271,9 @@ export class SyncService {
   }
 
   private canPageCollection(auth: AuthContext, collection: CollectionName): boolean {
+    if (collection === 'programs') return moduleAllowed(auth, 'programmes') && (auth.can('programs.view') || auth.can('programs.manage'));
+    if (collection === 'stories') return moduleAllowed(auth, 'news') && auth.can('news.view');
+    if (collection === 'news') return moduleAllowed(auth, 'news') && auth.can('news.view');
     if (collection === 'guests') return auth.can('guests.view') || auth.can('guests.manage');
     if (collection === 'tasks') return moduleAllowed(auth, 'tasks') && (auth.can('tasks.view') || auth.can('tasks.create_assign') || !!auth.departmentTaskMembers?.());
     if (collection === 'productionCards') return moduleAllowed(auth, 'assignments') && (auth.can('cards.view') || auth.can('cards.work') || auth.can('cards.manage'));
@@ -454,7 +482,7 @@ export class SyncService {
     const collections: Partial<Record<CollectionName, EntityRow[]>> = {};
     const windows: Partial<Record<CollectionName, { cursor: string | null; hasMore: boolean }>> = {};
     for (const name of COLLECTION_NAMES) {
-      if (name === 'shiftHandovers' || name === 'handoverReceipts') {
+      if (name === 'editorialIdeas' || name === 'storyRelations' || name === 'shiftHandovers' || name === 'handoverReceipts') {
         collections[name] = [];
         continue;
       }
@@ -513,7 +541,8 @@ export class SyncService {
 
   /** Exact-reference reads do not advance the list cursor and use canonical visibility/redaction. */
   collectionReferences(auth: AuthContext, collection: CollectionName, ids: string[]) {
-    if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) || !this.canPageCollection(auth, collection)) return null;
+    if ((!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && !['news', 'programs', 'stories'].includes(collection)) ||
+        !this.canPageCollection(auth, collection)) return null;
     const unique = [...new Set(ids)].filter(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)).slice(0, 200);
     return unique.flatMap(id => {
       const row = this.db.getRow(collection, id);
@@ -539,17 +568,48 @@ export class SyncService {
     return this.readCollectionPage(auth, collection, cursor, limit, query);
   }
 
+  /** Older paginated records are searchable without loading the full collection or projecting private fields. */
+  searchLauncherSource(auth: AuthContext, source: ExtendedLauncherSource, query: string): ExtendedLauncherResults | null {
+    return this.withReadCache(() => {
+      if (!this.canPageCollection(auth, source) || (source === 'media' && !moduleAllowed(auth, 'media'))) return null;
+      const hits: ExtendedLauncherResults['hits'] = [];
+      const deadline = performance.now() + 150;
+      const rowsPerPage = 50;
+      const maxPages = 16;
+      let cursor: CollectionPagePosition | null = null;
+      for (let page = 0; page < maxPages && performance.now() < deadline; page++) {
+        const rows = this.db.listCollectionPageAfter(source, cursor, rowsPerPage);
+        for (const row of rows) {
+          if (performance.now() >= deadline) return { hits, incomplete: true };
+          if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
+          const data = this.readableRow(auth, row).d;
+          const title = data.title || (source === 'media' ? data.fileName : undefined);
+          if (typeof title !== 'string' || !title.trim() || !this.matchesCollectionSearch(auth, source, data, query)) continue;
+          if (hits.length === EXTENDED_LAUNCHER_RESULT_LIMIT) return { hits, incomplete: true };
+          hits.push({ id: row.id, title });
+        }
+        if (rows.length < rowsPerPage) return { hits, incomplete: false };
+        const last = rows[rows.length - 1];
+        cursor = { position: last.p, id: last.id };
+      }
+      return { hits, incomplete: true };
+    });
+  }
+
   /** Only task metadata already authorized for this actor may match or be returned. */
   searchTaskLauncher(auth: AuthContext, query: string): TaskLauncherHit[] | null {
-    if (!this.canPageCollection(auth, 'tasks')) return null;
-    const hits: TaskLauncherHit[] = [];
-    for (const row of this.db.listCollection('tasks')) {
-      if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
-      const hit = taskLauncherHit(this.readableRow(auth, row).d);
-      if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
-      if (hits.length >= TASK_LAUNCHER_LIMIT) break;
-    }
-    return hits;
+    return this.withReadCache(() => {
+      if (!this.canPageCollection(auth, 'tasks')) return null;
+      const hits: TaskLauncherHit[] = [];
+      const onlyAssignedTo = assignedWorkOnly(auth.can) ? auth.user.id : undefined;
+      for (const row of this.db.listTaskLauncherCandidates(onlyAssignedTo)) {
+        if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
+        const hit = taskLauncherHit(this.readableRow(auth, row).d);
+        if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
+        if (hits.length >= TASK_LAUNCHER_LIMIT) break;
+      }
+      return hits;
+    });
   }
 
   operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {
@@ -573,6 +633,7 @@ export class SyncService {
         filters,
         // Department workload visibility uses a narrower cohort than task read visibility.
         !assignedWorkOnly(auth.can) && auth.can('workload.view_all'),
+        auth,
       ),
     };
   }
@@ -718,8 +779,10 @@ export class SyncService {
       // verb cannot move it into a path that omits receipts. New generic SQLite
       // writes retain their existing behavior.
       const key = sqliteTaskReceipts && (op?.op === 'upsert' || op?.op === 'delete') ? syncReceiptKey(auth.user.id, op) : undefined;
+      const cardBase = op?.c === 'productionCards' ? cardPartialBase(this.db, op) : undefined;
+      const receiptOp = cardBase && !auth.can('media.view') ? restoreHiddenCardMedia(cardBase, op) : op;
       const receiptPath = key && (this.hasLivePartialCardReceipt(key) ||
-        (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardPartialBase(this.db, op), op))));
+        (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardBase, receiptOp))));
       const result = receiptPath
         ? executeBusiness(this.db, this, {
           actor: { userId: auth.user.id, sessionId: auth.sessionId, ip },
@@ -731,6 +794,7 @@ export class SyncService {
         return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
       }
       if (result.ok === false && result.current) return { ...result, current: this.readableRow(auth, result.current) };
+      if (result.ok && result.row?.c === 'productionCards') return { ...result, row: this.readableRow(auth, result.row) };
       return result;
     });
     if (publish && results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
@@ -754,9 +818,10 @@ export class SyncService {
       if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
       const current = partialCurrent ?? this.db.getRow(c, id, true);
       const base = c === 'productionCards' ? cardPartialBase(this.db, op, current) : undefined;
-      if (receipt.partialCard || cardPartialAppend(base, op)) {
+      const receiptOp = base && !auth.can('media.view') ? restoreHiddenCardMedia(base, op) : op;
+      if (receipt.partialCard || cardPartialAppend(base, receiptOp)) {
         if (!current || !this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
-        const partial = base ? verifyCardPartialReplay({auth,current,base,op,list:this.listData,lookup:this.lookup,visible:true}) : 'conflict';
+        const partial = base ? verifyCardPartialReplay({auth,current,base,op:receiptOp,list:this.listData,lookup:this.lookup,visible:true}) : 'conflict';
         if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
         if (partial !== 'match') return { ok: false, code: 'CONFLICT', message: 'تعذّر تأكيد التسليم السابق؛ راجع أحدث نسخة.' };
       }
@@ -769,7 +834,9 @@ export class SyncService {
       };
     }
 
-    const partialCard = !!cardPartialAppend(cardPartialBase(this.db, op), op);
+    const base = cardPartialBase(this.db, op);
+    const receiptOp = base && !auth.can('media.view') ? restoreHiddenCardMedia(base, op) : op;
+    const partialCard = !!cardPartialAppend(base, receiptOp);
     const result = this.apply(auth, [op], ip, false)[0];
     if (result.ok) {
       const { c, id, v, p, deleted } = result.row;
@@ -826,7 +893,24 @@ export class SyncService {
         changeBus.emit('session-revoked', { userId: op.id });
       }
     }
-    return output.result as BusinessResult<K>;
+    const result = output.result as BusinessResult<K>;
+    if (command.kind === 'sync' && (command.input as { op: SyncOp }).op.c === 'productionCards' && result && typeof result === 'object') {
+      const responseAuth = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
+      if (!responseAuth) return sessionChanged as BusinessResult<K>;
+      const syncResult = result as SyncOpResult;
+      if (syncResult.ok && syncResult.row?.c) {
+        const canonical = syncResult.row.c === 'productionCards' ? this.db.getRow('productionCards', syncResult.row.id, true) : undefined;
+        if (canonical && !this.visible(responseAuth, canonical, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
+        return { ...syncResult, row: this.readableRow(responseAuth, syncResult.row) } as BusinessResult<K>;
+      }
+      if (syncResult.ok === false && 'current' in syncResult && syncResult.current) {
+        if (syncResult.current.c === 'productionCards' && !this.visible(responseAuth, syncResult.current, true)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
+        }
+        return { ...syncResult, current: this.readableRow(responseAuth, syncResult.current) } as BusinessResult<K>;
+      }
+    }
+    return result;
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {

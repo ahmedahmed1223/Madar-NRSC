@@ -23,7 +23,7 @@ export async function openSettingsSection(page: Page, label: string) {
 }
 
 /** Signs in as a demo colleague in a fresh browser context; page errors fail the test. */
-export async function signIn(browser: Browser, email: string, opts: { viewport?: { width: number; height: number }; bypassCSP?: boolean; timezoneId?: string; serviceWorkers?: 'allow' | 'block' } = {}) {
+export async function signIn(browser: Browser, email: string, opts: { viewport?: { width: number; height: number }; bypassCSP?: boolean; timezoneId?: string; serviceWorkers?: 'allow' | 'block'; beforeNavigate?: (page: Page) => Promise<void> } = {}) {
   const context = await browser.newContext({ viewport: opts.viewport, bypassCSP: opts.bypassCSP, timezoneId: opts.timezoneId, serviceWorkers: opts.serviceWorkers });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -33,6 +33,7 @@ export async function signIn(browser: Browser, email: string, opts: { viewport?:
     errors.push(`native ${d.type()} dialog: ${d.message()}`);
     void d.dismiss();
   });
+  await opts.beforeNavigate?.(page);
   await page.goto('/');
   await page.fill('#login-email', email);
   await page.fill('#login-password', DEMO_PASSWORD);
@@ -49,9 +50,21 @@ export async function enterWorkspace(page: Page) {
   await expect(main).toBeAttached();
   const setup = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
   if (await setup.isVisible()) {
-    await setup.getByRole('button', { name: 'رجوع', exact: true }).click({ timeout: 5_000 }).catch(() => {});
+    // A subsequent full navigation can abort the initial review acknowledgement.
+    await waitForSetupReviewAcknowledgement(page);
+    await setup.getByRole('button', { name: 'رجوع', exact: true }).click();
+    await expect(setup).toBeHidden();
   }
   await expect(main).toBeVisible();
+}
+
+/** Complete the initial administrator review before an immediate browser reload. */
+async function waitForSetupReviewAcknowledgement(page: Page) {
+  await expect.poll(async () => {
+    const response = await page.request.get('/api/v1/auth/me');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).setupReviewId;
+  }).toBeUndefined();
 }
 
 /** Let the normal UI unmount and confirm lock release before destroying the browser context. */

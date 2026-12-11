@@ -162,7 +162,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       {error && <p role="alert" className="text-sm text-rose-700 mb-3">{error}</p>}
       {offlineReason && <p role="status" className="text-xs text-amber-700 mb-3">{offlineReason}</p>}
       {draft ? <form className="space-y-4" onSubmit={e => { e.preventDefault(); void save(); }}>
-        <p className="text-xs text-slate-600">يحفظ الفلتر خيارات التصفية وترتيب القائمة والأعمدة الظاهرة. تبقى أولوية طابور المراجعة حسب مواعيده.</p>
+        <p className="text-xs text-slate-600">يحفظ الفلتر خيارات التصفية والترتيب والأعمدة الظاهرة وكثافة الصفوف. تبقى أولوية طابور المراجعة حسب مواعيده.</p>
         <label className="block text-sm">اسم الفلتر<input ref={nameInput} autoFocus aria-label="اسم الفلتر" required maxLength={80} disabled={pending} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} className="mt-2 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white" /></label>
         <label className="flex items-center gap-2 text-sm min-h-11"><input type="checkbox" checked={draft.pinned} disabled={pending} onChange={e => setDraft({ ...draft, pinned: e.target.checked })} />تثبيت الفلتر</label>
         {baseV !== undefined && <button type="button" className={control} disabled={pending} onClick={() => setDraft({ ...draft, definition: { ...definition } })}>استخدام الفلاتر الحالية</button>}

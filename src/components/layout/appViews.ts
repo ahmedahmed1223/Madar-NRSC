@@ -175,3 +175,7 @@ export const WorkLogSettings = lazyWithRetry(() =>
 export const CgNewsroomView = lazyWithRetry(() =>
   import('../../views/CgNewsroomView').then(m => ({ default: m.CgNewsroomView })),
 );
+
+export const PreparationStudioView = lazyWithRetry(() =>
+  import('../../views/PreparationStudioView').then(m => ({ default: m.PreparationStudioView })),
+);

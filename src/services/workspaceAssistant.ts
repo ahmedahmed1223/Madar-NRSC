@@ -60,8 +60,10 @@ export async function askWorkspaceAssistant(
 	context: {
 		handoverId?: string;
 		bulletinId?: string;
+		newsId?: string;
 		taskId?: string;
 		templateId?: string;
+		episodeId?: string;
 	},
 	signal: AbortSignal,
 ) {

@@ -106,3 +106,44 @@ it('a central administrator can preserve an archived station binding but cannot 
   expect(await write(admin, 'resources', resource('new-to-archive', 'old-point'))).toMatchObject({ ok: false });
   expect(await write(admin, 'bookings', booking('new-booking-to-archive', archived.id))).toMatchObject({ ok: false });
 });
+
+it('requires the current episode to own its montage delivery before readiness approval', async () => {
+  const seed = server.db.listCollection('episodes').find(row => row.d.rundown?.length)!.d;
+  const segmentId = 'paired-readiness-segment';
+  const sourceClip = server.db.listCollection('media').find(row => row.d.mediaType === 'VIDEO')!.d;
+  const readyClip = { ...sourceClip, id: 'paired-ready-video', videoStatus: 'READY', rights: undefined, stationId: 'beirut' };
+  server.db.writeRow('media', readyClip.id, readyClip, 100, 'system');
+  const [left, right] = ['beirut', 'istanbul'].map(stationId => ({
+    ...seed, id: 'paired-episode-' + stationId, stationId, ownerStationId: stationId,
+    status: 'IN_PREPARATION', questions: [], guests: [], topics: [],
+    rundown: [{ id: segmentId, title: 'فقرة تقرير', segmentType: 'REPORT', durationSeconds: 90,
+      orderIndex: 1, scriptText: 'نص التقرير محفوظ', mediaIds: [] }],
+  }));
+  const leftRow = server.db.writeRow('episodes', left.id, left, 100, 'system');
+  server.db.writeRow('episodes', right.id, right, 100, 'system');
+  const at = '2026-12-08T08:00:00.000Z';
+  const delivery = (id: string, episodeId: string, stationId: string) => ({
+    id, title: 'تسليم المونتاج', type: 'MONTAGE', departmentId: 'montage',
+    priority: 'NORMAL', status: 'DONE', requesterId: left.producerId,
+    resultMediaId: readyClip.id, stationId, createdAt: at, updatedAt: at,
+    link: { kind: 'segment', episodeId, segmentId, title: 'فقرة تقرير' },
+  });
+
+  const unrelated = delivery('paired-readiness-other', right.id, 'istanbul');
+  server.db.writeRow('requests', unrelated.id, unrelated, 100, 'system');
+  expect(await rows(producer, 'episodes')).toContain(left.id);
+
+  const approve = { ...left, status: 'READY_FOR_BROADCAST' };
+  const onAir = server.db.listCollection('onAir');
+  const rejected = await write(producer, 'episodes', approve, leftRow.v);
+  expect(rejected).toMatchObject({ ok: false });
+  expect(JSON.stringify(rejected)).toContain('لم يُرفق فيديو');
+  expect(server.db.getRow('episodes', left.id)).toMatchObject({ v: leftRow.v, d: { status: 'IN_PREPARATION' } });
+
+  const related = delivery('paired-readiness-current', left.id, 'beirut');
+  server.db.writeRow('requests', related.id, related, 100, 'system');
+  expect(await write(producer, 'episodes', approve, leftRow.v)).toMatchObject({
+    ok: true, row: { d: { status: 'READY_FOR_BROADCAST' } },
+  });
+  expect(server.db.listCollection('onAir')).toEqual(onAir);
+});

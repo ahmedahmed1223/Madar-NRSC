@@ -108,8 +108,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         ? assignableUsers[0]?.id || ''
         : currentUser.id;
 
-  const [title, setTitle] = useState(() => editingTask?.title ?? messageOrigin?.suggestedTitle ?? assignmentOrigin?.title ?? '');
-  const [description, setDescription] = useState(() => editingTask?.description || '');
+  const [title, setTitle] = useState(() => editingTask?.title ?? messageOrigin?.suggestedTitle ?? assignmentOrigin?.proposal?.title ?? assignmentOrigin?.title ?? '');
+  const [description, setDescription] = useState(() => editingTask?.description ?? assignmentOrigin?.proposal?.detail ?? '');
   const [priority, setPriority] = useState<NewsPriority>(() => editingTask?.priority || 'NORMAL');
   const [categoryId, setCategoryId] = useState(() => editingTask ? (editingTask.categoryId || '') : (activeCategories[0]?.id || ''));
   const [departmentId, setDepartmentId] = useState(() => editingTask ? (editingTask.departmentId || '') : (actorDeptId || ''));
@@ -155,7 +155,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 
   const draft = useFormDraft(
     `task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` :
-      assignmentOrigin ? `context:${assignmentOrigin.kind}:${assignmentOrigin.id}` : 'new')}`,
+      assignmentOrigin ? `context:${assignmentOrigin.kind}:${assignmentOrigin.proposal?.id ?? assignmentOrigin.id}` : 'new')}`,
     isOpen,
     formValues,
     (value) => {
@@ -742,6 +742,6 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 export const TaskFormPage: React.FC<TaskFormPageProps> = (props) => {
   if (!props.isOpen) return null;
   const sessionKey = props.editingTask?.id || (props.messageOrigin ? `msg:${props.messageOrigin.channel}:${props.messageOrigin.messageId}` :
-    props.assignmentOrigin ? `context:${props.assignmentOrigin.kind}:${props.assignmentOrigin.id}` : 'new');
+    props.assignmentOrigin ? `context:${props.assignmentOrigin.kind}:${props.assignmentOrigin.proposal?.id ?? props.assignmentOrigin.id}` : 'new');
   return <TaskFormBody key={sessionKey} {...props} />;
 };

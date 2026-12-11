@@ -42,7 +42,7 @@ test('episode script keeps failed input and retries only the script save', async
     await route.fulfill({ json: { results: ops.map((op: any) => ({ c: op.c, id: op.id, ok: false, code: 'CONFLICT', message: 'اختبار رفض النص', current: data.collections.episodes.find((row: any) => row.id === op.id) })), rev: data.rev } });
   });
   await page.getByRole('button', { name: 'حفظ السكريبت', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'تعذر الحفظ؛ تعديلاتك باقية في المحرر' })).toBeVisible();
+  await expect(page.getByRole('alert', { name: 'حالة حفظ السكريبت' })).toHaveText('تعذر الحفظ؛ تعديلاتك باقية في المحرر');
   await expect(field).toHaveValue(copy);
   await page.unroute('**/api/v1/data/sync');
   await page.getByRole('button', { name: 'إعادة محاولة حفظ السكريبت', exact: true }).click();

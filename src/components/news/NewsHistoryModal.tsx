@@ -2,6 +2,7 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import React, { useEffect, useMemo, useState } from 'react';
 import { History, Loader2, RotateCcw, AlertCircle, GitCompare } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { DraftTitleUndo } from './DraftTitleUndo';
 import { apiService, NewsRevision } from '../../services/api';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import type { NewsItem } from '../../types';
@@ -16,6 +17,7 @@ interface NewsHistoryModalProps {
   /** Loads the chosen version into the editor; it is only saved when the user saves. */
   onRestore: (data: NewsItem) => void;
   canRestore: boolean;
+  draftTitleUndo?: { userId: string; onApplied: (news: NewsItem) => void };
   hasUnsavedChanges: boolean;
   /** The text as it is now (in the editor), listed first and used for the comparison. */
   current?: Pick<NewsItem, 'title' | 'summary' | 'content' | 'status' | 'updatedAt'> & { updatedByName?: string };
@@ -80,7 +82,7 @@ const DiffText: React.FC<{ runs: DiffRun[] }> = ({ runs }) => (
 export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = (props) =>
   props.isOpen ? <OpenNewsHistoryModal key={props.newsId} {...props} /> : null;
 
-const OpenNewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose, newsId, onRestore, canRestore, hasUnsavedChanges, current }) => {
+const OpenNewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose, newsId, onRestore, canRestore, hasUnsavedChanges, current, draftTitleUndo }) => {
   const [revisions, setRevisions] = useState<NewsRevision[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [compare, setCompare] = useState(true);
@@ -116,6 +118,9 @@ const OpenNewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="سجل نسخ الخبر" maxWidth="4xl">
       <div className="text-right" dir="rtl">
+        {!loading && !error && earlier > 0 && current && draftTitleUndo &&
+          <DraftTitleUndo key={draftTitleUndo.userId} newsId={newsId} userId={draftTitleUndo.userId}
+            title={current.title} hasUnsavedChanges={hasUnsavedChanges} onApplied={draftTitleUndo.onApplied} />}
         {loading && (
           <div className="py-16 flex justify-center">
             <Loader2 className="w-6 h-6 animate-spin text-blue-600" />

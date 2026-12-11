@@ -39,6 +39,7 @@ import {
   FileInput,
   Film,
   ListChecks,
+  ListPlus,
   Plus,
   Radio,
   Rss,
@@ -132,6 +133,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
   const [editing, setEditing] = useState<Partial<BulletinStory> | null>(null);
+  const [insertBeforeStory, setInsertBeforeStory] = useState<Pick<BulletinStory, 'id' | 'slug'>>();
   const [editorFocus, setEditorFocus] = useState<string>();
   const openReadiness = () => {
     document.getElementById('bulletin-readiness')?.focus();
@@ -312,8 +314,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     (story.writerId === currentUser.id || !story.writerId) && story.script.trim() &&
     !storyStatusError(story, { ...story, status: 'READY' }, bulletin, actor));
 
-  const addStory = (type: StoryType, storyKindId?: string) => {
+  const addStory = (type: StoryType, storyKindId?: string, before?: Pick<BulletinStory, 'id' | 'slug'>) => {
     setAddMenu(false);
+    setInsertBeforeStory(before);
     setEditing({ bulletinId: bulletin.id, type, storyKindId, slug: '', script: '', status: 'DRAFT', anchorName: '' });
   };
 
@@ -946,6 +949,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                     <div className="flex items-center justify-center gap-0.5">
                       {canEdit && (
                         <span className="hidden xl:contents">
+                          <button type="button" disabled={onAir?.status === 'LIVE'} onClick={() => addStory('READER', undefined, s)}
+                            aria-label={`إدراج قصة قبل: ${s.slug}`} title="إدراج قصة قبلها"
+                            className="inline-grid size-11 shrink-0 place-items-center rounded-lg text-blue-700 hover:bg-blue-50 disabled:opacity-40 pointer-fine:size-8">
+                            <ListPlus size={16} aria-hidden="true" />
+                          </button>
                           <button type="button" disabled={idx === 0} onClick={() => attempt(() => apiService.moveBulletinStory(s.id, -1), s.id)} aria-label={`تقديم ${s.slug}`} className="inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30">
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
@@ -994,6 +1002,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       {canEdit && actionStory && <Modal isOpen title={`إجراءات القصة: ${actionStory.slug}`} maxWidth="sm" onClose={() => setActionId(null)}>
         <div className="grid gap-1">
           {([
+            { icon: ListPlus, label: 'إدراج قصة قبلها', disabled: onAir?.status === 'LIVE', run: () => addStory('READER', undefined, actionStory) },
             { icon: ArrowUp, label: 'تقديم القصة', disabled: actionStory.id === all[0]?.id, run: () => attempt(() => apiService.moveBulletinStory(actionStory.id, -1), actionStory.id) },
             { icon: ArrowDown, label: 'تأخير القصة', disabled: actionStory.id === all.at(-1)?.id, run: () => attempt(() => apiService.moveBulletinStory(actionStory.id, 1), actionStory.id) },
             { icon: EyeOff, label: actionStory.floated ? 'إرجاع إلى التوقيت' : 'تعويم خارج التوقيت', run: () => toggle(actionStory, { floated: !actionStory.floated }, actionStory.floated ? 'عادت القصة للتوقيت' : 'أصبحت القصة عائمة خارج التوقيت') },
@@ -1012,8 +1021,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
         </div>
       </Modal>}
-      <StoryEditor bulletin={bulletin} story={editing} focusIssue={editorFocus} currentUser={currentUser} onClose={() => {
+      <StoryEditor bulletin={bulletin} story={editing} focusIssue={editorFocus} currentUser={currentUser} insertBefore={insertBeforeStory} onClose={() => {
         setEditing(null);
+        setInsertBeforeStory(undefined);
         setEditorFocus(undefined);
         if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();
       }} onSaved={(t) => flash(true, t)} />

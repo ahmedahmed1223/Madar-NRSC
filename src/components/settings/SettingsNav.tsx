@@ -1,8 +1,8 @@
 import React from 'react';
-import { Activity, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow, Search, X } from 'lucide-react';
+import { Activity, BrainCircuit, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
 
-export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
+export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'ai' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
 type SectionGroup = 'org' | 'news' | 'system' | 'device';
 
 const GROUPS: { id: SectionGroup; label: string }[] = [
@@ -29,8 +29,9 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
   { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', icon: Settings },
   { id: 'cg', group: 'system', label: 'إدارة الجرافيك', hint: 'اتصال محطات الجرافيك ورمز API واختبار الاتصال وإتاحة البث', icon: Tv },
-  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الخادم والأمان والنسخ الاحتياطي', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج', icon: Settings },
-  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي', icon: Cloud },
+  { id: 'ai', group: 'system', label: 'الذكاء الاصطناعي', hint: 'المزوّدون ومفاتيح API والنماذج وحصص الاستخدام', keywords: 'إعدادات خدمة الذكاء الاصطناعي اتصال مفتاح مفاتيح API OpenAI Gemini OpenRouter ChatGPT', icon: BrainCircuit },
+  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الأمان والنسخ الاحتياطي والمراسلات', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج سياسة المراسلات تعديل حذف الرسائل', icon: Settings },
+  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي AQ Tasks ربط اكيو تاسكس الأرشيف MediaDB مشهد', icon: Cloud },
   { id: 'data', group: 'system', label: 'البيانات', hint: 'التصدير والاستعادة والبيانات التجريبية', icon: HardDrive },
   { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر وحجم الخط وتقليل الحركة', keywords: 'الوضع الليلي النهاري الألوان تكبير النص', icon: Palette },
 ];
@@ -49,18 +50,20 @@ interface SettingsNavProps {
   onChange: (section: SettingsSection, focusContent?: boolean) => void;
   counts: Record<string, number>;
   canManageWorkLog?: boolean;
+  canManageAi?: boolean;
   workLogOnly?: boolean;
   query: string;
   onQuery: (query: string) => void;
 }
 
 /** Searchable, responsive navigation for the independent settings areas. */
-export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, workLogOnly = false }) => {
+export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, canManageAi = false, workLogOnly = false }) => {
   const searching = Boolean(query.trim());
   const groups = GROUPS.map((group) => ({
     ...group,
     items: SECTIONS.filter((item) => item.group === group.id &&
       (item.id === 'workLog' ? canManageWorkLog : !workLogOnly) &&
+      (item.id !== 'ai' || canManageAi) &&
       (!searching || matchesQuery(query, item.label, item.hint, item.keywords ?? '', group.label))),
   })).filter(({ items }) => items.length);
   const matching = groups.flatMap(group => group.items);

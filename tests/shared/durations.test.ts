@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { minutesGap, minutesLabel, minutesOf, segmentClock } from '../../src/shared/durations';
+import { plannedRundownTiming } from '../../src/shared/rundown';
 import { driftStatus, programmeSeconds, secondsUntilStart, stationWall } from '../../src/shared/stationTime';
 
 describe('duration formats', () => {
@@ -53,5 +54,25 @@ describe('station time', () => {
   it('takes the programme length from the slot, else the rundown', () => {
     expect(programmeSeconds({ durationMinutes: 50, rundown: [{ durationSeconds: 60 }] })).toBe(3000);
     expect(programmeSeconds({ rundown: [{ durationSeconds: 60 }, { durationSeconds: 90 }] })).toBe(150);
+  });
+});
+
+
+describe('episode timing plan', () => {
+  it('keeps unknown durations and downstream offsets distinct from zero at the planned slot', () => {
+    const plan = plannedRundownTiming([{ durationSeconds: 1800 }, { durationSeconds: 0 }, { durationSeconds: 900 }], 45);
+    expect(plan).toMatchObject({ knownSeconds: 2700, slotSeconds: 2700, missing: 1, gap: null });
+    expect(plan.rows).toEqual([
+      { startSeconds: 0, endSeconds: 1800, durationSeconds: 1800 },
+      { startSeconds: 1800, endSeconds: null, durationSeconds: null },
+      { startSeconds: null, endSeconds: null, durationSeconds: 900 },
+    ]);
+  });
+
+  it('compares complete rundowns in seconds and leaves an absent slot unspecified', () => {
+    const segments = [{ durationSeconds: 1800 }, { durationSeconds: 880 }];
+    expect(plannedRundownTiming(segments, 45)).toMatchObject({ gap: { state: 'SHORT', text: 'ينقص 20 ث' } });
+    expect(plannedRundownTiming(segments, 0)).toMatchObject({ slotSeconds: null, gap: null });
+    expect(plannedRundownTiming([], 45)).toMatchObject({ gap: null, missing: 0, rows: [] });
   });
 });

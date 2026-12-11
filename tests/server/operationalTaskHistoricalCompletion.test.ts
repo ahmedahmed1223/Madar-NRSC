@@ -137,7 +137,8 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 		const admin = await loginAgent(server.app, "admin@akhbar.tv");
 		const report = (station: string, from = period.from, to = period.to) =>
 			admin.get(endpoint).query({ station, from, to }).expect(200);
-		const good = (await report(a)).body.data.report.historicalCompletion;
+		const goodResponse = await report(a);
+		const good = goodResponse.body.data.report.historicalCompletion;
 		expect(good).toEqual({
 			kind: "observed",
 			unit: "verified-completions-per-observed-calendar-day",
@@ -148,6 +149,11 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 			daysWithoutVerifiedCompletions: 4,
 			verifiedCompletions: 10,
 			rate: 3.3,
+		});
+		expect(goodResponse.body.data.stationWarnings.forecast).toEqual({
+			status: "insufficient",
+			reason: "closed-four-week-window-required",
+			minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
 		});
 		expect(JSON.stringify(good)).not.toMatch(/usr-|gaza-|foreign-/);
 		expect((await report(b)).body.data.report.historicalCompletion).toEqual({
@@ -174,15 +180,25 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 			kind: "unknown",
 			reason: "aggregate-scope-required",
 		});
+		expect(deptReport.body.data.stationWarnings.forecast).toEqual({
+			status: "insufficient",
+			reason: "aggregate-scope-required",
+			minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
+		});
 		const member = await loginAgent(server.app, "journalist@akhbar.tv");
-		expect(
-			(
-				await member
-					.get(endpoint)
-					.query({ station: a, ...period })
-					.expect(200)
-			).body.data.report.historicalCompletion,
-		).toEqual({ kind: "unknown", reason: "aggregate-scope-required" });
+		const memberReport = await member
+			.get(endpoint)
+			.query({ station: a, ...period })
+			.expect(200);
+		expect(memberReport.body.data.report.historicalCompletion).toEqual({
+			kind: "unknown",
+			reason: "aggregate-scope-required",
+		});
+		expect(memberReport.body.data.stationWarnings.forecast).toEqual({
+			status: "insufficient",
+			reason: "aggregate-scope-required",
+			minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
+		});
 		await member
 			.get(endpoint)
 			.query({ station: b, ...period })
@@ -204,6 +220,69 @@ it("reports only the observed aggregate, not unknown-day zeroes, another station
 		expect((await report(a)).body.data.report.historicalCompletion).toEqual({
 			kind: "unknown",
 			reason: "time-zone-required",
+		});
+	} finally {
+		server.close();
+		vi.useRealTimers();
+	}
+});
+
+it("serves the count-based workload envelope only from four closed, verified station weeks", async () => {
+	vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-09T10:00:00Z") });
+	const server = await createTestServer();
+	try {
+		const db = server.db;
+		const settings = db.getRow("settings", "singleton")!;
+		db.writeRow("settings", settings.id, {
+			...settings.d,
+			defaultTimezone: "Asia/Gaza",
+			stations: [{ id: a, name: "محطة اختبار العينة", linkedIds: [], taskWarnings: {
+				forecastIncomingMin: 10, forecastCompletedMin: 10, forecastActiveDaysMin: 3,
+			} }],
+		}, settings.p, null);
+		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		for (let week = 0; week < 4; week++) {
+			for (let day = 0; day < 3; day++) {
+				const start = new Date(Date.UTC(2025, 11, 8 + week * 7 + day, 10)).toISOString();
+				const end = new Date(Date.parse(start) + 3_600_000).toISOString();
+				const id = `forecast-${week}-${day}`;
+				const initial: EditorialTask = {
+					id, title: id, stationId: a, assigneeId: "usr-3", departmentId: "newsroom",
+					status: "TODO", priority: "NORMAL", createdAt: start,
+				};
+				const started = stampTaskWorkflow(null, initial, "usr-3", start);
+				const done = stampTaskWorkflow(started, { ...started, status: "COMPLETED", completedAt: end }, "usr-1", end);
+				db.writeRow("tasks", id, done, week * 3 + day, "usr-1");
+			}
+		}
+		const older = stampTaskWorkflow(null, {
+			id: "forecast-open", title: "مفتوحة", stationId: a, assigneeId: "usr-3",
+			departmentId: "newsroom", status: "TODO", priority: "NORMAL", createdAt: "2025-12-01T10:00:00.000Z",
+		} as EditorialTask, "usr-3", "2025-12-01T10:00:00.000Z");
+		db.writeRow("tasks", older.id, older, 100, "usr-1");
+		const beforeReport = db.listCollection("tasks");
+		const estimate = await admin.get(endpoint).query({ station: a, from: "2025-12-08", to: "2026-01-04" }).expect(200);
+		expect(estimate.body.data.stationWarnings.forecast).toMatchObject({
+			status: "observed",
+			horizonDays: 7,
+			minimumSample: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
+			sample: { incomingTasks: 12, completedTasks: 12, incomingDays: 12, completionDays: 12 },
+			projectedOpenTasks: { minimum: 1, maximum: 1 },
+		});
+		expect(JSON.stringify(estimate.body.data.stationWarnings.forecast)).not.toMatch(/usr-|forecast-/);
+		const tooShort = await admin.get(endpoint).query({ station: a, from: "2025-12-29", to: "2026-01-04" }).expect(200);
+		expect(tooShort.body.data.stationWarnings.forecast).toEqual({
+			status: "insufficient", reason: "closed-four-week-window-required",
+			minimumSample: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
+		});
+		expect(db.listCollection("tasks")).toEqual(beforeReport);
+		const trashed = db.getRow("tasks", "forecast-0-0")!;
+		db.writeRow("tasks", trashed.id, { ...trashed.d, deletedAt: "2026-01-08T10:00:00.000Z" }, trashed.v, "usr-1");
+		const withTrashedHistory = await admin.get(endpoint)
+			.query({ station: a, from: "2025-12-08", to: "2026-01-04" }).expect(200);
+		expect(withTrashedHistory.body.data.stationWarnings.forecast).toEqual({
+			status: "insufficient", reason: "incomplete-source",
+			minimumSample: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
 		});
 	} finally {
 		server.close();

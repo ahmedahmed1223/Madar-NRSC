@@ -216,7 +216,9 @@ describe("task-only operational report", () => {
 						sampleSize: 2,
 						elapsedSeconds: { p50: 540, p95: 600 },
 						activeSeconds: { p50: 150, p95: 180 },
-						waitingSeconds: { p50: 390, p95: 480 },
+						waitingSeconds: { p50: 0, p95: 0 },
+						blockedSeconds: { p50: 0, p95: 0 },
+						reviewSeconds: { p50: 390, p95: 480 },
 						coverage: { datedTotal: 4, missingTiming: 2, ratio: 0.5 },
 					},
 				},
@@ -259,7 +261,8 @@ describe("task-only operational report", () => {
 			).toEqual(["colleague-task", "my-task"]);
 			expect(broad.body.data.report.completedTiming).toMatchObject({
 				sampleSize: 3,
-				waitingSeconds: { p50: 480, p95: 3600 },
+				waitingSeconds: { p50: 0, p95: 0 },
+				reviewSeconds: { p50: 480, p95: 3600 },
 				coverage: { datedTotal: 5, missingTiming: 2, ratio: 0.6 },
 			});
 			const empty = await member.get(path).query({
@@ -271,6 +274,7 @@ describe("task-only operational report", () => {
 			expect(empty.body.data.report.completedTiming).toMatchObject({
 				sampleSize: 0,
 				waitingSeconds: { p50: null, p95: null },
+				reviewSeconds: { p50: null, p95: null },
 				coverage: { datedTotal: 0, missingTiming: 0, ratio: null },
 			});
 

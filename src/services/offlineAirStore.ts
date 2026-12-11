@@ -57,6 +57,17 @@ interface StoredPacket extends OfflinePacketMetadata {
 }
 const DATABASE = 'madar-offline-air-v1';
 const STORE = 'packets';
+const localStateRevision = (row: StoredPacket) => row.local?.iv.join(':') ?? null;
+
+export class OfflineLocalStateConflict extends Error {
+  constructor() { super('تغيّرت النسخة في نافذة أخرى. أعد فتح النسخة لاستعادة آخر حفظ.'); }
+}
+
+export async function readLocalStateRevision(packetId: string) {
+  const row = await transaction<StoredPacket | undefined>('readonly', store => store.get(packetId));
+  if (!row) throw new Error('النسخة غير موجودة على هذا الجهاز');
+  return localStateRevision(row);
+}
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -127,10 +138,10 @@ export async function unlockPacket(packetId: string, secret: string) {
   const local = row.local ? JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: row.local.iv, additionalData: new TextEncoder().encode(packetId) }, key, row.local.ciphertext,
   ))) : null;
-  return { packet, key, local };
+  return { packet, key, local, localRevision: localStateRevision(row) };
 }
 
-export async function saveLocalState(packetId: string, key: CryptoKey, state: unknown): Promise<void> {
+export async function saveLocalState(packetId: string, key: CryptoKey, state: unknown, expectedRevision?: string | null): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(packetId) }, key, new TextEncoder().encode(JSON.stringify(state)),
@@ -141,13 +152,20 @@ export async function saveLocalState(packetId: string, key: CryptoKey, state: un
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
       const request = store.get(packetId);
+      let conflict = false;
       request.onsuccess = () => {
         if (!request.result) { tx.abort(); return; }
+        if (expectedRevision !== undefined && expectedRevision !== localStateRevision(request.result)) {
+          conflict = true;
+          tx.abort();
+          return;
+        }
         store.put({ ...request.result, local: { iv, ciphertext } });
       };
       tx.oncomplete = () => resolve();
-      tx.onabort = tx.onerror = () => reject(tx.error || new Error('لم يتم حفظ العملية المحلية'));
+      tx.onabort = tx.onerror = () => reject(conflict ? new OfflineLocalStateConflict() : tx.error || new Error('لم يتم حفظ العملية المحلية'));
     });
+    return iv.join(':');
   } finally { db.close(); }
 }
 

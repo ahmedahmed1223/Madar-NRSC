@@ -42,7 +42,7 @@ export function AirDisplaySettings() {
       <fieldset disabled={saving} className="grid sm:grid-cols-2 gap-4">
         {([{ key: 'onAirDisplayMode', label: 'عرض الكنترول الافتراضي' }, { key: 'studioDisplayMode', label: 'عرض الاستديو الافتراضي' }] as const).map(item => <label key={item.key} className="block text-sm">{item.label}<select aria-label={item.label} value={values[item.key]} onChange={e => { setValues(old => ({ ...old, [item.key]: e.target.value as AirDisplayMode })); setSaved(false); }} className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white"><option value="OPERATIONAL">تشغيلي</option><option value="TEXT">نص المذيع</option></select></label>)}
       </fieldset>
-      <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" disabled={saving} checked={!!values.allowOfflineScriptEdits} onChange={e => { setValues(old => ({ ...old, allowOfflineScriptEdits: e.target.checked })); setSaved(false); }}/>السماح بتعديل نسخة النص محلياً دون اتصال</label>
+      <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" disabled={saving} checked={!!values.allowOfflineScriptEdits} onChange={e => { setValues(old => ({ ...old, allowOfflineScriptEdits: e.target.checked })); setSaved(false); }}/>السماح بتعديل نصوص النسخة المحلية وموجز إعداد الحلقة</label>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       <FormSaveBar draft={draft} saving={saving} status={saved ? 'حُفظت إعدادات العرض' : undefined}>
         <button type="submit" disabled={!dirty || saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50">

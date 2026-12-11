@@ -6,7 +6,7 @@ import { ENTITY_ID_PATTERN } from './collections';
  * screens and actions it can jump to without typing a full search.
  */
 
-export type RecentKind = 'news' | 'program' | 'episode' | 'guest' | 'task' | 'bulletin' | 'card';
+export type RecentKind = 'news' | 'program' | 'episode' | 'guest' | 'task' | 'bulletin' | 'card' | 'story';
 
 export interface RecentEntry {
   kind: RecentKind;
@@ -14,7 +14,7 @@ export interface RecentEntry {
 }
 
 export const RECENT_LIMIT = 8;
-const KINDS: RecentKind[] = ['news', 'program', 'episode', 'guest', 'task', 'bulletin', 'card'];
+const KINDS: RecentKind[] = ['news', 'program', 'episode', 'guest', 'task', 'bulletin', 'card', 'story'];
 
 /** Moves an entry to the front (replacing an older copy of the same record) and caps the list. */
 export function pushRecent(list: RecentEntry[], entry: RecentEntry, limit = RECENT_LIMIT): RecentEntry[] {
@@ -45,7 +45,7 @@ function recentRecordId(id: unknown): id is string {
 
 const RECENT_ROUTE_KINDS: Partial<Record<string, RecentKind>> = {
   'news-editor': 'news', 'program-detail': 'program', 'episode-workspace': 'episode',
-  tasks: 'task', bulletins: 'bulletin', cards: 'card',
+  tasks: 'task', bulletins: 'bulletin', cards: 'card', stories: 'story',
 };
 
 /** Only settled record screens are tracked. In-app actions and routes with no record are not. */
@@ -78,11 +78,13 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'monitor-room', label: 'غرفة المراقبة', keywords: 'رصد قنوات بث مباشر خلاصات rss', permission: 'news.view' },
   { nav: 'wires', label: 'المصادر', keywords: 'برقيات وكالات rss خلاصات', permission: 'news.view' },
+  { nav: 'news-preparation', label: 'مركز الأخبار الذكي', keywords: 'غرفة الأخبار مساعد تحريري ذكاء اصطناعي مقترحات', permission: 'news.view' },
   { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار', permission: 'news.view' },
   { nav: 'breaking', label: 'العاجل والجرافيك', keywords: 'خبر عاجل جرافيك cg شريط موجز لقطة البث', anyPermission: ['news.view', 'news.breaking_request', 'news.breaking_push'] },
   { nav: 'bulletins', label: 'النشرات', keywords: 'رانداون النشرة', anyPermission: ['rundown.view', 'bulletins.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve', 'bulletins.import_excel'] },
   { nav: 'stories', label: 'التغطيات', permission: 'news.view' },
   { nav: 'diary', label: 'أجندة التغطية', keywords: 'الاحداث' },
+  { nav: 'programmes-preparation', label: 'مركز البرامج الذكي', keywords: 'الحلقات أسئلة ضيوف ذكاء اصطناعي مقترحات', anyPermission: ['programs.view', 'rundown.view', 'episodes.view', 'episodes.create', 'episodes.edit'] },
   { nav: 'programs', label: 'البرامج', anyPermission: ['programs.view', 'programs.manage'] },
   { nav: 'episodes', label: 'الحلقات', anyPermission: ['programs.view', 'rundown.view', 'episodes.view', 'episodes.create', 'episodes.edit'] },
   { nav: 'calendar', label: 'جدول البث', keywords: 'التقويم' },
@@ -106,7 +108,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'work-log-reports', label: 'متابعة سجل العمل', permission: 'tasks.view', keywords: 'إحصائيات إنجاز تقارير الأقسام' },
   { nav: 'announcements', label: 'التعاميم والإعلانات', keywords: 'إعلان تعميم إدارة' },
   { nav: 'workload', label: 'الأعباء والأداء', keywords: 'ملف انجاز تسليم المناوبة المحطات انتاج' },
-  { nav: 'reports', label: 'التقارير', keywords: 'احصائيات', permission: 'reports.export' },
+  { nav: 'reports', label: 'التقارير', keywords: 'احصائيات استخدام المساعد الذكاء الاصطناعي', permission: 'reports.export' },
   { nav: 'trash', label: 'سلة المحذوفات' },
   { nav: 'audit', label: 'سجل التدقيق', permission: 'audit.view' },
   { nav: 'tests', label: 'تشخيص وحالة النظام', keywords: 'مراقبة اختبار فحص جاهزية', permission: 'system.database_manage' },
@@ -114,7 +116,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'settings', label: 'الإعدادات', permission: 'system.settings' },
   { nav: 'alerts', label: 'تنبيهاتي', keywords: 'إشعارات تنبيهات ساعات الهدوء كلمات المتابعة' },
   { nav: 'work-log-settings', label: 'إعدادات سجل العمل', permission: 'tasks.view', keywords: 'قوالب نماذج مهلة صلاحيات' },
-  { nav: 'help', label: 'المساعدة', keywords: 'دليل' },
+  { nav: 'help', label: 'المساعدة', keywords: 'دليل أكاديمية مدار تمارين تدريب' },
   { nav: 'guide', label: 'دليل الاستخدام', keywords: 'دليل شرح تعليمات كيف' },
   { nav: 'whats-new', label: 'ما الجديد', keywords: 'الاصدار' },
   { nav: 'personal-notes', label: 'ملاحظاتي', keywords: 'ملاحظات شخصية دفتر notes' },

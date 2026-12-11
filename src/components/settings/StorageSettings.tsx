@@ -13,6 +13,7 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type PrimaryBackupsTarget, type PrimaryStorageTarget, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { PasswordVisibilityButton } from '../auth/PasswordFields';
+import { AqTasksSettings } from './AqTasksSettings';
 import { MediaArchiveStatus } from './MediaArchiveStatus';
 import { StorageDestinationSettings } from './StorageDestinationSettings';
 import { MediaDestinations } from '../media/MediaDestinations';
@@ -310,6 +311,9 @@ export function StorageSettings() {
       <StorageWorkflowPanel tab="connections" active={tab}>
         <h2 className="text-lg font-bold text-slate-900">اتصال الخدمات</h2>
         <p className="max-w-prose text-sm leading-6 text-slate-700">افحص التفويض والوصول قبل تشغيل النسخ إلى الخدمة.</p>
+        {RbacService.hasPermission(currentUser, 'system.settings') &&
+          RbacService.hasPermission(currentUser, 'system.aq_tasks_manage') &&
+          <AqTasksSettings key={currentUser.id} />}
         <form id="storage-connections-form" onSubmit={save} className="min-w-0 space-y-6" aria-label="ربط خدمات التخزين">
       {/* Dropbox */}
       <fieldset className="min-w-0 space-y-4 border-t border-slate-200 pt-4" disabled={saving}>

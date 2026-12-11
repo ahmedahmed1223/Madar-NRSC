@@ -1,7 +1,7 @@
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
-import { canonicalMessageChannel, splitMessageFocus } from '../shared/chat';
+import { canonicalMessageChannel, chatStickerLabel, messageEntryPath, splitChatEntryFocus } from '../shared/chat';
 import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Users } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
@@ -44,11 +44,11 @@ interface MessagesViewProps {
 }
 
 const INPUT = 'w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm text-slate-900';
-const preview = (m?: ChatMessage) => (!m ? '' : m.text || (m.attachments?.length ? `مرفق: ${m.attachments[0].name}` : m.ref ? m.ref.title : ''));
+const preview = (m?: ChatMessage) => (!m ? '' : m.removedAt ? 'رسالة محذوفة' : m.text || chatStickerLabel(m.stickerId) || (m.attachments?.length ? `مرفق: ${m.attachments[0].name}` : m.ref ? m.ref.title : ''));
 
 /** Messaging: direct conversations, groups, and the open channels of the newsroom, stations and departments. */
 export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, channel: focus, onChannel, onOpenLink }) => {
-  const { channel, messageId } = splitMessageFocus(focus);
+  const { channel, messageId } = splitChatEntryFocus(focus);
   const me = currentUser.id;
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState('');
@@ -303,7 +303,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
 
       {savedOpen && <ChatSearchPanel savedIds={savedIds} name="" channel="" localMessages={messages}
         saving={savingInbox} onRemoveSaved={toggleSaved} onClose={() => setSavedOpen(false)} onOpenLink={onOpenLink}
-        onShowMessage={message => { setSavedOpen(false); onChannel(canonicalMessageChannel(message.channel)); }} />}
+        onShowMessage={message => { setSavedOpen(false); onOpenLink(messageEntryPath(canonicalMessageChannel(message.channel), message.id)); }} />}
       <PersonPicker
         isOpen={picking}
         onClose={() => setPicking(false)}

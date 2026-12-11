@@ -28,6 +28,7 @@ export function useTypedTaskSearch(
 	const pick = useRef<(hit: TaskLauncherHit, onOpen: () => void) => void>(
 		() => {},
 	);
+	const retry = useRef(() => {});
 	const rendered = useRef({ enabled, userId, dbId, query });
 	rendered.current = { enabled, userId, dbId, query };
 	useEffect(() => {
@@ -126,6 +127,7 @@ export function useTypedTaskSearch(
 		const recheck = () => {
 			void refresh();
 		};
+		retry.current = recheck;
 		const unsubscribe = dataStore.subscribe((event) => {
 			if (event.type === "storage-warning") fence();
 			if (
@@ -150,6 +152,7 @@ export function useTypedTaskSearch(
 			stopped = true;
 			fence();
 			pick.current = () => {};
+			retry.current = () => {};
 			unsubscribe();
 			window.removeEventListener("online", recheck);
 			window.removeEventListener("offline", fence);
@@ -174,6 +177,7 @@ export function useTypedTaskSearch(
 			query.length >= 2 &&
 			query.length <= TASK_LAUNCHER_QUERY_LENGTH &&
 			dataStore.syncState().browserOnline,
+		retry: () => { if (ready && verified.unavailable) retry.current(); },
 		open: (hit: TaskLauncherHit, onOpen: () => void) => {
 			if (ready && !verified.unavailable) pick.current(hit, onOpen);
 		},

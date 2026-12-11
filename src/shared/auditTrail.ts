@@ -19,6 +19,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   STATUS_CHANGE: 'تغيير حالة', LOGIN: 'تسجيل دخول', LOGOUT: 'تسجيل خروج', LOGIN_FAILED: 'محاولة دخول فاشلة',
   ACCOUNT_SECURITY_POLICY_UPDATE: 'تعديل سياسة الدخول', ACCOUNT_UNLOCKED: 'رفع قفل الدخول',
   EDIT_LOCK_REVOKED: 'فك قفل التحرير',
+  CHAT_MESSAGE_EDIT: 'تعديل رسالة', CHAT_MESSAGE_WITHDRAW: 'حذف رسالة للجميع',
   SETTINGS_UPDATE: 'تعديل إعدادات', SECURITY_VIOLATION: 'محاولة غير مصرح بها', PASSWORD_CHANGE: 'تغيير كلمة المرور',
   PASSWORD_RESET: 'إصدار كلمة مرور مؤقتة',
   '2FA_ENABLED': 'تفعيل التحقق بخطوتين', '2FA_DISABLED': 'إلغاء التحقق بخطوتين', '2FA_RESET': 'إلغاء التحقق بخطوتين من الإدارة',
@@ -67,6 +68,7 @@ export const AUDIT_CATEGORIES = {
   access: 'الدخول والحسابات والصلاحيات',
   editorial: 'التحرير والإنتاج والبث',
   work: 'المهام والتكليفات والإنجاز',
+  messaging: 'المراسلات',
   system: 'النظام والنسخ الاحتياطي',
   other: 'أخرى',
 } as const;
@@ -75,6 +77,7 @@ export type AuditCategory = keyof typeof AUDIT_CATEGORIES;
 
 export function auditCategory(action: string, entity: string): AuditCategory {
   const target = entity.toUpperCase();
+  if (target === 'MESSAGE' || action.startsWith('CHAT_MESSAGE_')) return 'messaging';
   if (/^(STORAGE_|ARCHIVE_|MEDIA_)/.test(action) || ['MEDIA', 'STORAGE'].includes(target)) return 'storage';
   if (['AUTH', 'USER', 'ROLE', 'DEPARTMENT'].includes(target) ||
       /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
@@ -226,13 +229,14 @@ export function roleAuditEntries(before: RoleDefinition | null, after: RoleDefin
 
 const SETTING_LABELS: Record<string, string> = {
   organizationName: 'اسم المؤسسة', organizationNameEn: 'الاسم بالإنجليزية', primaryChannelName: 'القناة الرئيسية', defaultTimezone: 'المنطقة الزمنية',
+  messageChangeMinutes: 'مهلة تعديل الرسائل وحذفها (دقيقة)',
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
   breakingDurationHours: 'مدة العاجل', newsTemplates: 'قوالب الأخبار', cardStepTypes: 'أنواع مهام البطاقات', setup: 'الإعداد السريع',
-  storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'التعديل المحلي على الهواء',
+  storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'تعديل النصوص وموجز الحلقة دون اتصال',
   moduleAccess: 'إتاحة الوحدات', colorPalette: 'ألوان الواجهة',
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };
-const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'onAirDisplayMode', 'studioDisplayMode']);
+const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
 /** Sections described elsewhere (stations, departments) or not worth an entry. */
 const NOT_SETTINGS = new Set(['stations', 'stationsArchive', 'stationGroups', 'departments', 'id', 'updatedAt']);
 

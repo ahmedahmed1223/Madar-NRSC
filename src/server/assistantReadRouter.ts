@@ -1,8 +1,10 @@
-import { Router } from "express";
+import { type Response, Router } from "express";
 import { z } from "zod";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
+import { authorizeClassifiedGatewayDraft } from "./aiGatewayDraftClassification";
+import { answerEditorialDrafts } from "./assistantEditorialDrafts";
 import { answerMadarAssistant } from "./assistantRead";
-import { requireAuth } from "./auth";
+import { type AuthContext, currentBusinessActor, requireAuth } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { createRateLimiter } from "./rateLimit";
 import type { SyncService } from "./sync";
@@ -14,16 +16,102 @@ const requestSchema = z.strictObject({
 	newsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	compareNewsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	taskId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	episodeId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	templateId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 });
+
+const classifiedPreviewRequest = z.strictObject({
+	kind: z.literal("classified-draft-preview"),
+	draftId: z.string().regex(ENTITY_ID_PATTERN),
+	expectedRevision: z.number().int().nonnegative(),
+});
+
+function unavailableSource(res: Response, status = 404) {
+	res.status(status).json({
+		success: false,
+		code: "ASSISTANT_SOURCE_UNAVAILABLE",
+		error: "المصدر غير متاح",
+	});
+}
+
+function invalidRequest(res: Response) {
+	res.status(400).json({
+		success: false,
+		code: "INVALID_ASSISTANT_REQUEST",
+		error: "طلب المساعد غير صالح",
+	});
+}
+
+function readClassifiedDraftPreview(
+	db: NewsroomDatabase,
+	auth: AuthContext,
+	request: z.infer<typeof classifiedPreviewRequest>,
+	expectedActor: string | undefined,
+	expectedDatabase: string | undefined,
+) {
+	if (db.engine !== "sqlite" || expectedActor !== auth.user.id) return null;
+	const session = { userId: auth.user.id, sessionId: auth.sessionId };
+	try {
+		// Both classification and reported facts belong to this read snapshot.
+		// The result grants no permission to save, publish or call a provider.
+		return db.transaction(() => {
+			const dbId = db.getMeta("db_id");
+			if (!dbId || expectedDatabase !== dbId) return null;
+			const pin = {
+				databaseId: dbId,
+				id: request.draftId,
+				revision: request.expectedRevision,
+			};
+			if (
+				authorizeClassifiedGatewayDraft(db, session, pin).kind !==
+				"authorized-local-only"
+			)
+				return null;
+			const actor = currentBusinessActor(db, session);
+			if (!actor) return null;
+			const report = answerEditorialDrafts(
+				db,
+				actor,
+				"editorial-draft-summary",
+				pin.id,
+				undefined,
+			);
+			if (!("sources" in report) || !("facts" in report)) return null;
+			const source = report.sources?.[0];
+			if (
+				source?.id !== pin.id ||
+				source.revision !== pin.revision ||
+				report.facts?.length !== 3 ||
+				!report.facts.every((fact) => "present" in fact)
+			)
+				return null;
+			return {
+				data: {
+					kind: request.kind,
+					source: {
+						id: source.id,
+						path: source.path,
+						revision: source.revision,
+						updatedAt: source.updatedAt,
+					},
+					facts: report.facts.map(({ field, present }) => ({ field, present })),
+				},
+				scope: { userId: auth.user.id, dbId },
+			};
+		});
+	} catch {
+		return null;
+	}
+}
 
 /** Mounted under the app’s canonical session, CSRF and password guards when enabled. */
 export function assistantReadRouter(
 	db: NewsroomDatabase,
 	sync: Pick<
 		SyncService,
-		"collectionPage" | "collectionContext" | "collectionReferences"
+		"collectionPage" | "collectionContext" | "collectionReferences" | "operationalTaskSummary"
 	>,
+	classifiedPreviewEnabled = false,
 ) {
 	const router = Router();
 	const limit = createRateLimiter({
@@ -41,40 +129,44 @@ export function assistantReadRouter(
 		requireAuth,
 		limit,
 		(req, res) => {
-			const request = requestSchema.safeParse(req.body);
-			if (!request.success) {
-				res.status(400).json({
-					success: false,
-					code: "INVALID_ASSISTANT_REQUEST",
-					error: "طلب المساعد غير صالح",
-				});
-				return;
-			}
 			const auth = req.auth!;
 			const userId = req.get("X-NRCS-Assistant-Actor");
 			const dbId = req.get("X-NRCS-Assistant-Database");
+			if (req.body?.kind === "classified-draft-preview") {
+				if (!classifiedPreviewEnabled) return unavailableSource(res);
+				const request = classifiedPreviewRequest.safeParse(req.body);
+				if (!request.success) return invalidRequest(res);
+				const preview = readClassifiedDraftPreview(
+					db,
+					auth,
+					request.data,
+					userId,
+					dbId,
+				);
+				if (!preview) return unavailableSource(res);
+				res.json({ success: true, ...preview });
+				return;
+			}
+			const request = requestSchema.safeParse(req.body);
+			if (!request.success) return invalidRequest(res);
 			const scope =
 				userId !== undefined || dbId !== undefined
 					? { userId: auth.user.id, dbId: db.dbId }
 					: undefined;
 			if (scope && (scope.userId !== userId || scope.dbId !== dbId)) {
-				res
-					.status(409)
-					.json({
-						success: false,
-						code: "ASSISTANT_SCOPE_CHANGED",
-						error: "تغيّر نطاق مساحة العمل",
-					});
+				res.status(409).json({
+					success: false,
+					code: "ASSISTANT_SCOPE_CHANGED",
+					error: "تغيّر نطاق مساحة العمل",
+				});
 				return;
 			}
 			const data = answerMadarAssistant(db, sync, auth, request.data);
 			if (data.kind === "unavailable") {
-				res.status(data.intent === "my-tasks-today" ? 403 : 404).json({
-					success: false,
-					code: "ASSISTANT_SOURCE_UNAVAILABLE",
-					error: "المصدر غير متاح",
-				});
-				return;
+				return unavailableSource(
+					res,
+					data.intent === "my-tasks-today" ? 403 : 404,
+				);
 			}
 			res.json({ success: true, data, ...(scope ? { scope } : {}) });
 		},

@@ -16,23 +16,23 @@ const reads = new Set([
 ]);
 
 const actions: Record<string, [edit: string, air?: string]> = {
-  '/urgent': ['add update remove up down timing'],
+  '/urgent': ['add insert update remove up down timing'],
   '/urgent/manual': ['options preview rehearse-preview', 'show hide rehearse'],
   '/urgent/playback': ['preview preview-selected', 'start start-selected pause resume skip stop'],
   '/urgent/timing': ['', 'save'],
   'exit-timer': ['inspectExit previewExit', 'applyExit'],
   text: ['inspect preview', 'apply'],
   removal: ['preview', 'apply'],
-  '/bulletins/editor': ['create copy rename design timing add update remove up down skip'],
+  '/bulletins/editor': ['create copy rename design timing add insert update remove up down skip'],
   '/bulletins/playback': ['review', 'start stop'],
   '/bulletins/schedule': ['', 'add cancel'],
   '/bulletins/paste': ['preview commit'],
-  '/ticker': ['start start_shared add update remove move up down discard clear pause resume share handover review_conflict preview_paste apply_paste request_lock approve_lock deny_lock force_release', 'publish append replace schedule unschedule'],
+  '/ticker': ['start start_shared add insert update remove move up down discard clear pause resume share handover review_conflict preview_paste apply_paste request_lock approve_lock deny_lock force_release', 'publish append replace schedule unschedule'],
   '/ticker/sets': ['save replace load delete'],
   '/ticker/backups': ['preview', 'restore'],
 };
 
-export const cgUploads = new Set(['/bulletins/photo', '/bulletins/photo-row', '/ticker/txt']);
+export const cgUploads = new Set(['/bulletins/photo', '/bulletins/photo-row', '/bulletins/photo-row/insert', '/ticker/txt']);
 
 export function cgCommandAccess(method: string, route: string, body: { action?: unknown; target?: unknown; operation?: unknown }): 'read' | 'edit' | 'air' | 'capture' | undefined {
   if (method === 'GET') return reads.has(route) || bulletinDetail.test(route) || captureStatus.test(route) ? 'read' : undefined;

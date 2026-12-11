@@ -1,7 +1,7 @@
 import { mp4Fixture, sizedMp4Fixture } from '../uploadFixtures';
 import fs from 'fs';
 import { request as httpRequest } from 'node:http';
-import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
@@ -21,7 +21,9 @@ const run = promisify(execFile);
 /** A small in-memory stand-in for the Dropbox and Google Drive APIs. */
 function fakeCloud() {
   const dropbox = new Map<string, Buffer>();
+  const dropboxFolders = new Set(['/native-dropbox']);
   const drive = new Map<string, { name: string; parents: string[]; data?: Buffer; folder?: boolean; driveId?: string }>();
+  const driveWrites: { authorization: string | undefined; parent: string; name: string }[] = [];
   const sessions = new Map<string, Buffer[]>();
   let nextId = 1;
   let incorrectChecksum = false;
@@ -126,9 +128,18 @@ function fakeCloud() {
     res.json({ entries, has_more: false });
   });
   app.post('/2/files/get_metadata', express.json(), (req, res) => {
+    const folder = String(req.body.path);
+    if (dropboxFolders.has(folder)) return res.json({ '.tag': 'folder', id: `id:${folder}`, path_display: folder });
     const key = [...dropbox.keys()].find(p => p.toLowerCase() === String(req.body.path).toLowerCase());
     if (!key) return res.status(409).json({ error_summary: 'path/not_found/...' });
     res.json(entry(key));
+  });
+  app.post('/2/files/create_folder_v2', express.json(), (req, res) => {
+    const folder = String(req.body.path);
+    if (!dropboxFolders.has(path.posix.dirname(folder))) return res.status(409).json({ error_summary: 'path/not_found/' });
+    if (dropboxFolders.has(folder)) return res.status(409).json({ error_summary: 'path/conflict/folder/' });
+    dropboxFolders.add(folder);
+    res.json({});
   });
 
   // Google Drive
@@ -154,6 +165,7 @@ function fakeCloud() {
   });
   app.post('/drive/v3/files', express.json(), (req, res) => {
     const id = `fold${nextId++}`;
+    driveWrites.push({ authorization: req.get('authorization'), parent: req.body.parents[0], name: req.body.name });
     drive.set(id, { name: req.body.name, parents: req.body.parents, folder: true });
     res.json({ id });
   });
@@ -168,6 +180,7 @@ function fakeCloud() {
   app.post('/upload/drive/v3/files', express.json(), (req, res) => {
     expect(String(req.query.fields).split(',')).toContain('md5Checksum');
     const id = `file${nextId++}`;
+    driveWrites.push({ authorization: req.get('authorization'), parent: req.body.parents[0], name: req.body.name });
     drive.set(id, { name: req.body.name, parents: req.body.parents, data: Buffer.alloc(0) });
     res.set('location', `${base}/upload/session/${id}`).json({});
   });
@@ -180,7 +193,7 @@ function fakeCloud() {
     res.json({ id: req.params.id, name: f.name, size: String(f.data.length), md5Checksum: incorrectChecksum ? '0'.repeat(32) : digest('md5', f.data).toString('hex'), mimeType: 'video/mp4' });
   });
   let base = '';
-  return { app, dropbox, drive, setIncorrectChecksum: (value: boolean) => { incorrectChecksum = value; }, serviceEmail, serviceJson: JSON.stringify({
+  return { app, dropbox, drive, driveWrites, setIncorrectChecksum: (value: boolean) => { incorrectChecksum = value; }, serviceEmail, serviceJson: JSON.stringify({
     type: 'service_account', client_email: serviceEmail, private_key: key.privateKey.export({ type: 'pkcs8', format: 'pem' }),
     token_uri: 'https://example.invalid/never-use-the-credential-file-token-url',
   }), setBase: (b: string) => (base = b) };
@@ -727,7 +740,7 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   const route = '/api/v1/storage/destinations';
   const settings = server.db.getRow('settings', 'singleton')!;
   server.db.writeRow('settings', settings.id, {
-    ...settings.d, stations: [{ id: 'main', name: 'المركز', isMain: true, linkedIds: [] }],
+    ...settings.d, defaultTimezone: 'UTC', stations: [{ id: 'main', name: 'المركز', isMain: true, linkedIds: [] }],
   }, settings.p, null);
   for (const id of ['native-folder-a', 'native-folder-b']) cloud.drive.set(id, { name: id, parents: [], folder: true });
   const drive = { label: 'تحرير', provider: 'gdrive', clientId: 'fixture-client', clientSecret: 'fixture-secret' };
@@ -786,6 +799,68 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
     expect(downloaded.body).toEqual(bytes);
   }
   expect(JSON.stringify((await admin.get(route + '/' + secondDestination)).body)).not.toContain('native.mp4');
+
+  const uploads = '/api/v1/media/resumable';
+  const { user } = (await admin.get('/api/v1/auth/me')).body;
+  const field = { ...H, 'X-Madar-Upload-Owner': user.id, 'X-Madar-Upload-Database': server.db.dbId };
+  const midnight = Math.floor(Date.now() / 86_400_000) * 86_400_000;
+  const startTime = midnight - 30_000;
+  const datePath = new Date(startTime).toISOString().slice(0, 10).replaceAll('-', '/');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(startTime);
+  try {
+    const firstPlan = { name: 'before-midnight.mp4', mimeType: 'video/mp4', size: bytes.length,
+      destination: { id: repairTarget, folder: '' }, clientUploadId: randomUUID() };
+    const started = (await admin.post(uploads).set(field).send(firstPlan).expect(201)).body.data;
+    const chunk = (id: string, headers: Record<string, string>) => admin.put(`${uploads}/${id}`).set(headers)
+      .set('Content-Type', 'application/octet-stream').set('X-Upload-Offset', '0')
+      .set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+    const finish = (id: string, headers: Record<string, string>) => admin.post(`${uploads}/${id}/complete`).set(headers).expect(200);
+    await chunk(started.id, field);
+    clock.mockReturnValue(midnight + 30_000);
+    expect((await admin.post(uploads).set(field).send(firstPlan).expect(200)).body.data).toMatchObject({ id: started.id, offset: bytes.length });
+    const firstWrite = await finish(started.id, field);
+    const firstName = `${started.id}-before-midnight.mp4`;
+    expect(firstWrite.body.data.storageLocation).toMatchObject({ provider: 'gdrive', account: 'تحرير',
+      path: `Desk/Today/main/${datePath}/${firstName}` });
+    expect((await admin.post(uploads).set(field).send(firstPlan).expect(200)).body.data.completed).toEqual(firstWrite.body.data);
+
+    clock.mockReturnValue(startTime);
+    const catalogPlan = { name: 'second-native.mp4', mimeType: 'video/mp4', size: bytes.length,
+      destination: { id: secondDestination, folder: '' }, registerInLibrary: 'catalog' };
+    const catalog = (await admin.post(uploads).set(H).send(catalogPlan).expect(201)).body.data;
+    const sameFolder = (await admin.post(uploads).set(H).send({ ...catalogPlan, name: 'concurrent-native.mp4' }).expect(201)).body.data;
+    await chunk(catalog.id, H);
+    await chunk(sameFolder.id, H);
+    const otherWrites = await Promise.all([finish(catalog.id, H), finish(sameFolder.id, H)]);
+    for (const [index, reply] of otherWrites.entries()) {
+      const file = [catalog, sameFolder][index];
+      const name = `${file.id}-${index ? 'concurrent-native.mp4' : 'second-native.mp4'}`;
+      expect(reply.body.data.storageLocation).toMatchObject({ provider: 'gdrive', account: 'أرشيف', path: `main/${datePath}/${name}` });
+    }
+    const under = (root: string, path: string) => path.split('/').reduce((parent, name) => {
+      expect(parent).toBeTruthy();
+      const matches = [...cloud.drive].filter(([, entry]) => entry.folder && entry.name === name && entry.parents[0] === parent);
+      expect(matches).toHaveLength(1);
+      return matches[0][0];
+    }, root);
+    const firstParent = under(restored[0], `main/${datePath}`);
+    const secondParent = under('native-folder-b', `main/${datePath}`);
+    expect(cloud.driveWrites).toContainEqual({ authorization: 'Bearer native-drive-first', parent: firstParent, name: firstName });
+    expect(cloud.driveWrites.filter(write => write.parent === secondParent && write.name.endsWith('.mp4'))).toHaveLength(2);
+    expect(cloud.driveWrites.filter(write => write.parent === secondParent).every(write => write.authorization === 'Bearer native-drive-second')).toBe(true);
+
+    const previousFolderCount = cloud.driveWrites.length;
+    const rejected = (await admin.post(uploads).set(H).send({ ...catalogPlan, destination: { id: repairTarget, folder: '' } }).expect(201)).body.data;
+    await chunk(rejected.id, H);
+    const originalRoot = cloud.drive.get(restored[0])!;
+    cloud.drive.delete(restored[0]);
+    try {
+      await admin.post(`${uploads}/${rejected.id}/complete`).set(H).expect(404);
+      expect(cloud.driveWrites).toHaveLength(previousFolderCount);
+    } finally { cloud.drive.set(restored[0], originalRoot); }
+    await admin.delete(`${uploads}/${rejected.id}`).set(H).expect(204);
+  } finally { clock.mockRestore(); }
+
   const accountRoute = route + '/configuration/accounts/' + first.body.data.remote;
   const renamed = await admin.put(accountRoute).set(H).send({ provider: 'gdrive', label: 'تحرير رئيسي' }).expect(200);
   expect(renamed.body.data).toMatchObject({ remote: first.body.data.remote, folderId: 'native-folder-a', label: 'تحرير رئيسي' });

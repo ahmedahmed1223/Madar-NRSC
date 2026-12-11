@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../../../services/http';
+import { useUnsavedChangesGuard } from '../../../hooks/useUnsavedChangesGuard';
+import { useSettingsFormGuard } from '../../../hooks/useSettingsFormGuard';
+import { qualityDimensionLabels, qualityDimensions, type QualityDimension } from '../../../shared/aiStudioGovernance';
+
+type Domain = 'news'|'programmes';
+type Scope = { domain: Domain; stationId: string; departmentId: string };
+type Version = { number: number; body: string; status: 'draft'|'published'|'superseded'; createdAt: string; publishedAt?:string };
+type Prompt = { key: string; title: string; domain: Domain; scope: Scope; revision: number; versions: Version[]; activeVersion: number|null; canEdit: boolean };
+type Exemplar = { id: string; title: string; domain: Domain; material: string; rationale: string; revision: number; status: 'pending'|'approved'|'rejected' };
+type Aggregate = { scope: Scope; suppressed: boolean; reviewCount: number; scores?: Record<QualityDimension,number> };
+type RunEvaluation = { runLabel:'baseline'|'candidate-1'|'candidate-2'; modelLabel:string; promptKey?:string; promptVersion?:number };
+type ComparisonRun = { evaluation:RunEvaluation; suppressed:boolean; reviewCount:number; scores?:Record<QualityDimension,number> };
+type Comparison = { scope:Scope; sampleCount:number; runs:ComparisonRun[] };
+type Snapshot = { revision: number; scopes: Record<Domain,{stationId:string;departmentId:string}|null>; prompts: Prompt[]; exemplars: Exemplar[]; aggregates:Aggregate[]; comparisons: Comparison[]; permissions: Record<Domain,{manage:boolean;review:boolean}> };
+const post = (action: object) => apiFetch<{ success: boolean; data?: Snapshot; error?: string }>('/api/v1/ai-studio/governance', { method: 'POST', body: JSON.stringify(action), headers: { 'Content-Type': 'application/json' } });
+const panel = 'rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900';
+const button = 'min-h-11 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:text-slate-100 dark:hover:bg-slate-800';
+const primary = 'min-h-11 rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
+const input = 'min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white';
+
+/** A human-led editorial governance workspace. It never calls a model or sends samples to a provider. */
+export function AiStudioQualityCenter({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
+  const [data, setData] = useState<Snapshot|null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<'prompts'|'exemplars'|'quality'>('prompts');
+  const [selectedPrompt, setSelectedPrompt] = useState('');
+  const [promptTitle, setPromptTitle] = useState('');
+  const [promptBody, setPromptBody] = useState('');
+  const [promptSample, setPromptSample] = useState('');
+  const [domain, setDomain] = useState<Domain>('news');
+  const [sampleTitle, setSampleTitle] = useState('');
+  const [sampleMaterial, setSampleMaterial] = useState('');
+  const [sampleRationale, setSampleRationale] = useState('');
+  const [selectedSamples, setSelectedSamples] = useState<string[]>([]);
+  const [scores, setScores] = useState<Record<QualityDimension,number>>({ citation:3, grounding:3, factualFidelity:3, arabic:3, usefulness:3 });
+  const [runLabel, setRunLabel] = useState<RunEvaluation['runLabel']>('baseline');
+  const [modelLabel, setModelLabel] = useState('openai/model');
+  const [promptSelection, setPromptSelection] = useState('');
+  useEffect(() => {
+    if (!data) return;
+    const allowed = [data.permissions.news.manage || data.permissions.programmes.manage,
+      data.permissions.news.manage || data.permissions.programmes.manage || data.permissions.news.review || data.permissions.programmes.review,
+      data.permissions.news.review || data.permissions.programmes.review];
+    const currentIndex = ['prompts','exemplars','quality'].indexOf(tab);
+    if (!allowed[currentIndex]) setTab(allowed[1] ? 'exemplars' : 'quality');
+  }, [data, tab]);
+  const refresh = useCallback(async () => {
+    try { const { data: next } = await apiFetch<{ data: Snapshot }>('/api/v1/ai-studio/governance'); setData(next); setError(''); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذّر تحميل مركز الجودة.'); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  const prompt = useMemo(() => data?.prompts.find(item => item.key === selectedPrompt), [data, selectedPrompt]);
+  const approved = data?.exemplars.filter(item => item.status === 'approved') ?? [];
+  const selectedDomain = approved.find(item => item.id === selectedSamples[0])?.domain;
+  const currentScope = data?.scopes[domain] ?? null;
+  const draftDirty = !!prompt && (promptTitle !== prompt.title || promptBody !== ([...prompt.versions].reverse().find(v => v.status === 'draft')?.body || ''));
+  const newDraftDirty = !prompt && !!selectedPrompt && !!(promptTitle.trim() || promptBody.trim());
+  const dirty = draftDirty || newDraftDirty;
+  const { confirmDiscard } = useUnsavedChangesGuard(dirty, { message: 'لديك تعديل غير محفوظ للتعليمة. هل تريد مغادرة محررها؟' });
+  useSettingsFormGuard(dirty, busy, () => {
+    if (!prompt) { setSelectedPrompt(''); setPromptTitle(''); setPromptBody(''); return; }
+    setPromptTitle(prompt.title);
+    setPromptBody([...prompt.versions].reverse().find(version => version.status === 'draft')?.body || '');
+  });
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  const save = async (action: object) => {
+    setBusy(true); setError('');
+    try { const result = await post(action); if (!result.success) throw new Error(result.error || 'تعذّر حفظ الإجراء.'); if (result.data) setData(result.data); else await refresh(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذّر حفظ الإجراء.'); }
+    finally { setBusy(false); }
+  };
+  const startPrompt = async (item: Prompt) => { if (!await confirmDiscard()) return; setSelectedPrompt(item.key); setPromptTitle(item.title); const draft = [...item.versions].reverse().find(v => v.status === 'draft'); setPromptBody(draft?.body || ''); setDomain(item.domain); };
+  const newPrompt = async () => { if (!await confirmDiscard()) return; const nextDomain = data?.permissions.news.manage ? 'news' : 'programmes'; setSelectedPrompt(`prompt-${crypto.randomUUID().slice(0,8)}`); setPromptTitle(''); setPromptBody(''); setDomain(nextDomain); };
+  const selectTab = async (next: 'prompts'|'exemplars'|'quality') => { if (next === tab || await confirmDiscard()) setTab(next); };
+  const toggleSample = (id: string) => setSelectedSamples(current => current.includes(id) ? current.filter(v => v !== id) : current.length < 20 ? [...current,id] : current);
+  const submitPrompt = () => { if (!selectedPrompt || !currentScope) return; void save({ action:'save-draft', key:selectedPrompt, title:promptTitle, body:promptBody, domain, scope:{ ...currentScope, domain }, expectedRevision:prompt?.revision ?? 0 }); };
+  const submitQuality = () => {
+    const [promptKey, version] = promptSelection ? promptSelection.split(':') : [];
+    void save({ action:'review-samples', sampleIds:selectedSamples, evaluation:{ runLabel, modelLabel:modelLabel.trim(), ...(promptSelection ? { promptKey, promptVersion:Number(version) } : {}) }, rubric:scores, note:'' });
+  };
+
+  return <section dir="rtl" className="space-y-4" aria-label="إدارة التعليمات التحريرية وجودة الذكاء الاصطناعي">
+    <header className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-slate-900 dark:border-blue-900 dark:bg-slate-900 dark:text-white">
+      <p className="text-xs font-bold tracking-wide text-blue-800 dark:text-blue-300">حوكمة التحرير</p><h2 className="mt-1 text-xl font-black">التعليمات التحريرية ومركز الجودة</h2>
+      <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-700 dark:text-slate-300">إدارة نسخ التعليمات ومراجعة أمثلة تحريرية مختارة وقياسها بشريًا. لا يُرسل هذا المركز عينات إلى مزوّد ولا ينفّذ تقييمًا مدفوعًا.</p>
+    </header>
+    <nav className="flex flex-wrap gap-2" aria-label="أقسام مركز الجودة">{([['prompts','التعليمات'],['exemplars','الأمثلة التحريرية'],['quality','مراجعة الجودة']] as const).filter(([id])=>id==='prompts'?data?.permissions.news.manage||data?.permissions.programmes.manage:id==='exemplars'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:data?.permissions.news.review||data?.permissions.programmes.review).map(([id,label])=><button key={id} type="button" className={tab===id?primary:button} aria-pressed={tab===id} onClick={()=>void selectTab(id)}>{label}</button>)}</nav>
+    {error && <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900">{error} <button className="underline" onClick={()=>void refresh()}>إعادة القراءة</button></div>}
+    {!data && !error && <p role="status" className={panel}>جارٍ تحميل بيانات النطاق المصرّح…</p>}
+    {data && tab==='prompts' && <div className={`grid gap-4 ${data.permissions.news.manage||data.permissions.programmes.manage?'xl:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]':''}`}>
+      <section className={panel}><div className="flex items-center justify-between gap-2"><h3 className="font-bold">مكتبة التعليمات</h3>{(data.permissions.news.manage||data.permissions.programmes.manage)&&<button className={button} onClick={newPrompt}>تعليمة جديدة</button>}</div>
+        <ul className="mt-3 space-y-2">{data.prompts.map(item=><li key={item.key}><button className={`${button} w-full text-right`} onClick={()=>startPrompt(item)}><span className="block font-bold">{item.title}</span><span className="text-xs text-slate-500">{item.domain==='news'?'الأخبار':'البرامج'} · {item.versions.length} نسخ · {item.activeVersion?`منشورة ${item.activeVersion}`:'غير منشورة'}</span></button></li>)}{!data.prompts.length&&<li className="text-sm text-slate-600">لا توجد تعليمات محفوظة في نطاقك.</li>}</ul>
+      </section>
+      {(data.permissions.news.manage||data.permissions.programmes.manage)&&<section className={panel}><h3 className="font-bold">محرر التعليمة</h3><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">الاسم<input className={`${input} mt-1`} value={promptTitle} onChange={e=>setPromptTitle(e.target.value)} maxLength={100}/></label><label className="text-sm font-semibold">المجال<select className={`${input} mt-1`} value={domain} onChange={e=>setDomain(e.target.value as Domain)}><option value="news" disabled={!data.permissions.news.manage}>الأخبار</option><option value="programmes" disabled={!data.permissions.programmes.manage}>البرامج</option></select></label><p className="text-xs text-slate-600 sm:col-span-2">النطاق محدد تلقائيًا بحسب محطة المستخدم وقسمه.</p></div>
+        <label className="mt-3 block text-sm font-semibold">نص التعليمة<textarea className={`${input} mt-1 min-h-48`} value={promptBody} onChange={e=>setPromptBody(e.target.value)} maxLength={8000} placeholder="اكتب تعليمات تحريرية قابلة للمراجعة…"/></label>
+        <label className="mt-3 block text-sm font-semibold">عينة معاينة محلية<textarea className={`${input} mt-1 min-h-24`} value={promptSample} onChange={e=>setPromptSample(e.target.value)} maxLength={1500} placeholder="أدخل فقرة غير حساسة لرؤية التعليمات والعينة معًا…"/></label>
+        <details className="mt-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><summary className="cursor-pointer text-sm font-bold">معاينة محلية للتعليمة والعينة</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">{promptBody.trim()||'لم يُكتب نص التعليمة بعد.'}{promptSample.trim()?`\n\nعينة المحرر:\n${promptSample.trim()}`:''}</pre><p className="mt-2 text-xs text-slate-500">هذه معاينة محلية فقط؛ لا يجري استدعاء مزوّد أو إرسال محتوى.</p></details>
+        <div className="mt-3 flex flex-wrap gap-2"><button className={primary} disabled={busy||!promptTitle.trim()||promptBody.trim().length<20||!currentScope||!data.permissions[domain].manage} onClick={submitPrompt}>{busy?'جارٍ الحفظ…':'حفظ كمسودة جديدة'}</button>{data.permissions[domain].review&&prompt?.versions.filter(v=>v.status==='draft').map(v=><button key={v.number} className={button} disabled={busy} onClick={()=>void save({action:'publish',key:prompt.key,domain:prompt.domain,version:v.number,expectedRevision:prompt.revision})}>نشر النسخة {v.number}</button>)}{data.permissions[domain].review&&prompt?.versions.filter(v=>v.status==='published'||v.status==='superseded').map(v=><button key={`revert-${v.number}`} className={button} disabled={busy} onClick={()=>void save({action:'revert',key:prompt.key,domain:prompt.domain,version:v.number,expectedRevision:prompt.revision})}>إنشاء مسودة من النسخة {v.number}</button>)}</div>
+        {prompt&&<ol className="mt-4 divide-y divide-slate-200 dark:divide-slate-700">{[...prompt.versions].reverse().map(v=><li key={v.number} className="flex items-center justify-between py-2 text-sm"><span>نسخة {v.number} · {v.status==='published'?'منشورة':v.status==='draft'?'مسودة':'سابقة'}</span><button className="underline" onClick={()=>setPromptBody(v.body)}>معاينة/استعادة النص للمحرر</button></li>)}</ol>}
+      </section>}</div>}
+    {data&&tab==='exemplars'&&<div className="grid gap-4 xl:grid-cols-2">{data.permissions[domain].manage&&<section className={panel}><h3 className="font-bold">إيداع مثال للمراجعة التحريرية</h3><p className="mt-1 text-xs text-slate-600">النطاق محدد تلقائيًا بحسب محطة المستخدم وقسمه.</p><div className="mt-3 grid gap-3"><label className="text-sm font-semibold">المجال<select className={`${input} mt-1`} value={domain} onChange={e=>setDomain(e.target.value as Domain)}><option value="news" disabled={!data.permissions.news.manage}>الأخبار</option><option value="programmes" disabled={!data.permissions.programmes.manage}>البرامج</option></select></label><label className="text-sm font-semibold">العنوان<input className={`${input} mt-1`} value={sampleTitle} onChange={e=>setSampleTitle(e.target.value)} maxLength={120}/></label><label className="text-sm font-semibold">المادة<textarea className={`${input} mt-1 min-h-32`} value={sampleMaterial} onChange={e=>setSampleMaterial(e.target.value)} maxLength={5000}/></label><label className="text-sm font-semibold">سبب اختيارها<textarea className={`${input} mt-1 min-h-20`} value={sampleRationale} onChange={e=>setSampleRationale(e.target.value)} maxLength={800}/></label><button className={primary} disabled={busy||!sampleTitle.trim()||sampleMaterial.trim().length<20||sampleRationale.trim().length<10||!currentScope} onClick={async()=>{if(!currentScope)return;await save({action:'submit-exemplar',title:sampleTitle,material:sampleMaterial,rationale:sampleRationale,domain,scope:{...currentScope,domain}});setSampleTitle('');setSampleMaterial('');setSampleRationale('');}}>إرسال للمراجعة</button><p className="text-xs text-slate-500">تُحجب أنماط البريد والهاتف وعناوين الشبكة قبل الحفظ. تجنّب إدخال معلومات سرية أو غير لازمة.</p></div></section>}
+      <section className={panel}><h3 className="font-bold">الأمثلة ضمن نطاقك</h3><ul className="mt-3 space-y-3">{data.exemplars.map(item=><li key={item.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex flex-wrap items-start justify-between gap-2"><strong>{item.title}</strong><span className="text-xs">{item.status==='approved'?'معتمدة':item.status==='pending'?'بانتظار المراجعة':'مرفوضة'}</span></div><p className="mt-2 whitespace-pre-wrap text-sm">{item.material}</p><p className="mt-1 text-xs text-slate-600">سبب الاختيار: {item.rationale}</p>{item.status==='pending'&&data.permissions[item.domain].review&&<div className="mt-2 flex gap-2"><button className={button} disabled={busy} onClick={()=>void save({action:'review-exemplar',id:item.id,expectedRevision:item.revision,decision:'approve',note:''})}>اعتماد المثال</button><button className={button} disabled={busy} onClick={()=>void save({action:'review-exemplar',id:item.id,expectedRevision:item.revision,decision:'reject',note:''})}>رفض</button></div>}</li>)}{!data.exemplars.length&&<li className="text-sm text-slate-600">لم تُودع أمثلة لهذا النطاق بعد.</li>}</ul></section></div>}
+    {data&&tab==='quality'&&<div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]"><section className={panel}><h3 className="font-bold">مراجعة عينات مختارة</h3><p className="mt-1 text-sm text-slate-600">اختر حتى 20 مثالًا معتمدًا من المجال نفسه، ثم أعد استخدام المجموعة نفسها لمقارنة المزوّد أو نسخة التعليمة. هذا تقييم يدوي فقط.</p><ul className="mt-3 max-h-72 space-y-2 overflow-auto">{approved.map(item=><li key={item.id}><label className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700"><input type="checkbox" checked={selectedSamples.includes(item.id)} disabled={!!selectedDomain&&item.domain!==selectedDomain} onChange={e=>toggleSample(item.id)}/><span><b>{item.title}</b><span className="block text-xs text-slate-500">{item.domain==='news'?'الأخبار':'البرامج'}</span></span></label></li>)}{!approved.length&&<li className="text-sm text-slate-600">اعتمد أمثلة تحريرية أولًا لتتاح للمراجعة.</li>}</ul><div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">وسم المقارنة<select className={`${input} mt-1`} value={runLabel} onChange={e=>setRunLabel(e.target.value as RunEvaluation['runLabel'])}><option value="baseline">خط الأساس</option><option value="candidate-1">مقارنة 1</option><option value="candidate-2">مقارنة 2</option></select></label><label className="text-sm font-semibold">المزوّد/النموذج<input className={`${input} mt-1`} value={modelLabel} onChange={e=>setModelLabel(e.target.value)} maxLength={100} placeholder="provider/model" /></label><label className="text-sm font-semibold sm:col-span-2">نسخة التعليمة المنشورة<select className={`${input} mt-1`} value={promptSelection} onChange={e=>setPromptSelection(e.target.value)}><option value="">دون تعليمة محددة</option>{data.prompts.filter(p=>p.domain===selectedDomain).flatMap(p=>p.versions.filter(v=>v.publishedAt).map(v=><option key={`${p.key}:${v.number}`} value={`${p.key}:${v.number}`}>{p.title} · نسخة {v.number}</option>))}</select></label>{qualityDimensions.map(key=><label key={key} className="text-sm font-semibold">{qualityDimensionLabels[key]}<select className={`${input} mt-1`} value={scores[key]} onChange={e=>setScores(s=>({...s,[key]:Number(e.target.value)}))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} / 5</option>)}</select></label>)}</div><button className={`${primary} mt-4`} disabled={busy||selectedSamples.length===0||modelLabel.trim().length<3||!/[/:]/.test(modelLabel)} onClick={submitQuality}>حفظ التقييم اليدوي</button></section>
+      <section className={panel}><h3 className="font-bold">ملخص الجودة</h3><p className="mt-1 text-sm text-slate-600">يعرض متوسطًا جماعيًا فقط بعد خمس مراجعات على الأقل، دون ترتيب الموظفين.</p><div className="mt-3 space-y-3">{data.aggregates.map(item=><article key={`${item.scope.domain}:${item.scope.stationId}:${item.scope.departmentId}`} className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800"><strong>{item.scope.domain==='news'?'الأخبار':'البرامج'}</strong>{item.suppressed?<p className="mt-1 text-sm text-slate-600">النتيجة محجوبة حتى اكتمال خمس مراجعات. المتاح حاليًا: {item.reviewCount}.</p>:<dl className="mt-2 space-y-1">{qualityDimensions.map(key=><div className="flex justify-between gap-2 text-sm" key={key}><dt>{qualityDimensionLabels[key]}</dt><dd className="font-bold">{item.scores?.[key]} / 5</dd></div>)}</dl>}</article>)}{!data.aggregates.length&&<p className="text-sm text-slate-600">لا تتوفر صلاحية مراجعة جماعية في هذا النطاق.</p>}</div></section></div>}
+    {data && tab === 'quality' && <QualityComparisons comparisons={data.comparisons} />}
+  </section>;
+}
+
+function QualityComparisons({ comparisons }: { comparisons: Comparison[] }) {
+  return <section className={panel} aria-label="مقارنة المزوّدين ونسخ التعليمات">
+    <h3 className="font-bold">مقارنة على مجموعة العينات نفسها</h3>
+    <p className="mt-1 text-sm text-slate-600">تجميع يدوي حسب وسم التشغيل والمزوّد والنموذج ونسخة التعليمة. تُحجب النتائج حتى خمس مراجعات مستقلة لكل نتيجة؛ لا تظهر أسماء أو ملاحظات المراجعين.</p>
+    <div className="mt-3 space-y-3">{comparisons.map((group, index) => <article key={`${group.scope.domain}:${index}`} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+      <strong>{group.scope.domain === 'news' ? 'الأخبار' : 'البرامج'} · مجموعة من {group.sampleCount} أمثلة معتمدة</strong>
+      <div className="mt-2 grid gap-3 lg:grid-cols-3">{group.runs.map((run, runIndex) => <div key={runIndex} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800">
+        <div className="font-semibold">{run.evaluation.runLabel === 'baseline' ? 'خط الأساس' : run.evaluation.runLabel === 'candidate-1' ? 'مقارنة 1' : 'مقارنة 2'}</div>
+        <p className="mt-1 text-xs text-slate-600">{run.evaluation.modelLabel}{run.evaluation.promptVersion ? ` · التعليمة ${run.evaluation.promptKey} نسخة ${run.evaluation.promptVersion}` : ''}</p>
+        {run.suppressed ? <p className="mt-2 text-sm text-slate-600">النتيجة محجوبة حتى اكتمال خمس مراجعات مستقلة.</p> : <dl className="mt-2 space-y-1">{qualityDimensions.map(key => <div className="flex justify-between gap-2 text-sm" key={key}><dt>{qualityDimensionLabels[key]}</dt><dd className="font-bold">{run.scores?.[key]} / 5</dd></div>)}</dl>}
+      </div>)}</div>
+    </article>)}{!comparisons.length && <p className="text-sm text-slate-600">لا توجد مقارنات محفوظة ضمن نطاقك.</p>}</div>
+  </section>;
+}

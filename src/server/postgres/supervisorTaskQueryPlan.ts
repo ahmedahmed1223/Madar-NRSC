@@ -1,27 +1,24 @@
 import { ENTITY_ID_PATTERN } from '../../shared/collections';
 import type { AsyncReadSession } from './readPool';
+import { activeTaskSql as live, assignedTaskOwnerSql as owner, falsyTaskFieldSql } from './taskAssignmentSql';
 
 const MAX_KEYS = 32;
 const MAX_ROWS = 256;
 const MAX_TASK_BYTES = 4096;
 const MAX_TOTAL_BYTES = 192 * 1024;
-const zeroBoundary = (5n ** 1075n).toString().padStart(1075, '0');
-const falsy = (field: 'assigneeId' | 'assignedToId' | 'deletedAt') => `(CASE jsonb_typeof(data::jsonb->'${field}')
-  WHEN 'number' THEN abs((data::jsonb->>'${field}')::numeric)<=0.${zeroBoundary}
-  WHEN 'string' THEN data::jsonb->>'${field}'=''
-  WHEN 'boolean' THEN data::jsonb->>'${field}'='false'
-  WHEN 'null' THEN TRUE ELSE data::jsonb->'${field}' IS NULL END)`;
-const owner = `(CASE WHEN ${falsy('assigneeId')} THEN
-  CASE WHEN jsonb_typeof(data::jsonb->'assignedToId')='string' THEN data::jsonb->>'assignedToId' END
-  WHEN jsonb_typeof(data::jsonb->'assigneeId')='string' THEN data::jsonb->>'assigneeId' END) COLLATE "C"`;
 const department = `(CASE WHEN jsonb_typeof(data::jsonb->'departmentId')='string' THEN data::jsonb->>'departmentId' END) COLLATE "C"`;
-const live = `collection='tasks' AND deleted=0 AND ${falsy('deletedAt')}`;
-// Missing effective string owner is NOT enough: a truthy malformed assignee is not unassigned.
-const truePool = `${live} AND ${falsy('assigneeId')} AND ${falsy('assignedToId')}`;
+const truePool = `${live} AND ${falsyTaskFieldSql('assigneeId')} AND ${falsyTaskFieldSql('assignedToId')}`;
+export const supervisorTaskPoolIndexName = 'idx_g03_supervisor_task_pool_seek';
+
+/** Explicit installation for a separate reviewed cohort. Never run at startup. */
+export function supervisorTaskPoolIndexDDL(concurrently: boolean): string {
+  return `CREATE INDEX ${concurrently ? 'CONCURRENTLY ' : ''}${supervisorTaskPoolIndexName} ON entities ((${department}),position,id) WHERE ${truePool}`;
+}
+
 const fields = ['id', 'title', 'status', 'assigneeId', 'assignedToId', 'assigneeName', 'assignedToName',
   'departmentId', 'stationId', 'ownerStationId', 'deletedAt'] as const;
 const projection = `jsonb_build_object(${fields.map(field => "'"+field+"',data::jsonb->'"+field+"'").join(',')})::text`;
-const select = (kind: 'owner' | 'pool') => `SELECT id,position,CASE WHEN octet_length(data)<=${MAX_TASK_BYTES} THEN ${projection} END AS task
+export const supervisorTaskCohortSql = (kind: 'owner' | 'pool') => `SELECT id,position,CASE WHEN octet_length(data::text)<=${MAX_TASK_BYTES} THEN ${projection} END AS task
   FROM entities WHERE ${kind === 'owner' ? `${live} AND ${owner}` : `${truePool} AND ${department}`}=?
   ORDER BY position,id LIMIT ?`;
 
@@ -51,7 +48,7 @@ export async function readSupervisorTaskCohort(session: AsyncReadSession, scope:
       for (const key of keys) {
         session.checkpoint?.();
         const remaining = MAX_ROWS - result.length;
-        const rows = await session.all<Row>(select(kind), key, remaining + 1);
+        const rows = await session.all<Row>(supervisorTaskCohortSql(kind), key, remaining + 1);
         if (rows.length > remaining) return unavailable;
         for (const row of rows) {
           if (typeof row.id !== 'string' || !ENTITY_ID_PATTERN.test(row.id) || seen.has(row.id) ||

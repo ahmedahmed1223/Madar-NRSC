@@ -44,7 +44,7 @@ import { mayManageTemplate, publishedWorkflow, templateScope } from '../shared/w
 import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
 import { permissionTargetRestriction } from '../shared/permissionsWorkspace';
-import { canReadMessage, chatReadsError, conversationChangeError, sendError, splitMessageFocus } from '../shared/chat';
+import { canReadMessage, chatReadsError, conversationChangeError, parseChannel, sendError, splitMessageFocus } from '../shared/chat';
 import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
 import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
@@ -580,7 +580,7 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
       if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
       const msgId = splitMessageFocus(String(after.relatedEntityId || '')).messageId || String(after.relatedEntityId || '');
       const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
-      const targetRow = (list?.('messages') || []).find((r: any) => r.id === msgId && !r.deletedAt);
+      const targetRow = (list?.('messages') || []).find((r: any) => r.id === msgId && !r.deletedAt && !r.removedAt);
       if (!targetRow || !canRead(auth, 'messages', targetRow, lookup)) return 'موضع التكليف غير متاح';
     }
   }
@@ -898,6 +898,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
   news: newsPolicy,
   newsCorrections: () => 'سجل التصحيحات يكتب من الخادم فقط ولا يمكن تعديله أو حذفه',
   stories: storiesPolicy,
+  storyRelations: () => DENIED,
+  editorialIdeas: () => DENIED,
   programs: input => {
     const { before, after, auth, list } = input;
     const denied = require('programs.manage')(input);
@@ -1463,6 +1465,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
         return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
       }
       return any(auth, 'requests.view', 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
+    case 'editorialIdeas':
+    case 'storyRelations':
     case 'shiftHandovers':
     case 'handoverReceipts': return false;
     case 'savedNewsFilters':
@@ -1585,6 +1589,15 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       if (!publishedWorkflow(data)) return false;
       return scope === 'shared' ? WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view)
         : workflowAccess(auth.user, scope, legacy).view;
+    }
+    case 'chatPins': {
+      const channel = parseChannel(data?.id, departmentsOf(lookup?.('settings', 'singleton')));
+      if (!channel) return false;
+      if (channel.kind === 'group') {
+        const group = lookup?.('conversations', channel.id);
+        if (!group?.memberIds?.includes(auth.user.id) || group.deletedAt) return false;
+      }
+      return canReadMessage({ channel: data.id, to: data.to }, auth.user.id);
     }
     case 'messages':
       return canReadMessage(data, auth.user.id);

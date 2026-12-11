@@ -1,5 +1,6 @@
 import { User, UserRole } from '../types/index';
 import { findDepartmentId, type Department } from './departments';
+import { AI_USAGE_EXPORT_PERMISSION, AI_USAGE_REPORT_PERMISSION } from './aiAdminUsageReport';
 
 export type PermissionCategory =
   | 'NEWS'
@@ -465,6 +466,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'HIGH',
   },
   {
+    code: 'tasks.manage_automation',
+    nameAr: 'إدارة أتمتة المهام',
+    nameEn: 'Manage Task Automation',
+    description: 'اعتماد إصدار من قاعدة تنبيهات المهام ومتابعة تنفيذها ضمن نطاق المحطة أو القسم',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'tasks.create_assign',
     nameAr: 'إنشاء وتعيين مهام للآخرين',
     nameEn: 'Create & Assign Tasks',
@@ -712,6 +722,24 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'CRITICAL',
   },
   {
+    code: AI_USAGE_REPORT_PERMISSION,
+    nameAr: 'قراءة تقرير استخدام المساعد',
+    nameEn: 'Read AI Usage Report',
+    description: 'يعرض إجماليات استخدام المساعد والتكلفة المسجّلة ضمن محطة الحساب وقسمه.',
+    category: 'AUDIT',
+    categoryNameAr: 'سجل التدقيق والأمان',
+    riskLevel: 'HIGH',
+  },
+  {
+    code: AI_USAGE_EXPORT_PERMISSION,
+    nameAr: 'تصدير تقرير استخدام المساعد',
+    nameEn: 'Export AI Usage Report',
+    description: 'تنزيل CSV لتقرير استخدام المساعد ضمن نطاق الحساب، مع اشتراط صلاحية قراءته.',
+    category: 'AUDIT',
+    categoryNameAr: 'سجل التدقيق والأمان',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'reports.export',
     nameAr: 'تصدير التقارير والإحصائيات',
     nameEn: 'Export Reports & Metrics',
@@ -806,6 +834,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'CRITICAL',
   },
   {
+    code: 'system.aq_tasks_manage',
+    nameAr: 'إدارة مسودة ربط AQ Tasks',
+    nameEn: 'Manage AQ Tasks Integration Draft',
+    description: 'عرض وحفظ مسودة نطاق AQ Tasks ضمن المحطات المسموح بها، دون تفعيل الاستقبال. يتطلب صلاحية تعديل إعدادات النظام.',
+    category: 'SYSTEM',
+    categoryNameAr: 'إعدادات النظام',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'system.database_manage',
     nameAr: 'إدارة قاعدة بيانات SQLite والنسخ الاحتياطي',
     nameEn: 'SQLite Database & Backup Admin',
@@ -861,7 +898,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
+    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',

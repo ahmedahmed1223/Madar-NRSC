@@ -1,4 +1,4 @@
-import type { ChatAttachment, ChatMessage } from './chat';
+import { chatStickerLabel, type ChatAttachment, type ChatMessage } from './chat';
 import { matchesQuery } from './search';
 
 export const CHAT_SEARCH_KINDS = ['all', 'media', 'files', 'links'] as const;
@@ -36,8 +36,9 @@ export function chatMessageLinks(text: string) {
 }
 
 export function chatSearchMatches(message: ChatMessage, query: string, kind: ChatSearchKind): boolean {
+  if (message.removedAt) return false;
   if (kind === 'media' && !message.attachments?.some(isChatMedia)) return false;
   if (kind === 'files' && !message.attachments?.some(file => !isChatMedia(file))) return false;
   if (kind === 'links' && !message.ref && !chatMessageLinks(message.text).length) return false;
-  return !query || matchesQuery(query, message.text, message.userName, message.ref?.title, message.attachments?.map(file => file.name));
+  return !query || matchesQuery(query, message.text, chatStickerLabel(message.stickerId), message.userName, message.ref?.title, message.attachments?.map(file => file.name));
 }

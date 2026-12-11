@@ -95,11 +95,7 @@ test("named department request is routed, claimed, returned with a review note a
 			name: "الطلبات",
 			exact: true,
 		});
-		if (await tabs.isVisible()) await tabs.selectOption("SENT");
-		else
-			await sender.page
-				.getByRole("tab", { name: "طلباتي", exact: true })
-				.click();
+		await tabs.selectOption("SENT");
 		await expect(
 			sender.page.getByRole("article").filter({ hasText: title }),
 		).toBeVisible();

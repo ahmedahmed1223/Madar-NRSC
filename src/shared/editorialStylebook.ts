@@ -7,9 +7,18 @@ export interface StylebookRules {
   currencies: 'keep' | 'code-before' | 'code-after';
 }
 
+export const NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES = 10;
+export const NEWS_DRAFT_TITLE_UNDO_MAX_MINUTES = 60;
+
+export interface NewsDraftTitleUndoSettings {
+  enabled: boolean;
+  windowMinutes: number;
+}
+
 export interface EditorialPublishingSettings {
   preferredTags: string[];
   stylebook: StylebookRules;
+  draftTitleUndo?: NewsDraftTitleUndoSettings;
 }
 
 export const emptyEditorialPublishing = (): EditorialPublishingSettings => ({
@@ -23,7 +32,12 @@ export const MAX_STYLEBOOK_FINDINGS = 100;
 export function editorialPublishingError(value: unknown): string | null {
   if (value === undefined) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'إعدادات النشر ودليل الأسلوب غير صالحة';
-  const { stylebook, preferredTags } = value as Partial<EditorialPublishingSettings>;
+  const { stylebook, preferredTags, draftTitleUndo } = value as Partial<EditorialPublishingSettings>;
+  if (draftTitleUndo !== undefined && (!draftTitleUndo || typeof draftTitleUndo.enabled !== 'boolean' ||
+      !Number.isInteger(draftTitleUndo.windowMinutes) || draftTitleUndo.windowMinutes < 1 ||
+      draftTitleUndo.windowMinutes > NEWS_DRAFT_TITLE_UNDO_MAX_MINUTES)) {
+    return 'حدّد مهلة استعادة عنوان المسودة بين دقيقة و60 دقيقة';
+  }
   if (!Array.isArray(preferredTags) || preferredTags.length > MAX_PREFERRED_TAGS ||
     preferredTags.some(tag => typeof tag !== 'string' || !/^#[\p{L}\p{N}_]{1,60}$/u.test(tag))) return 'اكتب الوسوم دون مسافات أو علامات خاصة';
   if (!stylebook || !['keep', 'latn', 'arab'].includes(stylebook.numbers) ||

@@ -4,7 +4,7 @@ import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { SINGLETON_ID } from '../../shared/collections';
-import { editorialPublishingError, emptyEditorialPublishing, MAX_STYLEBOOK_TERMS, type StylebookRules } from '../../shared/editorialStylebook';
+import { NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES, NEWS_DRAFT_TITLE_UNDO_MAX_MINUTES, editorialPublishingError, emptyEditorialPublishing, MAX_STYLEBOOK_TERMS, type StylebookRules } from '../../shared/editorialStylebook';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
 import { dataStore } from '../../services/dataStore';
@@ -15,18 +15,23 @@ const read = () => apiService.getSettings().editorialPublishing ?? emptyEditoria
 export function EditorialPublishingSettings() {
   const [baseline, setBaseline] = useState(read);
   const [stylebook, setStylebook] = useState(baseline.stylebook);
+  const [draftTitleUndo, setDraftTitleUndo] = useState(baseline.draftTitleUndo);
   const [tags, setTags] = useState(() => baseline.preferredTags.join(' '));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const preferredTags = [...new Set(tags.split(/[\s,،]+/).filter(Boolean).map(tag => tag.startsWith('#') ? tag : `#${tag}`))];
-  const next = { preferredTags, stylebook };
+  const undo = draftTitleUndo ?? { enabled: false, windowMinutes: NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES };
+  const next = { preferredTags, stylebook, ...(draftTitleUndo ? { draftTitleUndo } : {}) };
   const dirty = JSON.stringify(next) !== JSON.stringify(baseline) || tags !== baseline.preferredTags.join(' ');
+  const undoChanged = JSON.stringify(draftTitleUndo) !== JSON.stringify(baseline.draftTitleUndo);
+  const settingsLabel = undoChanged ? 'حفظ إعدادات التحرير' : 'حفظ دليل الأسلوب والوسوم';
   useSettingsFormGuard(dirty, saving);
   const discard = () => {
     const confirmed = dataStore.confirmedRow('settings', SINGLETON_ID);
     const current = confirmed ? (confirmed.d.editorialPublishing ?? emptyEditorialPublishing()) as typeof baseline : baseline;
     setBaseline(current);
     setStylebook(current.stylebook);
+    setDraftTitleUndo(current.draftTitleUndo);
     setTags(current.preferredTags.join(' '));
     setError('');
   };
@@ -50,8 +55,9 @@ export function EditorialPublishingSettings() {
     setError('');
     try {
       apiService.saveSettings({ editorialPublishing: next });
-      if (await confirmSaved('settings', SINGLETON_ID, 'حُفظ دليل الأسلوب والوسوم')) {
+      if (await confirmSaved('settings', SINGLETON_ID, undoChanged ? 'حُفظت إعدادات التحرير' : 'حُفظ دليل الأسلوب والوسوم')) {
         setBaseline(next);
+        setDraftTitleUndo(next.draftTitleUndo);
         setTags(next.preferredTags.join(' '));
       }
       else setError('بانتظار تأكيد الخادم. أعد المحاولة إذا لم تُحفظ التغييرات.');
@@ -107,10 +113,27 @@ export function EditorialPublishingSettings() {
           <Plus className="size-4" aria-hidden="true" /> إضافة قاعدة عبارة
         </button>
       </div>
+      <fieldset className="space-y-3 border-t border-slate-200 pt-4">
+        <legend className="text-sm font-semibold text-slate-900">استعادة عنوان مسودة خبر</legend>
+        <label className="flex min-h-11 items-center gap-3 text-sm">
+          <input type="checkbox" checked={undo.enabled} onChange={event => {
+            setDraftTitleUndo({ ...undo, enabled: event.target.checked }); setError('');
+          }} />
+          السماح لصاحب المسودة باستعادة عنوانه السابق بعد المراجعة
+        </label>
+        <label className="block max-w-56 text-sm font-medium">
+          مهلة الاستعادة بالدقائق
+          <input type="number" inputMode="numeric" min={1} max={NEWS_DRAFT_TITLE_UNDO_MAX_MINUTES} step={1}
+            className={field} value={undo.windowMinutes || ''} onChange={event => {
+              setDraftTitleUndo({ ...undo, windowMinutes: Number(event.target.value) }); setError('');
+            }} aria-describedby="draft-undo-window-note" />
+        </label>
+        <p id="draft-undo-window-note" className="text-sm text-slate-600">المهلة الموصى بها {NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES} دقائق من حفظ تعديل العنوان.</p>
+      </fieldset>
     </fieldset>
     <FormSaveBar saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
       <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
-      <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : 'حفظ دليل الأسلوب والوسوم'}
+      <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : settingsLabel}
       </button>
       <SettingsDiscardButton disabled={saving || !dirty} onDiscard={discard} />
     </FormSaveBar>

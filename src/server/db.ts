@@ -1,13 +1,15 @@
-import type { ChatMessage } from '../shared/chat';
+import type { ChatMessage, ChatPin } from '../shared/chat';
 import { ADMIN_SESSION_ACTIONS, type AdminSessionAction } from '../shared/adminSessions';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
 import type { ChatSearchCursor } from '../shared/chatSearch';
 import type { Operations } from './postgres/businessOperations';
 import { BusinessWriteError, type PostgresWork, type PostgresWriterLease } from './postgres/businessCommands';
+import { aiUsageRequestScope, canonicalAiUsageAttempt, type AiUsageAttempt } from './aiUsageRollup';
 import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
+import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth } from './postgres/assignedTaskSearchCandidate';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
@@ -24,6 +26,7 @@ import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { DatabaseTarget } from './databaseEngineState';
 import { streamPostgresSnapshot, transferDatabase, type TransferStore } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
+import { assignedTaskLauncherCandidatesSql } from './postgres/taskAssignmentSql';
 import { PostgresWritePool } from './postgres/writePool';
 import { commitPostgresLogin } from './postgres/login';
 import type { PersonalMutation } from './personalSyncMutation';
@@ -31,7 +34,7 @@ import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
 import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
 import { postgresStorageStats } from './postgresStats';
-import { AI_VAULT_CREDENTIALS, mutateAiVaultEnvelope, StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
+import { AI_VAULT_CREDENTIALS, mutateAiVaultEnvelope, readAiVaultEnvelope, StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
 import { withPrimaryBackupStaging } from './primaryBackupStorage';
 import { readConsoleQuery } from './sqlConsole';
 
@@ -53,6 +56,8 @@ function archiveScopeSql(filters: NewsArchiveFilters) {
        WHERE author.collection = 'users' AND author.id = json_extract(e.data, '$.authorId')), '') = @station`,
   ].filter(Boolean).join(' ');
 }
+
+type AiUsageReservationFence = { dbId: string; floor: string; generation: number };
 
 export interface DbBackupFileInfo {
   fileName: string;
@@ -186,6 +191,13 @@ function toEntityRow(raw: RawEntityRow): EntityRow {
  * Durable newsroom store for one active application instance. Both engines preserve
  * the synchronous transaction boundary used by sync, authentication and scheduled jobs.
  */
+/** Scoped identity and deadline-aware reads for an attached PostgreSQL source. */
+export type NativeTaskLauncherFixture = Pick<PostgresReadPool, 'readBefore'> & {
+  readonly schema: string;
+  readonly generation: number;
+  isCurrent(): boolean;
+};
+
 export class NewsroomDatabase {
   readonly maintenance = new DatabaseMaintenance();
   readonly dataDir: string;
@@ -218,6 +230,7 @@ export class NewsroomDatabase {
 
   generation = 0;
   private readPool?: PostgresReadPool;
+  private indexedTaskPool?: PostgresReadPool;
   private writePool?: PostgresWritePool;
   private readonly dispatchers = new Map<'business' | 'scheduled' | 'housekeeping', PostgresBusinessDispatcher>();
   private transactionDepth = 0;
@@ -331,6 +344,8 @@ export class NewsroomDatabase {
     this.closeDispatchers();
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
+    void this.indexedTaskPool?.close().catch(() => {});
+    this.indexedTaskPool = undefined;
     void this.writePool?.close().catch(() => {});
     this.writePool = undefined;
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
@@ -478,10 +493,102 @@ export class NewsroomDatabase {
 
   hasStoredSecretsEncryption(): boolean { return this.storedSecrets.encrypted; }
 
-  listMetadataWithPrefix(prefix: string): { key: string; value: string }[] {
+  /** Read immutable attempt facts only through the exact canonical request scope binding. */
+  readAiUsageFacts(scope: string, limit: number): { request_id: string; attempt_id: string; fact: string | null }[] {
+    return this.db.prepare(`
+      SELECT r.request_id, f.attempt_id, CASE WHEN length(f.fact) <= 2048 THEN f.fact END AS fact
+        FROM ai_usage_request_scopes r
+        JOIN ai_usage_attempt_facts f ON f.request_id = r.request_id
+       WHERE r.scope = ?
+       LIMIT ?
+    `).all(scope, limit) as { request_id: string; attempt_id: string; fact: string | null }[];
+  }
+
+  /** Oldest day still guaranteed complete in reports; null means retention has not pruned anything. */
+  getAiUsageRetentionFloor(): number | null {
+    const raw = this.getMeta('ai_usage_retention_floor');
+    if (raw === null) return null;
+    const floor = Number(raw);
+    if (!Number.isSafeInteger(floor) || floor < 0 || floor > 8_640_000_000_000_000) throw new Error('Invalid AI usage retention floor');
+    return floor;
+  }
+
+  /**
+   * Delete a bounded batch of expired, settled detail facts only. In-flight reservations,
+   * request-key receipts and the independent daily/monthly admission ledgers are untouched.
+   * The floor makes out-of-retention report windows unavailable instead of silently incomplete.
+   */
+  pruneAiUsageAttempts(retentionDays: number, now = Date.now(), batchSize = 250) {
+    if (!Number.isSafeInteger(retentionDays) || retentionDays < 32 || retentionDays > 3650 ||
+        !Number.isSafeInteger(now) || now < 0 || now > 8_640_000_000_000_000 ||
+        !Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 1000) {
+      throw new Error('Invalid AI usage retention policy');
+    }
+    const day = 86_400_000;
+    const cutoff = now - retentionDays * day;
+    const floor = Date.parse(new Date(cutoff).toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    const started = performance.now();
+    const apply = () => {
+      const selected = this.db.prepare(`SELECT attempt_id, request_id FROM ai_usage_attempt_facts
+        WHERE state = 'settled' AND occurred_at IS NOT NULL AND occurred_at < ?
+        ORDER BY occurred_at, attempt_id LIMIT ?`).all(floor, batchSize + 1) as { attempt_id: string; request_id: string }[];
+      const expired = selected.slice(0, batchSize);
+      let deleted = 0;
+      if (expired.length) {
+        const ids = expired.map(row => row.attempt_id);
+        deleted = this.db.prepare(`DELETE FROM ai_usage_attempt_facts WHERE state = 'settled' AND occurred_at < ?
+          AND attempt_id IN (${ids.map(() => '?').join(',')})`).run(floor, ...ids).changes;
+        const requestIds = [...new Set(expired.map(row => row.request_id))];
+        this.db.prepare(`DELETE FROM ai_usage_request_scopes WHERE request_id IN (${requestIds.map(() => '?').join(',')})
+          AND NOT EXISTS (SELECT 1 FROM ai_usage_attempt_facts f WHERE f.request_id = ai_usage_request_scopes.request_id)`)
+          .run(...requestIds);
+      }
+      const previousFloor = this.getAiUsageRetentionFloor();
+      const coverageFloor = Math.max(previousFloor ?? 0, floor);
+      if (previousFloor !== coverageFloor) this.setMeta('ai_usage_retention_floor', String(coverageFloor));
+      return { deleted, remainingEligible: selected.length > batchSize, coverageFloor,
+        elapsedMs: Math.max(0, Math.round((performance.now() - started) * 100) / 100) };
+    };
+    return this.transactionDepth ? apply() : this.transaction(apply);
+  }
+
+  /** Window the immutable ledger inside the database before returning capped rows.
+   * The canonical scope's final two elements are the station and department at admission.
+   */
+  async readAiAdminUsageFacts(stationId: string, departmentId: string, from: number, until: number, limit: number) {
+    const suffix = ',' + JSON.stringify([stationId, departmentId]).slice(1);
+    const timestamp = this.engine === 'postgresql' ? `
+      CASE WHEN length(f.fact) <= 2048 AND pg_catalog.pg_input_is_valid(f.fact, 'jsonb') THEN
+        CASE WHEN jsonb_typeof(f.fact::jsonb -> 'at') = 'number' AND
+          (f.fact::jsonb ->> 'at') ~ '^[0-9]{1,16}$' THEN (f.fact::jsonb ->> 'at')::bigint END
+      END` : `
+      CASE WHEN length(f.fact) <= 2048 AND json_valid(f.fact) THEN
+        CASE WHEN json_type(f.fact, '$.at') = 'integer' THEN json_extract(f.fact, '$.at') END
+      END`;
+    // An undatable in-scope fact prevents a complete total, so return it for validation.
+    const sql = `
+      WITH window_source AS (
+        SELECT r.scope, r.request_id, f.attempt_id, f.state,
+          CASE WHEN length(f.fact) <= 2048 THEN f.fact END AS fact, ${timestamp} AS at
+          FROM ai_usage_request_scopes r
+          JOIN ai_usage_attempt_facts f ON f.request_id = r.request_id
+         WHERE substr(r.scope, length(r.scope) - length(?) + 1) = ?
+      )
+      SELECT scope, request_id, attempt_id, state, fact FROM window_source
+       WHERE at IS NULL OR at < 0 OR at > 8640000000000000 OR (at >= ? AND at < ?)
+       LIMIT ?
+    `;
+    type Fact = { scope: string; request_id: string; attempt_id: string; fact: string | null; state: string };
+    const args = [suffix, suffix, from, until, limit];
+    return this.engine === 'postgresql'
+      ? this.readSnapshot(session => session.all<Fact>(sql, ...args), 1500)
+      : this.db.prepare(sql).all(...args) as Fact[];
+  }
+
+  listMetadataWithPrefix(prefix: string, limit?: number): { key: string; value: string }[] {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
-    const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')
-      .all(prefix, end) as { key: string; value: string }[];
+    const sql = 'SELECT key, value FROM meta WHERE key >= ? AND key < ?' + (limit === undefined ? '' : ' ORDER BY key ASC LIMIT ?');
+    const rows = this.db.prepare(sql).all(...(limit === undefined ? [prefix, end] : [prefix, end, limit])) as { key: string; value: string }[];
     return rows.filter(row => row.key !== AI_VAULT_CREDENTIALS)
       .map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
   }
@@ -510,11 +617,21 @@ export class NewsroomDatabase {
       .run(key, this.storedSecrets.encodeMeta(key, value));
   }
 
-  /** Vault-only capability. The caller must already hold the paired registry lock in its transaction. */
-  [mutateAiVaultEnvelope](replace: (plain: string | null) => string): void {
-    if (!this.transactionDepth) throw new Error('AI vault writes require a transaction');
+  deleteMeta(key: string) {
+    if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
+    this.db.prepare('DELETE FROM meta WHERE key = ?').run(key);
+  }
+
+  /** Vault-only capability. The caller must already hold the paired registry lock. */
+  [readAiVaultEnvelope]<T>(use: (plain: string | null) => T): T {
+    if (!this.transactionDepth) throw new Error('AI vault reads require a transaction');
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_VAULT_CREDENTIALS) as { value: string } | undefined;
-    const next = replace(row ? this.storedSecrets.openAiVault(row.value).value : null);
+    return use(row ? this.storedSecrets.openAiVault(row.value).value : null);
+  }
+
+  /** Vault-only capability. The caller must already hold the paired registry lock. */
+  [mutateAiVaultEnvelope](replace: (plain: string | null) => string): void {
+    const next = this[readAiVaultEnvelope](replace);
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run(AI_VAULT_CREDENTIALS, this.storedSecrets.sealAiVault(next));
   }
@@ -544,6 +661,23 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  listEditorialIdeaRows(domain: string, userId: string, limit: number, team?: { stationId: string; departmentId: string }): EntityRow[] {
+    const owner = "json_extract(data, '$.ownerId')";
+    const scope = team ? `${owner} <> ? AND json_extract(data, '$.visibility') = 'team'
+      AND json_extract(data, '$.stationId') = ? AND json_extract(data, '$.departmentId') = ?` : `${owner} = ?`;
+    const values = team ? [domain, userId, team.stationId, team.departmentId, limit] : [domain, userId, limit];
+    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = 'editorialIdeas' AND deleted = 0
+      AND json_extract(data, '$.domain') = ? AND ${scope} ORDER BY position, id LIMIT ?`).all(...values) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
+  /** Narrow assigned-only searches before fetching. Full rows still pass the caller's read policy. */
+  listTaskLauncherCandidates(assigneeId?: string): EntityRow[] {
+    const database = this.db;
+    if (assigneeId === undefined || !(database instanceof PostgresDatabase)) return this.listCollection('tasks');
+    return database.query<RawEntityRow>(assignedTaskLauncherCandidatesSql, [assigneeId]).rows.map(this.decodeEntityRow);
+  }
+
   workLogEntriesForFocusField(focusId: string): EntityRow[] {
     const postgres = this.db instanceof PostgresDatabase;
     const match = postgres ? "(data::jsonb -> 'workFocusIds') @> ?::jsonb" :
@@ -565,6 +699,18 @@ export class NewsroomDatabase {
       found.push(...rows.map(this.decodeEntityRow));
     }
     return found;
+  }
+
+  async previousProgrammeEpisodeIds(programId: string, beforeDate: string) {
+    const broadcast = "json_extract(data, '$.broadcastDate')";
+    const sql = `SELECT id FROM entities WHERE collection = 'episodes' AND deleted = 0
+      AND json_extract(data, '$.programId') = ? AND ${broadcast} < ?
+      ORDER BY ${broadcast} DESC, id LIMIT 48`;
+    type Reference = { id: string };
+    const rows = this.engine === 'postgresql'
+      ? await this.readSnapshot(session => session.all<Reference>(sql, programId, beforeDate), 600)
+      : this.db.prepare(sql).all(programId, beforeDate) as Reference[];
+    return rows.map(row => row.id);
   }
 
   listBulletinStories(bulletinId: string): EntityRow[] {
@@ -814,6 +960,74 @@ export class NewsroomDatabase {
     return { total, items };
   }
 
+  private nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
+
+  private indexedTaskSearchPool() {
+    const schema = this.postgresSchema;
+    if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
+    // Keep the ordinary archive/report read pool available during search bursts.
+    return this.indexedTaskPool ??= new PostgresReadPool(
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
+    );
+  }
+
+  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>) {
+    const pool = this.indexedTaskSearchPool();
+    if (!pool) return null;
+    const generation = this.generation;
+    const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
+    const admitted = await pool.read(session => readIndexedTaskLauncherAuth(session, {
+      sessionId, userId, databaseId, isCurrentGeneration,
+    }), 1_200, admit);
+    return admitted && isCurrentGeneration() ? { ...admitted, generation } : null;
+  }
+
+  indexedTaskLauncherSource(): NativeTaskLauncherFixture | undefined {
+    const schema = this.postgresSchema;
+    const generation = this.generation;
+    const pool = this.indexedTaskSearchPool();
+    if (!schema || !pool) return;
+    return {
+      schema, generation,
+      isCurrent: () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused,
+      readBefore: (read, deadlineAt, admit) => pool.readBefore(read, deadlineAt, admit),
+    };
+  }
+
+  async attestNativeTaskLauncherFixture(
+    mode: Readonly<{ isTest: boolean; isProduction: boolean }>, url: string, attest: () => Promise<void>,
+  ): Promise<NativeTaskLauncherFixture> {
+    const source = this.readPool;
+    const schema = this.postgresSchema;
+    if (!mode.isTest || mode.isProduction || !source || !schema || !/^madar_test_[a-f0-9]{12}$/.test(schema) ||
+        !url.startsWith('postgresql://agent@127.0.0.1:') || url !== this.postgresUrl)
+      throw new Error('Native task launcher requires an owned test fixture');
+    const generation = this.generation;
+    await attest();
+    const sameSource = () => this.generation === generation && this.readPool === source && !this.maintenance.paused;
+    if (!sameSource()) throw new Error('Native task launcher fixture source changed');
+    const current = (): boolean => sameSource() && this.nativeTaskLauncherFixture === fixture;
+    const fixture: NativeTaskLauncherFixture = Object.freeze({
+      schema, generation, isCurrent: current,
+      readBefore: <T>(read: (session: AsyncReadSession) => Promise<T>, deadlineAt: number) => {
+        if (!current()) return {
+          result: Promise.reject<T>(new Error('Native task launcher fixture source changed')), drained: Promise.resolve(),
+        };
+        const work = source.readBefore(read, deadlineAt);
+        return { ...work, result: work.result.then(value => {
+          if (!current()) throw new Error('Native task launcher fixture source changed');
+          return value;
+        }) };
+      },
+    });
+    this.nativeTaskLauncherFixture = fixture;
+    return fixture;
+  }
+
+  ownsNativeTaskLauncherFixture(fixture: NativeTaskLauncherFixture): boolean {
+    return this.nativeTaskLauncherFixture === fixture && fixture.isCurrent();
+  }
+
   private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>, timeoutMs?: number): Promise<T> {
     const reader = this.readPool;
     const generation = this.generation;
@@ -1021,6 +1235,48 @@ export class NewsroomDatabase {
       : undefined;
   }
 
+  /** Record an admission together with the caller's quota and idempotency receipt. */
+  reserveAiUsageAttempt(attempt: AiUsageAttempt) {
+    const fact = canonicalAiUsageAttempt(attempt);
+    if (!this.transactionDepth || !fact || fact.outcome !== 'unknown' || fact.cost.kind !== 'unknown' ||
+        fact.classification !== undefined || Object.keys(fact.usage).length) throw new Error('Invalid AI usage admission');
+    this.db.prepare('INSERT INTO ai_usage_request_scopes (request_id, scope) VALUES (?, ?)')
+      .run(fact.requestId, aiUsageRequestScope(fact));
+    this.db.prepare('INSERT INTO ai_usage_attempt_facts (attempt_id, request_id, fact, state, occurred_at) VALUES (?, ?, ?, ?, ?)')
+      .run(fact.attemptId, fact.requestId, JSON.stringify(fact), 'reserved', fact.at);
+    return { dbId: this.dbId, floor: this.getMeta('tombstone_floor') ?? '0', generation: this.generation };
+  }
+
+  /** Record one observation. Timeouts or ambiguous sends retain their unresolved reservation. */
+  async settleAiUsageAttempt(fence: AiUsageReservationFence, reserved: AiUsageAttempt,
+    completed: Pick<AiUsageAttempt, 'outcome' | 'usage' | 'cost' | 'latencyMs' | 'classification'>,
+    settleMonetary?: () => void,
+  ) {
+    const previous = canonicalAiUsageAttempt(reserved);
+    const next = canonicalAiUsageAttempt({ ...reserved, ...completed });
+    const state = next?.outcome === 'unknown' ? 'reserved' : 'settled';
+    if (!previous || !next || previous.classification !== undefined ||
+        (state === 'reserved' && (!next.classification || next.cost.kind !== 'unknown' || Object.keys(next.usage).length))) {
+      throw new Error('Invalid AI usage outcome');
+    }
+    if (this.generation !== fence.generation || this.dbId !== fence.dbId) return false;
+    const context = settleMonetary ? undefined : this.postgresWriteContext();
+    const schema = context ? '"' + context.schema + '".' : '';
+    const update = `UPDATE ${schema}ai_usage_attempt_facts SET fact = @next, state = @state
+      WHERE attempt_id = @attemptId AND request_id = @requestId AND state = 'reserved' AND fact = @previous
+        AND (SELECT value FROM ${schema}meta WHERE key = 'db_id') = @dbId
+        AND COALESCE((SELECT value FROM ${schema}meta WHERE key = 'tombstone_floor'), '0') = @floor
+      RETURNING attempt_id`;
+    const args = { attemptId: reserved.attemptId, requestId: reserved.requestId, dbId: fence.dbId, floor: fence.floor,
+      previous: JSON.stringify(previous), next: JSON.stringify(next), state };
+    if (settleMonetary) return this.transaction(() => {
+      const written = !!this.db.prepare(update).get(args);
+      if (written && state === 'settled') settleMonetary();
+      return written;
+    });
+    return context ? !!await context.writer.command(update, args) : !!this.db.prepare(update).get(args);
+  }
+
   /** Compare the authorization snapshot and publish the revision and row in one PostgreSQL command. */
   async commitPersonalMutation(expectedRev: number, mutation: PersonalMutation, actorId: string, sessionId: string) {
     const context = this.postgresWriteContext();
@@ -1061,7 +1317,7 @@ export class NewsroomDatabase {
       WHERE collection = 'tasks' AND id = ? AND version = ? AND deleted = 0
       ON CONFLICT(version) DO NOTHING
     `).run(stationId, actorId, occurredAt, row.id, row.v);
-    // This bounded ring has no consumer or dispatch. Oldest entries are expendable.
+    // Keep the latest transition evidence. The automation queue has its own durable copy.
     this.db.prepare(`DELETE FROM task_blocked_ledger WHERE version <
       (SELECT version FROM task_blocked_ledger ORDER BY version DESC LIMIT 1 OFFSET 1023)`).run();
   }
@@ -1169,6 +1425,10 @@ export class NewsroomDatabase {
   notificationTombstoneRecipient(id: string): string | null {
     const data = this.storedEntityData('notifications', id);
     return typeof data?.userId === 'string' ? data.userId : null;
+  }
+
+  chatPinTombstone(id: string): ChatPin | null {
+    return this.storedEntityData('chatPins', id);
   }
 
   /** Read server-side ownership metadata even after the public payload becomes a tombstone. */
@@ -1768,30 +2028,30 @@ export class NewsroomDatabase {
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
   }
 
-  /** Messages of one channel sent before a moment, newest first (older history than a browser holds). */
-  messagesBefore(channel: string, beforeIso: string, limit: number): any[] {
-    const rows = this.db
-      .prepare(
-        `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0
-           AND json_extract(data, '$.channel') = ? AND json_extract(data, '$.timestamp') < ?
-         ORDER BY json_extract(data, '$.timestamp') DESC LIMIT ?`
-      )
-      .all(channel, beforeIso, limit) as { data: string }[];
-    return rows.map((r) => JSON.parse(r.data));
+  chatEntryNotifications(links: string[]): EntityRow[] {
+    if (!links.length) return [];
+    const placeholders = links.map(() => '?').join(', ');
+    const rows = this.db.prepare("SELECT * FROM entities WHERE collection = 'notifications' AND deleted = 0 " +
+      "AND json_extract(data, '$.category') IN ('message', 'channel-message') " +
+      "AND json_extract(data, '$.linkUrl') IN (" + placeholders + ")").all(...links) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
   }
 
   /** Bounded, permission-scoped history scan for Arabic matching and attachments. */
-  chatSearchRows(channels: string[], before: ChatSearchCursor, limit: number, groupMemberId?: string): ChatMessage[] {
+  chatSearchRows(channels: string[], cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
+    direction: 'before' | 'after' = 'before'): ChatMessage[] {
+    const comparison = direction === 'after' ? '>' : '<';
+    const order = direction === 'after' ? 'ASC' : 'DESC';
     const audience = groupMemberId ? this.engine === 'postgresql'
       ? "AND data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
       : "AND EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)"
       : '';
-    const params = [...channels, before.timestamp, before.timestamp, before.id, ...(groupMemberId ? [groupMemberId] : []), limit];
+    const params = [...channels, cursor.timestamp, cursor.timestamp, cursor.id, ...(groupMemberId ? [groupMemberId] : []), limit];
     const rows = this.db.prepare(
       "SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 " +
       "AND json_extract(data, '$.channel') IN (" + channels.map(() => '?').join(', ') + ") " +
-      "AND (json_extract(data, '$.timestamp') < ? OR (json_extract(data, '$.timestamp') = ? AND id < ?)) " +
-      audience + " ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT ?"
+      `AND (json_extract(data, '$.timestamp') ${comparison} ? OR (json_extract(data, '$.timestamp') = ? AND id ${comparison} ?)) ` +
+      audience + ` ORDER BY json_extract(data, '$.timestamp') ${order}, id ${order} LIMIT ?`
     ).all(...params) as { data: string }[];
     return rows.map(row => JSON.parse(row.data));
   }

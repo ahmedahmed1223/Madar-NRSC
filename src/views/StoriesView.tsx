@@ -6,13 +6,14 @@ import { FormPage } from '../components/common/FormPage';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { RbacService } from '../services/rbacService';
 import { AR, countLabel } from '../shared/arabicPlural';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Search, Plus, FolderGit2, Calendar as CalendarIcon, Link as LinkIcon, ArrowUpRight, X, MapPin, Edit2, Trash2 } from 'lucide-react';
 import { confirmDialog } from '../services/dialogs';
 import { Story, NewsItem, NewsPriority, Category, User } from '../types';
 import { Badge } from '../components/common/Badge';
 import { CoverageHub } from '../components/stories/CoverageHub';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { stationGroupsOf, stationName, stationsArchiveOf, stationsOf, stationScope } from '../shared/stations';
 
 interface StoriesViewProps {
@@ -20,6 +21,8 @@ interface StoriesViewProps {
   newsList: NewsItem[];
   categories?: Category[];
   currentUser?: User;
+  focusId?: string | null;
+  onClearFocus?: () => void;
   onSelectStory?: (id: string) => void;
   onCreateStory?: () => void;
   /** Resolves true once the server has stored the story (the form stays open otherwise). */
@@ -46,6 +49,8 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   newsList = [],
   categories = [],
   currentUser,
+  focusId,
+  onClearFocus,
   onSelectStory,
   onSaveStory,
   onDeleteStory,
@@ -73,7 +78,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
       danger: true,
     });
     if (!ok) return;
-    if (detailStory?.id === story.id) setDetailStory(null);
+    if (detailStoryId === story.id) closeCoverage();
     onDeleteStory(story.id);
   };
   const [searchQuery, setSearchQuery] = useState('');
@@ -84,7 +89,26 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStory, setEditingStory] = useState<Story | null>(null);
-  const [detailStory, setDetailStory] = useState<Story | null>(null);
+  const [detailStoryId, setDetailStoryId] = useState<string | null>(focusId ?? null);
+  useEffect(() => { setDetailStoryId(focusId ?? null); }, [focusId]);
+  const closeCoverage = () => {
+    setDetailStoryId(null);
+    if (focusId) onClearFocus?.();
+  };
+  const detailStory = stories.find(story => story.id === detailStoryId && !story.deletedAt);
+  useEffect(() => {
+    if (!focusId || !currentUser?.id || detailStory) return;
+    const request = new AbortController();
+    void dataStore.readWorkspaceRecord(currentUser.id, { kind: 'story', id: focusId }, request.signal, true).catch(() => null);
+    return () => request.abort();
+  }, [focusId, currentUser?.id, detailStory]);
+  const openCoverage = (id: string) => {
+    if (!stories.some(story => story.id === id && !story.deletedAt)) return;
+    const openPage = detailStoryId ? document.activeElement?.closest<HTMLElement>('.form-page') : null;
+    setDetailStoryId(id);
+    onSelectStory?.(id);
+    if (openPage) requestAnimationFrame(() => openPage.focus());
+  };
 
   // Form states
   const [title, setTitle] = useState('');
@@ -324,10 +348,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      setDetailStory(story);
-                      if (onSelectStory) onSelectStory(story.id);
-                    }}
+                    onClick={() => openCoverage(story.id)}
                     className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                     title="فتح ملف التغطية"
                     aria-label={`فتح ملف التغطية: ${story.title}`}
@@ -338,7 +359,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
               </div>
 
               <h3 className="text-base font-bold text-slate-800 mb-2">
-                <button type="button" onClick={() => setDetailStory(story)} className="text-right hover:text-blue-700 transition-colors">
+                <button type="button" onClick={() => openCoverage(story.id)} className="text-right hover:text-blue-700 transition-colors">
                   {story.title}
                 </button>
               </h3>
@@ -363,7 +384,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setDetailStory(story)}
+                  onClick={() => openCoverage(story.id)}
                   className="flex items-center gap-1 min-h-9 text-blue-700 font-bold bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg transition-colors"
                 >
                   <LinkIcon className="w-3 h-3" />
@@ -575,21 +596,23 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
       {detailStory && (
         <FormPage
           isOpen
-          onClose={() => setDetailStory(null)}
+          onClose={closeCoverage}
           title={`ملف التغطية: ${detailStory.title}`}
           subtitle={detailStory.stationId ? stationName(stations, detailStory.stationId, stationArchive) : 'مواد التغطية وغرفة العمليات ونقاش الفريق'}
           maxWidth="6xl"
         >
           <CoverageHub
+            key={detailStory.id}
             story={detailStory}
             newsList={newsList}
             currentUser={(currentUser || apiService.getCurrentUser()) as User}
             canCreateNews={canCreateNews}
             canManage={canManageStories}
-            onOpenNews={onSelectNews ? (id) => { setDetailStory(null); onSelectNews(id); } : undefined}
-            onCreateNews={onCreateNewsForStory ? () => { const id = detailStory.id; setDetailStory(null); onCreateNewsForStory(id); } : undefined}
-            onOpenEpisode={onSelectEpisode ? (id) => { setDetailStory(null); onSelectEpisode(id); } : undefined}
-            onEdit={() => { handleOpenEditModal(detailStory); setDetailStory(null); }}
+            onOpenNews={onSelectNews ? (id) => { setDetailStoryId(null); onSelectNews(id); } : undefined}
+            onCreateNews={onCreateNewsForStory ? () => { const id = detailStory.id; setDetailStoryId(null); onCreateNewsForStory(id); } : undefined}
+            onOpenEpisode={onSelectEpisode ? (id) => { setDetailStoryId(null); onSelectEpisode(id); } : undefined}
+            onOpenCoverage={openCoverage}
+            onEdit={() => { handleOpenEditModal(detailStory); setDetailStoryId(null); }}
           />
         </FormPage>
       )}

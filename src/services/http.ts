@@ -51,6 +51,11 @@ export async function apiFetch<T = any>(url: string, init: ApiRequestInit = {}):
   return (await requestApi(url, init)).payload as T;
 }
 
+/** Reuse normal session and CSRF handling for bounded same-origin response streams. */
+export async function streamApiResponse(url: string, init: ApiRequestInit = {}) {
+  return (await requestApi(url, init)).res;
+}
+
 export async function downloadDatabaseFile(url: string, json: { fileName?: string; confirmationToken: string }) {
   const { res } = await requestApi(url, { method: 'POST', json, confirmationErrors: true });
   const disposition = res.headers.get('content-disposition') || '';
@@ -59,9 +64,11 @@ export async function downloadDatabaseFile(url: string, json: { fileName?: strin
   return { blob: await res.blob(), fileName };
 }
 
-export async function downloadReportFile(url: string, json: unknown, fileName: string) {
-  const { res } = await requestApi(url, { method: 'POST', json });
-  const objectUrl = URL.createObjectURL(await res.blob());
+export async function downloadReportFile(url: string, json: unknown, fileName: string, signal?: AbortSignal) {
+  const { res } = await requestApi(url, { method: 'POST', json, cache: 'no-store', signal });
+  const blob = await res.blob();
+  if (signal?.aborted) return;
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = fileName;

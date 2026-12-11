@@ -26,6 +26,7 @@ import { isOperationalTaskDateRange } from "../../shared/operationalTaskMetrics"
 import { type Station, stationPlacementLabel } from "../../shared/stations";
 import { stationWall } from "../../shared/stationTime";
 import { OperationalTaskQueueAges } from "./OperationalTaskQueueAges";
+import { StationTaskWarnings } from "./StationTaskWarnings";
 import {
 	type OperationalTaskReportResult,
 	useOperationalTaskExport,
@@ -230,6 +231,8 @@ export function OperationalTaskReport({
 						stationName={station.name}
 						threshold={threshold}
 						onThreshold={setThreshold}
+						onWarningsSaved={() => setRequest((active) =>
+							active?.station === data.scope.stationId ? { ...active } : active)}
 					/>
 				</>
 			)}
@@ -238,15 +241,17 @@ export function OperationalTaskReport({
 }
 
 function TaskReportResults({
-	data: { queueAges, report, scope },
+	data: { queueAges, report, scope, stationWarnings },
 	stationName,
 	threshold,
 	onThreshold,
+	onWarningsSaved,
 }: {
 	data: TaskReportData;
 	stationName: string;
 	threshold: string;
 	onThreshold: (value: string) => void;
+	onWarningsSaved: () => void;
 }) {
 	const timingHeading = useId();
 	const timing = report.completedTiming;
@@ -313,6 +318,10 @@ function TaskReportResults({
 						)}
 					</dl>
 				</section>
+			)}
+			{stationWarnings && (
+				<StationTaskWarnings key={scope.stationId + ":" + stationWarnings.version}
+					warning={stationWarnings} station={scope.stationId} onSaved={onWarningsSaved} />
 			)}
 			{queueAges?.asOf === report.asOf && (
 				<OperationalTaskQueueAges ages={queueAges} />
@@ -497,7 +506,9 @@ function TaskReportResults({
 									[
 										["من بدء العمل إلى الإكمال", timing.elapsedSeconds],
 										["وقت العمل الفعلي", timing.activeSeconds],
-										["وقت خارج التنفيذ", timing.waitingSeconds],
+										["وقت انتظار التنفيذ", timing.waitingSeconds],
+										["وقت المراجعة", timing.reviewSeconds],
+										["وقت التعطل", timing.blockedSeconds],
 									] as const
 								).map(([label, values]) => (
 									<tr key={label}>
@@ -518,8 +529,8 @@ function TaskReportResults({
 							</tbody>
 						</table>
 						<p className="mt-2 text-xs text-slate-600">
-							المئين ٩٥ هو الحدّ الذي لم تتجاوزه ٩٥٪ على الأقل من مدد العينة. وقت
-							خارج التنفيذ لا يشمل ما قبل بدء العمل.
+							المئين ٩٥ هو الحدّ الذي لم تتجاوزه ٩٥٪ على الأقل من مدد العينة. تُفصل
+							فترات الانتظار والمراجعة والتعطل من أول بدء للعمل حتى الإكمال.
 						</p>
 					</>
 				)}

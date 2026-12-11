@@ -189,13 +189,24 @@ test("reports unavailable source, empty results, lost connection and late disabl
 
 test("only a loaded published handover supplies the contextual question", async ({
 	browser,
-}) => {
+}, testInfo) => {
 	const { page, close } = await signIn(browser, "journalist@akhbar.tv", {
 		serviceWorkers: "block",
 	});
 	const id = "assistant-browser-handover";
 	const headers = { "X-NRCS-Client": "web" };
 	try {
+		const { collections } = await (
+			await page.request.get("/api/v1/data")
+		).json();
+		const task = collections.tasks.find(
+			(row: { d: { status: string; dueDate?: string } }) =>
+				["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED"].includes(
+					row.d.status,
+				) && !!row.d.dueDate,
+		);
+		expect(task).toBeDefined();
+		const taskPath = "/tasks/" + task.id;
 		const created = await page.request.post("/api/v1/shift-handovers", {
 			headers,
 			data: {
@@ -208,40 +219,58 @@ test("only a loaded published handover supplies the contextual question", async 
 				recipientShift: "MORNING",
 				title: "تسليم اختبار المساعد",
 				note: "راجِع حالة التقرير",
-				references: [],
+				references: [{ collection: "tasks", id: task.id, note: "" }],
 			},
 		});
 		expect(created.ok()).toBe(true);
 		const row = (await created.json()).row;
-		await page.route(assistant, async (route) => {
-			if (route.request().method() === "GET")
-				return route.fulfill({ json: { success: true, available: true } });
-			expect(route.request().postDataJSON()).toEqual({
-				question: "لخّص تسليم الوردية",
-				handoverId: id,
-			});
-			return route.fulfill({
-				json: {
-					success: true,
-					scope: {
-						userId: route.request().headers()["x-nrcs-assistant-actor"],
-						dbId: route.request().headers()["x-nrcs-assistant-database"],
-					},
-					data: {
-						kind: "handover-summary",
-						source: {
-							id,
-							path: `/roster/handover/${id}`,
-							title: "تسليم اختبار المساعد",
-							note: "راجِع حالة التقرير",
-							recipientDate: "2026-12-08",
-							recipientShift: "MORNING",
-							references: [],
+		if (process.env.WORKSPACE_ASSISTANT_ENABLED !== "true")
+			await page.route(assistant, async (route) => {
+				if (route.request().method() === "GET")
+					return route.fulfill({ json: { success: true, available: true } });
+				expect(route.request().postDataJSON()).toEqual({
+					question: "لخّص تسليم الوردية",
+					handoverId: id,
+				});
+				return route.fulfill({
+					json: {
+						success: true,
+						scope: {
+							userId: route.request().headers()["x-nrcs-assistant-actor"],
+							dbId: route.request().headers()["x-nrcs-assistant-database"],
+						},
+						data: {
+							kind: "handover-summary",
+							source: {
+								id,
+								path: `/roster/handover/${id}`,
+								title: "تسليم اختبار المساعد",
+								note: "راجِع حالة التقرير",
+								recipientDate: "2026-12-08",
+								recipientShift: "MORNING",
+								sourceDate: "2026-12-07",
+								sourceShift: "EVENING",
+								references: [
+									{
+										collection: "tasks",
+										id: task.id,
+										title: task.d.title,
+										path: taskPath,
+										dates: [
+											{
+												kind: "due",
+												value: task.d.dueDate,
+												precision:
+													task.d.dueDate.length === 10 ? "day" : "instant",
+											},
+										],
+									},
+								],
+							},
 						},
 					},
-				},
+				});
 			});
-		});
 		await page.goto(`/roster/handover/${id}`);
 		await expect(
 			page.getByRole("button", { name: "نشر التسليم", exact: true }),
@@ -265,10 +294,28 @@ test("only a loaded published handover supplies the contextual question", async 
 			box.getByRole("link", { name: "تسليم اختبار المساعد" }),
 		).toHaveAttribute("href", `/roster/handover/${id}`);
 		await expect(box.getByText("راجِع حالة التقرير")).toBeVisible();
+		await expect(box.getByText("الوردية المسلّمة")).toBeVisible();
+		await expect(box.getByText("الوردية المستلمة")).toBeVisible();
+		await expect(box.getByRole("link", { name: task.d.title })).toHaveAttribute(
+			"href",
+			taskPath,
+		);
+		await expect(box.getByText(/موعد الاستحقاق/)).toBeVisible();
+		for (const width of [390, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			await expect(box.getByRole("link", { name: task.d.title })).toBeVisible();
+			await box
+				.getByRole("region", { name: "ملخص الوردية" })
+				.screenshot({
+					path: testInfo.outputPath("shift-summary-" + width + ".png"),
+				});
+		}
 		const saved = await (
 			await page.request.get(`/api/v1/shift-handovers/${id}`)
 		).json();
 		expect(saved.row.receipts).toEqual([]);
+		await box.getByRole("link", { name: task.d.title }).click();
+		await expect(page).toHaveURL((path) => path.pathname === taskPath);
 	} finally {
 		await close();
 	}

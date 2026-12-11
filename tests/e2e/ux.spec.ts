@@ -66,7 +66,8 @@ test('the mobile messages screen opens the department drawer and sends to its ch
     await expect(drawer.getByRole('textbox', { name: 'نص الرسالة' })).toHaveValue(text);
     await drawer.getByRole('button', { name: 'إرسال الرسالة' }).click();
     await expect(drawer.getByRole('status')).toHaveText('أُرسلت الرسالة');
-    await receiver.page.getByRole('button', { name: /^المحادثة الداخلية/ }).click();
+    await openNav(receiver.page, 'المراسلات');
+    await receiver.page.getByRole('button', { name: 'محادثة الأقسام', exact: true }).click();
     const received = receiver.page.getByRole('dialog', { name: 'المحادثة الداخلية بين الأقسام' });
     const receiverChannel = received.getByLabel('قناة المحادثة');
     const fieldOption = receiverChannel.locator('option[value="field"]');

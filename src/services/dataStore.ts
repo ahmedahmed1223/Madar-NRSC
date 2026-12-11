@@ -1,4 +1,5 @@
-import { sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { workspaceRecordKinds, type WorkspaceRecord } from './workspaceRecords';
+import { EXTENDED_LAUNCHER_RESULT_LIMIT, LAUNCHER_CATALOG_SOURCES, type ExtendedLauncherResults, type ExtendedLauncherSource, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
@@ -252,6 +253,7 @@ export class DataStore {
   private lastErrorAt = 0;
   /** Set when a response came from another database: the next pull reloads everything. */
   private dbSwitched = false;
+  private workspaceGeneration = 0;
   private journal = new Map<string, JournalEntry>();
   private journalDbId: string | null = null;
   private journalRev = 0;
@@ -320,6 +322,7 @@ export class DataStore {
     if (typeof dbId !== 'string' || !dbId) return;
     if (this.dbId && this.dbId !== dbId) {
       this.dbSwitched = true;
+      this.workspaceGeneration++;
       this.invalidateRequestEpisodeReference();
       void this.pull();
       this.emit({
@@ -366,6 +369,12 @@ export class DataStore {
   /** Identifies the hydrated database for local workspace references; never guesses a database. */
   workspaceDatabase(userId: string): string | null {
     return this.ready && !this.dbSwitched && this.userId === userId ? this.dbId : null;
+  }
+
+  /** Identifies this verified entry, not merely the logical DB which a later entry can reuse. */
+  workspaceEntryScope(userId: string): string | null {
+    const dbId = this.workspaceDatabase(userId);
+    return dbId ? JSON.stringify([userId, dbId, this.lifecycle, this.workspaceGeneration]) : null;
   }
 
   /** Versions may be compared with an offline packet only while all source records are synchronized. */
@@ -449,6 +458,57 @@ export class DataStore {
     }
     return rows;
   }
+  /** Load authorized catalog matches without replacing the source screen's search cursor. */
+  async prefetchLauncherCatalog(query: string, signal: AbortSignal): Promise<void> {
+    const userId = this.userId;
+    if (!userId) return;
+    const dbId = this.workspaceDatabase(userId);
+    const lifecycle = this.lifecycle;
+    const text = query.trim();
+    if (!dbId || signal.aborted || !this.connectivity.isOnline() ||
+        text.length < 2 || text.length > TASK_LAUNCHER_QUERY_LENGTH) return;
+    const result = await this.request<{
+      success: boolean;
+      scope?: SyncScope;
+      query?: string;
+      sources?: { collection: typeof LAUNCHER_CATALOG_SOURCES[number]; rows: EntityRow[]; hasMore: boolean }[];
+    }>('/api/v1/data/launcher-catalog-search', {
+      method: 'POST', json: { scope: { userId, dbId }, query: text }, signal, cache: 'no-store',
+    });
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        result.query !== text || !Array.isArray(result.sources)) return;
+    const rows = result.sources.flatMap(source =>
+      LAUNCHER_CATALOG_SOURCES.includes(source.collection) && Array.isArray(source.rows) && source.rows.length <= 100
+        ? source.rows.filter(row => row.c === source.collection && ENTITY_ID_PATTERN.test(row.id))
+        : [],
+    );
+    this.mergeSearchRows(rows);
+  }
+
+  /** Search beyond the loaded list without adding results or their text to persisted caches. */
+  async searchLauncherSource(
+    source: ExtendedLauncherSource, query: string, signal: AbortSignal,
+  ): Promise<ExtendedLauncherResults | null> {
+    const userId = this.userId;
+    if (!userId || signal.aborted || !this.connectivity.isOnline()) return null;
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId) return null;
+    const lifecycle = this.lifecycle;
+    const access = this.accessRevision;
+    const result = await this.request<{
+      success: boolean; scope?: SyncScope; source?: string; query?: string;
+    } & Partial<ExtendedLauncherResults>>('/api/v1/data/launcher-source-search', {
+      method: 'POST', json: { scope: { userId, dbId }, source, query }, signal, cache: 'no-store',
+    });
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        access !== this.accessRevision || this.workspaceDatabase(userId) !== dbId ||
+        result.scope?.userId !== userId || result.scope.dbId !== dbId || result.source !== source || result.query !== query ||
+        typeof result.incomplete !== 'boolean' || !Array.isArray(result.hits) || result.hits.length > EXTENDED_LAUNCHER_RESULT_LIMIT ||
+        !result.hits.every(hit => hit && ENTITY_ID_PATTERN.test(hit.id) && typeof hit.title === 'string' && hit.title.trim())) return null;
+    return { hits: result.hits, incomplete: result.incomplete };
+  }
+
   /** Typed launcher results are ephemeral, with no insertion into generic task caches. */
   async searchTasksForLauncher(userId: string, query: string, signal: AbortSignal): Promise<TaskLauncherHit[]> {
     const dbId = this.workspaceDatabase(userId);
@@ -464,6 +524,33 @@ export class DataStore {
     return result.hits.filter(hit => hit && typeof hit.id === 'string' && ENTITY_ID_PATTERN.test(hit.id) &&
       typeof hit.title === 'string' && !!hit.title.trim() && typeof hit.status === 'string' && typeof hit.assignee === 'string')
       .map(({ id, title, status, assignee }) => ({ id, title, status, assignee }));
+  }
+
+  /** Workspace tabs resolve an exact reference in the current account and database. Only activation hydrates it. */
+  async readWorkspaceRecord(
+    userId: string, ref: WorkspaceRecord, signal: AbortSignal, hydrate = false,
+  ): Promise<string | null> {
+    const dbId = this.workspaceDatabase(userId);
+    const entry = this.workspaceEntryScope(userId);
+    const access = this.accessRevision;
+    const { kind, id } = ref;
+    if (!dbId || !entry || signal.aborted || !ENTITY_ID_PATTERN.test(id) || !this.connectivity.isOnline()) return null;
+    const collection = workspaceRecordKinds[kind].collection;
+    const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
+      method: 'POST', json: { collection, ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
+    });
+    if (signal.aborted || this.workspaceEntryScope(userId) !== entry || access !== this.accessRevision ||
+        !this.connectivity.isOnline() || !result?.success || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        !Array.isArray(result.rows) || result.rows.length !== 1) return null;
+    const [row] = result.rows;
+    const title = kind === 'program' ? row.d?.name : row.d?.title;
+    if (row.c !== collection || row.id !== id || row.deleted || row.d?.id !== id || row.d.deletedAt ||
+        typeof title !== 'string' || !title.trim() || !this.allowsLocalRecord(collection, id, row.d)) return null;
+    if (hydrate && !this.hasPendingWrite(collection, id)) {
+      const touched = this.mergeCollectionRows([row]);
+      if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+    }
+    return title;
   }
 
   /** Read the exact task under the current authorized session, without hydrating or retaining it in the list cache. */

@@ -17,7 +17,7 @@ import { wantsDelivery, type NotificationCategory, type NotificationPrefs } from
 import { resourceKindName, type Booking } from '../shared/planning';
 import { stationGroupsOf, stationsOf } from '../shared/stations';
 import type { CardNoticeContext } from './cards';
-import { parseChannel, type ChatMessage, type Conversation } from '../shared/chat';
+import { chatStickerLabel, isMessageThreadLink, messageEntryPath, parseChannel, type ChatMessage, type Conversation } from '../shared/chat';
 import { moduleForLink } from '../shared/moduleAccess';
 import { moduleAllowedForUser } from './moduleAccess';
 import { taskAssigneeId } from '../shared/assignedWork';
@@ -111,8 +111,8 @@ export function notifyMessage(db: NewsroomDatabase, message: ChatMessage): void 
   const channel = parseChannel(message.channel, departments);
   if (!channel) return;
   const privateChannel = channel.kind === 'dm' || channel.kind === 'group';
+  const link = messageEntryPath(message.channel, message.id);
   if (!privateChannel) {
-    const link = `/messages/${encodeURIComponent(message.channel)}`;
     for (const row of db.listCollection('notificationPrefs')) {
       const prefs = row.d as NotificationPrefs;
       if (prefs.userId === message.userId || (!wantsDelivery(prefs, 'channel-message', 'push') &&
@@ -122,18 +122,17 @@ export function notifyMessage(db: NewsroomDatabase, message: ChatMessage): void 
       if (!user || user.isActive === false || user.deletedAt || seen === undefined ||
           !canRead(buildAuthContext(db, user, ''), 'messages', message)) continue;
       notifyUser(db, prefs.userId, `رسالة في قناة من ${message.userName}`,
-        (message.text || 'أرسل مرفقاً').slice(0, 200), link, 'channel-message', message.isUrgent === true, message.userId);
+        (message.text || chatStickerLabel(message.stickerId) || 'أرسل مرفقاً').slice(0, 200), link, 'channel-message', message.isUrgent === true, message.userId);
     }
     return;
   }
   if (!message.to) return;
-  const linkUrl = `/messages/${encodeURIComponent(message.channel)}`;
-  const waiting = new Set(listData(db, 'notifications').filter((n: any) => n.linkUrl === linkUrl && !n.isRead).map((n: any) => n.userId));
+  const waiting = new Set(listData(db, 'notifications').filter((n: any) => isMessageThreadLink(n.linkUrl, message.channel) && !n.isRead).map((n: any) => n.userId));
   const group = channel.kind === 'group' ? (db.getRow('conversations', channel.id)?.d as Conversation | undefined)?.name : undefined;
-  const body = message.text || (message.attachments?.length ? `أرسل ${message.attachments.length === 1 ? 'ملفاً' : 'ملفات'}: ${message.attachments.map((a) => a.name).join('، ')}` : '');
+  const body = message.text || chatStickerLabel(message.stickerId) || (message.attachments?.length ? `أرسل ${message.attachments.length === 1 ? 'ملفاً' : 'ملفات'}: ${message.attachments.map((a) => a.name).join('، ')}` : '');
   for (const userId of message.to) {
     if (userId === message.userId || (waiting.has(userId) && !message.isUrgent)) continue;
-    notifyUser(db, userId, group ? `${group}: ${message.userName}` : `رسالة من ${message.userName}`, body.slice(0, 200), linkUrl, 'message', message.isUrgent === true, message.userId);
+    notifyUser(db, userId, group ? `${group}: ${message.userName}` : `رسالة من ${message.userName}`, body.slice(0, 200), link, 'message', message.isUrgent === true, message.userId);
   }
 }
 

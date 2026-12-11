@@ -4,6 +4,8 @@ import {
 	taskHistoricalCompletionRows,
 } from "../shared/taskHistoricalCompletion";
 import { TASK_STATUS_LABELS } from "../shared/labels";
+import { stationTaskWarningLabels } from "../shared/taskReportThresholds";
+import { taskWorkloadForecastNote, taskWorkloadForecastRows } from "../shared/taskWorkloadForecast";
 import { type DocSpec, fileNameOf } from "./documents/model";
 import type { TaskReportData } from "./operationalTaskReport";
 
@@ -15,7 +17,7 @@ export const taskExceptionLabels = {
 
 const title = "تقرير تشغيل المهام حسب المحطة";
 const definition =
-	"الاستثناءات تعكس وقت تحديث التقرير. فترة القياس تخصّ مدد المهام المكتملة فقط. لا يشمل وقت خارج التنفيذ ما قبل بدء العمل.";
+	"الاستثناءات تعكس وقت تحديث التقرير. فترة القياس تخصّ مدد المهام المكتملة فقط. يبدأ زمن الدورة من بدء العمل، وتُعرض مدد انتظار التنفيذ والمراجعة والتعطل منفصلة.";
 const count = new Intl.NumberFormat("ar");
 const fractionalCount = new Intl.NumberFormat("ar", {
 	maximumFractionDigits: 1,
@@ -171,7 +173,9 @@ function sections(
 						[
 							["من بدء العمل إلى الإكمال", timing.elapsedSeconds],
 							["وقت العمل الفعلي", timing.activeSeconds],
-							["وقت خارج التنفيذ", timing.waitingSeconds],
+							["وقت انتظار التنفيذ", timing.waitingSeconds],
+							["وقت المراجعة", timing.reviewSeconds],
+							["وقت التعطل", timing.blockedSeconds],
 						] as const
 					).map(([name, value]) => [
 						name,
@@ -198,7 +202,39 @@ function sections(
 				},
 			]
 		: [];
-	return [period, stages, ...history, ...ageSection, exceptions, measurements];
+	const warning = data.stationWarnings;
+	const warningSection: ReportSection[] = warning ? [{
+		heading: "حدود متابعة المحطة",
+		head: ["البيان", "الحالة", "الحد المضبوط", "الدليل المتاح"],
+		rows: [
+			["تجاوز الموعد بالدقائق",
+				stationTaskWarningLabels[warning.thresholdsValid ? warning.deadline.status : "insufficient"],
+				warning.thresholds.overdueMinutes === undefined ? "" : number(warning.thresholds.overdueMinutes),
+				warning.deadline.verifiedBreaches > 0
+					? "مهام ثبت تجاوزها " + number(warning.deadline.verifiedBreaches)
+					: "",
+			],
+			["عدد المهام المفتوحة",
+				stationTaskWarningLabels[warning.thresholdsValid ? warning.capacity.status : "insufficient"],
+				warning.thresholds.maxOpenTasks === undefined ? "" : number(warning.thresholds.maxOpenTasks),
+				warning.capacity.openTasks === null ? "" : number(warning.capacity.openTasks),
+			],
+		],
+		note: warning.deadline.unknownCutoffs > 0
+			? "مهام بلا وقت موعد موثّق " + number(warning.deadline.unknownCutoffs) + "."
+			: undefined,
+	}] : [];
+	const forecastSection: ReportSection[] = warning ? [{
+		heading: "توقّع العبء القادم",
+		head: ["البيان", "القيمة"],
+		rows: [
+			["الحالة", stationTaskWarningLabels[warning.forecast.status === "observed" ? "observed" : "insufficient"]],
+			...taskWorkloadForecastRows(warning.forecast).map(([label, value]) => [label,
+				typeof value === "number" ? number(value) : value] as Cell[]),
+		],
+		note: taskWorkloadForecastNote,
+	}] : [];
+	return [period, stages, ...history, ...warningSection, ...forecastSection, ...ageSection, exceptions, measurements];
 }
 
 /** Existing CSV writer quotes and adds BOM. Also neutralize formulas hidden behind spacing,
@@ -268,8 +304,16 @@ export function sameTaskExportScope(
 	function snapshot({
 		scope,
 		report: { asOf: _asOf, ...values },
+		stationWarnings,
 	}: TaskReportData) {
-		return JSON.stringify({ scope, report: values });
+		const warnings = stationWarnings && {
+			thresholds: stationWarnings.thresholds,
+			thresholdsValid: stationWarnings.thresholdsValid,
+			deadline: stationWarnings.deadline,
+			capacity: stationWarnings.capacity,
+			forecast: stationWarnings.forecast,
+		};
+		return JSON.stringify({ scope, report: values, warnings });
 	}
 	if (snapshot(a) !== snapshot(b)) return false;
 	const oldAges = visibleQueueAges(a);

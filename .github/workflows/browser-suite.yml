@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   browser-shard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -50,6 +50,29 @@ jobs:
           POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
+      - name: Editor and producer permissions on PostgreSQL 19
+        if: matrix.shard == 1
+        env:
+          POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
+          DATABASE_ENGINE: postgresql
+          E2E_AI_VAULT_WRITE: 'true'
+        run: >-
+          node tests/e2e/run-isolated.mjs
+          ai-provider-catalog.spec.ts editorial-ai.spec.ts episode-research-studio.spec.ts ai-admin-usage-report.spec.ts workspace-assistant.spec.ts
+          handover-session-expiry-recovery.spec.ts shift-handover-resilience.spec.ts
+          preparation-studio.spec.ts task-notification-peek.spec.ts shared-list-views.spec.ts
+          cg-bulk-deletion.spec.ts cg-urgent-controls.spec.ts work-context-media-revocation.spec.ts
+          --output=test-results/postgres-editorial
+      - name: WebKit offline work log and reconnect
+        if: matrix.shard == 1
+        run: >-
+          npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts
+          --grep 'remembered employee|prepares the workspace at sign-in'
+      - name: WebKit exact chat notifications and message stickers
+        if: matrix.shard == 1
+        run: >-
+          npx playwright test --browser=webkit tests/e2e/chat-inbox-search.spec.ts
+          --grep 'opens exact archived-window'
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

@@ -73,3 +73,64 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
     await close();
   }
 });
+
+test('recovers a half-copied upload after the browser storage quota is exhausted', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', {
+    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+  });
+  const context = page.context();
+  const name = 'recover-local-copy-' + crypto.randomUUID() + '.mp4';
+  const bytes = sizedMp4Fixture(4 * 1024 * 1024 + 87, 31);
+  const file = { name, mimeType: 'video/mp4', buffer: bytes };
+  const uncaught: string[] = [];
+  page.on('pageerror', error => uncaught.push(error.message));
+  try {
+    await page.goto('/media/field-uploads');
+    const queue = page.getByRole('region', { name: 'الرفع الميداني', exact: true });
+    const input = queue.getByLabel('ملفات الرفع الميداني', { exact: true });
+    await expect(input).toBeEnabled();
+    await context.setOffline(true);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      let quotaReached = false;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.transaction.db.name === 'madar-field-media-v1' && this.name === 'chunks') {
+          if (String(key).endsWith(':1') && !quotaReached) {
+            quotaReached = true;
+            throw new DOMException('Synthetic quota while writing the second encrypted chunk', 'QuotaExceededError');
+          }
+          this.transaction.addEventListener('complete', () => document.body.setAttribute('data-field-first-chunk-committed', 'true'), { once: true });
+        }
+        return put.call(this, value, key);
+      };
+    });
+    await input.setInputFiles(file);
+    const row = queue.locator('li').filter({ hasText: name });
+    await expect(row).toContainText('مساحة الجهاز غير كافية. احتفظ بالملف الأصلي، وحرّر مساحة ثم أعد اختياره.');
+    await expect(page.locator('body')).toHaveAttribute('data-field-first-chunk-committed', 'true');
+    const remaining = await page.evaluate(() => new Promise<number>((resolve, reject) => {
+      const open = indexedDB.open('madar-field-media-v1');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const count = open.result.transaction('chunks').objectStore('chunks').count();
+        count.onerror = () => { open.result.close(); reject(count.error); };
+        count.onsuccess = () => { open.result.close(); resolve(count.result); };
+      };
+    }));
+    expect(remaining).toBe(0);
+
+    // The injected storage failure occurs once, as if disk space was freed between attempts.
+    await row.getByLabel('إعادة اختيار الملف').setInputFiles(file);
+    await expect(row).toContainText('بانتظار الرفع من هذا الجهاز');
+    await context.setOffline(false);
+    await expect(row).toContainText('تم الرفع', { timeout: 25_000 });
+    const response = await page.request.get('/api/v1/data');
+    const media = (await response.json()).collections.media.filter((entry: { d: { fileName: string } }) => entry.d.fileName === name);
+    expect(media).toHaveLength(1);
+    expect((await (await page.request.get(media[0].d.url)).body()).equals(bytes)).toBe(true);
+    expect(uncaught).toEqual([]);
+  } finally {
+    await context.setOffline(false);
+    await close();
+  }
+});

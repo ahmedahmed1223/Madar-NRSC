@@ -163,7 +163,7 @@ export function useCgCommand() {
 export interface CgField { name: string; label: string; required?: boolean; maxLength?: number; kind?: string }
 export interface CgUrgentTimingValue { intervalSeconds: number; repeats: number; mode: string }
 export interface CgItem { id?: string; title: string; state: string; values?: Record<string, string>; enabled?: boolean; position?: number; rows?: number; timing?: CgUrgentTimingValue }
-export interface CgPage { items: CgItem[]; page: number; pageCount: number; total: number; collectionTotal?: number; revision?: number; fields?: CgField[] }
+export interface CgPage { items: CgItem[]; page: number; pageCount: number; total: number; collectionTotal?: number; revision?: number; fields?: CgField[]; canInsert?: boolean }
 
 export function cgPagePath(path: string, page: number, search?: string) {
   const query = new URLSearchParams({ page: String(page) });

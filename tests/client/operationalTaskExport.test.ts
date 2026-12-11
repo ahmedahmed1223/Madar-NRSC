@@ -45,6 +45,8 @@ const report: TaskReportData = {
 			elapsedSeconds: { p50: null, p95: null },
 			activeSeconds: { p50: null, p95: null },
 			waitingSeconds: { p50: null, p95: null },
+			blockedSeconds: { p50: null, p95: null },
+			reviewSeconds: { p50: null, p95: null },
 		},
 	},
 };
@@ -70,6 +72,19 @@ const withQueueAges = (asOf = report.report.asOf) => ({
 });
 
 describe("exact-scope task report export", () => {
+	it("exports work, waiting, review and blocked intervals as separate rows", () => {
+		const data = structuredClone(report);
+		data.report.completedTiming.sampleSize = 1;
+		data.report.completedTiming.elapsedSeconds = { p50: 660, p95: 660 };
+		data.report.completedTiming.activeSeconds = { p50: 120, p95: 120 };
+		data.report.completedTiming.waitingSeconds = { p50: 0, p95: 0 };
+		data.report.completedTiming.reviewSeconds = { p50: 240, p95: 240 };
+		data.report.completedTiming.blockedSeconds = { p50: 300, p95: 300 };
+		const output = toCsv(taskExportRows(data, "غزة"));
+		for (const label of ["وقت العمل الفعلي", "وقت انتظار التنفيذ", "وقت المراجعة", "وقت التعطل"])
+			expect(output).toContain(label);
+	});
+
 	it("keeps the same historical denominator and refuses stale exports when aggregate eligibility changes", () => {
 		const data: TaskReportData = {
 			...report,
@@ -214,4 +229,56 @@ describe("exact-scope task report export", () => {
 			}),
 		).toBe(false);
 	});
+});
+
+it("exports station warning evidence and withholds stale snapshots when a threshold or warning changes", () => {
+	const stationWarnings = {
+		thresholds: { overdueMinutes: 30, maxOpenTasks: 6 },
+		thresholdsValid: true,
+		version: 4,
+		canEdit: true,
+		deadline: { status: "breached", verifiedBreaches: 2, unknownCutoffs: 1 },
+		capacity: { status: "insufficient", openTasks: null },
+		forecast: {
+			status: "insufficient", reason: "insufficient-sample",
+			minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
+			sample: { incomingTasks: 12, completedTasks: 10, incomingDays: 4, completionDays: 3 },
+		},
+	} satisfies NonNullable<TaskReportData["stationWarnings"]>;
+	const data = { ...report, stationWarnings };
+	const csv = toCsv(taskExportRows(data, "غزة"));
+	expect(csv).toContain('"تجاوز الموعد بالدقائق","تجاوز الحد","30","مهام ثبت تجاوزها 2"');
+	expect(csv).toContain('"عدد المهام المفتوحة","بيانات غير كافية","6",""');
+	expect(csv).toContain('"الحالة","بيانات غير كافية"');
+	expect(csv).toContain('"حد العينة المعتمد للمحطة","وارد 20، إتمام 20، أيام نشاط 4"');
+	expect(csv).toContain('"الوارد المتوفر / المطلوب","12 / 20"');
+	expect(csv).toContain('"أيام النشاط المتاحة / المطلوبة","3 / 4"');
+	expect(csv).toContain('"سبب نقص البيانات","العينة المرصودة أقل من الحد المعتمد لهذه المحطة."');
+	expect(renderHtml(taskExportDocument(data, "غزة"))).toContain("حدود متابعة المحطة");
+	const observed = {
+		status: "observed" as const,
+		window: { from: "2026-11-30", to: "2026-12-27" },
+		horizonDays: 7 as const,
+		currentOpenTasks: 12,
+		minimumSample: { incomingTasks: 20, completedTasks: 20, activeDays: 4 },
+		sample: { incomingTasks: 24, completedTasks: 20, incomingDays: 14, completionDays: 12 },
+		weekly: { incoming: [5, 6, 7, 6], completed: [4, 5, 6, 5] },
+		projectedOpenTasks: { minimum: 11, maximum: 15 },
+	};
+	const observedData = { ...data, stationWarnings: { ...stationWarnings, forecast: observed } };
+	const observedCsv = toCsv(taskExportRows(observedData, "غزة"));
+	expect(observedCsv).toContain('"العبء المتوقع بعد ٧ أيام","11 – 15 مهمة"');
+	expect(observedCsv).toContain('"الوارد المرصود أسبوعيًا","5، 6، 7، 6"');
+	expect(renderHtml(taskExportDocument(observedData, "غزة"))).toContain("11 – 15 مهمة");
+	expect(sameTaskExportScope(data, { ...data, stationWarnings: { ...stationWarnings, version: 5 } })).toBe(true);
+	expect(sameTaskExportScope(data, {
+		...data, stationWarnings: { ...stationWarnings, thresholds: { ...stationWarnings.thresholds, maxOpenTasks: 7 } },
+	})).toBe(false);
+	expect(sameTaskExportScope(data, {
+		...data, stationWarnings: { ...stationWarnings, deadline: { ...stationWarnings.deadline, verifiedBreaches: 3 } },
+	})).toBe(false);
+	expect(sameTaskExportScope(data, {
+		...data, stationWarnings: { ...stationWarnings, forecast: { ...stationWarnings.forecast, reason: "incomplete-source" } },
+	})).toBe(false);
+	expect(sameTaskExportScope(data, observedData)).toBe(false);
 });

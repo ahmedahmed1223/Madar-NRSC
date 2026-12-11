@@ -1,6 +1,7 @@
 import { mp4Fixture } from '../uploadFixtures';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { createTestServer, loginAgent } from '../helpers';
 
 const destinationRoute = '/api/v1/storage/destinations';
@@ -88,10 +89,11 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
       return Response.json({});
     }
     if (url.pathname === '/2/files/upload') {
+      if (!folders.has(posix.dirname(path))) return Response.json({ error_summary: 'path/not_found/...' }, { status: 409 });
       const bytes = Buffer.from(init!.body as Buffer);
       expect(bytes).toEqual(mp4Fixture('test'));
       const content_hash = createHash('sha256').update(createHash('sha256').update(bytes).digest()).digest('hex');
-      return Response.json({ id: 'id:clip', name: 'clip.mp4', path_display: path, size: bytes.length, content_hash });
+      return Response.json({ id: 'id:clip', name: posix.basename(path), path_display: path, size: bytes.length, content_hash });
     }
     return Response.json({}, { status: 404 });
   });
@@ -210,6 +212,27 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
       });
       expect(providerRequests.at(-1)).toEqual({
         path: '/2/files/upload', target: account.folder + '/Daily/clip.mp4', root: account.namespace, access: account.access, member: account.member,
+      });
+
+      const catalog = (await admin.post(resumable).set(mutation).send({
+        name: 'dated-team.mp4', mimeType: 'video/mp4', size: bytes.length,
+        destination: { id, folder: '' }, registerInLibrary: 'catalog',
+      }).expect(201)).body.data;
+      const pending = resumable + '/' + catalog.id;
+      await admin.put(pending).set(mutation).set('Content-Type', 'application/octet-stream')
+        .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+      const expectedName = catalog.id + '-dated-team.mp4';
+      const previousCount = providerRequests.length;
+      const dated = (await admin.post(pending + '/complete').set(mutation).expect(200)).body.data;
+      const confirmed = '/' + dated.storageLocation.path;
+      expect(confirmed).toMatch(new RegExp(`^${account.folder}/[^/]+/\\d{4}/\\d{2}/\\d{2}/${expectedName}$`));
+      const folderChain = confirmed.slice(account.folder.length + 1).split('/').slice(0, -1);
+      const expectedTargets = folderChain.map((_, i) => `${account.folder}/${folderChain.slice(0, i + 1).join('/')}`);
+      expect(providerRequests.slice(previousCount).filter(request => request.path === '/2/files/create_folder_v2')).toEqual(
+        expectedTargets.map(target => ({ path: '/2/files/create_folder_v2', target, root: account.namespace, access: account.access, member: account.member })),
+      );
+      expect(providerRequests.at(-1)).toEqual({
+        path: '/2/files/upload', target: confirmed, root: account.namespace, access: account.access, member: account.member,
       });
     }
     deniedWriteRoots.add(second.namespace);

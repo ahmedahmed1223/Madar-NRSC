@@ -208,7 +208,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                       setStepId(step.id);
                     }}
                     aria-current={current ? 'step' : undefined}
-                    className={`w-full text-right flex items-center gap-3 px-3 min-h-11 rounded-md text-sm ${current ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200' : 'text-slate-700 hover:bg-slate-100'}`}
+                    disabled={busy}
+                    className={`w-full disabled:cursor-wait disabled:opacity-60 text-right flex items-center gap-3 px-3 min-h-11 rounded-md text-sm ${current ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200' : 'text-slate-700 hover:bg-slate-100'}`}
                   >
                     <span
                       className={`w-6 h-6 shrink-0 rounded-full text-2xs font-bold flex items-center justify-center tabular-nums ${

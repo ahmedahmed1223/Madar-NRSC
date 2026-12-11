@@ -15,7 +15,7 @@ it('an Arabic editorial suggestion and a programs question are draft-only, not a
     db.writeRow('users', account.id, { ...account.d, customPermissions: permissionOverrides }, account.p, null);
   };
   const mockOutput = (result: object) => Response.json({ status: 'completed', output: [
-    { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(result) }] },
+    { type: 'message', id: 'msg_fixture', role: 'assistant', content: [{ type: 'output_text', annotations: [], text: JSON.stringify(result) }] },
   ] });
   try {
     setFixturePermissions('editor@akhbar.tv', ['news.view', 'news.edit_own', '!news.publish', '!news.approve',

@@ -5,14 +5,17 @@ import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
+import { TASK_AUTOMATION_PERMISSION } from '../shared/taskAutomationRuntime';
 import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
+import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks, Workflow } from 'lucide-react';
 import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { readDefaultSavedTaskFilter, TASK_LIST_DENSITIES, TASK_OPTIONAL_LIST_COLUMNS, type TaskListDensity } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
+import { ListViewSharing } from '../components/common/ListViewSharing';
+import type { SavedTaskFilterDefinition } from '../services/savedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
 import { getAssignmentReference, type AssignmentReference } from '../services/taskAssignmentReferences';
@@ -45,6 +48,7 @@ import {
 import { dataStore } from '../services/dataStore';
 import { ApiError } from '../services/http';
 import { pinnedTaskContextKey, readPinnedTaskContexts, readTaskContext, sameTaskSnapshot, setPinnedTaskContext, storeTaskContext, taskContextKey, type TaskContextReference } from '../services/taskContextResume';
+import { rememberTaskQueuePosition } from '../services/taskQueueHistory';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { QueueDateRange } from '../components/common/QueueDateRange';
@@ -53,6 +57,7 @@ import { TaskListTable } from '../components/tasks/TaskListTable';
 import { TaskTimelineView } from '../components/tasks/TaskTimelineView';
 import { UnifiedWorkInboxView } from '../components/tasks/UnifiedWorkInboxView';
 import { TaskFormPage } from '../components/tasks/TaskFormPage';
+
 import { TaskFilterToolbar, taskFilterButton, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
 import type { TaskPageSize } from '../components/tasks/TaskResultsPager';
 import type { UnifiedWorkItem, UnifiedWorkSource } from '../services/unifiedWorkInbox';
@@ -61,6 +66,9 @@ import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
 import { canFocus } from '../shared/focus';
+
+const TaskRuleDraftPreview = React.lazy(() => import('../components/settings/TaskRuleDraftPreview')
+  .then(module => ({ default: module.TaskRuleDraftPreview })));
 
 const viewLabels = {
   UNIFIED: { label: 'الموحّد', accessible: 'عملي الموحّد', icon: Inbox },
@@ -93,6 +101,7 @@ interface TasksViewProps {
   onDeleteTask: (taskId: string, quiet?: boolean) => Promise<boolean>;
   /** Opens an in-app address (e.g. '/bulletins/<id>') for the record a task was created from. */
   onOpenLink?: (path: string) => void;
+  onWorkspaceTaskOpen?: (id: string | null, close?: () => void) => void;
   openNewRequest?: boolean;
   onOpenNewHandled?: () => void;
 }
@@ -106,6 +115,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onSaveTask,
   onDeleteTask,
   onOpenLink,
+  onWorkspaceTaskOpen,
   openNewRequest,
   onOpenNewHandled,
 }) => {
@@ -134,6 +144,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const canAssign = scopedManager || RbacService.hasPermission(currentUser, 'tasks.create_assign');
   const canCreateOwn = !canAssign && !assignedOnly && workflow?.allowAssigneeCreateOwn === true && RbacService.hasPermission(currentUser, 'tasks.view');
   const canCreateTask = canAssign || canCreateOwn;
+  const canManageAutomation = canAssign && !!currentUser.stationId && RbacService.hasPermission(currentUser, TASK_AUTOMATION_PERMISSION);
   const canManage = (task: EditorialTask) => {
     if (!teamIds) return canAssign;
     const aid = taskAssigneeId(task);
@@ -195,6 +206,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [automationOpen, setAutomationOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
   const [selection, setSelection] = useState<{ id: string; owner: string; context?: string } | null>(null);
@@ -381,10 +393,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
       detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setSelection({ id, owner: currentUser.id });
       const task = tasks.find(entry => entry.id === id);
-      if (!focusId && !workQueue && task && canReadVisibleTask(task)) {
-        storeTaskContext(contextKey, { id, view: activeTab, sort, split: splitEnabled });
+      if (task && canReadVisibleTask(task)) {
+        onWorkspaceTaskOpen?.(id, closeTaskDetails);
+        if (!focusId && !workQueue) storeTaskContext(contextKey, { id, view: activeTab, sort, split: splitEnabled });
       }
     } else {
+      onWorkspaceTaskOpen?.(null);
       if (selection && readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value))?.id === selection.id) storeTaskContext(contextKey, null);
       setSelection(null);
     }
@@ -439,7 +453,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       return;
     }
     let active = true;
-    void getAssignmentReference(focusId).catch(() => null).then(origin => {
+    void getAssignmentReference(focusId, currentUser.id).catch(() => null).then(origin => {
       if (!active) return;
       if (origin) {
         handleOpenAdd(true);
@@ -450,7 +464,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return () => { active = false; };
     // Start one request per contextual address.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusId, contextualFocus, canAssign]);
+  }, [focusId, contextualFocus, canAssign, currentUser.id]);
 
   useEffect(() => {
     const origin = takeMessageTask(currentUser.id);
@@ -591,8 +605,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   // A bulletin story opens its bulletin; the story itself has no address of its own.
   const bulletinOfStory = (storyId: string) => apiService.getBulletinStories().find((s) => s.id === storyId)?.bulletinId;
+  const queuePositionScope = activeTab === 'LIST' && !focusId && !workQueue ? contextKey : null;
+  const openTaskReference = (path: string, id: string) => {
+    if (queuePositionScope && resumeScope() === queuePositionScope) rememberTaskQueuePosition(queuePositionScope, id);
+    onOpenLink?.(path);
+  };
   const relatedChip = (task: EditorialTask) => (
-    <RelatedWorkChip task={task} currentUser={currentUser} bulletinOfStory={bulletinOfStory} onOpenLink={onOpenLink} />
+    <RelatedWorkChip task={task} currentUser={currentUser} bulletinOfStory={bulletinOfStory}
+      onOpenLink={onOpenLink && (path => openTaskReference(path, task.id))} />
   );
 
   // A focused record bypasses queue filters without overwriting the saved queue.
@@ -775,6 +795,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
     </div>;
   };
 
+  const currentSavedView: SavedTaskFilterDefinition = {
+    selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
+    mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize,
+    columns: listColumns, density: activeTab === 'LIST' ? listDensity : undefined,
+  };
+  const applySavedView = (definition: SavedTaskFilterDefinition) => {
+    setActiveTab(definition.taskView ?? 'LIST');
+    setSearchQuery(definition.searchQuery ?? '');
+    setSort(definition.sort ?? 'FOLLOW_UP');
+    setPageSize(definition.pageSize ?? '25');
+    setSelectedStatus(definition.selectedStatus);
+    setPriorityFilter(definition.priorityFilter);
+    setCategoryFilter(definition.categoryFilter);
+    setPeriod(definition.period);
+    setPeriodFrom(definition.from ?? '');
+    setPeriodTo(definition.to ?? '');
+    setOverdueOnly(definition.overdueOnly);
+    if (definition.density !== undefined) setListDensity(definition.density);
+    if (definition.columns !== undefined) {
+      setShowAssigneeColumn(definition.columns.includes('assignee'));
+      setShowDueColumn(definition.columns.includes('due'));
+    }
+    if (!assignedOnly) {
+      setMineOnly(definition.mineOnly);
+      setAssigneeFilter(definition.assigneeFilter ?? 'ALL');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
@@ -822,6 +870,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <PanelLeftOpen size={17} aria-hidden="true" />عرض التفاصيل بجانب القائمة
           </button>}
 
+          {canManageAutomation && <button type="button" aria-expanded={automationOpen} aria-controls="task-automation-panel"
+            onClick={() => setAutomationOpen(open => !open)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-700">
+            <Workflow size={17} aria-hidden="true" /> أتمتة المهام
+          </button>}
           {canAssign && (
             <button type="button" onClick={() => handleOpenAdd(true)}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700">
@@ -841,6 +894,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
+      {canManageAutomation && automationOpen && <div id="task-automation-panel">
+        <React.Suspense fallback={<p role="status" className="text-sm text-slate-600">جارٍ فتح قواعد الأتمتة…</p>}>
+          <TaskRuleDraftPreview key={[currentUser.id, currentUser.stationId, currentUser.departmentId].join(':')}
+            actorId={currentUser.id} stationId={currentUser.stationId ?? null} departmentId={currentUser.departmentId ?? null} canManageAutomation />
+        </React.Suspense>
+      </div>}
       {pinned.length > 0 && !selectedTask && <TaskWorkspaceTabs items={pinned}
         checking={resumeAttempt?.key === contextKey && resumeAttempt.checking}
         onOpen={item => void restoreTaskContext(item, true)}
@@ -861,22 +920,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
       </div> :
       <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}
-        savedViews={!focusId && !workQueue && <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified}
-          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
-            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize, columns: listColumns, density: activeTab === 'LIST' ? listDensity : undefined }}
-          onApply={definition => {
-            setActiveTab(definition.taskView ?? 'LIST');
-            setSearchQuery(definition.searchQuery ?? ''); setSort(definition.sort ?? 'FOLLOW_UP'); setPageSize(definition.pageSize ?? '25');
-            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
-            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
-            setOverdueOnly(definition.overdueOnly);
-            if (definition.density !== undefined) setListDensity(definition.density);
-            if (definition.columns !== undefined) {
-              setShowAssigneeColumn(definition.columns.includes('assignee'));
-              setShowDueColumn(definition.columns.includes('due'));
-            }
-            if (!assignedOnly) { setMineOnly(definition.mineOnly); setAssigneeFilter(definition.assigneeFilter ?? 'ALL'); }
-          }} />}>
+        savedViews={!focusId && !workQueue && <>
+          <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified} current={currentSavedView} onApply={applySavedView} />
+          <ListViewSharing kind="tasks" current={currentSavedView} onApply={applySavedView} canCopy={!unified} />
+        </>}>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-status-filter">الحالة
             <select id="tasks-status-filter" className={taskFilterInput} value={activeStatus} onChange={event => setSelectedStatus(event.target.value)}>
@@ -1023,6 +1070,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           now={now}
           sort={sort}
           resetKey={resetKey}
+          queuePositionScope={queuePositionScope}
           reviewUserId={currentUser.id}
           reviewStationId={currentUser.stationId}
           pageSize={pageSize}
@@ -1103,7 +1151,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           setSelectedTaskId(null);
           onOpenLink?.('/cards');
         }}
-        onOpenLink={onOpenLink}
+        onOpenLink={onOpenLink && selectedTask ? path => openTaskReference(path, selectedTask.id) : onOpenLink}
         relatedPath={selectedTask ? relatedTaskPath(selectedTask, bulletinOfStory) : null}
       />
       </div>

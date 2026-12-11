@@ -123,7 +123,9 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
       />
       <TaskCustomizationPanel />
       {RbacService.hasPermission(actor, "tasks.create_assign") && RbacService.canUseModule(actor, "tasks") &&
-        <TaskRuleDraftPreview key={actor.id + ":" + (actor.stationId ?? "")} actorId={actor.id} stationId={actor.stationId ?? null} />}
+        <TaskRuleDraftPreview key={actor.id + ":" + (actor.stationId ?? "") + ":" + (actor.departmentId ?? "")} actorId={actor.id}
+          stationId={actor.stationId ?? null} departmentId={actor.departmentId ?? null}
+          canManageAutomation={RbacService.hasPermission(actor, "tasks.manage_automation")} />}
       <div className="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
         <div className="space-y-2">
           <h3 className="text-sm font-bold text-slate-900">أنواع خطوات التكليفات</h3>

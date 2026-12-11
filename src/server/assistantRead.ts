@@ -5,13 +5,12 @@ import {
 import { taskAssignedTo } from "../shared/assignedWork";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
-import {
-	handoverDate,
-	type ShiftHandover,
-	shiftHandoverPath,
-} from "../shared/shiftHandovers";
+import { handoverDate } from "../shared/shiftHandovers";
 import { stationWall } from "../shared/stationTime";
+import { stationsOf } from "../shared/stations";
 import { isTaskClosed, normalizeTaskStatus } from "../shared/taskWorkflow";
+import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
+import { taskWorkloadForecastNote } from "../shared/taskWorkloadForecast";
 import type { EditorialTask } from "../types";
 import { previewAssistantAchievement } from "./assistantAchievementPreview";
 import { answerAssistantGuide, assistantGuideQuery } from "./assistantGuide";
@@ -22,11 +21,11 @@ import {
 } from "./assistantEditorialDrafts";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
-import { moduleAllowed } from "./moduleAccess";
-import { handoverTarget, handoverVisible } from "./shiftHandovers";
+import { answerHandoverSummary } from "./assistantHandoverSummary";
+import { answerAssistantEpisodePlan } from "./assistantEpisodePlan";
 import type { SyncService } from "./sync";
 
-type ReadIntent = "my-tasks-today" | "handover-summary" | "bulletin-readiness";
+type ReadIntent = "my-tasks-today" | "handover-summary" | "bulletin-readiness" | "management-task-wait" | "episode-plan";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 5;
 const MAX_FACTS = 30;
@@ -59,7 +58,77 @@ function intentFor(
 			return "editorial-draft-comparison";
 		case "جهز مسودة إنجاز":
 			return "achievement-draft";
+		case "ملخص انتظار المهام":
+		case "ما مؤشرات انتظار المهام":
+			return "management-task-wait";
+		case "لخص خطة الحلقة":
+			return "episode-plan";
 	}
+}
+
+function dateOffset(date: string, days: number) {
+	return new Date(Date.parse(date + "T00:00:00Z") + days * 86_400_000)
+		.toISOString()
+		.slice(0, 10);
+}
+
+function managementTaskWait(
+	db: NewsroomDatabase,
+	sync: Pick<SyncService, "operationalTaskSummary">,
+	auth: AuthContext,
+	now: number,
+) {
+	const kind = "management-task-wait" as const;
+	// This answer is an authorized station aggregate, never an individual workload view.
+	if (!auth.can("workload.view_all")) return { kind: "unavailable" as const, intent: kind };
+	const stationId = auth.user.stationId;
+	if (!stationId || !ENTITY_ID_PATTERN.test(stationId)) return { kind: "context-required" as const, intent: kind };
+	const settings = db.getRow("settings", "singleton")?.d;
+	const registeredZone = stationTimeZone(settings?.defaultTimezone);
+	const timeZone = registeredZone || "UTC";
+	const today = stationWall(now, timeZone).date;
+	const mondayOffset = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7;
+	const currentWeekStart = dateOffset(today, -mondayOffset);
+	const to = dateOffset(currentWeekStart, -1);
+	const from = dateOffset(to, -27);
+	if (!isOperationalTaskDateRange(from, to)) return { kind: "unavailable" as const, intent: kind };
+	const result = sync.operationalTaskSummary(auth, { station: stationId, from, to });
+	if (result.kind !== "report") return { kind: "unavailable" as const, intent: kind };
+	const station = stationsOf(settings).find((item) => item.id === stationId);
+	const forecast = result.data.stationWarnings.forecast;
+	return {
+		kind,
+		source: {
+			path: "/work-log-reports",
+			stationId,
+			stationName: station?.name || "محطتك",
+			from,
+			to,
+			timeZone,
+			timeZoneSource: result.data.scope.timeZoneSource,
+		},
+		measuredAt: result.data.queueAges.asOf,
+		definition: result.data.queueAges.definition,
+		byStage: result.data.queueAges.byStage,
+		forecast:
+			forecast.status === "observed"
+				? {
+						status: forecast.status,
+						window: forecast.window,
+						horizonDays: forecast.horizonDays,
+						minimumSample: forecast.minimumSample,
+						sample: forecast.sample,
+						currentOpenTasks: forecast.currentOpenTasks,
+						projectedOpenTasks: forecast.projectedOpenTasks,
+					}
+				: {
+						status: forecast.status,
+						reason: forecast.reason,
+						minimumSample: forecast.minimumSample,
+						...(forecast.sample ? { sample: forecast.sample } : {}),
+					},
+		forecastNote: taskWorkloadForecastNote,
+	};
 }
 
 function deadline(
@@ -172,48 +241,6 @@ function todayTasks(
 	};
 }
 
-function handover(db: NewsroomDatabase, auth: AuthContext, id: unknown) {
-	const kind = "handover-summary" as const;
-	const unavailable = { kind: "unavailable" as const, intent: kind };
-	if (!auth.can("handover.view") || !moduleAllowed(auth, "planning"))
-		return unavailable;
-	if (id === undefined)
-		return { kind: "context-required" as const, intent: kind };
-	if (typeof id !== "string" || !ENTITY_ID_PATTERN.test(id)) return unavailable;
-	const row = db.getRow("shiftHandovers", id);
-	const record = row?.d as ShiftHandover | undefined;
-	if (
-		!record ||
-		record.state !== "PUBLISHED" ||
-		!handoverVisible(db, auth, record)
-	)
-		return unavailable;
-	const references = record.references.flatMap((ref) => {
-		const target = handoverTarget(db, auth, ref);
-		if (!target) return [];
-		return [
-			{
-				collection: ref.collection,
-				id: ref.id,
-				title: String(target.title || target.slug || target.name || "مرجع"),
-			},
-		];
-	});
-	return {
-		kind,
-		source: {
-			id,
-			path: shiftHandoverPath(id),
-			title: record.title,
-			note: record.note,
-			recipientDate: record.recipientDate,
-			recipientShift: record.recipientShift,
-			publishedAt: assistantSourceInstant(record.publishedAt),
-			references,
-		},
-	};
-}
-
 /**
  * Deterministic, read-only Arabic facts for the workspace assistant. The caller must
  * supply the current authenticated server context, never an actor or role from the
@@ -224,7 +251,7 @@ export function answerMadarAssistant(
 	db: NewsroomDatabase,
 	sync: Pick<
 		SyncService,
-		"collectionPage" | "collectionContext" | "collectionReferences"
+		"collectionPage" | "collectionContext" | "collectionReferences" | "operationalTaskSummary"
 	>,
 	auth: AuthContext,
 	input: {
@@ -232,6 +259,7 @@ export function answerMadarAssistant(
 		handoverId?: unknown;
 		taskId?: unknown;
 		templateId?: unknown;
+		episodeId?: unknown;
 		bulletinId?: unknown;
 		newsId?: unknown;
 		compareNewsId?: unknown;
@@ -243,7 +271,7 @@ export function answerMadarAssistant(
 		case "my-tasks-today":
 			return todayTasks(db, sync, auth, now);
 		case "handover-summary":
-			return handover(db, auth, input.handoverId);
+			return answerHandoverSummary(db, auth, input.handoverId);
 		case "bulletin-readiness":
 			return answerBulletinReadiness(db, sync, auth, input.bulletinId, now);
 		case "editorial-draft-summary":
@@ -264,6 +292,10 @@ export function answerMadarAssistant(
 				input.templateId,
 				now,
 			);
+		case "management-task-wait":
+			return managementTaskWait(db, sync, auth, now);
+		case "episode-plan":
+			return answerAssistantEpisodePlan(db, sync, auth, input.episodeId);
 		default: {
 			const guideQuery = assistantGuideQuery(input.question);
 			return guideQuery === undefined

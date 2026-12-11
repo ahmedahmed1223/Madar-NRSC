@@ -1,0 +1,123 @@
+import { indexedTaskLauncherConcurrency, readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
+import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
+import type { NativeTaskLauncherFixture } from './db';
+import type { NativeTaskLauncherTestReader } from './dataRead';
+
+export function createTaskSearchSaveGate() {
+  let pendingWrites = 0;
+  let idle: Promise<void> | undefined;
+  let notifyIdle = () => {};
+  let admissionWindow: Promise<void> | undefined;
+  function startWrite() {
+    if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--pendingWrites === 0) {
+        notifyIdle();
+        idle = undefined;
+      }
+    };
+  }
+  return {
+    startWrite,
+    // Coalesce readers arriving in the same burst before they contend with a foreground save.
+    yieldAdmission() {
+      admissionWindow ??= new Promise<void>(resolve => {
+        setTimeout(() => {
+          admissionWindow = undefined;
+          resolve();
+        }, 8);
+      });
+      return admissionWindow;
+    },
+    duringWriteAdmission(dispatch: () => void) {
+      const release = startWrite();
+      try { dispatch(); }
+      finally { release(); }
+    },
+    async waitUntilIdle(deadlineAt: number, signal?: AbortSignal) {
+      while (idle && !signal?.aborted && performance.now() < deadlineAt) {
+        const waiting = idle;
+        await new Promise<void>(resolve => {
+          const done = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', done);
+            resolve();
+          };
+          const timer = setTimeout(done, Math.max(0, deadlineAt - performance.now()));
+          signal?.addEventListener('abort', done, { once: true });
+          void waiting.then(done);
+        });
+      }
+      return !idle && !signal?.aborted && performance.now() < deadlineAt;
+    },
+  };
+}
+
+export function createIndexedTaskLauncherReader(
+  currentSource: () => NativeTaskLauncherFixture | undefined,
+  saveGate?: ReturnType<typeof createTaskSearchSaveGate>,
+  readers = { snapshot: readAssignedTaskSnapshot, authority: readFreshAssignedTaskAuthority },
+): NativeTaskLauncherTestReader {
+  return async ({ userId, sessionId, dbId, stationId, query, deadlineAt, signal }) => {
+    const source = currentSource();
+    if (!source) return;
+    const isCurrentGeneration = () => source.isCurrent() && !signal.aborted && performance.now() < deadlineAt;
+    const bound = {
+      userId, sessionId, databaseId: dbId, stationId, schema: source.schema,
+      generation: source.generation, isCurrentGeneration,
+    };
+    const afterDrain = async <T>(work: { result: Promise<T>; drained: Promise<void> }) => {
+      // A result can time out while the connection still needs to be returned.
+      try { return await work.result.catch(() => undefined); }
+      finally { await work.drained; }
+    };
+    const waitUntilIdle = () => saveGate?.waitUntilIdle(deadlineAt, signal) ?? Promise.resolve(true);
+    const readBefore: typeof source.readBefore = (read, deadline) =>
+      source.readBefore(read, deadline, saveGate ? waitUntilIdle : undefined);
+    const scan = async () => await waitUntilIdle()
+      ? afterDrain(readBefore(session => readers.snapshot(session, bound, query), deadlineAt))
+      : undefined;
+    let minimumRevision: string | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!isCurrentGeneration()) return;
+      const first = await scan();
+      if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
+      const second = await scan();
+      if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
+      if (!await waitUntilIdle()) return;
+      const final = await afterDrain(readers.authority({ readBefore }, bound, deadlineAt));
+      const proof = classifyTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration(), minimumRevision);
+      if (proof.kind === 'complete') return proof.hits;
+      if (proof.kind !== 'retry-revision') return;
+      minimumRevision = proof.revision;
+    }
+  };
+}
+
+/**
+ * Queue a bounded number of proofs in dedicated reader slots. Expired requests
+ * never acquire a connection. An uncertified drain retires that slot.
+ */
+export function queueIndexedTaskLauncherReads(read: NativeTaskLauncherTestReader): NativeTaskLauncherTestReader {
+  const maxPending = 50;
+  const slots = Array.from({ length: indexedTaskLauncherConcurrency }, () => ({
+    pending: 0, retired: false, drain: Promise.resolve(),
+  }));
+  return input => {
+    if (slots.reduce((total, slot) => total + slot.pending, 0) >= maxPending) return Promise.resolve(undefined);
+    const slot = slots.filter(item => !item.retired).sort((a, b) => a.pending - b.pending)[0];
+    if (!slot) return Promise.resolve(undefined);
+    slot.pending++;
+    const result = slot.drain.then(() => {
+      if (!slot.retired && !input.signal.aborted && performance.now() < input.deadlineAt) return read(input);
+    });
+    slot.drain = result.then(
+      () => { slot.pending--; },
+      () => { slot.pending--; slot.retired = true; },
+    );
+    return result;
+  };
+}

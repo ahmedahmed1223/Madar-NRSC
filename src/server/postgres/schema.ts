@@ -1,4 +1,5 @@
 import { PUSH_DIGEST_SCHEMA } from '../pushDigestSchema';
+import { AI_USAGE_RETENTION_POSTGRES_SCHEMA, AI_USAGE_SCHEMA } from '../aiUsageSchema';
 import { POSTGRES_WORK_LOG_FIELDS } from '../dbWorkLogFields';
 import { POSTGRES_PERFORMANCE_MIGRATION } from '../dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
@@ -262,6 +263,8 @@ export const POSTGRES_MIGRATIONS = [
     occurred_at TEXT NOT NULL
   );`,
   PUSH_DIGEST_SCHEMA,
+  AI_USAGE_SCHEMA,
+  AI_USAGE_RETENTION_POSTGRES_SCHEMA,
 ];
 
 export const POSTGRES_SCHEMA_VERSION = POSTGRES_MIGRATIONS.length;

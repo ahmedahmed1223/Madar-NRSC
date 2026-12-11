@@ -3,7 +3,7 @@ import { withStorageProvider, nativeStorageClient } from './mediaStorageAccounts
 import type { MediaDestination, DestinationEntry, DestinationOperation } from './mediaDestinations';
 import type { NewsroomDatabase } from './db';
 import type { DriveClient } from './gdrive';
-import { DropboxError } from './dropbox';
+import { DropboxError, type DropboxClient } from './dropbox';
 import { UploadError } from './uploads';
 
 const pathFor = (d: MediaDestination, ...parts: string[]) => [d.root, ...parts].filter(Boolean).map(p => '/' + p).join('');
@@ -87,45 +87,73 @@ export function readNativeDestination(db: NewsroomDatabase, d: MediaDestination,
   });
 }
 
-const driveRepairs = new WeakMap<NewsroomDatabase, Map<string, Promise<void>>>();
+const driveFolderWrites = new WeakMap<NewsroomDatabase, Map<string, Promise<void>>>();
 
-export async function repairNativeDriveRoot(db: NewsroomDatabase, d: MediaDestination) {
-  const pending = driveRepairs.get(db) ?? new Map<string, Promise<void>>();
-  driveRepairs.set(db, pending);
-  const previous = pending.get(d.remote) ?? Promise.resolve();
-  const repair = previous.catch(() => {}).then(() => withStorageProvider(async () => {
+async function serializeDriveFolders(db: NewsroomDatabase, remote: string, write: () => Promise<void>) {
+  const pending = driveFolderWrites.get(db) ?? new Map<string, Promise<void>>();
+  driveFolderWrites.set(db, pending);
+  const previous = pending.get(remote) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(write);
+  pending.set(remote, next);
+  try { await next; }
+  finally { if (pending.get(remote) === next) pending.delete(remote); }
+}
+
+export function repairNativeDriveRoot(db: NewsroomDatabase, d: MediaDestination) {
+  return serializeDriveFolders(db, d.remote, () => withStorageProvider(async () => {
     const connection = nativeStorageClient(db, d.remote);
     if (connection.provider !== 'gdrive') throw new UploadError(400, 'استعادة هذا المسار متاحة لوجهات Drive.');
     await driveFolder(connection.client, connection.folderId, d.root, true);
   }));
-  pending.set(d.remote, repair);
-  try { await repair; }
-  finally { if (pending.get(d.remote) === repair) pending.delete(d.remote); }
+}
+
+async function ensureDropboxFolders(client: DropboxClient, root: string, folder: string, signal: AbortSignal) {
+  let path = root;
+  for (const part of folder.split('/').filter(Boolean)) {
+    path += '/' + part;
+    const exists = await client.metadata(path, signal).catch(error => {
+      if (error instanceof DropboxError && error.status === 404 && /^path\/not_found(\/|$)/.test(error.summary || '')) return undefined;
+      throw error;
+    });
+    if (exists) {
+      if (!exists.isFolder) throw new UploadError(409, 'يوجد ملف باسم المجلد المطلوب.');
+      continue;
+    }
+    try { await client.createFolder(path, signal); }
+    catch (error) {
+      if (!(error instanceof DropboxError && /^path\/conflict\/folder(\/|$)/.test(error.summary || ''))) throw error;
+      if (!(await client.metadata(path, signal)).isFolder) throw error;
+    }
+  }
 }
 
 export function createMissingNativeDropboxRoot(db: NewsroomDatabase, d: MediaDestination) {
   return withStorageProvider(async () => {
     const connection = nativeStorageClient(db, d.remote);
     if (connection.provider !== 'dropbox') throw new UploadError(400, 'اختر حساب Dropbox لإعداد هذا المجلد.');
+    await ensureDropboxFolders(connection.client, '', d.root, AbortSignal.timeout(30_000));
+  });
+}
+
+/** Automatic upload folders may be created only beneath the existing destination root. */
+export function prepareNativeDestinationFolder(db: NewsroomDatabase, d: MediaDestination, folder: string) {
+  return withStorageProvider(async () => {
+    if (d.provider === 'gdrive') {
+      await serializeDriveFolders(db, d.remote, async () => {
+        const connection = nativeStorageClient(db, d.remote);
+        if (connection.provider !== 'gdrive') throw new UploadError(409, 'تغيّر حساب وجهة التخزين.');
+        const root = await drivePath(connection, d, '');
+        await driveFolder(connection.client, root, folder, true);
+      });
+      return;
+    }
+    const connection = nativeStorageClient(db, d.remote);
+    if (connection.provider !== 'dropbox') throw new UploadError(409, 'تغيّر حساب وجهة التخزين.');
     const { client } = connection;
     const signal = AbortSignal.timeout(30_000);
-    let path = '';
-    for (const part of d.root.split('/').filter(Boolean)) {
-      path += '/' + part;
-      const exists = await client.metadata(path, signal).catch(error => {
-        if (error instanceof DropboxError && error.status === 404 && /^path\/not_found(\/|$)/.test(error.summary || '')) return undefined;
-        throw error;
-      });
-      if (exists) {
-        if (!exists.isFolder) throw new UploadError(409, 'يوجد ملف باسم المجلد المطلوب.');
-        continue;
-      }
-      try { await client.createFolder(path, signal); }
-      catch (error) {
-        if (!(error instanceof DropboxError && /^path\/conflict\/folder(\/|$)/.test(error.summary || ''))) throw error;
-        if (!(await client.metadata(path, signal)).isFolder) throw error;
-      }
-    }
+    const root = pathFor(d);
+    if (root && !(await client.metadata(root, signal)).isFolder) throw new UploadError(404, 'مجلد الوجهة غير متاح في Dropbox.');
+    await ensureDropboxFolders(client, root, folder, signal);
   });
 }
 

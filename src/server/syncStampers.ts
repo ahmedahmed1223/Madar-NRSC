@@ -169,7 +169,7 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       const parsed = splitMessageFocus(targetId);
       const msgId = parsed.messageId || targetId;
       const row = readableRow('messages', msgId);
-      if (!row || !canReadMessage(row, auth.user.id)) return undefined;
+      if (!row || row.removedAt || !canReadMessage(row, auth.user.id)) return undefined;
       return {
         kind: 'MESSAGE',
         id: targetId,
@@ -483,7 +483,7 @@ export function stampMessage(db: NewsroomDatabase, message: any, auth: AuthConte
     if (!upload || upload.uploadedBy !== auth.user.id) throw new SyncReject('INVALID', 'المرفق غير موجود أو ليس من رفعك');
     return { id, name: upload.originalName, mimeType: upload.mimeType, size: upload.sizeBytes };
   });
-  const { attachments: _a, to: _t, ref, ...rest } = message;
+  const { attachments: _a, to: _t, reactions: _r, editedAt: _e, removedAt: _d, ref, ...rest } = message;
   return {
     ...rest,
     text: String(message.text).trim(),

@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -18,6 +19,10 @@ if (outputFlag !== -1) {
   outputRoot = path.resolve(value);
   args.splice(outputFlag, combined ? 1 : 2);
 }
+const featuresBySpec = {
+  'ai-admin-usage-report': { AI_ADMIN_USAGE_REPORT_ENABLED: 'true', AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true' },
+  'workspace-assistant': { WORKSPACE_ASSISTANT_ENABLED: 'true' },
+};
 const processes = new Set();
 const usedPorts = new Set();
 let interrupted = false;
@@ -70,8 +75,15 @@ async function runFile(file, index, distDir) {
   const port = await portForFile();
   await mkdir(dataRoot, { recursive: true });
   const dataDir = await mkdtemp(path.join(dataRoot, `${port}-`));
-  const suffix = String(index + 1).padStart(3, '0') + '-' + path.basename(file, '.spec.ts');
-  const env = { ...process.env, E2E_PORT: String(port), E2E_EXTERNAL_SERVER: 'true', E2E_OFFLINE_FIXTURE_READY: 'true',
+  const specName = path.basename(file, '.spec.ts');
+  const suffix = String(index + 1).padStart(3, '0') + '-' + specName;
+  const featureEnv = featuresBySpec[specName] ?? {};
+  const vaultFixture = specName === 'ai-provider-catalog' && process.env.E2E_AI_VAULT_WRITE === 'true'
+    ? { AI_PROVIDER_CATALOG_ENABLED: 'true', STORED_SECRETS_KEY: randomBytes(32).toString('hex') }
+    : {};
+  // The temporary directory isolates SQLite. Its paired database fixture needs its own PostgreSQL namespace.
+  const postgresEnv = process.env.POSTGRES_URL ? { POSTGRES_SCHEMA: 'madar_e2e_' + randomBytes(10).toString('hex') } : {};
+  const env = { ...process.env, ...featureEnv, ...vaultFixture, ...postgresEnv, E2E_PORT: String(port), E2E_EXTERNAL_SERVER: 'true', E2E_OFFLINE_FIXTURE_READY: 'true',
     E2E_TEST_DATA_DIR: dataDir, E2E_DIST_DIR: distDir, E2E_SPEC_FILE: file.replaceAll('\\', '/'),
     E2E_OUTPUT_DIR: path.join(outputRoot, suffix) };
   const server = run(['tests/e2e/server.mjs'], env);
@@ -109,7 +121,18 @@ if (args.includes('--list') || args.includes('--help')) {
     process.stderr.write(listing.stderr || listing.stdout || 'Unable to list browser tests.\n');
     process.exitCode = 1;
   } else {
-    let files = testFiles(JSON.parse(listing.stdout)).sort();
+    const report = JSON.parse(listing.stdout);
+    let files = testFiles(report).sort();
+    const requestedFiles = args.filter(arg => /^(?:[\w.-]+[/\\])*[\w.-]+\.spec\.ts$/.test(arg));
+    for (const request of requestedFiles) {
+      const normalized = request.replaceAll('\\', '/').replace(/^\.\//, '');
+      if (!files.some(file => {
+        const fromTestDirectory = file.replaceAll('\\', '/');
+        const fromWorkspace = path.relative(process.cwd(), path.resolve(report.config.rootDir, file)).replaceAll('\\', '/');
+        return fromTestDirectory === normalized || fromWorkspace === normalized ||
+          (!normalized.includes('/') && path.basename(file) === normalized);
+      })) throw new Error('Browser test file was requested but not discovered: ' + request);
+    }
     const shard = process.env.E2E_FILE_SHARD;
     if (shard) {
       const match = /^(\d+)\/(\d+)$/.exec(shard);

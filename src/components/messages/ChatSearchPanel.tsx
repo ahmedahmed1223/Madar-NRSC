@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { BookmarkMinus, File, History, Images, Link2, MessageSquare, RotateCw, Search } from 'lucide-react';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { apiFetch } from '../../services/http';
-import { chatFileUrl, chatRefLink, type ChatMessage } from '../../shared/chat';
+import { chatFileUrl, chatRefLink, chatStickerLabel, type ChatMessage } from '../../shared/chat';
 import { chatMessageLinks, chatSearchMatches, isChatMedia, type ChatSearchCursor, type ChatSearchKind, type ChatSearchPage } from '../../shared/chatSearch';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { Modal } from '../common/Modal';
@@ -131,7 +131,7 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
               <span className="font-bold text-slate-800">{message.userName || 'زميل'}</span>
               {Number.isFinite(stamp.getTime()) && <time dateTime={message.timestamp}>{date.format(stamp)}</time>}
             </div>
-            {!!message.text && <p dir="auto" className="line-clamp-4 break-words whitespace-pre-wrap text-sm text-slate-900">{message.text}</p>}
+            {(message.text || message.stickerId) && <p dir="auto" className="line-clamp-4 break-words whitespace-pre-wrap text-sm text-slate-900">{message.text || chatStickerLabel(message.stickerId)}</p>}
             <div className="flex flex-wrap gap-2">
               {files.map(file => <a key={file.id} href={chatFileUrl(file)} target="_blank" rel="noreferrer"
                 className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md border border-slate-200 px-2 text-sm text-blue-800 hover:bg-blue-50">
@@ -146,7 +146,7 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
                 className="inline-flex min-h-11 min-w-0 max-w-full items-center rounded-md border border-slate-200 px-2 text-sm text-blue-800 hover:bg-blue-50" title={link} dir="ltr">
                   <span className="min-w-0 truncate">{link}</span>
                 </a>)}
-              {(saved || localIds.has(message.id)) && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 px-1 text-xs font-semibold text-blue-800 hover:underline"
+              {(isOnline || saved || localIds.has(message.id)) && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 px-1 text-xs font-semibold text-blue-800 hover:underline"
                 onClick={() => onShowMessage(message)}>
                 <MessageSquare size={15} aria-hidden="true" />{saved ? 'فتح المحادثة' : 'عرض في المحادثة'}
               </button>}

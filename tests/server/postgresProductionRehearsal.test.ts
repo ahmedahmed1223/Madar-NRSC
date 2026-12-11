@@ -148,7 +148,7 @@ it.skipIf(!enabled).each([7, 12])('rehearses PostgreSQL schema %i upgrade and di
     expect(target.pendingQuietPushUsers(recoveryPoint)).toEqual([]);
     const recoveryInspector = new PostgresDatabase(postgresUrl, { schema: targetSchema, acquireAppLock: false });
     try {
-      expect(recoveryInspector.query("SELECT max(version) AS version FROM schema_migrations").rows[0]).toEqual({ version: 13 });
+      expect(recoveryInspector.query("SELECT max(version) AS version FROM schema_migrations").rows[0]).toEqual({ version: POSTGRES_SCHEMA_VERSION });
       expect(recoveryInspector.query('SELECT task_id FROM task_blocked_ledger').rows)
         .toEqual(legacyVersion === 12 ? [{ task_id: 'legacy-task-1' }] : []);
     } finally { recoveryInspector.close(); }

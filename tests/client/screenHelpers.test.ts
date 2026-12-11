@@ -140,6 +140,10 @@ describe('CSV export', () => {
     expect(csvCell('@SUM(A1)')).toBe('"\'@SUM(A1)"');
     expect(csvCell('-5')).toBe('"-5"');
     expect(csvCell('+3.5')).toBe('"+3.5"');
+    expect(csvCell(' \u202E=1+1')).toBe('"\' \u202E=1+1"');
+    expect(csvCell('\t＋1+1')).toBe('"\'\t＋1+1"');
+    expect(csvCell('\n-1+1')).toBe('"\'\n-1+1"');
+    expect(csvCell('12345.123456789012')).toBe('"12345.123456789012"');
   });
 });
 

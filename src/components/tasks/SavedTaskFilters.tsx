@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bookmark, Plus, Star, X } from 'lucide-react';
+import { Bookmark, Pencil, Plus, Star, X } from 'lucide-react';
 import {
   MAX_SAVED_TASK_FILTERS,
   createSavedTaskFilter,
@@ -23,6 +23,7 @@ interface SavedTaskFiltersProps {
 export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, current, onApply, canSave }) => {
   const [views, setViews] = useState<SavedTaskFilterView[]>(() => loadSavedTaskFilters(userId));
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string>();
   const [name, setName] = useState('');
 
   const commit = (next: SavedTaskFilterView[]) => {
@@ -38,15 +39,18 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
-    if (views.length >= MAX_SAVED_TASK_FILTERS) {
+    if (!editing && views.length >= MAX_SAVED_TASK_FILTERS) {
       notify({ type: 'warning', message: `الحد الأقصى ${MAX_SAVED_TASK_FILTERS} عرضاً محفوظاً.` });
       return;
     }
     const created = createSavedTaskFilter(trimmed, current);
-    const next = [...views, created];
+    const next = editing
+      ? views.map(view => view.id === editing ? { ...view, name: created.name, definition: created.definition } : view)
+      : [...views, created];
     if (!commit(next)) return;
     setName('');
     setAdding(false);
+    setEditing(undefined);
     notify({ type: 'success', message: `حُفظ العرض «${created.name}»` });
   };
 
@@ -98,6 +102,11 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
             >
               <Star className={view.isDefault ? 'size-4 fill-current text-blue-800' : 'size-4'} aria-hidden="true" />
             </button>
+            {canSave && <button type="button" onClick={() => { setEditing(view.id); setName(view.name); setAdding(true); }}
+              aria-label={`تعديل العرض المحفوظ: ${view.name}`} title="تحديث العرض من الفلاتر الحالية"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-slate-600 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600">
+              <Pencil size={15} aria-hidden="true" />
+            </button>}
             <button
               type="button"
               onClick={() => void handleRemove(view)}
@@ -128,11 +137,11 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
             disabled={!name.trim()}
             className="min-h-11 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-2xs font-bold disabled:opacity-40"
           >
-            حفظ
+            {editing ? 'حفظ الفلاتر الحالية في العرض' : 'حفظ'}
           </button>
           <button
             type="button"
-            onClick={() => { setAdding(false); setName(''); }}
+            onClick={() => { setAdding(false); setEditing(undefined); setName(''); }}
             className="min-h-11 px-3 rounded-lg border border-slate-300 text-2xs text-slate-600"
           >
             إلغاء

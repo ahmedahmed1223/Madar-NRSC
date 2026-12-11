@@ -11,6 +11,11 @@ import { confirmDialog, confirmNamedChanges } from './services/dialogs';
 import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
+import { WorkspaceRecordTabs } from './components/layout/WorkspaceRecordTabs';
+import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
+import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
+import { newsDraftKey } from './shared/newsDraftKey';
+import type { WorkspaceNewsEditor } from './views/NewsEditorView';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
 import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
@@ -48,7 +53,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { CgNewsroomView, WorkFocusView, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, PreparationStudioView, WorkFocusView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -58,7 +63,7 @@ import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsMod
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
 import { matchPersonalKeyboard, personalKeyboardLabel } from './shared/personalKeyboard';
 import { usePersonalKeyboard } from './hooks/usePersonalKeyboard';
-import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type WorkQueue } from './services/router';
+import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type EpisodeStage, type EpisodeWorkspaceRoute, type WorkQueue } from './services/router';
 import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type NewsDraftRef } from './services/newsWorkspace';
 import { newId } from './shared/ids';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
@@ -74,6 +79,7 @@ import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import type { MediaProjectDraftSession } from './views/MediaProjectsView';
+const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceHost'));
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaStorageView = lazy(() => import('./views/MediaStorageView').then(module => ({ default: module.MediaStorageView })));
@@ -147,6 +153,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [currentUser, setCurrentUser] = useState<User>(() => apiService.getCurrentUser());
   useChatPresenceHeartbeat(currentUser?.id, RbacService.canOpenScreen(currentUser, 'messages'));
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [mobileWorkspaceTabsOpen, setMobileWorkspaceTabsOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   // Shared across all workstations and enforced by the server.
@@ -207,6 +214,18 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [workspaceDraftId, setWorkspaceDraftId] = useState<string>();
   const [, refreshWorkspaceDrafts] = useState(0);
   const draftDatabase = dataStore.workspaceDatabase(currentUser.id);
+  const workspaceScope = dataStore.workspaceEntryScope(currentUser.id);
+  const workspace = useWorkspaceRecords(currentUser.id, draftDatabase);
+  const recordEditor = useRef<WorkspaceNewsEditor>(null);
+  const selectedNewsScope = useRef<string | null>(null);
+  const [taskWorkspaceId, setTaskWorkspaceId] = useState<string | null>(null);
+  const taskWorkspaceCloser = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (activeNav !== 'tasks') {
+      setTaskWorkspaceId(null);
+      taskWorkspaceCloser.current = undefined;
+    }
+  }, [activeNav]);
   const keyboard = usePersonalKeyboard(currentUser.id, draftDatabase);
   const canUseNewsWorkspace = RbacService.canOpenScreen(currentUser, 'news-editor') &&
     RbacService.hasPermission(currentUser, 'news.create');
@@ -258,7 +277,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [newNewsStoryId, setNewNewsStoryId] = useState<string | null>(null);
   const [editProgramId, setEditProgramId] = useState<string | null>(null);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(null);
-  const [episodeSegmentId, setEpisodeSegmentId] = useState<string>();
+  const [episodeRoute, setEpisodeRoute] = useState<EpisodeWorkspaceRoute>({});
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null);
   const [filterProgramId, setFilterProgramId] = useState<string | null>(null);
   // Some child views read smaller collections directly from the store on render.
@@ -373,7 +392,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     const owner = editorOwnerRef.current;
     const result = await persistNews(newsData);
     if (result.state !== 'saved') return null;
-    if (editorOwnerRef.current === owner) setSelectedNewsItem(result.item);
+    if (editorOwnerRef.current === owner) {
+      selectedNewsScope.current = workspaceScope;
+      setSelectedNewsItem(result.item);
+    }
     return result.item;
   };
   const handleWorkspaceSave = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }): Promise<NewsSaveResult> => {
@@ -471,11 +493,22 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const openLink = (nav: string) => {
     const route = parsePath(nav);
     const { view, id } = route;
+    const sameNews = view === 'news' && id === selectedNewsItem?.id;
+    if (!sameNews && recordEditor.current && !recordEditor.current.prepareSwitch()) {
+      if (!sameScreenAddress(browserAddress(), routePathRef.current)) {
+        writeBrowserHistory('replace', { nrcsRoute: routePathRef.current }, routePathRef.current);
+      }
+      return;
+    }
+    workspace.cancelOpen();
     const userSessionsTarget = view === 'users' && id === 'sessions' && RbacService.canViewUserSessions(currentUser);
     // Confirm before changing selected-record context, which can remount a page.
     if (permissionDirty.current && (view !== activeNavRef.current || userSessionsTarget)) {
       confirmPermissionNavigation(() => openLinkRef.current(nav));
       return;
+    }
+    if (activeNavRef.current === 'tasks' && view === 'tasks' && taskWorkspaceId && id !== taskWorkspaceId) {
+      taskWorkspaceCloser.current?.();
     }
     setQueueRoute(route.workQueue ? { view, queue: route.workQueue } : undefined);
     setFocusId(view === 'users' ? (userSessionsTarget ? 'sessions' : null) : id);
@@ -483,7 +516,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (view === 'episodes' && !id) setFilterProgramId(route.episodeProgramId || null);
     if (view === 'on-air') setOnAirShowId(id);
     if (view === 'studio-screen') setStudioEpisodeId(id);
-    if (view === 'episodes' && id) handleSelectEpisode(id, route.episodeSegmentId);
+    if (view === 'episodes' && id) handleSelectEpisode(id, route.episodeSegmentId, route.episodeStage);
     else if (view === 'bulletins') openBulletin(id, route.bulletinStoryId);
     else if (view === 'news' && id === 'new') {
       const draft = route.newsDraftId ? getWorkspaceDrafts().find(item => item.id === route.newsDraftId) : undefined;
@@ -625,17 +658,21 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
 
   const handleEditNewsClick = (itemOrId: NewsItem | string, reviewing = false) => {
-    if (activeNav !== 'news-editor') setNewsReturnDesk(activeNav === 'breaking' ? 'breaking' : 'news');
-    if (!reviewing) setReviewQueueIds([]);
-    // The list may not be in state yet when a deep link opens the story at start-up.
-    const found = typeof itemOrId === 'string' ? newsList.find((n) => n.id === itemOrId) || apiService.getNews().find((n) => n.id === itemOrId) : itemOrId;
-    if (!found) {
+    const targetId = typeof itemOrId === 'string' ? itemOrId : itemOrId.id;
+    if (activeNav === 'news-editor' && targetId === selectedNewsItem?.id && selectedNewsScope.current === workspaceScope) return;
+    if (recordEditor.current && !recordEditor.current.prepareSwitch()) return;
+    // Always recheck the current account's cache, including links opened before the list mounts.
+    const found = apiService.getNewsById(targetId);
+    if (!found || !RbacService.canOpenScreen(currentUser, 'news-editor')) {
       addToast({ type: 'warning', title: 'الخبر غير متاح', message: 'ربما حُذف الخبر أو لا تملك صلاحية الوصول إليه' });
       return;
     }
     setWorkspaceDraftId(undefined);
     setNewNewsStoryId(null);
+    if (activeNav !== 'news-editor') setNewsReturnDesk(activeNav === 'breaking' ? 'breaking' : 'news');
+    if (!reviewing) setReviewQueueIds([]);
     setNewsSeed(null);
+    selectedNewsScope.current = workspaceScope;
     setSelectedNewsItem(found);
     setActiveNav('news-editor');
   };
@@ -692,7 +729,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setActiveNav('episodes');
   };
 
-  const handleSaveEpisode = async (epData: Partial<Episode>): Promise<boolean> => {
+  const handleSaveEpisode = async (epData: Partial<Episode>, scopeIsCurrent?: () => boolean): Promise<boolean> => {
+    if (scopeIsCurrent && !scopeIsCurrent()) return false;
     const old = episodes.find(episode => episode.id === epData.id);
     if (old) {
       const changes = [];
@@ -703,6 +741,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       }
       if (!await confirmNamedChanges(changes)) return false;
     }
+    if (scopeIsCurrent && !scopeIsCurrent()) return false;
     let saved: Episode | null = null;
     if (!attempt('حفظ الحلقة', () => (saved = apiService.saveEpisode(epData, currentUser)))) return false;
     return confirmSaved('episodes', saved!.id, 'حُفظت الحلقة');
@@ -725,9 +764,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleSelectEpisode = (episodeId: string, segmentId?: string) => {
+  const handleSelectEpisode = (episodeId: string, episodeSegmentId?: string, episodeStage?: EpisodeStage) => {
     setSelectedEpisodeId(episodeId);
-    setEpisodeSegmentId(segmentId);
+    setEpisodeRoute({ episodeStage, episodeSegmentId });
     setActiveNav('episode-workspace');
   };
 
@@ -863,7 +902,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
 
   // The editor always receives the latest server copy of the selected story.
-  const editorNewsItem = selectedNewsItem?.id ? newsList.find((n) => n.id === selectedNewsItem.id) || selectedNewsItem : selectedNewsItem;
+  const editorNewsItem = selectedNewsItem && workspaceScope && selectedNewsScope.current === workspaceScope
+    ? apiService.getNewsById(selectedNewsItem.id) ?? null : null;
+  const editorRecordAllowed = !selectedNewsItem || !!editorNewsItem;
   const reviewIndex = reviewQueueIds.indexOf(editorNewsItem?.id || '');
   const nextReviewId = [...reviewQueueIds.slice(reviewIndex + 1), ...reviewQueueIds.slice(0, Math.max(0, reviewIndex))].find(id => id !== editorNewsItem?.id && newsList.some(n => n.id === id && n.status === 'UNDER_REVIEW'));
 
@@ -878,7 +919,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     newsBreaking: newBreaking,
     newsDraftId: workspaceDraftAllowed ? workspaceDraftId : undefined,
     episodeId: selectedEpisodeId,
-    episodeSegmentId,
+    ...episodeRoute,
     programId: selectedProgramId,
     bulletinId: activeBulletinId,
     bulletinStoryId,
@@ -956,7 +997,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
   const routeItemTitle =
     activeNav === 'news-editor'
-      ? selectedNewsItem?.title || 'خبر جديد'
+      ? editorNewsItem?.title || (!selectedNewsItem ? 'خبر جديد' : null)
       : activeNav === 'episode-workspace'
         ? activeEpisode?.title
         : activeNav === 'program-detail'
@@ -981,7 +1022,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const activeProgram = selectedProgramId ? programs.find((p) => p.id === selectedProgramId) : programs[0];
 
   // Deep-linked records can arrive after navigation, e.g. via loadReferences().
-  useLiveData(['bulletins', 'productionCards']);
+  useLiveData(['bulletins', 'productionCards', 'stories']);
   const recentRoute = screenAllowed ? recentRefForScreen(activeNav,
     activeNav === 'news-editor' ? editorNewsItem?.id : activeNav === 'episode-workspace' ? activeEpisode?.id :
       activeNav === 'program-detail' ? selectedProgramId : activeNav === 'bulletins' ? activeBulletinId : focusId) : null;
@@ -992,6 +1033,98 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (!recentAuthorized || !recentKind || !recentId || dataStore.workspaceDatabase(currentUser.id) !== draftDatabase) return;
     rememberRecent({ userId: currentUser.id, databaseId: draftDatabase }, { kind: recentKind, id: recentId });
   }, [recentAuthorized, recentKind, recentId, currentUser.id, draftDatabase]);
+
+  const activeRecord: WorkspaceRecord | undefined =
+    activeNav === 'tasks' && taskWorkspaceId ? { kind: 'task', id: taskWorkspaceId }
+      : isWorkspaceRecord(recentRoute) ? recentRoute : undefined;
+  const activeRecordKey = activeRecord && workspaceRecordKey(activeRecord);
+  const canOpenWorkspaceNews = RbacService.canOpenScreen(currentUser, 'news') && RbacService.canOpenScreen(currentUser, 'news-editor');
+  const canOpenWorkspaceTasks = RbacService.canOpenScreen(currentUser, 'tasks');
+  const workspaceAccess: Record<WorkspaceRecord['kind'], boolean> = {
+    news: canOpenWorkspaceNews, task: canOpenWorkspaceTasks,
+    story: RbacService.canOpenScreen(currentUser, 'stories'),
+    program: RbacService.canOpenScreen(currentUser, 'programs') && RbacService.canOpenScreen(currentUser, 'program-detail'),
+    episode: RbacService.canOpenScreen(currentUser, 'episodes') && RbacService.canOpenScreen(currentUser, 'episode-workspace'),
+    bulletin: RbacService.canOpenScreen(currentUser, 'bulletins'),
+    card: RbacService.canOpenScreen(currentUser, 'cards'),
+  };
+  const showWorkspaceTabs = Object.values(workspaceAccess).some(Boolean) &&
+    !['on-air', 'studio-screen', 'wallboard'].includes(activeNav);
+  const canOpenWorkspaceRecord = ({ kind }: WorkspaceRecord) => workspaceAccess[kind];
+  const hasRecordDraft = (ref: WorkspaceRecord) => {
+    if (ref.kind !== 'news' || !draftDatabase) return false;
+    try { return !!localStorage.getItem(newsDraftKey(currentUser.id, ref.id, undefined, draftDatabase)); } catch { return false; }
+  };
+  const visibleWorkspaceRecords = workspace.records.flatMap(ref => {
+    const title = canOpenWorkspaceRecord(ref) && workspace.names?.get(workspaceRecordKey(ref));
+    return title ? [{ ...ref, title, draft: hasRecordDraft(ref) }] : [];
+  });
+  const rememberWorkspaceTask = (id: string | null, close?: () => void) => {
+    setTaskWorkspaceId(id);
+    taskWorkspaceCloser.current = close;
+    if (id && currentRecentTitle({ kind: 'task', id }, currentUser, draftDatabase) !== null) {
+      workspace.remember({ kind: 'task', id });
+    }
+  };
+  useEffect(() => {
+    if (screenAllowed && recentAuthorized && isWorkspaceRecord(recentRoute)) workspace.remember(recentRoute);
+    // The exact authorized route is the event, rather than the other tabs' refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenAllowed, recentAuthorized, recentKind, recentId, workspaceScope]);
+
+  const toggleMobileWorkspaceTabs = () => {
+    const next = !mobileWorkspaceTabsOpen;
+    setMobileWorkspaceTabsOpen(next);
+    requestAnimationFrame(() => {
+      const trigger = document.getElementById('workspace-tabs-open');
+      const target = next ? document.getElementById('workspace-records')
+        : trigger?.getClientRects().length ? trigger : document.getElementById('workspace-account-button');
+      target?.focus();
+    });
+  };
+  const activateWorkspaceRecord = async (ref: WorkspaceRecord) => {
+    if (!canOpenWorkspaceRecord(ref) || activeRecordKey === workspaceRecordKey(ref)) return;
+    if (recordEditor.current && !recordEditor.current.prepareSwitch()) return;
+    const currentRoute = routePathRef.current;
+    const path = workspaceRecordPath(ref);
+    const result = await workspace.open(ref, () => routePathRef.current === currentRoute, () => {
+      setMobileWorkspaceTabsOpen(false);
+      openLinkRef.current(path);
+    });
+    if (result === 'unavailable') {
+      workspace.close(ref);
+      addToast({ type: 'warning', title: 'السجل غير متاح الآن', message: 'قد يكون حُذف أو تغيّرت صلاحية الوصول إليه.' });
+    } else if (result === 'unverified') {
+      addToast({ type: 'warning', title: 'تعذّر التحقق من التبويب', message: 'تحقق من الاتصال وحاول مجددًا.' });
+    }
+  };
+  const closeWorkspaceRecord = async (ref: WorkspaceRecord) => {
+    if (activeRecordKey === workspaceRecordKey(ref)) {
+      const route = routePathRef.current;
+      const finish = () => {
+        if (routePathRef.current !== route || !workspace.close(ref)) return;
+        if (ref.kind === 'news') {
+          setSelectedNewsItem(null);
+          setActiveNav(newsReturnDesk);
+        } else if (ref.kind === 'task') {
+          taskWorkspaceCloser.current?.();
+          setTaskWorkspaceId(null);
+          setFocusId(null);
+        } else {
+          openLinkRef.current('/' + workspaceRecordKinds[ref.kind].list);
+        }
+      };
+      if (ref.kind === 'news') recordEditor.current?.requestClose(finish);
+      else finish();
+    } else {
+      if (hasRecordDraft(ref) && !await confirmDialog({
+        title: 'تبويب فيه مسودة محلية',
+        message: 'ستبقى التعديلات على هذا الجهاز. يمكنك استعادتها من محرر الخبر عند فتحه مجددًا.',
+        confirmLabel: 'إغلاق التبويب والاحتفاظ بالمسودة', cancelLabel: 'البقاء', focusCancel: true,
+      })) return;
+      workspace.close(ref);
+    }
+  };
 
   if (activeNav === 'wallboard' && screenAllowed) {
     return <ViewErrorBoundary key={activeNav}><Suspense fallback={<p role="status">جارٍ تحميل شاشة غرفة الأخبار…</p>}><WallboardView /></Suspense></ViewErrorBoundary>;
@@ -1077,8 +1210,18 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             onCreateTask={() => openCreate('tasks')}
             onCreateCard={() => openCreate('cards')}
             notesSlotRef={setNotesToolbarSlot}
+            mobileWorkspaceTabsOpen={mobileWorkspaceTabsOpen}
+            onToggleWorkspaceTabs={showWorkspaceTabs ? toggleMobileWorkspaceTabs : undefined}
           />
 
+          {showWorkspaceTabs && <WorkspaceRecordTabs
+            records={visibleWorkspaceRecords} active={activeRecordKey}
+            mobileOpen={mobileWorkspaceTabsOpen} onToggleMobile={toggleMobileWorkspaceTabs}
+            checking={workspace.records.length > 0 && !workspace.names && dataStore.syncState().browserOnline}
+            onOpen={ref => void activateWorkspaceRecord(ref)} onClose={ref => void closeWorkspaceRecord(ref)}
+            onNews={canOpenWorkspaceNews && activeNav !== 'news' ? () => openLink('/news') : undefined}
+            onTasks={canOpenWorkspaceTasks && activeNav !== 'tasks' ? () => openLink('/tasks') : undefined}
+          />}
           {/* Dynamic Page Views */}
           {storageWarning && (
             <div role="alert" className="mx-4 sm:mx-6 mt-3 p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold leading-relaxed">
@@ -1105,7 +1248,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
             {activeNav === 'dashboard' &&
-              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')} />}
+              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')}
+                showManagementSuggestion={Boolean(currentUser.stationId) && RbacService.hasPermission(currentUser, 'workload.view_all')} />}
             {canUseNewsWorkspace && draftDatabase && (activeNav === 'news' || activeNav === 'breaking' ||
               (activeNav === 'news-editor' && !reviewQueueIds.length && !newsSeed)) &&
               (workspaceDrafts.length > 0 || hasLegacyNewsDraft) && (
@@ -1176,6 +1320,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'stories' && (
               <StoriesView
                 stories={stories}
+                focusId={focusId}
+                onClearFocus={() => setFocusId(null)}
                 newsList={newsList}
                 categories={categories}
                 currentUser={currentUser}
@@ -1184,6 +1330,20 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onSelectNews={(id) => handleEditNewsClick(id)}
                 onSelectEpisode={handleSelectEpisode}
                 onCreateNewsForStory={handleCreateNewsForStory}
+              />
+            )}
+            {(activeNav === 'news-preparation' || activeNav === 'programmes-preparation') && (
+              <PreparationStudioView
+                kind={activeNav === 'news-preparation' ? 'news' : 'programmes'}
+                user={currentUser}
+                databaseId={draftDatabase}
+                news={newsList}
+                stories={stories}
+                wires={wires}
+                episodes={episodes}
+                programs={programs}
+                onNavigate={openLink}
+                onCreateEpisode={() => openCreate('episodes')}
               />
             )}
             {activeNav === 'news' && renderNewsDesk('ALL')}
@@ -1249,10 +1409,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={'news-archive:' + editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
             {activeNav === 'news-editor' && !workspaceDraftAllowed && <p role="status" className="text-sm text-slate-700">هذه المسودة غير متاحة في الحساب أو قاعدة البيانات الحالية.</p>}
-            {activeNav === 'news-editor' && workspaceDraftAllowed && (
+            {activeNav === 'news-editor' && !editorRecordAllowed && <p role="status" className="text-sm text-slate-700">الخبر غير متاح في سياق العمل الحالي.</p>}
+            {activeNav === 'news-editor' && workspaceDraftAllowed && editorRecordAllowed && (
               <EditorialArchivePanel key={editorOwner} available={RbacService.canOpenScreen(currentUser, 'media-archive')}>
               <NewsEditorView
-                key={JSON.stringify([currentUser.id, editorKey])}
+                key={editorOwner}
+                recordWorkspace={recordEditor}
+                recordDatabaseId={draftDatabase ?? undefined}
                 workspaceDraftId={workspaceDraftId}
                 onWorkspaceSave={workspaceDraftId ? handleWorkspaceSave : undefined}
                 onWorkspaceCommit={(saved, { stay }) => {
@@ -1260,6 +1423,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   forgetWorkspaceDraft(workspaceDraftId);
                   if (editorOwnerRef.current === editorOwner) {
                     setWorkspaceDraftId(undefined);
+                    selectedNewsScope.current = workspaceScope;
                     setSelectedNewsItem(saved);
                     if (!stay) setActiveNav(newsReturnDesk);
                   }
@@ -1352,7 +1516,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               <EpisodeWorkspaceView
                 key={activeEpisode.id}
                 episode={activeEpisode}
-                initialSegmentId={episodeSegmentId}
+                route={episodeRoute}
+                onStageChange={episodeStage => {
+                  const next = { episodeStage };
+                  setEpisodeRoute(next);
+                  return next;
+                }}
                 allGuests={guests}
                 allNews={newsList}
                 currentUser={currentUser}
@@ -1394,6 +1563,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 onSaveTask={handleSaveTask}
                 onDeleteTask={handleDeleteTask}
+                onWorkspaceTaskOpen={rememberWorkspaceTask}
                 onOpenLink={openLink}
                 openNewRequest={createTarget === 'tasks'}
                 onOpenNewHandled={clearCreateTarget}
@@ -1496,11 +1666,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
                 initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
-                  focusId === 'monitor' || focusId === 'cg' || focusId === 'bulletins' || focusId === 'programme-types' ? focusId : settingsTarget?.section}
+                  focusId === 'monitor' || focusId === 'cg' || focusId === 'bulletins' || focusId === 'programme-types' || focusId === 'ai' ? focusId : settingsTarget?.section}
                 workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}
                 onSectionChange={section => {
                   if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNav('settings');
-                  setFocusId(section === 'monitor' || section === 'workLog' || section === 'cg' || section === 'bulletins' || section === 'programme-types' ? section : null);
+                  setFocusId(section === 'monitor' || section === 'workLog' || section === 'cg' || section === 'bulletins' || section === 'programme-types' || section === 'ai' ? section : null);
                   setSettingsTarget(null);
                 }}
                 focusSourceId={settingsTarget?.sourceId}
@@ -1607,6 +1777,22 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       </div>
 
       <TourHost currentUser={currentUser} />
+      {workspaceScope && draftDatabase && dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true && (
+        <Suspense fallback={null}>
+          <AiWorkspaceHost key={workspaceScope} userId={currentUser.id} entryScope={workspaceScope} databaseId={draftDatabase}
+            screen={activeNav} onNavigate={openLink}
+            onUseOutput={activeNav === 'news-editor' ? (text) => {
+              const accepted = recordEditor.current?.previewAiInsertion(text) ?? false;
+              if (!accepted) addToast({ type: 'warning', title: 'يتعذّر معاينة الإدراج', message: 'تحقق من صلاحية التحرير وقفل الخبر ومن طول الرد.' });
+              return accepted;
+            } : undefined}
+            programId={activeNav === 'program-detail' ? selectedProgramId : null}
+            episodeId={['episode-workspace', 'episode-detail', 'rundown'].includes(activeNav) ? selectedEpisodeId : null}
+            canOpenNewsroom={RbacService.canOpenScreen(currentUser, 'news-preparation')}
+            canOpenProgrammes={RbacService.canOpenScreen(currentUser, 'programmes-preparation')}
+            canOpenArchive={RbacService.canOpenScreen(currentUser, 'media-archive')} />
+        </Suspense>
+      )}
       {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} toolbarSlot={notesToolbarSlot} />}
       {setupOpen && RbacService.hasPermission(currentUser, 'system.settings') && (
         <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />

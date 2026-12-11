@@ -58,7 +58,7 @@ test('the full newsroom form focuses and describes the first invalid headline or
 });
 
 test('rejected newsroom Ctrl+S keeps the edited full form and its local recovery without server mutation', async ({ browser }) => {
-  const { page } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
   try {
     const id = 'news-w06-rejected-key';
     const me = (await (await page.request.get('/api/v1/auth/me')).json()).user;
@@ -96,12 +96,13 @@ test('rejected newsroom Ctrl+S keeps the edited full form and its local recovery
     await expect(title).toHaveValue(titleCopy);
     await expect(content).toHaveText(bodyCopy);
     expect(new URL(page.url()).pathname).toBe('/news/' + id);
-    const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'), 'nrcs_draft_' + me.id + '_' + id);
+    const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'),
+      'nrcs_record_draft:' + JSON.stringify([data.dbId, me.id, id]));
     expect(draft).toMatchObject({ title: titleCopy, content: expect.stringContaining(bodyCopy) });
     const unchanged = (await getSnapshot(page)).collections.news.find(item => item.id === id)!;
     expect(unchanged.v).toBe(row.v);
     expect(unchanged.d).toMatchObject({ title: row.d.title, content: row.d.content, status: 'DRAFT' });
-  } finally { await page.context().close(); }
+  } finally { await close(); }
 });
 
 test('the episode-linked assignment Ctrl+S preserves the form after refusal and saves one linked task on retry', async ({ browser }) => {

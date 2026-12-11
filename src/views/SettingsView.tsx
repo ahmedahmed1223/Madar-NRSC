@@ -1,3 +1,4 @@
+import { MessagePolicySettings } from '../components/settings/MessagePolicySettings';
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
@@ -39,7 +40,14 @@ import { DepartmentsSettings } from '../components/settings/DepartmentsSettings'
 import { OrgStructureSettings } from '../components/settings/OrgStructureSettings';
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
-import { OpenAiConnectionCheck } from '../components/settings/OpenAiConnectionCheck';
+import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
+import { AiServicePreferences, type AiServiceReadiness } from '../components/settings/AiServicePreferences';
+import { AiWorkspaceLocalSettings } from '../components/settings/AiWorkspaceLocalSettings';
+import { AiProviderAccountCredits } from '../components/settings/AiProviderAccountCredits';
+import { AiSetupWizard } from '../components/settings/AiSetupWizard';
+import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
+import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
+import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { StorageSettings } from '../components/settings/StorageSettings';
@@ -142,34 +150,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   workLogOnly = false,
   focusSourceId,
 }) => {
-  const canManageWorkLog = RbacService.canOpenScreen(apiService.getCurrentUser(), 'work-log-settings');
+  const currentSettingsUser = apiService.getCurrentUser();
+  const canManageWorkLog = RbacService.canOpenScreen(currentSettingsUser, 'work-log-settings');
+  const canManageAi = RbacService.hasPermission(currentSettingsUser, 'system.settings') &&
+    ['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '');
   const [stagedForms] = useState(() => new Map<symbol, SettingsFormState>());
   const [section, setSection] = useState<SettingsSection>(() => {
     if (workLogOnly) return 'workLog';
-    if (isSettingsSection(initialSection)) return initialSection;
+    if (isSettingsSection(initialSection) && (initialSection !== 'ai' || canManageAi)) return initialSection;
     // Back from a cloud provider's consent page (see StorageSettings).
     if (new URLSearchParams(window.location.search).has('storage') || getStorageTabForHash(window.location.hash)) return 'storage';
     try {
       const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
-      return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) ? saved : 'system';
+      return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) && (saved !== 'ai' || canManageAi) ? saved : 'system';
     } catch {
       return 'system';
     }
   });
   // A section asked for by another screen wins over the remembered one, and becomes the remembered one.
   useEffect(() => {
-    if (!isSettingsSection(initialSection)) return;
+    if (!isSettingsSection(initialSection) || (initialSection === 'ai' && !canManageAi)) return;
     setSection(initialSection);
     try {
       localStorage.setItem(SETTINGS_SECTION_KEY, initialSection);
     } catch {
       // Private mode: the choice lasts for this visit only.
     }
-  }, [initialSection]);
+  }, [initialSection, canManageAi]);
   const settingsContent = useRef<HTMLDivElement>(null);
   const sectionPrompt = useRef(false);
   const chooseSection = async (next: SettingsSection) => {
-    if (sectionPrompt.current || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog)) return false;
+    if (sectionPrompt.current || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog) || (next === 'ai' && !canManageAi)) return false;
     if (next === section) return true;
     const forms = Array.from(stagedForms.values());
     if (saving || forms.some(form => form.saving)) {
@@ -223,15 +234,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [textSize, setTextSize] = useState<TextScale>(textScale());
   const [runtime, setRuntime] = useState<Record<string, any> | null>(null);
   const [runtimeError, setRuntimeError] = useState('');
+  const [runtimeRevision, setRuntimeRevision] = useState(0);
+  const [aiReadiness, setAiReadiness] = useState<AiServiceReadiness>();
+  const [aiConnectionConfigured, setAiConnectionConfigured] = useState<boolean>();
+  const needsRuntime = section === 'system' || section === 'ai';
   useEffect(() => {
-    if (section !== 'system') return;
+    if (!needsRuntime) { setRuntime(null); setRuntimeError(''); return; }
     let active = true;
-    setRuntime(null); setRuntimeError('');
+    setRuntimeError('');
     void apiFetch<{ data: Record<string, any> }>('/api/v1/admin/runtime').then(result => {
       if (active) setRuntime(result.data);
     }).catch(() => { if (active) setRuntimeError('تعذر قراءة حالة النظام. تحقق من الاتصال والصلاحيات.'); });
     return () => { active = false; };
-  }, [section]);
+  }, [needsRuntime, runtimeRevision]);
   const [useStationTime, setUseStationTime] = useState(sanitizeDateSettings(initialSettings.dateTime).timeBasis === 'station');
   const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, defaultSegmentDurationSeconds: defaultDuration, defaultNewsPriority: newsPriority, breakingDurationHours: breakingHours, timeBasis: useStationTime };
   const [baseline, setBaseline] = useState(values);
@@ -679,6 +694,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           });
         }}
         canManageWorkLog={canManageWorkLog}
+        canManageAi={canManageAi}
         workLogOnly={workLogOnly}
         counts={{ categories: categories.length, sources: sources.length }}
         query={settingsSearch}
@@ -693,8 +709,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
       <SettingsSectionOverview section={section} omit={[
-        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
+        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types', 'messages'] : []),
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
+        ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
+        ...(runtimeError || !runtime ? ['ai-connection'] : []),
+        ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -710,6 +729,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
         <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
       )}
+      {section === 'system' && canManageAi &&
+        <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600" onClick={() => void chooseSection('ai')}>
+          إدارة الذكاء الاصطناعي
+        </button>}
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
@@ -731,8 +754,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['كوكي الاتصال الآمن', runtime.secureCookie ? 'مفعلة' : 'غير مفعلة', !runtime.secureCookie],
           ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-end">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
         </dl>}
-        {!!runtime && !runtimeError && <OpenAiConnectionCheck availability={runtime.openAiConnectionCheck} />}
       </section></SettingsPanelTarget>}
+      {section === 'ai' && canManageAi && <>
+        <AiSetupWizard encrypted={aiReadiness?.encrypted} generationEnabled={aiReadiness?.generationEnabled}
+          catalogEnabled={runtime?.aiProviderCatalogAvailable ?? aiReadiness?.catalogEnabled} hasUsableProvider={aiConnectionConfigured}
+          onOpen={id => {
+            const region = document.getElementById('settings-panel-' + id);
+            region?.scrollIntoView({ block: 'start' });
+            region?.focus({ preventScroll: true });
+          }} />
+        {runtimeError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{runtimeError}</p>}
+        {!runtime && !runtimeError && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من حالة المزوّدين…</p>}
+        {runtime?.aiProviderCatalogAvailable === true && !runtimeError &&
+          <SettingsPanelTarget id="ai-providers"><AiProviderCatalog onConfigured={setAiConnectionConfigured} onSaved={() => setRuntimeRevision(value => value + 1)} /></SettingsPanelTarget>}
+        <SettingsPanelTarget id="ai-workspace-local"><AiWorkspaceLocalSettings /></SettingsPanelTarget>
+        <SettingsPanelTarget id="ai-service">
+          <AiServicePreferences onReadiness={setAiReadiness} onSaved={() => setRuntimeRevision(value => value + 1)} />
+        </SettingsPanelTarget>
+        {!!runtime && !runtimeError && <SettingsPanelTarget id="ai-connection">
+          <ProviderConnectionCheck provider="openai" availability={runtime.openAiConnectionCheck}
+            reviewRequired={runtime.openAiConnectionCheckReviewRequired === true} />
+          <ProviderConnectionCheck provider="gemini" availability={runtime.geminiConnectionCheck}
+            reviewRequired={runtime.geminiConnectionCheckReviewRequired === true} />
+          <ProviderConnectionCheck provider="openrouter" availability={runtime.openRouterConnectionCheck}
+            reviewRequired={runtime.openRouterConnectionCheckReviewRequired === true} />
+          {runtime.openRouterConnectionCheck === 'available' && <AiProviderAccountCredits />}
+          <ProviderConnectionCheck provider="anthropic" availability={runtime.anthropicConnectionCheck}
+            reviewRequired={runtime.anthropicConnectionCheckReviewRequired === true} />
+          <ProviderConnectionCheck provider="deepseek" availability={runtime.deepSeekConnectionCheck}
+            reviewRequired={runtime.deepSeekConnectionCheckReviewRequired === true} />
+        </SettingsPanelTarget>}
+        <SettingsPanelTarget id="ai-accounts"><GoogleAiSettings /></SettingsPanelTarget>
+        <SettingsPanelTarget id="ai-quality"><AiStudioQualityCenter /></SettingsPanelTarget>
+      </>}
+      {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+        <SettingsPanelTarget id="messages"><MessagePolicySettings /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 

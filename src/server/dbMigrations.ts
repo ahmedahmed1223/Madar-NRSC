@@ -1,4 +1,5 @@
 import { PUSH_DIGEST_SCHEMA } from './pushDigestSchema';
+import { AI_USAGE_RETENTION_SQLITE_SCHEMA, AI_USAGE_SCHEMA } from './aiUsageSchema';
 import { SQLITE_WORK_LOG_FIELDS } from './dbWorkLogFields';
 import { SQLITE_PERFORMANCE_MIGRATION } from './dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../shared/collections';
@@ -364,4 +365,6 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     );
   ` },
   { version: 21, sql: PUSH_DIGEST_SCHEMA },
+  { version: 22, sql: AI_USAGE_SCHEMA },
+  { version: 23, sql: AI_USAGE_RETENTION_SQLITE_SCHEMA },
 ];

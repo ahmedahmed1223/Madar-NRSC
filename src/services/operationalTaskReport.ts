@@ -1,4 +1,6 @@
 import type { taskQueueAges } from "../server/taskQueueAgeMetrics";
+import type { operationalTaskReport } from "../server/operationalReports";
+import type { StationTaskThresholds } from "../shared/taskReportThresholds";
 import type { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
 import { apiFetch } from "./http";
 
@@ -16,6 +18,17 @@ export interface TaskReportData {
 	};
 	report: ReturnType<typeof summarizeOperationalTasks>;
 	queueAges?: ReturnType<typeof taskQueueAges>;
+	stationWarnings?: ReturnType<typeof operationalTaskReport>["stationWarnings"];
+}
+
+export async function saveStationTaskThresholds(
+	station: string,
+	version: number,
+	thresholds: StationTaskThresholds,
+) {
+	await apiFetch("/api/v1/operational-task-warnings/" + encodeURIComponent(station), {
+		method: "PUT", json: { expectedVersion: version, thresholds },
+	});
 }
 
 export async function loadOperationalTaskReport(
