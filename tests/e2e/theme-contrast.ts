@@ -1,11 +1,11 @@
 import { expect, type Locator } from '@playwright/test';
 
-export async function expectTextContrast(target: Locator) {
-  const contrast = await target.evaluate(element => {
+export async function expectTextContrast(target: Locator, pseudo?: "::placeholder") {
+  const contrast = await target.evaluate((element, pseudo) => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
     const context = canvas.getContext('2d', { willReadFrequently: true })!;
-    const style = getComputedStyle(element);
+    const style = getComputedStyle(element, pseudo);
     const ancestors = [];
     for (let parent: Element | null = element; parent; parent = parent.parentElement) {
       ancestors.unshift(getComputedStyle(parent).backgroundColor);
@@ -26,6 +26,6 @@ export async function expectTextContrast(target: Locator) {
     context.fillRect(0, 0, 1, 1);
     const foreground = luminance();
     return (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
-  });
+  }, pseudo);
   expect(contrast, "Text contrast on the rendered solid surface").toBeGreaterThanOrEqual(4.5);
 }

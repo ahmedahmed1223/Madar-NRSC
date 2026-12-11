@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectTextContrast } from './theme-contrast';
 import { openNav, signIn } from './helpers';
 
 test('keeps private drafts through presentation changes and navigation while leaving the air screen clear', async ({ browser }, info) => {
@@ -88,6 +89,8 @@ test('keeps private drafts through presentation changes and navigation while lea
     expect(darkState.brand).toBe('rgb(16, 42, 67)');
     expect(darkState.markText).toBe('rgb(255, 255, 255)');
     expect(darkState.sendOpacity).toBe('1');
+    await expectTextContrast(mobileDock.locator('.aiw-search input'), '::placeholder');
+    await expectTextContrast(mobileDock.locator('.aiw-composer textarea'), '::placeholder');
     await producer.page.screenshot({ path: info.outputPath('ai-workspace-mobile-dark.png'), animations: 'disabled' });
     await producer.page.screenshot({ path: info.outputPath('ai-workspace-mobile.png'), animations: 'disabled' });
     expect(editor.errors).toEqual([]);
