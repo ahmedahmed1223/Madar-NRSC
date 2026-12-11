@@ -26,8 +26,8 @@ export function StudioStyleGuidance({ workspace }: { workspace: CopilotWorkspace
     return () => abort.abort();
   }, [open, workspace, retry]);
 
-  return <details className="border-b border-slate-200 px-4" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="my-1 cursor-pointer py-3 text-sm font-semibold text-blue-800">
+  return <details className="min-w-0 border-b border-slate-200 px-4" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="my-1 flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg py-2 text-sm font-semibold text-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
       <span className="inline-flex items-center gap-2"><BookOpen size={16} aria-hidden="true" />دليل الأسلوب المعتمد</span>
     </summary>
     {open && <div className="space-y-2 pb-3 text-sm">

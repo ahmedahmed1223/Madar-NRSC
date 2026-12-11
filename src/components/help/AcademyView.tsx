@@ -17,27 +17,27 @@ function Exercise({ exercise }: { exercise: AcademyExercise }) {
   const [answer, setAnswer] = useState<number>();
   const Icon = exerciseIcons[exercise.id];
   return (
-    <details className="group rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-      <summary className="min-h-11 cursor-pointer rounded-lg px-4 py-3 font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600 group-open:border-b group-open:border-slate-200 dark:text-slate-100 dark:group-open:border-slate-700">
-        <span className="ms-2 inline-flex max-w-[90%] items-center gap-2 align-middle">
+    <details className="group min-w-0 rounded-lg border border-slate-200 bg-white">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 py-3 font-semibold text-slate-900 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 group-open:rounded-b-none group-open:border-b group-open:border-slate-200 group-open:bg-blue-50 [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex min-w-0 items-center gap-2">
           <Icon size={17} className="shrink-0 text-blue-700" aria-hidden="true" />
-          <span>{exercise.title}</span>
+          <span className="min-w-0">{exercise.title}</span>
         </span>
       </summary>
       <form className="space-y-3 px-4 py-4" onSubmit={event => { event.preventDefault(); setAnswer(choice); }}>
-        <p className="max-w-prose text-sm leading-relaxed text-slate-700 dark:text-slate-300">{exercise.scenario}</p>
+        <p className="max-w-prose text-sm leading-relaxed text-slate-700">{exercise.scenario}</p>
         <fieldset className="min-w-0 space-y-1.5">
-          <legend className="pb-2 text-sm font-semibold text-slate-900 dark:text-slate-100">ما الإجراء الأنسب؟</legend>
+          <legend className="pb-2 text-sm font-semibold text-slate-900">ما الإجراء الأنسب؟</legend>
           {exercise.answers.map((option, index) => (
-            <label key={option} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 has-checked:border-blue-600 has-checked:bg-blue-50 dark:border-slate-700 dark:text-slate-200 dark:has-checked:bg-blue-950">
-              <input type="radio" name={'answer-' + exercise.id} className="shrink-0 accent-blue-600"
+            <label key={option} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 transition-colors hover:bg-slate-50 has-checked:border-blue-600 has-checked:bg-blue-50 has-checked:ring-1 has-checked:ring-blue-600">
+              <input type="radio" name={'answer-' + exercise.id} className="size-4 shrink-0 accent-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                 checked={choice === index} onChange={() => { setChoice(index); setAnswer(undefined); }} />
               <span>{option}</span>
             </label>
           ))}
         </fieldset>
         <button type="submit" disabled={choice === undefined}
-          className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+          className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50">
           مراجعة الإجابة
         </button>
         <div role="status">
@@ -67,31 +67,31 @@ export function AcademyView({ currentUser }: { currentUser: User }) {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
         event.preventDefault();
         navigateTo.emit('/help');
-      }} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 hover:underline dark:text-blue-300">
+      }} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
         <ArrowRight className="size-4" aria-hidden="true" /> المساعدة
       </a>
       <header className="space-y-2">
-        <h1 className="inline-flex items-center gap-2 text-xl font-bold text-slate-900 dark:text-slate-100">
+        <h1 className="inline-flex items-center gap-2 text-xl font-bold text-slate-900">
           <GraduationCap className="size-5" aria-hidden="true" /> أكاديمية مدار
         </h1>
-        <p className="max-w-prose text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+        <p className="max-w-prose text-sm leading-relaxed text-slate-700">
           اتبع مسارًا يناسب صلاحياتك أو جرّب تمرينًا قصيرًا. تستخدم الأكاديمية مواقف مصطنعة، وتبقى الإجابات والنتائج داخل الصفحة.
         </p>
       </header>
       {paths.length > 0 && <section aria-label="مسارات التدريب حسب الصلاحية" className="space-y-3">
-        <div className="border-b border-slate-200 pb-2 dark:border-slate-700">
-          <h2 className="m-0 text-lg font-bold text-slate-900 dark:text-slate-100">تدريب حسب دورك</h2>
-          <p className="mb-0 mt-1 max-w-prose text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+        <div className="border-b border-slate-200 pb-2">
+          <h2 className="m-0 text-lg font-bold text-slate-900">تدريب حسب دورك</h2>
+          <p className="mb-0 mt-1 max-w-prose text-sm leading-relaxed text-slate-700">
             مسارات مبنية على شاشات مدار وصلاحيات حسابك الحالية. افتح الشاشة عند الحاجة، أو جرّب الموقف الاصطناعي داخل الصفحة.
           </p>
         </div>
         {paths.map(path => <AcademyTrainingPath key={path.id} path={path} />)}
-        <p className="m-0 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+        <p className="m-0 text-xs leading-relaxed text-slate-600">
           تبقى النتائج في هذه الصفحة فقط؛ لا تغيّر سجلات العمل أو الصلاحيات ولا ترسل أوامر بث.
         </p>
       </section>}
       <section aria-label="تمارين قصيرة" className="space-y-2">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">تمارين تناسب عملك</h2>
+        <h2 className="text-base font-semibold text-slate-900">تمارين تناسب عملك</h2>
         {exercises.map(exercise => <Exercise key={`short-${exercise.id}`} exercise={exercise} />)}
       </section>
     </div>

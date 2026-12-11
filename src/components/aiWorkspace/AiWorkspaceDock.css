@@ -51,20 +51,28 @@
 	padding: 10px 16px;
 	border-bottom: 1px solid var(--color-slate-200, #e2e8f0);
 }
+.aiw-head-actions {
+	flex: 0 0 auto;
+}
 .aiw-heading {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 	min-width: 0;
 }
+.aiw-heading > div {
+	min-width: 0;
+}
 .aiw-mark {
 	display: grid;
 	place-items: center;
+	direction: ltr;
+	text-align: center;
 	width: 36px;
 	height: 36px;
 	border-radius: 8px;
-	background: var(--color-blue-900, #102a43);
-	color: white;
+	background: #102a43;
+	color: #fff;
 	font-weight: 700;
 }
 .aiw-heading strong,
@@ -96,6 +104,10 @@
 	background: transparent;
 	color: inherit;
 	cursor: pointer;
+}
+.aiw-dock :focus-visible {
+	outline: 2px solid var(--color-blue-600, #2563eb);
+	outline-offset: 2px;
 }
 .aiw-dock button:hover {
 	background: var(--color-slate-100, #f1f5f9);
@@ -446,8 +458,14 @@
 	min-width: 96px;
 	flex: 0 0 auto;
 	padding-inline: 10px;
-	background: var(--color-blue-900, #102a43);
-	color: white;
+	background: #102a43;
+	color: #fff;
+}
+.aiw-composer-footer button:disabled {
+	border-color: var(--color-slate-300, #cbd5e1);
+	background: var(--color-slate-100, #f1f5f9);
+	color: var(--color-slate-600, #475569);
+	opacity: 1;
 }
 
 /* A side Dock narrower than the history+composer split uses a collapsible history strip. */
@@ -521,11 +539,14 @@
 	padding: 0 16px;
 	border: 1px solid var(--color-blue-900, #102a43);
 	border-radius: 8px;
-	background: var(--color-blue-900, #102a43);
+	background: #102a43;
 	color: #fff;
 	font: 600 14px var(--font-sans);
 	cursor: pointer;
 	box-shadow: 0 2px 8px rgb(15 23 42 / 0.18);
+}
+.aiw-launcher:hover {
+	background: #173b5c;
 }
 .aiw-launcher {
 	touch-action: none;
@@ -644,6 +665,34 @@
 	}
 	.aiw-resize {
 		display: none;
+	}
+}
+@media (max-width: 600px) and (min-height: 481px) {
+	.aiw-areas {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.aiw-areas button {
+		min-width: 0;
+		padding-inline: 4px;
+		white-space: normal;
+		line-height: 1.35;
+	}
+}
+
+@media (max-width: 400px) {
+	.aiw-header {
+		gap: 6px;
+		padding-inline: 8px;
+	}
+	.aiw-heading {
+		gap: 7px;
+	}
+	.aiw-heading div > span {
+		max-width: 12ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 }
 @media (prefers-reduced-motion: no-preference) {

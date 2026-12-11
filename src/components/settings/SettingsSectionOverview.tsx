@@ -70,7 +70,7 @@ export function SettingsSectionOverview({ section, omit = [] }: { section: Setti
 }
 
 export function SettingsPanelTarget({ id, children }: { id: string; children: ReactNode }) {
-  return <div id={'settings-panel-' + id} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-blue-600">
+  return <div id={'settings-panel-' + id} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
     {children}
   </div>;
 }
