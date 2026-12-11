@@ -1,7 +1,7 @@
 import { createReadStream, promises as fs } from 'node:fs';
 import { sha256Of } from './uploadIntegrity';
 import { nativeStoragePrefix } from './mediaStorageAccounts';
-import { listNativeDestination, findNativeDestinationEntry, uploadNativeDestination, readNativeDestination, changeNativeDestination, repairNativeDriveRoot } from './nativeMediaDestination';
+import { listNativeDestination, findNativeDestinationEntry, uploadNativeDestination, readNativeDestination, changeNativeDestination, repairNativeDriveRoot, prepareNativeDestinationFolder } from './nativeMediaDestination';
 import { watchWordHits } from '../shared/notifications';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -154,8 +154,18 @@ export function accessibleDestinations(db: NewsroomDatabase, auth: AuthContext) 
   });
 }
 
+function writableDestinationStations(db: NewsroomDatabase, auth: AuthContext, d: MediaDestination) {
+  return stationIdsForDestination(stationAccess(db, auth), auth, d).filter(id => auth.moduleAllowsNewWork('media', id));
+}
+
 export function destinationAllowsNewWork(db: NewsroomDatabase, auth: AuthContext, d: MediaDestination) {
-  return stationIdsForDestination(stationAccess(db, auth), auth, d).some(id => auth.moduleAllowsNewWork('media', id));
+  return writableDestinationStations(db, auth, d).length > 0;
+}
+
+export function resolveDestinationUploadStation(db: NewsroomDatabase, auth: AuthContext, d: MediaDestination) {
+  const allowed = writableDestinationStations(db, auth, d);
+  const main = stationsOf(db.getRow('settings', 'singleton')?.d).find(station => station.isMain)?.id;
+  return main && allowed.includes(main) ? main : allowed[0];
 }
 
 export function requireDestination(db: NewsroomDatabase, auth: AuthContext, id: unknown, write = false) {
@@ -217,6 +227,13 @@ export async function repairDriveDestinationRoot(d: MediaDestination, db: Newsro
   if (d.provider !== 'gdrive' || !d.root) throw new UploadError(400, 'حدّد مسار مجلد داخل حساب Google Drive.');
   if (d.remote.startsWith(nativeStoragePrefix)) return repairNativeDriveRoot(db, d);
   await run(['mkdir', destinationRemotePath(d, '')]);
+}
+
+export async function prepareDestinationUploadFolder(d: MediaDestination, folder: string, db: NewsroomDatabase) {
+  if (d.remote.startsWith(nativeStoragePrefix)) return prepareNativeDestinationFolder(db, d, folder);
+  // Verify the configured root before creating the automatic subfolder.
+  await run(['lsjson', destinationRemotePath(d, ''), '--no-mimetype']);
+  await run(['mkdir', destinationRemotePath(d, folder)]);
 }
 
 export async function changeDestination(d: MediaDestination, folder: string, operation: DestinationOperation,
