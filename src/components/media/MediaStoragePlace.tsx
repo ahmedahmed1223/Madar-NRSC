@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Cloud, HardDrive, Link2, Network } from 'lucide-react';
-import { MEDIA_STORAGE_SERVICES, type MediaStoragePlace, type NamedMediaDestination, type StorageLocations, type StorageStatus } from '../../shared/storage';
+import { MEDIA_STORAGE_SERVICES, usesDatedDestinationFolder, type MediaStoragePlace, type NamedMediaDestination, type StorageLocations, type StorageStatus } from '../../shared/storage';
 import { apiFetch } from '../../services/http';
 import { storageClient } from '../../services/storageClient';
 
@@ -117,5 +117,8 @@ export function NamedMediaDestinationPicker({ choices, id, folder, onChange, dis
       {loading ? 'جارٍ تحديد أماكن الحفظ…' : failed ? 'تعذّر جلب وجهات القسم والمحطة. يمكنك حفظ الملف في المكان الرئيسي.' :
         place ? <StoragePlaceLine place={{ ...place, destination: undefined }} /> : id ? 'اختر وجهة متاحة' : 'يحدّد الخادم مكان الحفظ الرئيسي عند الاتصال'}
     </p>
+    {destination && usesDatedDestinationFolder(destination.provider, folder.trim()) && (
+      <p className="text-xs text-slate-700 sm:col-span-2">يحدّد مدار مجلد المحطة والسنة والشهر واليوم بتوقيت المحطة عند بدء الرفع. لاختيار مسار آخر، اكتب المجلد الفرعي.</p>
+    )}
   </fieldset>;
 }

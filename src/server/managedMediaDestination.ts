@@ -20,6 +20,7 @@ export interface MediaDestinationReference {
   id: string;
   folder: string;
   requestedFolder?: string;
+  stationId?: string;
   binding: string;
   name: string;
 }

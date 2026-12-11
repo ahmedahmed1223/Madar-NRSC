@@ -29,7 +29,7 @@ export function checkFieldUploadOwner(req: Request, dbId: string): void {
   }
 }
 
-export interface ResumableDestination { id: string; folder: string; binding: string; requestedFolder?: string }
+export interface ResumableDestination { id: string; folder: string; binding: string; requestedFolder?: string; stationId?: string }
 
 interface Stage {
   id: string;
@@ -164,7 +164,9 @@ export function createResumableUploadRouter(
     const originalName = safeUploadName(name);
     const destination = remote?.choose(req);
     const sameDestination = (previous?: ResumableDestination) =>
-      previous?.id === destination?.id && (previous?.requestedFolder ?? previous?.folder) === (destination?.requestedFolder ?? destination?.folder) && previous?.binding === destination?.binding;
+      previous?.id === destination?.id && previous?.binding === destination?.binding &&
+      (previous?.requestedFolder ?? previous?.folder) === (destination?.requestedFolder ?? destination?.folder) &&
+      (previous?.stationId === undefined || previous.stationId === destination?.stationId);
     if (fieldId) {
       const ready = db.getUpload(fieldId);
       if (ready?.scope === 'media' && ready.uploadedBy === requestOwner(req)) {

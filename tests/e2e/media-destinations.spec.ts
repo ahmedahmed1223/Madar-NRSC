@@ -16,11 +16,18 @@ test('shows department and station upload choices and marks the actual saved ser
     await expect(destination).toHaveValue('studio');
     await expect(page.getByText('Team/Studio', { exact: true })).toBeVisible();
     await expect(page.getByText('فريق الاستديو', { exact: true })).toBeVisible();
+    const automaticFolder = page.getByText('يحدّد مدار مجلد المحطة والسنة والشهر واليوم', { exact: false });
+    await expect(automaticFolder).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     if (process.env.E2E_CAPTURE_MEDIA) await page.screenshot({ path: info.outputPath('media-destination-mobile.png') });
     await page.setViewportSize({ width: 1440, height: 900 });
     await destination.selectOption('station');
     await expect(page.getByText('Newsdesk', { exact: true })).toBeVisible();
+    await expect(automaticFolder).toBeVisible();
+    const subfolder = page.getByLabel('مجلد فرعي داخل الوجهة (اختياري)');
+    await subfolder.fill('Special');
+    await expect(page.getByText('Newsdesk/Special', { exact: true })).toBeVisible();
+    await expect(automaticFolder).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
     if (process.env.E2E_CAPTURE_MEDIA) await page.screenshot({ path: info.outputPath('media-destination-desktop.png') });
     await destination.selectOption('');

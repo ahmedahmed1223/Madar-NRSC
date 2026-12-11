@@ -162,6 +162,9 @@ export interface StorageLocations {
 
 export const STORAGE_DESTINATION_PROVIDERS = { dropbox: 'Dropbox', gdrive: 'Google Drive', smb: 'SMB', ftp: 'FTP / FTPS' } as const;
 export type StorageDestinationProvider = keyof typeof STORAGE_DESTINATION_PROVIDERS;
+export const usesDatedDestinationFolder = (provider: StorageDestinationProvider, folder: string) =>
+  !folder && (provider === 'dropbox' || provider === 'gdrive');
+
 export const MEDIA_STORAGE_SERVICES = { ...PRIMARY_STORAGE_NAMES, ...STORAGE_DESTINATION_PROVIDERS, share: 'المجلد المشترك' } as const;
 
 export interface MediaStoragePlace {

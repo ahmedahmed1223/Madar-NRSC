@@ -8,7 +8,7 @@ import { matchesQuery } from '../../shared/search';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { departmentsOf } from '../../shared/departments';
-import { ALL_STORAGE_STATIONS, storageDestinationServesStation, type NamedMediaDestination, type StorageDestinationScope } from '../../shared/storage';
+import { ALL_STORAGE_STATIONS, storageDestinationServesStation, usesDatedDestinationFolder, type NamedMediaDestination, type StorageDestinationScope } from '../../shared/storage';
 import { findUserRole } from '../../shared/rbac';
 import { RbacService } from '../../services/rbacService';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
@@ -120,7 +120,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
     try {
       const uploaded = await uploadDestinationFile(file, { id, folder, binding: destination.binding }, userId, controller.signal, setPercent, 'catalog');
       setFile(undefined);
-      setNotice('أُضيف الملف إلى مكتبة الوسائط وحُفظ في · ' + (uploaded.storageLocation?.path || file.name));
+      setNotice(uploaded.storageLocation?.path ? 'أُضيف الملف إلى مكتبة الوسائط وحُفظ في · ' + uploaded.storageLocation.path : 'أُضيف الملف إلى مكتبة الوسائط.');
       refresh();
     } catch (error) {
       setError(controller.signal.aborted ? 'توقف الرفع. استأنفه من آخر جزء أكّده الخادم.' : explain(error));
@@ -240,7 +240,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
         </div>
         {file && <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 p-2.5 text-sm">
           <span dir="auto" className="break-all">{file.name}</span>
-          {destination.provider === 'dropbox' && !folder && <span>الحفظ في مجلد اليوم داخل وجهة المحطة · سنة / شهر / يوم</span>}
+          {usesDatedDestinationFolder(destination.provider, folder) && <span>الحفظ في مجلد اليوم داخل وجهة المحطة · سنة / شهر / يوم</span>}
           <progress aria-label="تقدّم الرفع" value={percent} max={100} />
           <span>{percent}%</span>
           {busy && percent === 99 && <span role="status">جارٍ تأكيد الحفظ في وجهة التخزين…</span>}

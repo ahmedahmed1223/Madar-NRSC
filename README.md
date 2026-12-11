@@ -22,7 +22,7 @@
 ## الإصدارات والتوثيق
 
 - [الإصدارات المنشورة](https://github.com/ahmedahmed1223/Madar-NRSC/releases) هي مرجع النسخ المتاحة للتنزيل.
-- [ملاحظات الإصدار 7.6.1](docs/releases/7.6.1.md) تعرض مزايا البحث والتقارير والتكاملات. تابع [طلب الإصدار #152](https://github.com/ahmedahmed1223/Madar-NRSC/pull/152) و[سجل القبول والفحوص](docs/releases/7.6.0-backlog.md).
+- [ملاحظات الإصدار 7.6.2](docs/releases/7.6.2.md) تعرض مزايا البحث والتقارير والتكاملات. تابع [طلب الإصدار #152](https://github.com/ahmedahmed1223/Madar-NRSC/pull/152) و[سجل القبول والفحوص](docs/releases/7.6.0-backlog.md).
 - [دليل الاستخدام](docs/USER_GUIDE.md) · [دليل التشغيل](docs/PRODUCTION_OPERATIONS.md)
 
 ## التشغيل محلياً (بيئة التطوير)

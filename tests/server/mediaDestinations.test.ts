@@ -4,10 +4,11 @@ import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { destinationBinding, pollMediaDestinations } from '../../src/server/mediaDestinations';
+import { destinationBinding, pollMediaDestinations, prepareDestinationUploadFolder } from '../../src/server/mediaDestinations';
 
 const fixture = vi.hoisted(() => ({
   files: new Map<string, { Name: string; IsDir: boolean; Size: number; ModTime: string }[]>(),
+  stats: new Map<string, boolean | null>(),
   transfers: [] as string[][],
   uploaded: new Map<string, Buffer>(),
   altered: false,
@@ -24,6 +25,12 @@ vi.mock(import('node:child_process'), async original => {
       if (fixture.unavailable) { done(new Error('transport unavailable'), ''); return; }
       if (args[0] === 'listremotes') {
         done(null, 'drive-news: drive newsroom\n' + 'drive-archive: drive archive\n' + 'dropbox-a: dropbox\n' + 'ftp-office: ftp\n' + 'private-disk: local\n');
+        return;
+      }
+      if (args[0] === 'lsjson' && args.includes('--stat')) {
+        const isDir = fixture.stats.has(args[1]) ? fixture.stats.get(args[1]) : true;
+        if (isDir === null) done(new Error('directory not found'), '');
+        else done(null, JSON.stringify({ IsDir: isDir }));
         return;
       }
       if (args[0] === 'copyto' && !/^[A-Za-z0-9_-]+:[^\\]/.test(args[1])) {
@@ -154,6 +161,99 @@ it('retries destination finalization from the acknowledged offset and records th
   expect(audit.body.data.filter((row: { action: string; file: string }) => row.action === 'STORAGE_FILE_UPLOAD' && row.file.endsWith('/fixture.mp4'))).toEqual([
     expect.objectContaining({ employee: expect.any(String), file: 'Incoming/fixture.mp4' }),
   ]);
+});
+
+it('uses the permitted station and preserves explicit folders on a shared Drive destination', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const config = url + '/configuration';
+  const account = server.db.getRow('users', (await admin.get('/api/v1/auth/me')).body.user.id)!;
+  server.db.writeRow('users', account.id, { ...account.d, stationId: undefined }, account.p, null);
+  const destination = await admin.post(config).set(headers).send({
+    label: 'أرشيف بتاريخ المحطة', remote: 'drive-news', stationId: '*', writable: true,
+    root: 'Shared/Dated', excludedStationIds: ['main', 'gaza'],
+  }).expect(201);
+  const id = destination.body.data.id as string;
+  const bytes = mp4Fixture('dated');
+  const plan = { name: 'coverage.mp4', mimeType: 'video/mp4', size: bytes.length, registerInLibrary: 'catalog' };
+  try {
+    await operator.post(uploads).set(headers).send({ ...plan, destination: { id, folder: '' } }).expect(404);
+    const upload = async (folder: string) => {
+      const start = await admin.post(uploads).set(headers).send({ ...plan, destination: { id, folder } }).expect(201);
+      const path = uploads + '/' + start.body.data.id;
+      await admin.put(path).set(headers).set('Content-Type', 'application/octet-stream')
+        .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+      const before = fixture.transfers.length;
+      const done = await admin.post(path + '/complete').set(headers).expect(200);
+      return { receipt: done.body.data, transfers: fixture.transfers.slice(before) };
+    };
+    const automatic = await upload('');
+    const automaticPath = automatic.receipt.storageLocation.path as string;
+    expect(automaticPath).toMatch(/^Shared\/Dated\/beirut\/\d{4}\/\d{2}\/\d{2}\/.+-coverage\.mp4$/);
+    expect(automatic.transfers[0]).toContain('--stat');
+    expect(automatic.transfers.map(args => [args[0], args[0] === 'copyto' ? args[2] : args[1]])).toEqual([
+      ['lsjson', 'drive-news:Shared/Dated'],
+      ['mkdir', 'drive-news:' + automaticPath.slice(0, automaticPath.lastIndexOf('/'))],
+      ['copyto', 'drive-news:' + automaticPath],
+    ]);
+    const explicit = await upload('Special');
+    expect(explicit.receipt.storageLocation.path).toMatch(/^Shared\/Dated\/Special\/.+-coverage\.mp4$/);
+    expect(explicit.transfers.map(args => args[0])).toEqual(['copyto']);
+  } finally {
+    await admin.delete(config + '/' + id).set(headers).expect(200);
+    server.db.writeRow('users', account.id, account.d, account.p, null);
+  }
+});
+
+it('rejects a file or missing rclone root before attempting to create a dated folder', async () => {
+  const destination = { ...remote('drive-news', 'gdrive', 'main', true), provider: 'gdrive' as const, root: 'Invalid' };
+  const target = 'drive-news:Invalid';
+  try {
+    for (const [isDir, status] of [[false, 404], [null, 502]] as const) {
+      fixture.stats.set(target, isDir);
+      const before = fixture.transfers.length;
+      await expect(prepareDestinationUploadFolder(destination, 'main/2026/12/11', server.db)).rejects.toMatchObject({ status });
+      const [stat] = fixture.transfers.slice(before);
+      expect(stat?.slice(0, 2)).toEqual(['lsjson', target]);
+      expect(stat).toContain('--stat');
+      expect(fixture.transfers).toHaveLength(before + 1);
+    }
+  } finally {
+    fixture.stats.delete(target);
+  }
+});
+
+it('refuses to redirect an automatic field upload when its operator changes stations', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const config = url + '/configuration';
+  const destination = await admin.post(config).set(headers).send({
+    label: 'رفع المحطات المشترك', remote: 'drive-news', stationId: '*', writable: true, root: 'Shared/Field',
+  }).expect(201);
+  const id = destination.body.data.id as string;
+  const owner = server.db.getRow('users', (await operator.get('/api/v1/auth/me')).body.user.id)!;
+  const fieldHeaders = { ...headers, 'X-Madar-Upload-Owner': owner.id, 'X-Madar-Upload-Database': server.db.dbId };
+  const bytes = mp4Fixture('station change');
+  const plan = {
+    name: 'station-change.mp4', mimeType: 'video/mp4', size: bytes.length,
+    clientUploadId: randomUUID(), destination: { id, folder: '' },
+  };
+  const started = await operator.post(uploads).set(fieldHeaders).send(plan).expect(201);
+  const path = uploads + '/' + started.body.data.id;
+  try {
+    await operator.put(path).set(fieldHeaders).set('Content-Type', 'application/octet-stream')
+      .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+    server.db.writeRow('users', owner.id, { ...owner.d, stationId: 'beirut' }, owner.p, null);
+    const before = fixture.transfers.length;
+    await operator.get(url + '/' + id).expect(200);
+    await operator.post(uploads).set(fieldHeaders).send(plan).expect(409);
+    await operator.post(path + '/complete').set(fieldHeaders).expect(409);
+    expect(fixture.transfers.slice(before).map(args => args[0])).toEqual(['lsjson']);
+  } finally {
+    server.db.writeRow('users', owner.id, owner.d, owner.p, null);
+    await operator.delete(path).set(fieldHeaders).expect(204);
+    await admin.delete(config + '/' + id).set(headers).expect(200);
+  }
 });
 
 it('downloads and imports a remote file through the server and audits both employee actions', async () => {
