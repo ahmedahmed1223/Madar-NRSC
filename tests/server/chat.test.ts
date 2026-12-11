@@ -97,6 +97,110 @@ it('accepts a local sticker and refuses forged reactions or unregistered sticker
   })).body.results[0].ok).toBe(false);
 });
 
+describe('message changes', () => {
+  const channel = dmChannel('usr-2', 'usr-6');
+  const url = (id: string) => '/api/v1/chat/entry/' + id + '/content';
+  const edit = (agent: request.Agent, id: string, text: string, expectedEditedAt: string | null = null) =>
+    agent.put(url(id)).set(H).send({ channel, text, expectedEditedAt });
+  const withdraw = (agent: request.Agent, id: string, expectedEditedAt: string | null = null) =>
+    agent.delete(url(id)).set(H).send({ channel, expectedEditedAt });
+
+  it('edits only as the sender, preserves routing and pins, and rejects a stale competing edit', async () => {
+    const id = 'msg-edit-once';
+    await send(editor, id, { channel, text: 'original text', removedAt: 'forged', editedAt: 'forged' });
+    const row = server.db.getRow('messages', id)!;
+    await edit(reporter, id, 'unauthorized').expect(403);
+    await edit(journalist, id, 'unavailable').expect(404);
+    await reporter.post('/api/v1/chat/pin').set(H).send({ channel, messageId: id, remove: false }).expect(200);
+    const edited = (await edit(editor, id, ' corrected caption ').expect(200)).body.data;
+    expect(edited).toMatchObject({ id, channel, text: 'corrected caption', timestamp: row.d.timestamp,
+      userId: 'usr-2', to: ['usr-2', 'usr-6'], editedAt: expect.any(String) });
+    expect(edited.removedAt).toBeUndefined();
+    expect(row.d.editedAt).toBeUndefined();
+    expect(row.d.removedAt).toBeUndefined();
+    expect(server.db.getRow('chatPins', channel)?.d.excerpt).toBe('corrected caption');
+    const revision = server.db.currentRev();
+    expect((await edit(editor, id, 'corrected caption').expect(200)).body.data).toEqual(edited);
+    expect(server.db.currentRev()).toBe(revision);
+    await edit(editor, id, 'stale content').expect(409);
+    await withdraw(editor, id).expect(409);
+    expect(server.db.getRow('messages', id)?.d.text).toBe('corrected caption');
+    const logs = server.db.listCollection('auditLogs').map(item => item.d).filter(item => item.targetId === id);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ actionType: 'CHAT_MESSAGE_EDIT', userId: 'usr-2' });
+    expect(JSON.stringify(logs)).not.toContain('corrected caption');
+    expect((await withdraw(editor, id, edited.editedAt).expect(200)).body.data).toMatchObject({ editedAt: edited.editedAt, text: '' });
+  });
+
+  it('withdraws the content and attachment access, unpins it, and returns the same tombstone on retry', async () => {
+    const id = 'msg-withdraw-once';
+    const file = (await upload(editor, 'private-fixture.png', 'image/png', pngFixture).expect(201)).body.data;
+    await send(editor, id, { channel, text: 'sensitive preview', isUrgent: true,
+      attachments: [{ id: file.id }], ref: { kind: 'news', id: 'news-1', title: 'private link' } });
+    await reporter.get('/api/v1/chat/files/' + file.id).expect(200);
+    await reporter.put('/api/v1/chat/entry/' + id + '/reaction').set(H).send({ channel, reaction: 'like' }).expect(200);
+    await editor.post('/api/v1/chat/pin').set(H).send({ channel, messageId: id, remove: false }).expect(200);
+    const before = server.db.getRow('messages', id)!.d;
+    const tombstone = (await withdraw(editor, id).expect(200)).body.data;
+    expect(tombstone).toMatchObject({ id, channel, text: '', userId: 'usr-2', to: ['usr-2', 'usr-6'],
+      timestamp: before.timestamp, removedAt: expect.any(String) });
+    for (const key of ['attachments', 'ref', 'reactions', 'stickerId', 'isUrgent']) {
+      expect(tombstone[key]).toBeUndefined();
+    }
+    expect(server.db.getRow('chatPins', channel)).toBeNull();
+    const preview = server.db.listCollection('notifications').map(item => item.d)
+      .find(item => item.linkUrl === messageEntryPath(channel, id));
+    expect(preview).toMatchObject({ message: 'سُحبت الرسالة', isRead: true, linkUrl: messageEntryPath(channel, id) });
+    await reporter.get('/api/v1/chat/files/' + file.id).expect(404);
+    await reporter.put('/api/v1/chat/entry/' + id + '/reaction').set(H).send({ channel, reaction: 'like' }).expect(404);
+    await editor.post('/api/v1/chat/pin').set(H).send({ channel, messageId: id, remove: false }).expect(404);
+    await edit(editor, id, 'restore attempt').expect(409);
+    const opened = await reporter.get('/api/v1/chat/entry/' + id).query({ channel }).expect(200);
+    expect(opened.body.data).toContainEqual(tombstone);
+    expect((await reporter.get('/api/v1/chat/search').query({ channel, q: 'sensitive preview' }).expect(200)).body.messages).toEqual([]);
+    const rev = server.db.currentRev();
+    expect((await withdraw(editor, id).expect(200)).body.data).toEqual(tombstone);
+    expect(server.db.currentRev()).toBe(rev);
+  });
+
+  it('rejects a former group member even when that sender was in the original message audience', async () => {
+    const id = 'msg-former-member';
+    const groupId = 'cnv-edit-former-member';
+    const group = groupChannel(groupId);
+    server.db.writeRow('conversations', groupId, {
+      id: groupId, name: 'Test channel', ownerId: 'usr-3', memberIds: ['usr-3'],
+    }, 0, 'usr-3');
+    try {
+      server.db.writeRow('messages', id, { id, channel: group, userId: 'usr-2', to: ['usr-2', 'usr-3'],
+        text: 'original', timestamp: new Date().toISOString() }, 0, 'usr-2');
+      await editor.put(url(id)).set(H).send({ channel: group, text: 'revised', expectedEditedAt: null }).expect(404);
+      await editor.delete(url(id)).set(H).send({ channel: group, expectedEditedAt: null }).expect(404);
+      expect(server.db.getRow('messages', id)?.d.text).toBe('original');
+    } finally {
+      server.db.deleteRow('conversations', groupId, 'usr-3');
+      server.db.deleteRow('messages', id, 'usr-2');
+    }
+  });
+
+  it('uses the latest policy and the original sent time for both edit and withdrawal', async () => {
+    const id = 'msg-window';
+    const settings = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('messages', id, { id, channel, userId: 'usr-2', to: ['usr-2', 'usr-6'],
+      text: 'original', timestamp: new Date(Date.now() - 31 * 60_000).toISOString() }, 0, 'usr-2');
+    await edit(editor, id, 'expired').expect(403);
+    await withdraw(editor, id).expect(403);
+    try {
+      server.db.writeRow('settings', 'singleton', { ...settings.d, messageChangeMinutes: 60 }, settings.p, null);
+      const { editedAt } = (await edit(editor, id, 'permitted').expect(200)).body.data;
+      server.db.writeRow('settings', 'singleton', { ...settings.d, messageChangeMinutes: 0 }, settings.p, null);
+      await edit(editor, id, 'disabled', editedAt).expect(403);
+      await withdraw(editor, id, editedAt).expect(403);
+    } finally {
+      server.db.writeRow('settings', 'singleton', settings.d, settings.p, null);
+    }
+  });
+});
+
 describe('direct messages', () => {
   const channel = dmChannel('usr-2', 'usr-3');
 

@@ -2017,6 +2017,15 @@ export class NewsroomDatabase {
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
   }
 
+  chatEntryNotifications(links: string[]): EntityRow[] {
+    if (!links.length) return [];
+    const placeholders = links.map(() => '?').join(', ');
+    const rows = this.db.prepare("SELECT * FROM entities WHERE collection = 'notifications' AND deleted = 0 " +
+      "AND json_extract(data, '$.category') IN ('message', 'channel-message') " +
+      "AND json_extract(data, '$.linkUrl') IN (" + placeholders + ")").all(...links) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   /** Bounded, permission-scoped history scan for Arabic matching and attachments. */
   chatSearchRows(channels: string[], cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
     direction: 'before' | 'after' = 'before'): ChatMessage[] {

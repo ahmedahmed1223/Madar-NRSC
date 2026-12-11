@@ -25,17 +25,21 @@ function sendCsv(res: Response, report: Pick<AiAdminUsageReport, 'from' | 'until
   res.end(csv);
 }
 
-export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean, sync: Pick<SyncService, 'runBusiness'>) {
+export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean | (() => boolean), sync: Pick<SyncService, 'runBusiness'>) {
+  const isEnabled = () => typeof enabled === 'function' ? enabled() : enabled;
   const router = Router();
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
   router.get('/availability', requireAuth, (req, res) => {
-    const available = enabled && authorizeReport(db, req.auth!) !== null;
+    const available = isEnabled() && authorizeReport(db, req.auth!) !== null;
     return res.json({ success: true, data: { available } });
   });
-  if (!enabled) return router;
+  router.use((_req, res, next) => {
+    if (!isEnabled()) return res.status(404).json({ success: false, error: 'تقرير استخدام المساعد معطّل.' });
+    next();
+  });
 
   const guard = [requireAuth, requirePermission(AI_USAGE_REPORT_PERMISSION)];
   router.get('/', ...guard, async (req, res) => {
@@ -43,7 +47,7 @@ export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean, sync:
     const dates = filter.success ? filter.data : null;
     const window = dates && aiUsageWindow(dates.from, dates.until);
     if (!dates || !window) return res.status(400).json(invalidFilters);
-    const report = await readReport(db, dates, window, () => authorizeReport(db, req.auth!));
+    const report = await readReport(db, dates, window, () => isEnabled() ? authorizeReport(db, req.auth!) : null);
     if (report.kind === 'forbidden') return res.status(403).json(accessDenied);
     if (report.kind !== 'complete') return res.status(503).json(incompleteReport);
     return res.json({ success: true, data: report.data, exportFingerprint: report.exportFingerprint });
@@ -73,7 +77,7 @@ export function aiAdminUsageRouter(db: NewsroomDatabase, enabled: boolean, sync:
     const dates = filter.success ? filter.data : null;
     const window = dates && aiUsageWindow(dates.from, dates.until);
     if (!dates || !window) return res.status(400).json(invalidFilters);
-    const report = await readReport(db, dates, window, () => authorizeReport(db, req.auth!, true));
+    const report = await readReport(db, dates, window, () => isEnabled() ? authorizeReport(db, req.auth!, true) : null);
     if (report.kind === 'forbidden') return res.status(403).json(accessDenied);
     if (report.kind !== 'complete') return res.status(503).json(incompleteReport);
     if (report.exportFingerprint !== dates.fingerprint) return res.status(409).json({

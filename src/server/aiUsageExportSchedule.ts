@@ -6,6 +6,7 @@ import {
 } from '../shared/aiAdminUsageReport';
 import { aiAdminUsageCsv } from './aiAdminUsageCsv';
 import { aiAdminUsageReportScope, authorizeReport, readReport } from './aiAdminUsageReports';
+import { lockSavedAiUsageReportPolicy } from './aiServicePreferences';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -133,9 +134,10 @@ export type AiUsageExportCommit = {
   report: { window: Pick<AiAdminUsageReport, 'from' | 'until'>; csv: string } | null;
 };
 
-/** The writer rechecks ownership, scope, retention and the scheduled period before replacing the only saved file. */
+/** The writer rechecks policy, ownership, scope, retention and period before replacing the only saved file. */
 export function commitAiUsageExport(db: NewsroomDatabase, work: AiUsageExportCommit) {
   return db.transaction(() => {
+    if (!lockSavedAiUsageReportPolicy(db)) return false;
     const schedule = parseSchedule(db.lockMeta(scheduleKey(work.userId)));
     if (!schedule || schedule.version !== work.scheduleVersion || schedule.databaseId !== work.databaseId ||
         db.getMeta('db_id') !== work.databaseId) return false;
@@ -158,14 +160,16 @@ export function commitAiUsageExport(db: NewsroomDatabase, work: AiUsageExportCom
   });
 }
 
-export async function runAiUsageExportSchedules(db: NewsroomDatabase, now = Date.now()) {
+export async function runAiUsageExportSchedules(db: NewsroomDatabase, now = Date.now(), enabled = () => true) {
   let completed = 0;
   const schedules = db.listMetadataWithPrefix(schedulePrefix);
   for (const { key, value } of schedules) {
+    if (!enabled()) break;
     const schedule = parseSchedule(value);
     if (!schedule || key !== scheduleKey(schedule.userId) || schedule.databaseId !== db.getMeta('db_id')) continue;
     const authorize = () => db.transaction(() => scheduledAuthority(db, schedule));
     const commit = async (report: AiUsageExportCommit['report']) => {
+      if (!enabled()) return false;
       const input = { userId: schedule.userId, scheduleVersion: schedule.version, databaseId: schedule.databaseId, now, report };
       return db.engine === 'postgresql'
         ? (await db.dispatchBusiness({ job: 'aiUsageExport', input })).result === true

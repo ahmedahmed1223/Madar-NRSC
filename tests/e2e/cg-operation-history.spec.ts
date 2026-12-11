@@ -22,7 +22,7 @@ test('graphics history is read-only, responsive, and does not merge stations', a
       return route.fulfill({ json: { items: [], fields: [], total: 0 } });
     });
     await page.goto('/breaking');
-    await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('history');
+    await page.getByRole('tablist', { name: 'أقسام غرفة الأخبار' }).getByRole('tab', { name: 'سجل الجرافيك' }).click();
     const panel = page.getByRole('region', { name: /سجل الجرافيك/ });
     await expect(panel.getByText('قبله الجسر', { exact: true })).toBeVisible();
     await expect(panel.getByText('مشغّل الاختبار')).toBeVisible();

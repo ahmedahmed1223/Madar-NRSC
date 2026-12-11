@@ -52,9 +52,9 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
       if (width >= 1440) expect(rowHeight).toBeLessThan(44);
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('bulletins');
+    await page.getByRole('tab', { name: 'الموجز', exact: true }).click();
     await expect(page.getByRole('button', { name: 'فتح موجز اختبار الجسر' })).toBeVisible();
-    await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');
+    await page.getByRole('tab', { name: 'شريط الأخبار', exact: true }).click();
     await expect(page.getByText('خبر الشريط المنشور', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } finally {
@@ -178,7 +178,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await page.getByRole('button', { name: 'إخفاء العاجل', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد الإخفاء', exact: true }).click();
     await expect(liveStatus.getByText('لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب')).toBeVisible();
-    await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');
+    await page.getByRole('tab', { name: 'شريط الأخبار', exact: true }).click();
     const editTicker = page.getByRole('button', { name: 'تعديل الخبر 1' });
     await editTicker.click();
     const tickerEditor = page.getByRole('form', { name: 'تعديل خبر الشريط' });
@@ -306,8 +306,8 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     await expect(page.getByRole('checkbox', { name: 'اختيار العاجل الثاني' })).not.toBeChecked();
     expect(commands).toContainEqual({ action: 'start-selected', selectedIds: ['second'], mode: 'auto_hide', review: 'selected-board' });
 
-    const desks = page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' });
-    await desks.selectOption('bulletins');
+    const desks = page.getByRole('tablist', { name: 'أقسام غرفة الأخبار' });
+    await desks.getByRole('tab', { name: 'الموجز', exact: true }).click();
     await page.getByRole('button', { name: 'فتح موجز الترتيب' }).click();
     const bulletinStatus = page.getByRole('status', { name: 'حالة عرض الموجز المحدد' });
     await expect(bulletinStatus.getByText('عنوان الموجز الحالي')).toBeVisible();
@@ -315,7 +315,7 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     await page.getByRole('button', { name: 'نقل الصف 2 للأعلى' }).click();
     await expect(page.getByText(/^صف الموجز (الأول|الثاني)$/).first()).toHaveText('صف الموجز الثاني');
 
-    await desks.selectOption('ticker');
+    await desks.getByRole('tab', { name: 'شريط الأخبار', exact: true }).click();
     await page.getByRole('group', { name: 'إجراءات الخبر 1' }).getByRole('button', { name: 'نقل إلى موضع' }).click();
     const move = page.getByRole('dialog', { name: 'نقل خبر في ترتيب الشريط' });
     await move.getByRole('spinbutton', { name: 'الموضع الجديد' }).fill('2');
@@ -371,7 +371,7 @@ test('linked CG identity limits visible desks and opens monitoring for the same 
     await page.goto('/breaking');
     await expect(page.getByText('linked-viewer')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'عاجل للقراءة' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).locator('option')).toHaveCount(2);
+    await expect(page.getByRole('tablist', { name: 'أقسام غرفة الأخبار' }).getByRole('tab')).toHaveCount(2);
     await expect(page.getByRole('button', { name: /التقاط صورة من البث/ })).toHaveCount(0);
     await expect(page.getByText('أوامر البث معطّلة لهذه المحطة.')).toBeVisible();
     await page.getByRole('button', { name: 'فتح مراقبة المحطة' }).click();

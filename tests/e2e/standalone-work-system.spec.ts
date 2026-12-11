@@ -385,7 +385,8 @@ test('TasksView (UNIFIED/KANBAN/TIMELINE), TaskDetailDrawer, and TaskWorkflowSet
 
           // Open TaskDetailDrawer and scan it
           await ctx.page.getByRole('button', { name: 'لوحة', exact: true }).click();
-          await ctx.page.getByText(taskTitle, { exact: true }).first().click();
+          const card = ctx.page.locator('[data-task-id="' + taskId + '"]');
+          await card.getByRole('button', { name: taskTitle, exact: true }).click();
           const drawer = ctx.page.getByTestId('task-detail-drawer');
           await expect(drawer).toBeVisible();
           await runAxeAndOverflowCheck(ctx.page, `${vp.name}/${theme}/TaskDetailDrawer`, '[data-testid="task-detail-drawer"]');

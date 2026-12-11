@@ -25,7 +25,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { MessageActionsDialog } from './MessageActionsDialog';
 import {
   CHAT_REF_KINDS, CHAT_UPLOAD_TYPES, MAX_ATTACHMENTS, MAX_MESSAGE_CHARS,
-  chatFileUrl, chatRefLink, chatStickerLabel, isChatSticker, isPrivateChannel, messageEntryPath, publicMessageOrigin, type ChatAttachment, type ChatMessage, type ChatSticker,
+  chatFileUrl, chatRefLink, chatStickerLabel, isChatSticker, isPrivateChannel, messageChangeMinutes, messageEntryPath, publicMessageOrigin, type ChatAttachment, type ChatMessage, type ChatSticker,
   type ChatRef, type Conversation,
 } from '../../shared/chat';
 
@@ -163,7 +163,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [actionMessage, setActionMessage] = useState<ChatMessage>();
   const [olderState, setOlderState] = useState<'idle' | 'loading' | 'done'>('idle');
   const [firstUnreadId] = useState(() => messages.find(message => message.channel === thread.channel
-    && message.userId !== me && !!message.timestamp && message.timestamp > (seen || ''))?.id);
+    && !message.removedAt && message.userId !== me && !!message.timestamp && message.timestamp > (seen || ''))?.id);
   const savedPosition = useRef(focusMessageId || messagePosition(me, thread.channel) || firstUnreadId);
   const [atLatest, setAtLatest] = useState(!savedPosition.current);
   const runningUploads = useRef(new Map<string, () => void>());
@@ -197,7 +197,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   }, [older, recent, entry.messages]);
   const newest = recent[recent.length - 1]?.timestamp;
   const waiting = atLatest ? 0 : recent.filter(message =>
-    message.userId !== me && !!message.timestamp && message.timestamp > (seen || '')).length;
+    !message.removedAt && message.userId !== me && !!message.timestamp && message.timestamp > (seen || '')).length;
   const focusAvailable = shown.some(message => message.id === focusMessageId);
   const canCreateTask = RbacService.hasPermission(currentUser, 'tasks.create_assign') && RbacService.canOpenScreen(currentUser, 'tasks');
 
@@ -317,6 +317,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     }
   };
 
+  const activeActionMessage = actionMessage && shown.find(message => message.id === actionMessage.id && !message.removedAt);
   const lastSeen = presence?.lastSeenAt ? new Date(presence.lastSeenAt) : undefined;
   const lastSeenLabel = lastSeen && Number.isFinite(lastSeen.getTime())
     ? new Intl.DateTimeFormat(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }).format(lastSeen)
@@ -407,12 +408,13 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               {newDay && day && (
                 <p className="mx-auto w-fit rounded-full border border-slate-200 bg-white px-3 py-1 text-center text-xs font-semibold text-slate-600">{formatDay(day)}</p>
               )}
-              {m.id === firstUnreadId && <p data-chat-unread-start className="flex items-center gap-3 py-1 text-center text-xs font-semibold text-blue-800 before:h-px before:flex-1 before:bg-blue-200 after:h-px after:flex-1 after:bg-blue-200">
+              {!m.removedAt && m.id === firstUnreadId && <p data-chat-unread-start className="flex items-center gap-3 py-1 text-center text-xs font-semibold text-blue-800 before:h-px before:flex-1 before:bg-blue-200 after:h-px after:flex-1 after:bg-blue-200">
                 بداية الرسائل الجديدة
               </p>}
               <div className={`flex ${mine ? 'justify-start' : 'justify-end'}`}>
                 <div data-chat-message={m.id} className={`min-w-0 max-w-[90%] sm:max-w-[min(78%,65ch)] rounded-xl px-3 py-2 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'} ${m.id === focusMessageId ? 'outline-2 outline-blue-600 outline-offset-2' : ''}`}>
                   {!mine && thread.kind !== 'dm' && <p className={'text-2xs font-bold ' + (m.isUrgent ? 'text-red-900' : 'text-slate-600')}>{m.userName}</p>}
+                  {m.removedAt ? <p className="text-sm italic">حُذفت الرسالة</p> : <>
                   {m.isUrgent && <span className={`inline-block px-1.5 py-0.5 rounded text-3xs font-bold ${mine ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>عاجل</span>}
                   {isChatSticker(m.stickerId) && <StickerArt id={m.stickerId} />}
                   {m.text && <p dir="auto" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere] leading-6">
@@ -455,8 +457,11 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       </a>
                     )
                   )}
+                  </>}
                   <div className="flex flex-wrap items-center gap-x-0.5">
                     <p className={`text-2xs tabular-nums ${mine ? 'text-white' : 'text-slate-500'}`}>{timeOnly(m.timestamp)}</p>
+                    {!m.removedAt && m.editedAt && <span title={timeOnly(m.editedAt)} className={'ms-1 text-2xs ' + (mine ? 'text-white' : 'text-slate-600')}>معدّلة</span>}
+                    {!m.removedAt && <>
                     {mine && <span className="inline-flex text-white" role="img"
                       title={sendingLocal ? 'بانتظار المزامنة' : 'وصلت إلى خادم مدار'}
                       aria-label={sendingLocal ? 'بانتظار المزامنة' : 'وصلت إلى خادم مدار'}>
@@ -492,6 +497,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       onOpenLink('/tasks');
                     }}><CheckSquare size={16} aria-hidden="true" /></button>}
                     {!sendingLocal && <MessageReactions message={m} channel={thread.channel} userId={me} own={mine} />}
+                    </>}
                   </div>
                 </div>
               </div>
@@ -499,7 +505,13 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           );
         })}
       </div>
-      {actionMessage && <MessageActionsDialog key={actionMessage.id} message={actionMessage} user={currentUser} onClose={() => setActionMessage(undefined)} onNavigate={onOpenLink} />}
+      {activeActionMessage && <MessageActionsDialog key={activeActionMessage.id} message={activeActionMessage} user={currentUser}
+        policy={messageChangeMinutes(apiService.getSettings().messageChangeMinutes)} onClose={() => setActionMessage(undefined)} onNavigate={onOpenLink}
+        onChanged={updated => {
+          setOlder(previous => previous.map(message => message.id === updated.id ? updated : message));
+          entry.adoptMessage(updated);
+          void dataStore.pull();
+        }} />}
       {!atLatest && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 self-center px-4 text-xs font-bold text-blue-700 hover:underline" onClick={() => {
         if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
         setAtLatest(true);

@@ -64,12 +64,12 @@ export function providerConnectionCheckStatus(db: NewsroomDatabase, config: AppC
   };
 }
 
-export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppConfig, provider: AiProvider) {
+export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppConfig, provider: AiProvider, resolveConfig = () => config) {
   const router = Router();
   const path = '/api/v1/admin/ai/providers/' + provider + '/check';
   const profileId = config.aiCopilotVaultProfiles[provider];
-  const policy = providerProbePolicy(config, provider);
-  const managed = () => policy.enabled && (!!profileId || hasAiVaultSelection(db,provider,'provider-check'));
+  const currentPolicy = () => providerProbePolicy(resolveConfig(), provider);
+  const managed = (policy = currentPolicy()) => policy.enabled && (!!profileId || hasAiVaultSelection(db,provider,'provider-check'));
   const proofKey = randomBytes(32);
   const consumed = new Map<string, number>();
   const guard: RequestHandler[] = [
@@ -96,7 +96,7 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
     });
   }
 
-  function sign(actor: AuthContext, pin: CopilotVaultPin, nonce: string, expiresAt: number) {
+  function sign(actor: AuthContext, pin: CopilotVaultPin, nonce: string, expiresAt: number, policy: ReturnType<typeof providerProbePolicy>) {
     return createHmac('sha256', proofKey).update(JSON.stringify([
       'madar-vault-provider-probe-v1', provider, policy.capability, actor.sessionId, actor.user.id, actor.user.role,
       actor.user.stationId ?? null, actor.user.departmentId ?? null,
@@ -107,7 +107,8 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
   router.post(path + '-review', ...guard, limiter(provider + '-connection-check-review', 12), (req, res) => {
     const initial = req.auth!;
     if (!trustedBody(req) || !empty.safeParse(req.body).success) return fail(res, 'AI_PROVIDER_CHECK_INVALID');
-    if (!managed() || !policy.canProbe) return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
+    const policy = currentPolicy();
+    if (!managed(policy) || !policy.canProbe) return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
     try {
       const { actor, pin } = readCurrent(initial);
       if (!actor) return fail(res, 'FORBIDDEN');
@@ -117,7 +118,7 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
       return res.json({ success: true, data: {
         provider, capability: policy.capability, ...(policy.model && { model: policy.model }),
         profile: { id: pin.profileId, revision: pin.credentialRevision },
-        review: { nonce, expiresAt, proof: sign(actor, pin, nonce, expiresAt) },
+        review: { nonce, expiresAt, proof: sign(actor, pin, nonce, expiresAt, policy) },
       } });
     } catch {
       return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');
@@ -131,13 +132,18 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
       ? 'AI_PROVIDER_CHECK_REVIEW_REQUIRED' : 'AI_PROVIDER_CHECK_INVALID');
     next();
   }, limiter(provider + '-connection-check', 8), async (req, res) => {
-    if (!managed()) {
-      const check = provider === 'openai' ? await checkOpenAiConnection(config) :
+    const activeConfig = resolveConfig();
+    const policy = providerProbePolicy(activeConfig, provider);
+    if (!managed(policy)) {
+      if (!empty.safeParse(req.body).success) return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
+      const check = provider === 'openai' ? await checkOpenAiConnection(activeConfig) :
         disabledProviderProbe(provider, policy.capability, policy.enabled);
       return res.json({ success: true, check });
     }
     const initial = req.auth!;
-    const { review } = confirmation.parse(req.body);
+    const confirmed = confirmation.safeParse(req.body);
+    if (!confirmed.success) return fail(res, 'AI_PROVIDER_CHECK_REVIEW_REQUIRED');
+    const { review } = confirmed.data;
     try {
       const { actor, pin } = readCurrent(initial);
       if (!actor) return fail(res, 'FORBIDDEN');
@@ -148,14 +154,15 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
       if (review.expiresAt <= now || review.expiresAt > now + reviewTtl || consumed.has(review.proof)) {
         return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
       }
-      const expected = sign(actor, pin, review.nonce, review.expiresAt);
+      const expected = sign(actor, pin, review.nonce, review.expiresAt, policy);
       if (!timingSafeEqual(Buffer.from(review.proof, 'hex'), Buffer.from(expected, 'hex'))) {
         return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
       }
       consumed.set(review.proof, review.expiresAt);
       let expired = false;
       const lookup = dispatchVaultLookup(db, provider, pin, () => {
-        if (Date.now() >= review.expiresAt) { expired = true; return; }
+        const freshPolicy = currentPolicy();
+        if (Date.now() >= review.expiresAt || !freshPolicy.enabled || freshPolicy.model !== policy.model) { expired = true; return; }
         return currentAdmin(initial, true);
       }, policy.lookup);
       if (expired || lookup.kind === 'stale') return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
@@ -167,7 +174,8 @@ export function providerConnectionCheckRouter(db: NewsroomDatabase, config: AppC
         actor: currentAdmin(initial, true), pin: matchesCopilotVaultPin(db, pin),
       }));
       if (!latest.actor) return fail(res, 'FORBIDDEN');
-      if (!latest.pin) return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
+      const freshPolicy = currentPolicy();
+      if (!latest.pin || !freshPolicy.enabled || freshPolicy.model !== policy.model) return fail(res, 'AI_PROVIDER_CHECK_REVIEW_INVALID');
       return res.json({ success: true, check });
     } catch {
       return fail(res, 'AI_PROVIDER_CHECK_UNAVAILABLE');

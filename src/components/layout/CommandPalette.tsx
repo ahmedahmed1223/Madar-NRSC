@@ -12,7 +12,7 @@ import { useRecentTaskAccess } from '../../hooks/useRecentTaskAccess';
 import { RbacService } from '../../services/rbacService';
 import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentItems';
 import { currentRecentTitle } from '../../services/recentRecordAccess';
-import { matchScreens, QUICK_SCREENS, SHORTCUT_LIMIT, type RecentEntry, type RecentKind, visibleRecent } from '../../shared/commandPalette';
+import { QUICK_SCREENS, SHORTCUT_LIMIT, type RecentEntry, type RecentKind, visibleRecent } from '../../shared/commandPalette';
 import { NAV_SECTIONS, sectionOfScreen, sectionOrderFor } from '../../shared/navigation';
 import { commandShortcutScopeKey, loadCommandShortcuts, saveCommandShortcuts } from '../../services/commandShortcuts';
 import { matchesQuery } from '../../shared/search';
@@ -224,7 +224,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (canOpen('tasks') && currentUser && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission)) && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser)) && matchesQuery(searchTerm, 'مهمة عمل جديدة', 'انشاء إسناد تكليف')) actions.push({ key: 'a-new-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة عمل جديدة', open: run(() => onOpenLink('/tasks/new')) });
       if (canOpen('work-calendar') && matchesQuery(searchTerm, 'تقويم العمل', 'موعد يوم أسبوع شهر')) actions.push({ key: 'a-calendar', group: ACTIONS_GROUP, icon: CheckSquare, title: 'فتح تقويم العمل', open: run(() => onOpenLink('/work-calendar')) });
     }
-    const allowedScreens = onNavigate ? matchScreens(searchTerm, can).filter((screen) => canOpen(screen.nav)) : [];
+    const allowedScreens = onNavigate
+      ? QUICK_SCREENS.filter(screen => canOpen(screen.nav) && matchesQuery(searchTerm, screen.label, screen.keywords))
+      : [];
     const screenById = new Map(allowedScreens.map(screen => [screen.nav, screen]));
     const shortcutIds = shortcutKey && shortcuts.owner === shortcutKey && !searchTerm.trim() ? shortcuts.ids : [];
     const screens: Result[] = [];
@@ -336,7 +338,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const taskSearchPending = showsTaskResults && typedTasks.pending;
   const taskSearchUnavailable = !searchUpdating && showsTaskResults && typedTasks.unavailable;
   const selectedScreen = visibleResults[active];
-  const pinOptions = showShortcutManager && currentUser ? matchScreens('', permission => RbacService.hasPermission(currentUser, permission))
+  const pinOptions = showShortcutManager && currentUser ? QUICK_SCREENS
     .filter(screen => RbacService.canOpenScreen(currentUser, screen.nav)) : [];
   const managedScreen = pinOptions.find(screen => screen.nav === managedNav) || pinOptions[0];
   const shortcutIds = shortcutKey && shortcuts.owner === shortcutKey ? shortcuts.ids : [];

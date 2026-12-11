@@ -31,7 +31,7 @@ function readLastSeen(userId: string): string {
 
 /**
  * Newsroom chat shared by every signed-in user (stored on the server, delivered live).
- * Messages are append-only; the server stamps author and time.
+ * The server stamps the author and time, including changes made in the full messaging workspace.
  */
 export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
   currentUser,
@@ -234,9 +234,11 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
                   </div>
                   <span className="font-mono text-slate-600">
                     {msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' }) : '...'}
+                    {!msg.removedAt && msg.editedAt && <span className="ms-1">معدّلة</span>}
                   </span>
                 </div>
 
+                {msg.removedAt ? <p className="text-sm italic">حُذفت الرسالة</p> : <>
                 {msg.text && <p className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>}
                 {msg.ref && (
                   <button
@@ -267,6 +269,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
                     </a>
                   )
                 )}
+                </>}
               </div>
             ))}
           </div>

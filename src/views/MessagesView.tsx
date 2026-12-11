@@ -44,7 +44,7 @@ interface MessagesViewProps {
 }
 
 const INPUT = 'w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm text-slate-900';
-const preview = (m?: ChatMessage) => (!m ? '' : m.text || chatStickerLabel(m.stickerId) || (m.attachments?.length ? `مرفق: ${m.attachments[0].name}` : m.ref ? m.ref.title : ''));
+const preview = (m?: ChatMessage) => (!m ? '' : m.removedAt ? 'رسالة محذوفة' : m.text || chatStickerLabel(m.stickerId) || (m.attachments?.length ? `مرفق: ${m.attachments[0].name}` : m.ref ? m.ref.title : ''));
 
 /** Messaging: direct conversations, groups, and the open channels of the newsroom, stations and departments. */
 export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, channel: focus, onChannel, onOpenLink }) => {

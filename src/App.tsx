@@ -11,6 +11,11 @@ import { confirmDialog, confirmNamedChanges } from './services/dialogs';
 import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
+import { WorkspaceRecordTabs } from './components/layout/WorkspaceRecordTabs';
+import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
+import { isWorkspaceRecord, workspaceRecordKey, type WorkspaceRecord } from './services/workspaceRecords';
+import { newsDraftKey } from './shared/newsDraftKey';
+import type { WorkspaceNewsEditor } from './views/NewsEditorView';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
 import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
@@ -147,6 +152,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [currentUser, setCurrentUser] = useState<User>(() => apiService.getCurrentUser());
   useChatPresenceHeartbeat(currentUser?.id, RbacService.canOpenScreen(currentUser, 'messages'));
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [mobileWorkspaceTabsOpen, setMobileWorkspaceTabsOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   // Shared across all workstations and enforced by the server.
@@ -207,6 +213,18 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [workspaceDraftId, setWorkspaceDraftId] = useState<string>();
   const [, refreshWorkspaceDrafts] = useState(0);
   const draftDatabase = dataStore.workspaceDatabase(currentUser.id);
+  const workspaceScope = dataStore.workspaceEntryScope(currentUser.id);
+  const workspace = useWorkspaceRecords(currentUser.id, draftDatabase);
+  const recordEditor = useRef<WorkspaceNewsEditor>(null);
+  const selectedNewsScope = useRef<string | null>(null);
+  const [taskWorkspaceId, setTaskWorkspaceId] = useState<string | null>(null);
+  const taskWorkspaceCloser = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (activeNav !== 'tasks') {
+      setTaskWorkspaceId(null);
+      taskWorkspaceCloser.current = undefined;
+    }
+  }, [activeNav]);
   const keyboard = usePersonalKeyboard(currentUser.id, draftDatabase);
   const canUseNewsWorkspace = RbacService.canOpenScreen(currentUser, 'news-editor') &&
     RbacService.hasPermission(currentUser, 'news.create');
@@ -373,7 +391,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     const owner = editorOwnerRef.current;
     const result = await persistNews(newsData);
     if (result.state !== 'saved') return null;
-    if (editorOwnerRef.current === owner) setSelectedNewsItem(result.item);
+    if (editorOwnerRef.current === owner) {
+      selectedNewsScope.current = workspaceScope;
+      setSelectedNewsItem(result.item);
+    }
     return result.item;
   };
   const handleWorkspaceSave = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }): Promise<NewsSaveResult> => {
@@ -471,11 +492,22 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const openLink = (nav: string) => {
     const route = parsePath(nav);
     const { view, id } = route;
+    const sameNews = view === 'news' && id === selectedNewsItem?.id;
+    if (!sameNews && recordEditor.current && !recordEditor.current.prepareSwitch()) {
+      if (!sameScreenAddress(browserAddress(), routePathRef.current)) {
+        writeBrowserHistory('replace', { nrcsRoute: routePathRef.current }, routePathRef.current);
+      }
+      return;
+    }
+    workspace.cancelOpen();
     const userSessionsTarget = view === 'users' && id === 'sessions' && RbacService.canViewUserSessions(currentUser);
     // Confirm before changing selected-record context, which can remount a page.
     if (permissionDirty.current && (view !== activeNavRef.current || userSessionsTarget)) {
       confirmPermissionNavigation(() => openLinkRef.current(nav));
       return;
+    }
+    if (activeNavRef.current === 'tasks' && view === 'tasks' && taskWorkspaceId && id !== taskWorkspaceId) {
+      taskWorkspaceCloser.current?.();
     }
     setQueueRoute(route.workQueue ? { view, queue: route.workQueue } : undefined);
     setFocusId(view === 'users' ? (userSessionsTarget ? 'sessions' : null) : id);
@@ -625,17 +657,21 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
 
   const handleEditNewsClick = (itemOrId: NewsItem | string, reviewing = false) => {
-    if (activeNav !== 'news-editor') setNewsReturnDesk(activeNav === 'breaking' ? 'breaking' : 'news');
-    if (!reviewing) setReviewQueueIds([]);
-    // The list may not be in state yet when a deep link opens the story at start-up.
-    const found = typeof itemOrId === 'string' ? newsList.find((n) => n.id === itemOrId) || apiService.getNews().find((n) => n.id === itemOrId) : itemOrId;
-    if (!found) {
+    const targetId = typeof itemOrId === 'string' ? itemOrId : itemOrId.id;
+    if (activeNav === 'news-editor' && targetId === selectedNewsItem?.id && selectedNewsScope.current === workspaceScope) return;
+    if (recordEditor.current && !recordEditor.current.prepareSwitch()) return;
+    // Always recheck the current account's cache, including links opened before the list mounts.
+    const found = apiService.getNewsById(targetId);
+    if (!found || !RbacService.canOpenScreen(currentUser, 'news-editor')) {
       addToast({ type: 'warning', title: 'الخبر غير متاح', message: 'ربما حُذف الخبر أو لا تملك صلاحية الوصول إليه' });
       return;
     }
     setWorkspaceDraftId(undefined);
     setNewNewsStoryId(null);
+    if (activeNav !== 'news-editor') setNewsReturnDesk(activeNav === 'breaking' ? 'breaking' : 'news');
+    if (!reviewing) setReviewQueueIds([]);
     setNewsSeed(null);
+    selectedNewsScope.current = workspaceScope;
     setSelectedNewsItem(found);
     setActiveNav('news-editor');
   };
@@ -865,7 +901,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
 
   // The editor always receives the latest server copy of the selected story.
-  const editorNewsItem = selectedNewsItem?.id ? newsList.find((n) => n.id === selectedNewsItem.id) || selectedNewsItem : selectedNewsItem;
+  const editorNewsItem = selectedNewsItem && workspaceScope && selectedNewsScope.current === workspaceScope
+    ? apiService.getNewsById(selectedNewsItem.id) ?? null : null;
+  const editorRecordAllowed = !selectedNewsItem || !!editorNewsItem;
   const reviewIndex = reviewQueueIds.indexOf(editorNewsItem?.id || '');
   const nextReviewId = [...reviewQueueIds.slice(reviewIndex + 1), ...reviewQueueIds.slice(0, Math.max(0, reviewIndex))].find(id => id !== editorNewsItem?.id && newsList.some(n => n.id === id && n.status === 'UNDER_REVIEW'));
 
@@ -958,7 +996,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
   const routeItemTitle =
     activeNav === 'news-editor'
-      ? selectedNewsItem?.title || 'خبر جديد'
+      ? editorNewsItem?.title || (!selectedNewsItem ? 'خبر جديد' : null)
       : activeNav === 'episode-workspace'
         ? activeEpisode?.title
         : activeNav === 'program-detail'
@@ -994,6 +1032,88 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (!recentAuthorized || !recentKind || !recentId || dataStore.workspaceDatabase(currentUser.id) !== draftDatabase) return;
     rememberRecent({ userId: currentUser.id, databaseId: draftDatabase }, { kind: recentKind, id: recentId });
   }, [recentAuthorized, recentKind, recentId, currentUser.id, draftDatabase]);
+
+  const activeRecord: WorkspaceRecord | undefined =
+    activeNav === 'news-editor' && editorNewsItem ? { kind: 'news', id: editorNewsItem.id }
+      : activeNav === 'tasks' && (taskWorkspaceId || focusId) ? { kind: 'task', id: (taskWorkspaceId || focusId)! } : undefined;
+  const activeRecordKey = activeRecord && workspaceRecordKey(activeRecord);
+  const canOpenWorkspaceNews = RbacService.canOpenScreen(currentUser, 'news') && RbacService.canOpenScreen(currentUser, 'news-editor');
+  const canOpenWorkspaceTasks = RbacService.canOpenScreen(currentUser, 'tasks');
+  const showWorkspaceTabs = (canOpenWorkspaceNews || canOpenWorkspaceTasks) &&
+    !['on-air', 'studio-screen', 'wallboard'].includes(activeNav);
+  const canOpenWorkspaceRecord = ({ kind }: WorkspaceRecord) => kind === 'news' ? canOpenWorkspaceNews : canOpenWorkspaceTasks;
+  const hasRecordDraft = (ref: WorkspaceRecord) => {
+    if (ref.kind !== 'news' || !draftDatabase) return false;
+    try { return !!localStorage.getItem(newsDraftKey(currentUser.id, ref.id, undefined, draftDatabase)); } catch { return false; }
+  };
+  const visibleWorkspaceRecords = workspace.records.flatMap(ref => {
+    const title = canOpenWorkspaceRecord(ref) && workspace.names?.get(workspaceRecordKey(ref));
+    return title ? [{ ...ref, title, draft: hasRecordDraft(ref) }] : [];
+  });
+  const rememberWorkspaceTask = (id: string | null, close?: () => void) => {
+    setTaskWorkspaceId(id);
+    taskWorkspaceCloser.current = close;
+    if (id && currentRecentTitle({ kind: 'task', id }, currentUser, draftDatabase) !== null) {
+      workspace.remember({ kind: 'task', id });
+    }
+  };
+  useEffect(() => {
+    if (screenAllowed && recentAuthorized && isWorkspaceRecord(recentRoute)) workspace.remember(recentRoute);
+    // The exact authorized route is the event, rather than the other tabs' refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenAllowed, recentAuthorized, recentKind, recentId, workspaceScope]);
+
+  const toggleMobileWorkspaceTabs = () => {
+    const next = !mobileWorkspaceTabsOpen;
+    setMobileWorkspaceTabsOpen(next);
+    requestAnimationFrame(() => {
+      const trigger = document.getElementById('workspace-tabs-open');
+      const target = next ? document.getElementById('workspace-records')
+        : trigger?.getClientRects().length ? trigger : document.getElementById('workspace-account-button');
+      target?.focus();
+    });
+  };
+  const activateWorkspaceRecord = async (ref: WorkspaceRecord) => {
+    if (!canOpenWorkspaceRecord(ref) || activeRecordKey === workspaceRecordKey(ref)) return;
+    if (recordEditor.current && !recordEditor.current.prepareSwitch()) return;
+    const currentRoute = routePathRef.current;
+    const path = `/${ref.kind === 'news' ? 'news' : 'tasks'}/${encodeURIComponent(ref.id)}`;
+    const result = await workspace.open(ref, () => routePathRef.current === currentRoute, () => {
+      setMobileWorkspaceTabsOpen(false);
+      openLinkRef.current(path);
+    });
+    if (result === 'unavailable') {
+      workspace.close(ref);
+      addToast({ type: 'warning', title: 'السجل غير متاح الآن', message: 'قد يكون حُذف أو تغيّرت صلاحية الوصول إليه.' });
+    } else if (result === 'unverified') {
+      addToast({ type: 'warning', title: 'تعذّر التحقق من التبويب', message: 'تحقق من الاتصال وحاول مجددًا.' });
+    }
+  };
+  const closeWorkspaceRecord = async (ref: WorkspaceRecord) => {
+    if (activeRecordKey === workspaceRecordKey(ref)) {
+      const route = routePathRef.current;
+      const finish = () => {
+        if (routePathRef.current !== route || !workspace.close(ref)) return;
+        if (ref.kind === 'news') {
+          setSelectedNewsItem(null);
+          setActiveNav(newsReturnDesk);
+        } else {
+          taskWorkspaceCloser.current?.();
+          setTaskWorkspaceId(null);
+          setFocusId(null);
+        }
+      };
+      if (ref.kind === 'news') recordEditor.current?.requestClose(finish);
+      else finish();
+    } else {
+      if (hasRecordDraft(ref) && !await confirmDialog({
+        title: 'تبويب فيه مسودة محلية',
+        message: 'ستبقى التعديلات على هذا الجهاز. يمكنك استعادتها من محرر الخبر عند فتحه مجددًا.',
+        confirmLabel: 'إغلاق التبويب والاحتفاظ بالمسودة', cancelLabel: 'البقاء', focusCancel: true,
+      })) return;
+      workspace.close(ref);
+    }
+  };
 
   if (activeNav === 'wallboard' && screenAllowed) {
     return <ViewErrorBoundary key={activeNav}><Suspense fallback={<p role="status">جارٍ تحميل شاشة غرفة الأخبار…</p>}><WallboardView /></Suspense></ViewErrorBoundary>;
@@ -1079,8 +1199,18 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             onCreateTask={() => openCreate('tasks')}
             onCreateCard={() => openCreate('cards')}
             notesSlotRef={setNotesToolbarSlot}
+            mobileWorkspaceTabsOpen={mobileWorkspaceTabsOpen}
+            onToggleWorkspaceTabs={showWorkspaceTabs ? toggleMobileWorkspaceTabs : undefined}
           />
 
+          {showWorkspaceTabs && <WorkspaceRecordTabs
+            records={visibleWorkspaceRecords} active={activeRecordKey}
+            mobileOpen={mobileWorkspaceTabsOpen} onToggleMobile={toggleMobileWorkspaceTabs}
+            checking={workspace.records.length > 0 && !workspace.names && dataStore.syncState().browserOnline}
+            onOpen={ref => void activateWorkspaceRecord(ref)} onClose={ref => void closeWorkspaceRecord(ref)}
+            onNews={canOpenWorkspaceNews && activeNav !== 'news' ? () => openLink('/news') : undefined}
+            onTasks={canOpenWorkspaceTasks && activeNav !== 'tasks' ? () => openLink('/tasks') : undefined}
+          />}
           {/* Dynamic Page Views */}
           {storageWarning && (
             <div role="alert" className="mx-4 sm:mx-6 mt-3 p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold leading-relaxed">
@@ -1265,10 +1395,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={'news-archive:' + editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
             {activeNav === 'news-editor' && !workspaceDraftAllowed && <p role="status" className="text-sm text-slate-700">هذه المسودة غير متاحة في الحساب أو قاعدة البيانات الحالية.</p>}
-            {activeNav === 'news-editor' && workspaceDraftAllowed && (
+            {activeNav === 'news-editor' && !editorRecordAllowed && <p role="status" className="text-sm text-slate-700">الخبر غير متاح في سياق العمل الحالي.</p>}
+            {activeNav === 'news-editor' && workspaceDraftAllowed && editorRecordAllowed && (
               <EditorialArchivePanel key={editorOwner} available={RbacService.canOpenScreen(currentUser, 'media-archive')}>
               <NewsEditorView
-                key={JSON.stringify([currentUser.id, editorKey])}
+                key={editorOwner}
+                recordWorkspace={editorNewsItem ? recordEditor : undefined}
+                recordDatabaseId={draftDatabase ?? undefined}
                 workspaceDraftId={workspaceDraftId}
                 onWorkspaceSave={workspaceDraftId ? handleWorkspaceSave : undefined}
                 onWorkspaceCommit={(saved, { stay }) => {
@@ -1276,6 +1409,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   forgetWorkspaceDraft(workspaceDraftId);
                   if (editorOwnerRef.current === editorOwner) {
                     setWorkspaceDraftId(undefined);
+                    selectedNewsScope.current = workspaceScope;
                     setSelectedNewsItem(saved);
                     if (!stay) setActiveNav(newsReturnDesk);
                   }
@@ -1415,6 +1549,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 onSaveTask={handleSaveTask}
                 onDeleteTask={handleDeleteTask}
+                onWorkspaceTaskOpen={rememberWorkspaceTask}
                 onOpenLink={openLink}
                 openNewRequest={createTarget === 'tasks'}
                 onOpenNewHandled={clearCreateTarget}

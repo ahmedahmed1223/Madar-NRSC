@@ -271,6 +271,7 @@ export class SyncService {
   }
 
   private canPageCollection(auth: AuthContext, collection: CollectionName): boolean {
+    if (collection === 'news') return moduleAllowed(auth, 'news') && auth.can('news.view');
     if (collection === 'guests') return auth.can('guests.view') || auth.can('guests.manage');
     if (collection === 'tasks') return moduleAllowed(auth, 'tasks') && (auth.can('tasks.view') || auth.can('tasks.create_assign') || !!auth.departmentTaskMembers?.());
     if (collection === 'productionCards') return moduleAllowed(auth, 'assignments') && (auth.can('cards.view') || auth.can('cards.work') || auth.can('cards.manage'));
@@ -538,7 +539,7 @@ export class SyncService {
 
   /** Exact-reference reads do not advance the list cursor and use canonical visibility/redaction. */
   collectionReferences(auth: AuthContext, collection: CollectionName, ids: string[]) {
-    if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) || !this.canPageCollection(auth, collection)) return null;
+    if ((!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && collection !== 'news') || !this.canPageCollection(auth, collection)) return null;
     const unique = [...new Set(ids)].filter(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)).slice(0, 200);
     return unique.flatMap(id => {
       const row = this.db.getRow(collection, id);

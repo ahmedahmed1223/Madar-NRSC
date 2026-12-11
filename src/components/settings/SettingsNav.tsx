@@ -29,8 +29,8 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
   { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', icon: Settings },
   { id: 'cg', group: 'system', label: 'إدارة الجرافيك', hint: 'اتصال محطات الجرافيك ورمز API واختبار الاتصال وإتاحة البث', icon: Tv },
-  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الخادم والأمان والنسخ الاحتياطي', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج', icon: Settings },
-  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي', icon: Cloud },
+  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الأمان والنسخ الاحتياطي والمراسلات وخدمات الذكاء الاصطناعي', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج إعدادات خدمة الذكاء الاصطناعي سياسة المراسلات تعديل حذف الرسائل OpenAI Gemini OpenRouter', icon: Settings },
+  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي AQ Tasks ربط اكيو تاسكس الأرشيف MediaDB مشهد', icon: Cloud },
   { id: 'data', group: 'system', label: 'البيانات', hint: 'التصدير والاستعادة والبيانات التجريبية', icon: HardDrive },
   { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر وحجم الخط وتقليل الحركة', keywords: 'الوضع الليلي النهاري الألوان تكبير النص', icon: Palette },
 ];

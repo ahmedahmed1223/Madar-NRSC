@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pencil, Plus, RefreshCw, SkipForward, Trash2, Undo2 } from 'lucide-react';
+import { Fragment } from 'react';
+import { ListPlus, Pencil, Plus, RefreshCw, SkipForward, Trash2, Undo2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiFetch } from '../../services/http';
 import { CgBulkSelection, cgPartialDeletion, confirmCgDeletion, readCgSelectionPages, updateCgSelection, useCgRowSelection } from './CgBulkSelection';
@@ -13,11 +14,11 @@ import { bulletinMediaError, bulletinPhotoAccept, checkBulletinPhoto } from './c
 export interface BulletinRow { id: string; values: Record<string, string>; media: string[]; skipped: boolean }
 export interface Bulletin {
   id: string; name: string; design: string; revision: number; page: number; pageCount: number; total: number; onAir: boolean;
-  fields: CgField[]; rows: BulletinRow[]; playbackSupported: boolean; headlinePaste: boolean; canUploadPhoto: boolean; photoFields?: string[]; imageField?: string | null;
+  fields: CgField[]; rows: BulletinRow[]; canInsert?: boolean; canInsertPhoto?: boolean; playbackSupported: boolean; headlinePaste: boolean; canUploadPhoto: boolean; photoFields?: string[]; imageField?: string | null;
   timing?: { delayFrames: number; introExtraFrames: number; lastRowFrames: number; syncToLoop: boolean };
 }
 type Designs = { designs: { key: string; label: string }[] };
-type RowEdit = { revision: number; rowId?: string; values: Record<string, string> };
+type RowEdit = { revision: number; rowId?: string; beforeRowId?: string; beforeRank?: number; values: Record<string, string> };
 type NameMode = 'create' | 'copy' | 'rename' | 'design';
 const iconAction = ' inline-flex items-center justify-center gap-1.5';
 
@@ -70,6 +71,11 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
     }
     record.adopt(saved);
     if (saved.page !== page) setPage(saved.page);
+  };
+  const confirmInsertion = (saved: Bulletin, revision: number, previousTotal: number) => {
+    if (!Number.isInteger(saved?.revision) || saved.revision <= revision || saved.total !== previousTotal + 1) {
+      throw new Error('تعذّر تأكيد موضع الصف. حدّث الموجز وتحقّق من صفوفه قبل إعادة المحاولة.');
+    }
   };
   const pendingEdit = Boolean(rowEdit || nameMode);
   const rowSelection = useCgRowSelection<string>(bulletin?.revision);
@@ -133,10 +139,18 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
       await record.refresh();
     }
   });
+  const openRow = (before?: { id: string; rank: number }) => {
+    if (!bulletin) return;
+    setPhotoField(bulletin.photoFields?.[0] ?? '');
+    command.clearError();
+    setRowEdit({ revision: bulletin.revision, values: {}, beforeRowId: before?.id, beforeRank: before?.rank });
+  };
+  const anchorVisible = Boolean(rowEdit?.beforeRowId && bulletin?.rows.some(row => row.id === rowEdit.beforeRowId));
   const closeRow = () => { setRowEdit(null); command.clearError(); };
-  const editor = bulletin && rowEdit && <CgEditorForm title={rowEdit.rowId ? 'تعديل صف الموجز' : 'إضافة صف للموجز'} onSubmit={event => {
+  const editor = bulletin && rowEdit && <CgEditorForm title={rowEdit.rowId ? 'تعديل صف الموجز' : rowEdit.beforeRowId ? 'إدراج قبل صف الموجز ' + rowEdit.beforeRank : 'إضافة صف للموجز'} onSubmit={event => {
         event.preventDefault();
-        if (!canEdit || bulletin.onAir || record.error || rowEdit.revision !== bulletin.revision || command.busy) return;
+        if (!canEdit || bulletin.onAir || record.error || rowEdit.revision !== bulletin.revision || command.busy ||
+          (rowEdit.beforeRowId && (!bulletin.canInsert || !anchorVisible))) return;
         const image = new FormData(event.currentTarget).get('bulletin-image');
         if (!rowEdit.rowId && image instanceof File && image.name) {
           void command.run(async () => {
@@ -147,7 +161,13 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
               body.set('image', image);
               body.set('values', JSON.stringify(rowEdit.values));
               const query = new URLSearchParams({ id, revision: String(rowEdit.revision), field: photoField });
-              const saved = await cgCommand<Bulletin>(station.id, '/bulletins/photo-row?' + query, body);
+              if (rowEdit.beforeRowId) {
+                if (!bulletin.canInsertPhoto) throw new Error('حدّث الجسر لإدراج صف مصوّر في هذا الموضع.');
+                query.set('beforeRowId', rowEdit.beforeRowId);
+              }
+              const path = rowEdit.beforeRowId ? '/bulletins/photo-row/insert?' : '/bulletins/photo-row?';
+              const saved = await cgCommand<Bulletin>(station.id, path + query, body);
+              if (rowEdit.beforeRowId) confirmInsertion(saved, rowEdit.revision, bulletin.total);
               adoptBulletin(saved);
               setRowEdit(null);
             } catch (error) {
@@ -156,13 +176,23 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
             }
           });
         } else {
-          void edit({ action: rowEdit.rowId ? 'update' : 'add', rowId: rowEdit.rowId, values: rowEdit.values, revision: rowEdit.revision }, () => setRowEdit(null));
+          if (rowEdit.beforeRowId) {
+            void command.run(async () => {
+              try {
+                const saved = await cgCommand<Bulletin>(station.id, '/bulletins/editor', { action: 'insert', id, page,
+                  rowId: rowEdit.beforeRowId, values: rowEdit.values, revision: rowEdit.revision });
+                confirmInsertion(saved, rowEdit.revision, bulletin.total);
+                adoptBulletin(saved);
+                setRowEdit(null);
+              } catch (error) { await record.refresh(); throw error; }
+            });
+          } else void edit({ action: rowEdit.rowId ? 'update' : 'add', rowId: rowEdit.rowId, values: rowEdit.values, revision: rowEdit.revision }, () => setRowEdit(null));
         }
       }}>
         <fieldset disabled={command.busy}>
           <CgFields bulletin fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
         </fieldset>
-        {!rowEdit.rowId && bulletin.canUploadPhoto && !!bulletin.photoFields?.length && <fieldset className="grid gap-2 border-t border-slate-200 pt-3" disabled={command.busy}>
+        {!rowEdit.rowId && (!rowEdit.beforeRowId || bulletin.canInsertPhoto) && bulletin.canUploadPhoto && !!bulletin.photoFields?.length && <fieldset className="grid gap-2 border-t border-slate-200 pt-3" disabled={command.busy}>
           <label className="grid gap-1">الصورة (اختياري)<input type="file" className={cgInput} name="bulletin-image" accept={bulletinPhotoAccept} /></label>
           {bulletin.photoFields.length > 1 && <label className="grid gap-1">حقل الصورة
             <select className={cgInput} value={photoField} onChange={event => setPhotoField(event.target.value)}>
@@ -173,14 +203,14 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
         <CgError error={command.error} />
         {rowEdit.revision !== bulletin.revision && <div className="space-y-2">
           <p role="alert">تغيّر الموجز. راجع نسخته الحالية قبل الحفظ.</p>
-          {!rowEdit.rowId && <button type="button" className={cgButton} disabled={command.busy} onClick={() => {
+          {!rowEdit.rowId && !rowEdit.beforeRowId && <button type="button" className={cgButton} disabled={command.busy} onClick={() => {
             command.clearError();
             setRowEdit({ ...rowEdit, revision: bulletin.revision });
           }}>استخدام النسخة الأحدث مع الاحتفاظ بالنص</button>}
         </div>}
         {command.busy && <p role="status">جارٍ حفظ الصف…</p>}
         <div className={cgRow}>
-          <button type="submit" className={cgPrimary} disabled={!canEdit || bulletin.onAir || Boolean(record.error) || command.busy || rowEdit.revision !== bulletin.revision}>حفظ الصف</button>
+          <button type="submit" className={cgPrimary} disabled={!canEdit || bulletin.onAir || Boolean(record.error) || command.busy || rowEdit.revision !== bulletin.revision || Boolean(rowEdit.beforeRowId && (!bulletin.canInsert || !anchorVisible))}>حفظ الصف</button>
           <button type="button" className={cgButton} disabled={command.busy} onClick={closeRow}>إلغاء</button>
         </div>
   </CgEditorForm>;
@@ -200,7 +230,7 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
     </section>
     {bulletin && <section className={cgPanel}>
       <CgTitle title="صفوف الموجز">
-        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => { setPhotoField(bulletin.photoFields?.[0] ?? ''); command.clearError(); setRowEdit({ revision: bulletin.revision, values: {} }); }}>إضافة صف</button>}
+        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => openRow()}>إضافة صف</button>}
       </CgTitle>
       {!rowEdit && <CgError error={command.error} />}
       {deleteNotice && <p role="status">{deleteNotice}</p>}
@@ -210,14 +240,16 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
         deleteDisabled={allSelected && !canAir}
         selectAll={bulletin.pageCount > 1 ? { label: 'تحديد كل صفوف الموجز (' + bulletin.total + ')', run: () => void selectAllRows() } : undefined}
         onDelete={() => void removeRows(rowSelection.selected, allSelected)} />}
-      {rowEdit && !rowEdit.rowId && editor}
+      {rowEdit && !rowEdit.rowId && (!rowEdit.beforeRowId || !anchorVisible) && editor}
       {bulletin.rows.length === 0 && <p>لا توجد صفوف في الموجز.</p>}
       {bulletin.rows.map((row, index) => {
         const rank = bulletin.page * 20 + index + 1;
         const disabled = rowsBlocked;
         const chosen = rowSelection.selected.includes(row.id);
         const write = (action: string) => void edit({ action, rowId: row.id, revision: bulletin.revision });
-        return <article key={row.id} className={'space-y-1.5 border-t border-slate-200 py-2' + (chosen ? ' bg-blue-50/60' : '')}>
+        return <Fragment key={row.id}>
+        {rowEdit?.beforeRowId === row.id && editor}
+        <article className={'space-y-1.5 border-t border-slate-200 py-2' + (chosen ? ' bg-blue-50/60' : '')}>
         <div className={cgRow + ' justify-between lg:flex-nowrap'}>
           <div className={cgRow}>
             {canEdit && <SelectionCheckbox label={'تحديد صف الموجز ' + rank} checked={chosen} disabled={disabled}
@@ -227,6 +259,9 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
           {canEdit && <div role="group" aria-label={'إجراءات الصف ' + rank} className={cgRow}>
             <CgIconButton icon={Pencil} label="تعديل الصف" disabled={disabled}
               aria-expanded={rowEdit?.rowId === row.id} onClick={() => { command.clearError(); setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values }); }} />
+            {bulletin.canInsert && <CgIconButton icon={ListPlus} label={'إدراج قبل صف الموجز ' + rank}
+              tooltip="إدراج صف قبله" disabled={disabled} aria-expanded={rowEdit?.beforeRowId === row.id}
+              onClick={() => openRow({ id: row.id, rank })} />}
             <CgReorderButtons label={'الصف ' + rank} canUp={rank > 1} canDown={rank < bulletin.total} disabled={disabled} onMove={write} />
             <CgIconButton icon={row.skipped ? Undo2 : SkipForward} label={row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
               disabled={disabled} onClick={() => write('skip')} />
@@ -241,7 +276,7 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
             disabled={disabled} canEdit={canEdit} refresh={record.refresh} onSaved={adoptBulletin} /></dd>}
         </div>)}</dl>
         {rowEdit?.rowId === row.id && editor}
-      </article>;
+      </article></Fragment>;
       })}
       <CgPager page={bulletin.page} count={bulletin.pageCount} disabled={pendingEdit || command.busy} onPage={setPage} />
     </section>}

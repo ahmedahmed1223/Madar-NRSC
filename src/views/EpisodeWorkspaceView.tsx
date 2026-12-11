@@ -306,13 +306,15 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   const [savingScript, setSavingScript] = useState(false);
   const [scriptSaveState, setScriptSaveState] = useState<SaveState>('idle');
   const savingScriptRef = useRef(false);
+  const canChangeScript = canEditEpisode && lock.status !== 'acquiring' && !savingScript;
+  const scriptFeedback = saveFeedback(savingScript, scriptSaveState, introScript !== loadedScriptRef.current);
   const handleSaveIntroScript = async () => {
-    if (savingScriptRef.current || !canEditEpisode || lock.status === 'acquiring') return;
+    if (savingScriptRef.current || !canChangeScript || !entryIsCurrent()) return;
     savingScriptRef.current = true;
     const savedText = introScript;
     setSavingScript(true);
     try {
-      if (await onSaveEpisode({ id: episode.id, introScript: savedText })) {
+      if (await onSaveEpisode({ id: episode.id, introScript: savedText }, entryIsCurrent)) {
         loadedScriptRef.current = savedText;
         scriptDraft.clearDraft();
         setScriptSaveState('saved');
@@ -684,7 +686,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
               {introScript && (
                 <button
                   type="button"
-                  disabled={!canEditEpisode || savingScript}
+                  disabled={!canChangeScript}
                   onClick={() => changeScript('')}
                   className="flex items-center gap-1 px-3 py-2 bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl text-xs font-bold transition-all"
                   title="مسح النص"
@@ -696,10 +698,9 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
             </div>
           </div>
 
-          <DraftStatus draft={scriptDraft} />
           <PronunciationPanel notes={matchingPronunciations(introScript, apiService.getPronunciationTerms())} />
           {canEditEpisode && undoScript !== null && (
-            <button type="button" disabled={savingScript} onClick={() => { setIntroScript(undoScript); setUndoScript(null); }}
+            <button type="button" disabled={!canChangeScript} onClick={() => { setIntroScript(undoScript); setUndoScript(null); }}
               className="min-h-11 px-3 text-sm text-blue-700 font-semibold">
               تراجع عن تعديل النص
             </button>
@@ -725,7 +726,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
               <button
                 key={preset.label}
                 type="button"
-                disabled={!canEditEpisode || savingScript}
+                disabled={!canChangeScript}
                 onClick={() => changeScript(introScript ? `${introScript}\n\n${preset.text}` : preset.text)}
                 title={`إضافة ${preset.label} إلى النص`}
                 className="text-2xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 px-2.5 py-1 rounded-lg transition-colors font-medium"
@@ -742,28 +743,39 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
             label="نص مقدمة الحلقة للمذيع"
             rows={10}
             value={introScript}
-            readOnly={!canEditEpisode || savingScript}
+            readOnly={!canChangeScript}
             onChange={(e) => setIntroScript(e.target.value)}
+            onKeyDown={event => {
+              if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.nativeEvent.isComposing || event.key.toLowerCase() !== 's') return;
+              event.preventDefault();
+              if (!event.repeat) void handleSaveIntroScript();
+            }}
             placeholder="أهلاً بكم مشاهدينا الكرام في حلقة جديدة ومباشرة من برنامج..."
-            className="p-4 bg-white border border-slate-300 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            className="min-h-0 p-4 bg-white border border-slate-300 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            footer={<div className="contents [[aria-modal=true]_&]:block [[aria-modal=true]_&]:shrink-0 [[aria-modal=true]_&]:space-y-1">
+              <div className="hidden [[aria-modal=true]_&]:block"><EditLeaseNotice lease={lock} /></div>
+              <DraftStatus draft={scriptDraft} />
+              <details className="hidden [[aria-modal=true]_&]:block text-xs text-slate-700">
+                <summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-700">مساعدة الكتابة</summary>
+                <p className="pb-2">اضغط <kbd dir="ltr">Esc</kbd> لإنهاء ملء الشاشة.
+                  {canEditEpisode && <> استخدم زر الحفظ أو <kbd dir="ltr">Ctrl+S</kbd> أو <kbd dir="ltr">⌘+S</kbd> أثناء الكتابة.</>}
+                </p>
+              </details>
+              {canEditEpisode && <FormSaveBar statusLabel="حالة حفظ السكريبت" status={scriptFeedback}
+                error={scriptSaveState === 'failed' && !savingScript ? scriptFeedback : undefined}>
+                <button type="button" onClick={handleSaveIntroScript} disabled={!canChangeScript}
+                  className="min-h-11 flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50">
+                  <Save className="w-4 h-4" />
+                  {savingScript ? 'جارٍ حفظ السكريبت...' : scriptSaveState === 'failed' ? 'إعادة محاولة حفظ السكريبت' : 'حفظ السكريبت'}
+                </button>
+              </FormSaveBar>}
+            </div>}
           />
 
           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-500">
             <span>الكلمات: <strong>{introScript.split(/\s+/).filter(Boolean).length}</strong></span>
             <span>الزمن التقديري للإلقاء: <strong>{Math.ceil(introScript.split(/\s+/).filter(Boolean).length / 2.5)} ثانية</strong></span>
           </div>
-          {canEditEpisode && <FormSaveBar statusLabel="حالة حفظ السكريبت"
-            status={saveFeedback(savingScript, scriptSaveState, introScript !== loadedScriptRef.current)}>
-            <button
-                type="button"
-                onClick={handleSaveIntroScript}
-                disabled={savingScript || lock.status === 'acquiring'}
-                className="min-h-11 flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50"
-              >
-                <Save className="w-4 h-4" />
-                {savingScript ? 'جارٍ حفظ السكريبت...' : scriptSaveState === 'failed' ? 'إعادة محاولة حفظ السكريبت' : 'حفظ السكريبت'}
-              </button>
-          </FormSaveBar>}
         </div>
       )}
 

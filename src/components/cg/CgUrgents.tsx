@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useRef, useState } from 'react';
-import { EyeOff, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
+import { EyeOff, ListPlus, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { CgUrgentEditor } from './CgUrgentEditor';
 import { ApiError, apiFetch } from '../../services/http';
@@ -14,7 +14,7 @@ import { cgPartialDeletion, confirmCgDeletion, readCgSelectionPages, useCgRowSel
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { CgUrgentManual, type UrgentManualMode } from './CgUrgentManual';
 
-type Edit = { id?: string; revision: number; values: Record<string, string>; enabled: boolean; liveReview?: string };
+type Edit = { id?: string; beforeId?: string; beforeTitle?: string; revision: number; values: Record<string, string>; enabled: boolean; liveReview?: string };
 const selectionLimit = 40;
 const statusFilters = [
   ['ALL', 'كل الحالات'], ['ENABLED', 'مفعّلة'], ['DISABLED', 'معطّلة'], ['LIVE', 'على الهواء'], ['SELECTED', 'المحدد'],
@@ -84,6 +84,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     item, index, rank: item.position ?? (!search ? (board.data?.page ?? 0) * 20 + index + 1 : undefined),
   })).filter(({ item }) => (inlineEdit?.id && item.id === inlineEdit.id) || matchesFilter(item));
   if (sort !== 'sequence') rows.sort((a, b) => (sort === 'title-asc' ? 1 : -1) * a.item.title.localeCompare(b.item.title, 'ar') || a.index - b.index);
+  const anchorVisible = Boolean(inlineEdit?.beforeId && rows.some(({ item }) => item.id === inlineEdit.beforeId));
   const selectableIds = rows.flatMap(({ item }) => item.id && !aired(item) ? [item.id] : []);
   const visibleCount = rows.filter(({ item }) => !!item.id && selected.includes(item.id)).length;
   const selectedOnPage = selectableIds.filter(id => selected.includes(id)).length;
@@ -130,16 +131,19 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     }
   });
 
-  function openEdit(item?: CgItem, liveReview?: string, trigger?: HTMLButtonElement) {
+  function openEdit(item?: CgItem, liveReview?: string, trigger?: HTMLButtonElement, before?: CgItem) {
     if (edit || board.data?.revision == null) return;
     editTrigger.current = trigger ?? null;
     command.clearError();
-    setEdit({ id: item?.id, revision: board.data.revision, values: Object.fromEntries(editFields.map(field => [field.name, item?.values?.[field.name] ?? ''])), enabled: item?.enabled !== false, liveReview });
+    setEdit({ id: item?.id, beforeId: before?.id, beforeTitle: before?.title, revision: board.data.revision, values: Object.fromEntries(editFields.map(field => [field.name, item?.values?.[field.name] ?? ''])), enabled: item?.enabled !== false, liveReview });
   }
   const write = (body: { action: string; revision: number; id?: string; row?: object; timing?: object }, after?: () => void) => command.run(async () => {
     if (!editable || board.error || body.revision !== board.data?.revision) return;
     try {
-      await cgCommand(station.id, '/urgent', body);
+      const saved = await cgCommand<{ id: string; revision: number }>(station.id, '/urgent', body);
+      if (body.action === 'insert' && (!saved?.id || saved.id === body.id || !Number.isInteger(saved.revision) || saved.revision <= body.revision)) {
+        throw new Error('تعذّر تأكيد موضع العاجل. راجع الجدول قبل إعادة المحاولة.');
+      }
       after?.();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'urgent_stale') {
@@ -191,7 +195,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   };
   const saveEdit = (draft: Edit) => {
     if (!canReplace(draft.liveReview)) return;
-    void write({ action: draft.id ? 'update' : 'add', revision: draft.revision, id: draft.id,
+    if (draft.beforeId && (!board.data?.canInsert || !anchorVisible)) return;
+    void write({ action: draft.id ? 'update' : draft.beforeId ? 'insert' : 'add', revision: draft.revision, id: draft.id ?? draft.beforeId,
       row: { values: draft.values, enabled: draft.enabled } }, () => {
       closeEdit();
       if (draft.liveReview && liveItem?.id === draft.id && liveItem) {
@@ -201,8 +206,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   };
   const editorRow = (draft: Edit) => <tr role="row" className="block @3xl:table-row">
     <td role="cell" colSpan={4} className="block px-2 py-2 @3xl:table-cell">
-      <CgUrgentEditor title={draft.id ? 'تعديل العاجل' : 'إضافة عاجل إلى الجدول'} fields={editFields}
-        values={draft.values} enabled={draft.enabled} busy={command.busy} blocked={!editable || Boolean(board.error)}
+      <CgUrgentEditor title={draft.id ? 'تعديل العاجل' : draft.beforeId ? 'إدراج عاجل قبل «' + draft.beforeTitle + '»' : 'إضافة عاجل إلى الجدول'} fields={editFields}
+        values={draft.values} enabled={draft.enabled} busy={command.busy}
+        blocked={!editable || Boolean(board.error) || Boolean(draft.beforeId && (!anchorVisible || !board.data?.canInsert))}
         stale={draft.revision !== board.data?.revision} error={command.error || board.error}
         onValues={values => setEdit({ ...draft, values })} onEnabled={enabled => setEdit({ ...draft, enabled })}
         onSave={() => saveEdit(draft)} onCancel={closeEdit} />
@@ -297,7 +303,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
           </tr>
         </thead>
         <tbody role="rowgroup" className="block @3xl:table-row-group">
-        {inlineEdit && !inlineEdit.id && editorRow(inlineEdit)}
+        {inlineEdit && !inlineEdit.id && (!inlineEdit.beforeId || !anchorVisible) && editorRow(inlineEdit)}
         {rows.map(({ item, index, rank }) => {
         const id = item.id;
         const total = board.data?.collectionTotal ?? (!search ? board.data?.total : undefined);
@@ -307,6 +313,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         const canHideRow = !!hideable && hideable.itemId === id;
         const selectable = !!id && enabledUrgent(item);
         return <Fragment key={id ?? index}>
+          {inlineEdit && id && inlineEdit.beforeId === id && editorRow(inlineEdit)}
           <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (onAir ? ' bg-red-50/50' : chosen ? ' bg-blue-50/70' : '')}>
             <td role="cell" className="flex items-center gap-1 @3xl:table-cell @3xl:p-2 @3xl:align-top">
               <div className="flex items-center gap-1">
@@ -341,6 +348,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
             {editable && <>
               <CgIconButton icon={Pencil} label={'تحرير ' + item.title} tooltip="تحرير العاجل" disabled={disabled || !!edit || !editFields.length}
                 aria-expanded={inlineEdit?.id === id} onClick={event => openEdit(item, undefined, event.currentTarget)} />
+              {board.data?.canInsert && <CgIconButton icon={ListPlus} label={'إدراج عاجل قبل ' + item.title}
+                tooltip="إدراج قبله في ترتيب البث" disabled={disabled || !!edit || !editFields.length}
+                aria-expanded={inlineEdit?.beforeId === id} onClick={event => openEdit(undefined, undefined, event.currentTarget, item)} />}
               <CgReorderButtons label={item.title} canUp={rank !== undefined && rank > 1}
                 canDown={rank !== undefined && total !== undefined && rank < total} disabled={disabled || !!inlineEdit}
                 onMove={action => {

@@ -100,7 +100,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
       </div>
     </div>}
     {(!station.allowAir || linked && remote?.airEnabled === false) && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}
-    {active && <FilterTabs<Tab> tabs={tabs} active={active} onChange={setSection} label="أقسام غرفة الأخبار" />}
+    {active && <FilterTabs<Tab> tabs={tabs} active={active} onChange={setSection} label="أقسام غرفة الأخبار" visibleOnMobile />}
     {!active && !identity.pending && !identity.error && <p className={cgPanel}>لا توجد وحدات متاحة لحسابك في هذه المحطة.</p>}
     {active === 'urgent' && <CgUrgents key={station.id} linked={linked} {...panel} />}
     {active === 'bulletins' && <CgBulletins key={station.id} {...panel} />}

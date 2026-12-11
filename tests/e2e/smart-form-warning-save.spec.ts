@@ -96,7 +96,8 @@ test('rejected newsroom Ctrl+S keeps the edited full form and its local recovery
     await expect(title).toHaveValue(titleCopy);
     await expect(content).toHaveText(bodyCopy);
     expect(new URL(page.url()).pathname).toBe('/news/' + id);
-    const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'), 'nrcs_draft_' + me.id + '_' + id);
+    const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'),
+      'nrcs_record_draft:' + JSON.stringify([data.dbId, me.id, id]));
     expect(draft).toMatchObject({ title: titleCopy, content: expect.stringContaining(bodyCopy) });
     const unchanged = (await getSnapshot(page)).collections.news.find(item => item.id === id)!;
     expect(unchanged.v).toBe(row.v);

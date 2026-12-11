@@ -96,8 +96,8 @@ test('bulk deletion confirms the saved rows and keeps playout separate', async (
     expect(urgentRows.map(row => row.id)).toEqual(['u0', 'u21']);
 
     toolbar = page.getByRole('group', { name: 'تحديد الصفوف للحذف' });
-    const sections = page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' });
-    await sections.selectOption('ticker');
+    const sections = page.getByRole('tablist', { name: 'أقسام غرفة الأخبار' });
+    await sections.getByRole('tab', { name: 'شريط الأخبار', exact: true }).click();
     await page.getByRole('searchbox', { name: 'بحث في مسودة الشريط' }).fill('من المسودة');
     await toolbar.getByRole('checkbox', { name: 'تحديد الصفحة' }).check();
     await toolbar.getByRole('button', { name: 'حذف المحدد (2)', exact: true }).click();
@@ -106,7 +106,7 @@ test('bulk deletion confirms the saved rows and keeps playout separate', async (
     await expect(page.getByText('تم حذف 2 من أخبار المسودة.')).toBeVisible();
     expect(draft.items).toEqual(['عنوان آخر']);
 
-    await sections.selectOption('bulletins');
+    await sections.getByRole('tab', { name: 'الموجز', exact: true }).click();
     await page.getByRole('button', { name: 'فتح موجز اليوم' }).click();
     await page.getByRole('checkbox', { name: 'تحديد صف الموجز 1' }).check();
     await page.getByRole('checkbox', { name: 'تحديد صف الموجز 3' }).check();

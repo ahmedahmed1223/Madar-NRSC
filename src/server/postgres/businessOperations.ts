@@ -20,6 +20,7 @@ import { applyEpisodeQuestionImport, previewEpisodeQuestionImport } from '../epi
 import { addBroadcastCorrectionRequest } from '../broadcastCorrectionRequests';
 import { approveCgWork } from '../cgWorkReview';
 import { commitCgWork } from '../cgWorkLog';
+import { changeChatMessage } from '../chatMessageChanges';
 import type { NewsroomDatabase } from '../db';
 import { revokeEditLock } from '../editLockAdministration';
 import { moduleAllowed } from '../moduleAccess';
@@ -38,6 +39,7 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 type Context = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string };
 const operations = {
   changeAiUsageExportSchedule,
+  changeChatMessage,
   saveAqTasksDraft: ({ db, auth, ip }: Context, input: unknown) => {
     try { return saveAqAdminDraft(db, { userId: auth.user.id, sessionId: auth.sessionId }, input, ip); }
     catch (error) {

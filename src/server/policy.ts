@@ -580,7 +580,7 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
       if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
       const msgId = splitMessageFocus(String(after.relatedEntityId || '')).messageId || String(after.relatedEntityId || '');
       const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
-      const targetRow = (list?.('messages') || []).find((r: any) => r.id === msgId && !r.deletedAt);
+      const targetRow = (list?.('messages') || []).find((r: any) => r.id === msgId && !r.deletedAt && !r.removedAt);
       if (!targetRow || !canRead(auth, 'messages', targetRow, lookup)) return 'موضع التكليف غير متاح';
     }
   }

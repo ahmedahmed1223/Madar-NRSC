@@ -25,6 +25,9 @@ export function useChatEntry(channel: string, id: string | undefined, alreadyLoa
   return {
     messages: alreadyLoaded ? EMPTY : current?.messages ?? EMPTY,
     error: alreadyLoaded ? undefined : current?.error,
+    adoptMessage: (message: ChatMessage) => setEntry(value => value && ({ ...value,
+      messages: value.messages.map(row => row.id === message.id ? message : row),
+    })),
     retry: () => {
       setEntry(undefined);
       setAttempt(value => value + 1);

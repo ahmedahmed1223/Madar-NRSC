@@ -37,6 +37,7 @@ import {
   mmss,
   nextApprovalStep,
   plainText,
+  rankBetween,
   readSeconds,
   StoryGraphic,
   storyStatusName,
@@ -51,6 +52,7 @@ interface Props {
   story: Partial<BulletinStory> | null;
   currentUser: User;
   focusIssue?: string;
+  insertBefore?: Pick<BulletinStory, 'id' | 'slug'>;
   onClose: () => void;
   onSaved?: (text: string) => void;
 }
@@ -94,7 +96,7 @@ function hasStoryApproval(story: BulletinStory | undefined, stepId: string, user
     !!story.approvals?.some(approval => approval.stepId === stepId && approval.byId === userId);
 }
 
-export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, focusIssue, onClose, onSaved }) => {
+export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, focusIssue, insertBefore, onClose, onSaved }) => {
   const isOpen = !!story;
   const isNew = !story?.id;
   const [base, setBase] = useState<EntityRow | null>(null);
@@ -207,7 +209,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
     directorNotes: directorNotes.trim() || undefined,
   });
 
-  const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || bulletin.id}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
+  const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
     { slug, type, storyKindId, customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
@@ -249,9 +251,24 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
         }
         if (confirmed && !saveBase) { saveBase = confirmed; setBase(confirmed); }
       }
+      let placement: Partial<BulletinStory> = {};
+      if (isNew && insertBefore && !saveBase) {
+        if (apiService.getOnAir(bulletin.id)?.status === 'LIVE') throw new Error('انتظر انتهاء البث قبل إدراج قصة في هذا الموضع.');
+        const stories = apiService.getBulletinStories(bulletin.id);
+        const index = stories.findIndex(item => item.id === insertBefore.id);
+        if (index < 0) throw new Error('لم تعد القصة المرجعية في النشرة. بقيت بيانات المسودة.');
+        const next = stories[index].rank;
+        const previous = stories[index - 1]?.rank;
+        const rank = rankBetween(previous, next);
+        if (!Number.isFinite(rank) || rank >= next || (previous !== undefined && rank <= previous)) {
+          throw new Error('تعذّر تحديد موضع بين القصتين. رتّب القصص ثم أعد المحاولة.');
+        }
+        placement = { rank };
+      }
       if (approveNew && !saveBase) {
         // Creation only saves the draft. A separate update records the authorized sign-off.
-        const draft = apiService.saveBulletinStory({ ...payload(id), status: 'DRAFT' });
+        const draft = apiService.saveBulletinStory({ ...payload(id), ...placement, status: 'DRAFT' });
+        placement = {};
         id = draft.id;
         setPendingId(id);
         saveBase = await confirmStoryWrite(draft.id);
@@ -272,7 +289,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
         }
         accepted = confirmed.d;
       } else {
-        const saved = apiService.saveBulletinStory({ ...fields, ...(statusChange ? { status: statusChange } : {}), ...extra }, saveBase ?? undefined);
+        const saved = apiService.saveBulletinStory({ ...fields, ...placement, ...(statusChange ? { status: statusChange } : {}), ...extra }, saveBase ?? undefined);
         id = saved.id;
         if (isNew) setPendingId(id);
         accepted = (await confirmStoryWrite(saved.id)).d;
@@ -333,7 +350,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
   const words = (script.replace(/\[[^\]]*\]/g, ' ').match(/\S+/g) || []).length;
 
   return (
-    <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? 'قصة جديدة في النشرة' : `قصة: ${story?.slug || ''}`} subtitle={bulletin.title} maxWidth="4xl">
+    <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${story?.slug || ''}`}
+      subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth="4xl">
       {savedStory?.id && <div className="mb-4 max-w-lg"><WorkFocusRecordLinks kind="bulletinStories" recordId={savedStory.id} /></div>}
       {story && (
         <form

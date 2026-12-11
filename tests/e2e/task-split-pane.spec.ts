@@ -22,7 +22,7 @@ test('opt-in task details leave desktop filters active and fall back to a modal 
     const toggle = page.getByRole('button', { name: 'عرض التفاصيل بجانب القائمة' });
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await toggle.click();
-    const row = (title: string) => page.getByRole('button', { name: title, exact: true });
+    const row = (title: string) => page.getByRole('region', { name: 'قائمة المهام' }).getByRole('button', { name: title, exact: true });
     const open = (title: string) => page.getByRole('region', { name: title, exact: true });
 
     await row(first.title).click();

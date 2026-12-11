@@ -1,3 +1,4 @@
+import { MessagePolicySettings } from '../components/settings/MessagePolicySettings';
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
@@ -40,6 +41,7 @@ import { OrgStructureSettings } from '../components/settings/OrgStructureSetting
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
+import { AiServicePreferences } from '../components/settings/AiServicePreferences';
 import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
 import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
@@ -225,6 +227,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [textSize, setTextSize] = useState<TextScale>(textScale());
   const [runtime, setRuntime] = useState<Record<string, any> | null>(null);
   const [runtimeError, setRuntimeError] = useState('');
+  const [runtimeRevision, setRuntimeRevision] = useState(0);
   useEffect(() => {
     if (section !== 'system') return;
     let active = true;
@@ -233,7 +236,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (active) setRuntime(result.data);
     }).catch(() => { if (active) setRuntimeError('تعذر قراءة حالة النظام. تحقق من الاتصال والصلاحيات.'); });
     return () => { active = false; };
-  }, [section]);
+  }, [section, runtimeRevision]);
   const [useStationTime, setUseStationTime] = useState(sanitizeDateSettings(initialSettings.dateTime).timeBasis === 'station');
   const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, defaultSegmentDurationSeconds: defaultDuration, defaultNewsPriority: newsPriority, breakingDurationHours: breakingHours, timeBasis: useStationTime };
   const [baseline, setBaseline] = useState(values);
@@ -695,11 +698,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
       <SettingsSectionOverview section={section} omit={[
-        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
+        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types', 'messages'] : []),
         ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
         ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
         ...(!['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') ||
-          !RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['ai-accounts'] : []),
+          !RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['ai-accounts', 'ai-service'] : []),
       ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
@@ -746,8 +749,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && ['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') &&
         RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
         <SettingsPanelTarget id="ai-accounts"><GoogleAiSettings /></SettingsPanelTarget>}
+      {section === 'system' && ['ADMIN', 'SUPER_ADMIN'].includes(apiService.getCurrentUser()?.role ?? '') &&
+        RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+        <SettingsPanelTarget id="ai-service"><AiServicePreferences onSaved={() => setRuntimeRevision(value => value + 1)} /></SettingsPanelTarget>}
       {section === 'system' && !runtimeError && runtime?.aiProviderCatalogAvailable === true &&
         <SettingsPanelTarget id="ai-providers"><AiProviderCatalog /></SettingsPanelTarget>}
+      {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+        <SettingsPanelTarget id="messages"><MessagePolicySettings /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 

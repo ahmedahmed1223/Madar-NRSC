@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Search, Sparkles } from 'lucide-react';
+import { BookOpen, GraduationCap, Search, Sparkles } from 'lucide-react';
 import type { User } from '../types';
 import { HELP_ARTICLES } from '../content/help';
 import { scoreFields } from '../shared/arabicSearch';
 import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { toursFor } from '../components/help/TourHost';
+import { AcademyView } from '../components/help/AcademyView';
 import { navigateTo, setupCommand, tourCommand } from '../services/uiEvents';
 import { RbacService } from '../services/rbacService';
 import { BookOpenText, PlayCircle, Settings2 } from 'lucide-react';
@@ -21,7 +22,11 @@ interface HelpViewProps {
 }
 
 /** Task-based guides, with the ones for the user's department first. */
-export const HelpView: React.FC<HelpViewProps> = ({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }) => {
+export const HelpView: React.FC<HelpViewProps> = (props) => props.articleId === 'academy'
+  ? <AcademyView currentUser={props.currentUser} />
+  : <HelpHome {...props} />;
+
+function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: HelpViewProps) {
   const departments = departmentsOf(apiService.getSettings());
   const myDept = departmentIdOf(currentUser, departments);
   const [query, setQuery] = useState('');
@@ -80,6 +85,18 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, articleId, onOp
           <span className="block text-xs text-slate-700 mt-0.5">الدليل الكامل للقراءة والطباعة: دليلك حسب دورك، كل شاشة وأزرارها، خطوات العمل، المصطلحات والأسئلة الشائعة.</span>
         </span>
         <span className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg bg-blue-600 text-white text-xs font-bold shrink-0">افتح الدليل</span>
+      </a>
+
+      <a href="/help/academy" onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        navigateTo.emit('/help/academy');
+      }} className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 bg-white p-4 hover:border-blue-400 focus-visible:outline-2 focus-visible:outline-blue-600">
+        <GraduationCap className="size-6 shrink-0 text-blue-700" aria-hidden="true" />
+        <span>
+          <span className="block text-sm font-bold text-slate-900">أكاديمية مدار</span>
+          <span className="block text-xs text-slate-700">تمارين قصيرة تناسب دورك، مع مراجعة الإجابة داخل الصفحة.</span>
+        </span>
       </a>
 
       <section aria-labelledby="help-tours-title" className="space-y-2">
@@ -196,4 +213,4 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, articleId, onOp
       )}
     </div>
   );
-};
+}

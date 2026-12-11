@@ -10,6 +10,9 @@ import { createTestServer, loginAgent } from '../helpers';
 
 it('classifies sensitive commands from the bridge contract and accepts only public HTTPS origins', () => {
   expect(cgCommandAccess('POST', '/ticker', { action: 'replace' })).toBe('air');
+  for (const route of ['/urgent', '/bulletins/editor', '/ticker', '/bulletins/photo-row/insert']) {
+    expect(cgCommandAccess('POST', route, { action: 'insert' })).toBe('edit');
+  }
   expect(cgCommandAccess('POST', '/ticker/sets', { action: 'replace' })).toBe('edit');
   expect(cgCommandAccess('POST', '/ticker/sheet', { action: 'apply', target: 'air' })).toBe('air');
   expect(cgCommandAccess('POST', '/urgent/layers/20/exit-timer', { action: 'applyExit' })).toBe('air');

@@ -36,7 +36,7 @@ import { Clock, Mic, Tv, Users, Film, Sparkles, Volume2, X } from 'lucide-react'
 interface SegmentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (segment: Partial<RundownSegment>) => void;
+  onSave: (segment: Partial<RundownSegment>) => void | false;
   segment?: RundownSegment | null;
   rundown: readonly RundownSegment[];
   plannedDurationMinutes?: number;
@@ -50,6 +50,7 @@ interface SegmentModalProps {
   /** Segment type preselected for a new segment. */
   defaultType?: RundownSegmentType;
   focusField?: string;
+  insertBeforeTitle?: string;
 }
 
 /** ISO time → value for a datetime-local input (station time under unified time). */
@@ -74,6 +75,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   episodeId,
   topics = [],
   defaultTopicId,
+  insertBeforeTitle,
   defaultType,
   focusField,
 }) => {
@@ -223,7 +225,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     }
     const id = segment?.id || newId('seg');
 
-    onSave(
+    const saved = onSave(
       withSegmentGuests(
         {
           id,
@@ -243,6 +245,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
         segGuests
       )
     );
+
+    if (saved === false) return;
 
     // The brief goes to the department that will produce the material.
     const requestType = brief ? reportSourceOf(brief.source)?.requestType : null;
@@ -293,8 +297,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     <FormPage
       isOpen={isOpen}
       onClose={onClose}
-      title={segment ? 'تعديل فقرة الرانداون' : 'إضافة فقرة جديدة للرانداون'}
-      subtitle="جدول التسلسل الزمني للبث التلفزيوني والإذاعي المباشر"
+      title={segment ? 'تعديل فقرة الرانداون' : insertBeforeTitle ? 'إدراج فقرة في الرانداون' : 'إضافة فقرة جديدة للرانداون'}
+      subtitle={insertBeforeTitle ? 'قبل «' + insertBeforeTitle + '»' : 'جدول التسلسل الزمني للبث التلفزيوني والإذاعي المباشر'}
       maxWidth="xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
