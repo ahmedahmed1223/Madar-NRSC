@@ -23,7 +23,7 @@ export async function openSettingsSection(page: Page, label: string) {
 }
 
 /** Signs in as a demo colleague in a fresh browser context; page errors fail the test. */
-export async function signIn(browser: Browser, email: string, opts: { viewport?: { width: number; height: number }; bypassCSP?: boolean; timezoneId?: string; serviceWorkers?: 'allow' | 'block' } = {}) {
+export async function signIn(browser: Browser, email: string, opts: { viewport?: { width: number; height: number }; bypassCSP?: boolean; timezoneId?: string; serviceWorkers?: 'allow' | 'block'; beforeNavigate?: (page: Page) => Promise<void> } = {}) {
   const context = await browser.newContext({ viewport: opts.viewport, bypassCSP: opts.bypassCSP, timezoneId: opts.timezoneId, serviceWorkers: opts.serviceWorkers });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -33,6 +33,7 @@ export async function signIn(browser: Browser, email: string, opts: { viewport?:
     errors.push(`native ${d.type()} dialog: ${d.message()}`);
     void d.dismiss();
   });
+  await opts.beforeNavigate?.(page);
   await page.goto('/');
   await page.fill('#login-email', email);
   await page.fill('#login-password', DEMO_PASSWORD);

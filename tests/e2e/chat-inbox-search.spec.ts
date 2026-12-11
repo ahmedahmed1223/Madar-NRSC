@@ -115,21 +115,16 @@ test('mobile messaging organizes a conversation privately and searches its share
 
 test('opens exact archived-window notifications and supports private pins, reactions and stickers', async ({ browser }, testInfo) => {
   const sender = await signIn(browser, 'editor@akhbar.tv');
-  const recipient = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  let recipient: Awaited<ReturnType<typeof signIn>> | undefined;
   try {
     const senderId = (await (await sender.page.request.get('/api/v1/auth/me')).json()).user.id;
-    const recipientId = (await (await recipient.page.request.get('/api/v1/auth/me')).json()).user.id;
+    const { collections } = await (await sender.page.request.get('/api/v1/data')).json();
+    const recipientId = collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv')?.id;
+    expect(recipientId).toBeTruthy();
     const channel = dmChannel(senderId, recipientId);
     const prefix = 'msg-exact-' + Date.now();
     const ids = ['first', 'second', 'recent'].map(suffix => prefix + '-' + suffix);
     const old = new Set(ids.slice(0, 2));
-    // Keep the test messages on the real server while simulating an already-truncated local window.
-    await recipient.page.route('**/api/v1/data', async route => {
-      const response = await route.fetch();
-      const body = await response.json();
-      body.collections.messages = body.collections.messages.filter((row: { id: string }) => !old.has(row.id));
-      await route.fulfill({ response, json: body });
-    });
     const labels = ['الرسالة المحفوظة من المناوبة الأولى', 'رسالة التنبيه القديمة الثانية', 'أحدث رسالة في هذه المحادثة'];
     const response = await sender.page.request.post('/api/v1/data/sync', {
       headers: { 'X-NRCS-Client': 'web' },
@@ -138,8 +133,17 @@ test('opens exact archived-window notifications and supports private pins, react
       })) },
     });
     expect((await response.json()).results.every((row: { ok: boolean }) => row.ok)).toBe(true);
+    // Install the smaller local window before boot so the real notification route can find older messages.
+    recipient = await signIn(browser, 'reporter@akhbar.tv', {
+      viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+      beforeNavigate: page => page.route('**/api/v1/data', async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        if (response.ok()) body.collections.messages = body.collections.messages.filter((row: { id: string }) => !old.has(row.id));
+        await route.fulfill({ response, json: body });
+      }),
+    });
     const page = recipient.page;
-    await page.goto('/');
     await page.getByRole('button', { name: /المحادثة الداخلية.*رسالة جديدة/ }).click();
     await expect(page).toHaveURL(new RegExp('/entry/' + ids[2] + '$'));
     await expect(page.locator('[data-chat-message="' + ids[2] + '"]')).toHaveClass(/outline-blue/);
@@ -181,7 +185,7 @@ test('opens exact archived-window notifications and supports private pins, react
     await expect(page.getByRole('button', { name: labels[1], exact: true })).toHaveCount(0);
     expect(recipient.errors).toEqual([]);
   } finally {
-    await recipient.close();
+    await recipient?.close();
     await sender.close();
   }
 });
