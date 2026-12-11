@@ -13,6 +13,7 @@ import { resolvePublishedStudioEvidence } from '../studioEvidenceRouter';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { prepareLocalAiAttemptRuntime, withAiAttemptSettlement } from './attemptGateway';
 import { createLocalChatAdapter } from './localChat';
+import { readWorkspaceProjectMemory } from './projectMemory';
 import { permittedWorkspaceAgents, workspaceAgentFor } from './localAgents';
 import { localWorkspaceContext } from './localContext';
 import { resolveInheritedWorkspaceProjectInstructions } from './projects';
@@ -71,23 +72,29 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const parsedId = req.params.id === undefined ? undefined : aiWorkspaceThreadId.safeParse(req.params.id);
     if (parsedId && !parsedId.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
     const threadId = parsedId?.data;
-    if (!threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
+    if (!threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.useProjectMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
       throw new BusinessWriteError(400, 'المحادثة المؤقتة مستقلة عن المشاريع والذاكرة الشخصية.');
     }
     if (threadId && input.data.temporaryHistory.length) throw new BusinessWriteError(400, 'لا تدمج سجل المحادثة المؤقتة بمحادثة دائمة.');
-    const { requestKey, model, text, useMemory, useSharedMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references } = input.data;
+    const { requestKey, model, text, useMemory, useSharedMemory, useProjectMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references } = input.data;
     const start = db.transaction(() => {
       const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);
       if (!runtime.enabled) throw disabled();
       if (!runtime.policy.allowedModels.includes(model)) throw new BusinessWriteError(400, 'هذا النموذج غير متاح لحسابك.');
       if (threadId) requireActiveWorkspaceThread(db, scope, threadId, true);
+      if (useProjectMemory && (!threadId || !projectId || temporaryHistory.length || !cloudDisabled() ||
+          !runtime.service.config.aiProviderEnabled.ollama)) {
+        throw new BusinessWriteError(400, 'تتاح ذاكرة المشروع بعد اختيارها في محادثة مشروع دائمة مع النموذج المحلي فقط.');
+      }
       const agent = agentId ? workspaceAgentFor(actor, agentId, editorialDomain) : undefined;
       if (agentId && !agent) throw new BusinessWriteError(403, 'هذا الدور غير متاح ضمن صلاحيات حسابك.');
       const evidence = references.length ? resolvePublishedStudioEvidence(db, actor, references) : [];
       if (!evidence) throw new BusinessWriteError(409, 'تغيّرت إحدى المواد المختارة أو لم تعد متاحة. راجع الأدلة وأعد اختيارها.');
       const journal = threadId ? workspaceTurnJournal(db, scope, threadId) : undefined;
-      const generationOptions = createHash('sha256').update(JSON.stringify([useMemory, useSharedMemory, editorialDomain, references, agentId])).digest('hex');
+      const options = [useMemory, useSharedMemory, editorialDomain, references, agentId];
+      const generationOptions = createHash('sha256')
+        .update(JSON.stringify(useProjectMemory ? [...options, 'project-memory-v1'] : options)).digest('hex');
       const creation = journal?.begin(requestKey, { provider: 'ollama', model, input: text, options: generationOptions });
       if (creation?.replay === true) return { kind: 'replay' as const, turn: creation.turn };
       const identity = {
@@ -110,7 +117,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         throw new BusinessWriteError(429, 'بلغت حد طلبات الذكاء الاصطناعي المسموح.');
       }
       const programmeInstructions = projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, projectId, true) : undefined;
-      const contextOptions = { actor, projectId, programmeInstructions, useMemory, useSharedMemory, editorialDomain, agent, evidence, temporaryHistory,
+      const projectMemory = useProjectMemory && threadId && projectId
+        ? readWorkspaceProjectMemory(db, req, projectId, true) : undefined;
+      const contextOptions = { actor, projectId, programmeInstructions, useMemory, useSharedMemory, projectMemory, editorialDomain, agent, evidence, temporaryHistory,
         history: journal?.list() ?? [], text };
       return {
         kind: 'generate' as const, runtime, scope, journal, attempt, contextOptions,
@@ -152,13 +161,26 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     // The adapter checks the model without employee text first. The last check precedes the localhost chat POST.
     const beforeChat = () => db.transaction(() => {
       const actor = recheck();
-      if (localWorkspaceContext(db, { ...start.contextOptions, actor }, true).revision !== start.context.revision) throw changed();
+      const projectId = start.contextOptions.projectId;
+      let projectMemory: ReturnType<typeof readWorkspaceProjectMemory> | undefined;
+      if (useProjectMemory) {
+        // Before employee text reaches the adapter, require the permanent thread,
+        // local-only runtime policy and the fixed, direct Ollama transport.
+        if (!threadId || !projectId || temporaryHistory.length || !cloudDisabled() ||
+            adapter.destination !== 'http://127.0.0.1:11434/api/chat') throw changed();
+        projectMemory = readWorkspaceProjectMemory(db, req, projectId, true);
+        if (projectMemory.revision !== start.contextOptions.projectMemory?.revision) throw changed();
+      }
+      if (localWorkspaceContext(db, { ...start.contextOptions, actor, projectMemory }, true).revision !== start.context.revision) throw changed();
     });
     startResponse(res);
     emit(res, { type: 'accepted', id: start.turn.id, createdAt: start.turn.createdAt, model, instructions: start.context.instructionLabels });
     try {
       await withAiAttemptSettlement(start.attempt.accounting, async () => {
         try {
+          // Do not pass the message buffer to any transport until the context
+          // passes the local-only gate. The direct adapter repeats it before its POST.
+          if (useProjectMemory) beforeChat();
           for await (const event of adapter.stream({ model, messages: start.context.messages, signal: controller.signal, beforeChat })) {
             if (controller.signal.aborted) throw new CopilotConnectorError('delivery-unknown');
             if (Date.now() - lastAccessCheck > 1000 || event.type === 'done') {

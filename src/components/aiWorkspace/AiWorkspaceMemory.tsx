@@ -13,13 +13,16 @@ export interface AiWorkspaceMemoryProps {
   userId: string;
   dbScope: string;
   enabled?: boolean;
+  initialSuggestion?: { title: string; text: string };
+  onSuggestionResolved?: () => void;
 }
 
 /** Personal memory stored inside Madar. It never sends or applies notes to an AI provider. */
-export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspaceMemoryProps) {
+export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSuggestion, onSuggestionResolved }: AiWorkspaceMemoryProps) {
   const [state, setState] = useState<AiWorkspaceMemoryState>({ version: 0, items: [] });
-  const [title, setTitle] = useState('');
-  const [text, setText] = useState('');
+  const [title, setTitle] = useState(() => initialSuggestion?.title ?? '');
+  const [text, setText] = useState(() => initialSuggestion?.text ?? '');
+  const [suggestionDraft, setSuggestionDraft] = useState(() => initialSuggestion !== undefined);
   const [editing, setEditing] = useState<AiWorkspaceMemoryItem | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -57,6 +60,8 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
       const response = await apiFetch<{ data: unknown }>(url, { method: editing ? 'PATCH' : 'POST', json: payload });
       setState(aiWorkspaceMemoryStateSchema.parse(response.data));
       pendingCreate.current = null;
+      if (suggestionDraft) onSuggestionResolved?.();
+      setSuggestionDraft(false);
       setTitle(''); setText(''); setEditing(null);
     } catch (cause) {
       setError(errorText(cause));
@@ -89,6 +94,7 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
   }
 
   function beginEdit(item: AiWorkspaceMemoryItem) {
+    setSuggestionDraft(false);
     setEditing(item); setTitle(item.title); setText(item.text); setPendingDelete(null);
   }
 
@@ -97,6 +103,13 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
       <h2 id="ai-workspace-memory-title" className="text-lg font-bold">ذاكرتي الشخصية</h2>
       <p className="mt-1 text-sm leading-6 text-slate-700">ملاحظات تحفظها داخل مدار لهذا الحساب. لا تُرسل للمزوّد ولا تُضاف إلى المحادثات تلقائيًا.</p>
     </header>
+    {suggestionDraft && !editing && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-950">
+      اقتراح تفضيل من رسالتك. راجعه وعدّله قبل الحفظ؛ لن تُضاف ملاحظة إلى الذاكرة حتى تضغط «حفظ ملاحظة محلية».
+      <button type="button" className={button + ' ms-2'} onClick={() => {
+        setSuggestionDraft(false); setTitle(''); setText(''); pendingCreate.current = null;
+        onSuggestionResolved?.();
+      }} disabled={saving}>إلغاء الاقتراح</button>
+    </div>}
     <form onSubmit={event => void save(event)} className="space-y-3 rounded-lg bg-slate-50 p-3">
       <label className="block text-sm font-semibold">عنوان الملاحظة
         <input className={field} value={title} maxLength={100} required onChange={event => setTitle(event.target.value)} disabled={!enabled || saving} />
