@@ -152,6 +152,7 @@ for (const fixture of [
         const response = await route.fetch();
         const body = await response.json();
         body.data[fixture.availability] = 'available';
+        body.data[fixture.availability + 'ReviewRequired'] = true;
         await route.fulfill({ response, json: body });
       });
       const check = '**/api/v1/admin/ai/providers/' + fixture.provider + '/check';
