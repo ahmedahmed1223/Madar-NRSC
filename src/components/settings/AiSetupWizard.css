@@ -238,16 +238,52 @@
 
 @media (max-width: 760px) {
   .ai-setup-wizard {
-    padding: 20px 18px;
+    padding: 18px 14px;
   }
 
   .ai-setup-wizard .checklist-row {
-    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 8px;
+  }
+
+  .ai-setup-wizard .row-main {
     gap: 10px;
   }
 
+  .ai-setup-wizard .row-label {
+    font-size: 15px;
+  }
+
   .ai-setup-wizard .row-meta {
-    margin-inline-start: auto;
+    flex: 1 1 100%;
+    min-width: 0;
+    margin-inline-start: 44px;
+    gap: 8px;
+  }
+
+  .ai-setup-wizard .status-chip {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ai-setup-wizard .sage-title {
+    font-size: 20px;
+  }
+
+  .ai-setup-wizard .sage-header {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .ai-setup-wizard .sage-toggle-btn {
+    flex-shrink: 0;
+  }
+
+  .ai-setup-wizard .sage-action-bar {
+    padding: 12px;
+    text-align: center;
   }
 }
 
