@@ -6,13 +6,14 @@ import { FormPage } from '../components/common/FormPage';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { RbacService } from '../services/rbacService';
 import { AR, countLabel } from '../shared/arabicPlural';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Search, Plus, FolderGit2, Calendar as CalendarIcon, Link as LinkIcon, ArrowUpRight, X, MapPin, Edit2, Trash2 } from 'lucide-react';
 import { confirmDialog } from '../services/dialogs';
 import { Story, NewsItem, NewsPriority, Category, User } from '../types';
 import { Badge } from '../components/common/Badge';
 import { CoverageHub } from '../components/stories/CoverageHub';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { stationGroupsOf, stationName, stationsArchiveOf, stationsOf, stationScope } from '../shared/stations';
 
 interface StoriesViewProps {
@@ -20,6 +21,8 @@ interface StoriesViewProps {
   newsList: NewsItem[];
   categories?: Category[];
   currentUser?: User;
+  focusId?: string | null;
+  onClearFocus?: () => void;
   onSelectStory?: (id: string) => void;
   onCreateStory?: () => void;
   /** Resolves true once the server has stored the story (the form stays open otherwise). */
@@ -46,6 +49,8 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   newsList = [],
   categories = [],
   currentUser,
+  focusId,
+  onClearFocus,
   onSelectStory,
   onSaveStory,
   onDeleteStory,
@@ -73,7 +78,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
       danger: true,
     });
     if (!ok) return;
-    if (detailStoryId === story.id) setDetailStoryId(null);
+    if (detailStoryId === story.id) closeCoverage();
     onDeleteStory(story.id);
   };
   const [searchQuery, setSearchQuery] = useState('');
@@ -84,8 +89,19 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStory, setEditingStory] = useState<Story | null>(null);
-  const [detailStoryId, setDetailStoryId] = useState<string | null>(null);
+  const [detailStoryId, setDetailStoryId] = useState<string | null>(focusId ?? null);
+  useEffect(() => { setDetailStoryId(focusId ?? null); }, [focusId]);
+  const closeCoverage = () => {
+    setDetailStoryId(null);
+    if (focusId) onClearFocus?.();
+  };
   const detailStory = stories.find(story => story.id === detailStoryId && !story.deletedAt);
+  useEffect(() => {
+    if (!focusId || !currentUser?.id || detailStory) return;
+    const request = new AbortController();
+    void dataStore.readWorkspaceRecord(currentUser.id, { kind: 'story', id: focusId }, request.signal, true).catch(() => null);
+    return () => request.abort();
+  }, [focusId, currentUser?.id, detailStory]);
   const openCoverage = (id: string) => {
     if (!stories.some(story => story.id === id && !story.deletedAt)) return;
     const openPage = detailStoryId ? document.activeElement?.closest<HTMLElement>('.form-page') : null;
@@ -580,7 +596,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
       {detailStory && (
         <FormPage
           isOpen
-          onClose={() => setDetailStoryId(null)}
+          onClose={closeCoverage}
           title={`ملف التغطية: ${detailStory.title}`}
           subtitle={detailStory.stationId ? stationName(stations, detailStory.stationId, stationArchive) : 'مواد التغطية وغرفة العمليات ونقاش الفريق'}
           maxWidth="6xl"

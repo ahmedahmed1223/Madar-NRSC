@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 
 const headers = { 'X-NRCS-Client': 'web' };
@@ -8,6 +8,14 @@ const wireId = 'wire-manual-ais01';
 const sourceTitle = 'مادة مسجلة عن ظروف الميدان';
 const newsTitle = 'تحرير تقرير ميداني عن الأمطار';
 const episodeTitle = 'إعداد حلقة شبكة المراسلين';
+
+async function openWorkspaceAddress(page: Page, path: string) {
+  // Use the address handler without tearing down the document while offline preparation is running.
+  await page.evaluate(address => {
+    history.pushState({}, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+}
 
 test('editors and producers have independent preparation screens and can resume a selected record', async ({ browser }, info) => {
   const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -59,9 +67,9 @@ test('editors and producers have independent preparation screens and can resume 
 
     const editor = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
     accounts.push(editor);
-    await editor.page.goto('/programmes-preparation');
+    await openWorkspaceAddress(editor.page, '/programmes-preparation');
     await expect(editor.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك' })).toBeVisible();
-    await editor.page.goto('/news');
+    await openWorkspaceAddress(editor.page, '/news');
     await editor.page.getByRole('button', { name: 'الإعداد الذكي للأخبار' }).click();
     await expect(editor.page).toHaveURL(/\/news-preparation$/);
     await expect(editor.page.getByRole('heading', { name: 'قائمة العمل' })).toBeVisible();
@@ -84,6 +92,50 @@ test('editors and producers have independent preparation screens and can resume 
     await editor.page.reload();
     await expect(editor.page.getByRole('heading', { exact: true, name: newsTitle })).toBeVisible();
 
+    const evidenceRequests: Record<string, unknown>[] = [];
+    await editor.page.route(/\/api\/v1\/studio\/evidence\?/, async route => {
+      const response = await route.fetch();
+      const { data } = await response.json();
+      await route.fulfill({ response, json: { data: { ...data, total: 2, items: [
+        { id: 'published-test', kind: 'news', title: 'خبر منشور تجريبي', excerpt: 'فقرة من الخبر المنشور', version: 3,
+          href: '/news/published-test', publishedExcerpt: { title: 'خبر منشور تجريبي', text: 'فقرة من الخبر المنشور' } },
+        { id: 'internal-test', kind: 'story', title: 'تغطية داخلية تجريبية', version: 5, href: '/stories/internal-test' },
+      ] } } });
+    });
+    await editor.page.route(/\/api\/v1\/ai\/status(?:\?.*)?$/, route => route.fulfill({ json: {
+      defaultProvider: 'openai', providers: [{ id: 'openai', model: 'qa-openai' }],
+    } }));
+    await editor.page.route('**/api/v1/ai/copilot', route => {
+      const input = route.request().postDataJSON();
+      evidenceRequests.push(input);
+      return route.fulfill({ json: { data: { type: input.mode, suggestions: [] } } });
+    });
+    await editor.page.getByRole('button', { name: 'البحث التحريري', exact: true }).click();
+    const evidencePanel = editor.page.getByRole('region', { name: 'البحث في الأدلة' });
+    await evidencePanel.getByLabel('ابحث في الأدلة').fill('مواد اختبار');
+    await evidencePanel.getByRole('button', { name: 'بحث', exact: true }).click();
+    await evidencePanel.getByRole('checkbox', { name: 'اختيار خبر مدار: خبر منشور تجريبي' }).check();
+    await evidencePanel.getByRole('checkbox', { name: 'اختيار تغطية: تغطية داخلية تجريبية' }).check();
+    await editor.page.getByRole('button', { name: 'تحدث مع المساعد' }).click();
+    const editorConversation = editor.page.getByRole('region', { name: 'المحادثة مع المساعد' });
+    const consent = editorConversation.getByRole('checkbox', { name: 'أوافق على إرسال هذه المقتطفات للمزوّد في هذا الطلب' });
+    const prompt = editorConversation.getByRole('textbox', { name: 'طلبك للمساعد' });
+    const send = editorConversation.getByRole('button', { name: 'إرسال', exact: true });
+    await expect(editorConversation.getByText('فقرة من الخبر المنشور')).toBeVisible();
+    await expect(consent).not.toBeChecked();
+    await prompt.fill('أفكار اصطناعية قبل الموافقة');
+    await send.click();
+    await expect(editorConversation.getByRole('log').getByText('أفكار اصطناعية قبل الموافقة')).toBeVisible();
+    expect(evidenceRequests[0].publishedEvidence).toBeUndefined();
+    await prompt.fill('أفكار اصطناعية بعد الموافقة');
+    await consent.check();
+    await send.click();
+    await expect(editorConversation.getByRole('log').getByText('أفكار اصطناعية بعد الموافقة')).toBeVisible();
+    expect(evidenceRequests[1].publishedEvidence).toEqual({
+      confirmed: true, references: [{ kind: 'news', id: 'published-test', version: 3 }],
+    });
+    expect(JSON.stringify(evidenceRequests[1])).not.toContain('تغطية داخلية تجريبية');
+    await expect(consent).not.toBeChecked();
     const blockedProgrammes = await editor.page.request.post('/api/v1/ai/copilot', { headers, data: {
       workspace: 'programmes', mode: 'IDEAS', provider: 'openai', content: 'بيانات الاختبار فقط',
     } });
@@ -91,10 +143,10 @@ test('editors and producers have independent preparation screens and can resume 
 
     const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     accounts.push(producer);
-    await producer.page.goto('/news-preparation');
+    await openWorkspaceAddress(producer.page, '/news-preparation');
     await expect(producer.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك' })).toBeVisible();
     await producer.page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-    await producer.page.goto('/episodes');
+    await openWorkspaceAddress(producer.page, '/episodes');
     await producer.page.getByRole('button', { name: 'الإعداد الذكي للبرامج' }).click();
     await expect(producer.page).toHaveURL(/\/programmes-preparation$/);
     await expect(producer.page.getByRole('heading', { name: 'من أين تبدأ الحلقة؟' })).toBeVisible();
@@ -196,10 +248,24 @@ test('editors and producers have independent preparation screens and can resume 
         await account.page.locator('#app-main').screenshot({ path: info.outputPath('studio-' + width + '.png'), animations: 'disabled' });
       }
     }
-    await admin.page.goto('/news-preparation');
+    await openWorkspaceAddress(admin.page, '/news-preparation');
     await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للأخبار' })).toBeVisible();
-    await admin.page.goto('/programmes-preparation');
+    await openWorkspaceAddress(admin.page, '/programmes-preparation');
     await expect(admin.page.getByRole('heading', { name: 'الإعداد الذكي للبرامج' })).toBeVisible();
+    await admin.page.getByRole('button', { name: 'العمل المتاح لي', exact: true }).click();
+    await admin.page.getByRole('searchbox', { name: 'ابحث في الحلقات' }).fill('شبكة المراسلين');
+    await admin.page.getByRole('button', { name: new RegExp(episodeTitle) }).click();
+    await admin.page.getByRole('button', { name: 'الإنتاج والترويج' }).click();
+    const proposalTitle = 'استكمال بحث: ' + episodeTitle;
+    await admin.page.getByRole('checkbox', { name: new RegExp(proposalTitle) }).check();
+    await admin.page.getByRole('button', { name: /مراجعة 1 مسودة تكليف/ }).click();
+    await admin.page.getByRole('button', { name: 'حفظ مسودات المراجعة' }).click();
+    const saved = admin.page.getByRole('region', { name: 'مسودات الإنتاج المحفوظة' });
+    await expect(saved.getByText(proposalTitle, { exact: true })).toBeVisible();
+    await saved.getByRole('button', { name: 'فتح المسودة في معالج التكليف' }).click();
+    await expect(admin.page.getByLabel('عنوان المهمة *')).toHaveValue(proposalTitle);
+    const taskRows = (await (await admin.page.request.get('/api/v1/data')).json()).collections.tasks;
+    expect(taskRows.some((row: { d: { title: string } }) => row.d.title === proposalTitle)).toBe(false);
     const freshSettings = (await (await admin.page.request.get('/api/v1/data')).json()).collections.settings[0];
     await apply([{ c: 'settings', id: freshSettings.id, baseV: freshSettings.v, op: 'upsert',
       d: { ...freshSettings.d, moduleAccess: { ...freshSettings.d.moduleAccess, editorialAi: { mode: 'disabled' } } } }]);

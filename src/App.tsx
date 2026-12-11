@@ -1308,6 +1308,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'stories' && (
               <StoriesView
                 stories={stories}
+                focusId={focusId}
+                onClearFocus={() => setFocusId(null)}
                 newsList={newsList}
                 categories={categories}
                 currentUser={currentUser}

@@ -27,10 +27,11 @@ function SourceDate({ date, name }: { date?: CoverageNewsDate; name: string }) {
   </div>;
 }
 
-export function EpisodeResearchPanel({ episodeId, userId, onNavigate }: {
+export function EpisodeResearchPanel({ episodeId, userId, onNavigate, onRead }: {
   episodeId: string;
   userId: string;
   onNavigate: (href: string) => void;
+  onRead?: (research: EpisodeResearch | undefined) => void;
 }) {
   const [summary, setSummary] = useState<EpisodeResearch>();
   const [loading, setLoading] = useState(false);
@@ -42,10 +43,11 @@ export function EpisodeResearchPanel({ episodeId, userId, onNavigate }: {
       current.current?.abort();
       current.current = null;
       setSummary(undefined);
+      onRead?.(undefined);
       setLoading(false);
     });
     return () => { current.current?.abort(); current.current = null; stop(); };
-  }, []);
+  }, [onRead]);
 
   const load = async () => {
     if (current.current) return;
@@ -59,6 +61,7 @@ export function EpisodeResearchPanel({ episodeId, userId, onNavigate }: {
     const controller = new AbortController();
     current.current = controller;
     setSummary(undefined);
+    onRead?.(undefined);
     setLoading(true);
     setFeedback('');
     try {
@@ -73,9 +76,13 @@ export function EpisodeResearchPanel({ episodeId, userId, onNavigate }: {
         return;
       }
       setSummary(data);
+      onRead?.(data);
     } catch (error) {
-      if (!controller.signal.aborted) setFeedback(error instanceof ApiError && [403, 404].includes(error.status)
-        ? 'ملف البحث غير متاح ضمن صلاحياتك الحالية.' : 'تعذّر تحميل ملف البحث. حاول مرة أخرى.');
+      if (!controller.signal.aborted) {
+        onRead?.(undefined);
+        setFeedback(error instanceof ApiError && [403, 404].includes(error.status)
+          ? 'ملف البحث غير متاح ضمن صلاحياتك الحالية.' : 'تعذّر تحميل ملف البحث. حاول مرة أخرى.');
+      }
     } finally {
       if (current.current === controller) {
         current.current = null;

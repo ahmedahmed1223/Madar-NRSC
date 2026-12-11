@@ -446,7 +446,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       return;
     }
     let active = true;
-    void getAssignmentReference(focusId).catch(() => null).then(origin => {
+    void getAssignmentReference(focusId, currentUser.id).catch(() => null).then(origin => {
       if (!active) return;
       if (origin) {
         handleOpenAdd(true);
@@ -457,7 +457,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return () => { active = false; };
     // Start one request per contextual address.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusId, contextualFocus, canAssign]);
+  }, [focusId, contextualFocus, canAssign, currentUser.id]);
 
   useEffect(() => {
     const origin = takeMessageTask(currentUser.id);

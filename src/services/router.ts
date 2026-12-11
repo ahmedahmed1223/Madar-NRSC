@@ -78,6 +78,8 @@ export function routeToPath(s: RouteState): string {
     }
     case 'dashboard':
       return '/';
+    case 'stories':
+      return validId(s.focusId) ? '/stories/' + clean(s.focusId) : '/stories';
     case 'users':
       return s.focusId === 'sessions' ? '/users/sessions' : '/users';
     case 'news-editor': {

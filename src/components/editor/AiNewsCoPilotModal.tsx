@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Copy, Sparkles } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiFetch, ApiError } from '../../services/http';
@@ -14,6 +14,9 @@ import {
   workspaceAssistantAvailable, workspaceAssistantFailure, type WorkspaceAnswer,
 } from '../../services/workspaceAssistant';
 import { AiEditComparison } from './AiEditComparison';
+import { AiBroadcastFormatReview } from './AiBroadcastFormatReview';
+import type { BulletinTypeSettings } from '../../shared/bulletins';
+import { changedEditorialFacts, editorialParagraphs, replaceEditorialParagraph } from './editorialParagraphReview';
 
 const TEXT_MODES = [
   { id: 'TV_REWRITE', label: 'الصياغة التلفزيونية' },
@@ -83,6 +86,7 @@ interface Props {
   getEditorRevision?: () => string | null;
   readinessDraftId?: string;
   readinessSavedAt?: string;
+  broadcastSettings?: BulletinTypeSettings;
   onUseQuestion?: (question: string) => void;
   onReviewQuestions?: (questions: string[]) => void;
 }
@@ -190,7 +194,7 @@ function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) 
 function OpenCopilot({
   onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
   initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
-  readinessDraftId, readinessSavedAt, workspace,
+  readinessDraftId, readinessSavedAt, workspace, broadcastSettings,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
@@ -202,6 +206,11 @@ function OpenCopilot({
   const [briefTitle, setBriefTitle] = useState(currentTitle);
   const [brief, setBrief] = useState('');
   const [instruction, setInstruction] = useState('');
+  const [paragraphIndex, setParagraphIndex] = useState<number | null>(null);
+  const [paragraphGoal, setParagraphGoal] = useState('');
+  const paragraphs = useMemo(() => editorialParagraphs(currentContent), [currentContent]);
+  const paragraph = mode === 'PROOFREAD' ? paragraphs.find(item => item.index === paragraphIndex) : undefined;
+  const [broadcastReview, setBroadcastReview] = useState<{ title: string; summary: string; content: string; revision: string }>();
   const [localOnly, setLocalOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
@@ -216,6 +225,8 @@ function OpenCopilot({
   const [chosenRewrite, setChosenRewrite] = useState<RewriteField[]>([]);
   const revision = () => getEditorRevision ? getEditorRevision() : 'modal-local';
   const reviewRevision = useRef<string | null>(null);
+  const reviewBody = useRef('');
+  const reviewParagraph = useRef<typeof paragraph>(undefined);
   const snapshot = useRef({ title: '', shortTitle: '', summary: '', content: '' });
   const planning = isPlanning(mode);
   const localProofreading = localOnly && mode === 'PROOFREAD';
@@ -268,14 +279,18 @@ function OpenCopilot({
       return;
     }
     reviewRevision.current = draftRevision;
-    snapshot.current = { title: currentTitle, shortTitle: currentShortTitle, summary: currentSummary, content: currentContent };
+    reviewBody.current = currentContent;
+    reviewParagraph.current = paragraph;
+    const reviewedContent = paragraph?.html ?? currentContent;
+    const guidance = paragraph && !localOnly ? [paragraphGoal, instruction].filter(Boolean).join('؛ ') : instruction;
+    snapshot.current = { title: currentTitle, shortTitle: currentShortTitle, summary: currentSummary, content: reviewedContent };
     const payload = buildCopilotRequest({ mode, provider, localOnly, ...(planning
       ? { title: briefTitle, content: brief }
-      : { title: currentTitle, summary: currentSummary, content: currentContent, instruction, tone }) });
+      : { title: currentTitle, summary: currentSummary, content: reviewedContent, instruction: guidance, tone }) });
     if (!payload) {
       if (!isPlanning(mode)) {
 
-        const localAnswer = localResult(mode, currentTitle, currentSummary, currentContent, reviewRevision.current);
+        const localAnswer = localResult(mode, currentTitle, currentSummary, reviewedContent, reviewRevision.current);
         if (!localAnswer) { setError('تعذر تدقيق هذه النسخة محليًا. تحقّق من سياق التحرير أو قلّل طول النص.'); return; }
         setResult(localAnswer);
         setLocal(true);
@@ -321,10 +336,11 @@ function OpenCopilot({
   };
 
   const stale = result && !('suggestions' in result) && (
-    snapshot.current.title !== currentTitle || snapshot.current.shortTitle !== currentShortTitle || snapshot.current.summary !== currentSummary || snapshot.current.content !== currentContent
+    snapshot.current.title !== currentTitle || snapshot.current.shortTitle !== currentShortTitle || snapshot.current.summary !== currentSummary || reviewBody.current !== currentContent
   );
   const selectedProofHtml = !stale && result?.type === 'LOCAL_PROOFREAD'
-    ? result.review.apply(chosenProof, currentContent, revision()) : null;
+    ? result.review.apply(chosenProof, snapshot.current.content, revision()) : null;
+  const amendedFacts = result?.type === 'PROOFREAD' ? changedEditorialFacts(plainText(snapshot.current.content), plainText(result.polishedContent)) : [];
   const scopeChanged = !!result && !('suggestions' in result) && revision() !== reviewRevision.current;
   const rewriteOptions = result?.type === 'TV_REWRITE'
     ? REWRITE_FIELDS.filter(({ field }) => result[field] && result[field] !== snapshot.current[field])
@@ -337,7 +353,14 @@ function OpenCopilot({
       setError(staleEdit);
       return;
     }
-    onApplyChanges(patch.content === undefined ? patch : { ...patch, content: sanitizeHtml(patch.content) });
+    let next = patch.content;
+    const pinnedParagraph = reviewParagraph.current;
+    if (pinnedParagraph && next !== undefined) {
+      const changed = replaceEditorialParagraph(currentContent, pinnedParagraph.index, pinnedParagraph.html, plainText(next));
+      if (changed === null) { setError(staleEdit); return; }
+      next = changed;
+    }
+    onApplyChanges(next === undefined ? patch : { ...patch, content: sanitizeHtml(next) });
     onClose();
   };
   const copy = async (value: string) => {
@@ -349,6 +372,21 @@ function OpenCopilot({
     }
   };
 
+  if (broadcastReview && onApplyChanges) {
+    const current = () => revision() === broadcastReview.revision && currentContent === broadcastReview.content &&
+      currentTitle === broadcastReview.title && currentSummary === broadcastReview.summary;
+    return <Modal isOpen onClose={onClose} title="قوالب الصياغة للبث" maxWidth="2xl">
+      <div className="space-y-3">
+        <button type="button" className={control + ' px-3'} onClick={() => setBroadcastReview(undefined)}>العودة إلى المساعد</button>
+        <AiBroadcastFormatReview original={broadcastReview} settings={broadcastSettings} current={current} onApply={patch => {
+          if (!current()) return;
+          onApplyChanges(patch.content === undefined ? patch : { ...patch, content: sanitizeHtml(patch.content) });
+          onClose();
+        }} />
+      </div>
+    </Modal>;
+  }
+
   return <Modal isOpen onClose={onClose} title={planningOnly ? 'المساعد الذكي لإعداد الحلقة' : 'المساعد التحريري الذكي لغرفة الأخبار'} maxWidth="2xl">
     <div className="space-y-4">
       {!planningOnly && readinessDraftId && <SavedDraftReadiness key={JSON.stringify([readinessDraftId, readinessSavedAt])}
@@ -357,7 +395,30 @@ function OpenCopilot({
         {(planningOnly ? PLANNING_MODES : [...TEXT_MODES, ...PLANNING_MODES]).map(option =>
           <button key={option.id} type="button" disabled={busy} aria-pressed={mode === option.id} className={mode === option.id ? action : control}
             onClick={() => { setMode(option.id); clearResult(); }}>{option.label}</button>)}
+        {!planningOnly && onApplyChanges && <button type="button" disabled={busy} className={control} onClick={() => {
+          const pinned = revision();
+          if (!pinned) { setError(staleEdit); return; }
+          setBroadcastReview({ title: currentTitle, summary: currentSummary, content: currentContent, revision: pinned });
+        }}>قوالب الصياغة للبث</button>}
       </div>
+      {mode === 'PROOFREAD' && paragraphs.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-sm font-semibold">نطاق مراجعة النص
+          <select className={control + ' min-w-0 max-w-full'} disabled={busy} value={paragraphIndex ?? ''} onChange={event => {
+            setParagraphIndex(event.target.value === '' ? null : Number(event.target.value));
+            clearResult();
+          }}>
+            <option value="">متن الخبر كاملًا</option>
+            {paragraphs.map((item, index) => <option key={item.index} value={item.index}>فقرة {index + 1} · {item.text.slice(0, 56)}</option>)}
+          </select>
+        </label>
+        {paragraph && !localOnly && <label className="grid gap-1 text-sm font-semibold">هدف مراجعة الفقرة
+          <select className={control} disabled={busy} value={paragraphGoal} onChange={event => { setParagraphGoal(event.target.value); clearResult(); }}>
+            <option value="">تدقيق لغوي وأسلوبي</option>
+            <option value="اختصر الفقرة مع الحفاظ على الحقائق والاقتباسات.">اختصار مع حفظ الحقائق</option>
+            <option value="أعد صياغة الفقرة بوضوح مع الحفاظ على الحقائق والاقتباسات.">صياغة أوضح</option>
+          </select>
+        </label>}
+      </div>}
       <label className="flex min-h-11 items-center gap-2 text-sm font-bold text-slate-800">
         <input type="checkbox" className="size-4 accent-blue-700" checked={localOnly} disabled={busy}
           onChange={event => { setLocalOnly(event.target.checked); clearResult(); }} />
@@ -425,7 +486,7 @@ function OpenCopilot({
       </div>}
       {canSendExternally && !externalBudgetBlocked && provider && <p className="text-xs text-slate-700">
         عند التوليد يُرسل إلى {PROVIDER_NAMES[provider]} {planning ? 'عنوان الموضوع والموجز المدخلان.' : mode === 'PROOFREAD'
-          ? 'متن الخبر كنص والتوجيه الاختياري.' : mode === 'TV_REWRITE'
+          ? (paragraph ? 'الفقرة المحددة والتوجيه الاختياري.' : 'متن الخبر كنص والتوجيه الاختياري.') : mode === 'TV_REWRITE'
             ? 'العنوان والملخص والمتن كنص والنبرة والتوجيه الاختياري.'
             : 'العنوان والملخص أو مقتطف موجز من المتن عند غياب الملخص، والنبرة والتوجيه الاختياري.'}
       </p>}
@@ -493,7 +554,7 @@ function OpenCopilot({
           {selectedProofHtml && <AiEditComparison before={snapshot.current} patch={{ content: selectedProofHtml }} />}
           <p role="status" className="text-sm text-slate-700">التصحيحات المحددة: {chosenProof.length}</p>
           <button type="button" className={action} disabled={!selectedProofHtml || !onApplyChanges} onClick={() => {
-            const current = result.review.apply(chosenProof, currentContent, revision());
+            const current = result.review.apply(chosenProof, snapshot.current.content, revision());
             if (current !== null) apply({ content: current });
           }}>تطبيق التصحيحات المحددة</button>
         </> : <p className="text-sm text-slate-700">{result.review.quoteFormatUnclear
@@ -505,7 +566,12 @@ function OpenCopilot({
         {result.notes.length > 0 && <ul className="list-disc ps-5 text-sm">{result.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>}
         <div className="rich-content text-sm" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.polishedContent) }} />
         <AiEditComparison before={snapshot.current} patch={{ content: result.polishedContent }} />
-        <button type="button" className={action} disabled={applyUnavailable || !plainText(result.polishedContent)} onClick={() => apply({ content: result.polishedContent })}>تطبيق النص المصوب</button>
+        {amendedFacts.length > 0 && <p role="status" className="break-words rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
+          راجع الأرقام والاقتباسات التي تغيّرت {amendedFacts.map(item => <bdi key={item.value} className="me-2">{item.value}</bdi>)}
+        </p>}
+        <button type="button" className={action} disabled={applyUnavailable || !plainText(result.polishedContent)} onClick={() => apply({ content: result.polishedContent })}>
+          {reviewParagraph.current ? 'تطبيق تعديل الفقرة' : 'تطبيق النص المصوب'}
+        </button>
       </section>}
       {result && 'suggestions' in result && <section className="space-y-3" aria-label="المقترحات">
         <p className="text-sm text-amber-800">{result.type === 'GUESTS' ? 'تحقّق من الهوية والصفة الحالية من مصدر موثوق قبل نسخ الاقتراح أو إدراجه في دليل الضيوف.' : 'راجع كل مقترح تحريرياً قبل استخدامه.'}</p>

@@ -51,7 +51,7 @@ test('the newsroom previews a proofreading result with the chosen provider befor
 });
 
 test('the episode copilot opens a question draft and treats guest names as suggestions', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
   try {
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     const episodeId = collections.episodes[0].id;
@@ -302,5 +302,67 @@ test('the Copilot refreshes a single warning per exhausted station period and re
     await dialog.getByRole('checkbox', { name: 'إبقاء المحتوى الحساس على هذا الجهاز' }).check();
     await expect(daily).toHaveCount(0);
     await expect(monthly).toHaveCount(0);
+  } finally { await close(); }
+});
+
+test('paragraph review sends only the selected paragraph and preserves the surrounding text', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 860 }, serviceWorkers: 'block' });
+  try {
+    await mockProviders(page);
+    const calls: Record<string, unknown>[] = [];
+    await page.route('**/api/v1/ai/copilot', route => {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true, data: {
+        type: 'PROOFREAD', notes: [], correctionsCount: 1, polishedContent: '<p>بلغ العدد 20 في السجل.</p>',
+      } } });
+    });
+    await page.goto('/news/new');
+    const editor = page.getByRole('textbox', { name: 'محتوى الخبر', exact: true });
+    await editor.evaluate(element => {
+      element.innerHTML = '<p>الفقرة الأولى محفوظة <strong>بتنسيقها</strong>.</p><p>بلغ العدد 10 في السجل.</p><p>الفقرة الأخيرة تبقى في المحرر.</p>';
+      element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    await page.getByText('أدوات الخبر', { exact: true }).click();
+    await page.getByRole('button', { name: 'المساعد الذكي', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' });
+    await dialog.getByRole('button', { name: 'التدقيق الأسلوبي' }).click();
+    await dialog.getByLabel('نطاق مراجعة النص').selectOption('1');
+    await dialog.getByRole('button', { name: 'توليد المقترحات' }).click();
+    await expect(dialog.getByText(/راجع الأرقام والاقتباسات التي تغيّرت/)).toBeVisible();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ mode: 'PROOFREAD', content: 'بلغ العدد 10 في السجل.' });
+    expect(calls[0]).not.toHaveProperty('title');
+    await dialog.getByRole('button', { name: 'تطبيق تعديل الفقرة', exact: true }).click();
+    await expect(editor.locator('p').nth(1)).toHaveText('بلغ العدد 20 في السجل.');
+    await expect(editor.locator('p').first().locator('strong')).toHaveText('بتنسيقها');
+    await expect(editor.locator('p').last()).toHaveText('الفقرة الأخيرة تبقى في المحرر.');
+  } finally { await close(); }
+});
+
+test('a broadcast soundbite template requires a source, quote and valid in and out before inserting spoken copy', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  try {
+    let paidCalls = 0;
+    await page.route('**/api/v1/ai/copilot', route => { paidCalls++; return route.abort(); });
+    await page.goto('/news/new');
+    const editor = page.getByRole('textbox', { name: 'محتوى الخبر', exact: true });
+    await editor.fill('النص الأصلي للمراجعة وتحرير نسخة البث.');
+    await page.getByText('أدوات الخبر', { exact: true }).click();
+    await page.getByRole('button', { name: 'المساعد الذكي', exact: true }).click();
+    await page.getByRole('button', { name: 'قوالب الصياغة للبث', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'قوالب الصياغة للبث', exact: true });
+    await dialog.getByLabel('نوع القالب').selectOption('SOT');
+    const apply = dialog.getByRole('button', { name: 'إدراج نص المذيع في المتن' });
+    await expect(apply).toBeDisabled();
+    await dialog.getByRole('textbox', { name: 'نص المذيع', exact: true }).fill('وفيما يلي تصريح الجهة المعنية.');
+    await dialog.getByLabel('مرجع المادة المصوّرة').fill('لقطة مصطنعة في الاختبار');
+    await dialog.getByLabel('نص التصريح من المصدر').fill('هذا تصريح مصطنع للمعاينة.');
+    await dialog.getByLabel('نقطة الدخول').fill('00:24');
+    await dialog.getByLabel('نقطة الخروج').fill('00:12');
+    await expect(apply).toBeDisabled();
+    await dialog.getByLabel('نقطة الخروج').fill('00:36');
+    await apply.click();
+    await expect(editor).toHaveText('وفيما يلي تصريح الجهة المعنية.');
+    expect(paidCalls).toBe(0);
   } finally { await close(); }
 });

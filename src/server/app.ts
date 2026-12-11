@@ -9,6 +9,9 @@ import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { episodeResearchRouter } from './episodeResearch';
+import { publishedStudioEvidenceSelection, resolvePublishedStudioEvidence, studioEvidenceRouter } from './studioEvidenceRouter';
+import { aiStudioGovernanceRouter } from './aiStudioGovernanceRouter';
+import { programmeStudioDraftsRouter } from './programmeStudioDrafts';
 import { coverageResearchRouter } from './coverageResearch';
 import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
@@ -695,6 +698,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/episodes', episodeResearchRouter(db));
+  app.use('/api/v1/studio', studioEvidenceRouter(db));
+  app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));
+  app.use('/api/v1/ai-studio/governance', aiStudioGovernanceRouter(db));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
   app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));
@@ -1364,6 +1370,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         throw new HttpError(400, 'يُحدَّد مرجع الاتصال في إعدادات الخادم.', 'AI_CREDENTIAL_SERVER_SELECTED');
       }
       if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
+      const evidence = req.body?.publishedEvidence === undefined ? undefined
+        : publishedStudioEvidenceSelection.safeParse(req.body.publishedEvidence);
+      if (evidence && (!evidence.success || !workspace || !['IDEAS', 'QUESTIONS', 'GUESTS'].includes(mode))) {
+        throw new HttpError(400, 'اختر أخبارًا منشورة ووافق على إرسال مقتطفاتها من مساحة الإعداد.', 'AI_PUBLISHED_EVIDENCE_INVALID');
+      }
+      const evidenceRefs = evidence?.success ? evidence.data.references : undefined;
       const requestKey = req.get('Idempotency-Key');
       if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
         throw new HttpError(400, 'معرّف طلب المساعد غير صالح.', 'AI_REQUEST_KEY_INVALID');
@@ -1423,6 +1435,16 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           const current = resolveCurrentActor(hold);
           return current && aiRole(current);
         };
+        const evidenceChanged = () => new HttpError(409, 'تغيّرت المقتطفات المنشورة أو صلاحية قراءتها. أعد اختيارها ومراجعتها.', 'AI_PUBLISHED_EVIDENCE_CHANGED');
+        const publishedEvidence = evidenceRefs ? db.transaction(() => {
+          const current = resolveCurrentActor();
+          if (!current) throw accessChanged();
+          const resolved = resolvePublishedStudioEvidence(db, current, evidenceRefs);
+          if (!resolved) throw evidenceChanged();
+          return resolved;
+        }) : undefined;
+        const evidenceCurrent = (current: NonNullable<Request['auth']>) => !evidenceRefs ||
+          JSON.stringify(resolvePublishedStudioEvidence(db, current, evidenceRefs)) === JSON.stringify(publishedEvidence);
         let reservedRole: string | undefined;
         const policyCurrent = (hold = false) => aiService(hold).revision === active.revision;
         const requireCurrentAccess = () => {
@@ -1498,8 +1520,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           db.transaction(() => {
             if (!checkConnection()) throw credentialChanged();
             if (!policyCurrent(true)) throw aiPolicyChanged();
-            const role = resolveCurrentRole(true);
-            if (role === undefined || role !== reservedRole) throw accessChanged();
+            const current = resolveCurrentActor(true);
+            if (!current || aiRole(current) !== reservedRole) throw accessChanged();
+            if (!evidenceCurrent(current)) throw evidenceChanged();
             if (!canDispatchMonetary()) throw costUnverified();
             const response = start(secret);
             void response.catch(() => {});
@@ -1515,13 +1538,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           instruction: text(req.body?.instruction),
         }, pin ? start => {
           let blockedAtDispatch = false;
+          let staleEvidence = false;
           const outcome = dispatchVaultCopilot(db, pin, () => {
             if (!policyCurrent(true)) {
               stalePolicy = true;
               return;
             }
             const current = resolveCurrentActor(true);
-            if (current && aiRole(current) === reservedRole) return current;
+            if (current && aiRole(current) === reservedRole) {
+              staleEvidence = !evidenceCurrent(current);
+              if (!staleEvidence) return current;
+            }
           }, secret => {
             if (!canDispatchMonetary()) {
               blockedAtDispatch = true;
@@ -1531,13 +1558,14 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
           });
           if (blockedAtDispatch) throw costUnverified();
           if (stalePolicy) throw aiPolicyChanged();
+          if (staleEvidence) throw evidenceChanged();
           if (outcome.kind === 'forbidden') throw accessChanged();
           if (outcome.kind === 'stale') throw credentialChanged();
           if (outcome.kind !== 'started') throw credentialUnavailable();
           return outcome.response;
         } : undefined, {
           dispatchEnvironment: start => startAuthorized(start, config[selected].apiKey ?? '', () => lockUnmanagedCopilotCredential(db, selected)),
-          routedModel: route?.model, observeUsage: accounting?.observe, managedCredential: !!pin,
+          routedModel: route?.model, observeUsage: accounting?.observe, managedCredential: !!pin, publishedEvidence,
           googleAccount: googleGrant ? {
             model: googleGrant.saved.model, projectId: googleGrant.saved.projectId,
             dispatch: async start => {
@@ -1555,6 +1583,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
         res.setHeader('Cache-Control', 'no-store');
         requireCurrentAccess();
         if (!matchesGoogle()) throw credentialChanged();
+        if (publishedEvidence) db.transaction(() => {
+          const current = resolveCurrentActor();
+          if (!current) throw accessChanged();
+          if (!evidenceCurrent(current)) throw evidenceChanged();
+        });
         res.json({ success: true, data: result, budget });
       } catch (err) {
         if (err instanceof HttpError) throw err;

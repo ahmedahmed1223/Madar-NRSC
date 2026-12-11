@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpLeft, BookmarkPlus, MessageSquareText, Send, Square, X } from 'lucide-react';
+import { ArrowUpLeft, BookmarkPlus, FileText, MessageSquareText, Search, Send, Square, X } from 'lucide-react';
 import { ApiError, apiFetch } from '../../services/http';
 import type { AiServiceFeatureStatus } from '../../shared/aiServicePreferences';
 import { createCopilotCaller } from '../../services/copilot';
 import { dataStore } from '../../services/dataStore';
 import type { IdeaSeed } from './StudioIdeaBank';
 import { StudioGoogleAccount } from './StudioGoogleAccount';
+import { StudioStyleGuidance } from './StudioStyleGuidance';
+import type { StudioEvidenceHit, StudioEvidenceKind } from '../../shared/studioEvidence';
 import { buildCopilotRequest, type AiProviderId, type CopilotWorkspace } from '../../shared/aiReview';
 
 type Intent = 'IDEAS' | 'QUESTIONS' | 'GUESTS';
@@ -34,10 +36,13 @@ const prompts: Record<CopilotWorkspace, { intent: Intent; label: string; starter
 const control = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 const maxText = 5000;
 
-export function StudioConversation({ workspace, userId, selectedTitle, onKeepIdea }: {
+export function StudioConversation({ workspace, userId, selectedTitle, selectedEvidence = [], onRemoveEvidence, onOpenEvidence, onKeepIdea }: {
   workspace: CopilotWorkspace;
   userId: string;
   selectedTitle?: string;
+  selectedEvidence?: StudioEvidenceHit[];
+  onRemoveEvidence?: (kind: StudioEvidenceKind, id: string) => void;
+  onOpenEvidence?: () => void;
   onKeepIdea: (seed: IdeaSeed) => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -52,6 +57,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [replyTo, setReplyTo] = useState<Exchange | null>(null);
   const [caller] = useState(createCopilotCaller);
+  const [confirmedEvidence, setConfirmedEvidence] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
@@ -82,6 +88,9 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
     setBusy(false);
   };
   const blocked = !!status?.budget?.blocked || status?.budget?.remaining === 0;
+  const published = selectedEvidence.filter(item => item.kind === 'news' && item.publishedExcerpt).slice(0, 6);
+  const references = published.map(({ id, version }) => ({ kind: 'news' as const, id, version }));
+  const evidenceKey = JSON.stringify([userId, workspace, mode, provider, status?.featurePolicyRevision, references]);
   const send = async () => {
     const entry = dataStore.workspaceEntryScope(userId);
     const question = draft.trim();
@@ -89,13 +98,16 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
     const previous = replyTo?.proposals.map(item => item.title + ' — ' + item.reason).join('\n').slice(0, 2400);
     const content = previous ? question + '\n\nآخر رد اختار المستخدم إرفاقه للمراجعة:\n' + previous : question;
     const payload = buildCopilotRequest({ mode, content, provider, localOnly: false });
+    const publishedEvidence = references.length && confirmedEvidence === evidenceKey
+      ? { confirmed: true, references } : undefined;
+    setConfirmedEvidence(null);
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     setFailure('');
     try {
       const result = await caller<{ data: { type: Intent; suggestions: Suggestion[] }; budget?: ProviderStatus['budget'] }>(
-        { ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision }, controller.signal,
+        { ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision, publishedEvidence }, controller.signal,
       );
       if (controller.signal.aborted || dataStore.workspaceEntryScope(userId) !== entry) return;
       if (result.data?.type !== mode || !Array.isArray(result.data.suggestions)) throw new Error('تعذّر قراءة رد المساعد.');
@@ -130,6 +142,32 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
           </select>
         </label>}
       </div>
+      <div className="space-y-2 border-b border-slate-200 px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 flex-1 break-words text-slate-600">
+            {selectedTitle ? <><span className="font-semibold text-slate-900">السجل قيد العمل</span> · {selectedTitle}</> : 'يمكن البدء بموضوع أو مصدر معتمد.'}
+          </p>
+          {onOpenEvidence && <button type="button" className={control} onClick={onOpenEvidence}>
+            <Search size={16} aria-hidden="true" />المصادر
+          </button>}
+        </div>
+        {!!selectedEvidence.length && <div className="grid gap-2">
+          <p className="text-xs text-slate-600">المراجع المختارة للقراءة داخل مدار</p>
+          <ul aria-label="المراجع المختارة" className="divide-y divide-slate-200">
+            {selectedEvidence.map(item => <li key={item.kind + ':' + item.id} className="flex min-w-0 items-center justify-between gap-2">
+              <a href={item.href} target="_blank" rel="noopener noreferrer"
+                className="inline-flex min-h-11 min-w-0 items-center gap-2 break-words font-semibold text-blue-700">
+                <FileText className="shrink-0" size={15} aria-hidden="true" /><span className="wrap-anywhere">{item.title}</span>
+              </a>
+              {onRemoveEvidence && <button type="button" aria-label={'إزالة المرجع ' + item.title}
+                className="inline-grid size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100" onClick={() => onRemoveEvidence(item.kind, item.id)}>
+                <X size={16} aria-hidden="true" />
+              </button>}
+            </li>)}
+          </ul>
+        </div>}
+      </div>
+      <StudioStyleGuidance workspace={workspace} />
       <StudioGoogleAccount workspace={workspace} onDisconnected={() => setReload(value => value + 1)} />
       <div ref={transcript} role="log" aria-label="محادثة الإعداد" tabIndex={0} className="max-h-[min(42vh,28rem)] space-y-4 overflow-auto p-4 text-sm">
         {exchanges.length ? exchanges.map(item => (
@@ -161,7 +199,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
           {prompts[workspace].map(item => <button key={item.intent} type="button" aria-pressed={mode === item.intent} disabled={busy}
             onClick={() => {
               setMode(item.intent);
-              if (!draft.trim()) setDraft(item.starter + (selectedTitle ? ' «' + selectedTitle.slice(0, 240) + '»' : ' '));
+              if (!draft.trim()) setDraft(item.starter + ' ');
               composer.current?.focus();
             }}
             className={control + ' aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}>
@@ -180,6 +218,20 @@ export function StudioConversation({ workspace, userId, selectedTitle, onKeepIde
             className="min-h-24 w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-base font-normal"
             placeholder="اكتب الموضوع أو السؤال الذي تودّ العمل عليه…" />
         </label>
+        {published.length > 0 && <fieldset className="space-y-2 rounded-lg border border-slate-200 px-3 pb-2 text-sm">
+          <legend className="px-1 font-semibold text-slate-900">مقتطفات الأخبار المنشورة</legend>
+          <ul className="space-y-2">
+            {published.map(item => <li key={item.id} className="wrap-anywhere">
+              <strong className="text-slate-900">{item.publishedExcerpt!.title}</strong>
+              <p className="text-slate-700">{item.publishedExcerpt!.text}</p>
+            </li>)}
+          </ul>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-slate-900">
+            <input type="checkbox" checked={confirmedEvidence === evidenceKey} disabled={!provider || busy}
+              onChange={event => setConfirmedEvidence(event.target.checked ? evidenceKey : null)} />
+            أوافق على إرسال هذه المقتطفات للمزوّد في هذا الطلب
+          </label>
+        </fieldset>}
         <p className="text-xs text-slate-600">يُرسل النص الذي تكتبه إلى المزوّد المحدّد عند الضغط على «إرسال». تجنّب إدخال البيانات الحساسة.</p>
         {!status && !failure && <p role="status" className="text-sm">جارٍ فحص اتصال المساعد…</p>}
         {route === null && <p role="status" className="text-sm">التوليد الخارجي لهذه الوظيفة غير متاح وفق إعدادات الخدمة.</p>}
