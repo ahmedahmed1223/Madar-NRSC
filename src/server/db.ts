@@ -465,6 +465,17 @@ export class NewsroomDatabase {
     return Number((this.db.prepare(`SELECT value FROM meta WHERE key = 'rev'`).get() as { value: string }).value);
   }
 
+  /** Read the committed revision and database identity together for the sync
+   * response. No metadata from before the asynchronous write is reused. */
+  syncResponseMetadata(): { rev: number; dbId: string } {
+    if (this.engine !== 'postgresql') return { rev: this.currentRev(), dbId: this.dbId };
+    const row = this.db.prepare(`SELECT value AS rev, (SELECT value FROM meta WHERE key = 'db_id') AS db_id
+      FROM meta WHERE key = 'rev'`).get() as { rev: string; db_id: string | null };
+    // Preserve the existing lazy identity creation for older databases.
+    const dbId = row.db_id && this.storedSecrets.decodeMeta('db_id', row.db_id);
+    return { rev: Number(row.rev), dbId: dbId || this.dbId };
+  }
+
   private nextRev(): number {
     const row = this.db.prepare(`UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'rev' RETURNING value`).get() as {
       value: string | number;

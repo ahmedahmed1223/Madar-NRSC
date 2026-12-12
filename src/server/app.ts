@@ -845,7 +845,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     const finish = searchSaveGate?.startWrite();
     try {
       const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-      res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
+      res.json({ success: true, ...db.syncResponseMetadata(), results });
     } finally {
       // Give the write response a turn to flush before waking a burst of
       // search handlers. Never rely on a slow client to release this lease.
