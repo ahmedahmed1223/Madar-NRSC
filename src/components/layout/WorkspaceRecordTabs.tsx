@@ -23,9 +23,52 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
 }) {
   const [customizing, setCustomizing] = useState(false);
   const dragged = useRef<string | null>(null);
+  const nav = useRef<HTMLElement>(null);
   const strip = useRef<HTMLUListElement>(null);
   const { layout, update } = preferences;
   const ordered = orderedTabs(records, layout);
+  // Keep only the pressed/focused tab's DOM position during a permission check.
+  // Titles, draft badges and actions must disappear as soon as verification starts.
+  const [anchor, setAnchor] = useState<{
+    key: string; route: string; slots: { key: string; width: number; buttonWidth: number }[];
+  } | null>(null);
+  const pressed = useRef<string | null>(null);
+  const requested = useRef<string | null>(null);
+  function remember(key: string) {
+    const items = strip.current?.children;
+    if (!items || items.length !== ordered.length) return;
+    setAnchor({ key, route: location.href, slots: ordered.map((item, index) => ({
+      key: workspaceRecordKey(item), width: items[index].getBoundingClientRect().width,
+      buttonWidth: items[index].firstElementChild!.getBoundingClientRect().width,
+    })) });
+  }
+  function cancelPress() {
+    pressed.current = requested.current = null;
+    setAnchor(null);
+  }
+  useLayoutEffect(() => {
+    if (!anchor) return;
+    if (anchor.route !== location.href || customizing) { cancelPress(); return; }
+    if (checking) {
+      // WebKit may move focus to the containing navigation on mousedown.
+      if (document.activeElement === nav.current) {
+        strip.current?.querySelector('button')?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const current = records.find(item => workspaceRecordKey(item) === anchor.key);
+    if (!current) {
+      if (document.activeElement === document.body) nav.current?.focus({ preventScroll: true });
+      cancelPress();
+      return;
+    }
+    if (requested.current === anchor.key) {
+      requested.current = null;
+      // The normal opener also performs its own fresh, scoped reference read.
+      onOpen(current);
+    }
+  }, [anchor, checking, records, customizing, onOpen]);
+  const slots = checking && anchor ? anchor.slots : ordered;
   // A permission refresh can remove the native drag source without firing dragend.
   // Discard its handle before the next paint, even if the same tab later returns.
   useLayoutEffect(() => {
@@ -56,22 +99,35 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
     }
   }, [active, records.length, mobileOpen, layout.tabWidth, customizing, selectedIndex]);
   return <>
-    <nav id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
+    <nav ref={nav} id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
       className={(mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'}
       onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm">
         <Files className="size-4 text-blue-700" aria-hidden="true" />
         <span className="sr-only xl:not-sr-only">تبويبات مساحة العمل</span>
       </div>
-      {records.length ? (
-        <ul ref={strip} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
-          {ordered.map(ref => {
+      {slots.length ? (
+        <ul ref={strip} aria-busy={checking || undefined} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
+          {slots.map(ref => {
+            if (!('title' in ref)) {
+              const focused = ref.key === anchor?.key;
+              return <li key={ref.key} style={{ width: ref.width }} className="flex shrink-0 rounded-lg border border-slate-200 bg-slate-50">
+                {focused && <button type="button" tabIndex={-1} aria-label="جارٍ التحقق من التبويب" style={{ width: ref.buttonWidth }}
+                  className="min-h-11 truncate px-2 text-xs text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600"
+                  onBlur={cancelPress} onPointerCancel={cancelPress}
+                  onPointerDown={() => { pressed.current = null; }} onClick={() => {
+                    if (pressed.current === ref.key) requested.current = ref.key;
+                    pressed.current = null;
+                  }}>جارٍ التحقق…</button>}
+              </li>;
+            }
             const id = workspaceRecordKey(ref);
             const selected = active === id;
             const pinned = layout.pinned.includes(id);
             const Icon = recordIcons[ref.kind];
             return (
               <li key={id} draggable onDragStart={event => {
+                cancelPress();
                 dragged.current = id;
                 // A marker enables native drag in Firefox without exposing ids or headlines.
                 event.dataTransfer.setData('application/x-madar-tab', 'move');
@@ -86,11 +142,23 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
                   update(moveTab(ordered, layout, dragged.current, id));
                   dragged.current = null;
                 }} className={`flex min-w-0 max-w-full shrink-0 items-center rounded-lg border ${selected ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-800'}`}>
-                <button type="button" onClick={() => onOpen(ref)} aria-label={ref.title} aria-current={selected ? 'page' : undefined}
+                <button type="button" aria-label={ref.title} aria-current={selected ? 'page' : undefined}
+                  onFocus={() => remember(id)} onBlur={event => {
+                    if (pressed.current !== id || event.relatedTarget !== nav.current) cancelPress();
+                  }}
+                  onPointerDown={event => {
+                    if (event.button !== 0) return;
+                    event.currentTarget.focus({ preventScroll: true });
+                    pressed.current = id;
+                    remember(id);
+                  }}
+                  onPointerCancel={cancelPress}
+                  onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') pressed.current = id; }}
+                  onClick={() => { pressed.current = null; onOpen(ref); }}
                   title={ref.title} style={{ maxWidth: layout.tabWidth }} className="flex min-h-11 min-w-0 items-center gap-2 rounded-s-lg px-2.5 text-sm font-semibold hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600">
-                  <Icon className="size-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{ref.title}</span>
-                  {ref.draft && <span className="shrink-0 text-xs text-amber-800" title="مسودة محلية">مسودة</span>}
+                  <Icon className="pointer-events-none size-4 shrink-0" aria-hidden="true" />
+                  <span className="pointer-events-none truncate">{ref.title}</span>
+                  {ref.draft && <span className="pointer-events-none shrink-0 text-xs text-amber-800" title="مسودة محلية">مسودة</span>}
                 </button>
                 {pinned ? <button type="button" title="إلغاء تثبيت" aria-label={'إلغاء تثبيت ' + ref.title}
                   onClick={() => update({ pinned: layout.pinned.filter(key => key !== id) })}
