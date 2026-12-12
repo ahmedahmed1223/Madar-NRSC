@@ -2,13 +2,30 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 
 const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
 const dataRoot = path.resolve('.e2e-fixtures');
+
+// A concurrent rebuild can briefly leave only public/ in dist. Detect this
+// before launching any browsers, rather than timing out on every sign-in.
+async function verifySnapshot(dir, expectedManifest) {
+  const manifest = await readFile(path.join(dir, 'app-assets.json'), 'utf8');
+  if (manifest !== expectedManifest || manifest !== await readFile('dist/app-assets.json', 'utf8')) {
+    throw new Error('Build changed while copying browser fixtures. Complete the build before running Playwright.');
+  }
+  const { assets } = JSON.parse(manifest);
+  const html = await readFile(path.join(dir, 'index.html'), 'utf8');
+  const entry = html.match(/<script[^>]+src="(\/assets\/[^"]+\.js)"/)?.[1];
+  if (!entry || !Array.isArray(assets) || !assets.includes(entry)) throw new Error('Incomplete browser entry point');
+  for (const asset of assets) {
+    if (typeof asset !== 'string' || !asset.startsWith('/assets/') || asset.includes('..') ||
+        !(await stat(path.join(dir, asset))).isFile()) throw new Error('Incomplete client snapshot');
+  }
+}
 const args = process.argv.slice(2);
 const outputFlag = args.findIndex(arg => arg === '--output' || arg.startsWith('--output='));
 let outputRoot = path.resolve('test-results', 'isolated');
@@ -156,7 +173,9 @@ if (args.includes('--list') || args.includes('--help')) {
     const failed = [];
     let next = 0;
     try {
+      const manifest = await readFile('dist/app-assets.json', 'utf8');
       await cp('dist', distDir, { recursive: true });
+      await verifySnapshot(distDir, manifest);
       await cp('dist-server', path.join(snapshot, 'dist-server'), { recursive: true });
       await cp('bridge', path.join(snapshot, 'bridge'), { recursive: true });
       await build({ entryPoints: ['tests/e2e/offline-test-entry.ts'], bundle: true, format: 'esm', platform: 'browser',
