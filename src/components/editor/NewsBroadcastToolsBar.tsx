@@ -22,6 +22,7 @@ export interface NewsBroadcastToolsBarProps {
   canEditContent: boolean;
   saving: boolean;
   canUseEditorialAi: boolean;
+  assistantOpen?: boolean;
   onOpenAiCopilot: () => void;
   onOpenCgModal: () => void;
   newsItem?: NewsItem | null;
@@ -44,6 +45,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
   canEditContent,
   saving,
   canUseEditorialAi,
+  assistantOpen,
   onOpenAiCopilot,
   onOpenCgModal,
   newsItem,
@@ -91,25 +93,20 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
       </div>
 
       {/* Broadcast Helper Tools */}
-      <details className="w-full sm:w-auto">
+      <div className="flex flex-wrap items-start gap-2">
+      {canUseEditorialAi && (
+        <button type="button" aria-expanded={assistantOpen} onClick={onOpenAiCopilot} disabled={!canEditContent || saving}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:border-blue-400 aria-expanded:bg-blue-700 aria-expanded:text-white disabled:opacity-40"
+          title="المساعد التحريري الذكي للصياغة والتدقيق والاقتراحات">
+          <Bot className="size-4" aria-hidden="true" />المساعد الذكي
+        </button>
+      )}
+      <details className="min-w-0">
         <summary className="min-h-11 flex items-center gap-2 cursor-pointer text-sm font-semibold text-slate-700 rounded-lg px-2 hover:bg-slate-100">
           <Settings2 className="w-4 h-4" /> أدوات الخبر
         </summary>
         <div className="flex flex-wrap items-center gap-2 pt-2">
           <NewsTemplatePicker content={content} onChange={onContentChange} disabled={!canEditContent || saving} />
-          {canUseEditorialAi && (
-            <button
-              type="button"
-              onClick={onOpenAiCopilot}
-              disabled={!canEditContent || saving}
-              className="flex items-center gap-1.5 min-h-11 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-colors border border-slate-300 disabled:opacity-40"
-              title="المساعد التحريري الذكي للصياغة والتدقيق والاقتراحات"
-            >
-              <Bot className="w-3.5 h-3.5 text-blue-600" />
-              المساعد الذكي
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onOpenCgModal}
@@ -157,6 +154,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
           </button>
         </div>
       </details>
+      </div>
     </div>
   );
 };

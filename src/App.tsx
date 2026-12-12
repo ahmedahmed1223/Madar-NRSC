@@ -1,3 +1,4 @@
+import { editorialDefaults } from './shared/editorialDefaults';
 import { rememberRecent } from './services/recentItems';
 import { currentRecentTitle } from './services/recentRecordAccess';
 import { recentRefForScreen } from './shared/commandPalette';
@@ -12,6 +13,7 @@ import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
 import { WorkspaceRecordTabs } from './components/layout/WorkspaceRecordTabs';
+import { useWorkspaceLayout } from './hooks/useWorkspaceLayout';
 import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
 import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
 import { newsDraftKey } from './shared/newsDraftKey';
@@ -216,6 +218,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const draftDatabase = dataStore.workspaceDatabase(currentUser.id);
   const workspaceScope = dataStore.workspaceEntryScope(currentUser.id);
   const workspace = useWorkspaceRecords(currentUser.id, draftDatabase);
+  const workspaceLayout = useWorkspaceLayout(currentUser.id, draftDatabase, workspace.records);
   const recordEditor = useRef<WorkspaceNewsEditor>(null);
   const selectedNewsScope = useRef<string | null>(null);
   const [taskWorkspaceId, setTaskWorkspaceId] = useState<string | null>(null);
@@ -693,7 +696,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       apiService.setBreaking(item.id, on);
       addToast(
         on
-          ? { type: 'warning', title: 'خبر عاجل على الهواء', message: `«${item.title.slice(0, 40)}» على شريط العاجل لمدة ${apiService.getSettings().breakingDurationHours ?? 4} ساعات` }
+          ? { type: 'warning', title: 'خبر عاجل على الهواء', message: `«${item.title.slice(0, 40)}» على شريط العاجل لمدة ${editorialDefaults(apiService.getSettings(), item.stationId ?? currentUser.stationId).breakingDurationHours} ساعات` }
           : { type: 'info', title: 'أُوقف الخبر العاجل', message: 'أُزيل الخبر من شريط العاجل' }
       );
     } catch (err: any) {
@@ -1050,6 +1053,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
   const showWorkspaceTabs = Object.values(workspaceAccess).some(Boolean) &&
     !['on-air', 'studio-screen', 'wallboard'].includes(activeNav);
+  const workspaceStyle = showWorkspaceTabs && workspaceLayout.layout.width ? { '--custom-workspace-width': workspaceLayout.layout.width + '%' } as React.CSSProperties : undefined;
   const canOpenWorkspaceRecord = ({ kind }: WorkspaceRecord) => workspaceAccess[kind];
   const hasRecordDraft = (ref: WorkspaceRecord) => {
     if (ref.kind !== 'news' || !draftDatabase) return false;
@@ -1178,6 +1182,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       <div className="app-body flex flex-1 overflow-hidden relative">
         {/* Main Application Sidebar */}
         <Sidebar
+          isCollapsed={workspaceLayout.layout.collapsed}
+          onToggleCollapse={() => workspaceLayout.update({ collapsed: !workspaceLayout.layout.collapsed })}
           activeNav={activeNav}
           currentUser={currentUser}
           breakingCount={breakingNewsItems.length}
@@ -1215,6 +1221,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           />
 
           {showWorkspaceTabs && <WorkspaceRecordTabs
+            key={workspaceScope} preferences={workspaceLayout}
             records={visibleWorkspaceRecords} active={activeRecordKey}
             mobileOpen={mobileWorkspaceTabsOpen} onToggleMobile={toggleMobileWorkspaceTabs}
             checking={workspace.records.length > 0 && !workspace.names && dataStore.syncState().browserOnline}
@@ -1229,6 +1236,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             </div>
           )}
           <main id="app-main" tabIndex={-1} data-layout={workspaceLayoutFor(activeNav, Boolean(activeBulletinId))}
+            style={workspaceStyle}
             className="workspace-content flex-1 w-full mx-auto pb-12">
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
@@ -1761,7 +1769,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             </Suspense>
             </ViewErrorBoundary>
           </main>
-          <div id="form-page-root" className="workspace-content flex-1 pb-12 w-full empty:hidden" />
+          <div id="form-page-root"
+            style={workspaceStyle}
+            className="workspace-content mx-auto flex-1 pb-12 w-full empty:hidden" />
         </div>
           {!['news-editor', 'on-air', 'studio-screen', 'wallboard'].includes(activeNav) && (
             <MobileBottomNav

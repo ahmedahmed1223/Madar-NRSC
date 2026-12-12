@@ -1,3 +1,4 @@
+import { editorialDefaultsError } from './editorialDefaults';
 import { bulletinTypeSettingsError } from './bulletins';
 import type { SystemSettings } from '../types';
 import { validZone } from './dateFormat';
@@ -58,9 +59,6 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
   if (settings.allowOfflineScriptEdits !== undefined && typeof settings.allowOfflineScriptEdits !== 'boolean') return 'خيار التعديل المحلي غير صالح';
   if (typeof settings.organizationName !== 'string' || !settings.organizationName.trim() || settings.organizationName.length > 120) return 'اسم المؤسسة مطلوب وبحد أقصى 120 حرفاً';
   if (typeof settings.defaultTimezone !== 'string' || !validZone(settings.defaultTimezone)) return 'المنطقة الزمنية غير معروفة';
-  if (settings.defaultSegmentDurationSeconds !== undefined && (!Number.isInteger(settings.defaultSegmentDurationSeconds) || settings.defaultSegmentDurationSeconds < 10 || settings.defaultSegmentDurationSeconds > 3600)) return 'مدة الفقرة بين 10 و3600 ثانية';
-  if (settings.breakingDurationHours !== undefined && (!Number.isFinite(settings.breakingDurationHours) || settings.breakingDurationHours < 0.25 || settings.breakingDurationHours > 24)) return 'مدة العاجل بين ربع ساعة و24 ساعة';
-  if (settings.defaultNewsPriority !== undefined && !['LOW', 'NORMAL', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL'].includes(settings.defaultNewsPriority)) return 'أولوية الخبر غير معروفة';
   if (settings.dateTime !== undefined) {
     const value = settings.dateTime;
     if (!value || typeof value !== 'object' || Array.isArray(value)) return 'إعدادات التاريخ والوقت غير صالحة';
@@ -71,6 +69,8 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
     const error = stationsError(settings.stations);
     if (error) return error;
   }
+  const defaultsError = editorialDefaultsError(settings);
+  if (defaultsError) return defaultsError;
   if (settings.stationGroups !== undefined) {
     const error = stationGroupsError(settings.stationGroups, stationsOf(settings));
     if (error) return error;

@@ -1,3 +1,8 @@
+import { editorialDefaults } from '../../shared/editorialDefaults';
+import { storyPresenter } from '../../shared/bulletinReadiness';
+import { authClient } from '../../services/authClient';
+import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
+import { StoryRundownPanel, type StoryRundownContext } from './StoryRundownPanel';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { EditLeaseNotice } from '../common/EditLeaseNotice';
 import { TaskCustomFieldInput } from '../tasks/TaskCustomFieldInput';
@@ -14,8 +19,8 @@ import { mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
 import { dataStore } from '../../services/dataStore';
 import { ReviewThreads } from '../editor/ReviewThreads';
 import { useFormDraft } from '../../hooks/useFormDraft';
-import { confirmDialog } from '../../services/dialogs';
-import { AlertTriangle, CheckCircle2, Film, Lock, Plus, RefreshCw, Send, Undo2, X } from 'lucide-react';
+import { confirmDialog, promptDialog } from '../../services/dialogs';
+import { AlertTriangle, CheckCircle2, Film, Lock, Plus, RefreshCw, Send, Sparkles, Undo2, X } from 'lucide-react';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
 import { ProductionNameField } from '../common/ProductionNameField';
@@ -38,7 +43,6 @@ import {
   nextApprovalStep,
   plainText,
   rankBetween,
-  readSeconds,
   StoryGraphic,
   storyStatusName,
   storyTiming,
@@ -48,6 +52,7 @@ import {
 
 interface Props {
   bulletin: Bulletin;
+  rundown?: StoryRundownContext;
   /** Story to edit, or a new-story draft (no id yet). */
   story: Partial<BulletinStory> | null;
   currentUser: User;
@@ -96,7 +101,7 @@ function hasStoryApproval(story: BulletinStory | undefined, stepId: string, user
     !!story.approvals?.some(approval => approval.stepId === stepId && approval.byId === userId);
 }
 
-export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, focusIssue, insertBefore, onClose, onSaved }) => {
+export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, currentUser, focusIssue, insertBefore, onClose, onSaved }) => {
   const isOpen = !!story;
   const isNew = !story?.id;
   const [base, setBase] = useState<EntityRow | null>(null);
@@ -126,6 +131,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
   const [directorNotes, setDirectorNotes] = useState('');
   const [returnNote, setReturnNote] = useState('');
   const [newsStamp, setNewsStamp] = useState<string | undefined>();
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -172,6 +178,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
   };
 
   useEffect(() => {
+    setAssistantOpen(false);
     if (!story) { setInitialized(''); setHistoryOpen(false); return; }
     const source = story.id ? dataStore.confirmedRow('bulletinStories', story.id) : null;
     loadSavedStory(source?.d ?? story, source);
@@ -183,7 +190,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
   const fieldType = storyKindId || type;
   const customFields = editorialSettings.bulletinStoryFields?.[fieldType] ?? [];
   const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
-  const timing = storyTiming({ type, script, clipSeconds: Number(clipSeconds) || 0, manualSeconds: Number(manualSeconds) || 0 });
+  const wordsPerMinute = rundown?.presenterPace(storyPresenter(bulletin, { anchorName }));
+  const timing = storyTiming({ type, script, clipSeconds: Number(clipSeconds) || 0, manualSeconds: Number(manualSeconds) || 0 }, wordsPerMinute);
   const clip = useMemo(() => (clipMediaId ? apiService.getMedia().find((m) => m.id === clipMediaId) : undefined), [clipMediaId]);
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
   const newsChanged = !!news && !!newsStamp && news.updatedAt > newsStamp;
@@ -349,10 +357,50 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
 
   const words = (script.replace(/\[[^\]]*\]/g, ' ').match(/\S+/g) || []).length;
 
+  const canAssist = isOpen && meta.read && canEdit && RbacService.canUseModule(currentUser, 'editorialAi') &&
+    editorialDefaults(editorialSettings, currentUser.stationId).editorAssistantEnabled;
+  const showAssistant = assistantOpen && canAssist;
+  const showRundown = !!rundown && !!storyId;
+  const assistantRevision = () => {
+    const user = authClient.getSession()?.user;
+    const scope = user && dataStore.workspaceEntryScope(user.id);
+    if (!canAssist || saving || latest || !user || user.id !== currentUser.id || !scope ||
+        !RbacService.canUseModule(user, 'editorialAi') ||
+        !editorialDefaults(apiService.getSettings(), user.stationId).editorAssistantEnabled) return null;
+    if (storyId && (base?.id !== storyId || lock.status !== 'held' || apiService.getForeignLock(storyId, 'bulletinStories') ||
+        dataStore.confirmedRow('bulletinStories', storyId)?.v !== base.v)) return null;
+    return JSON.stringify([scope, user.id, bulletin.id, storyId, base?.v, type, storyKindId]);
+  };
+  const switchStory = async (next: BulletinStory) => {
+    if (!rundown || saving || next.id === storyId) return;
+    await recovery.close(() => {
+      const target = apiService.getBulletinStories(bulletin.id).find(row => row.id === next.id && !row.killed && !row.floated);
+      if (!target) { setError('تغيّر ترتيب النشرة ولم تعد القصة متاحة.'); return; }
+      setAssistantOpen(false);
+      rundown.onSelect(target);
+      requestAnimationFrame(() => {
+        const form = editorForm.current;
+        if (!form) return;
+        const field = form.querySelector<HTMLElement>('#story-script') ?? form.querySelector<HTMLElement>('#story-slug');
+        field?.focus({ preventScroll: true });
+        field?.scrollIntoView({ block: 'center' });
+      });
+    });
+  };
+
   return (
     <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${story?.slug || ''}`}
-      subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth="4xl">
-      {savedStory?.id && <div className="mb-4 max-w-lg"><WorkFocusRecordLinks kind="bulletinStories" recordId={savedStory.id} /></div>}
+      subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth={showRundown || showAssistant ? "6xl" : "4xl"}>
+      <div className="@container">
+      <div className={'grid min-w-0 items-start gap-4 [--news-assistant-top:var(--workspace-toolbar-height,1rem)] ' +
+        (showAssistant ? (showRundown
+          ? 'lg:@[38rem]:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)] lg:@[65rem]:grid-cols-[27%_minmax(0,1fr)_30%]'
+          : 'lg:@[38rem]:grid-cols-[minmax(0,1fr)_minmax(18rem,34%)]')
+          : showRundown ? '@[46rem]:grid-cols-[35%_minmax(0,1fr)]' : '')}>
+      {showRundown && <StoryRundownPanel currentId={storyId} rundown={rundown} settings={editorialSettings}
+        draftSeconds={timing.total} disabled={saving} assistantOpen={showAssistant} onSelect={next => void switchStory(next)} />}
+      <div className="min-w-0">
+      {savedStory?.id && <div className="mb-4 max-w-lg"><WorkFocusRecordLinks key={savedStory.id} kind="bulletinStories" recordId={savedStory.id} /></div>}
       {story && (
         <form
           onSubmit={(e) => {
@@ -361,7 +409,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
           }}
           onKeyDown={(e) => {
             // Ctrl+S saves; Ctrl+Enter saves and sends a draft for approval.
-            if (e.defaultPrevented || e.repeat || e.nativeEvent.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || lockedByOther || document.querySelector('[role=dialog], [role=alertdialog]')) return;
+            if (e.defaultPrevented || e.repeat || e.nativeEvent.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || lockedByOther || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog]')) return;
             if (e.key === 's' || e.key === 'S' || e.code === 'KeyS') {
               e.preventDefault();
               save();
@@ -371,11 +419,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
             }
           }}
           aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter"
-          className="space-y-4"
+          className="min-w-0 scroll-mt-20 space-y-4"
+          key={storyId}
           ref={editorForm}
           data-testid="story-editor"
         >
-          <fieldset disabled={saving} className="space-y-4 [&_button]:min-h-11">
+          <fieldset disabled={saving} className="min-w-0 space-y-4 [&_button]:min-h-11">
           {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
       {lockedByOther && lock.holder && !lock.holder?.revokedAt && (
             <p role="alert" className="flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-3">
@@ -485,6 +534,11 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
           {story && (type === 'LIVE' || type === 'PHONE') && <BulletinGuestFields value={remoteGuest} onChange={setRemoteGuest} story={story} bulletinId={bulletin.id} editorId={bulletin.editorId} disabled={!canEdit || saving} />}
 
           {meta.read && (
+            <div className="space-y-1">
+            {canAssist && <button type="button" className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-bold text-blue-800 hover:border-blue-500"
+              aria-expanded={showAssistant} onClick={() => setAssistantOpen(open => !open)}>
+              <Sparkles aria-hidden size={16} />{showAssistant ? 'إغلاق مساعد النص' : 'مساعد نص المذيع'}
+            </button>}
             <LongTextField
               id="story-script"
               name="نص المذيع"
@@ -492,7 +546,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
               label={`نص المذيع ${meta.clip ? '(المقدمة / الربط)' : ''}`}
               aside={
                 <span className="text-2xs tabular-nums text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
-                  {countLabel(words, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: 'لا كلمات' })} · قراءة <span className="font-mono">{mmss(readSeconds(script))}</span>
+                  {countLabel(words, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: 'لا كلمات' })} · قراءة <span className="font-mono">{mmss(timing.read)}</span>
                 </span>
               }
               rows={8}
@@ -502,6 +556,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
               placeholder="النص كما سيقرؤه المذيع على الملقن. ضع التوجيهات بين أقواس مربعة [كاميرا 2] ولن تُحسب في زمن القراءة."
               className="px-3.5 py-3 border border-slate-300 rounded-xl bg-white"
             />
+            </div>
           )}
 
           {meta.clip && (
@@ -629,12 +684,15 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
                 </span>
               )}
               {approver && !lockedByOther && !isNew && status !== 'DRAFT' && (
-                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <input aria-label="ملاحظة الإعادة" value={returnNote} onChange={(e) => setReturnNote(e.target.value)} placeholder="ملاحظة للكاتب" className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 px-2.5 text-base sm:w-44 sm:text-sm" />
-                  <button type="button" onClick={() => save('DRAFT', { returnNote: returnNote.trim() || undefined })} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50">
-                    <Undo2 className="w-4 h-4" /> إعادة للتعديل
-                  </button>
-                </span>
+                <button type="button" onClick={async () => {
+                  const note = await promptDialog({ title: 'إعادة القصة للتعديل', message: 'ستعود «' + slug + '» إلى المسودة مع تغييراتك الحالية.',
+                    label: 'ملاحظة للكاتب (اختيارية)', multiline: true, defaultValue: returnNote, confirmLabel: 'تأكيد الإعادة' });
+                  if (note === null) return;
+                  setReturnNote(note);
+                  await save('DRAFT', { returnNote: note.trim() || undefined });
+                }} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50">
+                  <Undo2 className="w-4 h-4" /> إعادة للتعديل
+                </button>
               )}
             </div>
             <div className="flex gap-2">
@@ -673,6 +731,19 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, foc
             }} />}
         </form>
       )}
+      </div>
+      {showAssistant && <AiNewsCoPilotModal key={storyId} isOpen sidePanel scriptOnly workspace="newsroom"
+        currentTitle={slug} initialMode="PROOFREAD"
+        currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
+        getEditorRevision={assistantRevision}
+        onClose={() => setAssistantOpen(false)}
+        onApplyChanges={patch => {
+          if (!assistantRevision()) { setError('تغيّرت نسخة القصة أو صلاحية التحرير. راجع القصة قبل المحاولة من جديد.'); return; }
+          if (patch.title?.trim()) setSlug(patch.title.trim());
+          if (patch.content && plainText(patch.content)) setScript(plainText(patch.content));
+        }} />}
+      </div>
+      </div>
     </FormPage>
   );
 };

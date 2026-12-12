@@ -15,6 +15,20 @@ it('scheduled breaking stories use the configured duration', () => {
   expect(publishDueScheduledNews(server.db, now)).toContain(row.id);
   expect(server.db.getRow('news', row.id)!.d.breakingUntil).toBe(new Date(now.getTime() + 3600000).toISOString());
 });
+it('scheduled breaking items use their station duration, falling back per field', () => {
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, { ...settings.d, breakingDurationHours: 2,
+    editorialByStation: { gaza: { breakingDurationHours: 0.25 }, beirut: { editorAssistantEnabled: false } } }, settings.p, null);
+  const now = new Date();
+  const row = server.db.listCollection('news')[0];
+  for (const stationId of ['gaza', 'beirut']) {
+    server.db.writeRow('news', stationId, { ...row.d, id: stationId, stationId, status: 'SCHEDULED',
+      isBreaking: true, embargoUntil: undefined, scheduledDate: now.toISOString() }, row.p, null);
+  }
+  expect(publishDueScheduledNews(server.db, now)).toEqual(expect.arrayContaining(['gaza', 'beirut']));
+  expect(server.db.getRow('news', 'gaza')!.d.breakingUntil).toBe(new Date(now.getTime() + 900_000).toISOString());
+  expect(server.db.getRow('news', 'beirut')!.d.breakingUntil).toBe(new Date(now.getTime() + 7_200_000).toISOString());
+});
 it('runtime information requires permission and contains no secrets', async () => {
   expect((await request(server.app).get('/api/v1/admin/runtime')).status).toBe(401);
   const editor = await loginAgent(server.app, 'editor@akhbar.tv');
