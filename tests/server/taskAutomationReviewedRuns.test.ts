@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
+import { runScheduledWrites } from '../../src/server/scheduledBusinessWrites';
 import { createApp } from '../../src/server/app';
 import { NewsroomDatabase } from '../../src/server/db';
 import { readTaskAutomationPolicy, writeTaskAutomationPolicy } from '../../src/server/taskAutomationRuntimePolicy';
@@ -148,6 +150,70 @@ it('checks the exact rehearsal generation and branch again before sending, even 
   expect(drainTaskAutomation(db)).toBe(0);
   expect(notices()).toHaveLength(0);
 });
+
+it('serializes competing approvals and recovers a process lost inside the notification transaction', async () => {
+  const { command, taskId } = await rehearse();
+  const other = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const competitor = { ...command, requestId: randomUUID() };
+  const replies = await Promise.all([put(command), other.put(root).set(web).send(competitor)]);
+  expect(replies.map(reply => reply.status).sort()).toEqual([200, 409]);
+  const winner = replies[0].status === 200 ? command : competitor;
+  const before = await snapshot();
+  expect(before.publications).toMatchObject([{ id: winner.requestId }]);
+  expect(before.pending).toMatchObject([{ taskId, publicationId: winner.requestId, attempts: 0 }]);
+  expect(notices()).toHaveLength(0);
+  const receipt = taskAutomationReceiptPrefix + before.pending[0].id;
+  const pending = db.getMeta(receipt);
+  const identity = db.dbId;
+  const { postgresSchema, postgresUrl, storedSecrets } = fixture.config.database;
+  const postgres = db.engine === 'postgresql';
+  db.close();
+  // The process owning the writer lease exits without closing or rolling back the transaction.
+  const crashed = spawnSync(process.execPath, ['--import', 'tsx', 'tests/server/fixtures/taskAutomationInterrupted.ts',
+    fixture.dir, postgres ? postgresSchema : 'sqlite', identity, before.pending[0].id], {
+    env: { ...process.env, NODE_ENV: 'test', [feature]: '1' }, timeout: 20_000, encoding: 'utf8', windowsHide: true,
+  });
+  expect(crashed.status, crashed.stderr).toBe(86);
+  db = new NewsroomDatabase(fixture.dir, postgres ? { engine: 'postgresql', schema: postgresSchema } : undefined,
+    postgresUrl, identity, storedSecrets);
+  agent = await loginAgent(createApp(db, fixture.config).app, 'admin@akhbar.tv');
+  expect(db.dbId).toBe(identity);
+  expect(db.getMeta(receipt)).toEqual(pending);
+  expect((await snapshot()).pending).toEqual(before.pending);
+  expect((await snapshot()).recent).toEqual([]);
+  expect(notices()).toHaveLength(0);
+  await put(winner).expect(409); // The server epoch changed.
+  await put({ ...winner, scope: (await snapshot()).scope }).expect(200);
+  await Promise.all([runScheduledWrites(db, { job: 'workReminders' }), runScheduledWrites(db, { job: 'workReminders' })]);
+  const after = await snapshot();
+  expect(after.pending).toEqual([]);
+  expect(after.recent).toMatchObject([{ taskId, result: 'completed', notifications: 2, attempts: 1 }]);
+  expect(notices().map(row => row.d.userId).sort()).toEqual(['usr-1', 'usr-2']);
+  expect(notices().every(row => row.d.inAppOnly === true)).toBe(true);
+  expect(JSON.parse(db.getMeta(receipt)!)).toMatchObject({ result: 'completed' });
+  const audit = db.listCollection('auditLogs');
+  expect(audit.filter(row => row.d.actionType === 'TASK_AUTOMATION_RUN_APPROVED')).toHaveLength(1);
+  expect(audit.filter(row => row.d.actionType === 'TASK_AUTOMATION_EXECUTED')).toHaveLength(1);
+}, 45_000);
+
+it('cancels a pending approval if the draft is superseded or the owner loses permission in the same department', async () => {
+  const changed = await rehearse();
+  await put(changed.command).expect(200);
+  await agent.post(drafts + '/' + changed.command.draftId + '/versions').set(web).send({
+    requestId: randomUUID(), expectedRevision: 1, rule: { ...branch, otherwiseActions: ['assignee_reminder'] },
+  }).expect(200);
+  await runScheduledWrites(db, { job: 'workReminders' });
+  expect((await snapshot()).recent).toMatchObject([{ taskId: changed.taskId, result: 'rule-not-matched', notifications: 0 }]);
+  const revoked = await rehearse();
+  await put(revoked.command).expect(200);
+  const owner = db.getRow('users', 'usr-1')!;
+  db.writeRow('users', owner.id, { ...owner.d, role: 'REPORTER', customPermissions: ['tasks.create_assign', '!tasks.manage_automation'] }, owner.p, null);
+  await put(revoked.command).expect(403);
+  await runScheduledWrites(db, { job: 'workReminders' });
+  db.writeRow('users', owner.id, owner.d, owner.p, null);
+  expect((await snapshot()).recent[0]).toMatchObject({ taskId: revoked.taskId, result: 'disabled', notifications: 0 });
+  expect(notices()).toHaveLength(0);
+}, 30_000);
 
 it('keeps the recurring publications budget separate from the reviewed approvals', async () => {
   const { command } = await rehearse();

@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import express from 'express';
+import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
+import { runScheduledWrites } from '../../src/server/scheduledBusinessWrites';
+import { browserBuildDir } from './buildDir';
 import { expect, test } from '@playwright/test';
 import { enterWorkspace, openSettingsSection, signIn } from './helpers';
 
@@ -141,43 +145,52 @@ for (const width of [390, 1440]) {
 }
 
 test('reviews only the simulated branch on one overdue task before sending the opted-in request', async ({ browser }) => {
-  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
-  const { page } = session;
+  // Give only this isolated app a test environment. The production server is never opted in.
+  const instance = await createTestServer();
+  const { db, app } = instance;
+  app.use(express.static(browserBuildDir));
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: browserBuildDir }));
+  const server = await listen(app);
+  const context = await browser.newContext({ baseURL: server.baseUrl, viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const flag = 'EXPERIMENTAL_TASK_REVIEWED_RUNS';
+  const originalFlag = process.env[flag];
+  const originalEnv = process.env.NODE_ENV;
   const draftId = randomUUID();
   const taskId = 'reviewed-run-' + randomUUID();
   const title = 'عرض فرع التدريب لمهمة واحدة';
   const rule = { event: 'task.deadline_passed', conditions: [{ kind: 'status_is', value: 'TODO' }],
     actions: ['assignee_reminder'], otherwiseActions: ['department_escalation', 'assignee_reminder'] };
   try {
-    const users = (await (await page.request.get('/api/v1/data')).json()).collections.users;
-    const user = users.find((row: { d: { email: string } }) => row.d.email === 'admin@akhbar.tv');
-    for (const op of [
-      { c: 'users', id: user.id, op: 'upsert', baseV: user.v, d: { ...user.d, stationId: 'gaza', departmentId: 'newsroom' } },
-      { c: 'tasks', id: taskId, op: 'upsert', d: { id: taskId, title, status: 'IN_PROGRESS', priority: 'NORMAL',
-        creatorId: user.id, assigneeId: user.id, stationId: 'gaza', departmentId: 'newsroom', dueDate: '2000-01-01T12:00:00.000Z' } },
-    ]) {
-      const write = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [op] } });
-      expect((await write.json()).results[0].ok).toBe(true);
+    process.env.NODE_ENV = 'test';
+    delete process.env[flag];
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d,
+      departments: [{ id: 'newsroom', name: 'قسم الاختبار', headUserId: 'usr-2' }],
+    }, settings.p, null);
+    for (const id of ['usr-1', 'usr-2']) {
+      const user = db.getRow('users', id)!;
+      db.writeRow('users', id, { ...user.d, role: 'SUPER_ADMIN', stationId: 'gaza', departmentId: 'newsroom' }, user.p, null);
     }
+    db.writeRow('tasks', taskId, { id: taskId, title, status: 'IN_PROGRESS', priority: 'NORMAL',
+      creatorId: 'usr-1', assigneeId: 'usr-1', stationId: 'gaza', departmentId: 'newsroom',
+      dueDate: new Date(Date.now() - 60_000).toISOString() }, 0, 'usr-1');
+    const login = await page.request.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } });
+    expect(login.ok()).toBe(true);
     const created = await page.request.post(draftEndpoint + '/' + draftId + '/versions', {
       headers, data: { requestId: randomUUID(), expectedRevision: 0, rule },
     });
     expect(created.ok()).toBe(true);
     const snapshot = (await (await page.request.get(runtimeEndpoint)).json()).data;
     expect(snapshot.reviewedRunsEnabled).not.toBe(true);
+    process.env[flag] = '1';
     const requests: unknown[] = [];
-    // The browser fixture is a production build. Override just the opt-in runtime, never send a real approval.
-    await page.route('**/api/v1/task-automation', async route => {
-      if (route.request().method() === 'GET') return route.fulfill({ json: { data: { ...snapshot, reviewedRunsEnabled: true } } });
-      const command = route.request().postDataJSON();
-      requests.push(command);
-      const publication = { id: command.requestId, draftId, revision: 1, rule, stationId: 'gaza', departmentId: 'newsroom',
-        ownerId: user.id, disabledAt: null, publishedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 600000).toISOString(),
-        reviewed: { taskId, taskVersion: 1, branch: 'otherwise', cursor: command.cursor } };
-      snapshot.version++;
-      snapshot.publications.push(publication);
-      return route.fulfill({ json: { data: { publication, version: snapshot.version } } });
+    page.on('request', request => {
+      if (request.url().endsWith(runtimeEndpoint) && request.method() === 'PUT') requests.push(request.postDataJSON());
     });
+    const notices = () => db.listCollection('notifications').filter(row => row.id.startsWith('task-rule-'));
     await page.goto('/settings');
     await enterWorkspace(page);
     await openSettingsSection(page, 'قوائم الإنتاج');
@@ -199,11 +212,30 @@ test('reviews only the simulated branch on one overdue task before sending the o
     await expect(confirmation).toContainText('تذكير المكلّف');
     await expect(confirmation).toContainText('رفع تنبيه إلى القسم');
     expect(requests).toHaveLength(0);
+    expect(notices()).toHaveLength(0);
     await confirmation.getByRole('button', { name: 'تأكيد التنبيهات الداخلية' }).click();
     await expect(panel.getByText('اعتُمد التنفيذ لمرة واحدة. راقب النتيجة في سجل الأتمتة.')).toBeVisible();
     expect(requests).toEqual([expect.objectContaining({ action: 'run-once', draftId, revision: 1, taskId,
       confirmed: true, cursor: expect.stringMatching(/^[a-f0-9]{64}$/), branch: 'otherwise' })]);
     await expect(review).toHaveCount(0);
-    expect(session.errors).toEqual([]);
-  } finally { await session.close(); }
+    await expect(panel.getByText('بانتظار التنفيذ لمرة واحدة', { exact: true })).toBeVisible();
+    expect(notices()).toHaveLength(0);
+    await runScheduledWrites(db, { job: 'workReminders' });
+    await runScheduledWrites(db, { job: 'workReminders' });
+    expect(notices().map(row => row.d.userId).sort()).toEqual(['usr-1', 'usr-2']);
+    expect(notices().every(row => row.d.inAppOnly)).toBe(true);
+    await panel.getByRole('button', { name: 'تحديث حالة القواعد والطابور' }).click();
+    const history = panel.getByRole('region', { name: 'نتائج تنفيذ قواعد الأتمتة' });
+    await expect(history.getByRole('listitem')).toHaveCount(1);
+    await expect(history).toContainText(title);
+    await expect(history).toContainText('المسار البديل · اكتمل التنفيذ');
+    await expect(history).toContainText('إشعارات 2');
+    expect(errors).toEqual([]);
+  } finally {
+    if (originalFlag === undefined) delete process.env[flag]; else process.env[flag] = originalFlag;
+    if (originalEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalEnv;
+    await context.close();
+    await server.close();
+    instance.close();
+  }
 });
