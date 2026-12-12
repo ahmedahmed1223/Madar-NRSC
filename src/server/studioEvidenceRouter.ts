@@ -10,6 +10,7 @@ import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { coverageRecordAccess } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
+import { replayEvidenceRanking, type EvidenceReplay } from './studioEvidenceReplay';
 
 const id = z.string().regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..');
 const querySchema = z.string().trim().min(2).max(100);
@@ -123,7 +124,7 @@ export function searchStudioEvidence(db: NewsroomDatabase, auth: AuthContext, wo
 }
 
 /** Authorized, local-only evidence search for AI Newsroom and Programs Studio. */
-export function studioEvidenceRouter(db: NewsroomDatabase): Router {
+export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceReplay): Router {
   const router = Router();
   router.get('/evidence', requireAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -139,8 +140,11 @@ export function studioEvidenceRouter(db: NewsroomDatabase): Router {
       const auth = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
       if (!auth) throw new BusinessWriteError(404, 'التغطية غير متاحة.');
       const result = searchStudioEvidence(db, auth, workspace.data, selectedId, query.data, limit);
-      return { workspace: workspace.data, contextId: selectedId, scope: { userId: auth.user.id, dbId: db.dbId }, query: query.data,
-        total: result.total, items: result.items, partial: result.partial };
+      const scope = { userId: auth.user.id, dbId: db.dbId };
+      const items = replay && req.query.ranking === 'hybrid' && !result.partial
+        ? replayEvidenceRanking(replay, { ...scope, workspace: workspace.data }, query.data, result.items) : result.items;
+      return { workspace: workspace.data, contextId: selectedId, scope, query: query.data,
+        total: result.total, items, partial: result.partial };
     });
     res.json({ data });
   });
