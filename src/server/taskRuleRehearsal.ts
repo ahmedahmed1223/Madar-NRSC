@@ -15,7 +15,7 @@ const ledger = z.strictObject({ serial: z.int().nonnegative(), entries: z.array(
 const empty = JSON.stringify({ serial: 0, entries: [] });
 
 /** Called only inside the draft transaction after rechecking actor, task and selected branch.
- * Receipts contain no target text and are never read by the publication or delivery workers. */
+ * Receipts contain no target text. A completed cursor alone cannot enqueue or authorize delivery. */
 export function rehearseRule(db: NewsroomDatabase, actor: AuthContext, draftId: string, revision: number,
   taskId: string, taskVersion: number, result: Extract<TaskAutomationPreview, { status: 'matched' }>,
   command?: z.infer<typeof rehearsalStep>): RehearsalProgress | undefined {

@@ -32,6 +32,15 @@ export const taskAutomationDraftRuleSchema = z.strictObject({
   .refine(rule => rule.event === 'task.deadline_passed'
     || rule.conditions.every(condition => condition.kind !== 'overdue_minutes_at_least'), { path: ['conditions'] });
 
+// This narrower shape may be approved for one overdue task. Never publish it as a recurring rule.
+const notificationSteps = z.array(actionKind).min(1).max(2).refine(steps => new Set(steps).size === steps.length);
+export const reviewedNoticeRuleSchema = z.strictObject({
+  event: z.literal('task.deadline_passed'),
+  conditions: z.array(conditionSchema).min(1).max(8),
+  actions: notificationSteps,
+  otherwiseActions: notificationSteps,
+});
+
 const eventSchema = z.strictObject({
   kind: previewEvent,
   occurredAt: z.string().max(35).refine(value => Number.isFinite(workReminderInstant(value))),

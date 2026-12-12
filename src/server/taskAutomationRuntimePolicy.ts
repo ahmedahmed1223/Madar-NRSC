@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TASK_AUTOMATION_PERMISSION, taskAutomationPublicationSchema,
+import { TASK_AUTOMATION_PERMISSION, taskAutomationPublicationsSchema,
   type TaskAutomationPublication } from '../shared/taskAutomationRuntime';
 import type { EditorialTask, User } from '../types';
 import { buildAuthContext, type AuthContext } from './auth';
@@ -9,10 +9,9 @@ import { stationBindingVisible } from './policy';
 import { stationsOf } from '../shared/stations';
 
 export const taskAutomationPolicyKey = 'task_automation_publications:v1';
-export const taskAutomationPublicationLimit = 40;
 const persisted = z.strictObject({
   version: z.int().nonnegative(),
-  publications: z.array(taskAutomationPublicationSchema).max(taskAutomationPublicationLimit),
+  publications: taskAutomationPublicationsSchema,
 });
 export type TaskAutomationPolicy = z.infer<typeof persisted>;
 const empty: TaskAutomationPolicy = { version: 0, publications: [] };

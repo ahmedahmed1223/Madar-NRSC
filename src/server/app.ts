@@ -577,7 +577,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
   app.use('/api/v1/task-rules', taskAutomationPreviewRouter(db, sync));
   app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
-  app.use('/api/v1/task-automation', taskAutomationRuntimeRouter(db));
+  app.use('/api/v1/task-automation', taskAutomationRuntimeRouter(db, !config.isProduction));
   app.use('/api/v1/operational-task-warnings', taskReportThresholdsRouter(db));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));

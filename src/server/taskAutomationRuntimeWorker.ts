@@ -11,6 +11,7 @@ import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { writeNotification } from './notifications';
+import { reviewedTaskPlan, reviewedTaskRunsEnabled } from './taskAutomationReviewedRun';
 import { canRead } from './policy';
 import { isTaskEscalationRecipient, taskEscalationContext } from './taskEscalation';
 import {
@@ -79,7 +80,7 @@ export function readTaskAutomationRuns(db: NewsroomDatabase, ownerId: string) {
 function ruleJobs(db: NewsroomDatabase, task: EditorialTask, publications: readonly TaskAutomationPublication[], source: JobSource) {
   const occurred = Date.parse(source.occurredAt);
   return publications.flatMap(publication => {
-    if (publication.rule.event !== source.event || !taskAutomationPublicationActive(publication, occurred) ||
+    if (publication.reviewed || publication.rule.event !== source.event || !taskAutomationPublicationActive(publication, occurred) ||
         !taskAutomationInScope(publication, task)) return [];
     const match = simulateTaskAutomation(publication.rule, { kind: source.event, occurredAt: source.occurredAt }, task,
       { canSimulateRules: true, canReadTask: true });
@@ -107,6 +108,19 @@ function enqueue(db: NewsroomDatabase, jobs: Job[]) {
   }
 }
 
+// Called in the explicit approval transaction only. Recurring scans must never enqueue these grants.
+export function enqueueReviewedTaskRun(db: NewsroomDatabase, task: EditorialTask, publication: TaskAutomationPublication) {
+  const target = publication.reviewed;
+  if (!target || !reviewedTaskRunsEnabled() || !task.dueDate || target.taskId !== task.id) throw Error('Invalid reviewed task');
+  enqueue(db, [{
+    id: hash([db.dbId, publication.id, target.cursor]), publicationId: publication.id,
+    draftId: publication.draftId, ruleRevision: publication.revision, ownerId: publication.ownerId,
+    taskId: task.id, stationId: publication.stationId, taskVersion: target.taskVersion,
+    event: 'task.deadline_passed', occurredAt: publication.publishedAt, dueDate: task.dueDate,
+    attempts: 0, nextAttemptAt: publication.publishedAt,
+  }]);
+}
+
 export function taskHasPublishedBlockedAutomation(db: NewsroomDatabase, row: EntityRow, now: number) {
   const task = row.d as EditorialTask;
   return readTaskAutomationPolicy(db).publications.some(publication => publication.rule.event === 'task.blocked' &&
@@ -130,6 +144,7 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
   const publication = publications.find(item => item.id === job.publicationId && item.draftId === job.draftId &&
     item.revision === job.ruleRevision && item.ownerId === job.ownerId);
   if (!publication || !taskAutomationPublicationActive(publication, now.getTime())) return result('disabled');
+  if (publication.reviewed && !reviewedTaskRunsEnabled()) return result('disabled');
   const actor = taskAutomationOwner(db, publication);
   if (!actor) return result('disabled');
   const row = db.getRow('tasks', job.taskId);
@@ -147,9 +162,14 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
   } else if (task.dueDate !== job.dueDate) {
     return result('outdated-task');
   }
-  const match = simulateTaskAutomation(publication.rule, { kind: job.event, occurredAt: job.occurredAt }, task,
-    { canSimulateRules: true, canReadTask: true });
-  if (match.status !== 'matched') return result('rule-not-matched');
+  const target = publication.reviewed;
+  if (target && (target.taskVersion !== row.v || job.taskVersion !== row.v || target.taskId !== task.id ||
+    job.event !== 'task.deadline_passed' || job.id !== hash([db.dbId, publication.id, target.cursor]))) return result('outdated-task');
+  const match = target
+    ? reviewedTaskPlan(db, actor, publication.draftId, publication.revision, target, now, false)?.match
+    : simulateTaskAutomation(publication.rule, { kind: job.event, occurredAt: job.occurredAt }, task,
+      { canSimulateRules: true, canReadTask: true });
+  if (match?.status !== 'matched') return result('rule-not-matched');
 
   const users = db.listCollection('users').map(row => row.d as User)
     .filter(user => user.stationId === job.stationId && user.isActive !== false && !user.deletedAt);

@@ -139,3 +139,71 @@ for (const width of [390, 1440]) {
     }
   });
 }
+
+test('reviews only the simulated branch on one overdue task before sending the opted-in request', async ({ browser }) => {
+  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const { page } = session;
+  const draftId = randomUUID();
+  const taskId = 'reviewed-run-' + randomUUID();
+  const title = 'عرض فرع التدريب لمهمة واحدة';
+  const rule = { event: 'task.deadline_passed', conditions: [{ kind: 'status_is', value: 'TODO' }],
+    actions: ['assignee_reminder'], otherwiseActions: ['department_escalation', 'assignee_reminder'] };
+  try {
+    const users = (await (await page.request.get('/api/v1/data')).json()).collections.users;
+    const user = users.find((row: { d: { email: string } }) => row.d.email === 'admin@akhbar.tv');
+    for (const op of [
+      { c: 'users', id: user.id, op: 'upsert', baseV: user.v, d: { ...user.d, stationId: 'gaza', departmentId: 'newsroom' } },
+      { c: 'tasks', id: taskId, op: 'upsert', d: { id: taskId, title, status: 'IN_PROGRESS', priority: 'NORMAL',
+        creatorId: user.id, assigneeId: user.id, stationId: 'gaza', departmentId: 'newsroom', dueDate: '2000-01-01T12:00:00.000Z' } },
+    ]) {
+      const write = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [op] } });
+      expect((await write.json()).results[0].ok).toBe(true);
+    }
+    const created = await page.request.post(draftEndpoint + '/' + draftId + '/versions', {
+      headers, data: { requestId: randomUUID(), expectedRevision: 0, rule },
+    });
+    expect(created.ok()).toBe(true);
+    const snapshot = (await (await page.request.get(runtimeEndpoint)).json()).data;
+    expect(snapshot.reviewedRunsEnabled).not.toBe(true);
+    const requests: unknown[] = [];
+    // The browser fixture is a production build. Override just the opt-in runtime, never send a real approval.
+    await page.route('**/api/v1/task-automation', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { data: { ...snapshot, reviewedRunsEnabled: true } } });
+      const command = route.request().postDataJSON();
+      requests.push(command);
+      const publication = { id: command.requestId, draftId, revision: 1, rule, stationId: 'gaza', departmentId: 'newsroom',
+        ownerId: user.id, disabledAt: null, publishedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 600000).toISOString(),
+        reviewed: { taskId, taskVersion: 1, branch: 'otherwise', cursor: command.cursor } };
+      snapshot.version++;
+      snapshot.publications.push(publication);
+      return route.fulfill({ json: { data: { publication, version: snapshot.version } } });
+    });
+    await page.goto('/settings');
+    await enterWorkspace(page);
+    await openSettingsSection(page, 'قوائم الإنتاج');
+    await page.getByText(panelName, { exact: true }).click();
+    const panel = page.getByRole('region', { name: panelName });
+    await panel.getByRole('combobox', { name: 'المسودة', exact: true }).selectOption(draftId);
+    await panel.getByRole('combobox', { name: 'مهمة للمحاكاة', exact: true }).selectOption(taskId);
+    await panel.getByRole('button', { name: 'معاينة هذا الإصدار' }).click();
+    const next = panel.getByRole('button', { name: 'محاكاة الخطوة التالية' });
+    const review = panel.getByRole('button', { name: 'مراجعة التنفيذ لمرة واحدة' });
+    await next.click();
+    await expect(panel.getByText('الخطوة 2 من 2')).toBeVisible();
+    await expect(review).toHaveCount(0);
+    await next.click();
+    await review.click();
+    const confirmation = panel.getByRole('region', { name: 'مراجعة إجراء أتمتة المهام' });
+    await expect(confirmation).toContainText(title);
+    await expect(confirmation).toContainText('المسار البديل');
+    await expect(confirmation).toContainText('تذكير المكلّف');
+    await expect(confirmation).toContainText('رفع تنبيه إلى القسم');
+    expect(requests).toHaveLength(0);
+    await confirmation.getByRole('button', { name: 'تأكيد التنبيهات الداخلية' }).click();
+    await expect(panel.getByText('اعتُمد التنفيذ لمرة واحدة. راقب النتيجة في سجل الأتمتة.')).toBeVisible();
+    expect(requests).toEqual([expect.objectContaining({ action: 'run-once', draftId, revision: 1, taskId,
+      confirmed: true, cursor: expect.stringMatching(/^[a-f0-9]{64}$/), branch: 'otherwise' })]);
+    await expect(review).toHaveCount(0);
+    expect(session.errors).toEqual([]);
+  } finally { await session.close(); }
+});
