@@ -4,6 +4,7 @@ import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
+import { workspacePreferenceSuggestion } from '../../shared/aiWorkspaceMemory';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId } from '../../shared/aiWorkspaceAgents';
 import { copyTextToClipboard } from '../../services/clipboard';
 import type { AiWorkspaceProject } from '../../shared/aiWorkspaceProjects';
@@ -95,6 +96,10 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const [temporary, setTemporary] = useState(false);
   const [useMemory, setUseMemory] = useState(false);
   const [useSharedMemory, setUseSharedMemory] = useState(false);
+  const [projectMemoryChoice, setProjectMemoryChoice] = useState<string | null>(null);
+  const [preferenceProposal, setPreferenceProposal] = useState<{
+    scope: string; note: NonNullable<ReturnType<typeof workspacePreferenceSuggestion>>; reviewing: boolean;
+  } | null>(null);
   const [agentId, setAgentId] = useState<AiWorkspaceAgentId | null>(null);
   const modelKey = 'madar-ai-workspace:model:' + JSON.stringify([userId, databaseId]);
   const [preferredModel, setPreferredModel] = useState(() => {
@@ -108,6 +113,13 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const threadId = projectOpen ? projectThread?.id : thread?.id;
   const projectId = projectOpen ? project?.id : undefined;
   const isTemporary = temporary && !projectOpen;
+  const projectMemoryScope = projectId && projectThread ? JSON.stringify([userId, databaseId, entryScope, projectId, projectThread.id]) : null;
+  const useProjectMemory = projectMemoryScope !== null && projectMemoryChoice === projectMemoryScope;
+  const preferenceScope = !projectOpen && !isTemporary && threadId
+    ? JSON.stringify([userId, databaseId, entryScope, threadId]) : null;
+  const activeProposal = preferenceScope && preferenceProposal?.scope === preferenceScope ? preferenceProposal : null;
+  useEffect(() => { setProjectMemoryChoice(null); }, [projectMemoryScope]);
+  useEffect(() => { setPreferenceProposal(null); }, [preferenceScope]);
   const canReadHistory = threadId !== undefined && conversationOpen && !isTemporary;
   const refreshHistory = useCallback(() => setRetry(value => value + 1), []);
   const generation = useAiWorkspaceGeneration({ threadId, projectId, temporary: isTemporary, open: conversationOpen, onArchiveRefresh: refreshHistory });
@@ -247,8 +259,13 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     const screenDomain = canOpenProgrammes && (programmeContext.has(screen) || projectOpen && (project?.programId || project?.episodeId))
       ? 'programmes' as const : canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
     const editorialDomain = selectedAgent && screenDomain && !selectedAgent.domains.includes(screenDomain) ? undefined : screenDomain;
-    const sent = await generation.send(text, model, useMemory, { useSharedMemory, evidence: references, editorialDomain, agent: selectedAgent?.id });
+    const sent = await generation.send(text, model, useMemory, { useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
+      evidence: references, editorialDomain, agent: selectedAgent?.id });
     if (sent && references.length) setEvidenceSelection(null);
+    if (sent && preferenceScope) {
+      const note = workspacePreferenceSuggestion(text);
+      if (note) setPreferenceProposal({ scope: preferenceScope, note, reviewing: false });
+    }
     return sent;
   };
 
@@ -306,7 +323,21 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       <input type="checkbox" checked={useSharedMemory} disabled={generation.sending} onChange={event => setUseSharedMemory(event.target.checked)} />
       استخدام ذاكرة العمل المشتركة
     </label>}
+    {projectOpen && projectThread && !isTemporary && <label className="aiw-option-check aiw-project-memory-option">
+      <input type="checkbox" checked={useProjectMemory} disabled={generation.sending} onChange={event => setProjectMemoryChoice(event.target.checked ? projectMemoryScope : null)} />
+      <span>استخدام ذاكرة هذا المشروع</span>
+      <small>تُرفق البنود المفعّلة بعد تحقق الخادم من الصلاحية. تُستخدم مع محادثة دائمة والنموذج المحلي فقط، ولا تُستخدم في المحادثة المؤقتة.</small>
+    </label>}
   </fieldset>
+    {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
+      <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
+      <p className="text-slate-700 wrap-anywhere">{activeProposal.note.text}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="min-h-11 rounded-lg border border-blue-300 px-3 font-semibold text-blue-800"
+          onClick={() => { setPreferenceProposal({ ...activeProposal, reviewing: true }); changeArea('memory'); }}>مراجعة للحفظ</button>
+        <button type="button" className="min-h-11 rounded-lg px-3 text-slate-700" onClick={() => setPreferenceProposal(null)}>تجاهل الاقتراح</button>
+      </div>
+    </section>}
     {selectedAgent && <div className="flex items-center gap-2 text-xs">
       <span>{selectedAgent.label}</span>
       <button type="button" disabled={generation.sending} onClick={() => setAgentId(null)}>العودة للمحادثة العامة</button>
@@ -346,7 +377,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       renderArea={current => {
         if (current === 'projects') return (
           <div className="grid min-w-0 gap-3">
-          <AiWorkspaceProjects userId={userId} users={apiService.getUsers()} programId={canOpenProgrammes ? programId : null}
+          <AiWorkspaceProjects userId={userId} dbScope={entryScope} users={apiService.getUsers()} programId={canOpenProgrammes ? programId : null}
             episodeId={canOpenProgrammes ? episodeId : null} activeProjectId={referenceProjectId ?? project?.id}
             onOpenProject={next => setReferenceProjectId(next.id)}
             onOpenConversations={next => void openProjectConversations(next)} />
@@ -369,7 +400,8 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
         );
         if (current === 'memory') return (
           <div className="min-h-0 space-y-4 overflow-auto p-4">
-            <AiWorkspaceMemory userId={userId} dbScope={entryScope} />
+            <AiWorkspaceMemory userId={userId} dbScope={entryScope} initialSuggestion={activeProposal?.reviewing ? activeProposal.note : undefined}
+              onSuggestionResolved={() => setPreferenceProposal(null)} />
             <AiWorkspaceSharedMemory userId={userId} dbScope={entryScope} />
           </div>
         );

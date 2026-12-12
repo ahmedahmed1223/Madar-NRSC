@@ -6,6 +6,7 @@ import {
   type AiWorkspaceProject,
   type AiWorkspaceProjectMemberRole,
 } from '../../shared/aiWorkspaceProjects';
+import { AiWorkspaceSharedMemory } from './AiWorkspaceSharedMemory';
 import './AiWorkspaceProjects.css';
 
 const projectBase = '/api/v1/ai-workspace/projects';
@@ -21,6 +22,7 @@ export type AiWorkspaceProjectCandidate = { id: string; fullName: string; statio
 
 export interface AiWorkspaceProjectsProps {
   userId: string;
+  dbScope?: string;
   users?: readonly AiWorkspaceProjectCandidate[];
   programId?: string | null;
   episodeId?: string | null;
@@ -45,7 +47,7 @@ function localTime(value: string) {
   return new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, activeProjectId, onOpenProject, onOpenConversations }: AiWorkspaceProjectsProps) {
+export function AiWorkspaceProjects({ userId, dbScope = '', users = [], programId, episodeId, activeProjectId, onOpenProject, onOpenConversations }: AiWorkspaceProjectsProps) {
   const [projects, setProjects] = useState<AiWorkspaceProject[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(activeProjectId || null);
   const [projectDrafts, setProjectDrafts] = useState<Record<string, ProjectDraft>>({});
@@ -468,6 +470,16 @@ export function AiWorkspaceProjects({ userId, users = [], programId, episodeId, 
               {!!editor.versions.length && <p className="aiw-projects-muted">الإصدار الحالي {editor.version.toLocaleString('ar')} · {localTime(editor.versions.at(-1)!.updatedAt)}</p>}
             </>}
           </section>
+          <AiWorkspaceSharedMemory
+            key={JSON.stringify([userId, dbScope, selected.id])}
+            userId={userId}
+            dbScope={dbScope}
+            projectId={selected.id}
+            projectTitle={selected.title}
+            programmeTitle={selected.parentProjectId
+              ? parentOptions.find(project => project.id === selected.parentProjectId)?.title || 'المشروع المرتبط'
+              : undefined}
+          />
           {pendingProject && <div className="aiw-project-unsaved" role="alert">
             <p>هناك تعديلات غير محفوظة في المشروع الحالي.</p>
             <button type="button" onClick={() => void openPending(true)} disabled={selectedBusy}>حفظ ثم فتح المشروع الآخر</button>

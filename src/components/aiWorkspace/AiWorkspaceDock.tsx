@@ -208,7 +208,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const title = selected?.title ?? "محادثة جديدة";
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
-	const canDraft = areaAvailable && (temporary || Boolean(selected && !list.draftLoading && selected.state !== 'archived'));
+	const canDraft = areaAvailable && (temporary || Boolean(
+		selected && list.draftThreadId === selected.id && !list.draftLoading && selected.state !== 'archived',
+	));
 	const changeComposerDraft = (text: string) => {
 		if (temporary) setEphemeralDraft(text);
 		else list.setDraft(text);
@@ -497,7 +499,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	};
 	const orderedMessages = useMemo(() => messages, [messages]);
 	const submit = () => {
-		if (!areaAvailable || !onSend || !composerDraft.trim() || sending) return;
+		if (!canDraft || !onSend || !composerDraft.trim() || sending) return;
 		void onSend(composerDraft);
 	};
 	const copyOutput = async (text: string, trigger: HTMLButtonElement) => {
@@ -975,7 +977,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								)}
 							</div>
 						)}
-						<form
+						{area === "chat" && areaAvailable && <form
 							className="aiw-composer"
 							onSubmit={(event) => {
 								event.preventDefault();
@@ -1014,13 +1016,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								placeholder="ما الذي تريد العمل عليه؟"
 								rows={3}
 								maxLength={12_000}
-								disabled={
-									!areaAvailable ||
-									(!temporary &&
-										(!selected ||
-											list.draftLoading ||
-											selected.state === "archived"))
-								}
+								disabled={!canDraft}
 							/>
 							{localVoice && canDraft && !sending && (
 								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
@@ -1140,7 +1136,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									<button
 										type="submit"
 										disabled={
-											!areaAvailable ||
+											!canDraft ||
 											!onSend ||
 											!composerDraft.trim() ||
 											sending
@@ -1152,7 +1148,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</button>
 								)}
 							</div>
-						</form>
+						</form>}
 					</section>
 				</div>
 			</aside>

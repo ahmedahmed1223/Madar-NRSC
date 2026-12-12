@@ -73,6 +73,7 @@ export interface UseAiWorkspaceThreadsResult {
 		archived: boolean,
 	) => Promise<AiWorkspaceThread | null>;
 	draft: string;
+	draftThreadId: string | null;
 	setDraft: (text: string) => void;
 	discardDraft: () => void;
 	draftVersion: number;
@@ -100,6 +101,7 @@ export function useAiWorkspaceThreads(
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [draft, setDraft] = useState("");
+	const [draftThreadId, setDraftThreadId] = useState<string | null>(null);
 	const [draftVersion, setDraftVersion] = useState(0);
 	const [draftDirty, setDraftDirty] = useState(false);
 	const [draftLoading, setDraftLoading] = useState(false);
@@ -127,6 +129,7 @@ export function useAiWorkspaceThreads(
 		const nextScope = JSON.stringify([userId, dbScope, projectId ?? null]);
 		if (scopeRef.current === nextScope) return;
 		scopeRef.current = nextScope;
+		setDraftThreadId(null);
 		draftSequence.current++;
 		draftRef.current = { threadId: null, version: 0, text: "" };
 		draftTextRef.current = "";
@@ -211,6 +214,7 @@ export function useAiWorkspaceThreads(
 				return;
 			}
 			const current = ++draftSequence.current;
+			setDraftThreadId(threadId);
 			draftRef.current = { threadId, version: 0, text: "" };
 			draftTextRef.current = "";
 			draftDirtyRef.current = false;
@@ -425,6 +429,7 @@ export function useAiWorkspaceThreads(
 		setArchived: (thread, archived) =>
 			update(thread, { state: archived ? "archived" : "active" }),
 		draft,
+		draftThreadId,
 		setDraft: changeDraft,
 		discardDraft,
 		draftVersion,
