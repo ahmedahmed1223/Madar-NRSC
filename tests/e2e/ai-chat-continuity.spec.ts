@@ -1,0 +1,146 @@
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import { expect, test, type BrowserContext } from '@playwright/test';
+import { sessionMiddleware } from '../../src/server/auth';
+import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
+import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
+import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
+import { browserBuildDir } from './buildDir';
+
+const base = '/api/v1/ai-workspace';
+const alpha = 'fixture-alpha';
+const beta = 'fixture-beta';
+const firstText = 'المحادثة الأولى عن جدول الاستوديو';
+const secondText = 'رسالة مستقلة من الجهاز الثاني';
+const thirdText = 'تابع الرسائل التي وافقت عليها';
+
+test('restores saved replies on another device and scopes history disclosure to one reviewed send', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const instance = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
+  const { db, config } = instance;
+  const settings = db.getRow('settings', 'singleton')!;
+  db.writeRow('settings', settings.id, { ...settings.d,
+    moduleAccess: { ...settings.d.moduleAccess, aiWorkspace: { mode: 'everyone' } } }, settings.p, null);
+  config.openai.apiKey = 'synthetic-fixture';
+  config.aiUsage.roleLimits = {};
+  config.aiUsage.dailyRequests = 50;
+  db.transaction(() => db.setMeta('integrations.aiWorkspace.localPolicy.v1', JSON.stringify({
+    revision: randomUUID(), values: {
+      enabled: false, allowedModels: [], defaultModel: null,
+      remote: { allowContext: true, routes: [alpha, beta].map(model => ({ provider: 'openai', model })) },
+    },
+  })));
+  const calls: { model: string; contents: string[] }[] = [];
+  // Exercise the real journal, authorization, disclosure binding and streaming handler.
+  // No provider has a network implementation in this fixture.
+  const app = express();
+  app.use(base, express.json(), sessionMiddleware(db, config),
+    aiWorkspaceGenerationRouter(db, config, {
+      transport: () => { throw new Error('No local model in the continuity fixture'); },
+      remoteTransport: async input => {
+        calls.push({ model: input.model, contents: input.messages.map(message => message.content) });
+        input.onText('الرد التجريبي ' + calls.length);
+        input.observe({ usage: { input: 12, output: 3, total: 15 }, latencyMs: 1, cost: { kind: 'unknown' } });
+      },
+    }), aiWorkspaceThreadsRouter(db));
+  app.use(instance.app);
+  app.use(express.static(browserBuildDir));
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: browserBuildDir }));
+  const server = await listen(app);
+  const devices: BrowserContext[] = [];
+  async function open(width: number) {
+    const context = await browser.newContext({
+      baseURL: server.baseUrl, serviceWorkers: 'block', viewport: { width, height: 900 },
+    });
+    devices.push(context);
+    const response = await context.request.post('/api/v1/auth/login', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { email: 'producer@akhbar.tv', password: DEMO_PASSWORD },
+    });
+    expect(response.ok()).toBe(true);
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    await page.goto('/');
+    await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
+    const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    const model = dock.getByLabel('المزوّد والنموذج');
+    const history = dock.getByRole('checkbox', { name: 'إرفاق آخر الرسائل' });
+    const composer = dock.getByLabel('اكتب رسالتك');
+    const review = page.getByRole('dialog', { name: /مراجعة الإرسال/ });
+    const ask = async (text: string) => {
+      await composer.fill(text);
+      await dock.getByRole('button', { name: 'إرسال', exact: true }).click();
+      await expect(review).toBeVisible();
+      await expect(review).toContainText(text);
+    };
+    const approve = async (number: number) => {
+      await review.getByRole('button', { name: 'تأكيد الإرسال' }).click();
+      await expect(dock.getByText('الرد التجريبي ' + number, { exact: true })).toBeVisible();
+      await expect(model).toBeEnabled();
+    };
+    return { page, dock, model, history, composer, review, ask, approve };
+  }
+  try {
+    const first = await open(1440);
+    await first.dock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
+    await expect(first.model).toHaveValue('openai/' + alpha);
+    await first.ask(firstText);
+    expect(calls).toEqual([]);
+    await first.approve(1);
+    const list = await (await first.page.request.get(base + '/threads')).json();
+    expect(list.data).toHaveLength(1);
+    const id = list.data[0].id;
+
+    const other = await open(390);
+    const show = other.dock.getByRole('button', { name: 'عرض قائمة المحادثات' });
+    if (await show.isVisible()) await show.click();
+    await other.dock.getByRole('button', { name: list.data[0].title, exact: true }).click();
+    await expect(other.dock.getByText(firstText, { exact: true })).toBeVisible();
+    await expect(other.dock.getByText('الرد التجريبي 1', { exact: true })).toBeVisible();
+    expect(calls).toHaveLength(1);
+    await other.model.selectOption('openai/' + beta);
+    await expect(other.history).not.toBeChecked();
+    await other.history.check();
+    await other.model.selectOption('openai/' + alpha);
+    await expect(other.history).not.toBeChecked();
+    await other.model.selectOption('openai/' + beta);
+    await expect(other.history).not.toBeChecked();
+    await other.history.check();
+    await other.dock.getByTitle('تصغير', { exact: true }).click();
+    await other.page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
+    await expect(other.history).not.toBeChecked();
+    await other.ask(secondText);
+    await expect(other.review).not.toContainText(firstText);
+    await expect(other.review).not.toContainText('الرد التجريبي 1');
+    await other.approve(2);
+    expect(calls[1].model).toBe(beta);
+    expect(calls[1].contents.join(' ')).not.toContain(firstText);
+    expect(calls[1].contents.join(' ')).not.toContain('الرد التجريبي 1');
+    expect(calls[1].contents.slice(1)).toEqual([secondText]);
+
+    await other.history.check();
+    await other.ask(thirdText);
+    await expect(other.review).toContainText(firstText);
+    await expect(other.review).toContainText('الرد التجريبي 2');
+    await other.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(other.composer).toHaveValue(thirdText);
+    await expect(other.history).not.toBeChecked();
+    expect(calls).toHaveLength(2);
+    await other.history.check();
+    await other.ask(thirdText);
+    await other.approve(3);
+    await expect(other.history).not.toBeChecked();
+    expect(calls[2].contents.slice(1)).toEqual([firstText, 'الرد التجريبي 1', secondText, 'الرد التجريبي 2', thirdText]);
+    await first.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(first.dock.getByText('الرد التجريبي 3', { exact: true })).toBeVisible();
+    await expect(first.dock.locator('.aiw-reply-origin summary')).toHaveText([
+      'openai · ' + alpha, 'openai · ' + beta, 'openai · ' + beta,
+    ]);
+    const turns = await (await first.page.request.get(base + '/threads/' + id + '/turns')).json();
+    expect(turns.data.map((turn: { input: string }) => turn.input)).toEqual([firstText, secondText, thirdText]);
+    expect(calls).toHaveLength(3);
+  } finally {
+    await Promise.all(devices.map(device => device.close()));
+    await server.close();
+    instance.close();
+  }
+});

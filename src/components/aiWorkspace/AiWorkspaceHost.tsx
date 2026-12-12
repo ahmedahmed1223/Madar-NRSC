@@ -135,10 +135,12 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     ?? (allowedModels.length ? undefined : remoteRoutes[0]);
   const model = remote?.model ?? (allowedModels.includes(preferredModel) ? preferredModel : defaultModel ?? allowedModels[0] ?? '');
   const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model]);
-  const [consent, setConsent] = useState({ key: '', history: false, instructions: false });
+  const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
   const canInclude = !!remote && generation.availability.remoteContext;
-  const includeHistory = canInclude && consent.key === contextKey && consent.history;
-  const includeInstructions = canInclude && consent.key === contextKey && consent.instructions && !isTemporary;
+  // Leaving and returning to a model or conversation must not revive an old choice.
+  useEffect(() => { setConsent(null); }, [contextKey, canInclude, conversationOpen]);
+  const includeHistory = canInclude && consent?.key === contextKey && consent.history;
+  const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
 
   const changeHidden = useCallback((next: boolean) => {
     setHidden(next);
@@ -277,6 +279,8 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
       return false;
     }
+    // The disclosure flags below belong to this review only, even on cancellation or failure.
+    if (remote) setConsent(null);
     const sent = await generation.send(text, model, useMemory, { regenerateFrom, remote, includeHistory, includeInstructions, useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
       evidence: references, editorialDomain, agent: selectedAgent?.id });
     if (sent && references.length) setEvidenceSelection(null);
@@ -338,7 +342,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       <span>{includeHistory || includeInstructions ? 'ستراجع البيانات المختارة قبل الإرسال.' : 'خارج مدار · الرسالة الحالية فقط بعد المراجعة'}</span>
       {canInclude && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
-        إرفاق آخر الرسائل</label>}
+        إرفاق آخر الرسائل لهذه المحاولة</label>}
       {canInclude && !isTemporary && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         التعليمات والمصادر المختارة</label>}
