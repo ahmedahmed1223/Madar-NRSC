@@ -20,7 +20,10 @@ test('global search filters by record type and clears with focus restored', asyn
 });
 
 test('global search filters all matches before pagination and exposes remaining results', async ({ browser }) => {
-  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
+  // WebKit can serve the reload through the installed worker, outside
+  // Playwright's page route. Keep this 61-record fixture deterministic.
+  const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  let fixtureDelivered = false;
   await page.route('**/api/v1/data', async route => {
     const response = await route.fetch();
     const data = await response.json();
@@ -29,8 +32,10 @@ test('global search filters all matches before pagination and exposes remaining 
       ...sample, id: `search-fixture-${index}`, d: { ...sample.d, id: `search-fixture-${index}`, title: index === 0 ? "اختباربحث 0 · عفيفة وأحمد" : `اختباربحث ${index}` },
     }));
     await route.fulfill({ response, json: data });
+    fixtureDelivered = true;
   });
   await page.reload();
+  await expect.poll(() => fixtureDelivered).toBe(true);
   await expect(page.locator('main')).toBeVisible();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'البحث الموحد' });
