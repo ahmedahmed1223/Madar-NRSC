@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { taskAutomationRuleSchema } from '../shared/automationSimulation';
+import { taskAutomationDraftRuleSchema } from '../shared/automationSimulation';
 import { sameTaskRuleDraftScope, type TaskRuleDraftScope } from '../shared/taskRuleDraftScope';
 import type { User } from '../types';
 import { buildAuthContext, type AuthContext } from './auth';
@@ -11,13 +11,13 @@ const MAX_DRAFTS = 20;
 const MAX_VERSIONS = 30;
 export const taskRuleDraftRevision = z.number().int().min(1).max(MAX_VERSIONS);
 const request = { requestId: z.uuid(), expectedRevision: z.number().int().min(0).max(MAX_VERSIONS) };
-export const saveTaskRuleDraft = z.strictObject({ ...request, rule: taskAutomationRuleSchema });
+export const saveTaskRuleDraft = z.strictObject({ ...request, rule: taskAutomationDraftRuleSchema });
 export const restoreTaskRuleDraft = z.strictObject({ ...request, fromRevision: taskRuleDraftRevision });
 const storedVersion = z.strictObject({
   actorId: z.string(), createdAt: z.iso.datetime(), revision: taskRuleDraftRevision,
   requestId: z.uuid(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   operation: z.enum(['save', 'restore']), fromRevision: taskRuleDraftRevision.optional(),
-  rule: taskAutomationRuleSchema,
+  rule: taskAutomationDraftRuleSchema,
 });
 const storeSchema = z.array(z.strictObject({ id: z.uuid(), versions: z.array(storedVersion).min(1).max(MAX_VERSIONS) })).max(MAX_DRAFTS);
 type StoredVersion = z.infer<typeof storedVersion>;
@@ -27,7 +27,8 @@ type Command = ({ operation: 'save' } & z.infer<typeof saveTaskRuleDraft>)
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const keyFor = (auth: AuthContext) => 'task_rule_drafts:v1:' + hash([auth.user.id, auth.user.stationId || null]);
 const parse = (raw: string | null) => storeSchema.parse(JSON.parse(raw ?? '[]'));
-export const readTaskRuleDrafts = (db: NewsroomDatabase, auth: AuthContext) => parse(db.getMeta(keyFor(auth)));
+export const readTaskRuleDrafts = (db: NewsroomDatabase, auth: AuthContext, hold = false) =>
+  parse(hold ? db.lockMeta(keyFor(auth), '[]') : db.getMeta(keyFor(auth)));
 
 export function publicTaskRuleVersion({ requestId: _requestId, fingerprint: _fingerprint, ...visible }: StoredVersion) {
   return visible;

@@ -20,7 +20,9 @@ interface LoginViewProps {
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automaticOffline, onAutomaticOfflineChange }) => {
-  const [email, setEmail] = useState('');
+  // Let the browser own the field while typing or autofilling. A late
+  // station/demo response may re-render before WebKit emits its input event.
+  const [initialEmail, setInitialEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -36,6 +38,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   const [administratorCreated, setAdministratorCreated] = useState(false);
   const submitting = useRef(false);
   const emailInput = useRef<HTMLInputElement>(null);
+  const setEmail = (address: string) => {
+    // Setup may select an account while the sign-in form is unmounted.
+    setInitialEmail(address);
+    if (emailInput.current) emailInput.current.value = address;
+  };
   const passwordInput = useRef<HTMLInputElement>(null);
   const codeInput = useRef<HTMLInputElement>(null);
   const creatingAdministrator = setupOpen && setupMode === 'browser';
@@ -126,7 +133,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void submit(email, password, needsCode ? code.trim() : undefined, rememberMe);
+    void submit(emailInput.current?.value ?? initialEmail, password, needsCode ? code.trim() : undefined, rememberMe);
   };
 
   return (
@@ -175,8 +182,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
                 type="email"
                 autoComplete="username"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                defaultValue={initialEmail}
                 className="w-full min-h-12 text-base pr-9 pl-3 py-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-left read-only:bg-slate-50"
                 dir="ltr"
               />

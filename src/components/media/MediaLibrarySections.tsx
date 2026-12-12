@@ -19,6 +19,6 @@ export function MediaLibrarySections({ children, focusId, user }: { children: Re
     <MediaNavigation active={uploads ? 'field-uploads' : 'media'} user={user} />
     {uploads && <h1 className="text-xl font-bold text-slate-900">الرفع</h1>}
     <div hidden={uploads}>{children}</div>
-    {uploads && <OfflineMediaQueuePanel key={user.id} userId={user.id} contexts={contexts} />}
+    {uploads && <OfflineMediaQueuePanel key={JSON.stringify([user.id, user.stationId])} userId={user.id} stationId={user.stationId ?? null} contexts={contexts} />}
   </div>;
 }

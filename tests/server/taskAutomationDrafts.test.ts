@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createApp } from '../../src/server/app';
 import { createTestServer, loginAgent } from '../helpers';
 
 const base = '/api/v1/task-rule-drafts';
@@ -151,4 +152,110 @@ it('fences retried restore and create across literal database clones, lost repli
     expect((await request(admin)).body.code).toBe('DRAFT_SCOPE_CHANGED');
     expect((await admin.get(path)).body.versions).toHaveLength(3);
   } finally { clone.close(); }
+});
+
+it('persists an ordered rehearsal and serializes retries, approval and rejection without delivery', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const colleague = await loginAgent(server.app, 'producer@akhbar.tv');
+  const path = base + '/' + randomUUID();
+  const target = { revision: 1, taskId: 'draft-overdue' };
+  const headers = async (agent: typeof admin) => ({ ...web, 'X-NRCS-Rule-Draft-Scope': encodeURIComponent(JSON.stringify((await agent.get(base + '/scope')).body.scope)) });
+  const auth = await headers(admin);
+  const preview = async () => (await admin.post(path + '/preview').set(auth).send(target).expect(200)).body;
+  const step = (cursor: string, decision: string) => admin.post(path + '/rehearse').set(auth).send({ ...target, cursor, decision });
+  const guarded = { ...rule, conditions: [{ kind: 'status_is', value: 'TODO' }],
+    otherwiseActions: ['assignee_reminder', 'request_approval', 'department_escalation'] };
+  const notifications = server.db.listCollection('notifications');
+  const task = server.db.getRow('tasks', target.taskId)!;
+  const before = server.db.currentRev();
+  await admin.post(path + '/versions').set(auth).send({ expectedRevision: 0, requestId: randomUUID(), rule: guarded }).expect(200);
+  const first = await preview();
+  expect(first.progress).toMatchObject({ status: 'ready', step: 0 });
+  expect(first.result.branch).toBe('otherwise');
+  const payload = { ...target, cursor: first.progress.cursor, decision: 'advance' };
+  await admin.post(path + '/rehearse').set(web).send(payload).expect(409);
+  await colleague.post(path + '/rehearse').set(await headers(colleague)).send(payload).expect(404);
+  await step(first.progress.cursor, 'approve').expect(409);
+  const pair = await Promise.all([step(first.progress.cursor, 'advance'), step(first.progress.cursor, 'advance')]);
+  expect(pair.map(r => r.status)).toEqual([200, 200]);
+  const waiting = (await preview()).progress;
+  expect(waiting).toMatchObject({ status: 'awaiting_approval', step: 1 });
+  expect(pair[0].body.progress).toEqual(waiting);
+  expect(pair[1].body.progress).toEqual(waiting);
+  await step(waiting.cursor, 'advance').expect(409);
+  const next = (await step(waiting.cursor, 'approve').expect(200)).body;
+  expect(next).toMatchObject({ executionEnabled: false, progress: { status: 'ready', step: 2 } });
+  await step(waiting.cursor, 'reject').expect(409);
+  const completed = (await step(next.progress.cursor, 'advance').expect(200)).body.progress;
+  expect(completed).toMatchObject({ status: 'completed', step: 3 });
+  expect((await preview()).progress).toEqual(completed);
+  await step(completed.cursor, 'advance').expect(409);
+  expect(server.db.currentRev()).toBe(before);
+  expect(server.db.listCollection('notifications')).toEqual(notifications);
+  expect(server.db.getRow('tasks', target.taskId)).toEqual(task);
+});
+
+it('stops a rejected rehearsal and rejects stale task, revision or branch cursors', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const path = base + '/' + randomUUID();
+  const headers = { ...web, 'X-NRCS-Rule-Draft-Scope': encodeURIComponent(JSON.stringify((await admin.get(base + '/scope')).body.scope)) };
+  const target = { revision: 1, taskId: 'draft-overdue' };
+  const guarded = { ...rule, actions: ['request_approval', 'assignee_reminder'] };
+  const save = (expectedRevision: number) => admin.post(path + '/versions').set(headers).send({ expectedRevision, requestId: randomUUID(), rule: guarded }).expect(200);
+  const preview = async () => (await admin.post(path + '/preview').set(headers).send(target).expect(200)).body.progress;
+  const step = (cursor: string, decision: string) => admin.post(path + '/rehearse').set(headers).send({ ...target, cursor, decision });
+  await save(0);
+  const first = await preview();
+  await step(first.cursor, 'reject').expect(200);
+  const rejected = await preview();
+  expect(rejected.status).toBe('rejected');
+  await step(rejected.cursor, 'advance').expect(409);
+  const reset = (await step(rejected.cursor, 'restart').expect(200)).body.progress;
+  expect(reset).toMatchObject({ status: 'awaiting_approval', step: 0 });
+  expect(reset.cursor).not.toBe(first.cursor);
+  expect((await step(rejected.cursor, 'restart').expect(200)).body.progress).toEqual(reset);
+  await step(first.cursor, 'approve').expect(409);
+  await step(reset.cursor, 'restart').expect(409);
+  const task = server.db.getRow('tasks', target.taskId)!;
+  server.db.writeRow('tasks', task.id, { ...task.d, title: 'نسخة جديدة' }, task.p, null);
+  await step(reset.cursor, 'approve').expect(409);
+  const fresh = await preview();
+  expect(fresh.status).toBe('awaiting_approval');
+  expect(fresh.cursor).not.toBe(first.cursor);
+  await save(1);
+  await step(fresh.cursor, 'approve').expect(409);
+  expect(await preview()).toBeUndefined();
+});
+
+it('resumes from persisted receipts with a fresh scope and never crosses a time-based branch change', async () => {
+  const { db, config } = server;
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const path = base + '/' + randomUUID();
+  const headers = async (agent: typeof admin) => ({ ...web, 'X-NRCS-Rule-Draft-Scope': encodeURIComponent(JSON.stringify((await agent.get(base + '/scope')).body.scope)) });
+  const target = { revision: 1, taskId: 'draft-overdue' };
+  const row = db.getRow('tasks', target.taskId)!;
+  const now = Date.now();
+  db.writeRow('tasks', row.id, { ...row.d, dueDate: new Date(now - 60_000).toISOString() }, row.p, null);
+  const auth = await headers(admin);
+  const guarded = { ...rule, conditions: [{ kind: 'overdue_minutes_at_least', value: 5 }],
+    otherwiseActions: ['assignee_reminder', 'request_approval'] };
+  await admin.post(path + '/versions').set(auth).send({ expectedRevision: 0, requestId: randomUUID(), rule: guarded }).expect(200);
+  const first = (await admin.post(path + '/preview').set(auth).send(target).expect(200)).body;
+  const waiting = (await admin.post(path + '/rehearse').set(auth)
+    .send({ ...target, cursor: first.progress.cursor, decision: 'advance' }).expect(200)).body.progress;
+  const fresh = await loginAgent(createApp(db, config).app, 'admin@akhbar.tv');
+  const current = await headers(fresh);
+  const approve = { ...target, cursor: waiting.cursor, decision: 'approve' };
+  await fresh.post(path + '/rehearse').set(auth).send(approve).expect(409);
+  const preview = async () => (await fresh.post(path + '/preview').set(current).send(target).expect(200)).body;
+  expect((await preview()).progress).toEqual(waiting);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(now + 6 * 60_000);
+    await fresh.post(path + '/rehearse').set(current).send(approve).expect(409);
+    const changed = await preview();
+    expect(changed.taskVersion).toBe(first.taskVersion);
+    expect(changed.result.branch).toBe('then');
+    expect(changed.progress).toMatchObject({ status: 'ready', step: 0 });
+  } finally { vi.useRealTimers(); }
 });

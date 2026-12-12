@@ -16,8 +16,8 @@ type Store = { revision: number; prompts: PromptRecord[]; exemplars: EditorialEx
 const empty: Store = { revision: 0, prompts: [], exemplars: [], reviews: [] };
 const promptAction = z.discriminatedUnion('action', [
   promptDraftSchema,
-  z.strictObject({ action: z.literal('publish'), key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), version: z.number().int().positive(), expectedRevision: z.number().int().positive() }),
-  z.strictObject({ action: z.literal('revert'), key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), version: z.number().int().positive(), expectedRevision: z.number().int().positive() }),
+  z.strictObject({ action: z.literal('publish'), key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), scope: studioScopeSchema, version: z.number().int().positive(), expectedRevision: z.number().int().positive() }),
+  z.strictObject({ action: z.literal('revert'), key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), scope: studioScopeSchema, version: z.number().int().positive(), expectedRevision: z.number().int().positive() }),
   exemplarSchema, exemplarReviewSchema, qualityReviewSchema,
 ]);
 const sameScope = (a: z.infer<typeof studioScopeSchema>, b: z.infer<typeof studioScopeSchema>) => a.domain === b.domain && a.stationId === b.stationId && a.departmentId === b.departmentId;
@@ -33,6 +33,10 @@ const readStore = (raw: string | null): Store => {
     sampleSetId: review.sampleSetId ?? createHash('sha256').update(JSON.stringify([review.domain, review.scope, [...review.sampleIds].sort()])).digest('hex'),
     evaluation: review.evaluation ?? { runLabel: 'baseline', modelLabel: 'unknown/legacy-review' },
   }));
+  // Legacy records carried one title. Freeze that last known title before any subsequent draft can change it.
+  for (const prompt of parsed.prompts as PromptRecord[]) {
+    for (const version of prompt.versions) version.title ??= prompt.title;
+  }
   return { ...parsed, reviews } as Store;
 };
 const canManage = (auth: AuthContext, domain: 'news'|'programmes') => domain === 'news'
@@ -56,7 +60,7 @@ export function currentStudioEditorialGuidance(db: NewsroomDatabase, actor: Auth
   const candidates = store.prompts.filter(prompt => prompt.domain === workspace && sameScope(prompt.scope, scope) && prompt.activeVersion !== null)
     .map(prompt => {
       const version = prompt.versions.find(item => item.number === prompt.activeVersion && item.status === 'published');
-      return version ? { key: prompt.key, title: prompt.title, version: version.number, body: version.body } : null;
+      return version ? { key: prompt.key, title: version.title, version: version.number, body: version.body } : null;
     }).filter((item): item is NonNullable<typeof item> => item !== null).slice(0, 8);
   let remaining = 12_000;
   const instructions = candidates.flatMap(item => {
@@ -84,8 +88,13 @@ function actorScope(actor: AuthContext, domain: 'news'|'programmes') {
   return { domain, stationId, departmentId };
 }
 function visibleStore(store: Store, actor: AuthContext) {
-  const prompts = store.prompts.filter(p => { const scope = actorScope(actor, p.domain); return !!scope && sameScope(p.scope, scope); }).map(p => ({
-    ...p, versions: p.versions.map(({ createdBy: _createdBy, publishedBy: _publishedBy, ...v }) => ({ ...v, body: v.status === 'published' || canManage(actor, p.domain) ? v.body : '' })),
+  const prompts = store.prompts.filter(p => {
+    const scope = actorScope(actor, p.domain);
+    return !!scope && sameScope(p.scope, scope) && (canManage(actor, p.domain) || canReview(actor, p.domain));
+  }).map(p => ({
+    ...p, versions: p.versions.map(({ createdBy, publishedBy: _publishedBy, ...v }) => ({
+      ...v, canPublish: v.status === 'draft' && !!createdBy && createdBy !== actor.user.id && canReview(actor, p.domain),
+    })),
     canEdit: canManage(actor, p.domain),
   }));
   const exemplars = store.exemplars.filter(e => { const scope = actorScope(actor, e.domain); return !!scope && sameScope(e.scope, scope); })
@@ -177,17 +186,18 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
           }
           if (prompt.versions.length >= MAX_VERSIONS_PER_PROMPT) return { kind: 'capacity' as const };
           const number = (prompt.versions.at(-1)?.number ?? 0) + 1;
-          prompt.versions.push({ number, body: contentSafe(body), status: 'draft', createdAt: now, createdBy: actor.user.id });
+          prompt.versions.push({ number, title, body: contentSafe(body), status: 'draft', createdAt: now, createdBy: actor.user.id });
           prompt.title = title; prompt.revision++; prompt.changedAt = now; store.revision++;
           recordAuditEntry(db, actor.user, 'AI_STUDIO_PROMPT_DRAFT_SAVED', 'AI_STUDIO_PROMPT', key, 'INFO', `حفظ مسودة تعليمة تحريرية ${key}، النسخة ${number}`, req.ip);
         } else if (command.action === 'publish' || command.action === 'revert') {
           const scope = actorScope(actor, command.domain);
           const prompt = scope && store.prompts.find(p => p.key === command.key && p.domain === command.domain && sameScope(p.scope, scope));
-          if (!prompt || !canReview(actor, command.domain)) return { kind: 'forbidden' as const };
+          if (!scope || !sameScope(scope, command.scope) || !prompt || !canReview(actor, command.domain)) return { kind: 'forbidden' as const };
           if (prompt.revision !== command.expectedRevision) return { kind: 'changed' as const };
           if (command.action === 'publish') {
             const candidate = prompt.versions.find(v => v.number === command.version && v.status === 'draft');
             if (!candidate) return { kind: 'missing' as const };
+            if (!candidate.createdBy || candidate.createdBy === actor.user.id) return { kind: 'independent' as const };
             prompt.versions = prompt.versions.map(v => v.number === command.version ? { ...v, status: 'published', publishedAt: now, publishedBy: actor.user.id } : v.status === 'published' ? { ...v, status: 'superseded' } : v);
             prompt.activeVersion = command.version;
           } else {
@@ -195,10 +205,14 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
             if (!source) return { kind: 'missing' as const };
             if (prompt.versions.length >= MAX_VERSIONS_PER_PROMPT) return { kind: 'capacity' as const };
             const number = (prompt.versions.at(-1)?.number ?? 0) + 1;
-            prompt.versions.push({ number, body: source.body, status: 'draft', createdAt: now, createdBy: actor.user.id });
+            prompt.title = source.title;
+            prompt.versions.push({ number, title: source.title, restoredFrom: source.number, body: source.body, status: 'draft', createdAt: now, createdBy: actor.user.id });
           }
           prompt.revision++; prompt.changedAt = now; store.revision++;
-          recordAuditEntry(db, actor.user, command.action === 'publish' ? 'AI_STUDIO_PROMPT_PUBLISHED' : 'AI_STUDIO_PROMPT_REVERTED', 'AI_STUDIO_PROMPT', prompt.key, 'INFO', `${command.action === 'publish' ? 'نشر' : 'إنشاء مسودة رجوع إلى'} تعليمة ${prompt.key} للنسخة ${command.version}`, req.ip);
+          const detail = command.action === 'publish' ? `اعتماد ونشر النسخة ${command.version}`
+            : `استرجاع النسخة ${command.version} في المسودة ${prompt.versions.at(-1)!.number}`;
+          recordAuditEntry(db, actor.user, command.action === 'publish' ? 'AI_STUDIO_PROMPT_PUBLISHED' : 'AI_STUDIO_PROMPT_REVERTED',
+            'AI_STUDIO_PROMPT', prompt.key, 'INFO', `${detail} · ${command.domain} · ${scope.stationId} · ${scope.departmentId}`, req.ip);
         } else if (command.action === 'submit-exemplar') {
           const scope = actorScope(actor, command.domain);
           if (!scope || !sameScope(command.scope, scope) || !canManage(actor, command.domain)) return { kind: 'forbidden' as const };
@@ -234,6 +248,7 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
         db.setMeta(STORE_KEY, JSON.stringify(store));
         return { kind: 'saved' as const, data: visibleStore(store, actor) };
       });
+      if (result.kind === 'independent') return res.status(403).json({ success: false, code: 'AI_STUDIO_INDEPENDENT_REVIEW', error: 'يجب أن يعتمد هذه المسودة مراجع آخر في المحطة والقسم نفسيهما.' });
       if (result.kind === 'forbidden') return res.status(403).json({ success: false, code: 'AI_STUDIO_FORBIDDEN', error: 'لا تسمح صلاحياتك بهذا الإجراء في هذا النطاق.' });
       if (result.kind === 'changed') return res.status(409).json({ success: false, code: 'AI_STUDIO_STALE', error: 'تغيّرت النسخة أو حالة المثال. أعد القراءة قبل المتابعة.' });
       if (result.kind === 'missing') return res.status(404).json({ success: false, code: 'AI_STUDIO_TARGET', error: 'العينة أو النسخة غير متاحة لهذا الإجراء.' });

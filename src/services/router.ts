@@ -45,7 +45,7 @@ export interface RouteState extends EpisodeWorkspaceRoute {
 }
 
 /** Screens whose list highlights an item given in the address. */
-const FOCUS_SCREENS = new Set(['help', 'diary', 'bookings', 'wires', 'monitor-room', 'work-focus', 'work-log', 'work-log-reports', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'media-projects', 'guide', 'trash']);
+const FOCUS_SCREENS = new Set(['help', 'diary', 'bookings', 'wires', 'monitor-room', 'work-focus', 'work-log', 'work-log-reports', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'media-archive', 'media-projects', 'guide', 'trash']);
 
 const clean = (id: string) => encodeURIComponent(id);
 const validId = (value?: string | null): value is string => !!value && ENTITY_ID_PATTERN.test(value);

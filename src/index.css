@@ -337,10 +337,11 @@
   background-color: rgb(2 6 23 / 0.72);
 }
 
-/* Smooth switch between day and night. */
+/* Switch text and surfaces together. Interpolating light and dark pairs can
+   briefly make both the same grey, particularly in native WebKit. */
 :root.theme-transition,
 :root.theme-transition * {
-  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease !important;
+  transition: border-color 160ms ease !important;
 }
 
 /* Keep native field text and surfaces legible throughout a theme change. */

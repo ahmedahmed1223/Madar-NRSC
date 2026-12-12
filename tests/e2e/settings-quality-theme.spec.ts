@@ -48,3 +48,43 @@ for (const theme of ['light', 'dark'] as const) {
     }
   });
 }
+
+test('a review-only account inspects the exact restored instruction and approves within its domain', async ({ browser }) => {
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+  });
+  try {
+    const scope = { domain: 'news', stationId: 'gaza', departmentId: 'newsroom' };
+    const createdAt = '2026-12-10T08:00:00.000Z';
+    const restored = 'مدار يحفظ العنوان والنص معًا عند استرجاع نسخة سابقة.';
+    const prompts = [
+      { key: 'common', title: 'دليل البرامج', scope: { ...scope, domain: 'programmes' }, domain: 'programmes', versions: [], activeVersion: null, revision: 1, canEdit: false },
+      { key: 'common', title: 'دليل الأخبار', scope, domain: 'news', activeVersion: 2, revision: 5, canEdit: false,
+        versions: [
+          { title: 'النص الحالي', body: 'النسخة النافذة', number: 2, status: 'published', createdAt, publishedAt: createdAt, canPublish: false },
+          { title: 'دليل الأخبار', body: restored, number: 3, status: 'draft', createdAt, restoredFrom: 1, canPublish: true },
+          { title: 'مسودتي', body: 'تحتاج مراجعة مستقلة', number: 4, status: 'draft', createdAt, canPublish: false },
+        ] },
+    ];
+    const submitted: unknown[] = [];
+    await page.route('**/api/v1/ai-studio/governance', async route => {
+      if (route.request().method() === 'POST') submitted.push(route.request().postDataJSON());
+      await route.fulfill({ json: { success: true, data: { prompts, scopes: { news: scope, programmes: scope },
+        permissions: { news: { manage: false, review: true }, programmes: { manage: false, review: true } },
+        comparisons: [], aggregates: [], exemplars: [], revision: 5 } } });
+    });
+    await page.goto('/settings/ai');
+    const center = page.getByRole('region', { name: 'إدارة التعليمات التحريرية وجودة الذكاء الاصطناعي' });
+    await center.getByRole('button', { name: /دليل الأخبار/ }).click();
+    await expect(center.getByRole('textbox', { name: 'نص التعليمة' })).toHaveCount(0);
+    await center.locator('summary').filter({ hasText: 'نسخة 4' }).click();
+    await expect(center.getByText('تحتاج هذه المسودة إلى اعتماد مراجع آخر.')).toBeVisible();
+    await expect(center.getByRole('button', { name: 'اعتماد ونشر النسخة 4' })).toHaveCount(0);
+    await center.locator('summary').filter({ hasText: 'نسخة 3' }).click();
+    await expect(center.getByText(restored)).toBeVisible();
+    await expect(center.getByText('مسترجعة من النسخة 1')).toBeVisible();
+    await center.getByRole('button', { name: 'اعتماد ونشر النسخة 3' }).click();
+    await expect.poll(() => submitted).toEqual([{ action: 'publish', key: 'common', domain: 'news', scope, version: 3, expectedRevision: 5 }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

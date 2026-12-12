@@ -28,6 +28,7 @@ import { navigateTo } from '../services/uiEvents';
 import type { EpisodeStage, EpisodeWorkspaceRoute } from '../services/router';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
+import { EpisodeScriptInsertion, type EpisodeScriptEditor } from '../components/episodes/EpisodeScriptInsertion';
 import { EpisodeEditorialReview } from '../components/episodes/EpisodeEditorialReview';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
@@ -50,6 +51,7 @@ import { saveFeedback, type SaveState } from '../shared/saveFeedback';
 
 interface EpisodeWorkspaceViewProps {
   episode: Episode;
+  scriptEditor?: React.Ref<EpisodeScriptEditor>;
   allGuests: Guest[];
   allNews: NewsItem[];
   currentUser: User;
@@ -138,6 +140,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   lock,
   entryIsCurrent,
   draftPrefix,
+  scriptEditor,
   activeTab,
   setActiveTab,
 }) => {
@@ -736,6 +739,11 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
             ))}
           </div>
 
+          {scriptEditor && mayEditEpisode && dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true && (
+            <EpisodeScriptInsertion editor={scriptEditor} episode={episode} user={currentUser}
+              entryIsCurrent={entryIsCurrent} editable={canChangeScript && lock.status === 'held'}
+              script={introScript} savedScript={loadedScriptRef.current} onChange={changeScript} />
+          )}
           <LongTextField
             id="intro-script-textarea"
             name="مقدمة الحلقة"

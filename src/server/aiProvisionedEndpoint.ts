@@ -45,12 +45,13 @@ async function readReply(response: IncomingMessage): Promise<unknown> {
 }
 
 /** Use one server-provisioned destination, keeping the verified DNS answer on the connecting socket. */
-export async function postProvisionedAiEndpoint(provider: EndpointProvider, origin: string | undefined, secret: string, payload: object) {
+export async function postProvisionedAiEndpoint(provider: EndpointProvider, origin: string | undefined, secret: string, payload: object,
+  stream?: { signal: AbortSignal; receive: (response: IncomingMessage) => Promise<unknown> }) {
   const checked = provisionedAiOrigin(provider, origin);
   if (!checked || (provider === 'custom' && !secret)) throw new Error('AI_NOT_CONFIGURED');
   const custom = provider === 'custom';
   const url = new URL(custom ? '/v1/chat/completions' : '/api/chat', checked);
-  const signal = AbortSignal.timeout(requestDeadlineMs);
+  const signal = stream?.signal ?? AbortSignal.timeout(requestDeadlineMs);
   const start = performance.now();
   const request = custom ? requestHttps : requestHttp;
   const body = JSON.stringify(payload);
@@ -62,7 +63,7 @@ export async function postProvisionedAiEndpoint(provider: EndpointProvider, orig
         method: 'POST', signal, agent: false,
         ...(custom ? { lookup: lookupPublicAddress, rejectUnauthorized: true } : {}),
         headers: {
-          'Content-Type': 'application/json', Accept: 'application/json', 'Content-Length': Buffer.byteLength(body),
+          'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json', 'Content-Length': Buffer.byteLength(body),
           ...(custom ? { Authorization: 'Bearer ' + secret } : {}),
         },
       }, response => {
@@ -72,7 +73,7 @@ export async function postProvisionedAiEndpoint(provider: EndpointProvider, orig
           reject(copilotHttpError(response.statusCode ?? 502));
           return;
         }
-        void readReply(response).then(resolve, reject);
+        void (stream ? stream.receive(response) : readReply(response)).then(resolve, reject);
       });
       outgoing.once('error', reject);
       outgoing.end(body);

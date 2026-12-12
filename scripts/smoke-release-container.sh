@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   # still have the same package version.
   pinned_tag="v7.4.0"
   pinned_sha="d074fe950593681a9f3b3731a0bdb77340e6e9e9c5c1b79f11b347d2958b1ee3"
-  if [[ "$RELEASE_VERSION" == 7.6.1 || "$RELEASE_VERSION" == 7.6.2 ]]; then
+  if [[ "$RELEASE_VERSION" == 7.10.0 ]]; then
+    # Pinned to the v7.9.0 release archive for e2c081e5 (not a rebuild).
+    pinned_tag="v7.9.0"
+    pinned_sha="97cd47900b95a93d3b4def15025b3c780c70c2235efe3cc214e2253ab8df6409"
+  elif [[ "$RELEASE_VERSION" == 7.6.1 || "$RELEASE_VERSION" == 7.6.2 ]]; then
     pinned_tag="v7.6.0"
     pinned_sha="a27a14bcb92ef3c839401430793aee5b9f2af7a597fe883194da60a767fb2f1b"
   elif [[ "$RELEASE_VERSION" == 7.6.* ]]; then

@@ -438,6 +438,38 @@
 	font: inherit;
 	line-height: 1.7;
 }
+.aiw-draft-error {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 10px;
+	border-inline-start: 3px solid var(--color-amber-500, #f59e0b);
+	background: color-mix(in srgb, var(--color-amber-500, #f59e0b) 9%, transparent);
+	line-height: 1.65;
+	font-size: .875rem;
+}
+.aiw-draft-error :is(details, span) {
+	min-width: 0;
+	flex: 1 1 100%;
+}
+.aiw-draft-error summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+.aiw-draft-error p {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	overflow-y: auto;
+	max-height: 9rem;
+	margin-block: .5rem;
+}
+.aiw-draft-error button {
+	min-height: 40px;
+	padding-inline: 10px;
+	border: 1px solid currentColor;
+	border-radius: 6px;
+}
 .aiw-draft-status {
 	color: var(--color-slate-600, #475569);
 	font-size: 12px;

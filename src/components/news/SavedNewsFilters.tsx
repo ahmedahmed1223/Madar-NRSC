@@ -76,8 +76,8 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
   };
   useEffect(() => { if (isOnline) void reload(); else setLoading(false); }, [isOnline]);
 
-  const openDraft = (row?: SavedNewsFilterRow) => {
-    if (!manage) opener.current = document.activeElement as HTMLElement;
+  const openDraft = (row?: SavedNewsFilterRow, trigger?: HTMLButtonElement) => {
+    if (!manage && trigger) opener.current = trigger;
     setManage(false);
     setError('');
     setBaseV(row?.v);
@@ -151,8 +151,8 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
           {sorted.map(row => <option key={row.id} value={row.id}>{row.d.name}</option>)}
         </select>
       </div>
-      <button type="button" className={`${control} min-w-11`} aria-label="حفظ الفلتر الحالي" disabled={!isOnline || pending || loading || rows.length >= 30} title={offlineReason || (rows.length >= 30 ? 'الحد الأقصى 30 فلترًا' : 'حفظ الفلتر الحالي')} onClick={() => openDraft()}><Save size={16} aria-hidden="true" /><span className="hidden sm:inline">حفظ الفلتر الحالي</span></button>
-      <button type="button" className={`${control} min-w-11`} aria-label="إدارة الفلاتر" title="إدارة الفلاتر" onClick={() => { opener.current = document.activeElement as HTMLElement; setError(''); setManage(true); }}><Settings2 size={16} aria-hidden="true" /><span className="hidden sm:inline">إدارة الفلاتر</span></button>
+      <button type="button" className={`${control} min-w-11`} aria-label="حفظ الفلتر الحالي" disabled={!isOnline || pending || loading || rows.length >= 30} title={offlineReason || (rows.length >= 30 ? 'الحد الأقصى 30 فلترًا' : 'حفظ الفلتر الحالي')} onClick={event => openDraft(undefined, event.currentTarget)}><Save size={16} aria-hidden="true" /><span className="hidden sm:inline">حفظ الفلتر الحالي</span></button>
+      <button type="button" className={`${control} min-w-11`} aria-label="إدارة الفلاتر" title="إدارة الفلاتر" onClick={event => { opener.current = event.currentTarget; setError(''); setManage(true); }}><Settings2 size={16} aria-hidden="true" /><span className="hidden sm:inline">إدارة الفلاتر</span></button>
     </div>
     {offlineReason && <p role="status" className="text-xs text-amber-700">{offlineReason}؛ يمكنك تطبيق الفلاتر المحمّلة على البيانات المتاحة.</p>}
     {rows.length >= 30 && <p className="text-xs text-slate-600">وصلت إلى الحد الأقصى: 30 فلترًا. احذف فلترًا لإضافة آخر.</p>}

@@ -21,6 +21,10 @@ class UploadProgressChanged extends UploadError {
 export function checkFieldUploadOwner(req: Request, dbId: string): void {
   const owner = req.get('X-Madar-Upload-Owner');
   const database = req.get('X-Madar-Upload-Database');
+  const station = req.get('X-Madar-Upload-Station');
+  if (station !== undefined && station !== encodeURIComponent(req.auth!.user.stationId ?? '')) {
+    throw new UploadError(403, 'تغيّرت محطة الحساب. ارجع إلى محطة الرفع الأصلية للمتابعة.');
+  }
   if (owner !== undefined && owner !== encodeURIComponent(req.auth!.user.id)) {
     throw new UploadError(403, 'سجّل الدخول بحساب صاحب الملفات قبل استئناف الرفع');
   }
@@ -33,6 +37,7 @@ export interface ResumableDestination { id: string; folder: string; binding: str
 
 interface Stage {
   id: string;
+  ownerStationId?: string | null;
   owner: string;
   originalName: string;
   mimeType: string;
@@ -131,10 +136,26 @@ export function createResumableUploadRouter(
     remote.authorize(choice, req);
   }
 
+  const stationKey = (id: string) => 'media.field.station.' + id;
+  const stationOf = (req: Request) => req.auth!.user.stationId ?? null;
+  function checkStation(req: Request, stage: Stage) {
+    // Older interrupted uploads did not store a station. Preserve their existing destination checks.
+    if (stage.ownerStationId !== undefined && stage.ownerStationId !== stationOf(req)) {
+      throw new UploadError(404, 'جلسة الرفع غير متاحة');
+    }
+  }
+  function checkReceipt(req: Request, id: string) {
+    const station = db.getMeta(stationKey(id));
+    if (station !== null && station !== JSON.stringify(stationOf(req))) throw new UploadError(404, 'جلسة الرفع غير متاحة');
+  }
+
   function ownedStage(req: Request, verifyDestination = true) {
     const stage = loadStage(routeId(req));
     if (!stage || stage.owner !== requestOwner(req)) throw new UploadError(404, 'جلسة الرفع غير متاحة');
+    // Keep the existing 409 for an automatic folder whose station changed.
+    // A still-authorized destination must also pass the origin station check.
     if (verifyDestination) authorizeDestination(req, stage.destination);
+    checkStation(req, stage);
     return stage;
   }
 
@@ -142,6 +163,7 @@ export function createResumableUploadRouter(
     const id = routeId(req);
     const current = SESSION_ID.test(id) ? db.getUpload(id) : undefined;
     if (current?.scope !== 'media' || current.uploadedBy !== requestOwner(req)) return undefined;
+    checkReceipt(req, id);
     authorizeDestination(req, managedMediaReference(db, current));
     return current;
   }
@@ -170,6 +192,7 @@ export function createResumableUploadRouter(
     if (fieldId) {
       const ready = db.getUpload(fieldId);
       if (ready?.scope === 'media' && ready.uploadedBy === requestOwner(req)) {
+        checkReceipt(req, fieldId);
         if (ready.sizeBytes !== size || ready.mimeType !== mimeType || ready.originalName !== originalName) {
           throw new UploadError(409, 'اختر الملف الأصلي المرتبط بهذه العملية');
         }
@@ -183,6 +206,7 @@ export function createResumableUploadRouter(
           throw new UploadError(409, 'اختر الملف الأصلي المرتبط بهذه العملية');
         }
         if (!sameDestination(previous.destination)) throw new UploadError(409, 'تغيّرت وجهة هذا الرفع الميداني');
+        checkStation(req, previous);
         res.json({ data: { id: fieldId, offset: previous.offset, chunkBytes: CHUNK_BYTES, completed: previous.completed } });
         return;
       }
@@ -205,7 +229,7 @@ export function createResumableUploadRouter(
       throw new UploadError(429, 'مساحة الرفع المؤقت مشغولة. أكمل رفعاً سابقاً أو ألغِه ثم أعد المحاولة.');
     }
     const catalog = !!destination && !fieldId && registerInLibrary === 'catalog';
-    const stage = { destination, catalog, registerInLibrary: catalog || !!fieldId || registerInLibrary === true, id: fieldId ?? newId('upl'),
+    const stage = { destination, catalog, ...(fieldId && { ownerStationId: stationOf(req) }), registerInLibrary: catalog || !!fieldId || registerInLibrary === true, id: fieldId ?? newId('upl'),
       owner, originalName, mimeType, size, offset: 0, touchedAt: Date.now() };
     try {
       fs.writeFileSync(bytesPath(stage.id), Buffer.alloc(0), { flag: 'wx' });
@@ -287,6 +311,14 @@ export function createResumableUploadRouter(
         }
         throw error;
       }
+      if (stage.ownerStationId !== undefined) {
+        const current = db.getRow('users', stage.owner)?.d;
+        if (!current?.isActive || current.deletedAt || (current.stationId ?? null) !== stage.ownerStationId) {
+          throw new UploadError(404, 'جلسة الرفع غير متاحة');
+        }
+        // Persist before the destination commits so a lost completion response remains station-bound.
+        db.setMeta(stationKey(stage.id), JSON.stringify(stage.ownerStationId));
+      }
       if (stage.destination) {
         if (!remote) throw new UploadError(409, 'لم تعد وجهة الرفع متاحة');
         writeStage({ ...stage, touchedAt: Date.now() });
@@ -338,7 +370,7 @@ export function createResumableUploadRouter(
     const id = fieldStageId(req, req.params.key);
     if (inFlight.has(id)) throw new UploadError(409, 'انتظر اكتمال معالجة الملف');
     const stage = loadStage(id);
-    if (stage && stage.owner === requestOwner(req)) removeStage(id);
+    if (stage && stage.owner === requestOwner(req)) { checkStation(req, stage); removeStage(id); }
     res.sendStatus(204);
   });
 

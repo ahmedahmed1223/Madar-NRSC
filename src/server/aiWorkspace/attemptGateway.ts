@@ -54,6 +54,7 @@ export function prepareLocalAiAttemptRuntime(db: NewsroomDatabase, config: AppCo
   const budget = createAiBudget(db, { ...config.aiUsage, requireKnownAttemptCost: false, monetaryBudgets: {} });
   return {
     accounting,
+    canDispatchMonetary: () => false,
     take: (role: string, options: AdmissionOptions) => budget.take(identity.actorId, role, {
       ...options, recordAdmission: accounting?.reserve,
     }),

@@ -92,17 +92,18 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
   return data;
 }
 
-export function uploadQueuedMedia(file: ResumableMediaSource, scope: { queueId: string; userId: string; dbId?: string; destination?: UploadStorageChoice }, signal: AbortSignal, onProgress?: (percent: number) => void) {
+export function uploadQueuedMedia(file: ResumableMediaSource, scope: { queueId: string; userId: string; stationId?: string | null; dbId?: string; destination?: UploadStorageChoice }, signal: AbortSignal, onProgress?: (percent: number) => void) {
   if (!globalThis.crypto?.subtle) throw new Error('الرفع الميداني يتطلب اتصال HTTPS');
   return resumeMediaFile(file, signal, onProgress, fieldUploadHeaders(scope), scope.destination, scope.queueId);
 }
 
-export function fieldUploadHeaders(scope: { userId: string; dbId?: string }): Record<string, string> {
+export function fieldUploadHeaders(scope: { userId: string; dbId?: string; stationId?: string | null }): Record<string, string> {
   return { 'X-Madar-Upload-Owner': encodeURIComponent(scope.userId),
+    ...(scope.stationId !== undefined && { 'X-Madar-Upload-Station': encodeURIComponent(scope.stationId ?? '') }),
     ...(scope.dbId ? { 'X-Madar-Upload-Database': encodeURIComponent(scope.dbId) } : {}) };
 }
 
-export async function discardQueuedMedia(scope: { queueId: string; userId: string; dbId: string }, signal: AbortSignal) {
+export async function discardQueuedMedia(scope: { queueId: string; userId: string; dbId: string; stationId?: string | null }, signal: AbortSignal) {
   await apiFetch(RESUMABLE_ENDPOINT + '/pending/' + encodeURIComponent(scope.queueId), {
     method: 'DELETE', signal, headers: fieldUploadHeaders(scope),
   });

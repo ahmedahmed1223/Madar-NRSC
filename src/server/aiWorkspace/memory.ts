@@ -46,7 +46,7 @@ export function readPersonalWorkspaceMemory(
   const key = memoryKeyForUser(userId);
   const raw = hold ? db.lockMeta(key, JSON.stringify(emptyState())) : db.getMeta(key);
   const state = readState(raw);
-  return { version: state.version, items: state.items.filter(item => item.enabled) };
+  return { version: state.version, items: state.items.filter(item => item.enabled && !item.template) };
 }
 
 /** Personal, local-only notes scoped only to the signed-in account. */
@@ -68,7 +68,7 @@ export function aiWorkspaceMemoryRouter(db: NewsroomDatabase): Router {
       const id = 'ai-memory-' + createHash('sha256').update(key).update(input.data.requestId).digest('hex');
       const existing = state.items.find(item => item.id === id);
       if (existing) {
-        if (existing.title !== input.data.title || existing.text !== input.data.text) {
+        if (existing.template !== input.data.template || existing.title !== input.data.title || existing.text !== input.data.text) {
           throw new BusinessWriteError(409, 'معرّف الطلب مستخدم لتذكرة ذاكرة مختلفة.');
         }
         return state;
@@ -76,7 +76,7 @@ export function aiWorkspaceMemoryRouter(db: NewsroomDatabase): Router {
       if (state.version !== input.data.version) versionConflict();
       if (state.items.length >= aiWorkspaceMemoryLimit) throw new BusinessWriteError(409, 'بلغت الذاكرة الشخصية حدّها الأقصى.');
       const now = new Date().toISOString();
-      const item: AiWorkspaceMemoryItem = { id, title: input.data.title, text: input.data.text, enabled: true, createdAt: now, updatedAt: now };
+      const item: AiWorkspaceMemoryItem = { id, ...(input.data.template && { template: true }), title: input.data.title, text: input.data.text, enabled: true, createdAt: now, updatedAt: now };
       const next = aiWorkspaceMemoryStateSchema.parse({ version: state.version + 1, items: [...state.items, item] });
       db.setMeta(key, JSON.stringify(next));
       return next;

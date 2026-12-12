@@ -96,7 +96,7 @@ export function aiWorkspaceLocalSettingsRouter(
         const next: StoredPolicy = { revision: randomUUID(), values: input.data.values };
         db.setMeta(policyKey, JSON.stringify(next));
         recordAuditEntry(db, actor.user, 'AI_WORKSPACE_LOCAL_POLICY_UPDATED', 'settings', policyKey, 'INFO',
-          `${next.values.enabled ? 'تفعيل' : 'إيقاف'} التوليد المحلي؛ ${next.values.allowedModels.length} نموذجًا مسموحًا`, req.ip);
+          `${next.values.enabled ? 'تفعيل' : 'إيقاف'} التوليد المحلي؛ ${next.values.allowedModels.length} نموذجًا محليًا، ${next.values.remote?.routes.length ?? 0} نموذجًا خارجيًا، سياق خارجي ${next.values.remote?.allowContext ? "بمراجعة" : "معطّل"}`, req.ip);
         return { kind: 'saved' as const, data: state(actor) };
       });
       if (result.kind === 'forbidden') return failure(res, 403, 'FORBIDDEN', 'لم تعد صلاحية إدارة الإعداد متاحة.');

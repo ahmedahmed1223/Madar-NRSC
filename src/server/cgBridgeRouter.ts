@@ -83,6 +83,10 @@ const controlStatus = /^\/bulletins\/[a-zA-Z0-9_-]+\/(playback|schedule)$/;
 const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'beforeRowId', 'field', 'revision', 'from', 'to', 'actor', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
 const linkedIdentityError = { code: 'cg_identity_unavailable', error: 'تعذّر اعتماد حسابك في الجسر. اطلب من مسؤول المحطة مراجعة ربط حساب مدار وصلاحية مفتاح التكامل.' };
 const errorMessages: Record<string, string> = {
+  ticker_lock_pending: 'يوجد طلب تسليم قيد الانتظار. راجع حالة المسودة قبل إعادة الطلب.',
+  ticker_stale: 'تغيّرت نسخة الشريط. راجع المسودة المحدّثة قبل المتابعة.',
+  ticker_locked: 'المسودة محجوزة لمحرّر آخر. راجع حالة التسليم.',
+  ticker_scheduled_readonly: 'المسودة المشتركة مجدولة. يقتصر تحريرها على المشرف.',
   integration_air_disabled: 'أوامر البث معطّلة في الجسر.',
   integration_key_scope: 'مفتاح الجسر لا يملك صلاحية هذا الإجراء.',
   live_timer_unverified: 'تعذّر التحقق من هوية المشهد الحالي لضبط المؤقّت.',

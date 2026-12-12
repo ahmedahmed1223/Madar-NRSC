@@ -6,6 +6,7 @@ import type { OfflineWorkLogReferences, WorkLogConfig } from '../shared/workLogT
 
 interface Profile {
   userId: string;
+  stationId?: string | null;
   dbId: string;
   configuration: WorkLogConfig | null;
   offlineReferences?: OfflineWorkLogReferences;
@@ -72,7 +73,7 @@ export async function offlineWorkLogProtection(userId?: string) {
 
 async function verifiedProfile(userId: string, signal?: AbortSignal) {
   const timeout = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
-  const me = await apiFetch<{ user?: { id: string } | null; mustChangePassword?: boolean }>(
+  const me = await apiFetch<{ user?: { id: string; stationId?: string } | null; mustChangePassword?: boolean }>(
     '/api/v1/auth/me?optional=1', { cache: 'no-store', signal: timeout() },
   );
   if (me.user?.id !== userId || me.mustChangePassword) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
@@ -83,7 +84,7 @@ async function verifiedProfile(userId: string, signal?: AbortSignal) {
     '/api/v1/work-log?metadataOnly=1&offlineReferences=1', { cache: 'no-store', signal: timeout() },
   );
   if (verifiedUserId !== userId || deviceSession() !== session) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
-  return { profile: { userId, dbId, configuration, timeZone, offlineReferences }, session };
+  return { profile: { userId, dbId, stationId: me.user.stationId ?? null, configuration, timeZone, offlineReferences }, session };
 }
 
 export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection, userId: string, signal?: AbortSignal): Promise<Vault> {
