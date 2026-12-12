@@ -1,0 +1,214 @@
+import { useEffect, useRef, useState } from 'react';
+import { apiFetch, ApiError } from '../../services/http';
+import { stageSuggestion, type AgentPlan, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
+import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId, type AiWorkspaceAgentProfile } from '../../shared/aiWorkspaceAgents';
+
+const base = '/api/v1/ai-workspace/agent-runs';
+const control = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const primary = 'min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
+const field = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900';
+const phaseLabels = { plan: 'بانتظار اعتماد الخطة', active: 'قيد التحضير', review: 'بانتظار مراجعة المخرج', done: 'اكتملت المراجعة', cancelled: 'ملغاة' };
+const stateLabel = (run: AgentRun) => run.paused ? 'متوقفة مؤقتًا' : phaseLabels[run.phase];
+const attemptLabels = { submitted: 'للمراجعة', approved: 'معتمد', returned: 'أُعيد للمحاولة' };
+
+interface Props {
+  profiles: readonly AiWorkspaceAgentProfile[];
+  disabled: boolean;
+  onPrompt?: (profile: AiWorkspaceAgentProfile, prompt: string) => void;
+}
+
+export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [task, setTask] = useState('');
+  const [agents, setAgents] = useState<AiWorkspaceAgentId[]>([]);
+  const [attemptLimit, setLimit] = useState(2);
+  const [suggestions, setSuggestions] = useState(false);
+  const [text, setText] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const planId = useRef<string | null>(null);
+  const run = runs.find(item => item.id === selected);
+  const profile = run && profiles.find(p => p.id === run.agents[run.index]);
+  const suggestion = run && stageSuggestion(run);
+  const attempts = run?.attempts.filter(item => item.agent === profile?.id).length ?? 0;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    void apiFetch<{ data: AgentRun[]; next: string | null }>(base, { signal: controller.signal }).then(({ data, next }) => {
+      if (controller.signal.aborted) return;
+      setRuns(data);
+      setNext(next);
+      setSelected(previous => previous && data.some(item => item.id === previous) ? previous : data[0]?.id ?? '');
+      setError('');
+    }).catch(failure => {
+      if (!controller.signal.aborted) {
+        setRuns([]);
+        setNext(null);
+        setError(failure.message);
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setBusy(false);
+    });
+    return () => request.current?.abort();
+  }, [refresh]);
+
+  async function loadOlder() {
+    if (!next || busy) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    try {
+      const page = await apiFetch<{ data: AgentRun[]; next: string | null }>(base + '?before=' + encodeURIComponent(next), { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setRuns(previous => [...previous, ...page.data]);
+      setNext(page.next);
+      setError('');
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      setRuns([]);
+      setNext(null);
+      setError(failure instanceof Error ? failure.message : 'تعذّر تحميل المهام السابقة.');
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  function select(id: string) {
+    setSelected(id);
+    setText('');
+    setCancelling(false);
+  }
+
+  async function save(body: AgentPlan | AgentRunCommand) {
+    if (busy || disabled) return;
+    const creating = 'task' in body;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await apiFetch<{ data: AgentRun }>(creating ? base : base + '/' + selected,
+        { method: 'POST', json: body, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setRuns(previous => [data, ...previous.filter(item => item.id !== data.id)]);
+      setSelected(data.id);
+      if (creating) {
+        setTask('');
+        setAgents([]);
+        planId.current = null;
+      }
+      if (creating || body.action === 'submit' || body.action === 'cancel') setText('');
+      setCancelling(false);
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      if (failure instanceof ApiError && [401, 403, 404, 409].includes(failure.status)) {
+        setRuns([]);
+        setNext(null);
+        select('');
+      }
+      setError(failure instanceof ApiError ? failure.message : 'لم يتأكد الحفظ. حدّث السجل للتحقق من النتيجة.');
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  function change(action: AgentRunCommand['action']) {
+    if (!run) return;
+    void save(action === 'submit' ? { action, revision: run.revision, text } : { action, revision: run.revision });
+  }
+
+  return <section aria-label="مركز أعمال الوكلاء" className="grid min-w-0 gap-3 border-b border-slate-200 pb-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-bold text-slate-900">مركز أعمال الوكلاء</h3>
+      <button type="button" className={control} disabled={busy} onClick={() => { select(selected); setRefresh(n => n + 1); }}>تحديث السجل</button>
+    </div>
+    <p className="text-xs leading-5 text-slate-600">خطة خاصة بحسابك. تكلفة التنسيق ٠ ولا تُرسل أي بيانات تلقائيًا. استخدام النموذج اختياري من المحادثة ويخضع لميزانيتها المستقلة.</p>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {busy && <p role="status" className="text-sm">جارٍ تحديث سجل الأعمال…</p>}
+    <fieldset disabled={disabled || busy} className="grid min-w-0 gap-3">
+      {runs.length > 0 && <label className="grid min-w-0 gap-1 text-sm">المهام المحفوظة
+        <select className={field} value={selected} onChange={event => select(event.target.value)}>
+          <option value="">مهمة جديدة</option>
+          {runs.map(item => <option key={item.id} value={item.id}>{item.task} · {stateLabel(item)}</option>)}
+        </select>
+      </label>}
+      {next && <button type="button" className={control} onClick={loadOlder}>إضافة مهام أقدم إلى القائمة</button>}
+      {!run && !error && <div className="grid gap-3">
+        <label className="grid gap-1 text-sm">المهمة
+          <input className={field} maxLength={320} value={task} onChange={event => setTask(event.target.value)} placeholder="مثال، مراجعة ملف الحلقة قبل التسجيل" />
+        </label>
+        <fieldset className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+          <legend className="text-sm font-bold">اختر المراحل بترتيب العمل</legend>
+          {profiles.map(item => <label key={item.id} className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={agents.includes(item.id)}
+              onChange={event => setAgents(event.target.checked ? [...agents, item.id] : agents.filter(id => id !== item.id))} />
+            {agents.includes(item.id) && <strong>{agents.indexOf(item.id) + 1}.</strong>}{item.label}
+          </label>)}
+        </fieldset>
+        <label className="flex flex-wrap items-center justify-between gap-2 text-sm">حدّ المحاولات لكل مرحلة
+          <select className={control} value={attemptLimit} onChange={event => setLimit(Number(event.target.value))}>
+            {[1, 2, 3].map(n => <option value={n} key={n}>{n}</option>)}
+          </select>
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={suggestions}
+          onChange={event => setSuggestions(event.target.checked)} />اقترح طلبًا محليًا عند بدء كل مرحلة</label>
+        <button type="button" className={primary} disabled={!agents.length || !task.trim()} onClick={() => {
+          planId.current ??= crypto.randomUUID();
+          void save({ id: planId.current, task, agents, attemptLimit, suggestions });
+        }}>حفظ الخطة للمراجعة</button>
+      </div>}
+      {run && <>
+        <p className="break-words font-bold">{run.task}</p>
+        <p role="status" className="text-sm">{stateLabel(run)} · {run.index} من {run.agents.length} مراحل معتمدة</p>
+        <progress aria-label="المراحل المعتمدة" className="w-full accent-blue-700" value={run.index} max={run.agents.length} />
+        <p className="text-xs text-slate-600">حدّ المحاولات لكل مرحلة {run.attemptLimit} · الاقتراحات المحلية {run.suggestions ? 'مفعّلة' : 'معطّلة'}
+          {run.confirmedAt && ' · اعتمدت الخطة ' + new Date(run.confirmedAt).toLocaleString('ar')}</p>
+        <ol className="grid gap-2 text-sm">
+          {run.agents.map((agent, index) => <li key={agent} className="rounded-lg border border-slate-200 p-2">
+            <strong>{index + 1}. {getAiWorkspaceAgentProfile(agent)?.label}</strong>
+            {index < run.index ? ' · معتمدة' : index === run.index && run.phase !== 'cancelled' ? ' · الحالية' : ''}
+            {run.attempts.filter(item => item.agent === agent).map((item, i) =>
+              <div key={item.submittedAt + '-' + i} className="mt-2 border-t border-slate-200 pt-2">
+                <p className="text-xs">{attemptLabels[item.status]} · {new Date(item.reviewedAt ?? item.submittedAt).toLocaleString('ar')}</p>
+                <p className="whitespace-pre-wrap break-words">{item.text}</p>
+              </div>)}
+          </li>)}
+        </ol>
+        {profile && run.phase === 'active' && !run.paused && <>
+          <p className="text-sm">{profile.label} · المحاولة {attempts + 1} من {run.attemptLimit}</p>
+          {suggestion && <p className="text-sm">{suggestion}</p>}
+          {onPrompt && <button type="button" className={control} onClick={() => onPrompt(profile, suggestion ?? profile.starterPrompts[0]!)}>
+            نسخ طلب الدور وفتح المحادثة</button>}
+          <label className="grid gap-1 text-sm">مخرج المرحلة
+            <textarea className={field} rows={4} value={text} maxLength={2400} placeholder="اكتب النتيجة أو ألصق الجزء الذي اخترته من الرد"
+              onChange={event => setText(event.target.value)} />
+          </label>
+          <button type="button" className={primary} disabled={!text.trim()} onClick={() => change('submit')}>حفظ المخرج للمراجعة</button>
+        </>}
+        {run.phase !== 'done' && run.phase !== 'cancelled' && <div className="flex flex-wrap gap-2">
+          {run.phase === 'plan' && <button type="button" className={primary} onClick={() => change('confirm')}>اعتماد الخطة والبدء</button>}
+          {!run.paused && run.phase === 'review' && <>
+            <button type="button" className={primary} onClick={() => change('approve')}>اعتماد مخرج المرحلة</button>
+            {attempts < run.attemptLimit
+              ? <button type="button" className={control} onClick={() => change('retry')}>إعادة المحاولة</button>
+              : <span className="text-xs">استُنفدت محاولات هذه المرحلة</span>}
+          </>}
+          {run.phase !== 'plan' && <button type="button" className={control} onClick={() => change(run.paused ? 'resume' : 'pause')}>
+            {run.paused ? 'استئناف' : 'إيقاف مؤقت'}</button>}
+          {cancelling ? <>
+            <button type="button" className={control} onClick={() => setCancelling(false)}>تراجع</button>
+            <button type="button" className={control} onClick={() => change('cancel')}>تأكيد إلغاء المهمة</button>
+          </> : <button type="button" className={control} onClick={() => setCancelling(true)}>إلغاء المهمة</button>}
+        </div>}
+        <p className="text-xs leading-5 text-slate-600">الاعتماد يخص هذه الخطة فقط. لا ينشر مادة ولا يغيّر النشرة أو الإسناد.</p>
+      </>}
+    </fieldset>
+  </section>;
+}
