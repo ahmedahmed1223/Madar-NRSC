@@ -29,9 +29,11 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
     <h3 className="text-sm font-bold text-slate-900">المزوّد والنموذج لكل ميزة</h3>
     <p className="text-xs leading-relaxed text-slate-700">يمكن استخدام الإعداد العام، تثبيت مزوّد ونموذج محددين، أو إيقاف الميزة.</p>
     {(Object.keys(workspaces) as Workspace[]).map(workspace => (
-      <details key={workspace} className="rounded-lg border border-slate-200">
-        <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-sm font-semibold">{workspaces[workspace]}</summary>
-        <div className="divide-y divide-slate-200 border-t border-slate-200 px-3">
+      <details key={workspace} className="border-b border-slate-200">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-details-marker]:hidden">
+          {workspaces[workspace]}
+        </summary>
+        <div className="divide-y divide-slate-200 px-2 pb-2">
           {aiServiceFeatureModes[workspace].map(mode => {
             const route = (routes[workspace] as AiServiceFeatureStatus | undefined)?.[mode];
             const label = workspaces[workspace] + ' · ' + workModes[mode];

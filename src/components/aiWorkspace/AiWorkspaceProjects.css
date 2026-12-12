@@ -29,7 +29,7 @@
 .aiw-projects button {
 	border: 1px solid var(--project-line);
 	border-radius: 7px;
-	background: white;
+	background: var(--color-white, #fff);
 	color: inherit;
 	font-size: 13px;
 	font-weight: 600;
@@ -65,7 +65,7 @@
 	min-width: 0;
 	border: 1px solid var(--project-line);
 	border-radius: 10px;
-	background: white;
+	background: var(--color-white, #fff);
 }
 
 .aiw-projects-create { padding: 12px; }
@@ -79,7 +79,7 @@
 	min-width: 0;
 	border: 1px solid var(--project-field);
 	border-radius: 7px;
-	background: white;
+	background: var(--color-white, #fff);
 	color: var(--project-ink);
 	padding: 8px 10px;
 	font-size: 13px;
@@ -136,7 +136,7 @@
 .aiw-project-preview>div strong { font-size: 12px; }
 .aiw-project-preview>div span { color: var(--project-muted); font-size: 11px; }
 .aiw-project-preview>p { margin: 0; color: var(--project-muted); font-size: 11px; }
-.aiw-project-preview pre { max-height: 240px; overflow: auto; margin: 0; padding: 9px; border: 1px solid var(--project-line); border-radius: 6px; background: white; color: var(--project-ink); font: inherit; font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aiw-project-preview pre { max-height: 240px; overflow: auto; margin: 0; padding: 9px; border: 1px solid var(--project-line); border-radius: 6px; background: var(--color-white, #fff); color: var(--project-ink); font: inherit; font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .aiw-project-unsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 10px; border: 1px solid var(--color-amber-300, #fcd34d); border-radius: 8px; background: var(--color-amber-50, #fffbeb); }
 .aiw-project-unsaved p { flex-basis: 100%; margin: 0; color: var(--color-amber-900, #78350f); font-size: 12px; }
 .aiw-projects-error { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0; padding: 9px; border: 1px solid var(--color-red-200, #fecaca); border-radius: 8px; background: var(--color-red-50, #fef2f2); color: var(--color-red-800, #991b1b); font-size: 12px; line-height: 1.7; }

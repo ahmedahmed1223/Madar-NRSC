@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
+import { expectTextContrast } from './theme-contrast';
 
 test('staff find the Academy in Help and can practice according to their permissions without mutating work', async ({ browser }, info) => {
   const reporter = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
@@ -46,6 +47,17 @@ test('staff find the Academy in Help and can practice according to their permiss
     await page.screenshot({ path: info.outputPath('madar-academy-mobile.png') });
     expect(writes.filter(path => /sync|on-air|playout|\/cg\//.test(path))).toEqual([]);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await page.screenshot({ path: info.outputPath('madar-academy-dark-mobile.png'), animations: 'disabled' });
+    const pathCard = page.locator('details').filter({ has: page.getByText('رحلة المراسل', { exact: true }) }).first();
+    await expectTextContrast(pathCard.locator('summary'));
+    await expectTextContrast(page.locator('label:has(input:checked)').first());
+    const exerciseCard = page.locator('details').filter({ has: page.getByText('من المعلومة إلى مسودة خبر', { exact: true }) }).first();
+    await expectTextContrast(exerciseCard.locator('summary'));
+    await expectTextContrast(exerciseCard.locator('form > p').first());
+    await expectTextContrast(exerciseCard.getByRole('status').locator('p').first());
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await page.reload();
     await expect(page.getByRole('heading', { name: 'أكاديمية مدار' })).toBeVisible();
     await page.getByRole('link', { name: 'المساعدة', exact: true }).click();

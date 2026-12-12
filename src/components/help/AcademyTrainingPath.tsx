@@ -1,8 +1,7 @@
 import {
 	ArrowUpRight,
 	BadgeCheck,
-	CheckCircle2,
-	ShieldAlert,
+	CheckCircle2,	ShieldAlert,
 } from "lucide-react";
 import { useState } from "react";
 import { navigateTo } from "../../services/uiEvents";
@@ -18,47 +17,47 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 	);
 
 	return (
-		<details className="group rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-			<summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg px-4 py-3 focus-visible:outline-2 focus-visible:outline-blue-600 group-open:border-b group-open:border-slate-200 dark:text-slate-100 dark:group-open:border-slate-700">
+		<details className="group min-w-0 rounded-lg border border-slate-200 bg-white">
+			<summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg px-4 py-3 text-slate-900 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 group-open:rounded-b-none group-open:border-b group-open:border-slate-200 group-open:bg-blue-50 [&::-webkit-details-marker]:hidden">
 				<span className="inline-flex min-w-0 items-center gap-2 font-semibold">
 					<BadgeCheck
 						size={18}
-						className="shrink-0 text-blue-700 dark:text-blue-300"
+						className="shrink-0 text-blue-700"
 						aria-hidden="true"
 					/>
 					<span>{path.title}</span>
 				</span>
-				<span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+				<span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700">
 					{path.roleLabel}
 				</span>
 			</summary>
 			<div className="space-y-5 px-4 py-4">
-				<p className="max-w-prose text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+				<p className="max-w-prose text-sm leading-relaxed text-slate-700">
 					{path.description}
 				</p>
 				<div>
-					<h2 className="mb-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+					<h2 className="mb-2 text-sm font-semibold text-slate-900">
 						مسارك داخل مدار
 					</h2>
 					<ol className="space-y-2">
 						{path.journey.map((step, index) => (
 							<li
 								key={`${step.screen}-${index}`}
-								className="flex min-w-0 items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-800"
+								className="flex min-w-0 items-start gap-3 rounded-lg bg-slate-50 p-3"
 							>
 								<span
-									className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-200"
+									className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-semibold text-blue-800"
 									aria-hidden="true"
 								>
 									{index + 1}
 								</span>
 								<div className="min-w-0 flex-1">
-									<p className="m-0 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+									<p className="m-0 text-sm leading-relaxed text-slate-700">
 										{step.action}
 									</p>
 									<button
 										type="button"
-										className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-blue-700 underline underline-offset-4 dark:text-blue-300"
+										className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-blue-700 underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
 										aria-label={`فتح ${step.screenLabel}`}
 										onClick={() => navigateTo.emit(`/${step.screen}`)}
 									>
@@ -72,18 +71,18 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 				</div>
 				<section
 					aria-labelledby={`academy-scenario-${path.id}`}
-					className="border-t border-slate-200 pt-4 dark:border-slate-700"
+					className="border-t border-slate-200 pt-4"
 				>
 					<h2
 						id={`academy-scenario-${path.id}`}
-						className="m-0 text-base font-semibold text-slate-900 dark:text-slate-100"
+						className="m-0 text-base font-semibold text-slate-900"
 					>
 						{path.scenario.title}
 					</h2>
-					<p className="mt-1 max-w-prose text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+					<p className="mt-1 max-w-prose text-sm leading-relaxed text-slate-700">
 						{path.scenario.setup}
 					</p>
-					<p className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+					<p className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-900">
 						<ShieldAlert size={14} aria-hidden="true" /> محاكاة بلا بيانات أو
 						تغييرات حقيقية
 					</p>
@@ -97,12 +96,12 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 						{path.scenario.steps.map((step, index) => (
 							<fieldset
 								key={step.id}
-								className="min-w-0 space-y-2 border-b border-slate-100 pb-4 last:border-0 dark:border-slate-800"
+								className="min-w-0 space-y-2 border-b border-slate-100 pb-4 last:border-0"
 							>
-								<legend className="pb-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+								<legend className="pb-1 text-sm font-semibold text-slate-900">
 									{index + 1}. {step.prompt}
 									{step.safetyCritical && (
-										<span className="ms-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+						<span className="ms-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900">
 											نقطة سلامة
 										</span>
 									)}
@@ -111,13 +110,13 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 									{step.options.map((option) => (
 										<label
 											key={option.id}
-											className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm leading-relaxed text-slate-800 has-checked:border-blue-600 has-checked:bg-blue-50 dark:border-slate-700 dark:text-slate-200 dark:has-checked:bg-blue-950"
+											className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm leading-relaxed text-slate-800 transition-colors hover:bg-slate-50 has-checked:border-blue-600 has-checked:bg-blue-50 has-checked:ring-1 has-checked:ring-blue-600"
 										>
 											<input
 												type="radio"
 												name={`academy-${path.id}-${step.id}`}
 												value={option.id}
-												className="mt-1 shrink-0 accent-blue-600"
+												className="mt-1 size-4 shrink-0 accent-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
 												checked={answers[step.id] === option.id}
 												onChange={() => {
 													setAnswers((current) => ({
@@ -133,7 +132,7 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 								</div>
 								{reviewed && answers[step.id] && (
 									<p
-										className={`mb-0 text-xs leading-relaxed ${answers[step.id] === step.correctOptionId ? "text-emerald-800 dark:text-emerald-200" : "text-amber-900 dark:text-amber-200"}`}
+										className={`mb-0 text-xs leading-relaxed ${answers[step.id] === step.correctOptionId ? "text-emerald-800" : "text-amber-900"}`}
 									>
 										{answers[step.id] === step.correctOptionId
 											? "صحيح. "
@@ -147,12 +146,12 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 							<button
 								type="submit"
 								disabled={grade.answered === 0}
-								className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+								className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
 							>
 								مراجعة نتيجة المحاكاة
 							</button>
 							{grade.answered > 0 && (
-								<span className="text-xs text-slate-600 dark:text-slate-300">
+								<span className="text-xs text-slate-600">
 									أُجيب عن {grade.answered} من {grade.total}
 								</span>
 							)}
@@ -162,7 +161,7 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 						<div
 							role="status"
 							aria-live="polite"
-							className={`mt-3 rounded-lg border p-3 text-sm ${grade.passed ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100" : "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"}`}
+							className={`mt-3 rounded-lg border p-3 text-sm ${grade.passed ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-amber-300 bg-amber-50 text-amber-950"}`}
 						>
 							<p className="m-0 flex items-center gap-2 font-semibold">
 								{grade.passed ? (
@@ -196,7 +195,7 @@ export function AcademyTrainingPath({ path }: { path: AcademyTrainingPath }) {
 								)}
 							<button
 								type="button"
-								className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-current px-3 text-sm font-semibold"
+								className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-current px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
 								onClick={() => {
 									setAnswers({});
 									setReviewed(false);

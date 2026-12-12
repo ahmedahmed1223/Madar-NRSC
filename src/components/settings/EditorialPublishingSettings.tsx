@@ -9,7 +9,7 @@ import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
 import { dataStore } from '../../services/dataStore';
 
-const field = 'block w-full min-h-11 mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white';
+const field = 'block w-full min-h-11 mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-900';
 const read = () => apiService.getSettings().editorialPublishing ?? emptyEditorialPublishing();
 
 export function EditorialPublishingSettings() {
@@ -68,8 +68,11 @@ export function EditorialPublishingSettings() {
     }
   };
 
-  return <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4" aria-labelledby="editorial-stylebook-settings">
-    <h2 id="editorial-stylebook-settings" className="font-bold text-slate-900">دليل الأسلوب والنشر الرقمي</h2>
+  return <section className="min-w-0 bg-white border border-slate-200 rounded-xl p-3 sm:p-5 space-y-4" aria-labelledby="editorial-stylebook-settings">
+    <header className="space-y-1">
+      <h2 id="editorial-stylebook-settings" className="font-bold text-slate-900">دليل الأسلوب والنشر الرقمي</h2>
+      <p className="max-w-3xl text-sm leading-relaxed text-slate-700">تظهر القواعد كملاحظات في محرر الخبر؛ يختار المحرر ما يطبّقه. احفظ التعديلات لتصبح متاحة للمحررين.</p>
+    </header>
     <fieldset disabled={saving} className="space-y-4">
       <label className="block text-sm font-medium">
         الوسوم المفضلة لـ X وTelegram
@@ -96,7 +99,7 @@ export function EditorialPublishingSettings() {
         </label>
       </div>
       <div className="space-y-2">
-        <h3 className="font-semibold text-sm">العبارات الممنوعة والبدائل</h3>
+        <h3 className="font-semibold text-sm text-slate-900">العبارات الممنوعة والبدائل</h3>
         {stylebook.terms.map((rule, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
           <label className="col-span-full text-xs font-medium sm:col-span-1">العبارة {index + 1}
             <input className={field} value={rule.term} maxLength={80} onChange={event => update('terms', stylebook.terms.map((item, at) => at === index ? { ...item, term: event.target.value } : item))} />
@@ -132,7 +135,7 @@ export function EditorialPublishingSettings() {
       </fieldset>
     </fieldset>
     <FormSaveBar saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
-      <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
+      <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
       <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : settingsLabel}
       </button>
       <SettingsDiscardButton disabled={saving || !dirty} onDiscard={discard} />

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectTextContrast } from './theme-contrast';
 import { openNav, signIn } from './helpers';
 
 test('keeps private drafts through presentation changes and navigation while leaving the air screen clear', async ({ browser }, info) => {
@@ -65,6 +66,32 @@ test('keeps private drafts through presentation changes and navigation while lea
     const rect = await mobileDock.boundingBox();
     expect(rect!.x).toBeGreaterThanOrEqual(0);
     expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);
+    const modes = mobileDock.getByRole('navigation', { name: 'مساحات المساعد' });
+    await expect.poll(() => modes.evaluate(section => section.scrollWidth - section.clientWidth)).toBeLessThanOrEqual(1);
+    await producer.page.setViewportSize({ width: 320, height: 800 });
+    await expect.poll(() => modes.evaluate(section => section.scrollWidth - section.clientWidth)).toBeLessThanOrEqual(1);
+    await producer.page.setViewportSize({ width: 390, height: 844 });
+    await producer.page.evaluate(() => document.documentElement.classList.add('dark'));
+    const darkState = await producer.page.evaluate(() => {
+      const mark = document.querySelector('.aiw-mark');
+      const send = document.querySelector('.aiw-composer-footer button[type="submit"]');
+      return {
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        brand: mark ? getComputedStyle(mark).backgroundColor : null,
+        markText: mark ? getComputedStyle(mark).color : null,
+        sendBackground: send ? getComputedStyle(send).backgroundColor : null,
+        sendText: send ? getComputedStyle(send).color : null,
+        sendOpacity: send ? getComputedStyle(send).opacity : null,
+      };
+    });
+    expect(darkState.documentWidth).toBeLessThanOrEqual(darkState.viewportWidth);
+    expect(darkState.brand).toBe('rgb(16, 42, 67)');
+    expect(darkState.markText).toBe('rgb(255, 255, 255)');
+    expect(darkState.sendOpacity).toBe('1');
+    await expectTextContrast(mobileDock.locator('.aiw-search input'), '::placeholder');
+    await expectTextContrast(mobileDock.locator('.aiw-composer textarea'), '::placeholder');
+    await producer.page.screenshot({ path: info.outputPath('ai-workspace-mobile-dark.png'), animations: 'disabled' });
     await producer.page.screenshot({ path: info.outputPath('ai-workspace-mobile.png'), animations: 'disabled' });
     expect(editor.errors).toEqual([]);
     expect(producer.errors).toEqual([]);
