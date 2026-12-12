@@ -1,3 +1,4 @@
+import { workLogExcelFields } from './workLogExcel';
 import { addDaysIso } from './dates';
 import type { WorkLogFieldValue, WorkLogSource } from './workLogBatch';
 import type { WorkLogTemplate } from './workLogTemplates';
@@ -141,6 +142,7 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
     months: group(row => row.workDate.slice(0, 7)),
     sources: summarizeSources(rows, deliveryKeys),
     customFields: summarizeCustomFields(rows),
+    excelFields: workLogExcelFields(rows),
   };
 }
 

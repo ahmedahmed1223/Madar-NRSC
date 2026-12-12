@@ -9,7 +9,7 @@ const api = '/api/v1/work-log';
 const headers = { 'X-NRCS-Client': 'web' };
 type Row = { id: string; v: number; d: Record<string, unknown> };
 
-test('manager XLSX matches the applied work-log filters and counts a shared delivery once', async ({ browser }) => {
+test('manager XLSX matches the applied work-log filters and counts a shared delivery once', async ({ browser }, testInfo) => {
   const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const staff = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
   const page = manager.page;
@@ -44,7 +44,9 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     const excludedTitle = 'عنوان غير مطابق للبحث';
     const configured = await page.request.put(api + '/configuration', { headers, data: {
       departmentId, graceDays: 2, templates: [...configuration.templates, { id: templateId, title: 'نموذج تجربة Excel',
-        reviewRequired: false, fields: [{ id: 'subject', label: 'العنوان', kind: 'text', required: true }] }],
+        reviewRequired: false, fields: [{ id: 'subject', label: 'العنوان', kind: 'text', required: true },
+        { id: 'details', label: 'تفاصيل العمل', kind: 'longText' },
+        { id: 'items', label: 'عدد المواد', kind: 'number' }] }],
     } });
     expect(configured.status(), await configured.text()).toBe(200);
     const task = async () => ((await collections()).tasks as Row[]).find(row => row.id === id)!;
@@ -60,7 +62,7 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     const workDate = stationWall(ended, timeZone).date;
 
     const saved = await staff.page.request.post(api + '/entries', { headers, data: { workDate, entries: [
-      { templateId, source: { kind: 'task', id }, values: { subject: linkedTitle } },
+      { templateId, source: { kind: 'task', id }, values: { subject: linkedTitle, details: 'مراجعة الصوت والصورة', items: 0 } },
       { templateId, values: { subject: excludedTitle } },
     ] } });
     expect(saved.status(), await saved.text()).toBe(201);
@@ -70,6 +72,15 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     expect(projected.status(), await projected.text()).toBe(200);
     expect((await projected.json()).report.totals).toMatchObject({ total: 2, counted: 1 });
 
+    const stale = await page.request.post(api + '/report/excel', { headers, data: { filters, fieldKeys: ['unknown'] } });
+    expect(stale.status()).toBe(400);
+    const legacy = await page.request.post(api + '/report/excel', { headers,
+      data: { filters: { ...filters, templateId }, columns: [], fields: ['details'] } });
+    expect(legacy.status()).toBe(200);
+    const legacyBook = await JSZip.loadAsync(await legacy.body());
+    const legacyRows = await legacyBook.file('xl/worksheets/sheet2.xml')!.async('string');
+    expect(legacyRows).toContain('مراجعة الصوت والصورة');
+    expect(legacyRows).not.toContain('عدد المواد');
     await page.goto('/work-log-reports');
     const form = page.getByRole('form', { name: 'تصفية تحليل سجل العمل' });
     await form.getByRole('combobox', { name: 'القسم', exact: true }).selectOption(departmentId);
@@ -114,8 +125,28 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     expect(detail).toContain('rightToLeft="1"');
     expect(detail.match(/<row\b/g)).toHaveLength(3); // header plus two records, not two counted deliveries
     expect(detail.split(taskTitle)).toHaveLength(2);
-    expect(detail.split(linkedTitle)).toHaveLength(2);
+    expect(detail.split('<row ').filter(row => row.includes(linkedTitle))).toHaveLength(1);
+    expect(detail).toContain('تفاصيل العمل');
+    expect(detail).toContain('مراجعة الصوت والصورة');
+    expect(detail).toContain('عدد المواد');
+    expect(detail).toContain('<v>0</v>');
     expect(detail).not.toContain(excludedTitle);
+
+    await page.getByRole('button', { name: 'تخصيص ملف Excel' }).click();
+    const dialog = page.getByRole('dialog', { name: 'تخصيص ملف Excel' });
+    await expect(dialog.getByLabel('تفاصيل العمل', { exact: true })).toBeChecked();
+    await expect.poll(() => dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await dialog.screenshot({ path: testInfo.outputPath('excel-fields.png') });
+    await dialog.getByRole('button', { name: 'إلغاء تحديد الحقول' }).click();
+    await expect(dialog.getByLabel('تفاصيل العمل', { exact: true })).not.toBeChecked();
+    await dialog.getByRole('button', { name: 'استعادة الافتراضي' }).click();
+    await dialog.getByLabel('تفاصيل العمل', { exact: true }).uncheck();
+    const [custom] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'تنزيل التقرير المخصص' }).click()]);
+    const customZip = await JSZip.loadAsync(await readFile((await custom.path())!));
+    const customRows = await customZip.file('xl/worksheets/sheet2.xml')!.async('string');
+    expect(customRows).not.toContain('تفاصيل العمل');
+    expect(customRows).not.toContain('مراجعة الصوت والصورة');
+    expect(customRows).toContain('عدد المواد');
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(results).toBeVisible();

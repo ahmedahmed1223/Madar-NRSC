@@ -109,11 +109,12 @@ export function WorkLogReportResults({ report, departments, templates, employees
         </select>
       </label>}
       <div className="flex flex-wrap gap-2">
-        <WorkLogExcelExport key={applied} applied={applied} template={selectedTemplate} />
+        <WorkLogExcelExport key={applied} applied={applied} fields={report.excelFields ?? []} nameOfDepartment={nameOfDepartment} />
         <button type="button" className={action} onClick={exportResults}><Download size={16} aria-hidden="true" />تصدير CSV</button>
         <button type="button" className={action} onClick={() => previewWorkspacePage('تقرير سجل العمل', printable.current)}>
           <Printer size={16} aria-hidden="true" />معاينة الطباعة
         </button>
+        <p className="basis-full text-xs leading-5 text-slate-600">يشمل Excel تفاصيل الإنجازات والحقول المخصصة، ويعرض CSV ملخص التحليل الحالي.</p>
       </div>
     </div>
     <section ref={printable} dir="rtl" aria-label="نتائج تقرير سجل العمل" className="grid min-w-0 gap-3 bg-white py-2">
