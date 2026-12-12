@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type request from 'supertest';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -127,4 +127,27 @@ it('pages older jobs without losing prior jobs after a new insertion', async () 
   expect(older.data[0].id).toBe(jobs[1]!.id);
   expect(older.data[1].id).toBe(jobs[0]!.id);
   await other.get(base + '?before=' + first.next).expect(409);
+});
+
+it('recovers an abandoned stage once without advancing, rerunning or refunding its attempt', async () => {
+  const input = plan();
+  await create(input).expect(201);
+  const started = (await transition(input.id, 1, 'confirm').expect(200)).body.data;
+  const user = server.db.listCollection('users').find(row => row.d.email === 'admin@akhbar.tv')!;
+  const scope = createHash('sha256').update(JSON.stringify([user.id, user.d.stationId ?? null, user.d.departmentId ?? null])).digest('hex');
+  const key = 'aiWorkspace:agentRuns:' + scope + ':' + input.id;
+  const generation = { id: randomUUID(), agent: 'researcher', state: 'running', model: 'qwen3:8b', startedAt: Date.now() };
+  const simulateCrash = () => server.db.transaction(() => server.db.setMeta(key,
+    JSON.stringify({ ...started, revision: 3, generations: [generation] })));
+  simulateCrash();
+  await transition(input.id, 3, 'recover').expect(409);
+  generation.startedAt -= 151_000;
+  simulateCrash();
+  await other.post(base + '/' + input.id).set(headers).send({ action: 'recover', revision: 3 }).expect(404);
+  const recovered = await transition(input.id, 3, 'recover').expect(200);
+  expect(recovered.body.data).toMatchObject({ revision: 4, index: 0, phase: 'active', attempts: [],
+    generations: [{ id: generation.id, state: 'interrupted' }] });
+  await transition(input.id, 3, 'recover').expect(409);
+  await transition(input.id, 4, 'recover').expect(409);
+  await transition(input.id, 4, 'submit', output).expect(200);
 });

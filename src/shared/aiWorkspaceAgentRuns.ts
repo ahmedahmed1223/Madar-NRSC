@@ -10,10 +10,11 @@ export const agentPlan = z.strictObject({
 });
 const stageText = z.string().trim().min(1).max(2400);
 const revision = z.int().positive();
+export const STAGE_LEASE_MS = 150_000;
 
 export const agentRunCommand = z.union([
   z.strictObject({ revision, action: z.literal('submit'), text: stageText }),
-  z.strictObject({ revision, action: z.enum(['confirm', 'pause', 'resume', 'approve', 'retry', 'cancel']) }),
+  z.strictObject({ revision, action: z.enum(['confirm', 'pause', 'resume', 'approve', 'retry', 'cancel', 'recover']) }),
 ]);
 
 export const agentRun = agentPlan.extend({

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { aiWorkspaceGenerationEvent, type AiWorkspaceGenerationAvailability } from '../../shared/aiWorkspaceGeneration';
 import { readEvents } from './useAiWorkspaceGeneration';
 import { apiFetch, ApiError, streamApiResponse } from '../../services/http';
-import { stagePrompt, stageSuggestion, type AgentPlan, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
+import { STAGE_LEASE_MS, stagePrompt, stageSuggestion, type AgentPlan, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId, type AiWorkspaceAgentProfile } from '../../shared/aiWorkspaceAgents';
 
 const base = '/api/v1/ai-workspace/agent-runs';
@@ -34,7 +34,10 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   const [agents, setAgents] = useState<AiWorkspaceAgentId[]>([]);
   const [attemptLimit, setLimit] = useState(2);
   const [suggestions, setSuggestions] = useState(false);
-  const [text, setText] = useState('');
+  // No cross-account browser storage. Reopening a stage in this mounted
+  // centre only restores its own unsubmitted attempt.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [observedAt, setObservedAt] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const request = useRef<AbortController | null>(null);
   const planId = useRef<string | null>(null);
@@ -42,6 +45,19 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   const run = runs.find(item => item.id === selected);
   const profile = run && profiles.find(p => p.id === run.agents[run.index]);
   const suggestion = run && stageSuggestion(run);
+  const draftKey = run && run.id + '/' + run.index + '/' + run.attempts.length;
+  const text = draftKey ? drafts[draftKey] ?? '' : '';
+  const setText = (value: string) => {
+    if (!draftKey) return;
+    setDrafts(previous => {
+      const next = { ...previous };
+      if (value) next[draftKey] = value;
+      else delete next[draftKey];
+      return next;
+    });
+  };
+  const last = run?.generations?.at(-1);
+  const pending = last?.state === 'running' ? last : undefined;
   const attempts = run?.attempts.filter(item => item.agent === profile?.id).length ?? 0;
 
   useEffect(() => {
@@ -55,14 +71,16 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         setModel(current => data.allowedModels.includes(current) ? current : data.defaultModel ?? '');
       })
       .catch(() => { if (!controller.signal.aborted) setModels([]); });
-    void apiFetch<{ data: AgentRun[]; next: string | null }>(base, { signal: controller.signal }).then(({ data, next }) => {
+    void apiFetch<{ data: AgentRun[]; next: string | null; observedAt: number }>(base, { signal: controller.signal }).then(({ data, next, observedAt }) => {
       if (controller.signal.aborted) return;
+      setObservedAt(observedAt);
       setRuns(data);
       setNext(next);
       setSelected(previous => previous && data.some(item => item.id === previous) ? previous : data[0]?.id ?? '');
       setError('');
     }).catch(failure => {
       if (!controller.signal.aborted) {
+        if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setDrafts({});
         setRuns([]);
         setNext(null);
         setError(failure.message);
@@ -79,13 +97,15 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
     request.current = controller;
     setBusy(true);
     try {
-      const page = await apiFetch<{ data: AgentRun[]; next: string | null }>(base + '?before=' + encodeURIComponent(next), { signal: controller.signal });
+      const page = await apiFetch<{ data: AgentRun[]; next: string | null; observedAt: number }>(base + '?before=' + encodeURIComponent(next), { signal: controller.signal });
       if (controller.signal.aborted) return;
       setRuns(previous => [...previous, ...page.data]);
+      setObservedAt(page.observedAt);
       setNext(page.next);
       setError('');
     } catch (failure) {
       if (controller.signal.aborted) return;
+      if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setDrafts({});
       setRuns([]);
       setNext(null);
       setError(failure instanceof Error ? failure.message : 'تعذّر تحميل المهام السابقة.');
@@ -97,7 +117,6 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   function select(id: string) {
     setSelected(id);
     setStatus('');
-    setText('');
     setCancelling(false);
   }
 
@@ -120,11 +139,13 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         planId.current = null;
       }
       setStatus('');
-      if (creating || body.action === 'submit' || body.action === 'cancel') setText('');
+      if (!creating && (body.action === 'submit' || body.action === 'cancel')) setText('');
+      if (!creating && body.action === 'recover') setStatus('أُغلقت المحاولة المنقطعة. يمكنك إدخال النتيجة يدويًا.');
       setCancelling(false);
     } catch (failure) {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiError && [401, 403, 404, 409].includes(failure.status)) {
+        if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setDrafts({});
         setRuns([]);
         setNext(null);
         select('');
@@ -243,7 +264,13 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         </ol>
         {profile && run.phase === 'active' && !run.paused && <>
           <p className="text-sm">{profile.label} · المحاولة {attempts + 1} من {run.attemptLimit}</p>
-          {localModels.length > 0 && !text && (run.generations?.filter(item => item.agent === profile.id).length ?? 0) < run.attemptLimit &&
+          {pending && <div className="grid gap-2 text-sm">
+            {observedAt - pending.startedAt >= STAGE_LEASE_MS ? <>
+              <p>انتهت مهلة المحاولة دون نتيجة. إغلاقها يحفظ سجلها ولا يعيد التوليد.</p>
+              <button type="button" className={control} onClick={() => change('recover')}>إغلاق المحاولة المنقطعة</button>
+            </> : <p>التوليد قيد التحقق. حدّث السجل لمعرفة النتيجة قبل المحاولة التالية.</p>}
+          </div>}
+          {!pending && localModels.length > 0 && !text && (run.generations?.filter(item => item.agent === profile.id).length ?? 0) < run.attemptLimit &&
             <details key={profile.id} className="text-sm leading-6">
               <summary className="cursor-pointer font-bold">إعداد اقتراح محلي للمرحلة</summary>
               <p className="my-2 max-h-44 overflow-y-auto whitespace-pre-wrap break-words" dir="auto">{stagePrompt(run)}</p>
@@ -261,7 +288,8 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
             <textarea className={field} rows={4} value={text} maxLength={2400} placeholder="اكتب النتيجة أو ألصق الجزء الذي اخترته من الرد"
               onChange={event => setText(event.target.value)} />
           </label>
-          <button type="button" className={primary} disabled={!text.trim()} onClick={() => change('submit')}>حفظ المخرج للمراجعة</button>
+          {text && <p className="text-xs text-slate-600">مسودة في هذه النافذة حتى إغلاق مركز الوكلاء. احفظها للمراجعة قبل المغادرة.</p>}
+          <button type="button" className={primary} disabled={!text.trim() || !!pending} onClick={() => change('submit')}>حفظ المخرج للمراجعة</button>
         </>}
         {run.phase !== 'done' && run.phase !== 'cancelled' && <div className="flex flex-wrap gap-2">
           {run.phase === 'plan' && <button type="button" className={primary} onClick={() => change('confirm')}>اعتماد الخطة والبدء</button>}

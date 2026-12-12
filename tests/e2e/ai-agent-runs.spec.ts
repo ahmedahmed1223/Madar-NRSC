@@ -43,7 +43,17 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await expect(center.getByLabel('النموذج المحلي')).toHaveValue('fixture');
     await expect(center.getByRole('button', { name: 'توليد مخرج للمراجعة' })).toBeEnabled();
     expect(modelCalls).toEqual([]);
-    await center.getByLabel('مخرج المرحلة', { exact: true }).fill('مقترح أول');
+    const stage = center.getByLabel('مخرج المرحلة', { exact: true });
+    await stage.fill('مقترح أول');
+    const picker = center.getByRole('combobox', { name: /المهام المحفوظة/ });
+    const firstPlan = await picker.inputValue();
+    await picker.selectOption('');
+    await expect(stage).toHaveCount(0);
+    await picker.selectOption(firstPlan);
+    await expect(stage).toHaveValue('مقترح أول');
+    await click('تحديث السجل');
+    await expect(stage).toBeEnabled();
+    await expect(stage).toHaveValue('مقترح أول');
     await click('حفظ المخرج للمراجعة');
     await click('إيقاف مؤقت');
     await expect(center.getByRole('button', { name: 'استئناف' })).toBeVisible();
@@ -54,6 +64,7 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await expect(center.getByRole('button', { name: 'اعتماد مخرج المرحلة' })).toHaveCount(0);
     await click('استئناف');
     await click('إعادة المحاولة');
+    await expect(stage).toHaveValue('');
     await center.getByLabel('مخرج المرحلة', { exact: true }).fill('مقترح مصحح');
     await click('حفظ المخرج للمراجعة');
     await click('اعتماد مخرج المرحلة');

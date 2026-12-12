@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { stagePrompt } from '../../shared/aiWorkspaceAgentRuns';
+import { stagePrompt, STAGE_LEASE_MS } from '../../shared/aiWorkspaceAgentRuns';
 import type { AuthContext } from '../auth';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -32,6 +32,12 @@ function advance(run: AgentRun, command: AgentRunCommand, now: number) {
     run.paused = false;
   } else if (run.paused) {
     throw conflict();
+  } else if (command.action === 'recover') {
+    const pending = run.generations?.at(-1);
+    if (run.phase !== 'active' || pending?.state !== 'running' || pending.agent !== agent ||
+      now - pending.startedAt < STAGE_LEASE_MS) throw conflict();
+    // Close the abandoned attempt without starting a provider, advancing the
+    // stage, resetting the attempt budget, or accepting a late response.
   } else if (command.action === 'confirm' && run.phase === 'plan') {
     run.phase = 'active';
     run.confirmedAt = now;
@@ -95,7 +101,7 @@ export function localStageLease(db: NewsroomDatabase, scope: string, actor: Auth
   const previous = generations.at(-1);
   const now = Date.now();
   if (previous?.state === 'running') {
-    if (now - previous.startedAt < 150_000) throw conflict();
+    if (now - previous.startedAt < STAGE_LEASE_MS) throw conflict();
     previous.state = 'interrupted';
   }
   const agent = run.agents[run.index]!;
@@ -172,10 +178,10 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
         const record = load(ids[i]!);
         if (visible(record)) data.push(record);
         if (data.length === 10 || i - start === 29) {
-          return { data, next: i + 1 < ids.length ? ids[i] : null };
+          return { data, observedAt: Date.now(), next: i + 1 < ids.length ? ids[i] : null };
         }
       }
-      return { data, next: null };
+      return { data, observedAt: Date.now(), next: null };
     }));
   });
 
