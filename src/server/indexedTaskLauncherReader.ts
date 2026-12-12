@@ -3,11 +3,54 @@ import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import type { NativeTaskLauncherFixture } from './db';
 import type { NativeTaskLauncherTestReader } from './dataRead';
 
+// Bound pre-auth work independently of the database proof slots. A search
+// waiting for its turn holds no connection and never outlives its request.
+export function createSearchPrechecks() {
+  let available = indexedTaskLauncherConcurrency;
+  type Release = () => void;
+  type CloseSource = {
+    destroyed: boolean;
+    once(event: 'close', listener: () => void): void;
+    off(event: 'close', listener: () => void): void;
+  };
+  const waiting = new Set<() => void>();
+  function lease(): Release {
+    available--;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      available++;
+      while (available && waiting.size) waiting.values().next().value!();
+    };
+  }
+  function acquire(deadline: number, response: CloseSource): Promise<Release | undefined> {
+    const valid = () => !response.destroyed && performance.now() < deadline;
+    if (!valid()) return Promise.resolve(undefined);
+    if (available) return Promise.resolve(lease());
+    return new Promise(resolve => {
+      const finish = (ready: boolean) => {
+        if (!waiting.delete(resume)) return;
+        clearTimeout(timeout);
+        response.off('close', cancel);
+        resolve(ready && valid() ? lease() : undefined);
+      };
+      const cancel = () => finish(false);
+      const resume = () => finish(true);
+      const timeout = setTimeout(cancel, Math.max(0, deadline - performance.now()));
+      waiting.add(resume);
+      response.once('close', cancel);
+    });
+  }
+  return { acquire };
+}
+
 export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
   let notifyIdle = () => {};
   let admissionWindow: Promise<void> | undefined;
+  let burst: Promise<boolean> | undefined;
   function startWrite() {
     if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
     let released = false;
@@ -28,9 +71,21 @@ export function createTaskSearchSaveGate() {
         setTimeout(() => {
           admissionWindow = undefined;
           resolve();
-        }, 8);
+        }, 16);
       });
       return admissionWindow;
+    },
+    // A single waiter for the burst, before any of its JSON parsing. Late
+    // arrivals after the window closes start a fresh window. No identity,
+    // permission check or results are shared between requests.
+    yieldBurst(deadline: number) {
+      if (!burst) {
+        burst = this.yieldAdmission().then(() => {
+          burst = undefined;
+          return this.waitUntilIdle(deadline);
+        });
+      }
+      return burst;
     },
     duringWriteAdmission(dispatch: () => void) {
       const release = startWrite();
@@ -52,6 +107,60 @@ export function createTaskSearchSaveGate() {
         });
       }
       return !idle && !signal?.aborted && performance.now() < deadlineAt;
+    },
+  };
+}
+
+// Keep a burst of search sockets off the Express stack until a simultaneous
+// save can enter. No body, cookie, or authorization data is read at this layer.
+// The original arrival time remains the start of the route's absolute budget.
+export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSaveGate>, budgetMs: number) {
+  type Arrival = { method?: string; url?: string; aborted: boolean };
+  const arrivals = new WeakMap<Arrival, {deadline: number; busy: boolean}>();
+  let waiting = 0;
+  // Give the HTTP loop a chance to receive other requests between batches
+  // instead of constructing up to 50 Express stacks in one microtask drain.
+  const readyQueue: {deadline: number; resume: (ready: boolean) => void}[] = [];
+  let scheduled = false;
+  async function dispatchBatch() {
+    const batch = readyQueue.splice(0, indexedTaskLauncherConcurrency);
+    const ready = await gate.waitUntilIdle(batch[0].deadline);
+    for (const entry of batch) entry.resume(ready);
+    if (readyQueue.length) setImmediate(dispatchBatch);
+    else scheduled = false;
+  }
+  return {
+    schedule(req: Arrival, res: {destroyed: boolean}, dispatch: () => void) {
+      if (req.method !== 'POST' || !/^\/api\/v1\/data\/task-launcher-search\/?(?:\?|$)/i.test(req.url ?? '')) {
+        dispatch();
+        return;
+      }
+      const deadline = performance.now() + budgetMs;
+      if (waiting >= 50) {
+        arrivals.set(req, {deadline, busy: true});
+        dispatch();
+        return;
+      }
+      waiting++;
+      const resume = (ready: boolean) => {
+        waiting--;
+        if (req.aborted || res.destroyed) return;
+        arrivals.set(req, {deadline, busy: !ready || performance.now() >= deadline});
+        dispatch();
+      };
+      void gate.yieldBurst(deadline).then(ready => {
+        if (!ready) return resume(false);
+        readyQueue.push({deadline, resume});
+        if (!scheduled) {
+          scheduled = true;
+          setImmediate(dispatchBatch);
+        }
+      }, () => resume(false));
+    },
+    take(req: Arrival) {
+      const state = arrivals.get(req);
+      arrivals.delete(req);
+      return state;
     },
   };
 }

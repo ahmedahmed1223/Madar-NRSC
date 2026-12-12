@@ -30,7 +30,7 @@ type IndexedTaskLauncherReader = {
   verifiedDatabaseId(auth: AuthContext): string | undefined;
   search: NativeTaskLauncherTestReader;
 };
-const TASK_LAUNCHER_BUDGET_MS = 1200;
+export const TASK_LAUNCHER_BUDGET_MS = 1200;
 
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
@@ -125,7 +125,7 @@ export function dataReadRouter(
 			const nativeReader = nativeTestReader ?? indexedReader?.search;
 			const isolatedTest = !!(nativeTestReader || taskLauncherTestReader);
 			if (isolatedTest && testReaderOccupied) return unavailable();
-			const deadlineAt = performance.now() + TASK_LAUNCHER_BUDGET_MS;
+			const deadlineAt = res.locals.searchDeadline ?? performance.now() + TASK_LAUNCHER_BUDGET_MS;
 			const input = { ...scope, sessionId: auth.sessionId, query };
 			const controller = new AbortController();
 			let timer: ReturnType<typeof setTimeout> | undefined;

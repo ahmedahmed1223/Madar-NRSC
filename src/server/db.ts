@@ -234,6 +234,7 @@ export class NewsroomDatabase {
   private writePool?: PostgresWritePool;
   private readonly dispatchers = new Map<'business' | 'scheduled' | 'housekeeping', PostgresBusinessDispatcher>();
   private transactionDepth = 0;
+  private experimentalTaskSync = false;
   private writerLease?: PostgresWriterLease;
   private afterCommitCallbacks: (() => void)[] = [];
   private archiveVocabularyCache?: { revision: number; before: string; vocabulary: Vocabulary };
@@ -351,9 +352,12 @@ export class NewsroomDatabase {
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
   }
 
-  transaction<T>(fn: () => T): T {
+  transaction<T>(fn: () => T, options?: { experimentalTaskSync?: boolean }): T {
     const database: TransferStore = this.db;
     const outer = this.transactionDepth === 0;
+    // Different apps can share a worker. Only the outer synchronous transaction
+    // can opt in, and nested savepoints inherit its choice until commit or rollback.
+    if (outer) this.experimentalTaskSync = options?.experimentalTaskSync === true;
     const effectsStart = this.afterCommitCallbacks.length;
     this.transactionDepth++;
     let result: T;
@@ -377,6 +381,7 @@ export class NewsroomDatabase {
       throw error;
     } finally {
       this.transactionDepth--;
+      if (outer) this.experimentalTaskSync = false;
       this.referenceRows.clear();
     }
     if (outer) {
@@ -463,6 +468,17 @@ export class NewsroomDatabase {
 
   currentRev(): number {
     return Number((this.db.prepare(`SELECT value FROM meta WHERE key = 'rev'`).get() as { value: string }).value);
+  }
+
+  /** Read the committed revision and database identity together for the sync
+   * response. No metadata from before the asynchronous write is reused. */
+  syncResponseMetadata(): { rev: number; dbId: string } {
+    if (this.engine !== 'postgresql') return { rev: this.currentRev(), dbId: this.dbId };
+    const row = this.db.prepare(`SELECT value AS rev, (SELECT value FROM meta WHERE key = 'db_id') AS db_id
+      FROM meta WHERE key = 'rev'`).get() as { rev: string; db_id: string | null };
+    // Preserve the existing lazy identity creation for older databases.
+    const dbId = row.db_id && this.storedSecrets.decodeMeta('db_id', row.db_id);
+    return { rev: Number(row.rev), dbId: dbId || this.dbId };
   }
 
   private nextRev(): number {
@@ -652,6 +668,21 @@ export class NewsroomDatabase {
     const raw = this.db.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as RawEntityRow | undefined;
     if (!raw || (raw.deleted && !includeDeleted)) return null;
     return this.decodeEntityRow(raw);
+  }
+
+  /** One snapshot per check. The writer takes its own after acquiring the session lock. */
+  syncAccessRows(userId: string) {
+    const raw = this.db.prepare(`
+      SELECT * FROM entities WHERE collection = 'users' AND id = ? AND deleted = 0
+      UNION ALL SELECT * FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+      UNION ALL SELECT * FROM entities WHERE collection = 'roles' AND deleted = 0
+      ORDER BY position, id`).all(userId) as RawEntityRow[];
+    const rows = raw.map(this.decodeEntityRow);
+    return {
+      user: rows.find(row => row.c === 'users')?.d,
+      settings: rows.find(row => row.c === 'settings')?.d,
+      roles: rows.filter(row => row.c === 'roles').map(row => row.d),
+    };
   }
 
   listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
@@ -967,7 +998,7 @@ export class NewsroomDatabase {
     if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
     // Keep the ordinary archive/report read pool available during search bursts.
     return this.indexedTaskPool ??= new PostgresReadPool(
-      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency, { reuseSql: true, batchSetup: true },
     );
   }
 
@@ -1214,9 +1245,11 @@ export class NewsroomDatabase {
     };
   }
 
-  /** Live rows of one collection written after `sinceRev` (oldest first). */
-  changedCollectionsSince(revision: number): CollectionName[] {
-    return (this.db.prepare('SELECT DISTINCT collection FROM entities WHERE rev > ? ORDER BY collection').all(revision) as { collection: string }[])
+  /** Include tombstones. A notification through a known revision must match changesSince's upper bound. */
+  changedCollectionsSince(revision: number, throughRev?: number): CollectionName[] {
+    const sql = `SELECT DISTINCT collection FROM entities WHERE rev > ?${throughRev === undefined ? '' : ' AND rev <= ?'} ORDER BY collection`;
+    const params = throughRev === undefined ? [revision] : [revision, throughRev];
+    return (this.db.prepare(sql).all(...params) as { collection: string }[])
       .map(row => row.collection).filter(isCollectionName);
   }
 
@@ -1345,6 +1378,25 @@ export class NewsroomDatabase {
 
   private writeEntity(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     const now = new Date().toISOString();
+    // The outer transaction already holds the revision row lock. Allocate the
+    // revision, persist the row and return its canonical database version in
+    // one round trip, including when reviving a tombstone.
+    if (this.experimentalTaskSync && this.db instanceof PostgresDatabase && (collection === 'tasks' || collection === 'auditLogs')) {
+      const { rows } = this.db.query<RawEntityRow>(`
+        WITH revision AS (
+          UPDATE meta SET value = (value::bigint + 1)::text WHERE key = 'rev'
+          RETURNING value::bigint AS rev
+        )
+        INSERT INTO entities AS stored (collection, id, data, position, version, rev, deleted, created_at, updated_at, updated_by)
+          SELECT $1, $2, $3, $4, 1, revision.rev, 0, $5, $5, $6 FROM revision
+          ON CONFLICT (collection, id) DO UPDATE SET
+            data = excluded.data, position = excluded.position, version = stored.version + 1,
+            rev = excluded.rev, deleted = 0, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+          RETURNING collection, id, data, position, version, rev, deleted
+      `, [collection, id, JSON.stringify(data), position, now, userId]);
+      if (!rows[0]) throw new Error('Missing database revision');
+      return this.decodeEntityRow(rows[0]);
+    }
     const rev = this.nextRev();
     const json = JSON.stringify(data);
     const existing = this.db.prepare('SELECT version FROM entities WHERE collection = ? AND id = ?').get(collection, id) as
