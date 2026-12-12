@@ -1,6 +1,23 @@
 import { z } from 'zod';
 import { textRoute } from './aiServicePreferences';
 
+export const workspaceGenerationCapabilities = z.strictObject({
+  history: z.boolean(),
+  personalMemory: z.boolean(),
+  sharedMemory: z.boolean(),
+  projectMemory: z.boolean(),
+  evidence: z.boolean(),
+  agents: z.boolean(),
+  editorialInstructions: z.boolean(),
+});
+export type WorkspaceGenerationCapabilities = z.infer<typeof workspaceGenerationCapabilities>;
+
+// Existing policies retain their behaviour. External context still requires allowContext and review.
+export const defaultWorkspaceCapabilities: WorkspaceGenerationCapabilities = Object.freeze({
+  history: true, personalMemory: true, sharedMemory: true, projectMemory: true,
+  evidence: true, agents: true, editorialInstructions: true,
+});
+
 export const workspaceRemotePolicy = z.strictObject({
   routes: z.array(textRoute.refine(route => route.provider !== 'ollama')).max(32)
     .refine(items => new Set(items.map(item => item.provider + ':' + item.model)).size === items.length),
@@ -16,6 +33,7 @@ export const localWorkspaceModelList = z.array(localWorkspaceModelAlias).max(20)
 export const localWorkspacePolicySchema = z.strictObject({
   enabled: z.boolean(),
   remote: workspaceRemotePolicy.optional(),
+  capabilities: workspaceGenerationCapabilities.optional(),
   allowedModels: localWorkspaceModelList,
   defaultModel: localWorkspaceModelAlias.nullable(),
 }).refine(value => value.defaultModel === null || value.allowedModels.includes(value.defaultModel), {
