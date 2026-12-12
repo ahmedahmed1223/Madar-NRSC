@@ -93,10 +93,13 @@ export function aiWorkspaceLocalSettingsRouter(
         if (input.data.values.enabled && !cloudDisabled()) return { kind: 'cloud-disabled' as const };
         const current = readLocalWorkspacePolicy(db, true);
         if (version(db, actor, current) !== input.data.expectedVersion) return { kind: 'changed' as const };
+        // Older settings clients omit these controls. Never reset a restriction on their behalf.
+        if (!input.data.values.capabilities && current.capabilities) input.data.values.capabilities = current.capabilities;
         const next: StoredPolicy = { revision: randomUUID(), values: input.data.values };
+        const blocked = Object.entries(next.values.capabilities ?? {}).filter(([, allowed]) => !allowed).map(([name]) => name);
         db.setMeta(policyKey, JSON.stringify(next));
         recordAuditEntry(db, actor.user, 'AI_WORKSPACE_LOCAL_POLICY_UPDATED', 'settings', policyKey, 'INFO',
-          `${next.values.enabled ? 'تفعيل' : 'إيقاف'} التوليد المحلي؛ ${next.values.allowedModels.length} نموذجًا محليًا، ${next.values.remote?.routes.length ?? 0} نموذجًا خارجيًا، سياق خارجي ${next.values.remote?.allowContext ? "بمراجعة" : "معطّل"}`, req.ip);
+          `${next.values.enabled ? 'تفعيل' : 'إيقاف'} التوليد المحلي؛ ${next.values.allowedModels.length} نموذجًا محليًا، ${next.values.remote?.routes.length ?? 0} نموذجًا خارجيًا، سياق خارجي ${next.values.remote?.allowContext ? "بمراجعة" : "معطّل"}، القدرات المعطّلة ${blocked.join(", ") || "لا توجد"}`, req.ip);
         return { kind: 'saved' as const, data: state(actor) };
       });
       if (result.kind === 'forbidden') return failure(res, 403, 'FORBIDDEN', 'لم تعد صلاحية إدارة الإعداد متاحة.');

@@ -63,6 +63,7 @@ describe("AiWorkspaceDock independent presentation", () => {
 			React.createElement(AiWorkspaceDock, {
 				...base,
 				presentation: "compact",
+				selectedThreadId: "thread-a",
 			}),
 		);
 		expect(html).toContain("aiw-compact");
@@ -229,9 +230,16 @@ describe("AiWorkspaceDock independent presentation", () => {
 		expect(onForkMessage).not.toHaveBeenCalled();
 	});
 
+	it("offers a clear entry point without a dead composer before selecting a thread", () => {
+		const html = renderToStaticMarkup(React.createElement(AiWorkspaceDock, base));
+		expect(html).toContain("بدء محادثة");
+		expect(html).not.toContain('id="aiw-draft"');
+		expect(html).not.toContain('class="aiw-send"');
+	});
+
 	it("renders workspaces and a disabled send affordance until a handler exists", () => {
 		const html = renderToStaticMarkup(
-			React.createElement(AiWorkspaceDock, base),
+			React.createElement(AiWorkspaceDock, { ...base, selectedThreadId: "thread-a" }),
 		);
 		for (const label of [
 			"محادثة عامة",

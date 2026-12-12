@@ -2,10 +2,12 @@ import { z } from 'zod';
 import { aiWorkspaceDraftSchema } from './aiWorkspace';
 import { aiWorkspaceAgentIdSchema, getAiWorkspaceAgentProfile } from './aiWorkspaceAgents';
 
+export const MAX_AGENT_STAGES = 7;
+
 export const agentPlan = z.strictObject({
   id: z.uuid(),
   task: z.string().trim().min(1).max(320),
-  agents: z.array(aiWorkspaceAgentIdSchema).min(1).max(7).refine(ids => new Set(ids).size === ids.length),
+  agents: z.array(aiWorkspaceAgentIdSchema).min(1).max(MAX_AGENT_STAGES).refine(ids => new Set(ids).size === ids.length),
   suggestions: z.boolean(),
   attemptLimit: z.int().min(1).max(3),
 });
@@ -28,7 +30,7 @@ export const agentRun = agentPlan.extend({
   revision,
   phase: z.enum(['plan', 'active', 'review', 'done', 'cancelled']),
   paused: z.boolean(),
-  index: z.int().min(0).max(7),
+  index: z.int().min(0).max(MAX_AGENT_STAGES),
   updatedAt: z.int().nonnegative(),
   confirmedAt: z.int().nonnegative().optional(),
   generations: z.array(z.strictObject({
@@ -49,6 +51,26 @@ export type AgentRun = z.infer<typeof agentRun>;
 export type AgentStageDraft = z.infer<typeof agentStageDraft>;
 export type AgentRunView = AgentRun & { draftScope: string; draft?: AgentStageDraft };
 export type AgentRunCommand = z.infer<typeof agentRunCommand>;
+
+// Re-read the same authorized job before opening the existing editor's draft preview.
+// The role is unique in a plan. A returned attempt must never replace its approved successor.
+export function approvedStageText(snapshot: AgentRunView, current: AgentRunView, selected: readonly AgentRun['agents'][number][]) {
+  if (!selected.length || new Set(selected).size !== selected.length ||
+      !snapshot.draftScope || snapshot.draftScope !== current.draftScope || snapshot.id !== current.id ||
+      snapshot.revision !== current.revision || snapshot.phase !== 'done' || current.phase !== 'done' ||
+      snapshot.paused || current.paused || current.index !== current.agents.length ||
+      snapshot.agents.join() !== current.agents.join()) return null;
+  const outputs: string[] = [];
+  for (const agent of current.agents) {
+    if (!selected.includes(agent)) continue;
+    const before = snapshot.attempts.find(item => item.agent === agent && item.status === 'approved');
+    const latest = current.attempts.find(item => item.agent === agent && item.status === 'approved');
+    if (!before || !latest || !latest.text.trim() || before.text !== latest.text ||
+        before.submittedAt !== latest.submittedAt || before.reviewedAt !== latest.reviewedAt) return null;
+    outputs.push(latest.text);
+  }
+  return outputs.length === selected.length ? outputs.join('\n\n') : null;
+}
 
 export function stageSuggestion(run: AgentRun) {
   if (!run.suggestions || run.paused || run.phase !== 'active') return;

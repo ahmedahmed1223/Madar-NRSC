@@ -1,3 +1,4 @@
+import { isAssistantBlocked } from './shared/assistantSurfaces';
 import { editorialDefaults } from './shared/editorialDefaults';
 import { rememberRecent } from './services/recentItems';
 import { currentRecentTitle } from './services/recentRecordAccess';
@@ -159,6 +160,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [mobileWorkspaceTabsOpen, setMobileWorkspaceTabsOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
+  const [workspaceOpenRequest, requestAssistant] = useState<string>();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   // Shared across all workstations and enforced by the server.
   const [isLiveLockActive, setIsLiveLockActive] = useState(() => apiService.getBroadcastState().liveLock);
@@ -1026,6 +1028,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     !!assignedProduction && RbacService.canUseModule(currentUser, 'assignments') &&
     !assignedWorkOnly((permission) => RbacService.hasPermission(currentUser, permission)) &&
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
+  const assistantAvailable = !!workspaceScope && !!draftDatabase &&
+    dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true;
   const draftContext = screenAllowed && workspaceScope && ['tasks', 'personal-tasks', 'work-log'].includes(activeNav) &&
     dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true
     ? { screen: activeNav, scope: workspaceScope, user: currentUser, target: draftTarget, select: selectDraftTarget } : null;
@@ -1233,6 +1237,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           breakingCount={breakingNewsItems.length}
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
+          onOpenAssistant={assistantAvailable && !isAssistantBlocked(activeNav)
+            ? () => requestAssistant(crypto.randomUUID()) : undefined}
           onSelectNav={(navId) => openLink(`/${navId}`)}
           badgeCounts={personalBadgeCounts(currentUser, newsList, tasks, episodes)}
         />
@@ -1805,9 +1811,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       </div>
 
       <TourHost currentUser={currentUser} />
-      {workspaceScope && draftDatabase && dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true && (
+      {workspaceScope && draftDatabase && assistantAvailable && (
         <Suspense fallback={null}>
-          <AiWorkspaceHost key={workspaceScope} userId={currentUser.id} entryScope={workspaceScope} databaseId={draftDatabase}
+          <AiWorkspaceHost openRequest={workspaceOpenRequest} onOpenHandled={requestAssistant} key={workspaceScope} userId={currentUser.id} entryScope={workspaceScope} databaseId={draftDatabase}
             screen={activeNav} onNavigate={openLink}
             onUseOutput={activeNav === 'news-editor' ? (text) => {
               const accepted = recordEditor.current?.previewAiInsertion(text) ?? false;
@@ -1827,6 +1833,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             episodeId={['episode-workspace', 'episode-detail', 'rundown'].includes(activeNav) ? selectedEpisodeId : null}
             canOpenNewsroom={RbacService.canOpenScreen(currentUser, 'news-preparation')}
             canOpenProgrammes={RbacService.canOpenScreen(currentUser, 'programmes-preparation')}
+            canReviewEditorial={(RbacService.canOpenScreen(currentUser, 'news-preparation') &&
+              (RbacService.hasPermission(currentUser, 'news.review') || RbacService.hasPermission(currentUser, 'news.approve'))) ||
+              (RbacService.canOpenScreen(currentUser, 'programmes-preparation') && RbacService.hasPermission(currentUser, 'programs.manage'))}
             canOpenArchive={RbacService.canOpenScreen(currentUser, 'media-archive')} />
         </Suspense>
       )}

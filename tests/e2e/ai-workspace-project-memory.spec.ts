@@ -73,6 +73,8 @@ test('manages project memory locally, preserves edits across revision conflict, 
     const localItem = memory.locator('li').filter({ hasText: 'تفضيل العنوان' });
     await localItem.getByRole('button', { name: 'إيقاف', exact: true }).click();
     await expect(localItem.getByText('متوقفة')).toBeVisible();
+    const [one, two] = await page.evaluate(() => [1, 2].map(value => value.toLocaleString('ar')));
+    await expect(memory.getByText(`البنود المفعّلة ${one} من ${two}`, { exact: true })).toBeVisible();
 
     readOnly = true;
     await memoryPanel.getByRole('button', { name: 'تحديث', exact: true }).click();
@@ -96,6 +98,7 @@ test('manages project memory locally, preserves edits across revision conflict, 
     await projects.getByRole('button', { name: 'فتح محادثات المشروع', exact: true }).click();
     const projectDock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]').first();
     await projectDock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
+    await projectDock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     const projectMemoryChoice = projectDock.getByRole('checkbox', { name: /استخدام ذاكرة هذا المشروع/ });
     await expect(projectMemoryChoice).toBeVisible();
     await expect(projectMemoryChoice).not.toBeChecked();
@@ -158,6 +161,29 @@ test('creates a permanent programme from an episode and binds only that programm
     const episode = await create('إعداد الحلقة الحالية');
     expect(episode).toMatchObject({ programId: 'prg-1', episodeId: 'ep-101', parentProjectId: parent.id });
     await expect(projects.getByRole('region', { name: 'ذاكرة المشروع' }).getByText(/ذاكرة البرنامج الدائمة/)).toBeVisible();
+    const list = projects.getByRole('region', { name: 'قائمة المشاريع' });
+    const children = list.getByRole('list', { name: 'حلقات ' + parent.title });
+    const episodeButton = children.getByRole('button', { name: 'فتح ' + episode.title, exact: true });
+    await expect(episodeButton).toBeVisible();
+    const search = list.getByRole('searchbox');
+    await search.fill('الحلقة الحالية');
+    await expect(list.getByRole('button', { name: 'فتح ' + parent.title, exact: true })).toBeVisible();
+    await expect(episodeButton).toBeVisible();
+    const detail = projects.getByRole('region', { name: 'تفاصيل المشروع المحدد' });
+    const source = detail.getByRole('region', { name: 'مصادر تعليمات الحلقة' });
+    await expect(source).toContainText(parent.title);
+    await detail.getByRole('combobox', { name: /مشروع البرنامج المرتبط/ }).selectOption('');
+    await expect(source).toContainText('تغيير الارتباط لم يُحفظ');
+    await expect(episodeButton).toBeVisible();
+    await detail.getByRole('button', { name: 'حفظ بيانات المشروع' }).click();
+    await expect(source).toContainText('لم تُربط الحلقة بمشروع برنامج');
+    await expect(children).toHaveCount(0);
+    await expect(list.getByRole('button', { name: 'فتح ' + episode.title, exact: true })).toBeVisible();
+    await expect(list.getByRole('button', { name: 'فتح ' + parent.title, exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await search.fill('');
+    await expect(list.getByRole('button', { name: 'فتح ' + parent.title, exact: true })).toBeVisible();
+    expect(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     expect(account.errors).toEqual([]);
   } finally {
     try { await changeModules(await settings(), original.d.moduleAccess); }

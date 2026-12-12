@@ -14,10 +14,15 @@ const MAX_EXEMPLARS = 500;
 const MAX_REVIEWS = 5_000;
 type Store = { revision: number; prompts: PromptRecord[]; exemplars: EditorialExemplar[]; reviews: QualityReview[] };
 const empty: Store = { revision: 0, prompts: [], exemplars: [], reviews: [] };
+const selectedVersion = {
+  key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), scope: studioScopeSchema,
+  version: z.number().int().positive(), expectedRevision: z.number().int().positive(),
+};
 const promptAction = z.discriminatedUnion('action', [
   promptDraftSchema,
-  z.strictObject({ action: z.literal('publish'), key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), scope: studioScopeSchema, version: z.number().int().positive(), expectedRevision: z.number().int().positive() }),
-  z.strictObject({ action: z.literal('revert'), key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), scope: studioScopeSchema, version: z.number().int().positive(), expectedRevision: z.number().int().positive() }),
+  z.strictObject({ action: z.literal('publish'), ...selectedVersion }),
+  z.strictObject({ action: z.literal('reject'), ...selectedVersion }),
+  z.strictObject({ action: z.literal('revert'), ...selectedVersion }),
   exemplarSchema, exemplarReviewSchema, qualityReviewSchema,
 ]);
 const sameScope = (a: z.infer<typeof studioScopeSchema>, b: z.infer<typeof studioScopeSchema>) => a.domain === b.domain && a.stationId === b.stationId && a.departmentId === b.departmentId;
@@ -189,17 +194,26 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
           prompt.versions.push({ number, title, body: contentSafe(body), status: 'draft', createdAt: now, createdBy: actor.user.id });
           prompt.title = title; prompt.revision++; prompt.changedAt = now; store.revision++;
           recordAuditEntry(db, actor.user, 'AI_STUDIO_PROMPT_DRAFT_SAVED', 'AI_STUDIO_PROMPT', key, 'INFO', `حفظ مسودة تعليمة تحريرية ${key}، النسخة ${number}`, req.ip);
-        } else if (command.action === 'publish' || command.action === 'revert') {
+        } else if (command.action === 'publish' || command.action === 'reject' || command.action === 'revert') {
           const scope = actorScope(actor, command.domain);
           const prompt = scope && store.prompts.find(p => p.key === command.key && p.domain === command.domain && sameScope(p.scope, scope));
           if (!scope || !sameScope(scope, command.scope) || !prompt || !canReview(actor, command.domain)) return { kind: 'forbidden' as const };
           if (prompt.revision !== command.expectedRevision) return { kind: 'changed' as const };
-          if (command.action === 'publish') {
+          if (command.action !== 'revert') {
             const candidate = prompt.versions.find(v => v.number === command.version && v.status === 'draft');
             if (!candidate) return { kind: 'missing' as const };
             if (!candidate.createdBy || candidate.createdBy === actor.user.id) return { kind: 'independent' as const };
-            prompt.versions = prompt.versions.map(v => v.number === command.version ? { ...v, status: 'published', publishedAt: now, publishedBy: actor.user.id } : v.status === 'published' ? { ...v, status: 'superseded' } : v);
-            prompt.activeVersion = command.version;
+            if (command.action === 'reject') {
+              candidate.status = 'rejected';
+              candidate.rejectedAt = now;
+              // Keep a rejected proposal out of the heading while retaining its version for review.
+              const remaining = prompt.versions.filter(v => v.status === 'draft').at(-1)
+                ?? prompt.versions.find(v => v.number === prompt.activeVersion);
+              if (remaining) prompt.title = remaining.title;
+            } else {
+              prompt.versions = prompt.versions.map(v => v.number === command.version ? { ...v, status: 'published', publishedAt: now, publishedBy: actor.user.id } : v.status === 'published' ? { ...v, status: 'superseded' } : v);
+              prompt.activeVersion = command.version;
+            }
           } else {
             const source = prompt.versions.find(v => v.number === command.version && (v.status === 'published' || v.status === 'superseded'));
             if (!source) return { kind: 'missing' as const };
@@ -209,9 +223,12 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
             prompt.versions.push({ number, title: source.title, restoredFrom: source.number, body: source.body, status: 'draft', createdAt: now, createdBy: actor.user.id });
           }
           prompt.revision++; prompt.changedAt = now; store.revision++;
-          const detail = command.action === 'publish' ? `اعتماد ونشر النسخة ${command.version}`
-            : `استرجاع النسخة ${command.version} في المسودة ${prompt.versions.at(-1)!.number}`;
-          recordAuditEntry(db, actor.user, command.action === 'publish' ? 'AI_STUDIO_PROMPT_PUBLISHED' : 'AI_STUDIO_PROMPT_REVERTED',
+          const [actionType, detail] = command.action === 'publish'
+            ? ['AI_STUDIO_PROMPT_PUBLISHED', `اعتماد ونشر النسخة ${command.version}`]
+            : command.action === 'reject'
+              ? ['AI_STUDIO_PROMPT_REJECTED', `رفض مسودة النسخة ${command.version}`]
+              : ['AI_STUDIO_PROMPT_REVERTED', `استرجاع النسخة ${command.version} في المسودة ${prompt.versions.at(-1)!.number}`];
+          recordAuditEntry(db, actor.user, actionType,
             'AI_STUDIO_PROMPT', prompt.key, 'INFO', `${detail} · ${command.domain} · ${scope.stationId} · ${scope.departmentId}`, req.ip);
         } else if (command.action === 'submit-exemplar') {
           const scope = actorScope(actor, command.domain);
@@ -248,7 +265,7 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
         db.setMeta(STORE_KEY, JSON.stringify(store));
         return { kind: 'saved' as const, data: visibleStore(store, actor) };
       });
-      if (result.kind === 'independent') return res.status(403).json({ success: false, code: 'AI_STUDIO_INDEPENDENT_REVIEW', error: 'يجب أن يعتمد هذه المسودة مراجع آخر في المحطة والقسم نفسيهما.' });
+      if (result.kind === 'independent') return res.status(403).json({ success: false, code: 'AI_STUDIO_INDEPENDENT_REVIEW', error: 'يجب أن يراجع هذه المسودة شخص آخر في المحطة والقسم نفسيهما.' });
       if (result.kind === 'forbidden') return res.status(403).json({ success: false, code: 'AI_STUDIO_FORBIDDEN', error: 'لا تسمح صلاحياتك بهذا الإجراء في هذا النطاق.' });
       if (result.kind === 'changed') return res.status(409).json({ success: false, code: 'AI_STUDIO_STALE', error: 'تغيّرت النسخة أو حالة المثال. أعد القراءة قبل المتابعة.' });
       if (result.kind === 'missing') return res.status(404).json({ success: false, code: 'AI_STUDIO_TARGET', error: 'العينة أو النسخة غير متاحة لهذا الإجراء.' });

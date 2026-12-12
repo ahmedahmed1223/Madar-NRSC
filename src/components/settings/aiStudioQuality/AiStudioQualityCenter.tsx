@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../../services/dialogs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../../../services/http';
 import { useUnsavedChangesGuard } from '../../../hooks/useUnsavedChangesGuard';
@@ -6,7 +7,7 @@ import { qualityDimensionLabels, qualityDimensions, type QualityDimension } from
 
 type Domain = 'news'|'programmes';
 type Scope = { domain: Domain; stationId: string; departmentId: string };
-type Version = { number: number; title: string; body: string; restoredFrom?: number; canPublish: boolean; status: 'draft'|'published'|'superseded'; createdAt: string; publishedAt?:string };
+type Version = { number: number; title: string; body: string; restoredFrom?: number; canPublish: boolean; status: 'draft'|'published'|'superseded'|'rejected'; rejectedAt?: string; createdAt: string; publishedAt?:string };
 type Prompt = { key: string; title: string; domain: Domain; scope: Scope; revision: number; versions: Version[]; activeVersion: number|null; canEdit: boolean };
 type Exemplar = { id: string; title: string; domain: Domain; material: string; rationale: string; revision: number; status: 'pending'|'approved'|'rejected' };
 type Aggregate = { scope: Scope; suppressed: boolean; reviewCount: number; scores?: Record<QualityDimension,number> };
@@ -21,7 +22,7 @@ const primary = 'min-h-11 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold tex
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 
 /** A human-led editorial governance workspace. It never calls a model or sends samples to a provider. */
-export function AiStudioQualityCenter({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
+export function AiStudioQualityCenter({ onDirtyChange, inbox = false }: { inbox?: boolean; onDirtyChange?: (dirty: boolean) => void } = {}) {
   const [data, setData] = useState<Snapshot|null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,6 +57,9 @@ export function AiStudioQualityCenter({ onDirtyChange }: { onDirtyChange?: (dirt
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   const prompt = useMemo(() => data?.prompts.find(item => item.key === selectedPrompt && item.domain === domain), [data, selectedPrompt, domain]);
+  const pending = data?.prompts.filter(item => data.permissions[item.domain].review
+    && item.versions.some(v => v.status === 'draft' && v.canPublish)) ?? [];
+  const [pendingOnly, setPendingOnly] = useState(inbox);
   const approved = data?.exemplars.filter(item => item.status === 'approved') ?? [];
   const selectedDomain = approved.find(item => item.id === selectedSamples[0])?.domain;
   const currentScope = data?.scopes[domain] ?? null;
@@ -98,18 +102,23 @@ export function AiStudioQualityCenter({ onDirtyChange }: { onDirtyChange?: (dirt
 
   return <section dir="rtl" className="space-y-4" aria-label="إدارة التعليمات التحريرية وجودة الذكاء الاصطناعي">
     <header className="border-b border-slate-200 pb-3 text-slate-900">
-      <h2 className="text-xl font-bold">التعليمات التحريرية ومركز الجودة</h2>
+      <h2 className="text-xl font-bold">{inbox ? 'مراجعة التعليمات التحريرية' : 'التعليمات التحريرية ومركز الجودة'}</h2>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-700">إدارة نسخ التعليمات ومراجعة أمثلة تحريرية مختارة وقياسها بشريًا. لا يُرسل هذا المركز عينات إلى مزوّد ولا ينفّذ تقييمًا مدفوعًا.</p>
     </header>
-    <nav className="flex flex-wrap gap-2" aria-label="أقسام مركز الجودة">{([['prompts','التعليمات'],['exemplars','الأمثلة التحريرية'],['quality','مراجعة الجودة']] as const).filter(([id])=>id==='prompts'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:id==='exemplars'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:data?.permissions.news.review||data?.permissions.programmes.review).map(([id,label])=><button key={id} type="button" className={tab===id?primary:button} aria-pressed={tab===id} onClick={()=>void selectTab(id)}>{label}</button>)}</nav>
+    {!inbox && <nav className="flex flex-wrap gap-2" aria-label="أقسام مركز الجودة">{([['prompts','التعليمات'],['exemplars','الأمثلة التحريرية'],['quality','مراجعة الجودة']] as const).filter(([id])=>id==='prompts'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:id==='exemplars'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:data?.permissions.news.review||data?.permissions.programmes.review).map(([id,label])=><button key={id} type="button" className={tab===id?primary:button} aria-pressed={tab===id} onClick={()=>void selectTab(id)}>{label}</button>)}</nav>}
     {error && <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900">{error} <button className="underline" onClick={()=>void refresh()}>إعادة القراءة</button></div>}
     {!data && !error && <p role="status" className={panel}>جارٍ تحميل بيانات النطاق المصرّح…</p>}
-    {data && tab==='prompts' && <div className="grid gap-4 xl:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]">
-      <section className={panel}><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">مكتبة التعليمات</h3>{(data.permissions.news.manage||data.permissions.programmes.manage)&&<button className={button} disabled={busy} onClick={newPrompt}>تعليمة جديدة</button>}</div>
-        <ul className="mt-3 space-y-2">{data.prompts.map(item=><li key={item.domain + ':' + item.key}><button disabled={busy} className={`${button} w-full text-start wrap-anywhere ${prompt === item ? "border-blue-500 bg-blue-50" : ""}`} aria-pressed={prompt === item} onClick={()=>startPrompt(item)}><span className="block font-bold">{item.title}</span><span className="text-xs text-slate-500">{item.domain==='news'?'الأخبار':'البرامج'} · {item.versions.length} نسخ · {item.activeVersion?`منشورة ${item.activeVersion}`:'غير منشورة'}</span></button></li>)}{!data.prompts.length&&<li className="text-sm text-slate-600">لا توجد تعليمات محفوظة في نطاقك.</li>}</ul>
+    {data && tab==='prompts' && <div className={inbox ? 'grid gap-3' : 'grid gap-4 xl:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]'}>
+      <section className={panel}><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">مكتبة التعليمات</h3>{!inbox&&(data.permissions.news.manage||data.permissions.programmes.manage)&&<button className={button} disabled={busy} onClick={newPrompt}>تعليمة جديدة</button>}</div>
+        <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" checked={pendingOnly} onChange={e => setPendingOnly(e.target.checked)} />
+          بانتظار مراجعتي ({pending.length})
+        </label>
+        {pendingOnly && pending.length === 0 && <p role="status" className="text-sm text-slate-600">لا توجد تعليمات تنتظر قرارك.</p>}
+        <ul className="mt-3 space-y-2">{(pendingOnly ? pending : data.prompts).map(item=><li key={item.domain + ':' + item.key}><button disabled={busy} className={`${button} w-full text-start wrap-anywhere ${prompt === item ? "border-blue-500 bg-blue-50" : ""}`} aria-pressed={prompt === item} onClick={()=>startPrompt(item)}><span className="block font-bold">{item.title}</span><span className="text-xs text-slate-500">{item.domain==='news'?'الأخبار':'البرامج'} · {item.versions.length} نسخ · {item.activeVersion?`منشورة ${item.activeVersion}`:'غير منشورة'}</span></button></li>)}{!pendingOnly&&!data.prompts.length&&<li className="text-sm text-slate-600">لا توجد تعليمات محفوظة في نطاقك.</li>}</ul>
       </section>
-      <section className={panel}><h3 className="font-bold">{data.permissions[domain].manage ? 'محرر التعليمة' : 'مراجعة التعليمة'}</h3>
-        {!selectedPrompt ? <p className="mt-2 text-sm text-slate-600">اختر تعليمة من المكتبة لمراجعة إصداراتها.</p> : data.permissions[domain].manage && <>
+      <section className={panel}><h3 className="font-bold">{!inbox && data.permissions[domain].manage ? 'محرر التعليمة' : 'مراجعة التعليمة'}</h3>
+        {!selectedPrompt ? <p className="mt-2 text-sm text-slate-600">اختر تعليمة من المكتبة لمراجعة إصداراتها.</p> : !inbox && data.permissions[domain].manage && <>
         <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">الاسم<input className={`${input} mt-1`} value={promptTitle} disabled={busy} onChange={e=>setPromptTitle(e.target.value)} maxLength={100}/></label><label className="text-sm font-semibold">المجال<select className={`${input} mt-1`} value={domain} disabled={!!prompt || busy} onChange={e=>setDomain(e.target.value as Domain)}><option value="news" disabled={!data.permissions.news.manage}>الأخبار</option><option value="programmes" disabled={!data.permissions.programmes.manage}>البرامج</option></select></label><p className="text-xs text-slate-600 sm:col-span-2">النطاق محدد تلقائيًا بحسب محطة المستخدم وقسمه.</p></div>
         <label className="mt-3 block text-sm font-semibold">نص التعليمة<textarea className={`${input} mt-1 min-h-48`} value={promptBody} disabled={busy} onChange={e=>setPromptBody(e.target.value)} maxLength={8000} placeholder="اكتب تعليمات تحريرية قابلة للمراجعة…"/></label>
         <label className="mt-3 block text-sm font-semibold">عينة معاينة محلية<textarea className={`${input} mt-1 min-h-24`} value={promptSample} onChange={e=>setPromptSample(e.target.value)} maxLength={1500} placeholder="أدخل فقرة غير حساسة لرؤية التعليمات والعينة معًا…"/></label>
@@ -119,17 +128,30 @@ export function AiStudioQualityCenter({ onDirtyChange }: { onDirtyChange?: (dirt
         {prompt && <section className="mt-4 space-y-2" aria-label="سجل إصدارات التعليمة">
           <h4 className="font-bold">سجل الإصدارات</h4>
           <p className="text-sm">تظل النسخة المنشورة سارية حتى يعتمد مراجع آخر مسودة جديدة، بما فيها مسودة الاسترجاع.</p>
-          {[...prompt.versions].reverse().map(v => <details key={v.number} className="rounded-xl border border-slate-200 px-3 text-sm">
-            <summary className="min-h-11 cursor-pointer py-3 font-bold wrap-anywhere">نسخة {v.number} · {v.title} · {v.status === 'published' ? 'منشورة' : v.status === 'draft' ? 'مسودة' : 'سابقة'}</summary>
+          {[...prompt.versions].reverse().map(v => <details key={prompt.domain + ':' + prompt.key + ':' + v.number} className="rounded-xl border border-slate-200 px-3 text-sm">
+            <summary className="min-h-11 cursor-pointer py-3 font-bold wrap-anywhere">نسخة {v.number} · {v.title} · {v.status === 'published' ? 'منشورة' : v.status === 'draft' ? 'مسودة' : v.status === 'rejected' ? 'مرفوضة' : 'سابقة'}</summary>
             {v.restoredFrom && <p>مسترجعة من النسخة {v.restoredFrom}</p>}
             <p className="text-xs text-slate-600">حُفظت {new Date(v.createdAt).toLocaleString('ar')}
-              {v.publishedAt && ' · اعتُمدت ' + new Date(v.publishedAt).toLocaleString('ar')}</p>
+              {v.rejectedAt && ' · رُفضت ' + new Date(v.rejectedAt).toLocaleString('ar')}
+                {v.publishedAt && ' · اعتُمدت ' + new Date(v.publishedAt).toLocaleString('ar')}</p>
             <p className="my-3 max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 leading-6 wrap-anywhere">{v.body}</p>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              {prompt.canEdit && <button className={button} disabled={busy || dirty} onClick={() => {
+            {v.status === 'draft' && prompt.activeVersion && <details className="mb-2">
+                  <summary className="min-h-11 cursor-pointer py-2 font-semibold">مقارنة بالنسخة السارية {prompt.activeVersion}</summary>
+                  <p className="max-h-52 overflow-auto whitespace-pre-wrap leading-7 wrap-anywhere">{prompt.versions.find(old => old.number === prompt.activeVersion)?.body ?? 'النص السابق غير متاح.'}</p>
+                </details>}
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+              {!inbox && prompt.canEdit && <button className={button} disabled={busy || dirty} onClick={() => {
                 setPromptTitle(v.title); setPromptBody(v.body);
               }}>استعادة العنوان والنص للمحرر</button>}
-              {data.permissions[prompt.domain].review && (v.status !== 'draft' || v.canPublish
+              {v.status === 'draft' && v.canPublish && data.permissions[prompt.domain].review &&
+                  <button className={button} disabled={busy || dirty} onClick={async () => {
+                    if (await confirmDialog({ title: 'رفض مسودة التعليمة', message: 'ستُرفض النسخة ' + v.number + ' وتبقى النسخة السارية دون تغيير.',
+                      confirmLabel: 'تأكيد الرفض', danger: true, focusCancel: true })) {
+                      await save({ action: 'reject', key: prompt.key, domain: prompt.domain,
+                        scope: prompt.scope, version: v.number, expectedRevision: prompt.revision }, true);
+                    }
+                  }}>رفض النسخة {v.number}</button>}
+                {v.status !== 'rejected' && data.permissions[prompt.domain].review && (v.status !== 'draft' || v.canPublish
                 ? <button className={button} disabled={busy || dirty} onClick={() => void save({
                   action: v.status === 'draft' ? 'publish' : 'revert', key: prompt.key, domain: prompt.domain,
                   scope: prompt.scope, version: v.number, expectedRevision: prompt.revision,

@@ -94,11 +94,31 @@ test('keeps private drafts through presentation changes and navigation while lea
     await expect(launcher(editor)).toHaveCount(0);
     await expect(dock).toHaveCount(0);
     await expect(launcher(producer)).toBeVisible();
-    await launcher(producer).click();
+    for (const mode of ['مبسّط', 'احترافي']) {
+      await producer.page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
+      const nav = producer.page.getByRole('dialog', { name: 'القائمة الرئيسية' });
+      await nav.getByRole('button', { name: mode, exact: true }).click();
+      await nav.getByRole('button', { name: 'مساعد مدار', exact: true }).click();
+      const assistant = producer.page.getByRole('dialog', { name: 'مساحة مساعد مدار' });
+      await expect(assistant).toBeVisible();
+      if (mode === 'مبسّط') {
+        await assistant.getByRole('button', { name: 'إغلاق مساحة المساعد' }).click();
+        await expect(launcher(producer)).toHaveCount(0);
+      }
+    }
     const mobileDock = producer.page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
     await expect(mobileDock).toBeVisible();
+    const history = mobileDock.locator('#aiw-thread-history');
+    await expect(history).toBeHidden();
+    const create = mobileDock.getByRole('button', { name: 'إنشاء محادثة جديدة', exact: true });
+    await expect(create).toBeVisible();
     await mobileDock.getByRole('button', { name: 'عرض قائمة المحادثات' }).click();
+    await expect(history).toBeVisible();
+    await expect(create).toHaveCount(1);
     await expect(mobileDock.getByText('لا توجد محادثات هنا بعد.')).toBeVisible();
+    await mobileDock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
+    await expect(mobileDock.getByLabel('اكتب رسالتك')).toBeEnabled();
+    await expect(history).toBeHidden();
     const rect = await mobileDock.boundingBox();
     expect(rect!.x).toBeGreaterThanOrEqual(0);
     expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);

@@ -1,3 +1,5 @@
+import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
+import { isAssistantBlocked } from '../../shared/assistantSurfaces';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -21,7 +23,12 @@ import type { StudioEvidenceHit, StudioEvidenceWorkspace } from '../../shared/st
 import { AiWorkspaceDock, type AiWorkspaceArea, type AiWorkspaceMessage, type AiWorkspacePresentation } from './AiWorkspaceDock';
 import { useAiWorkspaceGeneration } from './useAiWorkspaceGeneration';
 import { WorkspaceDisclosure, routeKey, providerName } from './WorkspaceDisclosure';
+import { lazy, Suspense } from 'react';
+import { TurnContext, EditorialStart } from './EditorialStart';
 import './AiWorkspaceHost.css';
+
+const ReviewDesk = lazy(() => import('../settings/aiStudioQuality/AiStudioQualityCenter')
+  .then(module => ({ default: module.AiStudioQualityCenter })));
 
 const contextualLabels: Readonly<Record<string, string>> = {
   news: 'الأخبار', 'news-editor': 'محرر الخبر', stories: 'التغطيات', wires: 'المصادر',
@@ -49,9 +56,11 @@ const pageStarters: Readonly<Record<string, string>> = {
 };
 const newsroomContext = new Set(['news', 'news-editor', 'stories', 'wires', 'bulletins']);
 const programmeContext = new Set(['programs', 'program-detail', 'episodes', 'episode-workspace', 'rundown']);
-const broadcastScreens = new Set(['onair', 'on-air', 'studio', 'studio-screen', 'wallboard', 'prompter', 'teleprompter', 'cg-newsroom']);
+
 
 interface Props {
+  openRequest?: string;
+  onOpenHandled?: (value: undefined) => void;
   userId: string;
   entryScope: string;
   databaseId: string;
@@ -61,6 +70,7 @@ interface Props {
   canOpenNewsroom: boolean;
   canOpenProgrammes: boolean;
   canOpenArchive?: boolean;
+  canReviewEditorial?: boolean;
   onNavigate: (path: string) => void;
   onUseOutput?: (text: string) => boolean;
 }
@@ -76,7 +86,7 @@ interface JournalEntry {
   createdAt: number;
 }
 
-export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen, programId, episodeId, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, onNavigate, onUseOutput }: Props) {
+export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, entryScope, databaseId, screen, programId, episodeId, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, canReviewEditorial = false, onNavigate, onUseOutput }: Props) {
   const hiddenKey = 'madar-ai-workspace:hidden:' + JSON.stringify([userId, databaseId]);
   const [hidden, setHidden] = useState(() => {
     try { return localStorage.getItem(hiddenKey) === 'true'; }
@@ -86,7 +96,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const [area, setArea] = useState<AiWorkspaceArea>('chat');
   const [knowledgeWorkspace, setKnowledgeWorkspace] = useState<StudioEvidenceWorkspace>(canOpenNewsroom ? 'newsroom' : 'programmes');
   const [thread, setThread] = useState<AiWorkspaceThread | null>(null);
-  const [evidenceSelection, setEvidenceSelection] = useState<{ threadId: string; items: StudioEvidenceHit[] } | null>(null);
+  const [evidenceSelection, setEvidenceSelection] = useState<{ scope: string; items: StudioEvidenceHit[] } | null>(null);
   const [project, setProject] = useState<AiWorkspaceProject | null>(null);
   const [referenceProjectId, setReferenceProjectId] = useState<string | null>(null);
   const [projectOpen, setProjectOpen] = useState(false);
@@ -98,9 +108,11 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const [forking, setForking] = useState(false);
   const pendingFork = useRef<{ threadId: string; turnId: string; requestId: string } | null>(null);
   const forkInFlight = useRef(false);
+  const [free, setFree] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const freeMode = free && !projectOpen;
   const [temporary, setTemporary] = useState(false);
-  const [useMemory, setUseMemory] = useState(false);
-  const [useSharedMemory, setUseSharedMemory] = useState(false);
+  const [memoryOptions, setMemoryOptions] = useState<{ scope: string; personal: boolean; shared: boolean }>();
   const [projectMemoryChoice, setProjectMemoryChoice] = useState<string | null>(null);
   const [preferenceProposal, setPreferenceProposal] = useState<{
     scope: string; note: NonNullable<ReturnType<typeof workspacePreferenceSuggestion>>; reviewing: boolean;
@@ -111,7 +123,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     try { return localStorage.getItem(modelKey) ?? ''; }
     catch { return ''; }
   });
-  const screenBlocked = broadcastScreens.has(screen);
+  const screenBlocked = isAssistantBlocked(screen);
   const hiddenControl = useRef<HTMLButtonElement>(null);
   const restoreHiddenFocus = useRef(false);
   const conversationOpen = !hidden && !screenBlocked && presentation !== 'quick' && (projectOpen || area === 'chat');
@@ -119,7 +131,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const projectId = projectOpen ? project?.id : undefined;
   const isTemporary = temporary && !projectOpen;
   const projectMemoryScope = projectId && projectThread ? JSON.stringify([userId, databaseId, entryScope, projectId, projectThread.id]) : null;
-  const useProjectMemory = projectMemoryScope !== null && projectMemoryChoice === projectMemoryScope;
+
   const preferenceScope = !projectOpen && !isTemporary && threadId
     ? JSON.stringify([userId, databaseId, entryScope, threadId]) : null;
   const activeProposal = preferenceScope && preferenceProposal?.scope === preferenceScope ? preferenceProposal : null;
@@ -129,17 +141,25 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const refreshHistory = useCallback(() => setRetry(value => value + 1), []);
   const generation = useAiWorkspaceGeneration({ threadId, projectId, temporary: isTemporary, open: conversationOpen, onArchiveRefresh: refreshHistory });
   const { enabled, allowedModels, defaultModel, allowedAgentIds = [] } = generation.availability;
-  const selectedAgent = !projectOpen && !isTemporary && agentId && allowedAgentIds.includes(agentId) ? getAiWorkspaceAgentProfile(agentId) : undefined;
+  const capabilities = generation.availability.capabilities ?? defaultWorkspaceCapabilities;
+  const useProjectMemory = capabilities.projectMemory && projectMemoryScope !== null && projectMemoryChoice === projectMemoryScope;
+  const selectedAgent = capabilities.agents && !freeMode && !projectOpen && !isTemporary && agentId && allowedAgentIds.includes(agentId) ? getAiWorkspaceAgentProfile(agentId) : undefined;
   const remoteRoutes = generation.availability.remoteRoutes ?? [];
   const remote = remoteRoutes.find(route => routeKey(route) === preferredModel)
     ?? (allowedModels.length ? undefined : remoteRoutes[0]);
   const model = remote?.model ?? (allowedModels.includes(preferredModel) ? preferredModel : defaultModel ?? allowedModels[0] ?? '');
-  const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model]);
+  const domain = freeMode ? undefined : canOpenProgrammes && (projectOpen ? !!(project?.programId || project?.episodeId) : programmeContext.has(screen))
+    ? 'programmes' as const : !projectOpen && canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
+  const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model, domain, selectedAgent?.id, freeMode, capabilities]);
+  const memoryScope = JSON.stringify([entryScope, threadId, projectId, isTemporary, domain, freeMode]);
+  const useMemory = capabilities.personalMemory && !freeMode && !isTemporary && memoryOptions?.scope === memoryScope && memoryOptions.personal;
+  const useSharedMemory = capabilities.sharedMemory && !freeMode && !isTemporary && memoryOptions?.scope === memoryScope && memoryOptions.shared;
+  useEffect(() => { setMemoryOptions(undefined); }, [memoryScope]);
   const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
   const canInclude = !!remote && generation.availability.remoteContext;
   // Leaving and returning to a model or conversation must not revive an old choice.
   useEffect(() => { setConsent(null); }, [contextKey, canInclude, conversationOpen]);
-  const includeHistory = canInclude && consent?.key === contextKey && consent.history;
+  const includeHistory = capabilities.history && canInclude && consent?.key === contextKey && consent.history;
   const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
 
   const changeHidden = useCallback((next: boolean) => {
@@ -200,6 +220,14 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   }, [projectId, conversationOpen]);
 
   useEffect(() => {
+    if (!openRequest) return;
+    onOpenHandled?.(undefined);
+    if (screenBlocked) return;
+    changeHidden(false);
+    setPresentation('full');
+  }, [openRequest, onOpenHandled, screenBlocked, changeHidden]);
+
+  useEffect(() => {
     if (screenBlocked) return;
     const toggle = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isEditingTarget(event.target)) return;
@@ -221,6 +249,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const availableAreas: AiWorkspaceArea[] = ['chat'];
   if (canOpenNewsroom) availableAreas.push('newsroom');
   if (canOpenProgrammes) availableAreas.push('programmes');
+  if (canReviewEditorial) availableAreas.push('reviews');
   availableAreas.push('projects');
   if (canOpenNewsroom || canOpenProgrammes || canOpenArchive) availableAreas.push('knowledge');
   availableAreas.push('memory');
@@ -230,6 +259,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     ? knowledgeWorkspace : canOpenNewsroom ? 'newsroom' : 'programmes';
 
   const changeArea = (next: AiWorkspaceArea) => {
+    setOptionsOpen(false);
     if (next === 'newsroom' && canOpenNewsroom) {
       onNavigate('/news-preparation');
       setPresentation('quick');
@@ -254,6 +284,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       setHistory(null);
       projectDirty.current = false;
     }
+    setOptionsOpen(false);
     setProject(next);
     setProjectOpen(true);
   };
@@ -268,14 +299,17 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     changeHidden(true);
   };
 
-  const evidence = !isTemporary && !projectOpen && evidenceSelection?.threadId === thread?.id ? evidenceSelection?.items ?? [] : [];
+  const evidenceScope = JSON.stringify([memoryScope, evidenceWorkspace]);
+  const correctDesk = !domain || (domain === 'news' ? 'newsroom' : 'programmes') === evidenceWorkspace;
+  const evidence = capabilities.evidence && !freeMode && thread && !isTemporary && !projectOpen && correctDesk && evidenceSelection?.scope === evidenceScope ? evidenceSelection.items : [];
+  useEffect(() => { setEvidenceSelection(null); }, [evidenceScope]);
   const send = async (text: string, regenerateFrom?: string) => {
     const references = evidence.flatMap(item => item.kind === 'news' && item.publishedExcerpt
       ? [{ kind: 'news' as const, id: item.id, version: item.version }] : []);
-    const screenDomain = canOpenProgrammes && (programmeContext.has(screen) || projectOpen && (project?.programId || project?.episodeId))
-      ? 'programmes' as const : canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
+    const screenDomain = capabilities.editorialInstructions ? domain : undefined;
     const editorialDomain = selectedAgent && screenDomain && !selectedAgent.domains.includes(screenDomain) ? undefined : screenDomain;
     if (remote && !includeInstructions && (references.length || selectedAgent)) {
+      setOptionsOpen(true);
       notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
       return false;
     }
@@ -284,7 +318,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     const sent = await generation.send(text, model, useMemory, { regenerateFrom, remote, includeHistory, includeInstructions, useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
       evidence: references, editorialDomain, agent: selectedAgent?.id });
     if (sent && references.length) setEvidenceSelection(null);
-    if (sent && !regenerateFrom && preferenceScope) {
+    if (sent && capabilities.personalMemory && !freeMode && !regenerateFrom && preferenceScope) {
       const note = workspacePreferenceSuggestion(text);
       if (note) setPreferenceProposal({ scope: preferenceScope, note, reviewing: false });
     }
@@ -319,7 +353,15 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const storedMessages = history?.threadId === threadId ? history?.messages ?? [] : [];
   const baseMessages = isTemporary ? generation.temporaryMessages : storedMessages;
   const messages = [...baseMessages, ...generation.messages.filter(message => !baseMessages.some(existing => existing.id === message.id))];
-  const composerOptions = enabled ? <><fieldset className="aiw-generation-options">
+  const switchMode = () => {
+    setFree(!freeMode);
+    setEvidenceSelection(null);
+    setAgentId(null);
+    setMemoryOptions(undefined);
+    setConsent(null);
+    setOptionsOpen(false);
+  };
+  const composerOptions = enabled ? <>{optionsOpen && <fieldset className="aiw-generation-options">
     <label>
       <span>{remoteRoutes.length ? 'المزوّد والنموذج' : 'النموذج المحلي'}</span>
       <select value={remote ? routeKey(remote) : model} disabled={generation.sending} onChange={event => {
@@ -340,29 +382,36 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     </label>}
     {remote && <div className="aiw-remote-context">
       <span>{includeHistory || includeInstructions ? 'ستراجع البيانات المختارة قبل الإرسال.' : 'خارج مدار · الرسالة الحالية فقط بعد المراجعة'}</span>
-      {canInclude && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
+      {canInclude && capabilities.history && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
         إرفاق آخر الرسائل لهذه المحاولة</label>}
-      {canInclude && !isTemporary && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
+      {canInclude && !isTemporary && !freeMode && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
-        التعليمات والمصادر المختارة</label>}
+        السياق المسموح والمصادر المختارة</label>}
     </div>}
+    {remote && !canInclude && !freeMode && <small>تسمح الإدارة بالرسالة وحدها لهذا الاتصال.</small>}
+    {!freeMode && Object.values(capabilities).includes(false) && <small className="basis-full text-slate-600">
+      قيّدت الإدارة استخدام {[!capabilities.history && 'السجل', !capabilities.personalMemory && 'الذاكرة الشخصية',
+        !capabilities.sharedMemory && 'الذاكرة المشتركة', !capabilities.projectMemory && 'ذاكرة المشروع',
+        !capabilities.evidence && 'المصادر', !capabilities.agents && 'الوكلاء',
+        !capabilities.editorialInstructions && 'التعليمات التحريرية'].filter(Boolean).join('، ')}.
+    </small>}
     {(!remote || includeInstructions) && <>
-    {!isTemporary && <label className="aiw-option-check">
-      <input type="checkbox" checked={useMemory} disabled={generation.sending} onChange={event => setUseMemory(event.target.checked)} />
+    {capabilities.personalMemory && !isTemporary && !freeMode && <label className="aiw-option-check">
+      <input type="checkbox" checked={useMemory} disabled={generation.sending} onChange={event => setMemoryOptions({ scope: memoryScope, personal: event.target.checked, shared: useSharedMemory })} />
       استخدام ذاكرتي
     </label>}
-    {!isTemporary && <label className="aiw-option-check">
-      <input type="checkbox" checked={useSharedMemory} disabled={generation.sending} onChange={event => setUseSharedMemory(event.target.checked)} />
+    {capabilities.sharedMemory && !isTemporary && !freeMode && <label className="aiw-option-check">
+      <input type="checkbox" checked={useSharedMemory} disabled={generation.sending} onChange={event => setMemoryOptions({ scope: memoryScope, shared: event.target.checked, personal: useMemory })} />
       استخدام ذاكرة العمل المشتركة
     </label>}
-    {projectOpen && projectThread && !isTemporary && <label className="aiw-option-check aiw-project-memory-option">
+    {capabilities.projectMemory && projectOpen && projectThread && !isTemporary && <label className="aiw-option-check aiw-project-memory-option">
       <input type="checkbox" checked={useProjectMemory} disabled={generation.sending} onChange={event => setProjectMemoryChoice(event.target.checked ? projectMemoryScope : null)} />
       <span>استخدام ذاكرة هذا المشروع</span>
       <small>تُرفق البنود المفعّلة بعد تحقق الخادم من الصلاحية. متاحة للمحادثة الدائمة فقط.</small>
     </label>}
     </>}
-  </fieldset>
+  </fieldset>}
     {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
       <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
       <p className="text-slate-700 wrap-anywhere">{activeProposal.note.text}</p>
@@ -380,13 +429,23 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       {evidence.map(item => <li key={item.id}>
         <button type="button" className="rounded-lg border border-blue-300 px-2 text-xs"
           aria-label={'إزالة الدليل ' + item.title} disabled={generation.sending}
-          onClick={() => { if (thread) setEvidenceSelection({ threadId: thread.id, items: evidence.filter(ref => ref.id !== item.id) }); }}>
+          onClick={() => { if (thread) setEvidenceSelection({ scope: evidenceScope, items: evidence.filter(ref => ref.id !== item.id) }); }}>
           {item.title} <span aria-hidden="true">×</span>
         </button>
       </li>)}
     </ul>}
   </> : undefined;
 
+  const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
+  const contextStrip = <TurnContext free={freeMode} switchMode={projectOpen ? undefined : switchMode}
+    optionsOpen={optionsOpen} toggleOptions={() => setOptionsOpen(value => !value)} sending={generation.sending}
+    model={enabled ? model : ''} remote={!!remote}
+    personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}
+    temporary={isTemporary} history={!!includeHistory} include={usingContext}
+    agent={selectedAgent?.label} evidence={evidence} domain={domain} />;
+  const startPanel = <EditorialStart free={freeMode} newsroom={canOpenNewsroom && !projectOpen} programmes={canOpenProgrammes && (!projectOpen || domain === 'programmes')}
+    reviews={canReviewEditorial && !projectOpen} domain={domain} project={projectOpen}
+    changeArea={changeArea} />;
   const contextTitle = Object.hasOwn(contextualLabels, screen) ? contextualLabels[screen] : undefined;
   const starter = Object.hasOwn(pageStarters, screen) ? pageStarters[screen] : undefined;
   const contextualAction = newsroomContext.has(screen) && canOpenNewsroom
@@ -404,8 +463,14 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     <AiWorkspaceDock
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
       availableAreas={availableAreas} area={activeArea} onAreaChange={changeArea}
-      context={contextTitle ? { label: contextTitle, action: contextualAction, starter } : undefined}
+      freeMode={freeMode} suggestionDomain={domain}
+      context={contextTitle && !freeMode ? { label: contextTitle, action: contextualAction, starter } : undefined}
       renderArea={current => {
+        if (current === 'reviews' && canReviewEditorial) return (
+          <Suspense fallback={<p role="status">جارٍ تحميل قائمة المراجعة…</p>}>
+            <div className="overflow-auto p-3"><ReviewDesk inbox /></div>
+          </Suspense>
+        );
         if (current === 'projects') return (
           <div className="grid min-w-0 gap-3">
           <AiWorkspaceProjects userId={userId} dbScope={entryScope} users={apiService.getUsers()}
@@ -419,9 +484,9 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
         );
         if (current === 'agents') return (
           <div className="grid gap-3 p-4">
-            <AiWorkspaceAgentLibrary selectedProfileId={agentId} allowedProfileIds={allowedAgentIds} disabled={generation.sending}
-              onSelect={profile => setAgentId(profile.id)} onUseStarterPrompt={(profile, prompt) => {
-                setAgentId(profile.id);
+            <AiWorkspaceAgentLibrary onUseOutput={useOutput} selectedProfileId={agentId} allowedProfileIds={allowedAgentIds} disabled={generation.sending}
+              onSelect={profile => { setFree(false); setAgentId(profile.id); }} onUseStarterPrompt={(profile, prompt) => {
+                setFree(false); setAgentId(profile.id);
                 void copyTextToClipboard(prompt).then(ok => {
                   if (ok) { setArea('chat'); notify({ type: 'info', message: 'نُسخ الطلب المقترح. ألصقه في محرر المحادثة وعدّله قبل الإرسال.' }); }
                   else notify({ type: 'warning', message: 'تعذّر نسخ الطلب. يمكنك كتابته في المحادثة.' });
@@ -447,13 +512,16 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
               <option value="newsroom">الأخبار</option><option value="programmes">البرامج</option>
             </select>
           </label>}
-          {canOpenArchive && <button type="button" className="mb-3 min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700"
+          {!capabilities.evidence && <p role="status">أوقفت الإدارة إرفاق المصادر بالطلبات.</p>}
+              {freeMode && <p role="status">تحوّل إلى وضع الإعداد لاختيار مصادر للرد.</p>}
+              {!freeMode && !correctDesk && <p role="status" className="mb-3 text-sm">هذا المجال للاطلاع فقط. لاختيار أدلة غيّر النطاق إلى مجال المحادثة الحالية.</p>}
+              {canOpenArchive && <button type="button" className="mb-3 min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700"
             onClick={() => { onNavigate('/media-archive'); setPresentation('quick'); }}>فتح أرشيف الوسائط</button>}
           {canOpenArchive && <AiWorkspaceTranscriptSearch userId={userId} entry={entryScope}
             onOpen={path => { onNavigate(path); setPresentation('quick'); }} />}
           {(canOpenNewsroom || canOpenProgrammes) && <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
-            readOnly={!enabled || !thread || isTemporary} showArchive={canOpenArchive} publishedOnly selectedEvidence={evidence}
-            onSelectionChange={items => { if (thread && enabled && !isTemporary) setEvidenceSelection({ threadId: thread.id, items: items.slice(-6) }); }}
+            readOnly={!enabled || !thread || isTemporary || freeMode || !correctDesk || !capabilities.evidence} showArchive={canOpenArchive} publishedOnly selectedEvidence={evidence}
+            onSelectionChange={items => { if (thread && enabled && !isTemporary) setEvidenceSelection({ scope: evidenceScope, items: items.slice(-6) }); }}
             onOpen={item => { onNavigate(item.href); setPresentation('quick'); }} />}
         </div>
         );
@@ -461,7 +529,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       onPresentationChange={setPresentation} onHide={() => setPresentation('quick')}
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || projectOpen}
       selectedThreadId={thread?.id} onSelectThread={setThread}
-      messages={!projectOpen ? messages : undefined} temporary={isTemporary} composerOptions={composerOptions} localVoice={enabled}
+      messages={!projectOpen ? messages : undefined} temporary={isTemporary} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
       onForkMessage={!isTemporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
@@ -471,13 +539,13 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     />
     {project && <AiWorkspaceDock key={project.id}
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
-      projectId={project.id} projectTitle={project.title} availableAreas={['chat', 'projects']}
+      projectId={project.id} projectTitle={project.title} suggestionDomain={domain} availableAreas={['chat', 'projects']}
       context={contextTitle ? { label: contextTitle, starter } : undefined}
       area="chat" onAreaChange={next => { if (next === 'projects') { setProjectOpen(false); setArea('projects'); } }}
       onPresentationChange={setPresentation} onHide={() => setPresentation('quick')}
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || !projectOpen}
       selectedThreadId={projectThread?.id} onSelectThread={setProjectThread}
-      onDirtyChange={dirty => { projectDirty.current = dirty; }} composerOptions={composerOptions} localVoice={enabled}
+      onDirtyChange={dirty => { projectDirty.current = dirty; }} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
       messages={projectOpen ? messages : undefined}
       onForkMessage={projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}

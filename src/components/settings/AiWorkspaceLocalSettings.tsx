@@ -5,7 +5,8 @@ import { providerName } from '../aiWorkspace/WorkspaceDisclosure';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import {
-  defaultLocalWorkspacePolicy, localWorkspacePolicySchema, type LocalWorkspacePolicyValues,
+  defaultLocalWorkspacePolicy, defaultWorkspaceCapabilities, localWorkspacePolicySchema,
+  type LocalWorkspacePolicyValues, type WorkspaceGenerationCapabilities,
 } from '../../shared/aiWorkspaceLocalSettings';
 
 const endpoint = '/api/v1/admin/ai/workspace-local-settings';
@@ -17,16 +18,44 @@ const snapshotSchema = z.object({
   serviceCloudDisabled: z.boolean(),
 });
 type Snapshot = z.infer<typeof snapshotSchema>;
-type Draft = { remote?: LocalWorkspacePolicyValues['remote']; enabled: boolean; modelsText: string; defaultModel: string };
+type Draft = { capabilities: WorkspaceGenerationCapabilities; remote?: LocalWorkspacePolicyValues['remote']; enabled: boolean; modelsText: string; defaultModel: string };
 const checkResultSchema = z.strictObject({ model: z.string(), status: z.literal('available'), checkedAt: z.iso.datetime() });
 type CheckResult = z.infer<typeof checkResultSchema>;
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600';
 const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60';
-const initialDraft = (): Draft => ({ enabled: false, modelsText: '', defaultModel: '' });
+const initialDraft = (): Draft => ({ capabilities: defaultWorkspaceCapabilities, enabled: false, modelsText: '', defaultModel: '' });
 const makeDraft = (policy: LocalWorkspacePolicyValues): Draft => ({
+  capabilities: policy.capabilities ?? defaultWorkspaceCapabilities,
   remote: policy.remote, enabled: policy.enabled, modelsText: policy.allowedModels.join('\n'), defaultModel: policy.defaultModel ?? '',
 });
 const modelsFrom = (draft: Draft) => draft.modelsText.split(/\r?\n/).map(model => model.trim()).filter(Boolean);
+
+const capabilityLabels: Record<keyof WorkspaceGenerationCapabilities, string> = {
+  history: 'سجل المحادثة',
+  personalMemory: 'الذاكرة الشخصية',
+  sharedMemory: 'ذاكرة العمل المشتركة',
+  projectMemory: 'ذاكرة المشروع والبرنامج',
+  evidence: 'المصادر والأدلة',
+  agents: 'الوكلاء المتخصصون',
+  editorialInstructions: 'تعليمات التحرير والمشروع ودليل الأسلوب',
+};
+const capabilityKeys = Object.keys(capabilityLabels) as (keyof WorkspaceGenerationCapabilities)[];
+
+export function AiWorkspaceCapabilities({ values, disabled, onChange }: {
+  values: WorkspaceGenerationCapabilities; disabled: boolean; onChange: (values: WorkspaceGenerationCapabilities) => void;
+}) {
+  return <fieldset disabled={disabled} className="space-y-2 border-b border-slate-200 pb-4">
+    <legend className="text-sm font-bold">قدرات النماذج المحلية والخارجية</legend>
+    <p className="text-sm leading-6 text-slate-700">حدّد ما يمكن للنموذج استخدامه ضمن صلاحيات الموظف. يتطلب إرفاق السياق بنموذج خارجي السماح به أدناه ومراجعة الموظف لكل إرسال. تظل سياسة المؤسسة الأساسية سارية.</p>
+    <div className="grid gap-x-4 sm:grid-cols-2">
+      {capabilityKeys.map(key => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-900">
+        <input type="checkbox" checked={values[key]} onChange={event => onChange({ ...values, [key]: event.target.checked })} />
+        {capabilityLabels[key]}
+      </label>)}
+    </div>
+    <p className="text-xs leading-5 text-slate-600">إيقاف السجل يمنع إرفاق الرسائل السابقة، وتبقى المحادثات المحفوظة متاحة للقراءة.</p>
+  </fieldset>;
+}
 
 export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -56,11 +85,12 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   useEffect(() => { void refresh(); }, [refresh, reload]);
 
   const values = (): LocalWorkspacePolicyValues => ({
-    remote: draft.remote, enabled: draft.enabled,
+    capabilities: draft.capabilities, remote: draft.remote, enabled: draft.enabled,
     allowedModels: modelsFrom(draft),
     defaultModel: draft.defaultModel || null,
   });
   const dirty = !!snapshot && JSON.stringify(values()) !== JSON.stringify({
+    capabilities: snapshot.policy.capabilities ?? defaultWorkspaceCapabilities,
     remote: snapshot.policy.remote, enabled: snapshot.policy.enabled, allowedModels: snapshot.policy.allowedModels,
     defaultModel: snapshot.policy.defaultModel,
   });
@@ -116,6 +146,8 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
     </div>
     <p className="text-sm leading-6 text-slate-700">تُضبط الاتصالات والحصص في إعدادات الخدمة. اختر هنا النماذج المتاحة للمحادثة. الحفظ لا يرسل طلب توليد.</p>
     {!snapshot && error ? <p role="alert" className="text-sm font-bold text-red-800">{error}</p> : !snapshot ? <p role="status">جارٍ تحميل الإعداد…</p> : <>
+      <AiWorkspaceCapabilities values={draft.capabilities} disabled={busy || review}
+        onChange={capabilities => setDraft(current => ({ ...current, capabilities }))} />
       <fieldset disabled={busy || review} className="space-y-3 border-b border-slate-200 pb-4">
         <legend className="text-sm font-bold">المزوّدون الخارجيون ({routes.length})</legend>
         <p className="text-sm text-slate-700">يظهر النموذج للموظف عند تفعيل اتصاله وتوفر الإذن. يراجع الموظف كل رسالة قبل إرسالها.</p>
@@ -181,6 +213,7 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
       {notice && <p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {review ? <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
         <p className="text-sm font-bold">راجع التغيير قبل الحفظ</p>
+        <p className="mt-1 text-sm">القدرات المسموح بها · {capabilityKeys.filter(key => draft.capabilities[key]).map(key => capabilityLabels[key]).join('، ') || 'لا توجد'}</p>
         <p className="mt-1 text-sm">{draft.enabled ? 'التوليد المحلي متاح' : 'التوليد المحلي متوقف'} · {modelList.length} نموذج محلي · الافتراضي: <bdi>{draft.defaultModel || 'غير محدد'}</bdi></p>
         <p className="mt-1 text-sm">النماذج الخارجية · {routes.map(r => providerName[r.provider] + ' / ' + r.model).join('، ') || 'معطّلة'}</p>
         {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري بعد المراجعة' : 'الرسالة الحالية فقط'}</p>}

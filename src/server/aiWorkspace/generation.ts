@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
+import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { aiWorkspaceThreadId } from '../../shared/aiWorkspace';
 import { aiWorkspaceGenerationRequest, type AiWorkspaceGenerationEvent } from '../../shared/aiWorkspaceGeneration';
 import { recordAuditEntry } from '../businessAudit';
@@ -55,13 +56,13 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const service = effectiveAiServiceConfig(db, appConfig, hold);
     const enabled = cloudDisabled() && policy.enabled && service.generationEnabled && service.config.aiProviderEnabled.ollama &&
       policy.allowedModels.length > 0;
-    return { service, policy, enabled };
+    return { service, policy, enabled, capabilities: policy.capabilities ?? defaultWorkspaceCapabilities };
   }
 
   router.get('/generation', (req, res) => {
     const data = db.transaction(() => {
       const { actor, projectId } = workspaceActorScope(db, req);
-      const { policy, service, enabled } = readRuntime();
+      const { policy, service, enabled, capabilities } = readRuntime();
       const routes = service.generationEnabled
         ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(item => item.route) : [];
       return {
@@ -69,7 +70,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         ...(routes.length && { remoteRoutes: routes, remoteContext: policy.remote?.allowContext === true }),
         allowedModels: enabled ? policy.allowedModels : [], defaultModel: enabled ? policy.defaultModel : null,
         requestKey: Date.now() + '.' + randomUUID(),
-        allowedAgentIds: enabled || routes.length && policy.remote?.allowContext ? permittedWorkspaceAgents(actor).map(profile => profile.id) : [],
+        capabilities,
+        allowedAgentIds: capabilities.agents && (enabled || routes.length && policy.remote?.allowContext) ? permittedWorkspaceAgents(actor).map(profile => profile.id) : [],
       };
     });
     res.json({ data });
@@ -115,6 +117,13 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       if (!remote && !runtime.enabled) throw disabled();
       if (!remote && !runtime.policy.allowedModels.includes(model)) throw new BusinessWriteError(400, 'هذا النموذج غير متاح لحسابك.');
+      const { capabilities } = runtime;
+      if ((!capabilities.history && (temporaryHistory.length || disclosure?.includeHistory)) ||
+          (!capabilities.personalMemory && useMemory) || (!capabilities.sharedMemory && useSharedMemory) ||
+          (!capabilities.projectMemory && useProjectMemory) || (!capabilities.evidence && references.length) ||
+          (!capabilities.agents && agentId) || (!capabilities.editorialInstructions && editorialDomain)) {
+        throw new BusinessWriteError(403, 'عطّلت الإدارة إحدى القدرات المختارة. حدّث المحادثة وراجع خيارات الإرسال.', 'AI_WORKSPACE_CAPABILITY_DISABLED');
+      }
       if (threadId) requireActiveWorkspaceThread(db, scope, threadId, true);
       if (useProjectMemory && (!threadId || !projectId || temporaryHistory.length || !remote && !runtime.enabled)) {
         throw new BusinessWriteError(400, 'تتاح ذاكرة المشروع بعد اختيارها في محادثة مشروع دائمة.');
@@ -132,16 +141,18 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         .update(JSON.stringify(useProjectMemory ? [...options, 'project-memory-v1'] : options)).digest('hex');
       const creation = reviewOnly ? undefined : journal?.begin(requestKey, { provider, model, input: text, options: generationOptions });
       if (creation?.replay === true) return { kind: 'replay' as const, turn: creation.turn };
-      const programmeInstructions = projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, projectId, true) : undefined;
+      const editorialInstructions = capabilities.editorialInstructions && (!remote || disclosure?.includeInstructions === true);
+      const includeHistory = capabilities.history && (!remote || disclosure?.includeHistory === true);
+      const programmeInstructions = editorialInstructions && projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, projectId, true) : undefined;
       const projectMemory = useProjectMemory && threadId && projectId
         ? readWorkspaceProjectMemory(db, req, projectId, true) : undefined;
-      const turns = journal?.list() ?? [];
+      const turns = (includeHistory || regenerateFrom) && journal ? journal.list() : [];
       const selected = regenerateFrom ? turns.findIndex(item => item.id === regenerateFrom) : turns.length;
       if (regenerateFrom && (selected < 0 || turns[selected].input !== text || turns[selected].state === 'pending')) {
         throw new BusinessWriteError(409, 'تعذّر استرجاع الطلب الأصلي. حدّث المحادثة.');
       }
       const contextOptions = { actor, projectId, programmeInstructions, useMemory, useSharedMemory, projectMemory, editorialDomain, agent, evidence, temporaryHistory,
-        history: turns.slice(0, selected), text };
+        editorialInstructions, history: includeHistory ? turns.slice(0, selected) : [], text };
       const context = localWorkspaceContext(db, contextOptions, true);
       const binding = [scope, req.auth!.sessionId, threadId, requestKey, provider, model, connection?.pin,
         runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5), useProjectMemory, regenerateFrom];
@@ -208,7 +219,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       start.stageLease?.check(fresh.actor);
       if (agentId && !workspaceAgentFor(fresh.actor, agentId, editorialDomain)) throw changed();
       if (references.length && !resolvePublishedStudioEvidence(db, fresh.actor, references)) throw changed();
-      const programmeInstructions = fresh.projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, fresh.projectId, true) : undefined;
+      const programmeInstructions = start.contextOptions.editorialInstructions && fresh.projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, fresh.projectId, true) : undefined;
       if (JSON.stringify(programmeInstructions) !== JSON.stringify(start.contextOptions.programmeInstructions)) throw changed();
       return fresh.actor;
     });
