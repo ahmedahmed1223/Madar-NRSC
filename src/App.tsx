@@ -18,6 +18,7 @@ import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
 import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
 import { newsDraftKey } from './shared/newsDraftKey';
 import type { WorkspaceNewsEditor } from './views/NewsEditorView';
+import type { EpisodeScriptEditor } from './components/episodes/EpisodeScriptInsertion';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
 import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
@@ -220,6 +221,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const workspace = useWorkspaceRecords(currentUser.id, draftDatabase);
   const workspaceLayout = useWorkspaceLayout(currentUser.id, draftDatabase, workspace.records);
   const recordEditor = useRef<WorkspaceNewsEditor>(null);
+  const scriptEditor = useRef<EpisodeScriptEditor>(null);
   const selectedNewsScope = useRef<string | null>(null);
   const [taskWorkspaceId, setTaskWorkspaceId] = useState<string | null>(null);
   const taskWorkspaceCloser = useRef<(() => void) | undefined>(undefined);
@@ -1560,6 +1562,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'episode-workspace' && activeEpisode && (
               <EpisodeWorkspaceView
                 key={activeEpisode.id}
+                scriptEditor={scriptEditor}
                 episode={activeEpisode}
                 route={episodeRoute}
                 onStageChange={episodeStage => {
@@ -1802,6 +1805,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             onUseOutput={activeNav === 'news-editor' ? (text) => {
               const accepted = recordEditor.current?.previewAiInsertion(text) ?? false;
               if (!accepted) addToast({ type: 'warning', title: 'يتعذّر معاينة الإدراج', message: 'تحقق من صلاحية التحرير وقفل الخبر ومن طول الرد.' });
+              return accepted;
+            } : activeNav === 'episode-workspace' && activeEpisode && episodeRoute.episodeStage === 'script' &&
+              !episodeRoute.episodeSegmentId && screenAllowed && RbacService.hasPermission(currentUser, 'episodes.edit') ? text => {
+              const accepted = scriptEditor.current?.previewAiInsertion(activeEpisode.id, text) ?? false;
+              if (!accepted) addToast({ type: 'warning', title: 'تعذّرت مراجعة المقدمة', message: 'افتح نص المقدّم وتحقق من قفل التحرير ونسخة الحلقة وطول الرد.' });
               return accepted;
             } : undefined}
             programId={activeNav === 'program-detail' ? selectedProgramId : null}
