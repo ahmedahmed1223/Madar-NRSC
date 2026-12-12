@@ -59,7 +59,9 @@ type PrincipalRow = {
   credential_present: boolean; must_change_password: number; settings_data: string | null; roles_data: string;
 };
 const ROW_BUDGET = 256;
-export const assignedTaskSearchPageSize = 128;
+// Read the bounded candidate set in one seek for most owners. An owner with
+// exactly ROW_BUDGET rows still needs a one-row cursor probe for completeness.
+export const assignedTaskSearchPageSize = ROW_BUDGET;
 const TIME_BUDGET_MS = 1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;

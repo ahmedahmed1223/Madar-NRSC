@@ -846,7 +846,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     try {
       const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
       res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
-    } finally { finish?.(); }
+    } finally {
+      // Give the write response a turn to flush before waking a burst of
+      // search handlers. Never rely on a slow client to release this lease.
+      if (finish) setImmediate(finish);
+    }
   });
 
   app.get('/api/v1/trash', requireAuth, (req, res) => {
