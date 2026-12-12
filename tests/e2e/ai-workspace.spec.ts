@@ -53,6 +53,36 @@ test('keeps private drafts through presentation changes and navigation while lea
     if (await openHistory.isVisible()) await openHistory.click();
     await dock.getByRole('button', { name: 'محادثة جديدة', exact: true }).click();
     await expect(input).toHaveValue(draft);
+    const secondDevice = await signIn(browser, 'editor@akhbar.tv');
+    try {
+      const path = '/api/v1/ai-workspace/threads/' + threads[0].id + '/draft';
+      const editElsewhere = async (text: string, reconnect = true) => {
+        const { data: current } = await (await secondDevice.page.request.get(path)).json();
+        const saved = await secondDevice.page.request.put(path, { headers, data: { version: current.version, text } });
+        expect(saved.ok(), await saved.text()).toBe(true);
+        if (reconnect) await editor.page.evaluate(() => window.dispatchEvent(new Event('online')));
+      };
+      await editElsewhere('نسخة من جهاز ثان');
+      await expect(input).toHaveValue('نسخة من جهاز ثان');
+      await input.fill('نص قيد التحرير');
+      await editElsewhere('نسخة مختلفة');
+      await dock.getByText('مقارنة بالنسخة المحفوظة').click();
+      await expect(dock.getByText('نسخة مختلفة', { exact: true })).toBeVisible();
+      await expect(input).toHaveValue('نص قيد التحرير');
+      await dock.getByRole('button', { name: 'متابعة تحرير نصي' }).click();
+      expect((await (await secondDevice.page.request.get(path)).json()).data.text).toBe('نسخة مختلفة');
+      await dock.getByRole('button', { name: 'حفظ المسودة', exact: true }).click();
+      await expect(dock.getByRole('button', { name: 'حفظ المسودة', exact: true })).toHaveCount(0);
+      expect((await (await secondDevice.page.request.get(path)).json()).data.text).toBe('نص قيد التحرير');
+      await input.fill('تعديل محلي آخر');
+      await editElsewhere('اعتماد النسخة المحفوظة', false);
+      const conflict = editor.page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'PUT');
+      await dock.getByRole('button', { name: 'حفظ المسودة', exact: true }).click();
+      expect((await conflict).status()).toBe(409);
+      await expect(input).toHaveValue('تعديل محلي آخر');
+      await dock.getByRole('button', { name: 'استبدال نصي بالمحفوظ' }).click();
+      await expect(input).toHaveValue('اعتماد النسخة المحفوظة');
+    } finally { await secondDevice.close(); }
     await editor.page.goto('/on-air');
     await expect(editor.page.locator('main')).toBeAttached();
     await expect(launcher(editor)).toHaveCount(0);

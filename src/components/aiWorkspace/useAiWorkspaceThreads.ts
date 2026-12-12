@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiFetch } from "../../services/http";
+import { ApiError, apiFetch } from "../../services/http";
 import {
 	type AiWorkspaceDraft,
 	type AiWorkspaceThread,
@@ -81,6 +81,9 @@ export interface UseAiWorkspaceThreadsResult {
 	draftLoading: boolean;
 	draftSaving: boolean;
 	draftError: string | null;
+	incoming: AiWorkspaceDraft | null;
+	checkDraft: () => Promise<void>;
+	resolveDraft: (choice: "saved" | "mine") => void;
 	loadDraft: (
 		threadId: string | null,
 		options?: { discard?: boolean },
@@ -107,6 +110,7 @@ export function useAiWorkspaceThreads(
 	const [draftLoading, setDraftLoading] = useState(false);
 	const [draftSaving, setDraftSaving] = useState(false);
 	const [draftError, setDraftError] = useState<string | null>(null);
+	const [incoming, setIncoming] = useState<AiWorkspaceDraft | null>(null);
 	const draftRef = useRef({
 		threadId: null as string | null,
 		version: 0,
@@ -137,6 +141,7 @@ export function useAiWorkspaceThreads(
 		draftHydratedRef.current = false;
 		setDraft("");
 		setDraftVersion(0);
+		setIncoming(null);
 		setDraftDirty(false);
 		setDraftError(null);
 	}, [userId, dbScope, projectId]);
@@ -214,6 +219,7 @@ export function useAiWorkspaceThreads(
 				return;
 			}
 			const current = ++draftSequence.current;
+			setIncoming(null);
 			setDraftThreadId(threadId);
 			draftRef.current = { threadId, version: 0, text: "" };
 			draftTextRef.current = "";
@@ -272,6 +278,46 @@ export function useAiWorkspaceThreads(
 		setDraftDirty(draftDirtyRef.current);
 		setDraftError(null);
 	}, []);
+	// A returning device may have a newer draft. Compare versions without
+	// clearing the composer or applying replies from a previous scope.
+	const checkDraft = useCallback(async () => {
+		const base = draftRef.current;
+		const ticket = draftSequence.current;
+		if (!enabled || !base.threadId || !draftHydratedRef.current || draftSavingRef.current) return;
+		try {
+			const data = await apiFetch<DraftResponse>(
+				withAiProjectScope("/api/v1/ai-workspace/threads/" + encodeURIComponent(base.threadId) + "/draft", projectId),
+			);
+			const saved = aiWorkspaceDraftSchema.parse(data.data);
+			if (ticket !== draftSequence.current || base !== draftRef.current || draftSavingRef.current || saved.version <= base.version) return;
+			if (draftDirtyRef.current && draftTextRef.current !== saved.text) {
+				setIncoming(current => current && current.version >= saved.version ? current : saved);
+				return;
+			}
+			draftRef.current = { ...base, ...saved };
+			draftTextRef.current = saved.text;
+			draftDirtyRef.current = false;
+			setDraft(saved.text);
+			setDraftDirty(false);
+			setDraftVersion(saved.version);
+			setIncoming(null);
+			setDraftError(null);
+		} catch {
+			// Keep the local edit and its version. The next save still checks it.
+		}
+	}, [enabled, projectId]);
+	const resolveDraft = (choice: "mine" | "saved") => {
+		if (!incoming || draftSavingRef.current) return;
+		draftRef.current = { ...draftRef.current, ...incoming };
+		setDraftVersion(incoming.version);
+		setIncoming(null);
+		setDraftError(null);
+		const text = choice === "saved" ? incoming.text : draftTextRef.current;
+		draftTextRef.current = text;
+		draftDirtyRef.current = text !== incoming.text;
+		setDraftDirty(draftDirtyRef.current);
+		setDraft(text);
+	};
 	const discardDraft = useCallback(() => {
 		draftRef.current = { ...draftRef.current, text: "" };
 		draftTextRef.current = "";
@@ -284,7 +330,7 @@ export function useAiWorkspaceThreads(
 		const base = draftRef.current;
 		const scopeSnapshot = scopeRef.current;
 		const textToSave = draftTextRef.current;
-		if (!base.threadId || textToSave.length > 12_000 || draftSavingRef.current)
+		if (incoming || !base.threadId || textToSave.length > 12_000 || draftSavingRef.current)
 			return false;
 		draftSavingRef.current = true;
 		setDraftSaving(true);
@@ -311,6 +357,7 @@ export function useAiWorkspaceThreads(
 				version: saved.version,
 				text: saved.text,
 			};
+			setIncoming(null);
 			const result = draftAfterSave(
 				draftTextRef.current,
 				textToSave,
@@ -324,6 +371,12 @@ export function useAiWorkspaceThreads(
 			setDraftDirty(newerTextExists);
 			return !newerTextExists;
 		} catch (cause) {
+			if (scopeRef.current !== scopeSnapshot || draftRef.current.threadId !== base.threadId) return false;
+			if (cause instanceof ApiError && cause.status === 409) {
+				draftSavingRef.current = false;
+				await checkDraft();
+				if (scopeRef.current !== scopeSnapshot || draftRef.current !== base) return false;
+			}
 			setDraftError(
 				cause instanceof Error
 					? cause.message
@@ -334,7 +387,7 @@ export function useAiWorkspaceThreads(
 			draftSavingRef.current = false;
 			setDraftSaving(false);
 		}
-	}, [projectId]);
+	}, [projectId, incoming, checkDraft]);
 
 	const create = useCallback(
 		async (title: string) => {
@@ -432,6 +485,9 @@ export function useAiWorkspaceThreads(
 		draftThreadId,
 		setDraft: changeDraft,
 		discardDraft,
+		incoming,
+		checkDraft,
+		resolveDraft,
 		draftVersion,
 		draftDirty,
 		draftLoading,

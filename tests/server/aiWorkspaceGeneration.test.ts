@@ -173,6 +173,11 @@ async function runScenario(server: Fixture) {
   const memory = await editor.post(base + '/memory').send({ version: 0, requestId: randomUUID(),
     title: 'تفضيل خاص', text: 'يفضّل المستخدم إجابات موجزة.' });
   expect(memory.status).toBe(201);
+  const privateTemplate = 'صيغة مرجعية لا تُرسل ضمن الذاكرة';
+  const templateRequest = { version: 1, requestId: randomUUID(), title: 'صياغة', text: privateTemplate, template: true };
+  expect((await editor.post(base + '/memory').send(templateRequest)).status).toBe(201);
+  expect((await editor.post(base + '/memory').send({ ...templateRequest, template: undefined })).status).toBe(409);
+  expect((await owner.get(base + '/memory')).text).not.toContain(privateTemplate);
   const sharedText = 'تُكتب أسماء المؤسسات كاملة في أول ذكر.';
   const shared = await admin.post(base + '/shared-memory/institution').send({ version: 0, key: 'تحرير', text: sharedText });
   expect(shared.status).toBe(201);
@@ -207,6 +212,7 @@ async function runScenario(server: Fixture) {
   expect(firstMessages[0]?.content).not.toContain(projectMemoryText);
   expect(firstMessages.at(-1)).toEqual({ role: 'user', content: firstText });
 
+  expect(JSON.stringify(firstMessages)).not.toContain(privateTemplate);
   const secondKey = requestKey();
   const second = await editor.post(generatePath).send({ requestKey: secondKey, model, text: 'تابع من الافتتاحية.', useMemory: true, useSharedMemory: true, useProjectMemory: true });
   expect(second.status).toBe(200);

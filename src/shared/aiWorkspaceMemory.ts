@@ -23,6 +23,7 @@ export function workspacePreferenceSuggestion(text: string): { title: string; te
 
 export const aiWorkspaceMemoryItemSchema = z.strictObject({
   id: aiWorkspaceMemoryId,
+  template: z.literal(true).optional(),
   title: aiWorkspaceMemoryTitle,
   text: aiWorkspaceMemoryText,
   enabled: z.boolean(),
@@ -40,6 +41,7 @@ export type AiWorkspaceMemoryState = z.infer<typeof aiWorkspaceMemoryStateSchema
 export const createAiWorkspaceMemorySchema = z.strictObject({
   version: z.int().min(0),
   requestId: z.uuid(),
+  template: z.literal(true).optional(),
   title: aiWorkspaceMemoryTitle,
   text: aiWorkspaceMemoryText,
 });

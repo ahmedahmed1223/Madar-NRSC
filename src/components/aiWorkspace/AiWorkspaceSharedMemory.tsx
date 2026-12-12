@@ -144,8 +144,8 @@ export function AiWorkspaceSharedMemory({ userId, dbScope, enabled = true, proje
     <header>
       <h2 id="ai-workspace-shared-memory-title" className="text-lg font-bold">{projectId ? 'ذاكرة المشروع' : 'ذاكرة المؤسسة والمحطة والقسم'}</h2>
       <p className="mt-1 text-sm leading-6 text-slate-700">{projectId
-        ? `حقائق وتفضيلات تخص ${projectTitle || 'هذا المشروع'} وتحفظ داخل مدار. لا تضف أسرارًا أو بيانات شخصية أو تعليمات تحريرية. لا تدخل المحادثات تلقائيًا؛ لا تُستخدم إلا عند اختيارك ذاكرة المشروع في محادثة دائمة مع النموذج المحلي.`
-        : 'حقائق وتفضيلات عمل مشتركة تحفظ داخل مدار. لا تضف أسرارًا أو بيانات شخصية أو تعليمات تحريرية. لا تُرسل هذه المعلومات تلقائيًا؛ لا يستخدمها المساعد المحلي إلا بعد اختيارك ذلك صراحةً.'}</p>
+        ? `حقائق وتفضيلات تخص ${projectTitle || 'هذا المشروع'} وتحفظ داخل مدار. لا تضف أسرارًا أو بيانات شخصية أو تعليمات تحريرية. اختر ذاكرة المشروع في محادثة دائمة. لا تُرسل إلى مزوّد خارجي إلا بعد سماح الإدارة ومراجعة النص وتأكيده.`
+        : 'حقائق وتفضيلات عمل مشتركة تحفظ داخل مدار. لا تضف أسرارًا أو بيانات شخصية أو تعليمات تحريرية. لا يُرفق أي بند تلقائيًا. يتطلب الإرسال الخارجي سماح الإدارة ومراجعة النص وتأكيده.'}</p>
       {projectId && programmeTitle && <p className="mt-1 rounded-lg bg-blue-50 p-3 text-sm leading-6 text-slate-800">مشروع البرنامج المرتبط: {programmeTitle}. لا تظهر بنوده هنا؛ قد تُستخدم عند اختيار ذاكرة المشروع إذا تحقق الخادم من ارتباط الحلقة وصلاحية قراءة المشروعين.</p>}
     </header>
     {error && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
@@ -160,7 +160,7 @@ export function AiWorkspaceSharedMemory({ userId, dbScope, enabled = true, proje
         {scope.items.length === 0 ? <p className="text-sm text-slate-600">لا توجد حقائق أو تفضيلات مسجلة.</p> : <ul className="space-y-2">{scope.items.map(item => <li key={item.id} className="rounded-lg bg-slate-50 p-3">
           <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1">
             <h4 className="font-semibold">{item.key}</h4><p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{item.text}</p>
-            <p className="mt-1 text-xs text-slate-600">{item.enabled ? projectId ? 'مفعّلة عند اختيار ذاكرة المشروع صراحةً' : 'مفعّلة للاستخدام المحلي عند اختيار الذاكرة صراحةً' : 'متوقفة'}</p>
+            <p className="mt-1 text-xs text-slate-600">{item.enabled ? projectId ? 'مفعّلة عند اختيار ذاكرة المشروع صراحةً' : 'مفعّلة عند اختيار الذاكرة صراحةً' : 'متوقفة'}</p>
           </div>{scope.canEdit && <div className="flex flex-wrap gap-2">
             <button type="button" className={button} onClick={() => beginEdit(scope.kind, item)} disabled={busy}>تعديل</button>
             <button type="button" className={button} onClick={() => void toggle(scope.kind, item.id, item.enabled)} disabled={busy}>{item.enabled ? 'إيقاف' : 'تفعيل'}</button>

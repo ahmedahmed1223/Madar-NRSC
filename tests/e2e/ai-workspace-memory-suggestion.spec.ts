@@ -71,6 +71,18 @@ test('reviews or rejects an explicit preference without saving it from a tempora
     await memory.getByRole('button', { name: 'حفظ ملاحظة محلية', exact: true }).click({ timeout: 10_000 });
     await expect.poll(async () => (await entries()).map(entry => entry.text)).toContain(acceptedText + ' بالعربية');
     await expect(memory.getByText(/اقتراح تفضيل من رسالتك/)).toHaveCount(0);
+    await memory.getByLabel('نوع الحفظ').selectOption('template');
+    await memory.getByLabel('اسم القالب').fill('صيغة تقرير');
+    await memory.getByRole('textbox', { name: 'النص' }).fill('اقترح صياغة افتتاحية قصيرة.');
+    await memory.getByRole('button', { name: 'حفظ قالب الطلب' }).click();
+    await expect(memory.getByRole('heading', { name: 'صيغة تقرير' })).toBeVisible();
+    await dock.getByText('محادثة عامة', { exact: true }).last().click();
+    await expect(input).toBeEnabled();
+    await input.fill('مسودتي الأصلية');
+    await dock.getByText('قوالب الطلبات', { exact: true }).click();
+    await dock.getByLabel('اختر قالب طلب').selectOption({ label: 'صيغة تقرير' });
+    await dock.getByRole('button', { name: 'إضافة إلى الرسالة' }).click();
+    await expect(input).toHaveValue('مسودتي الأصلية\nاقترح صياغة افتتاحية قصيرة.');
     expect(account.errors).toEqual([]);
   } finally {
     const closeAssistant = page.getByRole('button', { name: 'إغلاق مساحة المساعد' });

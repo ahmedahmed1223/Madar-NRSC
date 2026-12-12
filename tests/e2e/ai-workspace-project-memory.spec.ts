@@ -51,7 +51,7 @@ test('manages project memory locally, preserves edits across revision conflict, 
     const memoryPanel = projects.getByRole('region', { name: 'ذاكرة المشروع' });
     const memory = memoryPanel.getByRole('region', { name: 'ذاكرة مشروع ذاكرة اصطناعي' });
     await expect(memory).toBeVisible();
-    await expect(memoryPanel.getByText(/لا تدخل المحادثات تلقائيًا.*إلا عند اختيارك ذاكرة المشروع/)).toBeVisible();
+    await expect(memoryPanel.getByText(/اختر ذاكرة المشروع في محادثة دائمة.*إلا بعد سماح الإدارة ومراجعة النص وتأكيده/)).toBeVisible();
     await expect(memory.getByText('لا توجد حقائق أو تفضيلات مسجلة.')).toBeVisible();
 
     const externalWrite = await page.request.post(`/api/v1/ai-workspace/projects/${createdProject.id}/memory`, {

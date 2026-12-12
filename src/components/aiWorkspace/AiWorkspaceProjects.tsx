@@ -328,7 +328,7 @@ export function AiWorkspaceProjects({ userId, dbScope = '', users = [], programI
     <header className="aiw-projects-header">
       <div>
         <h2>مشاريع مساحة الذكاء الاصطناعي</h2>
-        <p>مساحات عمل شخصية أو مشتركة. التعليمات محلية ولا تُرسل لمزوّد.</p>
+        <p>مساحات عمل شخصية أو مشتركة. تُحفظ التعليمات في مدار. لا تُرسل لمزوّد خارجي إلا بعد اختيارها ومراجعة نص الإرسال وتأكيده.</p>
       </div>
       <button type="button" onClick={discardAndReload} disabled={loading || selectedBusy || projectDirty || membersDirty || instructionsDirty} aria-label="تحديث المشاريع">تحديث</button>
     </header>
@@ -458,12 +458,12 @@ export function AiWorkspaceProjects({ userId, dbScope = '', users = [], programI
 
           <section className="aiw-project-instructions" aria-label="تعليمات المشروع المحلية">
             <div className="aiw-project-subheading"><h4>تعليمات المشروع</h4><span>محفوظة داخل مدار</span></div>
-            <p className="aiw-projects-muted">تُستخدم للمراجعة داخل مساحة المشروع فقط. لا تُرسل هذه التعليمات إلى أي مزوّد.</p>
+            <p className="aiw-projects-muted">يستفيد المساعد المحلي من تعليمات المشروع. إرفاقها مع نموذج خارجي يتطلب سماح الإدارة وموافقتك على كل رسالة.</p>
             {instructionLoading && <p role="status" className="aiw-projects-muted">جارٍ تحميل التعليمات…</p>}
             {instructionError && <div className="aiw-projects-error" role="alert"><span>{instructionError}</span><button type="button" onClick={discardAndReload}>تجاهل التعديلات وإعادة تحميل التعليمات</button></div>}
             {!instructionLoading && !instructionError && editor && <>
               <textarea aria-label="تعليمات المشروع" value={editor.text} maxLength={12000} rows={6} disabled={!canEdit || instructionBusy}
-                placeholder="اكتب تعليمات محلية للمشروع. لن تُرسل إلى مزوّد."
+                placeholder="حدّد أسلوب العمل والمخرجات المطلوبة. تجنّب المعلومات الحساسة."
                 onChange={event => { setInstructions(current => ({ ...current, [selected.id]: { ...editor, text: event.target.value } })); setPreview(null); }} />
               <div className="aiw-project-instruction-actions">
                 {canEdit && instructionsDirty && <button type="button" onClick={() => void saveInstructions()} disabled={instructionBusy}>{instructionBusy ? 'جارٍ حفظ التعليمات…' : 'حفظ إصدار التعليمات'}</button>}

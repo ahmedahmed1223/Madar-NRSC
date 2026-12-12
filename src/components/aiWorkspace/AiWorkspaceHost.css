@@ -93,3 +93,24 @@
 .aiw-dock .aiw-generation-options { align-items: center; gap: .25rem .75rem; }
 .aiw-dock .aiw-generation-options select { min-block-size: 2.5rem; }
 .aiw-dock .aiw-option-check { min-block-size: 2rem; }
+
+.aiw-composer-tools:empty { display: none; }
+.aiw-template-library { font-size: .875rem; color: var(--color-slate-800); }
+.aiw-template-library summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  cursor: pointer;
+  min-block-size: 2rem;
+  font-weight: 600;
+  color: var(--color-blue-800);
+}
+.aiw-template-library select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: .625rem;
+  background: var(--color-slate-50);
+  border: 1px solid var(--color-slate-300);
+  border-radius: .5rem;
+  min-block-size: 2.75rem;
+}

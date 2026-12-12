@@ -22,6 +22,7 @@ import { notify } from "../../services/notify";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
+import { WorkspaceTemplates } from "./WorkspaceTemplates";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
@@ -414,6 +415,21 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (temporary) return;
 		void list.loadDraft(selectedThreadId || null);
 	}, [selectedThreadId, list.loadDraft, userId, dbScope, projectId, temporary]);
+	useEffect(() => {
+		if (temporary || sending || presentation === "quick" || isHidden || isBroadcastScreen) return;
+		const sync = () => {
+			if (document.visibilityState === "hidden") return;
+			void list.refresh();
+			void list.checkDraft();
+			if (selectedThreadId) props.onRetryHistory?.();
+		};
+		window.addEventListener("online", sync);
+		window.addEventListener("focus", sync);
+		return () => {
+			window.removeEventListener("online", sync);
+			window.removeEventListener("focus", sync);
+		};
+	}, [temporary, sending, presentation, isHidden, isBroadcastScreen, selectedThreadId, list.checkDraft, list.refresh, props.onRetryHistory]);
 	useEffect(() => {
 		onDirtyChange?.(list.draftDirty);
 	}, [list.draftDirty, onDirtyChange]);
@@ -1024,6 +1040,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									اقتراح طلب لهذا القسم
 								</button>
 							)}
+							<div className="aiw-composer-tools">
+								{!temporary && canDraft && !sending && <WorkspaceTemplates key={selectedThreadId}
+									available={12000 - composerDraft.length - (composerDraft ? 1 : 0)}
+									insert={text => {
+										changeComposerDraft((composerDraft ? composerDraft + "\n" : "") + text);
+										dockRef.current?.querySelector("textarea")?.focus();
+									}} />}
+							</div>
 							<label htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
@@ -1056,7 +1080,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									جارٍ تحميل المسودة…
 								</span>
 							)}
-							{!temporary && list.draftDirty && (
+							{!temporary && list.draftDirty && !list.incoming && (
 								<button
 									className="aiw-save-draft"
 									type="button"
@@ -1066,14 +1090,24 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									{list.draftSaving ? "جارٍ الحفظ…" : "حفظ المسودة"}
 								</button>
 							)}
-							{!temporary && list.draftError && (
+							{!temporary && list.incoming && (
+								<div className="aiw-draft-error" role="alert">
+									<span>حُفظت نسخة أحدث على جهاز آخر. بقي نصك في المحرر.</span>
+									<details><summary>مقارنة بالنسخة المحفوظة</summary>
+										<p dir="auto">{list.incoming.text || "المسودة المحفوظة فارغة"}</p>
+									</details>
+									<button type="button" onClick={() => list.resolveDraft("mine")}>متابعة تحرير نصي</button>
+									<button type="button" onClick={() => list.resolveDraft("saved")}>استبدال نصي بالمحفوظ</button>
+								</div>
+							)}
+							{!temporary && list.draftError && !list.incoming && (
 								<div className="aiw-draft-error" role="alert">
 									<span>{list.draftError}</span>
 									<button
 										type="button"
-										onClick={() => selected && void list.loadDraft(selected.id)}
+										onClick={() => selected && void (list.draftDirty ? list.checkDraft() : list.loadDraft(selected.id))}
 									>
-										تحميل النسخة المحفوظة
+										{list.draftDirty ? "فحص النسخة المحفوظة" : "تحميل النسخة المحفوظة"}
 									</button>
 								</div>
 							)}
@@ -1154,7 +1188,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									<button
 										type="submit"
 										disabled={
-											!canDraft ||
+											!canDraft || (!temporary && !!list.incoming) ||
 											!onSend ||
 											!composerDraft.trim() ||
 											sending
