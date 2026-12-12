@@ -221,6 +221,17 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     }));
   });
 
+  // A selected job can be outside the first page after a generation or a lost response.
+  router.get('/agent-runs/:id', (req, res) => {
+    if (Object.keys(req.query).length) throw new BusinessWriteError(400, 'لا تقبل المهمة نطاقًا خارجيًا.');
+    res.json(db.transaction(() => {
+      const { ids, load, visible, view } = access(req, false);
+      const run = ids.includes(req.params.id) ? load(req.params.id) : undefined;
+      if (!run || !visible(run)) throw new BusinessWriteError(404, 'المهمة غير متاحة لهذا الحساب.');
+      return { data: view(run), observedAt: Date.now() };
+    }));
+  });
+
   router.post('/agent-runs', (req, res) => {
     const input = agentPlan.safeParse(req.body);
     if (!input.success) throw new BusinessWriteError(400, 'راجع المهمة والمراحل وحدّ المحاولات.');

@@ -1,5 +1,23 @@
-import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import { openNav, signIn } from './helpers';
+
+async function enableCoordinator(page: Page) {
+  const headers = { 'X-NRCS-Client': 'web' };
+  const settings = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
+  const moduleAccess = { ...settings.d.moduleAccess, aiWorkspace: { mode: 'everyone' }, editorialAi: { mode: 'everyone' } };
+  const update = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+    { c: 'settings', id: settings.id, baseV: settings.v, op: 'upsert', d: { ...settings.d, moduleAccess } },
+  ] } });
+  expect((await update.json()).results[0].ok).toBe(true);
+  const path = '/api/v1/admin/ai/workspace-local-settings';
+  const { data } = await (await page.request.get(path)).json();
+  expect(data.serviceCloudDisabled).toBe(true);
+  const policy = await page.request.put(path, { headers, data: {
+    expectedVersion: data.version, values: { enabled: true, allowedModels: ['fixture'], defaultModel: 'fixture' },
+  } });
+  expect(policy.ok(), await policy.text()).toBe(true);
+}
 
 test('a coordinator reviews local stages, restores a paused job and never starts a provider', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -9,19 +27,7 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     if (request.url().includes('/generate') || request.url().includes(':11434')) modelCalls.push(request.url());
   });
   try {
-    const settings = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
-    const moduleAccess = { ...settings.d.moduleAccess, aiWorkspace: { mode: 'everyone' }, editorialAi: { mode: 'everyone' } };
-    const update = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
-      { c: 'settings', id: settings.id, baseV: settings.v, op: 'upsert', d: { ...settings.d, moduleAccess } },
-    ] } });
-    expect((await update.json()).results[0].ok).toBe(true);
-    const path = '/api/v1/admin/ai/workspace-local-settings';
-    const { data } = await (await page.request.get(path)).json();
-    expect(data.serviceCloudDisabled).toBe(true);
-    const policy = await page.request.put(path, { headers, data: {
-      expectedVersion: data.version, values: { enabled: true, allowedModels: ['fixture'], defaultModel: 'fixture' },
-    } });
-    expect(policy.ok(), await policy.text()).toBe(true);
+    await enableCoordinator(page);
 
     const center = page.getByRole('region', { name: 'مركز أعمال الوكلاء' });
     const click = (name: string) => center.getByRole('button', { name, exact: true }).click();
@@ -45,6 +51,7 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     expect(modelCalls).toEqual([]);
     const stage = center.getByRole('textbox', { name: 'مخرج المرحلة', exact: true });
     await stage.fill('مقترح أول');
+    await expect(center.getByRole('button', { name: 'نسخ طلب الدور وفتح المحادثة' })).toBeDisabled();
     const picker = center.getByRole('combobox', { name: /المهام المحفوظة/ });
     const firstPlan = await picker.inputValue();
     await picker.selectOption('');
@@ -55,7 +62,17 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await expect(stage).toBeEnabled();
     await expect(stage).toHaveValue('مقترح أول');
     const saved = center.getByText('مسودة خاصة محفوظة في حسابك. لم تُسلّم للمراجعة.');
+    let savedRequests = 0;
+    await page.route('**/agent-runs/' + firstPlan, async route => {
+      savedRequests++;
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    }, { times: 1 });
     await click('حفظ كمسودة خاصة');
+    await expect(center.getByRole('alert')).toContainText('لم يتأكد الحفظ');
+    await expect(center.getByRole('button', { name: 'حفظ كمسودة خاصة' })).toBeDisabled();
+    await click('تحديث السجل');
+    expect(savedRequests).toBe(1);
     await expect(saved).toBeVisible();
     await open();
     await expect(stage).toHaveValue('مقترح أول');
@@ -115,10 +132,128 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await expect(center.getByText(/ملغاة · 1 من 2 مراحل معتمدة/)).toBeVisible();
     await expect(stage).toHaveCount(0);
     expect(await (await page.request.get('/api/v1/ai-workspace/agent-runs')).text()).not.toContain('مسودة المرحلة الثانية');
+    await expect(center.getByRole('checkbox', { name: /اختيار مخرج/ })).toHaveCount(0);
     expect(modelCalls).toEqual([]);
   } finally {
     const dismiss = page.getByRole('button', { name: 'إغلاق مساحة المساعد' });
     if (await dismiss.isVisible()) await dismiss.click();
     await close();
   }
+});
+
+test('a stranded local stage remains read-only until explicit recovery without another generation', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await enableCoordinator(page);
+    const base = '/api/v1/ai-workspace/agent-runs';
+    const id = randomUUID();
+    const now = Date.now();
+    const run = { id, task: 'التحقق من انقطاع التوليد', agents: ['researcher'], suggestions: false, attemptLimit: 1,
+      revision: 3, draftScope: 'a'.repeat(64), phase: 'active', index: 0, paused: false, attempts: [],
+      confirmedAt: now - 1000, updatedAt: now, generations: [
+        { id: randomUUID(), agent: 'researcher', startedAt: now, state: 'running', model: 'fixture' },
+      ] };
+    let observedAt = now + 100;
+    const requests: unknown[] = [];
+    await page.route('**/generate*', route => { requests.push('generate'); return route.abort(); });
+    await page.route('**' + base, route => route.fulfill({ json: { data: [run], observedAt, next: null } }));
+    await page.route('**' + base + '/' + id, route => {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { data: { ...run, revision: 4, draftScope: 'b'.repeat(64),
+        generations: [{ ...run.generations[0], state: 'interrupted' }] } } });
+    });
+    await page.reload();
+    await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
+    await page.getByRole('button', { name: 'الوكلاء', exact: true }).click();
+    const center = page.getByRole('region', { name: 'مركز أعمال الوكلاء' });
+    const stage = center.getByRole('textbox', { name: 'مخرج المرحلة', exact: true });
+    const recover = center.getByRole('button', { name: 'إغلاق المحاولة المنقطعة' });
+    await expect(stage).toBeDisabled();
+    await expect(recover).toHaveCount(0);
+    await expect(center.getByText('إعداد اقتراح محلي للمرحلة')).toHaveCount(0);
+    observedAt = now + 151_000;
+    await center.getByRole('button', { name: 'تحديث السجل' }).click();
+    await expect(recover).toBeEnabled();
+    expect(requests).toEqual([]);
+    await recover.click();
+    await expect(stage).toBeEnabled();
+    await expect(stage).toHaveValue('');
+    await expect(center.getByText(/بعد استنفاد محاولات التوليد/)).toBeVisible();
+    await expect(center.getByText('إعداد اقتراح محلي للمرحلة')).toHaveCount(0);
+    expect(requests).toEqual([{ action: 'recover', revision: 3, draftScope: run.draftScope }]);
+  } finally {
+    const dismiss = page.getByRole('button', { name: 'إغلاق مساحة المساعد' });
+    if (await dismiss.isVisible()) await dismiss.click();
+    await close();
+  }
+});
+
+test('an approved stage opens a draft preview only after a fresh scoped read, without publishing the material', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const headers = { 'X-NRCS-Client': 'web' };
+  try {
+    await enableCoordinator(page);
+    const base = '/api/v1/ai-workspace/agent-runs';
+    const id = randomUUID();
+    const job = base + '/' + id;
+    const modelCalls: string[] = [];
+    await page.route('**/generate*', route => { modelCalls.push(route.request().url()); return route.abort(); });
+    const created = await page.request.post(base, { headers, data: { id, task: 'مراجعة مراحل الخبر',
+      agents: ['researcher', 'editor'], suggestions: false, attemptLimit: 2 } });
+    expect(created.status()).toBe(201);
+    let revision = 1;
+    const step = async (action: string, text?: string) => {
+      const response = await page.request.post(job, { headers, data: { action, revision, text } });
+      expect(response.status()).toBe(200);
+      revision = (await response.json()).data.revision;
+    };
+    await step('confirm');
+    await step('submit', 'مرجع لا نريد إدراجه');
+    await step('approve');
+    await step('submit', 'مخرج أُعيد للمحاولة');
+    await step('retry');
+    await step('submit', 'صياغة الخبر المختارة');
+    await step('approve');
+    const originalNews = (await (await page.request.get('/api/v1/data')).json()).collections.news;
+    await page.reload();
+    await openNav(page, 'الأخبار');
+    await page.getByRole('button', { name: 'إنشاء خبر جديد', exact: true }).click();
+    const body = page.locator('#news-body-editor [contenteditable=true]');
+    await body.fill('نص الخبر الأصلي.');
+    await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
+    await page.getByRole('button', { name: 'الوكلاء', exact: true }).click();
+    const center = page.getByRole('region', { name: 'مركز أعمال الوكلاء' });
+    const timeline = center.getByRole('region', { name: 'سجل المراحل والمحاولات' });
+    await expect(timeline.getByRole('checkbox')).toHaveCount(2);
+    const choice = timeline.getByRole('checkbox', { name: 'اختيار مخرج المحرر' });
+    const preview = timeline.getByRole('button', { name: /معاينة المحدد في المسودة/ });
+    await expect(preview).toBeDisabled();
+    await choice.check();
+    const review = page.getByRole('dialog', { name: 'مراجعة إدراج المقترح' });
+    await page.route('**' + job, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.data.revision++;
+      await route.fulfill({ response, json });
+    }, { times: 1 });
+    await preview.click();
+    await expect(center.getByRole('alert')).toContainText('تغيّرت المهمة أو صلاحياتها');
+    await expect(review).toHaveCount(0);
+    await center.getByRole('button', { name: 'تحديث السجل' }).click();
+    await expect(choice).toBeEnabled();
+    await expect(choice).not.toBeChecked();
+    await choice.check();
+    await preview.click();
+    await expect(review).toBeVisible();
+    await expect(review).toContainText('صياغة الخبر المختارة');
+    await expect(review).not.toContainText('مرجع لا نريد إدراجه');
+    await expect(review).not.toContainText('مخرج أُعيد للمحاولة');
+    await expect(body).not.toContainText('صياغة الخبر المختارة');
+    await review.getByRole('button', { name: 'إدراج المحدد في المسودة' }).click();
+    await expect(body).toContainText('صياغة الخبر المختارة');
+    await expect(body).toContainText('نص الخبر الأصلي.');
+    expect((await (await page.request.get('/api/v1/data')).json()).collections.news).toEqual(originalNews);
+    expect((await (await page.request.get(job)).json()).data.revision).toBe(revision);
+    expect(modelCalls).toEqual([]);
+  } finally { await close(); }
 });
