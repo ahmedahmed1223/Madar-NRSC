@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { aiServiceProvider } from '../../shared/aiServicePreferences';
 import type { NewsroomDatabase } from '../db';
 import { BusinessWriteError } from '../postgres/businessCommands';
 
@@ -9,9 +10,10 @@ const maxOutput = 24_000;
 const idSchema = z.string().regex(/^ai-turn-[a-f0-9]{64}$/);
 const storedTurn = z.strictObject({
   id: idSchema,
-  provider: z.literal('ollama'),
+  provider: aiServiceProvider,
   model: z.string().min(1).max(120),
   input: z.string().min(1).max(12_000),
+  instructions: z.array(z.string().max(500)).max(16).optional(),
   options: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   output: z.string().max(maxOutput),
   state: z.enum(['pending', 'complete', 'interrupted']),
@@ -78,14 +80,14 @@ export function workspaceTurnJournal(db: JournalStore, scope: string, threadId: 
         return { replay: false as const, turn };
       });
     },
-    write(id: string, output: string, state: WorkspaceTurn['state']) {
+    write(id: string, output: string, state: WorkspaceTurn['state'], instructions?: string[]) {
       if (output.length > maxOutput) throw new BusinessWriteError(502, 'تجاوز طول الرد الحد المسموح.');
       return db.transaction(() => {
         const current = read(db.lockMeta(key(id)), storedTurn);
         if (!current || current.state !== 'pending' || !output.startsWith(current.output)) {
           throw new BusinessWriteError(409, 'لم تعد محاولة المحادثة قابلة للتحديث.');
         }
-        const next = { ...current, output, state };
+        const next = storedTurn.parse({ ...current, output, state, instructions });
         save(next);
         return next;
       });

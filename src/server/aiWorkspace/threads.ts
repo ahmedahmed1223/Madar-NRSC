@@ -140,8 +140,8 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
     const data = db.transaction(() => {
       const scope = ownerScope(db, req);
       currentThread(db.getMeta(threadKey(scope, id.data)));
-      return workspaceTurnJournal(db, scope, id.data).list().map(({ id, input, output, state, createdAt }) => (
-        { id, input, output, state, createdAt }
+      return workspaceTurnJournal(db, scope, id.data).list().map(({ id, input, output, state, createdAt, provider, model, instructions }) => (
+        { id, input, output, state, createdAt, provider, model, instructions }
       ));
     });
     res.json({ data });

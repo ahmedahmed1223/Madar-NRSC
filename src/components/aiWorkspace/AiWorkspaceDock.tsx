@@ -39,6 +39,9 @@ export interface AiWorkspaceMessage {
 	text: string;
 	createdAt?: string;
 	streaming?: boolean;
+	interrupted?: boolean;
+	model?: string;
+	instructions?: string[];
 }
 export function isForkableAiMessage(
 	message: AiWorkspaceMessage,
@@ -78,7 +81,7 @@ export interface AiWorkspaceDockProps {
 	temporary?: boolean;
 	onDraftChange?: (draft: string) => void;
 	onDirtyChange?: (dirty: boolean) => void;
-	onSend?: (draft: string) => void | Promise<boolean>;
+	onSend?: (draft: string, regenerateFrom?: string) => void | Promise<boolean>;
 	onStop?: () => void;
 	onUseOutput?: (text: string) => void | Promise<void>;
 	onForkMessage?: (
@@ -897,13 +900,17 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</div>
 								)}
 								{orderedMessages.length ? (
-									orderedMessages.map((message) => (
+									orderedMessages.map((message, index) => (
 										<article
 											className={`aiw-message aiw-message-${message.role}`}
 											key={message.id}
 										>
-											<p>
-												<bdi dir="auto">{message.text}</bdi>
+												{message.model && <details className="aiw-reply-origin">
+													<summary><bdi>{message.model}</bdi>{message.interrupted && " · رد غير مكتمل"}</summary>
+													{message.instructions?.join("، ") || "لا توجد تفاصيل إضافية"}
+												</details>}
+												<p>
+													<bdi dir="auto">{message.text}</bdi>
 											</p>
 											{message.role === "assistant" && (
 												<>
@@ -928,9 +935,20 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 																<Copy size={16} />
 																<span className="aiw-sr-only">نسخ الرد</span>
 															</button>
+															{onSend && !temporary && index > 0 && isForkableAiMessage(orderedMessages[index - 1]) && (
+																<button type="button" title="إعادة التوليد بالنموذج المختار" aria-label="إعادة التوليد بالنموذج المختار"
+																	disabled={!canDraft || sending || !!message.streaming}
+																	onClick={() => {
+																		const original = orderedMessages[index - 1];
+																		void onSend(original.text, original.id.replace(/-input$/, ""));
+																	}}>
+																	<RotateCcw size={16} />
+																</button>
+															)}
 															{onUseOutput && (
 																<button
 																	type="button"
+																	disabled={message.streaming || message.interrupted}
 																	aria-label="استخدام الرد في المحرر"
 																	title="استخدام الرد في المحرر"
 																	onClick={() =>
@@ -1124,7 +1142,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 											? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
 											: "لا يُحفظ النص المؤقت ولا يتصل بخدمة الإرسال بعد."
 										: onSend
-											? "المعاينة قبل الإرسال متاحة عند توصيل المحادثة."
+											? "تُحفظ الردود في هذه المحادثة."
 											: "الإرسال سيتاح عند توصيل خدمة المحادثة."}
 								</small>
 								{sending && onStop ? (

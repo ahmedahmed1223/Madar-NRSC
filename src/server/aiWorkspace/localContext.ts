@@ -11,7 +11,7 @@ import type { readWorkspaceProjectMemory } from './projectMemory';
 import { readWorkspaceSharedMemory } from './sharedMemory';
 import type { WorkspaceTurn } from './turnJournal';
 
-const policy = 'أنت مساعد داخل منصة مدار. استخدم لغة المستخدم. بيّن مواطن عدم اليقين، ولا تخترع مصادر أو تتخذ قرارات نشر أو بث نيابةً عن المستخدم. تُطبّق سياسة المؤسسة قبل تعليمات المشروع وتفضيلات الموظف.';
+export const workspaceSystemPolicy = 'أنت مساعد داخل منصة مدار. استخدم لغة المستخدم. بيّن مواطن عدم اليقين، ولا تخترع مصادر أو تتخذ قرارات نشر أو بث نيابةً عن المستخدم. تُطبّق سياسة المؤسسة قبل تعليمات المشروع وتفضيلات الموظف.';
 const historyCapacity = 8000;
 const maxSystem = 9000;
 
@@ -50,7 +50,7 @@ export function localWorkspaceContext(db: NewsroomDatabase, input: {
     return [{ label, text: text.slice(0, source.scope === 'programme' ? 480 : 680) }];
   });
   const system = [
-    policy,
+    workspaceSystemPolicy,
     style ? 'دليل الأسلوب المؤسسي\n' + style : '',
     scopedRules ? 'تعليمات القسم المعتمدة\n' + scopedRules : '',
     input.agent ? 'اختصاص المساعد لهذا الطلب\n' + input.agent.instruction.slice(0, 650) : '',

@@ -29,7 +29,7 @@ const modelIds = {
   gemini: z.string().trim().min(1).max(120).regex(/^(?:models\/)?[A-Za-z0-9_-][A-Za-z0-9._-]*$/),
   openrouter: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9][A-Za-z0-9._:@-]*(?:\/[A-Za-z0-9._:@-]+)+$/),
 };
-const textRoute = z.discriminatedUnion('provider', [
+export const textRoute = z.discriminatedUnion('provider', [
   z.strictObject({ provider: z.literal('openai'), model: modelIds.openai }),
   z.strictObject({ provider: z.literal('gemini'), model: modelIds.gemini }),
   z.strictObject({ provider: z.literal('openrouter'), model: modelIds.openrouter }),

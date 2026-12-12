@@ -11,6 +11,7 @@ import { aiWorkspaceProjectsRouter } from '../../src/server/aiWorkspace/projects
 import { aiWorkspaceProjectMemoryRouter } from '../../src/server/aiWorkspace/projectMemory';
 import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
 import type { LocalChatEvent } from '../../src/server/aiWorkspace/localChat';
+import { parseAiTextTariffs } from '../../src/server/aiUsagePricing';
 import { createTestServer, DEMO_PASSWORD } from '../helpers';
 
 const base = '/api/v1/ai-workspace';
@@ -116,7 +117,16 @@ async function runScenario(server: Fixture) {
   app.use(base, aiWorkspaceThreadsRouter(server.db));
   app.use(base, aiWorkspaceMemoryRouter(server.db));
   app.use(base, aiWorkspaceSharedMemoryRouter(server.db));
-  app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, { transport: fakeTransport as never, cloudDisabled: () => true }));
+  const remoteCalls: Array<{ provider: string; model: string; content: string[] }> = [];
+  app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, {
+    transport: fakeTransport as never, cloudDisabled: () => true,
+    remoteTransport: async input => {
+      remoteCalls.push({ provider: input.provider, model: input.model, content: input.messages.map(m => m.content) });
+      input.onText('رد ');
+      input.onText('تجريبي');
+      input.observe({ usage: { input: 10, output: 3, total: 13 }, cost: { kind: 'unknown' }, latencyMs: 1 });
+    },
+  }));
   app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (error instanceof BusinessWriteError) { res.status(error.status).json({ success: false, error: error.message, code: error.code }); return; }
     next(error);
@@ -298,7 +308,74 @@ async function runScenario(server: Fixture) {
   expect(parseEvents(revokedRequest).at(-1)?.type).toBe('interrupted');
   expect(chatStarts).toBe(startsBeforeRevokedDispatch);
 
+  const route = { provider: 'openai', model: 'test-alpha' };
+  const configureRemote = (allowContext = false) => {
+    server.db.transaction(() => server.db.setMeta(policyKey, JSON.stringify({ revision: randomUUID(), values: {
+      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext },
+    } })));
+  };
+  server.config.openai.apiKey = 'synthetic-fixture';
+  expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toBeUndefined();
+  configureRemote();
+  expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toEqual([route]);
+  const remoteThread = await owner.post(base + '/threads' + projectQuery).send({ requestId: randomUUID(), title: 'تجربة خارجية' });
+  const remotePath = base + '/threads/' + remoteThread.body.data.id;
+  const review = remotePath + '/review' + projectQuery;
+  const send = remotePath + '/generate' + projectQuery;
+  const disclosure = { includeHistory: false, includeInstructions: false };
+  const remoteFirst = { ...route, text: 'تحية', requestKey: requestKey(), disclosure };
+  expect((await owner.post(send).send(remoteFirst)).status).toBe(409);
+  expect((await owner.post(review).send({ ...remoteFirst, model: 'another' })).status).toBe(403);
+  expect((await owner.post(review).send({ ...remoteFirst, useSharedMemory: true })).status).toBe(403);
+  expect((await viewer.post(review).send(remoteFirst)).status).toBeGreaterThanOrEqual(400);
+  const remotePreview = await owner.post(review).send(remoteFirst);
+  expect(remotePreview.status).toBe(200);
+  expect(remotePreview.body.data.messages).toHaveLength(2);
+  expect(JSON.stringify(remotePreview.body)).not.toContain(sharedText);
+  const remoteConfirmed = { ...remoteFirst, disclosure: { ...disclosure, confirmation: remotePreview.body.data.confirmation } };
+  expect((await owner.post(send).send({ ...remoteConfirmed, text: 'تغيّر' })).status).toBe(409);
+  expect(remoteCalls).toHaveLength(0);
+  const remoteSent = await owner.post(send).send(remoteConfirmed);
+  expect(parseEvents(remoteSent).map(e => e.type)).toEqual(['accepted', 'delta', 'delta', 'complete']);
+  expect(parseEvents(await owner.post(send).send(remoteConfirmed)).at(-1)?.type).toBe('complete');
+  expect(remoteCalls).toHaveLength(1);
+  const history = await owner.get(remotePath + '/turns' + projectQuery);
+  expect(history.body.data[0]).toMatchObject({ ...route, instructions: ['سياسة مؤسسة مدار'] });
+  configureRemote(true);
+  const remoteSecond = { ...remoteFirst, requestKey: requestKey(), useSharedMemory: true, disclosure: { includeHistory: true, includeInstructions: true } };
+  const contextual = await owner.post(review).send(remoteSecond);
+  expect(contextual.body.data.messages[0].content).toContain(sharedText);
+  expect(contextual.body.data.messages[2].content).toBe('رد تجريبي');
+  const regenerate = { ...remoteSecond, text: remoteFirst.text, regenerateFrom: history.body.data[0].id };
+  expect((await owner.post(review).send(regenerate)).body.data.messages).toHaveLength(2);
+  expect((await owner.post(review).send({ ...regenerate, text: 'تغيير' })).status).toBe(409);
+  const body = { ...remoteSecond, disclosure: { ...remoteSecond.disclosure, confirmation: contextual.body.data.confirmation } };
+  configureRemote(true);
+  expect((await owner.post(send).send(body)).status).toBe(409);
+  expect(remoteCalls).toHaveLength(1);
+  body.disclosure.confirmation = (await owner.post(review).send(remoteSecond)).body.data.confirmation;
+  expect(parseEvents(await owner.post(send).send(body)).at(-1)?.type).toBe('complete');
+  expect(remoteCalls[1].content).toEqual(contextual.body.data.messages.map((m: {content: string}) => m.content));
+  const previousBudget = server.config.aiUsage.monetaryBudgets;
+  server.config.aiUsage.monetaryBudgets = { USD: { daily: '0.10', monthly: '5' } };
+  const overBudget = { ...remoteFirst, requestKey: requestKey() };
+  const reviewSpend = await owner.post(review).send(overBudget);
+  const approvedSpend = { ...overBudget, disclosure: { ...disclosure, confirmation: reviewSpend.body.data.confirmation } };
+  expect((await owner.post(send).send(approvedSpend)).status).toBe(503);
+  server.config.aiUsageTextTariffs = parseAiTextTariffs(JSON.stringify([{
+    provider: route.provider, modelId: route.model, currency: 'USD', priceRef: 'fixture-v1',
+    pricedAt: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z',
+    inputPerMillion: '2', outputPerMillion: '8', maxChargePerAttempt: '0.40',
+  }]));
+  expect((await owner.post(send).send(approvedSpend)).status).toBe(429);
+  expect(remoteCalls).toHaveLength(2);
+  server.config.aiUsage.monetaryBudgets = previousBudget;
   server.config.aiUsage.dailyRequests = 0;
+  const remoteLast = { ...remoteFirst, requestKey: requestKey() };
+  const lastReview = await owner.post(review).send(remoteLast);
+  expect((await owner.post(send).send({ ...remoteLast, disclosure: { ...disclosure, confirmation: lastReview.body.data.confirmation } })).status).toBe(429);
+  expect(remoteCalls).toHaveLength(2);
+  setPolicy(server.db, true);
   const startsBeforeBudget = chatStarts;
   const exhausted = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'لا يتجاوز الحصة.' });
   expect(exhausted.status).toBe(429);

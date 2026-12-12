@@ -19,6 +19,7 @@ import { EvidenceSearchPanel } from '../preparation/evidence/EvidenceSearchPanel
 import type { StudioEvidenceHit, StudioEvidenceWorkspace } from '../../shared/studioEvidence';
 import { AiWorkspaceDock, type AiWorkspaceArea, type AiWorkspaceMessage, type AiWorkspacePresentation } from './AiWorkspaceDock';
 import { useAiWorkspaceGeneration } from './useAiWorkspaceGeneration';
+import { WorkspaceDisclosure, routeKey, providerName } from './WorkspaceDisclosure';
 import './AiWorkspaceHost.css';
 
 const contextualLabels: Readonly<Record<string, string>> = {
@@ -64,6 +65,9 @@ interface Props {
 }
 
 interface JournalEntry {
+  model?: string;
+  provider?: string;
+  instructions?: string[];
   id: string;
   input: string;
   output: string;
@@ -125,7 +129,15 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const generation = useAiWorkspaceGeneration({ threadId, projectId, temporary: isTemporary, open: conversationOpen, onArchiveRefresh: refreshHistory });
   const { enabled, allowedModels, defaultModel, allowedAgentIds = [] } = generation.availability;
   const selectedAgent = !projectOpen && !isTemporary && agentId && allowedAgentIds.includes(agentId) ? getAiWorkspaceAgentProfile(agentId) : undefined;
-  const model = allowedModels.includes(preferredModel) ? preferredModel : defaultModel ?? allowedModels[0] ?? '';
+  const remoteRoutes = generation.availability.remoteRoutes ?? [];
+  const remote = remoteRoutes.find(route => routeKey(route) === preferredModel)
+    ?? (allowedModels.length ? undefined : remoteRoutes[0]);
+  const model = remote?.model ?? (allowedModels.includes(preferredModel) ? preferredModel : defaultModel ?? allowedModels[0] ?? '');
+  const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model]);
+  const [consent, setConsent] = useState({ key: '', history: false, instructions: false });
+  const canInclude = !!remote && generation.availability.remoteContext;
+  const includeHistory = canInclude && consent.key === contextKey && consent.history;
+  const includeInstructions = canInclude && consent.key === contextKey && consent.instructions && !isTemporary;
 
   const changeHidden = useCallback((next: boolean) => {
     setHidden(next);
@@ -141,11 +153,12 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     void apiFetch<{ data: JournalEntry[] }>('/api/v1/ai-workspace/threads/' + encodeURIComponent(threadId) + '/turns' + query, { signal: controller.signal })
       .then(({ data }) => {
         if (controller.signal.aborted) return;
-        const messages = data.flatMap(({ id, input, output, createdAt }) => {
+        const messages = data.flatMap(({ id, input, output, createdAt, model, provider, instructions, state }) => {
           const timestamp = new Date(createdAt).toISOString();
           return [
             { id: id + '-input', role: 'user' as const, text: input, createdAt: timestamp },
-            ...(output ? [{ id: id + '-output', role: 'assistant' as const, text: output, createdAt: timestamp }] : []),
+            ...(output ? [{ id: id + '-output', role: 'assistant' as const, text: output, model: model && [provider, model].filter(Boolean).join(' · '),
+              instructions, streaming: state === 'pending', interrupted: state === 'interrupted', createdAt: timestamp }] : []),
           ];
         });
         setHistory({ threadId, messages });
@@ -253,16 +266,20 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   };
 
   const evidence = !isTemporary && !projectOpen && evidenceSelection?.threadId === thread?.id ? evidenceSelection?.items ?? [] : [];
-  const send = async (text: string) => {
+  const send = async (text: string, regenerateFrom?: string) => {
     const references = evidence.flatMap(item => item.kind === 'news' && item.publishedExcerpt
       ? [{ kind: 'news' as const, id: item.id, version: item.version }] : []);
     const screenDomain = canOpenProgrammes && (programmeContext.has(screen) || projectOpen && (project?.programId || project?.episodeId))
       ? 'programmes' as const : canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
     const editorialDomain = selectedAgent && screenDomain && !selectedAgent.domains.includes(screenDomain) ? undefined : screenDomain;
-    const sent = await generation.send(text, model, useMemory, { useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
+    if (remote && !includeInstructions && (references.length || selectedAgent)) {
+      notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
+      return false;
+    }
+    const sent = await generation.send(text, model, useMemory, { regenerateFrom, remote, includeHistory, includeInstructions, useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
       evidence: references, editorialDomain, agent: selectedAgent?.id });
     if (sent && references.length) setEvidenceSelection(null);
-    if (sent && preferenceScope) {
+    if (sent && !regenerateFrom && preferenceScope) {
       const note = workspacePreferenceSuggestion(text);
       if (note) setPreferenceProposal({ scope: preferenceScope, note, reviewing: false });
     }
@@ -299,13 +316,14 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
   const messages = [...baseMessages, ...generation.messages.filter(message => !baseMessages.some(existing => existing.id === message.id))];
   const composerOptions = enabled ? <><fieldset className="aiw-generation-options">
     <label>
-      <span>النموذج المحلي</span>
-      <select value={model} disabled={generation.sending} onChange={event => {
+      <span>{remoteRoutes.length ? 'المزوّد والنموذج' : 'النموذج المحلي'}</span>
+      <select value={remote ? routeKey(remote) : model} disabled={generation.sending} onChange={event => {
         const value = event.target.value;
         setPreferredModel(value);
         try { localStorage.setItem(modelKey, value); } catch { /* Device storage is optional. */ }
       }}>
-        {allowedModels.map(name => <option key={name} value={name}>{name}</option>)}
+        {allowedModels.map(name => <option key={name} value={name}>محلي · {name}</option>)}
+        {remoteRoutes.map(route => <option key={routeKey(route)} value={routeKey(route)}>{providerName[route.provider]} · {route.model}</option>)}
       </select>
     </label>
     {!projectOpen && <label className="aiw-option-check">
@@ -315,6 +333,16 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       }} />
       محادثة مؤقتة
     </label>}
+    {remote && <div className="aiw-remote-context">
+      <span>{includeHistory || includeInstructions ? 'ستراجع البيانات المختارة قبل الإرسال.' : 'خارج مدار · الرسالة الحالية فقط بعد المراجعة'}</span>
+      {canInclude && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
+        checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
+        إرفاق آخر الرسائل</label>}
+      {canInclude && !isTemporary && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
+        checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
+        التعليمات والمصادر المختارة</label>}
+    </div>}
+    {(!remote || includeInstructions) && <>
     {!isTemporary && <label className="aiw-option-check">
       <input type="checkbox" checked={useMemory} disabled={generation.sending} onChange={event => setUseMemory(event.target.checked)} />
       استخدام ذاكرتي
@@ -326,8 +354,9 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
     {projectOpen && projectThread && !isTemporary && <label className="aiw-option-check aiw-project-memory-option">
       <input type="checkbox" checked={useProjectMemory} disabled={generation.sending} onChange={event => setProjectMemoryChoice(event.target.checked ? projectMemoryScope : null)} />
       <span>استخدام ذاكرة هذا المشروع</span>
-      <small>تُرفق البنود المفعّلة بعد تحقق الخادم من الصلاحية. تُستخدم مع محادثة دائمة والنموذج المحلي فقط، ولا تُستخدم في المحادثة المؤقتة.</small>
+      <small>تُرفق البنود المفعّلة بعد تحقق الخادم من الصلاحية. متاحة للمحادثة الدائمة فقط.</small>
     </label>}
+    </>}
   </fieldset>
     {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
       <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
@@ -351,10 +380,6 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
         </button>
       </li>)}
     </ul>}
-    {!!generation.instructionLabels.length && <details className="mt-2 text-xs">
-      <summary className="cursor-pointer font-medium">التعليمات المستخدمة في الرد</summary>
-      <ul className="mt-1 list-disc ps-5">{generation.instructionLabels.map(name => <li key={name}>{name}</li>)}</ul>
-    </details>}
   </> : undefined;
 
   const contextTitle = Object.hasOwn(contextualLabels, screen) ? contextualLabels[screen] : undefined;
@@ -366,6 +391,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       : undefined;
 
   return <>
+    {generation.review && !screenBlocked && <WorkspaceDisclosure {...generation.review} />}
     {hidden && !screenBlocked && <button type="button" ref={hiddenControl} className="aiw-restore" aria-label="إظهار مساعد مدار"
       title="إظهار مساعد مدار (Alt+Shift+A)" onClick={() => { changeHidden(false); setPresentation('panel'); }}>
       <Sparkles size={16} aria-hidden="true" />
@@ -432,7 +458,7 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       onForkMessage={!isTemporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
-      generationNotice={generation.error ?? (isTemporary ? 'تُمسح هذه المحادثة عند مغادرة الوضع المؤقت.' : undefined)}
+      generationNotice={generation.error ?? undefined}
       historyError={!isTemporary && historyError?.threadId === thread?.id ? historyError?.message : undefined}
       onRetryHistory={refreshHistory}
     />
