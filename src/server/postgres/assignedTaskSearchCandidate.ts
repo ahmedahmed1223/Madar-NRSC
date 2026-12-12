@@ -38,18 +38,19 @@ export function assignedTaskSearchCandidateDDL(concurrently: boolean, name: Inde
 }
 // Decode only the bounded index page. OFFSET 0 keeps the lateral cast from being
 // inlined once per projected field while preserving the first and cursor index scans.
-export const assignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
- jsonb_build_object('id',fields->'id','title',fields->'title','status',fields->'status',
-  'assigneeId',fields->'assigneeId','assignedToId',fields->'assignedToId',
-  'assigneeName',fields->'assigneeName','assignedToName',fields->'assignedToName',
-  'stationId',fields->'stationId','ownerStationId',fields->'ownerStationId',
-  'deletedAt',fields->'deletedAt')::text AS task
+const buildAssignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
+ json_build_array(fields->'id',fields->'title',fields->'status',
+  fields->'assigneeId',fields->'assignedToId',fields->'assigneeName',fields->'assignedToName',
+  fields->'stationId',fields->'ownerStationId',fields->'deletedAt')::text AS task
  FROM (
    SELECT id,position,data FROM entities WHERE ${live} AND ${owner}=? ${seek ? 'AND (position,id)>(?,?)' : ''}
    ORDER BY position,id LIMIT ?
  ) AS page
  CROSS JOIN LATERAL (SELECT page.data::jsonb AS fields OFFSET 0) AS decoded
  ORDER BY position,id`;
+const firstPageSql = buildAssignedTaskSearchPageSQL(false);
+const cursorPageSql = buildAssignedTaskSearchPageSQL(true);
+export const assignedTaskSearchPageSQL = (seek: boolean) => seek ? cursorPageSql : firstPageSql;
 
 type Row={id:string;position:number;task:string};
 type Result={kind:'complete';hits:TaskLauncherHit[]}|{kind:'unsupported'|'unavailable'};
@@ -61,7 +62,9 @@ type PrincipalRow = {
   credential_present: boolean; must_change_password: number; settings_data: string | null; roles_data: string;
 };
 const ROW_BUDGET = 256;
-export const assignedTaskSearchPageSize = 128;
+// Read the bounded candidate set in one seek for most owners. An owner with
+// exactly ROW_BUDGET rows still needs a one-row cursor probe for completeness.
+export const assignedTaskSearchPageSize = ROW_BUDGET;
 const TIME_BUDGET_MS = 1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
@@ -156,7 +159,12 @@ async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,kn
     const page:Row[]=await s.all<Row>(assignedTaskSearchPageSQL(!!seek),...seek?[b.userId,seek.position,seek.id,limit]:[b.userId,limit]);
     for(const r of page){
       if(++n>ROW_BUDGET||!Number.isFinite(r.position))return unavailable;
-      const data=JSON.parse(r.task);
+      // Only the same ten projected JSON values cross the wire. Keep scalar
+      // types intact for legacy ownership and the canonical policy check.
+      const values = JSON.parse(r.task);
+      if (!Array.isArray(values) || values.length !== 10) return unavailable;
+      const [id,title,status,assigneeId,assignedToId,assigneeName,assignedToName,stationId,ownerStationId,deletedAt] = values;
+      const data = {id,title,status,assigneeId,assignedToId,assigneeName,assignedToName,stationId,ownerStationId,deletedAt};
       if(data.id!==r.id||data.deletedAt||!canRead(auth,'tasks',data))return unavailable;
       const h=taskLauncherHit(data);
       if(h&&matchesQuery(query,h.title,h.assignee))hits.push(h);

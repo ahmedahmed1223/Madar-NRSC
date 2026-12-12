@@ -24,7 +24,7 @@ export type BusinessWorkerOptions = {
   storedSecrets?: StoredSecretsOptions;
 };
 
-export type BusinessRequest<K extends keyof Operations = keyof Operations> = { actor: BusinessActor; command: BusinessCommand<K>; flags?: { video: boolean }; taskBlockedLedger?: boolean };
+export type BusinessRequest<K extends keyof Operations = keyof Operations> = { actor: BusinessActor; command: BusinessCommand<K>; flags?: { video: boolean }; taskBlockedLedger?: boolean; experimentalTaskSync?: boolean };
 export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders' | 'personalReminders' | 'bulletinMedia' }
   | { job: 'housekeeping'; retention: RetentionConfig }
   | { job: 'aiUsageRetention'; retentionDays: number; now: number; batchSize?: number }

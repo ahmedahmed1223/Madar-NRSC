@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import type { User } from '../types/index';
+import type { SystemSettings, User } from '../types/index';
 import { computeEffectivePermissions, evaluatePermission, findUserRole, RoleDefinition, DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
 import { allowsModule, allowsModuleScopes, moduleAllowsNewWork, moduleSubject, type ModuleId } from '../shared/moduleAccess';
 import type { NewsroomDatabase, SessionRecord } from './db';
@@ -114,9 +114,19 @@ export function loadRoles(db: NewsroomDatabase): RoleDefinition[] {
 }
 
 export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: string): AuthContext {
-  const roles = loadRoles(db);
+  return actorContext(db, user, sessionId, loadRoles(db), db.getRow('settings', 'singleton')?.d);
+}
+
+function sessionProfile(db: NewsroomDatabase, userId: string, sessionId: string, sync: boolean) {
+  if (sync && db.engine === 'postgresql') {
+    const { user, roles, settings } = db.syncAccessRows(userId);
+    return { user, authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings) };
+  }
+  return { user: db.getRow('users', userId)?.d, authorize: (u: User) => buildAuthContext(db, u, sessionId) };
+}
+
+function actorContext(db: NewsroomDatabase, user: User, sessionId: string, roles: RoleDefinition[], settings?: SystemSettings): AuthContext {
   const roleId = findUserRole(user, roles)?.id;
-  const settings = db.getRow('settings', 'singleton')?.d;
   const departments = departmentsOf(settings);
   const subject = moduleSubject(user, roleId, departments);
   const moduleAllowed = (id: ModuleId, stationId?: string) => allowsModule(settings?.moduleAccess, id, subject, undefined, stationId);
@@ -169,12 +179,12 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
 }
 
 /** Resolve a fresh principal inside the transaction that will use its permissions. */
-export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false, allowTemporaryPassword = false): AuthContext | null {
+export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false, allowTemporaryPassword = false, experimentalTaskSync = false): AuthContext | null {
   const session = db.getSession(actor.sessionId, holdSession);
   if (!session || session.userId !== actor.userId || Date.parse(session.expiresAt) <= Date.now()) return null;
-  const user = db.getRow('users', actor.userId)?.d;
+  const { user, authorize } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
   if (!user || user.isActive === false || user.deletedAt || (!allowTemporaryPassword && db.getCredentials(user.id)?.mustChangePassword)) return null;
-  return buildAuthContext(db, user, session.id);
+  return authorize(user);
 }
 
 export function setSessionCookie(res: Response, token: string, config: AppConfig, maxAge?: number) {
@@ -227,8 +237,9 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
       db.deleteSession(sessionId);
       return next();
     }
-    const userRow = db.getRow('users', session.userId);
-    const user = userRow?.d as User | undefined;
+    const sync = !config.isProduction && config.experimentalAssignedTaskSearch &&
+      req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync';
+    const { user, authorize } = sessionProfile(db, session.userId, sessionId, sync);
     if (!user || user.isActive === false || user.deletedAt) {
       db.deleteSession(sessionId);
       return next();
@@ -236,7 +247,7 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
     if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
       db.touchSession(sessionId);
     }
-    req.auth = buildAuthContext(db, user, sessionId);
+    req.auth = authorize(user);
     next();
   };
 }

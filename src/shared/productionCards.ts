@@ -693,6 +693,9 @@ export function cardChangeError(before: ProductionCard | null, after: Production
   const shape = cardError(after, ctx.cardKinds);
   if (shape) return shape;
   if (before && (before.templateId !== after.templateId || before.templateVersion !== after.templateVersion)) return 'يبقى إصدار القالب محفوظًا للتكليف الجاري';
+  if (before?.steps?.some(step => step.status === 'IN_REVIEW' && !after.steps.some(next => next.id === step.id))) {
+    return 'لا يمكن حذف خطوة تنتظر المراجعة. اقبل المخرجات أو أعدها للعمل أولًا.';
+  }
   if (after.status === 'CLOSED' && before?.status !== 'CLOSED') {
     const closeError = (before && cardCloseError(before)) || cardCloseError(after, before);
     if (closeError) return closeError;

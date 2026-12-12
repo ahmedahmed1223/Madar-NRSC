@@ -15,6 +15,7 @@ test('employee create/edit filters authorized native choices in compact RTL with
     await page.goto('/users');
     await page.getByRole('button', { name: 'إضافة مستخدم جديد', exact: true }).click();
     const create = page.getByRole('region', { name: 'إضافة مستخدم جديد' });
+    await expect(create.getByLabel('البريد الإلكتروني المهني')).toHaveAttribute('placeholder', 'user@madar.example');
     const roleSearch = create.getByRole('searchbox', { name: 'بحث: الدور والصلاحية' });
     const role = create.locator('#user-form-modal-field-7');
     const initialRole = await role.inputValue();

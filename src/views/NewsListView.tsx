@@ -102,6 +102,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 }) => {
   useLiveData(['bulletins', 'bulletinStories', 'episodes', 'settings'], 60_000);
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
+  const [selectedSavedView, setSelectedSavedView] = useState('');
   const PAGE_SIZE = listPreferences.pageSize;
   const showColumn = (key: typeof NEWS_COLUMNS[number]) => listPreferences.columns.includes(key);
   const { context: savedContext, save: saveContext } = useWorkContext(currentUser.id, initialTab);
@@ -580,7 +581,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             onPageSizeChange={size => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: size }); setPage(0); }}
             onDensityChange={density => saveListPreferences({ ...listPreferences, density })}
             onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
-            onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
+            onResetPreferences={() => { anchorRef.current = undefined; setSelectedSavedView(''); saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
           />
           <button
             type="button"
@@ -628,7 +629,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           {/* Shared links still need an explicit accept/dismiss prompt when the toolbar is collapsed. */}
           <ListViewSharing kind="news" current={currentSavedView} onApply={applySavedView} canCopy={moreOpen} />
           <div className={moreOpen ? 'min-w-0 max-sm:w-full' : 'hidden'}>
-            <SavedNewsFilters key={currentUser.id} userId={currentUser.id} definition={currentSavedView} onApply={applySavedView} />
+            <SavedNewsFilters key={currentUser.id} userId={currentUser.id} definition={currentSavedView}
+              selected={selectedSavedView} onSelect={setSelectedSavedView} onApply={applySavedView} />
           </div>
           {moreOpen && (
             <button type="button" onClick={() => setIsArchiveOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">

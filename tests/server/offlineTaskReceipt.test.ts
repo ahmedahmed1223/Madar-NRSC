@@ -2,6 +2,21 @@ import { randomBytes } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 
+it('reads both response markers after writes and never reuses a former database identity', async () => {
+  const { db, close } = await createTestServer();
+  try {
+    expect(db.syncResponseMetadata()).toEqual({ rev: db.currentRev(), dbId: db.dbId });
+    db.writeRow('tasks', 'receipt-marker', { id: 'receipt-marker', title: 'التحقق من النسخة', status: 'TODO' }, 0, null);
+    expect(db.syncResponseMetadata()).toEqual({ rev: db.currentRev(), dbId: db.dbId });
+    db.setMeta('db_id', 'replacement-for-receipt');
+    expect(db.syncResponseMetadata()).toEqual({ rev: db.currentRev(), dbId: 'replacement-for-receipt' });
+    db.deleteMeta('db_id');
+    const created = db.syncResponseMetadata();
+    expect(created.dbId).toBeTruthy();
+    expect(created).toEqual({ rev: db.currentRev(), dbId: db.dbId });
+  } finally { close(); }
+});
+
 it('confirms the same committed task after a lost reply with no extra row revision', async () => {
   const server = await createTestServer();
   try {
@@ -13,6 +28,7 @@ it('confirms the same committed task after a lost reply with no extra row revisi
     }] };
     const submit = () => agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send(body);
     const first = await submit().expect(200);
+    expect(first.body).toMatchObject({ dbId: server.db.dbId, rev: server.db.currentRev() });
     expect(first.body.results[0]).toMatchObject({ ok: true, row: { id, v: 1 } });
     const notifications = server.db.listCollection('notifications');
     const audits = server.db.listCollection('auditLogs');
