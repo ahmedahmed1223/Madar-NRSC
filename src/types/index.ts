@@ -139,7 +139,10 @@ export interface WireItem {
   sourceId: string;
   sourceName: string;
   title: string;
+  /** Plain text supplied by the feed, or the text of a manual observation. */
   summary: string;
+  feedTextKind?: 'content' | 'summary';
+  feedTextTruncated?: boolean;
   link?: string;
   categories: string[];
   publishedAt: string;

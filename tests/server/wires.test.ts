@@ -54,6 +54,31 @@ describe('feed parsing', () => {
     expect(feed.items[0]).toMatchObject({ guid: 'urn:1', title: 'Markets rally', link: 'https://example.org/m', summary: 'Stocks up' });
   });
 
+  it('prefers readable encoded RSS content and falls back when the body contains no text', () => {
+    const feed = parseFeed(`<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      <item><title>العنوان</title><description>الوصف</description>
+        <content:encoded><![CDATA[<p>تفاصيل <em>الخبر</em></p><script>ignored()</script><p>الفقرة الثانية &amp; المزيد</p>]]></content:encoded></item>
+      <item><title>صورة</title><content:encoded>&lt;script&gt;ignored()&lt;/script&gt;&lt;img src="x"/&gt;</content:encoded><description>وصف بديل</description></item>
+      <item><title>عنوان فقط</title></item>
+      <item><title>مادة مطوّلة</title><content:encoded>${'ن'.repeat(4200)}</content:encoded></item>
+    </channel></rss>`);
+    expect(feed.items[0]).toMatchObject({ summary: 'تفاصيل الخبر\nالفقرة الثانية & المزيد', feedTextKind: 'content' });
+    expect(feed.items[1]).toMatchObject({ summary: 'وصف بديل', feedTextKind: 'summary' });
+    expect(feed.items[2].summary).toBe('');
+    expect(feed.items[3].summary).toBe('ن'.repeat(3999) + '…');
+    expect(feed.items[3].feedTextTruncated).toBe(true);
+  });
+
+  it('keeps mixed Atom XHTML in order and never reads a remote or binary content element', () => {
+    const feed = parseFeed(`<feed><entry><title>عنوان</title><summary>مختصر</summary><content type="xhtml">
+      <div xmlns="http://www.w3.org/1999/xhtml"><p>الأولى <b>والثانية</b> والثالثة</p><p>التتمة</p></div></content></entry>
+      <entry><title>مصدر خارجي</title><content src="https://example.invalid/article"/><summary>المتاح</summary></entry>
+      <entry><title>صورة</title><content type="image/jpeg">AAA</content><summary>بديل</summary></entry>
+      <entry><title>نص</title><content type="html">&lt;p&gt;نص أول&lt;/p&gt;&lt;p&gt;نص ثان&lt;/p&gt;</content><summary>قديم</summary></entry>
+    </feed>`);
+    expect(feed.items.map(item => item.summary)).toEqual(['الأولى والثانية والثالثة\nالتتمة', 'المتاح', 'بديل', 'نص أول\nنص ثان']);
+  });
+
   it('rejects documents that are not feeds', () => {
     expect(() => parseFeed('<html><body>hi</body></html>')).toThrow();
     expect(toPlainText('<a href="x">a</a> &lt;script&gt;', 50)).toBe('a');
@@ -83,6 +108,18 @@ describe('wire ingestion', () => {
     expect(status.added).toBe(2);
     const wires = server.db.listCollection('wires').filter((w) => w.d.sourceId === src.id);
     expect(wires.map((w) => w.d.title)).toContain('قمة & اتفاق');
+  });
+
+  it('returns separate title and plain-text samples in the authorized feed test without persisting an item', async () => {
+    const fixture = await createTestServer({ WIRE_ALLOW_PRIVATE_HOSTS: 'true' });
+    try {
+      const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+      const before = fixture.db.listCollection('wires');
+      const result = await admin.post('/api/v1/wires/test').set(H).send({ url: feedUrl });
+      expect(result.status).toBe(200);
+      expect(result.body.data).toMatchObject({ sample: ['قمة & اتفاق', 'رابط خطر'], sampleText: ['نص الخبر', ''] });
+      expect(fixture.db.listCollection('wires')).toEqual(before);
+    } finally { fixture.close(); }
   });
 
   it('blocks internal addresses unless explicitly allowed', async () => {
