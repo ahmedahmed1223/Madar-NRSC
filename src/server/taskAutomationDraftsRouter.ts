@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { simulateTaskAutomation } from '../shared/automationSimulation';
+import { simulateTaskAutomation, taskAutomationRuleSchema } from '../shared/automationSimulation';
+import { rehearseRule, rehearsalStep } from './taskRuleRehearsal';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { requirePermission, type AuthContext } from './auth';
 import { sameTaskRuleDraftScope, taskRuleDraftScopeHeader, taskRuleDraftScopeSchema, type TaskRuleDraftScope } from '../shared/taskRuleDraftScope';
@@ -18,7 +19,9 @@ const preview = z.strictObject({
   taskId: z.string().regex(ENTITY_ID_PATTERN),
   revision: taskRuleDraftRevision,
 });
+const decision = preview.extend(rehearsalStep.shape);
 const errors = {
+  REHEARSAL_CHANGED: { status: 409, error: 'تغيّرت الخطوة أو المهمة أو المسودة. أعد المعاينة قبل المتابعة.' },
   INVALID_DRAFT: { status: 400, error: 'بيانات مسودة القاعدة غير صالحة' },
   DRAFT_UNAVAILABLE: { status: 404, error: 'المسودة أو الإصدار غير متاح' },
   TASK_UNAVAILABLE: { status: 404, error: 'المهمة غير متاحة' },
@@ -95,26 +98,37 @@ export function taskAutomationDraftsRouter(db: NewsroomDatabase, sync: Pick<Sync
   router.post('/:draftId/versions', mutate('save'));
   router.post('/:draftId/restore', mutate('restore'));
 
-  router.post('/:draftId/preview', (req, res) => {
+  const simulate = (advance: boolean): RequestHandler => (req, res) => {
     const id = draftIdSchema.safeParse(req.params.draftId);
-    const input = preview.safeParse(req.body);
+    const input = (advance ? decision : preview).safeParse(req.body);
+    const expected = expectedScope(req.get(taskRuleDraftScopeHeader));
+    if (advance && !expected) return fail(res, 'DRAFT_SCOPE_CHANGED');
     if (!id.success || !input.success) return fail(res, 'INVALID_DRAFT');
     const { revision, taskId } = input.data;
     const outcome = db.transaction(() => {
       const actor = currentTaskPreviewActor(db, req.auth!);
       if (!actor) return { problem: 'FORBIDDEN' } as const;
-      const version = readTaskRuleDrafts(db, actor)
-        .find(value => value.id === id.data)?.versions.find(value => value.revision === revision);
+      if (expected && !sameTaskRuleDraftScope(expected, currentScope(actor))) return { problem: 'DRAFT_SCOPE_CHANGED' } as const;
+      const draft = readTaskRuleDrafts(db, actor, advance).find(value => value.id === id.data);
+      const version = draft?.versions.find(value => value.revision === revision);
       if (!version) return { problem: 'DRAFT_UNAVAILABLE' } as const;
       const [task] = sync.collectionReferences(actor, 'tasks', [taskId]) ?? [];
       if (!task?.d || task.deleted) return { problem: 'TASK_UNAVAILABLE' } as const;
       const result = simulateTaskAutomation(version.rule,
         { kind: version.rule.event, occurredAt: new Date().toISOString() }, task.d,
         { canSimulateRules: true, canReadTask: true });
-      return { result, taskVersion: task.v, scope: currentScope(actor) };
+      // Only non-publishable drafts get interactive rehearsal. Historical previews remain read-only.
+      const progress = result.status === 'matched' && draft?.versions.at(-1) === version &&
+          !taskAutomationRuleSchema.safeParse(version.rule).success
+        ? rehearseRule(db, actor, id.data, revision, taskId, task.v, result, advance ? decision.parse(input.data) : undefined)
+        : undefined;
+      if (advance && !progress) return { problem: 'REHEARSAL_CHANGED' } as const;
+      return { result, taskVersion: task.v, scope: currentScope(actor), progress };
     });
     if (outcome.problem) return fail(res, outcome.problem);
     res.json({ ...base, mode: 'preview', draftId: id.data, revision, taskId, ...outcome });
-  });
+  };
+  router.post('/:draftId/preview', simulate(false));
+  router.post('/:draftId/rehearse', simulate(true));
   return router;
 }

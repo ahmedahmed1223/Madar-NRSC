@@ -6,7 +6,7 @@ import { ApiError, apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
 import { confirmRuleDraftScope, requireRuleDraftScope, ruleDraftHeaders, taskRuleDraftEndpoint as endpoint } from '../../services/taskRuleDraftScope';
 import type { TaskRuleDraftScope } from '../../shared/taskRuleDraftScope';
-import type { TaskAutomationPreview, taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
+import type { RehearsalDecision, RehearsalProgress, TaskAutomationPreview, taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
 
 import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
 import { TaskAutomationPublicationPanel } from './TaskAutomationPublicationPanel';
@@ -69,6 +69,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
   const [revision, setRevision] = useState(0);
   const [taskId, setTaskId] = useState('');
   const [preview, setPreview] = useState<TaskAutomationPreview>();
+  const [progress, setProgress] = useState<RehearsalProgress>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
@@ -223,7 +224,8 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     }
   }
 
-  const simulate = async () => {
+  const simulate = async (decision?: RehearsalDecision) => {
+    if (decision && (!progress || !preview || locked || reviewing)) return;
     if (!scope || !selected || !taskAvailable || previewController.current || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
     const control = new AbortController();
     previewController.current = control;
@@ -231,18 +233,23 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     setPreview(undefined);
     setError('');
     try {
-      const reply = await apiFetch<{ mode: 'preview'; executionEnabled: false; draftId: string; revision: number; taskId: string; result: TaskAutomationPreview; scope: unknown }>(
-        endpoint + '/' + encodeURIComponent(draftId) + '/preview',
-        { method: 'POST', json: { taskId, revision }, signal: control.signal, headers: ruleDraftHeaders(scope) },
+      const reply = await apiFetch<{ mode: 'preview'; executionEnabled: false; draftId: string; revision: number; taskId: string;
+        result: TaskAutomationPreview; progress?: RehearsalProgress; scope: unknown }>(
+        endpoint + '/' + encodeURIComponent(draftId) + (decision ? '/rehearse' : '/preview'),
+        { method: 'POST', json: { taskId, revision, ...(decision && { cursor: progress!.cursor, decision }) },
+          signal: control.signal, headers: ruleDraftHeaders(scope) },
       );
       if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
       requireRuleDraftScope(reply.scope, scope, scope);
       if (reply.mode !== 'preview' || reply.executionEnabled !== false || reply.draftId !== draftId || reply.revision !== revision || reply.taskId !== taskId) {
         throw new Error('لم تطابق نتيجة المعاينة المهمة والإصدار المحددين.');
       }
+      setProgress(reply.progress);
       setPreview(reply.result);
     } catch (failure) {
-      if (!control.signal.aborted) handleError(failure);
+      if (control.signal.aborted) return;
+      if (decision && !(failure instanceof ApiError)) setError('تعذّر تأكيد الخطوة. أعد المعاينة للتحقق من تقدّم المحاكاة.');
+      else handleError(failure);
     } finally {
       if (previewController.current === control) previewController.current = null;
       if (!control.signal.aborted) setPending(false);
@@ -343,10 +350,32 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
             {preview.branch === 'then' && <p>تحققت جميع الشروط. اختير المسار الأساسي.</p>}
             {preview.branch === 'otherwise' && preview.failedConditionIndex !== undefined &&
               <p>اختير المسار البديل لعدم تحقق الشرط {preview.failedConditionIndex + 1}.</p>}
-            <ol className="list-decimal ps-5">{preview.effects.map(effect => <li key={effect.kind}>
+            <ol className="list-decimal ps-5">{preview.effects.map((effect, index) => <li key={effect.kind}
+              aria-current={progress && progress.step === index && progress.status !== 'rejected' ? 'step' : undefined}
+              className="aria-[current=step]:font-bold">
               {effect.kind === 'request_approval' ? 'كان سيُطلب اعتماد بشري.'
                 : effect.kind === 'assignee_reminder' ? 'كان التذكير سيُوجّه إلى المكلّف.' : 'كان التنبيه سيُرفع إلى القسم.'}
             </li>)}</ol>
+            {progress && <div className="mt-3 grid gap-2 border-t border-slate-200 pt-3">
+              <p>تُحفظ آخر 12 تجربة في مسودتك الخاصة. الموافقة هنا تجريبية فقط.</p>
+              {(progress.status === 'completed' || progress.status === 'rejected') &&
+                <button type="button" className={secondary} disabled={locked || reviewing}
+                  onClick={() => void simulate('restart')}>إعادة المحاكاة من البداية</button>}
+              {progress.status === 'completed' ? <p className="font-bold">اكتملت المحاكاة.</p>
+                : progress.status === 'rejected' ? <p className="font-bold">توقفت المحاكاة بعد الرفض.</p>
+                : <>
+                  <p className="font-bold">الخطوة {progress.step + 1} من {preview.effects.length}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {progress.status === 'awaiting_approval' ? <>
+                      <button type="button" className={primary} disabled={locked || reviewing}
+                        onClick={() => void simulate('approve')}>محاكاة الموافقة</button>
+                      <button type="button" className={secondary} disabled={locked || reviewing}
+                        onClick={() => void simulate('reject')}>محاكاة الرفض</button>
+                    </> : <button type="button" className={primary} disabled={locked || reviewing}
+                      onClick={() => void simulate('advance')}>محاكاة الخطوة التالية</button>}
+                  </div>
+                </>}
+            </div>}
           </>}
         <p className="mt-1 text-slate-700">لم يُنفّذ أي إجراء.</p>
       </div>}

@@ -47,6 +47,11 @@ type TaskAutomationEffect =
 type BlockReason = 'forbidden' | 'invalid_rule' | 'invalid_event' | 'event_mismatch' | 'task_closed'
   | 'task_not_in_review' | 'task_not_blocked' | 'deadline_unavailable' | 'deadline_not_reached' | 'assignee_missing' | 'department_missing';
 
+export type RehearsalDecision = 'advance' | 'approve' | 'reject' | 'restart';
+export type RehearsalProgress = {
+  cursor: string; step: number; status: 'ready' | 'awaiting_approval' | 'rejected' | 'completed';
+};
+
 export type TaskAutomationPreview = { status: 'matched'; branch?: 'then' | 'otherwise'; failedConditionIndex?: number; effects: TaskAutomationEffect[] }
   | { status: 'blocked'; reason: BlockReason; effects: [] }
   | { status: 'blocked'; reason: 'condition_not_met'; conditionIndex: number; effects: [] };

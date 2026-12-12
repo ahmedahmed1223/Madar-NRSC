@@ -22,6 +22,30 @@ const actions: readonly { code: Action; label: string }[] = [
 const control = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600';
 const secondary = 'min-h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-blue-700 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60';
 
+function ActionOrder({ selected, onChange, label }: {
+  selected: Action[]; onChange: (next: Action[]) => void; label: string;
+}) {
+  if (selected.length < 2) return null;
+  function move(index: number, offset: number) {
+    const next = [...selected];
+    const target = index + offset;
+    [next[index], next[target]] = [selected[target]!, selected[index]!];
+    onChange(next);
+  }
+  return <ol className="grid gap-1" aria-label={'ترتيب ' + label}>
+    {selected.map((code, i) => {
+      const name = actions.find(item => item.code === code)!.label;
+      return <li key={code} className="flex flex-wrap items-center gap-2 rounded-lg bg-white px-2 text-sm">
+        <span className="min-w-0 flex-1">{i + 1}. {name}</span>
+        <button type="button" className={secondary} disabled={!i} aria-label={'تقديم ' + name + ' في ' + label}
+          onClick={() => move(i, -1)}>تقديم</button>
+        <button type="button" className={secondary} disabled={i + 1 === selected.length} aria-label={'تأخير ' + name + ' في ' + label}
+          onClick={() => move(i, 1)}>تأخير</button>
+      </li>;
+    })}
+  </ol>;
+}
+
 const definiteErrors: Record<string, string> = {
   INVALID_DRAFT: 'راجِع شروط المسودة والإجراءات المختارة.',
   DRAFT_CHANGED: 'تغيّر أحدث إصدار. احتفظ بتعديلاتك ثم أعد فتح المسودة من القائمة قبل حفظ نسخة جديدة.',
@@ -266,8 +290,11 @@ export function TaskRuleDraftCreate({ onCreated, onScopeChanged, scope, source, 
               </label>)}
             </div>}
           </fieldset>}
-          {(useAlternative || event === 'task.in_review' || selected.includes('request_approval')) &&
-            <p className="text-sm font-semibold text-blue-800">هذا الإصدار للمحاكاة فقط. لن يُنشر أو يُرسل طلب موافقة.</p>}
+          {(useAlternative || event === 'task.in_review' || selected.includes('request_approval')) && <>
+            <p className="text-sm font-semibold text-blue-800">هذا الإصدار للمحاكاة فقط. لن يُنشر أو يُرسل طلب موافقة.</p>
+            <ActionOrder selected={selected} onChange={setSelected} label="المسار الأساسي" />
+            {useAlternative && <ActionOrder selected={alternative} onChange={setAlternative} label="المسار البديل" />}
+          </>}
         </fieldset>
         {error && <p role="alert" className="max-w-prose text-sm font-semibold text-rose-800">{error}</p>}
         {pending && <p role="status" className="sr-only">جارٍ حفظ المسودة</p>}
