@@ -21,6 +21,8 @@ import { localWorkspaceContext } from './localContext';
 import { resolveInheritedWorkspaceProjectInstructions } from './projects';
 import { localWorkspaceServiceCloudDisabled, readLocalWorkspacePolicy } from './localSettings';
 import { refreshWorkspaceThreadActivity, requireActiveWorkspaceThread, workspaceActorScope } from './threads';
+import { z } from 'zod';
+import { localStageLease } from './agentRuns';
 import { workspaceTurnJournal } from './turnJournal';
 
 const feature = 'GENERAL_CHAT';
@@ -74,12 +76,21 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   });
 
   async function generate(req: Request, res: Response) {
-    const input = aiWorkspaceGenerationRequest.safeParse(req.body);
+    const stage = req.params.stageId === undefined ? undefined : aiWorkspaceGenerationRequest
+      .pick({ agent: true, model: true, text: true, requestKey: true }).required()
+      .extend({ revision: z.int().positive(), id: z.uuid() }).safeParse({ ...req.body, id: req.params.stageId });
+    if (stage && (!stage.success || Object.keys(req.query).length)) {
+      throw new BusinessWriteError(400, 'بيانات المرحلة غير صالحة.');
+    }
+    const target = stage?.data;
+    const input = aiWorkspaceGenerationRequest.safeParse(target ? {
+      requestKey: target.requestKey, model: target.model, text: target.text, agent: target.agent,
+    } : req.body);
     if (!input.success || !isCopilotRequestKey(input.data.requestKey)) throw new BusinessWriteError(400, 'بيانات طلب المحادثة غير صالحة.');
     const parsedId = req.params.id === undefined ? undefined : aiWorkspaceThreadId.safeParse(req.params.id);
     if (parsedId && !parsedId.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
     const threadId = parsedId?.data;
-    if (!threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.useProjectMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
+    if (!target && !threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.useProjectMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
       throw new BusinessWriteError(400, 'المحادثة المؤقتة مستقلة عن المشاريع والذاكرة الشخصية.');
     }
     if (threadId && input.data.temporaryHistory.length) throw new BusinessWriteError(400, 'لا تدمج سجل المحادثة المؤقتة بمحادثة دائمة.');
@@ -110,6 +121,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       const agent = agentId ? workspaceAgentFor(actor, agentId, editorialDomain) : undefined;
       if (agentId && !agent) throw new BusinessWriteError(403, 'هذا الدور غير متاح ضمن صلاحيات حسابك.');
+      const stageLease = target && localStageLease(db, scope, actor, req.ip, { id: target.id, revision: target.revision, agent: agentId!, model, text });
       const evidence = references.length ? resolvePublishedStudioEvidence(db, actor, references) : [];
       if (!evidence) throw new BusinessWriteError(409, 'تغيّرت إحدى المواد المختارة أو لم تعد متاحة. راجع الأدلة وأعد اختيارها.');
       const journal = threadId ? workspaceTurnJournal(db, scope, threadId) : undefined;
@@ -161,7 +173,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       return {
         kind: 'generate' as const, runtime, scope, journal, attempt, contextOptions,
-        context, review, connection, binding, role,
+        context, review, connection, binding, role, stageLease,
         turn: creation?.turn ?? { id: randomUUID(), createdAt: Date.now() },
       };
     });
@@ -193,6 +205,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (!remote && !runtime.enabled || fresh.scope !== start.scope || runtime.policy.revision !== start.runtime.policy.revision ||
           runtime.service.revision !== start.runtime.service.revision) throw changed();
       if (threadId) requireActiveWorkspaceThread(db, start.scope, threadId, true);
+      start.stageLease?.check(fresh.actor);
       if (agentId && !workspaceAgentFor(fresh.actor, agentId, editorialDomain)) throw changed();
       if (references.length && !resolvePublishedStudioEvidence(db, fresh.actor, references)) throw changed();
       const programmeInstructions = fresh.projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, fresh.projectId, true) : undefined;
@@ -207,6 +220,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     // Revalidate the reviewed sources before dispatch and while streaming.
     const beforeChat = () => db.transaction(() => {
       const actor = recheck();
+      if (start.stageLease && (!cloudDisabled() || adapter?.destination !== 'http://127.0.0.1:11434/api/chat')) throw changed();
       const projectId = start.contextOptions.projectId;
       let projectMemory: ReturnType<typeof readWorkspaceProjectMemory> | undefined;
       if (useProjectMemory) {
@@ -223,6 +237,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       return actor;
     });
     startResponse(res);
+    let stageTokens: number | undefined;
     const instructions = (start.review?.instructionLabels ?? start.context.instructionLabels).map(label => label.slice(0, 500));
     emit(res, { type: 'accepted', id: start.turn.id, createdAt: start.turn.createdAt, model, instructions });
     try {
@@ -256,11 +271,12 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
               });
             completed = !controller.signal.aborted;
           } else if (adapter) {
-            if (useProjectMemory) beforeChat();
+            if (useProjectMemory || start.stageLease) beforeChat();
             for await (const event of adapter.stream({ model, messages: start.context.messages, signal: controller.signal, beforeChat })) {
               if (controller.signal.aborted) throw new CopilotConnectorError('delivery-unknown');
               if (event.type === 'delta') append(event.text);
               else if (event.type === 'usage') {
+                stageTokens = event.promptEvalCount + event.evalCount;
                 start.attempt.accounting?.observe({
                   usage: { input: event.promptEvalCount, output: event.evalCount, total: event.promptEvalCount + event.evalCount },
                   cost: { kind: 'actual', amount: '0', currency: 'USD' }, latencyMs: event.elapsedMs,
@@ -271,6 +287,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           if (!completed || !output.trim()) throw new CopilotConnectorError('provider-invalid');
           db.transaction(() => {
             beforeChat();
+            start.stageLease?.settle(output.trim(), stageTokens);
             start.journal?.write(start.turn.id, output, 'complete', instructions);
             if (threadId) refreshWorkspaceThreadActivity(db, start.scope, threadId);
           });
@@ -282,6 +299,10 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }, value => !value);
       emit(res, { type: 'complete' });
     } catch (error) {
+      if (start.stageLease) {
+        try { db.transaction(() => start.stageLease!.settle(undefined, stageTokens)); }
+        catch { /* A pause/cancellation supersedes this completion. */ }
+      }
       try { start.journal?.write(start.turn.id, output, 'interrupted', instructions); }
       catch { /* The durable checkpoint, if one exists, remains available to the owner. */ }
       emit(res, { type: 'interrupted', message: error instanceof BusinessWriteError
@@ -295,6 +316,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   router.post('/threads/:id/review', generate);
   router.post('/temporary/review', generate);
   router.post('/threads/:id/generate', generate);
+  router.post('/agent-runs/:stageId/generate', generate);
   router.post('/temporary/generate', generate);
   return router;
 }

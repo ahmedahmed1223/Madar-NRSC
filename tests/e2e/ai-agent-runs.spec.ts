@@ -38,7 +38,11 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await center.getByRole('checkbox', { name: /اقترح طلبًا/ }).check();
     await click('حفظ الخطة للمراجعة');
     await click('اعتماد الخطة والبدء');
-    await expect(center.getByText(/استخرج محاور البحث/)).toBeVisible();
+    await expect(center.locator('p').filter({ hasText: /^استخرج محاور البحث/ })).toBeVisible();
+    await center.getByText('إعداد اقتراح محلي للمرحلة').click();
+    await expect(center.getByLabel('النموذج المحلي')).toHaveValue('fixture');
+    await expect(center.getByRole('button', { name: 'توليد مخرج للمراجعة' })).toBeEnabled();
+    expect(modelCalls).toEqual([]);
     await center.getByLabel('مخرج المرحلة', { exact: true }).fill('مقترح أول');
     await click('حفظ المخرج للمراجعة');
     await click('إيقاف مؤقت');
@@ -54,7 +58,11 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await click('حفظ المخرج للمراجعة');
     await click('اعتماد مخرج المرحلة');
     await expect(center.getByText(/1 من 2 مراحل معتمدة/)).toBeVisible();
-    await expect(center.getByText('مقترح مصحح')).toBeVisible();
+    await expect(center.getByText('مقترح مصحح', { exact: true })).toBeVisible();
+    const preview = center.locator('details').filter({ hasText: 'إعداد اقتراح محلي للمرحلة' });
+    await preview.locator('summary').click();
+    await expect(preview).toContainText('مقترح مصحح');
+    await expect(preview).not.toContainText('مقترح أول');
     expect(await center.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     await click('إلغاء المهمة');
     await click('تأكيد إلغاء المهمة');

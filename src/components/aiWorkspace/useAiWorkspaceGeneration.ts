@@ -16,7 +16,7 @@ type RequestIdentity = { key: string; target: string; model: string; text: strin
 const targetKey = ({ threadId, projectId, temporary }: Target) => temporary ? 'temporary' : JSON.stringify([projectId, threadId]);
 const projectQuery = (projectId: string | undefined) => projectId ? '?' + new URLSearchParams({ project: projectId }) : '';
 
-async function readEvents(response: Response, onEvent: (data: unknown) => void) {
+export async function readEvents(response: Response, onEvent: (data: unknown) => void) {
   if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     throw new Error('تعذّرت قراءة رد المساعد.');
   }

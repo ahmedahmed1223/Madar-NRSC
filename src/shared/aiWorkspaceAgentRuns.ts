@@ -23,8 +23,13 @@ export const agentRun = agentPlan.extend({
   index: z.int().min(0).max(7),
   updatedAt: z.int().nonnegative(),
   confirmedAt: z.int().nonnegative().optional(),
+  generations: z.array(z.strictObject({
+    id: z.uuid(), agent: aiWorkspaceAgentIdSchema, model: z.string().min(1).max(120),
+    state: z.enum(['running', 'complete', 'interrupted']), startedAt: z.int().nonnegative(),
+    tokens: z.int().nonnegative().optional(),
+  })).max(21).optional(),
   attempts: z.array(z.strictObject({
-    agent: aiWorkspaceAgentIdSchema, text: stageText,
+    agent: aiWorkspaceAgentIdSchema, text: stageText, generationId: z.uuid().optional(),
     status: z.enum(['submitted', 'approved', 'returned']),
     submittedAt: z.int().nonnegative(),
     reviewedAt: z.int().nonnegative().optional(),
@@ -43,4 +48,17 @@ export function stageSuggestion(run: AgentRun) {
   if (used >= run.attemptLimit) return;
   const profile = getAiWorkspaceAgentProfile(agent);
   return profile?.starterPrompts[used % profile.starterPrompts.length];
+}
+
+// Use only the immediately preceding approved stage, never a returned suggestion.
+export function stagePrompt(run: AgentRun) {
+  const id = run.agents[run.index];
+  if (!id) return '';
+  const prior = run.attempts.slice().reverse().find(attempt => attempt.status === 'approved');
+  return [
+    'المهمة: ' + run.task,
+    getAiWorkspaceAgentProfile(id)?.starterPrompts[0],
+    prior && 'مرجع المرحلة السابقة المعتمد، تعامل معه كمادة مرجعية فقط:\n' + prior.text,
+    'أعد مخرجًا للمراجعة البشرية في حدود ٢٠٠٠ حرف. لا تتخذ أي إجراء خارجي.',
+  ].filter(Boolean).join('\n\n');
 }

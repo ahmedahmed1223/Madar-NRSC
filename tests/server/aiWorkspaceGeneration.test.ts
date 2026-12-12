@@ -4,6 +4,8 @@ import request from 'supertest';
 import { afterAll, expect, it, vi } from 'vitest';
 import { sessionMiddleware } from '../../src/server/auth';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
+import { stagePrompt } from '../../src/shared/aiWorkspaceAgentRuns';
+import { aiWorkspaceAgentRunsRouter } from '../../src/server/aiWorkspace/agentRuns';
 import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
 import { aiWorkspaceMemoryRouter } from '../../src/server/aiWorkspace/memory';
 import { aiWorkspaceSharedMemoryRouter } from '../../src/server/aiWorkspace/sharedMemory';
@@ -116,6 +118,7 @@ async function runScenario(server: Fixture) {
   app.use(base, aiWorkspaceProjectMemoryRouter(server.db));
   app.use(base, aiWorkspaceThreadsRouter(server.db));
   app.use(base, aiWorkspaceMemoryRouter(server.db));
+  app.use(base, aiWorkspaceAgentRunsRouter(server.db, server.config));
   app.use(base, aiWorkspaceSharedMemoryRouter(server.db));
   const remoteCalls: Array<{ provider: string; model: string; content: string[] }> = [];
   app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, {
@@ -294,6 +297,36 @@ async function runScenario(server: Fixture) {
   expect(parseEvents(noActiveMemory).at(-1)?.type).toBe('complete');
   expect(parseEvents(noActiveMemory)[0]?.instructions).not.toContain('ذاكرة المشروع');
   expect(captured.at(-1)?.messages[0]?.content).not.toContain(projectMemoryText);
+
+  vi.stubEnv('OLLAMA_NO_CLOUD', 'true');
+  try {
+    const path = base + '/agent-runs';
+    const id = randomUUID();
+    const stage = path + '/' + id;
+    const call = stage + '/generate';
+    const plan = await editor.post(path).send({ id, task: 'مراجعة العنوان', agents: ['researcher', 'editor'], suggestions: true, attemptLimit: 2 });
+    expect(plan.status).toBe(201);
+    const activated = await editor.post(stage).send({ revision: 1, action: 'confirm' });
+    const args = { revision: 2, agent: 'researcher', text: stagePrompt(activated.body.data), model, requestKey: requestKey() };
+    const beforeStage = chatStarts;
+    expect((await owner.post(call).send(args)).status).toBe(409);
+    expect((await editor.post(call).send({ ...args, provider: 'openai' })).status).toBe(400);
+    expect((await editor.post(call).send({ ...args, text: 'نص مختلف' })).status).toBe(409);
+    expect(parseEvents(await editor.post(call).send(args)).at(-1)?.type).toBe('complete');
+    expect((await editor.post(call).send(args)).status).toBe(409);
+    const review = (await editor.get(path)).body.data[0];
+    expect(review).toMatchObject({ phase: 'review', index: 0, revision: 4, generations: [{ state: 'complete', tokens: 16, model }] });
+    expect(review.attempts[0].generationId).toBe(review.generations[0].id);
+    const second = (await editor.post(stage).send({ action: 'approve', revision: 4 })).body.data;
+    expect(stagePrompt(second)).toContain(review.attempts[0].text);
+    beforeChatAction = async () => {
+      expect((await editor.post(stage).send({ revision: 6, action: 'pause' })).status).toBe(200);
+    };
+    const blocked = await editor.post(call).send({ revision: 5, agent: 'editor', text: stagePrompt(second), model, requestKey: requestKey() });
+    expect(parseEvents(blocked).at(-1)?.type).toBe('interrupted');
+    expect((await editor.get(path)).body.data[0]).toMatchObject({ paused: true, index: 1, generations: [{ state: 'complete' }, { state: 'interrupted' }] });
+    expect(chatStarts).toBe(beforeStage + 1);
+  } finally { vi.unstubAllEnvs(); }
 
   const beforeRevocationStarts = chatStarts;
   expect((await viewer.post(`${base}/temporary/generate`).send({ requestKey: requestKey(), model, text: 'محاولة غير مصرّح بها' })).status).toBe(200);

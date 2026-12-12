@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { stagePrompt } from '../../shared/aiWorkspaceAgentRuns';
+import type { AuthContext } from '../auth';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { agentPlan, agentRun, agentRunCommand, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
@@ -48,6 +51,8 @@ function advance(run: AgentRun, command: AgentRunCommand, now: number) {
   } else {
     throw conflict();
   }
+  const inflight = run.generations?.at(-1);
+  if (inflight?.state === 'running') inflight.state = 'interrupted';
   run.revision++;
   run.updatedAt = now;
 }
@@ -58,6 +63,72 @@ function parseStored<T>(schema: z.ZodType<T>, raw: string) {
   } catch {
     throw new BusinessWriteError(503, 'تعذّر التحقق من سجل أعمال الوكلاء.');
   }
+}
+
+// Called only inside the gateway's existing transactions. Run mutations and
+// stage starts share the same scope lock, so a concurrent command supersedes the
+// in-flight attempt, even if its model response arrives after a resume.
+export function localStageLease(db: NewsroomDatabase, scope: string, actor: AuthContext, ip: string | undefined,
+  target: { id: string; revision: number; agent: string; model: string; text: string }) {
+  const prefix = 'aiWorkspace:agentRuns:' + scope;
+  const key = prefix + ':' + target.id;
+  const read = () => {
+    const ids = parseStored(z.array(z.uuid()), db.lockMeta(prefix, '[]'));
+    if (!ids.includes(target.id)) throw conflict();
+    const run = parseStored(agentRun, db.getMeta(key) ?? '');
+    if (run.phase !== 'active' || run.paused || run.agents[run.index] !== target.agent) throw conflict();
+    return run;
+  };
+  const authorize = (run: AgentRun, current: AuthContext) => {
+    const allowed = permittedWorkspaceAgents(current);
+    if (!run.agents.every(id => allowed.some(item => item.id === id))) throw forbidden();
+  };
+  const persist = (run: AgentRun, event: string) => {
+    db.setMeta(key, JSON.stringify(agentRun.parse(run)));
+    recordAuditEntry(db, actor.user, 'AI_AGENT_STAGE_' + event, 'aiWorkspaceAgentRun', run.id, 'INFO',
+      'revision=' + run.revision + ' agent=' + target.agent, ip);
+  };
+  const run = read();
+  authorize(run, actor);
+  if (run.revision !== target.revision || stagePrompt(run) !== target.text) throw conflict();
+  const generations = run.generations ??= [];
+  const previous = generations.at(-1);
+  const now = Date.now();
+  if (previous?.state === 'running') {
+    if (now - previous.startedAt < 150_000) throw conflict();
+    previous.state = 'interrupted';
+  }
+  const agent = run.agents[run.index]!;
+  if (generations.filter(g => g.agent === agent).length >= run.attemptLimit) throw conflict();
+  const id = randomUUID();
+  generations.push({ id, agent, state: 'running', startedAt: now, model: target.model });
+  run.updatedAt = now;
+  run.revision++;
+  persist(run, 'START');
+  function current() {
+    const latest = read();
+    const item = latest.generations?.at(-1);
+    if (latest.revision !== run.revision || item?.id !== id || item.state !== 'running') throw conflict();
+    return { latest, item };
+  }
+  return {
+    check: (fresh: AuthContext) => authorize(current().latest, fresh),
+    settle: (text?: string, tokens?: number) => {
+      const { latest, item } = current();
+      item.tokens = tokens;
+      if (text !== undefined) {
+        if (!text.trim() || text.length > 2400) throw new BusinessWriteError(409, 'يتجاوز المخرج حدّ المرحلة. راجع النص يدويًا.');
+        item.state = 'complete';
+        advance(latest, { action: 'submit', revision: latest.revision, text }, Date.now());
+        latest.attempts.at(-1)!.generationId = id;
+      } else {
+        item.state = 'interrupted';
+        latest.revision++;
+        latest.updatedAt = Date.now();
+      }
+      persist(latest, text === undefined ? 'INTERRUPTED' : 'SUBMIT');
+    },
+  };
 }
 
 export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConfig) {

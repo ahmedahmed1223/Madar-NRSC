@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch, ApiError } from '../../services/http';
-import { stageSuggestion, type AgentPlan, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
+import { aiWorkspaceGenerationEvent, type AiWorkspaceGenerationAvailability } from '../../shared/aiWorkspaceGeneration';
+import { readEvents } from './useAiWorkspaceGeneration';
+import { apiFetch, ApiError, streamApiResponse } from '../../services/http';
+import { stagePrompt, stageSuggestion, type AgentPlan, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId, type AiWorkspaceAgentProfile } from '../../shared/aiWorkspaceAgents';
 
 const base = '/api/v1/ai-workspace/agent-runs';
@@ -21,6 +23,10 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
+  const [draftOutput, setDraftOutput] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+  const [localModels, setModels] = useState<readonly string[]>([]);
+  const [model, setModel] = useState('');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -32,6 +38,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   const [cancelling, setCancelling] = useState(false);
   const request = useRef<AbortController | null>(null);
   const planId = useRef<string | null>(null);
+  const executing = useRef(false);
   const run = runs.find(item => item.id === selected);
   const profile = run && profiles.find(p => p.id === run.agents[run.index]);
   const suggestion = run && stageSuggestion(run);
@@ -41,6 +48,13 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
+    void apiFetch<{data: AiWorkspaceGenerationAvailability}>('/api/v1/ai-workspace/generation', { signal: controller.signal })
+      .then(({data}) => {
+        if (controller.signal.aborted) return;
+        setModels(data.allowedModels);
+        setModel(current => data.allowedModels.includes(current) ? current : data.defaultModel ?? '');
+      })
+      .catch(() => { if (!controller.signal.aborted) setModels([]); });
     void apiFetch<{ data: AgentRun[]; next: string | null }>(base, { signal: controller.signal }).then(({ data, next }) => {
       if (controller.signal.aborted) return;
       setRuns(data);
@@ -82,6 +96,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
 
   function select(id: string) {
     setSelected(id);
+    setStatus('');
     setText('');
     setCancelling(false);
   }
@@ -104,6 +119,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         setAgents([]);
         planId.current = null;
       }
+      setStatus('');
       if (creating || body.action === 'submit' || body.action === 'cancel') setText('');
       setCancelling(false);
     } catch (failure) {
@@ -119,6 +135,39 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
     }
   }
 
+  async function generateStage() {
+    if (executing.current || !run || !profile || text || busy || disabled || !model || draftOutput !== null || request.current?.signal.aborted) return;
+    executing.current = true;
+    const controller = new AbortController();
+    request.current = controller;
+    setDraftOutput('');
+    setStatus('');
+    setBusy(true);
+    let complete = false;
+    try {
+      const response = await streamApiResponse(base + '/' + run.id + '/generate', {
+        method: 'POST', cache: 'no-store', signal: controller.signal,
+        json: { model, requestKey: Date.now() + '.' + crypto.randomUUID(), agent: profile.id, text: stagePrompt(run), revision: run.revision },
+      });
+      await readEvents(response, value => {
+        const event = aiWorkspaceGenerationEvent.parse(value);
+        if (event.type === 'delta') setDraftOutput(old => (old ?? '') + event.text);
+        if (event.type === 'interrupted') throw new Error(event.message);
+        if (event.type === 'complete') complete = true;
+      });
+      if (!complete) throw new Error('انقطع الاتصال قبل تأكيد المخرج. راجع سجل المرحلة.');
+    } catch (failure) {
+      setStatus(controller.signal.aborted ? 'أُوقف الطلب. تحقّق من السجل قبل المحاولة مجددًا.'
+        : failure instanceof Error ? failure.message : 'تعذّر تنفيذ المرحلة.');
+    } finally {
+      executing.current = false;
+      if (controller === request.current) {
+        setDraftOutput(null);
+        setRefresh(n => n + 1);
+      }
+    }
+  }
+
   function change(action: AgentRunCommand['action']) {
     if (!run) return;
     void save(action === 'submit' ? { action, revision: run.revision, text } : { action, revision: run.revision });
@@ -129,9 +178,14 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
       <h3 className="font-bold text-slate-900">مركز أعمال الوكلاء</h3>
       <button type="button" className={control} disabled={busy} onClick={() => { select(selected); setRefresh(n => n + 1); }}>تحديث السجل</button>
     </div>
-    <p className="text-xs leading-5 text-slate-600">خطة خاصة بحسابك. تكلفة التنسيق ٠ ولا تُرسل أي بيانات تلقائيًا. استخدام النموذج اختياري من المحادثة ويخضع لميزانيتها المستقلة.</p>
+    <p className="text-xs leading-5 text-slate-600">خطة خاصة بحسابك. تكلفة التنسيق ٠ ولا تُرسل أي بيانات تلقائيًا. الاقتراح المحلي اختياري ويُحتسب ضمن حصتك. يتوقف العمل عند كل مرحلة لاعتمادك.</p>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {busy && <p role="status" className="text-sm">جارٍ تحديث سجل الأعمال…</p>}
+    {status && <p role="alert" className="text-sm">{status}</p>}
+    {draftOutput !== null && <div>
+      <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{draftOutput || 'يجري إعداد الاقتراح…'}</p>
+      <button type="button" className={control} onClick={() => request.current?.abort()}>إيقاف التوليد</button>
+    </div>}
+    {busy && draftOutput === null && <p role="status"  className="text-sm">جارٍ تحديث سجل الأعمال…</p>}
     <fieldset disabled={disabled || busy} className="grid min-w-0 gap-3">
       {runs.length > 0 && <label className="grid min-w-0 gap-1 text-sm">المهام المحفوظة
         <select className={field} value={selected} onChange={event => select(event.target.value)}>
@@ -174,6 +228,12 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
           {run.agents.map((agent, index) => <li key={agent} className="rounded-lg border border-slate-200 p-2">
             <strong>{index + 1}. {getAiWorkspaceAgentProfile(agent)?.label}</strong>
             {index < run.index ? ' · معتمدة' : index === run.index && run.phase !== 'cancelled' ? ' · الحالية' : ''}
+            {run.generations?.filter(item => item.agent === agent).map(item => (
+              <p key={item.id} className="text-xs leading-6">
+                <bdi>{item.model}</bdi> · {item.state === 'complete' ? 'اكتمل التوليد' : item.state === 'interrupted' ? 'توقف التوليد' : 'طلب قيد التحقق'}
+                {item.tokens !== undefined && ' · ' + item.tokens + ' رمزًا'} · محلي دون رسوم مزوّد
+              </p>
+            ))}
             {run.attempts.filter(item => item.agent === agent).map((item, i) =>
               <div key={item.submittedAt + '-' + i} className="mt-2 border-t border-slate-200 pt-2">
                 <p className="text-xs">{attemptLabels[item.status]} · {new Date(item.reviewedAt ?? item.submittedAt).toLocaleString('ar')}</p>
@@ -183,6 +243,17 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         </ol>
         {profile && run.phase === 'active' && !run.paused && <>
           <p className="text-sm">{profile.label} · المحاولة {attempts + 1} من {run.attemptLimit}</p>
+          {localModels.length > 0 && !text && (run.generations?.filter(item => item.agent === profile.id).length ?? 0) < run.attemptLimit &&
+            <details key={profile.id} className="text-sm leading-6">
+              <summary className="cursor-pointer font-bold">إعداد اقتراح محلي للمرحلة</summary>
+              <p className="my-2 max-h-44 overflow-y-auto whitespace-pre-wrap break-words" dir="auto">{stagePrompt(run)}</p>
+              <label>النموذج المحلي
+                <select className={field} value={model} onChange={event => setModel(event.target.value)}>
+                  {localModels.map(value => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+              <button type="button" className={primary + ' mt-2'} disabled={!model} onClick={() => void generateStage()}>توليد مخرج للمراجعة</button>
+            </details>}
           {suggestion && <p className="text-sm">{suggestion}</p>}
           {onPrompt && <button type="button" className={control} onClick={() => onPrompt(profile, suggestion ?? profile.starterPrompts[0]!)}>
             نسخ طلب الدور وفتح المحادثة</button>}
