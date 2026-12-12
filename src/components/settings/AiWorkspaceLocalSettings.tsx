@@ -18,8 +18,8 @@ type Snapshot = z.infer<typeof snapshotSchema>;
 type Draft = { enabled: boolean; modelsText: string; defaultModel: string };
 const checkResultSchema = z.strictObject({ model: z.string(), status: z.literal('available'), checkedAt: z.iso.datetime() });
 type CheckResult = z.infer<typeof checkResultSchema>;
-const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
-const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60';
+const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600';
+const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60';
 const initialDraft = (): Draft => ({ enabled: false, modelsText: '', defaultModel: '' });
 const makeDraft = (policy: LocalWorkspacePolicyValues): Draft => ({
   enabled: policy.enabled, modelsText: policy.allowedModels.join('\n'), defaultModel: policy.defaultModel ?? '',
@@ -161,7 +161,7 @@ export function AiWorkspaceLocalModelCheck({ models, model, disabled, busy, erro
   models: readonly string[]; model: string; disabled: boolean; busy: boolean; error: string; result: CheckResult | null;
   onModelChange: (model: string) => void; onCheck: () => void;
 }) {
-  return <section aria-label="فحص نموذج Ollama محلي" className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+  return <section aria-label="فحص نموذج Ollama محلي" className="grid gap-2 border-t border-slate-200 pt-3">
     <div><h3 className="text-sm font-bold text-slate-900">فحص نموذج محلي</h3>
       <p className="mt-1 text-xs leading-5 text-slate-600">يفحص وجود النموذج المحلي فقط؛ لا يرسل نصًا ولا يبدأ توليدًا.</p></div>
     <div className="flex flex-wrap items-end gap-2">
