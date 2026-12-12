@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type request from 'supertest';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
+import { defaultWorkspaceCapabilities } from '../../src/shared/aiWorkspaceLocalSettings';
 import { agentRun, stagePrompt } from '../../src/shared/aiWorkspaceAgentRuns';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -89,6 +90,12 @@ it('rejects unknown commands, duplicate roles and attempts to bypass account sco
   await transition(input.id, 1, 'confirm').expect(200);
   await other.post(base + '/' + input.id).set(headers).send({ revision: 2, action: 'approve' }).expect(404);
   expect((await other.get(base)).text).not.toContain(task);
+  server.db.transaction(() => server.db.setMeta('integrations.aiWorkspace.localPolicy.v1', JSON.stringify({
+    revision: randomUUID(), values: { enabled: true, allowedModels: ['qwen3:8b'], defaultModel: 'qwen3:8b',
+      capabilities: { ...defaultWorkspaceCapabilities, agents: false } },
+  })));
+  await create(plan()).expect(403);
+  await transition(input.id, 2, 'submit', output).expect(403);
   policy(false);
   await owner.get(base).expect(403);
   await transition(input.id, 2, 'submit', output).expect(403);

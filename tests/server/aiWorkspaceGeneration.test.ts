@@ -4,6 +4,9 @@ import request from 'supertest';
 import { afterAll, expect, it, vi } from 'vitest';
 import { sessionMiddleware } from '../../src/server/auth';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
+import { workspaceSystemPolicy } from '../../src/server/aiWorkspace/localContext';
+import { aiWorkspaceLocalSettingsRouter } from '../../src/server/aiWorkspace/localSettings';
+import { defaultWorkspaceCapabilities, type WorkspaceGenerationCapabilities } from '../../src/shared/aiWorkspaceLocalSettings';
 import { stagePrompt } from '../../src/shared/aiWorkspaceAgentRuns';
 import { aiWorkspaceAgentRunsRouter } from '../../src/server/aiWorkspace/agentRuns';
 import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
@@ -523,6 +526,119 @@ it('uses only the independently approved instruction at the editorial model boun
     const audit = db.listCollection('auditLogs').map(row => row.d).filter(row => row.targetId === prompt.key);
     expect(audit.filter(item => item.actionType === 'AI_STUDIO_PROMPT_REJECTED')).toMatchObject([{ userId: 'usr-2' }]);
     expect(JSON.stringify(audit)).not.toContain(rejected.body);
+  } finally { server.close(); }
+});
+
+it('enforces the same admin capability choices at local dispatch and reviewed external dispatch', async () => {
+  const server = await createTestServer();
+  const { db, config } = server;
+  try {
+    enableWorkspaceModule(server);
+    stationUser(server, 'usr-2', 'gaza');
+    config.aiUsage.dailyRequests = 100;
+    config.aiUsage.roleLimits = {};
+    config.openai.apiKey = 'synthetic-fixture';
+    const app = express();
+    app.use(express.json(), sessionMiddleware(db, config));
+    app.use(aiWorkspaceLocalSettingsRouter(db, { serviceCloudDisabled: () => true }));
+    const local: string[][] = [];
+    const remote: string[][] = [];
+    app.use(base, aiWorkspaceGenerationRouter(db, config, {
+      cloudDisabled: () => true,
+      transport: () => ({
+        destination: 'http://127.0.0.1:11434/api/chat' as const,
+        checkModel: async () => { throw new Error('Unexpected model lookup'); },
+        async *stream(input): AsyncGenerator<LocalChatEvent> {
+          input.beforeChat?.();
+          local.push(input.messages.map(item => item.content));
+          yield { type: 'delta', sequence: 0, text: 'رد محلي معزول' };
+          yield { type: 'usage', promptEvalCount: 12, evalCount: 4, elapsedMs: 1 };
+          yield { type: 'done', finishReason: 'stop' };
+        },
+      }),
+      remoteTransport: async input => {
+        remote.push(input.messages.map(item => item.content));
+        input.onText('رد خارجي معزول');
+        input.observe({ usage: { input: 10, output: 3, total: 13 }, cost: { kind: 'unknown' }, latencyMs: 1 });
+      },
+    }));
+    app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (error instanceof BusinessWriteError) { res.status(error.status).json({ code: error.code }); return; }
+      next(error);
+    });
+    const editorCookie = await loginCookie(server, 'editor@akhbar.tv');
+    const adminCookie = await loginCookie(server, 'admin@akhbar.tv');
+    const admin = actor(app, adminCookie);
+    const chat = actor(app, editorCookie);
+    const editor = actor(server.app, editorCookie);
+    const settings = '/api/v1/admin/ai/workspace-local-settings';
+    const route = { provider: 'openai', model: 'test-alpha' };
+    const configure = async (capabilities?: WorkspaceGenerationCapabilities, allowContext = true) => {
+      const expectedVersion = (await admin.get(settings).expect(200)).body.data.version;
+      const values = { enabled: true, allowedModels: [model], defaultModel: model, capabilities, remote: { routes: [route], allowContext } };
+      return (await admin.put(settings).send({ expectedVersion, values }).expect(200)).body.data.policy;
+    };
+    await configure();
+    expect((await chat.get(base + '/generation')).body.data.capabilities).toEqual(defaultWorkspaceCapabilities);
+    const project = await editor.post(base + '/projects').send({ requestId: randomUUID(), title: 'مراجعة', scope: 'SHARED' }).expect(201);
+    const projectPath = base + '/projects/' + project.body.data.id;
+    const directive = 'تعليمة المشروع المحددة للاختبار';
+    const memory = 'مرجع الحلقة المحدد للاختبار';
+    await editor.put(projectPath + '/instructions').send({ version: 0, text: directive }).expect(200);
+    await editor.post(projectPath + '/memory').send({ version: 0, key: 'مرجع', text: memory }).expect(201);
+    const query = '?project=' + project.body.data.id;
+    const thread = await editor.post(base + '/threads' + query).send({ requestId: randomUUID(), title: 'مراجعة الخيارات' }).expect(201);
+    const path = base + '/threads/' + thread.body.data.id;
+    const send = path + '/generate' + query;
+    const review = path + '/review' + query;
+    const disclosure = { includeHistory: false, includeInstructions: true };
+    const text = 'رسالة سابقة للاختبار';
+    await chat.post(send).send({ requestKey: requestKey(), model, text, useProjectMemory: true }).expect(200);
+    expect(local[0][0]).toContain(directive);
+    expect(local[0][0]).toContain(memory);
+    const draft = { requestKey: requestKey(), ...route, text: 'اقترح عنوانًا', disclosure, useProjectMemory: true };
+    const initial = (await chat.post(review).send({ ...draft, disclosure: { ...disclosure, includeHistory: true } }).expect(200)).body.data;
+    expect(initial.messages[0].content).toContain(directive);
+    expect(initial.messages[1].content).toBe(text);
+
+    const blocked = { history: false, personalMemory: false, sharedMemory: false, projectMemory: false,
+      agents: false, evidence: false, editorialInstructions: false };
+    await configure(blocked);
+    expect((await configure()).capabilities).toEqual(blocked); // Legacy client must not undo the restrictions.
+    expect((await chat.get(base + '/generation')).body.data).toMatchObject({ capabilities: blocked, allowedAgentIds: [], remoteContext: true });
+    const denial = { code: 'AI_WORKSPACE_CAPABILITY_DISABLED' };
+    for (const selection of [{ useMemory: true }, { useSharedMemory: true }, { useProjectMemory: true },
+      { agent: 'editor' }, { evidence: [{ kind: 'news', id: 'item-1', version: 1 }] }, { editorialDomain: 'news' }]) {
+      const input = { requestKey: requestKey(), text: 'طلب غير مسموح', ...selection };
+      await chat.post(send).send({ ...input, model }).expect(403, denial);
+      await chat.post(review).send({ ...input, ...route, disclosure }).expect(403, denial);
+      await chat.post(send).send({ ...input, ...route, disclosure }).expect(403, denial);
+    }
+    await chat.post(base + '/temporary/generate').send({ model, text, requestKey: requestKey(),
+      temporaryHistory: [{ role: 'user', text }] }).expect(403, denial);
+    await chat.post(review).send({ ...draft, useProjectMemory: false, disclosure: { ...disclosure, includeHistory: true } }).expect(403, denial);
+    expect(local).toHaveLength(1);
+    expect(remote).toHaveLength(0);
+    await chat.post(send).send({ requestKey: requestKey(), model, text: draft.text }).expect(200);
+    expect(local[1]).toEqual([workspaceSystemPolicy, draft.text]);
+    const filtered = (await chat.post(review).send({ ...draft, useProjectMemory: false }).expect(200)).body.data;
+    expect(filtered.messages.map((item: { content: string }) => item.content)).toEqual(local[1]);
+
+    await configure({ ...blocked, projectMemory: true });
+    const preview = (await chat.post(review).send(draft).expect(200)).body.data;
+    expect(preview.messages).toHaveLength(2);
+    expect(preview.messages[0].content).toContain(memory);
+    expect(preview.messages[0].content).not.toContain(directive);
+    const confirm = (confirmation: string) => chat.post(send).send({ ...draft, disclosure: { ...disclosure, confirmation } });
+    await configure({ ...blocked, projectMemory: true, agents: true });
+    await confirm(preview.confirmation).expect(409);
+    expect(remote).toHaveLength(0);
+    const fresh = (await chat.post(review).send(draft).expect(200)).body.data;
+    expect(parseEvents(await confirm(fresh.confirmation).expect(200)).at(-1)?.type).toBe('complete');
+    expect(remote).toEqual([fresh.messages.map((item: { content: string }) => item.content)]);
+    await configure(defaultWorkspaceCapabilities, false);
+    await chat.post(review).send({ ...draft, requestKey: requestKey() }).expect(403);
+    expect(remote).toHaveLength(1);
   } finally { server.close(); }
 });
 

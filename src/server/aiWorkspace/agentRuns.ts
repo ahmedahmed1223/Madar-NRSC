@@ -169,7 +169,7 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     const { actor, scope } = workspaceActorScope(db, req, write);
     const policy = readLocalWorkspacePolicy(db, write);
     const service = effectiveAiServiceConfig(db, config, write);
-    if (!localWorkspaceServiceCloudDisabled() || !policy.enabled || !policy.allowedModels.length ||
+    if (!localWorkspaceServiceCloudDisabled() || !policy.enabled || policy.capabilities?.agents === false || !policy.allowedModels.length ||
         !service.generationEnabled || !service.config.aiProviderEnabled.ollama) throw forbidden();
     const allowed = new Set(permittedWorkspaceAgents(actor).map(profile => profile.id));
     const visible = (plan: Pick<AgentRun, 'agents'>) => plan.agents.every(id => allowed.has(id));
