@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { createSearchPrechecks, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
+import { createSearchIngress, createSearchPrechecks, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
 import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
 
 const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1', stationId: 'gaza' };
@@ -89,6 +89,33 @@ it('restarts a discarded proof when a commit advances between reads without rele
     { kind: 'complete', hits: [] });
 });
 
+
+it('defers raw search requests while allowing a sync to enter first with bounded backlog', async () => {
+  const gate = createTaskSearchSaveGate();
+  const ingress = createSearchIngress(gate, 500);
+  const seen: string[] = [];
+  const request = () => ({ method: 'POST', url: '/api/v1/data/task-launcher-search', aborted: false });
+  const readers = Array.from({length: 51}, request);
+  const response = {destroyed: false};
+  const entered = new Promise<void>(resolve => {
+    for (const reader of readers) {
+      ingress.schedule(reader, response, () => {
+        const state = ingress.take(reader)!;
+        seen.push(state.busy ? 'busy' : 'read');
+        if (seen.length === 51) resolve();
+      });
+    }
+  });
+  const finish = gate.startWrite();
+  readers[0].aborted = true;
+  ingress.schedule({...request(),url:'/api/v1/data/sync'}, response, () => seen.push('save'));
+  await gate.yieldAdmission();
+  assert.deepEqual(seen,['busy','save']);
+  finish();
+  await entered;
+  assert.equal(seen.filter(value => value === 'read').length,49);
+  assert.equal(ingress.take(readers[1]), undefined);
+});
 
 it('gives a pending save priority without giving an expired search permission to proceed', async () => {
   const gate = createTaskSearchSaveGate();

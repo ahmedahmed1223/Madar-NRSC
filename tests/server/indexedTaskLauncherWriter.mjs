@@ -1,4 +1,12 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
+
+// There is one outstanding save per writer. Observe the client transport
+// boundary without changing its fetch order, connection pool, or timing.
+let sentAt;
+channel('undici:client:sendHeaders').subscribe(({request}) => {
+  if (request.method === 'POST' && request.path === '/api/v1/data/sync') sentAt = performance.now();
+});
 import { parentPort, workerData } from 'node:worker_threads';
 
 // The optional second trial uses its own event loop and HTTP connection pool.
@@ -28,5 +36,6 @@ export async function timedSave(url, writer, phase, index) {
   assert.equal(res.status, 200, 'Save rejected in ' + phase + ' at round ' + index + ' (HTTP ' + res.status + ', ' + (body.code || 'unknown') + ')');
   assert.equal(body.results[0].ok, true);
   const end = performance.now();
-  return { phase, start, end };
+  assert.ok(sentAt >= start && sentAt <= end, 'Expected a matching save dispatch');
+  return { phase, start, sentAt, end };
 }

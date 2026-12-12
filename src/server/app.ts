@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
 import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
-import { createIndexedTaskLauncherReader, createTaskSearchSaveGate, queueIndexedTaskLauncherReads, createSearchPrechecks } from './indexedTaskLauncherReader';
+import { createIndexedTaskLauncherReader, createSearchIngress, createTaskSearchSaveGate, queueIndexedTaskLauncherReads, createSearchPrechecks } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -218,22 +218,30 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
     ? createTaskSearchSaveGate() : undefined;
   const prechecks = searchSaveGate && createSearchPrechecks();
   if (searchSaveGate && !options?.nativeTaskLauncherFixture) {
-    // Let a foreground write reach the server before setting up the entire read burst.
-    // Every request still traverses headers, logging, throttling and authorization.
-    let waiting = 0;
-    app.post('/api/v1/data/task-launcher-search', async (req, res, next) => {
-      const deadline = performance.now() + TASK_LAUNCHER_BUDGET_MS;
-      res.locals.searchDeadline = deadline;
-      if (waiting >= 50) {
-        res.locals.searchBusy = true;
+    const ingress = createSearchIngress(searchSaveGate, TASK_LAUNCHER_BUDGET_MS);
+    // Keep the Express listener and its error handling. Route only the
+    // experimental HTTP listener through admission before Express setup.
+    const listen = app.listen;
+    app.listen = (...args: unknown[]) => {
+      const server: import('node:http').Server = Reflect.apply(listen, app, args);
+      server.off('request', app);
+      server.on('request', (req, res) => ingress.schedule(req, res, () => app(req, res)));
+      return server;
+    };
+    app.post('/api/v1/data/task-launcher-search', (req, res, next) => {
+      const arrival = ingress.take(req);
+      if (arrival) {
+        res.locals.searchDeadline = arrival.deadline;
+        res.locals.searchBusy = arrival.busy;
         return next();
       }
-      waiting++;
-      try {
-        if (!await searchSaveGate.yieldBurst(deadline) || performance.now() >= deadline)
-          res.locals.searchBusy = true;
-      } finally { waiting--; }
-      if (!req.aborted && !res.destroyed) next();
+      // Direct dispatch, e.g. the same app mounted behind another router.
+      ingress.schedule(req, res, () => {
+        const state = ingress.take(req);
+        res.locals.searchDeadline = state?.deadline ?? performance.now() + TASK_LAUNCHER_BUDGET_MS;
+        res.locals.searchBusy = state?.busy;
+        next();
+      });
     });
   }
   app.use(securityHeaders(config));

@@ -71,7 +71,7 @@ export function createTaskSearchSaveGate() {
         setTimeout(() => {
           admissionWindow = undefined;
           resolve();
-        }, 8);
+        }, 16);
       });
       return admissionWindow;
     },
@@ -107,6 +107,42 @@ export function createTaskSearchSaveGate() {
         });
       }
       return !idle && !signal?.aborted && performance.now() < deadlineAt;
+    },
+  };
+}
+
+// Keep a burst of search sockets off the Express stack until a simultaneous
+// save can enter. No body, cookie, or authorization data is read at this layer.
+// The original arrival time remains the start of the route's absolute budget.
+export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSaveGate>, budgetMs: number) {
+  type Arrival = { method?: string; url?: string; aborted: boolean };
+  const arrivals = new WeakMap<Arrival, {deadline: number; busy: boolean}>();
+  let waiting = 0;
+  return {
+    schedule(req: Arrival, res: {destroyed: boolean}, dispatch: () => void) {
+      if (req.method !== 'POST' || !/^\/api\/v1\/data\/task-launcher-search\/?(?:\?|$)/i.test(req.url ?? '')) {
+        dispatch();
+        return;
+      }
+      const deadline = performance.now() + budgetMs;
+      if (waiting >= 50) {
+        arrivals.set(req, {deadline, busy: true});
+        dispatch();
+        return;
+      }
+      waiting++;
+      const resume = (ready: boolean) => {
+        waiting--;
+        if (req.aborted || res.destroyed) return;
+        arrivals.set(req, {deadline, busy: !ready || performance.now() >= deadline});
+        dispatch();
+      };
+      void gate.yieldBurst(deadline).then(resume, () => resume(false));
+    },
+    take(req: Arrival) {
+      const state = arrivals.get(req);
+      arrivals.delete(req);
+      return state;
     },
   };
 }

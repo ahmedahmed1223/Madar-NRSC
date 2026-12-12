@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Client } from 'pg';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 
-export type SaveStamp = { phase: string; start: number; end: number };
+export type SaveStamp = { phase: string; start: number; sentAt: number; end: number };
 const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(samples.length * .95)-1];
 
 // One outstanding write per phase in the isolated driver. Use the process-wide
@@ -25,12 +25,14 @@ export function measureSaveIngress() {
       const pairs = stamps.map((stamp, i) => {
         const {start,end} = times[i];
         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
-        return {phase: stamp.phase, before: start-stamp.start, server: end-start, finishOffset: stamp.end-end};
+        return {phase: stamp.phase, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
+          transit: start-stamp.sentAt, server: end-start, finishOffset: stamp.end-end};
       });
       return Object.fromEntries(['save-only','incumbent','indexed','separate-control','separate-mixed'].map(phase => {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
         return [phase, {n: records.length, beforeRequestP95: p95(records.map(s=>s.before)),
+          clientDispatchP95: p95(records.map(s=>s.dispatch)), dispatchToIngressP95: p95(records.map(s=>s.transit)),
           serverP95: p95(records.map(s=>s.server)), clientEndMinusFinishP95: p95(records.map(s=>s.finishOffset))}];
       }));
     },
