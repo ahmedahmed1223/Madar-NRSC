@@ -92,7 +92,7 @@ export function EditorialPublishingSettings() {
     }
   };
 
-  return <section className="min-w-0 bg-white border border-slate-200 rounded-xl p-3 sm:p-5 space-y-4" aria-labelledby="editorial-stylebook-settings">
+  return <section className="min-w-0 bg-white border border-slate-200 rounded-xl p-3 sm:p-4 space-y-4" aria-labelledby="editorial-stylebook-settings">
     <header className="space-y-1">
       <h2 id="editorial-stylebook-settings" className="font-bold text-slate-900">دليل الأسلوب والنشر الرقمي</h2>
       <p className="max-w-3xl text-sm leading-relaxed text-slate-700">بعد الحفظ تظهر القواعد للمحررين في جميع المحطات. يختار المحرر ما يطبّقه في الخبر.</p>
@@ -160,7 +160,7 @@ export function EditorialPublishingSettings() {
       </fieldset>
     </fieldset>
     </SettingsChangeReview>
-    <FormSaveBar className="max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
+    <FormSaveBar className="workspace-actions max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
       <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
       <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : settingsLabel}
       </button>

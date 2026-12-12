@@ -16,8 +16,8 @@ export function TaskFilterToolbar({ searchQuery, onSearch, unified, sort, onSort
   const search = useRef<HTMLInputElement>(null);
   const panelId = useId();
   const dismiss = () => { setExpanded(false); filters.current?.focus(); };
-  return <div className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+  return <div className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-2.5">
+    <div className="workspace-actions task-quick-filters flex min-w-0 flex-wrap items-center gap-2">
       <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-56">
         <Search size={17} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" />
         <input ref={search} id="tasks-search-input" type="search" aria-label={unified ? 'بحث في عملي الموحّد' : 'بحث في المهام'} value={searchQuery}

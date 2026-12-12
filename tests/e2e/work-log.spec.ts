@@ -142,6 +142,9 @@ test('a manager records an achievement using the employee department form', asyn
     const row = manager.page.getByRole('group', { name: 'إنجاز 1', exact: true });
     await row.locator('input[required]').first().fill('مادة موثّقة بالنيابة');
     await row.getByLabel('ملخص الإنجاز *', { exact: true }).fill('إنجاز وثّقه مدير القسم');
+    // Searching for another employee inside the toolbar must not submit this batch.
+    await manager.page.getByRole('searchbox', { name: 'ابحث عن موظف' }).press('Enter');
+    await expect(row.getByLabel('ملخص الإنجاز *', { exact: true })).toHaveValue('إنجاز وثّقه مدير القسم');
     await manager.page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
     await expect(manager.page.getByRole('status').filter({ hasText: 'حُفظت دفعة الإنجازات للموظف' })).toBeVisible();
     await employee.page.reload();

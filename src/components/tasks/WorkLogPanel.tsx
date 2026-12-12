@@ -1,6 +1,7 @@
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { Plus } from 'lucide-react';
+import { AR, countLabel } from '../../shared/arabicPlural';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { assignedWorkOnly } from '../../shared/assignedWork';
@@ -216,7 +217,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     setEntries(items => items.map((item, i) => i === index ? entry : item));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (busy || switching || !isOnline || (delegated && !recipient)) return;
+    if (busy || switching || !isOnline || !entries.length || !configuration || (delegated && !recipient)) return;
     const draft = entries.map(({ templateId, source, values }) => {
       const fields = templates.find(template => template.id === templateId)?.fields ?? [];
       return { templateId, source, values: Object.fromEntries(fields.flatMap(field => {
@@ -374,18 +375,25 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <Plus size={16} aria-hidden="true" />إضافة مهمة
       </button> : undefined} />;
 
-  return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
-    <header className="flex flex-wrap items-center justify-between gap-2">
-      <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+  const addAchievement = <button ref={addEntryButton} type="button" className={(entries.length ? button : 'rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
+          disabled={busy || switching || entries.length >= 50 || !templates.length}
+          onClick={() => {
+            const key = ++entryKey.current;
+            setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
+            requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
+          }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>;
+  return <section dir="rtl" className="grid min-w-0 gap-3 text-sm" aria-labelledby="work-log-title">
+    <header className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">
+      <h1 id="work-log-title" className="me-auto text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
       {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis"
         className={button + ' inline-flex min-h-11 items-center text-blue-800'}>الرسوم البيانية والتقرير</a>}
+      {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
+        canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
+        canReturn={can('workLog.return_child')} online={isOnline} />}
       {!reportOnly && onOpenOffline && <button type="button" className={button + ' min-h-11'} onClick={onOpenOffline}>سجل العمل دون اتصال</button>}
       {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
-    {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
-      canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
-      canReturn={can('workLog.return_child')} online={isOnline} />}
     {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
         <span>{error || loadError}</span>
@@ -408,21 +416,6 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"
       active={tab} change={setTab}>
       {tab === 'primary' ? <>
-    {!reportOnly && canDelegate && <section aria-label="صاحب الإنجاز" className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-bold">صاحب الإنجاز</h2>
-        <div role="group" aria-label="صاحب الإنجاز" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
-          <button type="button" aria-pressed={!delegated} disabled={busy || switching}
-            className={'min-h-11 rounded-lg px-3 font-semibold ' + (!delegated ? 'bg-white text-blue-800' : 'text-slate-700')}
-            onClick={() => { if (delegated) void changeBeneficiary(); }}>إنجاز لي</button>
-          <button type="button" aria-pressed={delegated} disabled={busy || switching}
-            className={'min-h-11 rounded-lg px-3 font-semibold ' + (delegated ? 'bg-white text-blue-800' : 'text-slate-700')}
-            onClick={() => { if (!delegated) void changeBeneficiary(); }}>إنجاز لموظف</button>
-        </div>
-      </div>
-      {delegated && <WorkLogRecipientPicker selected={recipient?.employee ?? null} disabled={busy || switching}
-        onSelect={employee => void changeBeneficiary(employee)} />}
-    </section>}
     {!reportOnly && !delegated && data && !configuration && (
       <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
         <div className="space-y-1">
@@ -438,26 +431,46 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </div>
       </div>
     )}
-    {!reportOnly && configuration && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="record-achievement" className="text-base font-bold">تسجيل إنجاز جديد</h2>
-        {recipient && <p className="rounded-lg bg-blue-50 px-3 py-1 font-semibold text-blue-800">تُسجّل لـ {recipient.employee.name}</p>}
+    {(canDelegate || configuration) && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid min-w-0 gap-3">
+      <h2 id="record-achievement" className={entries.length ? 'text-base font-bold' : 'sr-only'}>تسجيل إنجاز جديد</h2>
+      <div className="workspace-actions flex min-w-0 flex-wrap items-end gap-x-6 gap-y-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+        {canDelegate && <section aria-label="صاحب الإنجاز" className="grid min-w-0 gap-1">
+          <h3 className="font-semibold">صاحب الإنجاز</h3>
+          <div role="group" aria-label="صاحب الإنجاز" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+            <button type="button" aria-pressed={!delegated} disabled={busy || switching}
+              className={'min-h-11 rounded-md px-3 font-semibold ' + (!delegated ? 'bg-white text-blue-800' : 'text-slate-700')}
+              onClick={() => { if (delegated) void changeBeneficiary(); }}>إنجاز لي</button>
+            <button type="button" aria-pressed={delegated} disabled={busy || switching}
+              className={'min-h-11 rounded-md px-3 font-semibold ' + (delegated ? 'bg-white text-blue-800' : 'text-slate-700')}
+              onClick={() => { if (!delegated) void changeBeneficiary(); }}>إنجاز لموظف</button>
+          </div>
+        </section>}
+        {delegated && <div className="min-w-0 basis-full lg:basis-[26rem] lg:grow">
+          <WorkLogRecipientPicker selected={recipient?.employee ?? null} disabled={busy || switching}
+            onSelect={employee => void changeBeneficiary(employee)} />
+        </div>}
+        {configuration && <>
+          <label className="grid min-w-0 flex-1 basis-44 gap-1 font-semibold sm:max-w-[17rem]">تاريخ العمل
+            <input type="date" className={input + ' min-h-11 min-w-0 lg:pointer-fine:min-h-9'} disabled={busy || switching}
+              required value={date} onChange={event => setDate(event.target.value)} />
+          </label>
+          {!entries.length && addAchievement}
+        </>}
       </div>
+      {configuration && <>
+      <p className="text-xs leading-5 text-slate-600">{configuration.graceDays === 0
+        ? 'يمكن تسجيل الإنجاز في يوم العمل نفسه فقط.'
+        : 'يمكن تسجيل الإنجاز خلال ' + countLabel(configuration.graceDays, { ...AR.day, two: 'يومين' }) + ' من تاريخ العمل.'}</p>
+      {recipient && <p className="rounded-lg bg-blue-50 px-3 py-1 font-semibold text-blue-800">تُسجّل لـ {recipient.employee.name}</p>}
       {templates.some(template => template.profile === 'photography') && <p className="text-slate-700">
         المصور <bdi className="font-semibold">{recipient?.employee.name ?? account?.fullName}</bdi>
         {' · '}{departmentsOf(settings).find(department => department.id === configuration.departmentId)?.name}
       </p>}
       {(draftStatus.dirty || draftStatus.recovered || draftStatus.error) &&
         <fieldset disabled={busy || switching}><DraftStatus draft={draftStatus} /></fieldset>}
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="grid min-w-0 grow gap-1 font-semibold sm:w-64 sm:grow-0">تاريخ العمل
-          <input type="date" className={input} disabled={busy || switching} required value={date} onChange={event => setDate(event.target.value)} />
-        </label>
-      </div>
-      <p className="text-xs text-slate-600">مهلة التسجيل {configuration.graceDays} يوم</p>
       {entries.map((entry, index) => {
         const template = templates.find(item => item.id === entry.templateId);
-        return <fieldset key={entry.key} disabled={busy || switching} className="grid min-w-0 gap-3 rounded-lg border border-slate-200 p-3 sm:p-4">
+        return <fieldset key={entry.key} disabled={busy || switching} className="grid min-w-0 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
         <legend>إنجاز {index + 1}</legend>
         <label>نوع الإنجاز<select id={'work-log-entry-' + entry.key} className={input} value={entry.templateId}
           onChange={event => patchEntry(index, { ...entry, templateId: event.target.value, source: undefined, values: {} })}>
@@ -471,18 +484,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={source => patchEntry(index, { ...entry, source })} />}
         <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة الإنجاز</button>
       </fieldset>})}
-      <FormSaveBar draft={draftStatus} saving={busy} status={message}>
-        <button ref={addEntryButton} type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
-          disabled={busy || switching || entries.length >= 50 || !templates.length}
-          onClick={() => {
-            const key = ++entryKey.current;
-            setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
-            requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
-          }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>
+      {(entries.length > 0 || draftStatus.dirty) && <FormSaveBar draft={draftStatus} saving={busy} status={message}>
+        {entries.length > 0 && addAchievement}
         {entries.length > 0 && <button type="submit" className="min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50" disabled={busy || switching || !isOnline}>حفظ الدفعة</button>}
-        {(entries.length > 0 || draftStatus.dirty) && <button type="button" className={button} disabled={busy || switching}
-          onClick={() => void discardBatch()}>إلغاء الدفعة</button>}
-      </FormSaveBar>
+        <button type="button" className={button} disabled={busy || switching}
+          onClick={() => void discardBatch()}>إلغاء الدفعة</button>
+      </FormSaveBar>}
+      </>}
     </form>}
     {!delegated && account && isOnline && data && <DailyAchievementSummary key={account.id} />}
       </> : tab === 'history' ? <>

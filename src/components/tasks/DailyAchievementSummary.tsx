@@ -88,7 +88,7 @@ export function DailyAchievementSummary() {
   }
 
   return <section ref={panel} className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4" aria-labelledby={label}>
-    <header className="flex flex-wrap items-start justify-between gap-2">
+    <header className="workspace-actions flex flex-wrap items-start justify-between gap-2">
       <div className="grid min-w-0 gap-1">
         <h2 id={label} className="text-base font-semibold">اقتراح ملخص إنجاز اليوم</h2>
         <p className="text-xs text-slate-700">من أعمالك المؤكدة في سجل اليوم بتوقيت المحطة. يمكنك تعديل النص أو رفضه. يوثَّق قرارك فقط، ولا يُسجّل أو يُعتمد أي إنجاز.</p>
