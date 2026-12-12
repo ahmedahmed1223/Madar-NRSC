@@ -44,6 +44,11 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     await expect(local.getByRole('checkbox', { name: 'إتاحة التوليد المحلي' })).not.toBeChecked();
     await expect(local.getByText(/السياسة غير محفوظة وتبدأ معطّلة/)).toBeVisible();
 
+    const abilities = local.getByRole('group', { name: 'قدرات النماذج المحلية والخارجية' });
+    const history = abilities.getByRole('checkbox', { name: 'سجل المحادثة' });
+    await expect(abilities.getByRole('checkbox')).toHaveCount(7);
+    await expect(history).toBeChecked();
+    await history.uncheck();
     const modelNames = local.getByLabel('النماذج المحلية المسموح بها');
     const defaultModel = local.getByLabel('النموذج الافتراضي');
     await modelNames.fill('qwen3:8b\nllama3.2:3b');
@@ -51,11 +56,15 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     await expect(local.getByRole('button', { name: 'إلغاء التغييرات' })).toBeVisible();
     await local.getByRole('button', { name: 'مراجعة الحفظ' }).click();
     await expect(local.getByText('راجع التغيير قبل الحفظ')).toBeVisible();
+    await expect(history).toBeDisabled();
+    await expect(local.getByText(/^القدرات المسموح بها/)).not.toContainText('سجل المحادثة');
     await local.getByRole('button', { name: 'العودة إلى التحرير', exact: true }).click();
     await expect(local.getByText('راجع التغيير قبل الحفظ')).toHaveCount(0);
     await expect(modelNames).toHaveValue('qwen3:8b\nllama3.2:3b');
     await local.getByRole('button', { name: 'إلغاء التغييرات', exact: true }).click();
     await expect(modelNames).toHaveValue('');
+    await expect(history).toBeChecked();
+    await abilities.getByRole('checkbox', { name: 'ذاكرة العمل المشتركة' }).uncheck();
     await modelNames.fill('qwen3:8b\nllama3.2:3b');
     await defaultModel.selectOption('llama3.2:3b');
     expect((await (await page.request.get('/api/v1/admin/ai/workspace-local-settings')).json()).data.policy.allowedModels).toEqual([]);
@@ -64,6 +73,10 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     await expect(local.getByRole('status').filter({ hasText: 'حُفظت سياسة المحادثة' })).toBeVisible();
     const savedSettings = await (await page.request.get('/api/v1/admin/ai/workspace-local-settings')).json();
     expect(savedSettings.data.policy).toMatchObject({ enabled: false, allowedModels: ['qwen3:8b', 'llama3.2:3b'], defaultModel: 'llama3.2:3b' });
+
+    expect(savedSettings.data.policy.capabilities).toMatchObject({ history: true, sharedMemory: false, personalMemory: true });
+    const availability = await page.request.get('/api/v1/ai-workspace/generation');
+    expect((await availability.json()).data.capabilities).toEqual(savedSettings.data.policy.capabilities);
 
     await page.route('**/api/v1/ai-workspace/generation*', route => route.fulfill({
       status: 200,
