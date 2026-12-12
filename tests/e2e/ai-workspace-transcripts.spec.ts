@@ -97,9 +97,30 @@ test('finds Mashhad passages on demand, rechecks playback and preserves an exact
     const href = await cue.getAttribute('href');
     expect(decodeURIComponent(href!)).toBe('/media-archive/cue:' + source + ':1250:id:timed');
     expect(sent).toEqual([]);
+    if (nativeMedia) {
+      // Record the requested seek independently of Windows Media Foundation's playback clock.
+      await page.evaluate(() => {
+        const base = HTMLMediaElement.prototype;
+        const original = Object.getOwnPropertyDescriptor(base, 'currentTime')!;
+        Object.defineProperty(base, 'currentTime', {
+          ...original, set(this: HTMLMediaElement, t: number) {
+            original.set!.call(this, t);
+            if (this instanceof HTMLVideoElement) this.dataset.testSeek = String(t);
+          },
+        });
+      });
+    }
     await cue.click();
     const preview = page.getByRole('region', { name: 'معاينة مرجع التفريغ' });
     await expect(preview.getByText(material.title)).toBeVisible();
+    if (nativeMedia) {
+      const movie = preview.locator('video');
+      await expect(movie).toHaveAttribute('data-test-seek', '1.25');
+      await expect.poll(() => movie.evaluate(el => {
+        const v = el as HTMLVideoElement;
+        return v.readyState >= 2 && !v.seeking && v.paused;
+      })).toBe(true);
+    }
     await expect.poll(() => preview.locator('video').evaluate(el => {
       const video = el as HTMLVideoElement;
       return video.readyState >= 2 && !video.seeking ? video.currentTime : -1;
