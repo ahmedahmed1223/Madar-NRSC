@@ -33,7 +33,7 @@ import { stationName, stationsOf } from '../shared/stations';
 import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles } from 'lucide-react';
+import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles, ChevronDown } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -46,6 +46,7 @@ import { transitionDenial, isBreakingLive, isQualityPassed, activeReviewClaim } 
 import { isLockActive, EditLock } from '../shared/collections';
 
 interface NewsListViewProps {
+  trashLink?: React.ReactNode;
   newsList: NewsItem[];
   categories?: Category[];
   sources?: NewsSource[];
@@ -85,6 +86,7 @@ const RESULT_FORMS = { one: 'نتيجة واحدة', two: 'نتيجتان', few:
 export const NewsListView: React.FC<NewsListViewProps> = (props) => <NewsListContent key={`${props.currentUser.id}:${props.initialTab || 'ALL'}`} {...props} />;
 
 const NewsListContent: React.FC<NewsListViewProps> = ({
+  trashLink,
   newsList = [],
   categories = [],
   sources = [],
@@ -130,6 +132,16 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const [fromDate, setFromDate] = useState(() => textValue('fromDate'));
   const [toDate, setToDate] = useState(() => textValue('toDate'));
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const closeMoreOnEscape = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !moreOpen || !event.currentTarget.contains(event.target as Node)) return;
+    // A nested dialog owns Escape and restores focus to its trigger inside this group.
+    if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"], dialog')) return;
+    event.stopPropagation();
+    setMoreOpen(false);
+    moreButton.current?.focus();
+  };
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkResult, setBulkResult] = useState<{ done: number; failures: { id: string; title: string; reason: string }[]; action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE' } | null>(null);
@@ -424,8 +436,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   return (
     <div className="space-y-2 sm:space-y-4">
       {/* Top Header */}
-      <div className="workspace-heading">
-        <div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1">
           <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
             {initialTab === 'BREAKING' ? 'العاجل' : 'الأخبار'}
           </h1>
@@ -436,9 +448,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="workspace-actions order-last flex min-w-0 basis-full gap-2 empty:hidden sm:order-none sm:basis-auto">
           {initialTab !== 'BREAKING' && RbacService.canOpenScreen(currentUser, 'news-preparation') && (
-            <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-slate-50">
+            <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-blue-700 hover:bg-slate-50 sm:flex-none sm:px-3 sm:text-sm">
               <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للأخبار
             </button>
           )}
@@ -446,12 +458,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             type="button"
             data-tour="news-create"
             onClick={onCreateNews}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs whitespace-nowrap"
+            className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 text-xs font-bold text-white hover:bg-blue-700 sm:flex-none sm:px-3 sm:text-sm"
           >
             <Plus className="w-4 h-4" />
             إنشاء خبر جديد
           </button>}
         </div>
+        {trashLink}
       </div>
 
       <NewsArchiveModal
@@ -490,11 +503,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
 
       {/* Filter Toolbar */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-slate-200 py-1.5 sm:py-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-y border-slate-200 py-2 sm:gap-2">
         {/* Search */}
         <div
           ref={searchBoxRef}
-          className="flex-1 min-w-[min(100%,18rem)] space-y-2"
+          className="min-w-0 basis-full space-y-2 sm:min-w-60 sm:flex-1"
           onFocus={() => setSearchFocused(true)}
           onBlur={(e) => { if (!searchBoxRef.current?.contains(e.relatedTarget as Node | null)) setSearchFocused(false); }}
         >
@@ -516,7 +529,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 }
               }}
               placeholder="بحث بالعنوان، الملخص، أو اسم المحرر..."
-              className="min-h-11 w-full ps-9 pe-12 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden"
+              className="min-h-11 w-full ps-9 pe-12 py-2 sm:pointer-fine:min-h-9 sm:pointer-fine:py-1.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden"
             />
             <span id="news-search-help" className="sr-only">اكتب كلمات البحث؛ ضع العبارة بين علامتي تنصيص للبحث عنها كما هي، وضع «-» قبل كلمة لاستبعادها. السهم للأسفل يفتح الاقتراحات.</span>
             {searchQuery && (
@@ -539,8 +552,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </div>
 
         {/* Dropdowns & Reset */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="min-h-11 inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+        <div className="workspace-actions contents">
+          <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 sm:px-3 sm:pointer-fine:min-h-9">
             <input type="checkbox" checked={onlyMine} onChange={e => setOnlyMine(e.target.checked)} className="w-4 h-4 accent-blue-600" />
             أخباري فقط
           </label>
@@ -569,27 +582,20 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
             onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
           />
-          {anyFilter && (
-            <button type="button" onClick={resetFilters} className="min-h-11 px-3 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors">
-              إعادة تعيين الفلاتر
-            </button>
-          )}
-
-          <div role="status" aria-live="polite" className="text-xs tabular-nums text-slate-600 px-2 py-1">
-            {countLabel(filteredNews.length, RESULT_FORMS)}
-          </div>
-          {selectedCategory !== 'ALL' && !categories.some(category => category.id === selectedCategory) && <button type="button" aria-label="إزالة القسم غير المتاح" onClick={() => setSelectedCategory('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />القسم المحفوظ غير متاح</button>}
-          {selectedSource !== 'ALL' && !sources.some(source => source.id === selectedSource) && <button type="button" aria-label="إزالة المصدر غير المتاح" onClick={() => setSelectedSource('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />المصدر المحفوظ غير متاح</button>}
-          {authorId !== 'ALL' && !newsList.some(item => item.authorId === authorId) && <button type="button" aria-label="إزالة الكاتب غير المتاح" onClick={() => setAuthorId('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />الكاتب المحفوظ غير متاح</button>}
-          {correction && filteredNews.length > 0 && <DidYouMean suggestion={correction} onPick={applySearch} className="px-2" />}
-
-        </div>
-      </div>
-
-      <ListViewSharing kind="news" current={currentSavedView} onApply={applySavedView} />
-      <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
-        <SavedNewsFilters key={currentUser.id} userId={currentUser.id} definition={currentSavedView} onApply={applySavedView} />
+          <button
+            type="button"
+            ref={moreButton}
+            aria-expanded={moreOpen}
+            aria-controls="news-more-actions"
+            onClick={() => setMoreOpen(open => !open)}
+            onKeyDown={closeMoreOnEscape}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 aria-expanded:border-blue-300 aria-expanded:bg-blue-50 aria-expanded:text-blue-800 sm:px-3"
+          >
+            المزيد
+            <ChevronDown aria-hidden="true" size={15} className={moreOpen ? 'rotate-180' : ''} />
+          </button>
           <ExportMenu
+            className={moreOpen ? 'max-sm:order-1' : 'max-sm:hidden!'}
             items={[
               {
                 id: 'list',
@@ -599,14 +605,38 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               },
             ]}
           />
-          <button
-            type="button"
-            onClick={() => setIsArchiveOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all whitespace-nowrap"
-          >
-            <Archive className="w-4 h-4" />
-            الأرشيف القديم
-          </button>
+          {anyFilter && (
+            <button type="button" onClick={resetFilters} className="min-h-11 px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors">
+              إعادة تعيين الفلاتر
+            </button>
+          )}
+
+          <div role="status" aria-live="polite" className="ms-auto whitespace-nowrap py-1 text-xs tabular-nums text-slate-600 sm:px-1">
+            {countLabel(filteredNews.length, RESULT_FORMS)}
+          </div>
+          {selectedCategory !== 'ALL' && !categories.some(category => category.id === selectedCategory) && <button type="button" aria-label="إزالة القسم غير المتاح" onClick={() => setSelectedCategory('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />القسم المحفوظ غير متاح</button>}
+          {selectedSource !== 'ALL' && !sources.some(source => source.id === selectedSource) && <button type="button" aria-label="إزالة المصدر غير المتاح" onClick={() => setSelectedSource('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />المصدر المحفوظ غير متاح</button>}
+          {authorId !== 'ALL' && !newsList.some(item => item.authorId === authorId) && <button type="button" aria-label="إزالة الكاتب غير المتاح" onClick={() => setAuthorId('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />الكاتب المحفوظ غير متاح</button>}
+          {correction && filteredNews.length > 0 && <DidYouMean suggestion={correction} onPick={applySearch} className="px-2" />}
+
+        </div>
+        <div
+          id="news-more-actions"
+          onKeyDown={closeMoreOnEscape}
+          className={moreOpen ? "workspace-actions order-2 flex min-w-0 basis-full flex-wrap items-center gap-2" : "contents"}
+        >
+          {/* Shared links still need an explicit accept/dismiss prompt when the toolbar is collapsed. */}
+          <ListViewSharing kind="news" current={currentSavedView} onApply={applySavedView} canCopy={moreOpen} />
+          <div className={moreOpen ? 'min-w-0 max-sm:w-full' : 'hidden'}>
+            <SavedNewsFilters key={currentUser.id} userId={currentUser.id} definition={currentSavedView} onApply={applySavedView} />
+          </div>
+          {moreOpen && (
+            <button type="button" onClick={() => setIsArchiveOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <Archive size={16} aria-hidden="true" />
+              الأرشيف القديم
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Bulk Action Bar (when selected) */}
@@ -620,19 +650,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </div>
         </section>
       )}
-      {!reviewMode && (pagedNews.length > 0 || selectedIds.length > 0) && (
-        <div role="group" aria-label="تحديد الأخبار" className={'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900'
-          + (selectedIds.length ? ' sticky top-0 z-10 sm:static' : '')}>
-          <div className="flex flex-wrap items-center gap-1">
-            <SelectionCheckbox label="تحديد صفحة الأخبار" showLabel checked={pageSelection > 0 && pageSelection === pagedNews.length}
-              mixed={pageSelection > 0 && pageSelection < pagedNews.length} disabled={bulkSubmitting || !pagedNews.length} onChange={togglePageSelection} />
+      {!reviewMode && selectedIds.length > 0 && (
+        <div role="group" aria-label="تحديد الأخبار" className="workspace-actions sticky top-[var(--workspace-toolbar-height)] z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 sm:static">
             {filteredNews.length > pagedNews.length && <button type="button" disabled={bulkSubmitting}
               className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
               onClick={() => setSelectedIds(filteredNews.map(item => item.id))}>
               تحديد كل النتائج المحمّلة ({filteredNews.length})
             </button>}
-          </div>
-          {!!selectedIds.length && <>
           <div className="flex flex-wrap items-center gap-2">
             <span role="status" aria-live="polite" className="font-bold tabular-nums">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
             <button type="button" disabled={bulkSubmitting} onClick={() => setSelectedIds([])} aria-label="إلغاء تحديد الأخبار"
@@ -687,7 +711,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               </button>
             )}
           </div>
-          </>}
         </div>
       )}
 
@@ -755,8 +778,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           <SizedTable preference="news" data-density={listPreferences.density} className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
-                <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">
-                  <span className="sr-only">التحديد</span>
+                <th scope="col" className="w-13 px-1 text-center sm:w-10 sm:px-3">
+                  <SelectionCheckbox label="تحديد صفحة الأخبار" checked={pageSelection > 0 && pageSelection === pagedNews.length}
+                    mixed={pageSelection > 0 && pageSelection < pagedNews.length} disabled={bulkSubmitting || !pagedNews.length} onChange={togglePageSelection} />
                 </th>
                 <SortTh className={splitPreview ? 'px-2 sm:py-3.5' : 'px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]'} label="عنوان الخبر والموضوع" sortKey="title" compactTouchSort sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} compactTouch="start" />} sort={sort} onSort={toggleSort} />
                 {!splitPreview && showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}
@@ -803,6 +827,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       <td className="px-1 text-center sm:px-3 sm:py-3.5">
                         <button
                           type="button"
+                          disabled={bulkSubmitting}
                           onClick={() => toggleSelectOne(item.id)}
                           role="checkbox"
                           aria-checked={isSelected}

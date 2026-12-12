@@ -656,7 +656,16 @@ export interface AuditLog {
   createdAt?: string;
 }
 
-export interface SystemSettings {
+export interface StationEditorialDefaults {
+  defaultSegmentDurationSeconds?: number;
+  defaultNewsPriority?: NewsPriority;
+  breakingDurationHours?: number;
+  editorAssistantEnabled?: boolean;
+}
+
+export interface SystemSettings extends StationEditorialDefaults {
+  /** Only explicitly overridden values. Missing values follow the organization. */
+  editorialByStation?: Record<string, StationEditorialDefaults>;
   bulletinKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinKinds'];
   bulletinStoryKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryKinds'];
   bulletinStoryFields?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryFields'];
@@ -691,9 +700,6 @@ export interface SystemSettings {
   autoSaveIntervalSeconds: number;
   allowGuestProposals: boolean;
   enableAuditLog: boolean;
-  defaultSegmentDurationSeconds?: number;
-  defaultNewsPriority?: NewsPriority;
-  breakingDurationHours?: number;
   newsTemplates?: { id: string; name: string; body: string }[];
   /** Stations sharing this newsroom: main station, branches and their links (see shared/stations). */
   stations?: import('../shared/stations').Station[];

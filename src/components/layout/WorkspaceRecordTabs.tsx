@@ -1,12 +1,15 @@
-import { CalendarDays, ClipboardList, Clapperboard, Files, ListVideo, Newspaper, PanelsTopLeft, Route, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { WorkspaceLayoutDialog, type VisibleRecord, type WorkspacePreferences } from './WorkspaceLayoutDialog';
+import { moveTab, orderedTabs } from '../../services/workspaceLayoutPreferences';
+import { CalendarDays, ClipboardList, Clapperboard, Files, ListVideo, Newspaper, PanelsTopLeft, Route, X, Pin, SlidersHorizontal, Maximize2, Minimize2 } from 'lucide-react';
 import { workspaceRecordKey, type WorkspaceRecord } from '../../services/workspaceRecords';
 
 const recordIcons = { news: Newspaper, task: ClipboardList, story: Route, program: Clapperboard, episode: ListVideo,
   bulletin: CalendarDays, card: PanelsTopLeft } satisfies Record<WorkspaceRecord['kind'], typeof Newspaper>;
 
-type VisibleRecord = WorkspaceRecord & { title: string; draft?: boolean };
 
-export function WorkspaceRecordTabs({ records, active, checking, mobileOpen, onToggleMobile, onOpen, onClose, onNews, onTasks }: {
+export function WorkspaceRecordTabs({ records, preferences, active, checking, mobileOpen, onToggleMobile, onOpen, onClose, onNews, onTasks }: {
+  preferences: WorkspacePreferences;
   records: VisibleRecord[];
   active?: string;
   checking: boolean;
@@ -17,32 +20,77 @@ export function WorkspaceRecordTabs({ records, active, checking, mobileOpen, onT
   onNews?: () => void;
   onTasks?: () => void;
 }) {
-  return (
+  const [customizing, setCustomizing] = useState(false);
+  const dragged = useRef<string | null>(null);
+  const strip = useRef<HTMLUListElement>(null);
+  const { layout, update } = preferences;
+  const ordered = orderedTabs(records, layout);
+  const previousSize = useRef({ width: 0, collapsed: false });
+  const expanded = layout.width === 100 && layout.collapsed;
+  function toggleSize() {
+    if (expanded) update(previousSize.current);
+    else {
+      previousSize.current = { width: layout.width, collapsed: layout.collapsed };
+      update({ width: 100, collapsed: true });
+    }
+  }
+  const selectedIndex = ordered.findIndex(ref => workspaceRecordKey(ref) === active);
+  const toggleLabel = expanded ? 'استعادة عرض الصفحة' : 'توسيع مساحة العمل';
+  useEffect(() => {
+    if (!active) return;
+    const current = strip.current?.querySelector('[aria-current="page"]');
+    if (!current || !strip.current) return;
+    const box = strip.current.getBoundingClientRect();
+    const item = current.getBoundingClientRect();
+    if (item.right > box.right || item.left < box.left) {
+      strip.current.scrollLeft += (item.right + item.left - box.right - box.left) / 2;
+    }
+  }, [active, records.length, mobileOpen, layout.tabWidth, customizing, selectedIndex]);
+  return <>
     <nav id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
       className={(mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'}
       onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm">
         <Files className="size-4 text-blue-700" aria-hidden="true" />
-        <span className={records.length ? 'sr-only sm:not-sr-only' : ''}>تبويبات مساحة العمل</span>
+        <span className="sr-only xl:not-sr-only">تبويبات مساحة العمل</span>
       </div>
       {records.length ? (
-        <ul className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
-          {records.map(ref => {
+        <ul ref={strip} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
+          {ordered.map(ref => {
             const id = workspaceRecordKey(ref);
             const selected = active === id;
+            const pinned = layout.pinned.includes(id);
             const Icon = recordIcons[ref.kind];
             return (
-              <li key={id} className={`flex min-w-0 max-w-full shrink-0 items-center rounded-lg border ${selected ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-800'}`}>
+              <li key={id} draggable onDragStart={event => {
+                dragged.current = id;
+                // A marker enables native drag in Firefox without exposing ids or headlines.
+                event.dataTransfer.setData('application/x-madar-tab', 'move');
+                event.dataTransfer.effectAllowed = 'move';
+              }} onDragEnd={() => { dragged.current = null; }}
+                onDragOver={event => {
+                  if (dragged.current && layout.pinned.includes(dragged.current) === pinned) event.preventDefault();
+                }}
+                onDrop={event => {
+                  if (!dragged.current) return;
+                  event.preventDefault();
+                  update(moveTab(ordered, layout, dragged.current, id));
+                  dragged.current = null;
+                }} className={`flex min-w-0 max-w-full shrink-0 items-center rounded-lg border ${selected ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-800'}`}>
                 <button type="button" onClick={() => onOpen(ref)} aria-label={ref.title} aria-current={selected ? 'page' : undefined}
-                  title={ref.title} className="flex min-h-11 min-w-0 max-w-52 items-center gap-2 rounded-s-lg px-2.5 text-sm font-semibold hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600 sm:max-w-64">
+                  title={ref.title} style={{ maxWidth: layout.tabWidth }} className="flex min-h-11 min-w-0 items-center gap-2 rounded-s-lg px-2.5 text-sm font-semibold hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600">
                   <Icon className="size-4 shrink-0" aria-hidden="true" />
                   <span className="truncate">{ref.title}</span>
                   {ref.draft && <span className="shrink-0 text-xs text-amber-800" title="مسودة محلية">مسودة</span>}
                 </button>
-                <button type="button" onClick={() => onClose(ref)} aria-label={`إغلاق تبويب ${ref.title}`} title="إغلاق التبويب"
+                {pinned ? <button type="button" title="إلغاء تثبيت" aria-label={'إلغاء تثبيت ' + ref.title}
+                  onClick={() => update({ pinned: layout.pinned.filter(key => key !== id) })}
+                  className="grid size-11 shrink-0 place-items-center rounded-e-lg text-blue-800 hover:bg-blue-100">
+                  <Pin size={16} aria-hidden />
+                </button> : <button type="button" onClick={() => onClose(ref)} aria-label={`إغلاق تبويب ${ref.title}`} title="إغلاق التبويب"
                   className="grid size-11 shrink-0 place-items-center rounded-e-lg text-slate-600 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-blue-600">
                   <X className="size-4" aria-hidden="true" />
-                </button>
+                </button>}
               </li>
             );
           })}
@@ -60,10 +108,22 @@ export function WorkspaceRecordTabs({ records, active, checking, mobileOpen, onT
           </button>}
         </div>
       )}
+      <div className="ms-auto flex shrink-0 items-center">
+        <button type="button" aria-label={toggleLabel} title={toggleLabel}
+          onClick={toggleSize}
+          className="hidden size-11 place-items-center rounded-lg text-slate-700 hover:bg-slate-200 lg:grid">
+          {expanded ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
+        </button>
+        <button type="button" title="تخصيص مساحة العمل" aria-label="تخصيص مساحة العمل" aria-haspopup="dialog"
+          onClick={() => setCustomizing(true)} className="grid size-11 place-items-center rounded-lg text-slate-700 hover:bg-slate-200">
+          <SlidersHorizontal size={17} aria-hidden />
+        </button>
+      </div>
       {mobileOpen && <button type="button" onClick={onToggleMobile} aria-label="طي تبويبات مساحة العمل" title="طي التبويبات"
         className="ms-auto grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-blue-600 sm:[@media(min-height:500px)]:hidden">
         <X size={16} aria-hidden="true" />
       </button>}
     </nav>
-  );
+    {customizing && <WorkspaceLayoutDialog preferences={preferences} records={ordered} active={active} onClose={() => setCustomizing(false)} />}
+  </>;
 }

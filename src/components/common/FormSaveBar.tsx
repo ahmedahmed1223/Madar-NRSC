@@ -1,3 +1,4 @@
+import { AlertCircle, HardDrive, Info, LoaderCircle } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FormDraftStatus } from '../../hooks/useFormDraft';
 
@@ -32,11 +33,18 @@ export function FormSaveBar({ children, draft, status, statusLabel, error, savin
   const feedback = saving ? 'بانتظار تأكيد الخادم…' : error || (draft?.error
     ? 'تعذّر الحفظ على الجهاز'
     : draft?.dirty || draft?.recovered ? 'مسودة محفوظة على هذا الجهاز' : status);
+  const failed = !saving && Boolean(error || draft?.error);
+  const local = !saving && !failed && Boolean(draft?.dirty || draft?.recovered);
+  const Indicator = saving ? LoaderCircle : failed ? AlertCircle : local ? HardDrive : Info;
   return (
     <div data-form-save-bar className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-200 bg-white py-2 ${docked && !keyboardOpen ? 'sticky bottom-0 z-20' : ''} ${className}`}>
-      {feedback && <p role={!saving && (error || draft?.error) ? 'alert' : 'status'} aria-label={statusLabel}
-        className={'min-w-0 text-xs [overflow-wrap:anywhere] ' + (!saving && (error || draft?.error) ? 'font-semibold text-rose-700' : 'text-slate-700')}>{feedback}</p>}
-      <div className="ms-auto flex min-w-0 flex-wrap items-center gap-2">{children}</div>
+      {feedback && <p role={failed ? 'alert' : 'status'} aria-label={statusLabel}
+        className={'flex min-w-0 items-start gap-1.5 text-xs leading-5 [overflow-wrap:anywhere] ' +
+          (failed ? 'font-semibold text-rose-700' : local ? 'text-blue-800' : 'text-slate-700')}>
+        <Indicator aria-hidden="true" size={16} className={'mt-0.5 shrink-0 ' + (saving ? 'motion-safe:animate-spin' : '')} />
+        <span>{feedback}</span>
+      </p>}
+      <div className="ms-auto flex min-w-0 flex-wrap items-center gap-2 [&>button]:min-h-11 [&>button]:max-w-full">{children}</div>
     </div>
   );
 }

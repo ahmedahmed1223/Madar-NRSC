@@ -33,10 +33,10 @@ export function ChildAchievementsPanel({ online, ...rights }: Rights & { online:
   const [open, setOpen] = useState(false);
   const labelId = useId();
   const panelId = useId();
-  return <section aria-labelledby={labelId} className="min-w-0 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
-    <h2 id={labelId} className="text-base font-bold">
+  return <section aria-labelledby={labelId} className={'min-w-0 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white ' + (open ? 'order-last w-full' : 'max-w-full')}>
+    <h2 id={labelId} className="text-sm font-semibold">
       <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}
-        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-4 py-2 text-start text-slate-900 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600">
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-1 text-start text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600">
         {title}<ChevronDown size={18} aria-hidden="true" className={'shrink-0 ' + (open ? 'rotate-180' : '')} />
       </button>
     </h2>

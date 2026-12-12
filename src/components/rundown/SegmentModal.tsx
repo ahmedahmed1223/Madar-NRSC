@@ -1,3 +1,4 @@
+import { editorialDefaults } from '../../shared/editorialDefaults';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
 import { notify } from '../../services/notify';
 import { LongTextField } from '../common/TextSizeControls';
@@ -155,7 +156,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     } else {
       setTitle('');
       setSegmentType(defaultType || 'REPORT');
-      setDurationInput('03:00');
+      const stationId = episodeId ? apiService.getEpisodes().find(episode => episode.id === episodeId)?.stationId : undefined;
+      setDurationInput(mmss(editorialDefaults(apiService.getSettings(), stationId ?? currentUser.stationId).defaultSegmentDurationSeconds));
       setPresenterName(defaultPresenter);
       setSegGuests([]);
       setTopicId(defaultTopicId || '');
@@ -169,7 +171,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
       setMediaIds([]);
     }
     setFormError(null);
-  }, [segment, defaultPresenter, isOpen, defaultTopicId, defaultType]);
+  }, [segment, defaultPresenter, isOpen, defaultTopicId, defaultType, episodeId, currentUser.stationId]);
 
   const scriptWords = countWords(scriptText);
   const estimate = scriptWords ? Math.max(5, readingSeconds(scriptWords)) : null;

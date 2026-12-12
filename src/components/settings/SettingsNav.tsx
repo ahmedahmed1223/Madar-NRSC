@@ -13,12 +13,12 @@ const GROUPS: { id: SectionGroup; label: string }[] = [
 ];
 
 const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint: string; keywords?: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }[] = [
-  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', icon: Tv },
+  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', keywords: 'اسم المؤسسة بالإنجليزية توقيت المحطة لوحة الألوان الهوية', icon: Tv },
   { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
   { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
   { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', keywords: 'قوالب الانجازات حقول مخصصة سجل الأعمال', icon: NotebookPen },
-  { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', icon: FileText },
+  { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', keywords: 'مساعد المحرر الذكاء الاصطناعي دليل الأسلوب الوسوم قاموس النطق العبارات الممنوعة استعادة عنوان مسودة موروث المحطة التخصيص', icon: FileText },
   { id: 'bulletins', group: 'news', label: 'النشرات', hint: 'إضافة أنواع النشرات وتعديل مسميات الفقرات والشارات', icon: Tv },
   { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
   { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },
@@ -103,8 +103,9 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
   };
 
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)]">
-      <div role="search" className="mb-3">
+    <div className={'grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-2 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 ' +
+      (searching ? '' : '@md/settings:grid-cols-2 @3xl/settings:grid-cols-1')}>
+      <div role="search" className="min-w-0">
         <label htmlFor="settings-search" className="sr-only">البحث في الإعدادات</label>
         <div className="relative">
           <Search size={17} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -122,25 +123,25 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
                 onChange(matching[0].id, true);
               }
             }}
-            className="min-h-11 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden"
+            className="min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden"
             placeholder="البحث في الإعدادات" />
           {searching && <button type="button" onClick={clear} aria-label="مسح البحث" title="مسح البحث"
-            className="absolute end-0 top-0 inline-flex size-11 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">
+            className="absolute end-0 top-0 inline-flex size-11 @3xl/settings:pointer-fine:size-9 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">
             <X size={16} aria-hidden="true" />
           </button>}
         </div>
       </div>
-      <nav aria-label="أقسام الإعدادات" className="space-y-3">
+      <nav aria-label="أقسام الإعدادات" className="min-w-0 space-y-2">
         {!searching && <div className="@3xl/settings:hidden">
-          <label htmlFor="settings-section" className={GENERAL_LABEL}>قسم الإعدادات</label>
-          <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value, true); }} className={GENERAL_INPUT}>
+          <label htmlFor="settings-section" className="sr-only">قسم الإعدادات</label>
+          <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value, true); }} className={GENERAL_INPUT + " font-semibold"}>
             {groups.map(({ id, label, items }) => <optgroup key={id} label={label}>{items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
           </select>
         </div>}
         {searching && <p role="status" className="px-1 text-xs text-slate-700">
           {matching.length ? `الأقسام المطابقة (${matching.length.toLocaleString('ar')})` : 'لا توجد إعدادات مطابقة. جرّب اسم القسم أو كلمة من وصفه.'}
         </p>}
-        <div ref={listRef} onKeyDown={navigateResults} className={`space-y-3 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] @3xl/settings:overflow-y-auto @3xl/settings:overscroll-contain @3xl/settings:p-0.5 ${searching ? '' : 'hidden @3xl/settings:block'}`}>
+        <div ref={listRef} onKeyDown={navigateResults} className={`space-y-3 max-h-[max(12rem,45dvh)] overflow-y-auto overscroll-contain p-0.5 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] ${searching ? '' : 'hidden @3xl/settings:block'}`}>
           {groups.map((group) => <div key={group.id}>
             <h2 className="text-2xs font-bold text-slate-500 px-1 mb-1">{group.label}</h2>
             <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>

@@ -22,8 +22,13 @@ import { confirmSaved } from '../services/confirmSave';
 import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
-import { resolveColorPalette } from '../shared/appearancePalette';
-import { DEFAULT_BREAKING_HOURS } from '../shared/newsWorkflow';
+import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
+import { editorialDefaults } from '../shared/editorialDefaults';
+import { stationsOf } from '../shared/stations';
+import { EditorialDefaultsPanel } from '../components/settings/EditorialDefaultsPanel';
+import { SettingsChangeReview, type SettingChange } from '../components/settings/SettingsChangeReview';
+import { generalSettingsPatch, generalSettingsValues, recoveredGeneralSettings } from '../components/settings/generalSettingsDraft';
+import { canonicalOverrides, displayEditorialValue, editorialKeys, editorialLabels, scopeReview, stationChanges, updateOverride } from '../components/settings/editorialScope';
 import { CATEGORY_HAS_CHILDREN, categoryBranchIds, categoryTree } from '../shared/newsCategories';
 import { EditorialPublishingSettings } from '../components/settings/EditorialPublishingSettings';
 import { themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
@@ -94,6 +99,7 @@ import { apiService } from '../services/api';
 import { AR, countLabel } from '../shared/arabicPlural';
 
 interface SettingsViewProps {
+  sectionTabs?: React.ReactNode;
   categories: Category[];
   sources: NewsSource[];
   users: User[];
@@ -112,6 +118,9 @@ interface SettingsViewProps {
   /** Source row to highlight, scroll to and open the feed editor of (with initialSection 'sources'). */
   focusSourceId?: string | null;
 }
+
+const settingsShortcut = 'min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600';
+const settingsPanel = 'min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4 space-y-4';
 
 const PRESET_COLORS = [
   { name: 'أحمر عاجل / سياسي', hex: '#dc2626' },
@@ -136,6 +145,7 @@ const PRESET_CATEGORIES = [
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  sectionTabs,
   categories = [],
   sources = [],
   users = [],
@@ -219,7 +229,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try { supported = intl.supportedValuesOf?.('timeZone') || []; } catch { /* Older browsers retain the common zones. */ }
     return [...new Set([...common, initialSettings.defaultTimezone || 'Asia/Riyadh', ...supported])];
   }, [initialSettings.defaultTimezone]);
-  const [defaultDuration, setDefaultDuration] = useState(initialSettings.defaultSegmentDurationSeconds ?? 180);
+  const stations = stationsOf(initialSettings);
+  const [defaults, setDefaults] = useState(() => editorialDefaults(initialSettings));
+  const [overrides, setOverrides] = useState(() => canonicalOverrides(initialSettings.editorialByStation ?? {}, stations));
   const [isSaved, setIsSaved] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -227,8 +239,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [channelName, setChannelName] = useState(initialSettings.primaryChannelName || '');
   const [colorPalette, setColorPalette] = useState(() => resolveColorPalette(initialSettings.colorPalette));
   const [organizationNameEn, setOrganizationNameEn] = useState(initialSettings.organizationNameEn || '');
-  const [newsPriority, setNewsPriority] = useState(initialSettings.defaultNewsPriority || 'NORMAL');
-  const [breakingHours, setBreakingHours] = useState(initialSettings.breakingDurationHours ?? DEFAULT_BREAKING_HOURS);
   const [appearance, setAppearance] = useState(themePreference());
   const [lessMotion, setLessMotion] = useState(reducedMotion());
   const [textSize, setTextSize] = useState<TextScale>(textScale());
@@ -248,20 +258,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return () => { active = false; };
   }, [needsRuntime, runtimeRevision]);
   const [useStationTime, setUseStationTime] = useState(sanitizeDateSettings(initialSettings.dateTime).timeBasis === 'station');
-  const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, defaultSegmentDurationSeconds: defaultDuration, defaultNewsPriority: newsPriority, breakingDurationHours: breakingHours, timeBasis: useStationTime };
+  const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, ...defaults, editorialByStation: overrides, timeBasis: useStationTime };
   const [baseline, setBaseline] = useState(values);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
   const restoreGeneral = (saved: typeof values) => {
     setStationName(saved.organizationName); setOrganizationNameEn(saved.organizationNameEn);
     setChannelName(saved.primaryChannelName); setTimezone(saved.defaultTimezone);
     setColorPalette(resolveColorPalette(saved.colorPalette ?? apiService.getSettings().colorPalette));
-    setDefaultDuration(saved.defaultSegmentDurationSeconds); setNewsPriority(saved.defaultNewsPriority);
-    setBreakingHours(saved.breakingDurationHours); setUseStationTime(saved.timeBasis);
+    setDefaults(editorialDefaults({ ...baseline, ...saved }));
+    setOverrides(canonicalOverrides(saved.editorialByStation ?? baseline.editorialByStation, stations));
+    setUseStationTime(saved.timeBasis);
   };
-  const draft = useFormDraft(`settings:${apiService.getCurrentUser().id}`, true, values, restoreGeneral, ['colorPalette']);
+  const draft = useFormDraft(`settings:${apiService.getCurrentUser().id}`, true, { ...values, origin: baseline },
+    saved => restoreGeneral(recoveredGeneralSettings(saved, baseline, stations)),
+    ['origin', 'colorPalette', 'editorialByStation', 'editorAssistantEnabled']);
+  const localChanges = stationChanges(baseline.editorialByStation, overrides, stations);
+  const review: SettingChange[] = [];
+  const identityFields = {
+    organizationName: 'اسم المؤسسة', organizationNameEn: 'اسم المؤسسة بالإنجليزية',
+    primaryChannelName: 'اسم قناة البث', defaultTimezone: 'المنطقة الزمنية',
+    timeBasis: 'توقيت الزملاء', colorPalette: 'لوحة الألوان',
+  };
+  for (const key of Object.keys(identityFields) as (keyof typeof identityFields)[]) {
+    if (baseline[key] === values[key]) continue;
+    const display = (data: typeof values) => key === 'colorPalette' ? COLOR_PALETTES[data[key]].label
+      : key === 'timeBasis' ? data[key] ? 'توقيت المحطة' : 'توقيت الجهاز' : String(data[key]);
+    review.push({ key, label: identityFields[key], before: display(baseline), after: display(values),
+      revert: () => restoreGeneral({ ...values, [key]: baseline[key] }) });
+  }
+  for (const key of editorialKeys) {
+    if (baseline[key] === values[key]) continue;
+    review.push({ key, label: 'المؤسسة · ' + editorialLabels[key],
+      before: displayEditorialValue(key, baseline[key]), after: displayEditorialValue(key, values[key]),
+      revert: () => setDefaults(previous => ({ ...previous, [key]: baseline[key] })) });
+  }
+  review.push(...scopeReview(baseline, values, localChanges, (id, key) =>
+    setOverrides(previous => updateOverride(previous, stations, id, key, baseline.editorialByStation[id]?.[key]))));
   const resetGeneral = () => {
     restoreGeneral(baseline);
-    draft.clearDraft(baseline);
+    draft.clearDraft({ ...baseline, origin: baseline });
     setGeneralError(null); setIsSaved(false);
   };
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -349,12 +384,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsSaved(false);
     setGeneralError(null);
     const name = stationName.trim();
-    const duration = Math.round(Number(defaultDuration));
+    const duration = defaults.defaultSegmentDurationSeconds;
     if (!name) {
       setGeneralError('اسم المؤسسة مطلوب');
       return;
     }
-    if (!Number.isFinite(duration) || duration < 10 || duration > 3600) {
+    if (!Number.isInteger(duration) || duration < 10 || duration > 3600) {
       setGeneralError('الزمن الافتراضي للفقرة يجب أن يكون بين 10 و 3600 ثانية');
       return;
     }
@@ -364,43 +399,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     setSaving(true);
     try {
-      const patch = {
-        organizationName: name,
-        organizationNameEn: organizationNameEn.trim(),
-        primaryChannelName: channelName.trim(),
-        colorPalette,
-        defaultTimezone: timezone.trim() || 'Asia/Riyadh',
-        defaultSegmentDurationSeconds: duration,
-        defaultNewsPriority: newsPriority,
-        breakingDurationHours: breakingHours,
-        dateTime: { ...sanitizeDateSettings(apiService.getSettings().dateTime), timeBasis: useStationTime ? 'station' as const : 'device' as const },
-      };
-      const current = apiService.getSettings();
-      const error = settingsError({ ...current, ...patch }, current);
-      if (error) { setGeneralError(error); return; }
+      if (draft.recovered && !await confirmNamedChanges(review.map(item =>
+        item.label + ' · من «' + (item.before || 'دون قيمة') + '» إلى «' + (item.after || 'دون قيمة') + '»'))) return;
       if (timezone !== baseline.defaultTimezone || useStationTime !== baseline.timeBasis) {
         if (!await confirmDialog({ title: 'تغيير توقيت المحطة', message: 'يتغير عرض وإدخال الأوقات لجميع الزملاء، ولا تتغير المواعيد المحفوظة. اعتماد التغيير؟', confirmLabel: 'اعتماد التوقيت' })) return;
       }
-      // Preserve fields another administrator changed while this form was open.
-      const changed = Object.fromEntries(Object.entries(patch).filter(([key]) => key === 'dateTime'
-        ? useStationTime !== baseline.timeBasis
-        : (values as Record<string, unknown>)[key] !== (baseline as Record<string, unknown>)[key]));
+      // Re-read after the confirmation dialog, which can stay open during another admin's save.
+      const current = apiService.getSettings();
+      const changed = generalSettingsPatch(baseline, values, current, stations);
+      const error = settingsError({ ...current, ...changed }, current);
+      if (error) { setGeneralError(error); return; }
       apiService.saveSettings(changed);
       if (!await confirmSaved('settings', SINGLETON_ID, 'حُفظت إعدادات المحطة')) {
         setGeneralError('لم يؤكد الخادم حفظ الإعدادات. بقيت القيم المدخلة؛ أعد المحاولة بعد التحقق من الاتصال.');
         return;
       }
-      const confirmed = {
-        ...values,
-        organizationName: patch.organizationName,
-        organizationNameEn: patch.organizationNameEn,
-        primaryChannelName: patch.primaryChannelName,
-        defaultTimezone: patch.defaultTimezone,
-        defaultSegmentDurationSeconds: patch.defaultSegmentDurationSeconds,
-      };
+      const confirmed = generalSettingsValues(apiService.getSettings());
       restoreGeneral(confirmed);
       setBaseline(confirmed);
-      draft.clearDraft();
+      draft.clearDraft({ ...confirmed, origin: confirmed });
       setIsSaved(true);
     } catch (err: any) {
       setGeneralError(err?.message || 'تعذر حفظ الإعدادات');
@@ -671,18 +688,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="@container/settings min-w-0 space-y-4 pb-12">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">
-          <Settings className="w-5 h-5" aria-hidden="true" />
-          الإعدادات
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
-          {workLogOnly ? 'إعدادات نماذج العمل للأقسام التي تديرها.' : 'إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.'}
-        </p>
-      </div>
+    <div className="@container/settings min-w-0 space-y-3 pb-4">
+      <header className="workspace-heading items-center">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">
+            <Settings className="size-5" aria-hidden="true" />
+            الإعدادات
+          </h1>
+          <p className="mt-1 text-xs leading-5 text-slate-600 sm:text-sm">
+            {workLogOnly ? 'إعدادات نماذج العمل للأقسام التي تديرها.' : 'إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.'}
+          </p>
+        </div>
+        {sectionTabs && <div className="min-w-0 w-full @3xl/settings:w-auto">{sectionTabs}</div>}
+      </header>
 
-      <div className="grid min-w-0 items-start gap-4 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 items-start gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]">
       <SettingsNav
         section={section}
         onChange={async (next, focusContent) => {
@@ -701,7 +721,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onQuery={setSettingsSearch}
       />
       <SettingsFormGuardContext.Provider value={stagedForms}>
-      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] space-y-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -715,7 +735,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ...(runtimeError || !runtime ? ['ai-connection'] : []),
         ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local'] : []),
       ]} />
-      {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
+      {section === 'preferences' && <section className={settingsPanel} aria-labelledby="settings-preferences-title">
         <div>
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>
           <p className="text-xs text-slate-600 mt-0.5">تُطبّق هذه التفضيلات فورًا وتُحفظ في هذا المتصفح فقط.</p>
@@ -726,22 +746,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700"><input type="checkbox" checked={lessMotion} onChange={e => { setLessMotion(e.target.checked); setReducedMotion(e.target.checked); }} />تقليل الحركة</label>
       </section>}
-      {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
-        <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
+      {section === 'system' && RbacService.hasPermission(currentSettingsUser, 'system.settings') && (
+        <div className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">
+          <button type="button" className={settingsShortcut} onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
+          {canManageAi && <button type="button" className={settingsShortcut} onClick={() => void chooseSection('ai')}>إدارة الذكاء الاصطناعي</button>}
+        </div>
       )}
-      {section === 'system' && canManageAi &&
-        <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600" onClick={() => void chooseSection('ai')}>
-          إدارة الذكاء الاصطناعي
-        </button>}
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
-      {section === 'system' && <SettingsPanelTarget id="security"><section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-system-title">
+      {section === 'system' && <SettingsPanelTarget id="security"><section className={settingsPanel} aria-labelledby="settings-system-title">
         <div>
           <h2 id="settings-system-title" className="text-base font-bold text-slate-900">حالة الأمان والخادم</h2>
-          <p className="text-xs text-slate-600 mt-0.5">قيم يضبطها الخادم عند التشغيل؛ للعرض فقط.</p>
+          <p className="text-xs text-slate-600 mt-0.5">يعرض هذا القسم القيم التي يضبطها الخادم عند التشغيل.</p>
         </div>
-        {runtimeError ? <p role="alert" className="text-sm font-bold text-rose-700">{runtimeError}</p> : !runtime ? <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة...</p> : <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 text-sm">
+        {runtimeError ? <p role="alert" className="text-sm font-bold text-rose-700">{runtimeError}</p> : !runtime ? <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة...</p> : <dl className="grid grid-cols-1 @4xl/settings:grid-cols-2 gap-x-6 text-sm">
           {([
             ['الإصدار', runtime.version, false],
             ['قاعدة البيانات', runtime.databaseHealthy ? 'سليمة' : 'تحتاج مراجعة', !runtime.databaseHealthy],
@@ -793,9 +812,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 
       {(section === 'station' || section === 'editorial') && (
-        <div className={`grid grid-cols-1 gap-6 ${section === 'station' ? 'xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'max-w-2xl'}`}>
+        <div className={`grid grid-cols-1 gap-3 ${section === 'station' ? '@6xl/settings:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}`}>
         {/* General Station Config */}
-        <div id="settings-panel-identity" tabIndex={-1} className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
+        <div id="settings-panel-identity" tabIndex={-1} className={settingsPanel}>
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             {section === 'station' ? <Tv className="w-4 h-4 text-blue-600" aria-hidden="true" /> : <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />}
             <span>{section === 'station' ? 'بيانات المؤسسة والبث' : 'الافتراضات التحريرية'}</span>
@@ -803,7 +822,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <form onSubmit={handleSaveGeneral} className="space-y-4 text-sm" aria-busy={saving}>
             {draft.recovered && <p role="status" className="text-xs text-slate-700">استُعيدت مسودة من هذا الجهاز. راجع التعديلات قبل حفظها.</p>}
-            <fieldset disabled={saving} aria-label="إعدادات المحطة والتحرير" className="space-y-4">
+            <SettingsChangeReview changes={review} saving={saving}>
+            <fieldset disabled={saving} aria-label="إعدادات المحطة والتحرير" className="min-w-0 space-y-4">
             {section === 'station' && <>
             <div>
               <label htmlFor="station-name-input" className={GENERAL_LABEL}>اسم القناة / المؤسسة الإعلامية</label>
@@ -826,17 +846,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <ColorPalettePicker value={colorPalette} onChange={setColorPalette} />
             </>}
 
-            {section === 'editorial' && <>
-            <div>
-              <label htmlFor="station-duration-input" className={GENERAL_LABEL}>الزمن الافتراضي للفقرة (ثانية)</label>
-              <input id="station-duration-input" type="number" min={10} max={3600} step={5} inputMode="numeric" value={defaultDuration} onChange={(e) => setDefaultDuration(Number(e.target.value))} className={`${GENERAL_INPUT} font-mono tabular-nums`} />
-            </div>
-            <label className={GENERAL_LABEL}>أولوية الخبر الافتراضية<select value={newsPriority} onChange={e => setNewsPriority(e.target.value as typeof newsPriority)} className={`${GENERAL_INPUT} mt-1 font-normal`}><option value="LOW">منخفضة</option><option value="NORMAL">عادية</option><option value="HIGH">عالية</option><option value="URGENT">عاجلة</option></select></label>
-            <label className={GENERAL_LABEL}>مدة العاجل الافتراضية (ساعة)<input type="number" min={0.25} max={24} step={0.25} value={breakingHours} onChange={e => setBreakingHours(Number(e.target.value))} className={`${GENERAL_INPUT} mt-1 font-normal tabular-nums`} /></label>
-            </>}
+            {section === 'editorial' && <EditorialDefaultsPanel stations={stations} defaults={defaults} baseline={baseline}
+              previous={baseline.editorialByStation} overrides={overrides} onChange={(id, key, value) => {
+                setGeneralError(null);
+                if (id) setOverrides(previous => updateOverride(previous, stations, id, key, value));
+                else if (value !== undefined) setDefaults(previous => ({ ...previous, [key]: value }));
+              }} />}
             </fieldset>
+            </SettingsChangeReview>
             {generalError && <p id="settings-error" role="alert" className="text-rose-700 font-bold">{generalError}</p>}
-            <FormSaveBar draft={draft} saving={saving} status={isSaved ? 'حُفظت الإعدادات على الخادم' : undefined}>
+            <FormSaveBar className="workspace-actions max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" draft={draft} saving={saving} status={isSaved ? 'حُفظت الإعدادات على الخادم' : undefined}>
               <button type="submit" disabled={saving || !dirty} className="flex min-h-11 items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-colors disabled:opacity-50">
                 <Save className="w-4 h-4" aria-hidden="true" />
                 <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الإعدادات العامة'}</span>
@@ -847,7 +866,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* Team summary: the full directory lives in «المستخدمون والصلاحيات». */}
-        {section === 'station' && <div id="settings-panel-directory" tabIndex={-1} className="@container bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4 self-start">
+        {section === 'station' && <div id="settings-panel-directory" tabIndex={-1} className={settingsPanel + " @container self-start"}>
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             <Users className="w-4 h-4 text-blue-600" aria-hidden="true" />
             <span>الفريق والصلاحيات</span>
@@ -901,7 +920,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'monitor' && <SystemMonitor />}
       {section === 'storage' && <StorageSettings />}
       {section === 'categories' && (
-      <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200 shadow-2xs space-y-6">
+      <div className={settingsPanel}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl">
@@ -922,9 +941,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* Categories Overview & Creation Grid */}
-        <div className="grid grid-cols-1 2xl:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 2xl:grid-cols-12 gap-4">
           {/* Create New Category Form (5 cols on lg) */}
-          <div className="order-last 2xl:order-none 2xl:col-span-5 bg-slate-50/80 p-5 rounded-2xl border border-slate-200/80 space-y-4">
+          <div className="order-last 2xl:order-none 2xl:col-span-5 bg-slate-50/80 p-3 sm:p-4 rounded-xl border border-slate-200/80 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2">
                 <Plus className="w-4 h-4 text-blue-600" />
@@ -1314,7 +1333,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'sources' && (
         <div className="max-w-4xl">
         {/* News Sources Manager */}
-        <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
+        <div className={settingsPanel}>
           <div className="border-b border-slate-100 pb-2">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-600" aria-hidden="true" />
@@ -1477,7 +1496,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {section === 'datetime' && (
-        <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+        <section className={settingsPanel}>
           <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2 flex items-center gap-2">
             <CalendarClock className="w-4 h-4 text-blue-600" />
             <span>التاريخ والوقت للمحطة</span>

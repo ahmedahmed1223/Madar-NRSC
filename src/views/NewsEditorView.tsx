@@ -44,6 +44,7 @@ import {
   SkipForward,
   MessageSquarePlus,
   CornerUpLeft,
+  Sparkles,
 } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { RichTextEditor } from '../components/editor/RichTextEditor';
@@ -54,6 +55,9 @@ import { NewsHistoryModal } from '../components/news/NewsHistoryModal';
 import { NEWS_STATUS_LABELS, availableTransitions, canEditNewsContent, transitionDenial } from '../shared/newsWorkflow';
 import type { Story, NewsDraftSeed } from '../types';
 import { LowerThirdGeneratorModal } from '../components/editor/LowerThirdGeneratorModal';
+import { editorialDefaults } from '../shared/editorialDefaults';
+import { selectedEditorialParagraph } from '../components/editor/editorialParagraphReview';
+import { NewsEditorEvidence } from '../components/editor/NewsEditorEvidence';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
 import { wordDiff, type DiffRun } from '../shared/textDiff';
@@ -141,7 +145,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const loadedSnapshotRef = useRef<string>('');
 
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
-  const canUseEditorialAi = RbacService.canUseModule(currentUser, 'editorialAi');
+  const defaults = editorialDefaults(apiService.getSettings(), newsItem?.stationId ?? currentUser.stationId);
+  const canUseEditorialAi = defaults.editorAssistantEnabled && RbacService.canUseModule(currentUser, 'editorialAi');
   // Whether this person may change the story at all (before looking at locks).
   const editableStory = canEditNewsContent(can, currentUser.id, newsItem);
   const lock = useNewsEditLock(newsItem?.id, editableStory);
@@ -162,7 +167,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const categoryOptions = useMemo(() => categoryTree(categories), [categories]);
   const [categoryId, setCategoryId] = useState('');
   const [sourceId, setSourceId] = useState('');
-  const [priority, setPriority] = useState<NewsPriority>(apiService.getSettings().defaultNewsPriority || 'NORMAL');
+  const [priority, setPriority] = useState<NewsPriority>(defaults.defaultNewsPriority);
   const [locationName, setLocationName] = useState(initialLocation);
   const [eventDate, setEventDate] = useState(() => toLocalInputValue());
   const [mainImageUrl, setMainImageUrl] = useState('');
@@ -184,7 +189,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   // Broadcast Production State
   const [isCgModalOpen, setIsCgModalOpen] = useState(false);
-  const [isAiCopilotOpen, setIsAiCopilotOpen] = useState(false);
+  const [assistant, setAssistant] = useState<{ paragraph?: ReturnType<typeof selectedEditorialParagraph> } | null>(null);
+  const [selectedParagraph, setSelectedParagraph] = useState<ReturnType<typeof selectedEditorialParagraph>>();
   const [workspaceAiInsertion, setWorkspaceAiInsertion] = useState<{ key: number; text: string; original: WorkspaceAiInsertionOriginal } | null>(null);
   const workspaceAiInsertionKey = useRef(0);
   const [hasEmergencyDraft, setHasEmergencyDraft] = useState(false);
@@ -455,7 +461,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         digitalDraft: digitalCopyOf(),
         categoryId: categories[0]?.id || '',
         sourceId: sources[0]?.id || '',
-        priority: apiService.getSettings().defaultNewsPriority || 'NORMAL' as NewsPriority,
+        priority: defaults.defaultNewsPriority,
         locationName: initialLocation,
         eventDate: toLocalInputValue(),
         mainImageUrl: '',
@@ -526,6 +532,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const reviewMode = underReview && !!newsItem && canReviewNews(can) && (transitions.some((t) => t === 'APPROVED' || t === 'NEEDS_REVISION' || t === 'REJECTED') || mayPassQuality || mayClaim || !!reviewClaim);
   const canFocusWriting = !ro && !reviewMode;
   const focusedWriting = canFocusWriting && focusWriting;
+  const assistantOpen = !!assistant && canEditContent && canUseEditorialAi && !reviewMode;
+  useEffect(() => {
+    setAssistant(null);
+    setSelectedParagraph(undefined);
+  }, [newsItem?.id, workspaceDraftId, currentUser.id]);
+  useEffect(() => { setSelectedParagraph(undefined); }, [content]);
   const editableWritingBody = () => writingBody.current?.querySelector<HTMLElement>('[contenteditable="true"]');
   const caretTop = (selection: Selection) => {
     const range = document.createRange();
@@ -641,6 +653,22 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   // A decision in the review queue opens the next story («اعتماد والتالي»).
   const continueReview = true;
   const actionBarRef = useRef<HTMLDivElement>(null);
+  const editorWorkspace = useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const grid = editorWorkspace.current;
+    const header = actionBarRef.current?.parentElement;
+    const scroller = grid?.closest<HTMLElement>('.app-scroll');
+    if (!grid || !header || !scroller) return;
+    const resize = () => {
+      grid.style.setProperty('--news-assistant-top', 'calc(var(--workspace-toolbar-height, 4rem) + ' + (header.offsetHeight + 12) + 'px)');
+      grid.style.setProperty('--news-assistant-height', scroller.clientHeight + 'px');
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(header);
+    observer.observe(scroller);
+    resize();
+    return () => observer.disconnect();
+  }, [isFieldForm]);
   const [actionBarHeight, setActionBarHeight] = useState(100);
   useEffect(() => {
     const bar = actionBarRef.current;
@@ -980,6 +1008,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const trackSelection = () => {
     const sel = window.getSelection();
     const box = document.getElementById('news-body-editor');
+    const editor = editableWritingBody();
+    setSelectedParagraph(canUseEditorialAi && editor && sel ? selectedEditorialParagraph(editor, sel, content) : undefined);
     if (!sel || sel.isCollapsed || !box || !sel.anchorNode || !box.contains(sel.anchorNode) || !box.contains(sel.focusNode)) {
       setSelectedQuote('');
       return;
@@ -1165,7 +1195,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         return notes.length > 0 ? <PronunciationPanel notes={notes} /> : null;
       })()}
       {/* Top Header & Actions Bar: one back control, the status once, then the decisions */}
-      <div className="sm:sticky sm:top-16 z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="sm:sticky sm:top-[var(--workspace-toolbar-height,4rem)] z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -1231,7 +1261,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         {/* Action Buttons (only what the server will accept) */}
         <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
               {!ro && (
-                <div role="status" aria-live="polite" aria-label="حالة حفظ الخبر" className="flex w-full min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 sm:justify-end">
+                <div role="status" aria-live="polite" aria-label="حالة حفظ الخبر" className="flex w-full min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 empty:hidden sm:justify-end lg:w-auto">
                   {saving ? 'جارٍ الحفظ على الخادم...' : saveState === 'queued' && !isDirty ? 'غير متصل: محفوظ على جهازك وسيُرسل عند عودة الاتصال' : saveState === 'failed' ? 'تعذر الحفظ؛ تعديلاتك باقية في المحرر' : saveState === 'saved' && !isDirty ? 'تم الحفظ على الخادم' : draftSavedMinute !== null && isDirty && !draftStorageFailed ? (
                     <>
                       <CheckCircle className="w-3 h-3 text-amber-500" />
@@ -1429,7 +1459,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           canEditContent={canEditContent}
           saving={saving}
           canUseEditorialAi={canUseEditorialAi}
-          onOpenAiCopilot={() => setIsAiCopilotOpen(true)}
+          assistantOpen={assistantOpen}
+          onOpenAiCopilot={() => setAssistant(assistantOpen ? null : {})}
           onOpenCgModal={() => setIsCgModalOpen(true)}
           newsItem={newsItem}
           canCreateRequest={can('requests.create')}
@@ -1446,7 +1477,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {canFocusWriting && (
-        <div className={focusedWriting
+        <div className={focusedWriting && !assistantOpen
           ? 'sticky top-[var(--workspace-toolbar-height)] z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-white px-2 py-1.5'
           : 'flex flex-wrap items-center gap-x-3 gap-y-1'}>
           <button type="button" aria-pressed={focusedWriting} aria-controls="news-editor-metadata"
@@ -1480,8 +1511,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {/* Main Grid: Content Area & Metadata Sidebar */}
-      <div className={focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-6 lg:grid-cols-3'}>
-        <div className={focusedWriting ? 'min-w-0 space-y-5' : 'min-w-0 space-y-5 lg:col-span-2'}>
+      <div ref={editorWorkspace} className={assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
+        : focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-4 xl:gap-6 lg:grid-cols-3'}>
+        <div className={focusedWriting || assistantOpen ? 'min-w-0 space-y-4' : 'min-w-0 space-y-4 lg:col-span-2'}>
           <NewsStoryFields
             title={title}
             shortTitle={shortTitle}
@@ -1501,8 +1533,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           />
 
           {/* Full Rich Text Editor */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
-            <div className="flex items-center justify-between mb-1">
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-bold text-slate-700">
                 محتوى التقرير الصحفي الكامل *
               </label>
@@ -1524,7 +1556,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   </button>
                 )
               ) : (
-                <span className="text-2xs text-slate-500">يمكن حفظ مسودة ناقصة؛ العنوان والنص مطلوبان للإرسال للمراجعة والنشر</span>
+                selectedParagraph && canUseEditorialAi && !assistantOpen && !reviewMode
+                  ? <button type="button" disabled={saving} onMouseDown={event => event.preventDefault()}
+                      onClick={() => setAssistant({ paragraph: selectedParagraph })}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-100">
+                      <Sparkles size={16} aria-hidden="true" />مراجعة الفقرة المحددة
+                    </button>
+                  : <span className="text-xs text-slate-600">يمكن حفظ مسودة ناقصة؛ العنوان والنص مطلوبان للإرسال للمراجعة والنشر</span>
               )}
             </div>
             {contentError?.field === 'content' && (
@@ -1660,7 +1698,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
 
         {/* Right 1 Col: Editorial Metadata & Publishing Controls */}
-        <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting}>
+        <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting || assistantOpen}>
         <NewsMetadataPanel
           newsItem={newsItem}
           currentUser={currentUser}
@@ -1700,6 +1738,36 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           onRemoveTag={handleRemoveTag}
         />
         </div>
+        <AiNewsCoPilotModal
+          isOpen={assistantOpen}
+          sidePanel
+          sources={RbacService.canOpenScreen(currentUser, 'stories') && <NewsEditorEvidence user={currentUser}
+            articleId={newsItem?.id} story={stories.find(story => story.id === storyId)}
+            sourceName={sources.find(source => source.id === sourceId)?.name} dirty={isDirty} />}
+          initialParagraph={assistant?.paragraph}
+          initialMode={assistant?.paragraph ? 'PROOFREAD' : 'TV_REWRITE'}
+          onClose={() => { setAssistant(null); setSelectedParagraph(undefined); }}
+          currentTitle={title}
+          currentShortTitle={shortTitle}
+          currentSummary={summary}
+          currentContent={content}
+          broadcastSettings={apiService.getSettings()}
+          getEditorRevision={() => {
+            const actor = authClient.getSession()?.user;
+            const entry = actor && dataStore.workspaceEntryScope(actor.id);
+            if (!canEditContent || !canUseEditorialAi || newerVersionAvailable || !actor || actor.id !== currentUser.id || !entry ||
+              savingRef.current || statusSubmittingRef.current || (newsItem?.id && lock.status !== 'held') ||
+              actor.stationId !== currentUser.stationId || !RbacService.canUseModule(actor, 'editorialAi') ||
+              !editorialDefaults(apiService.getSettings(), newsItem?.stationId ?? actor.stationId).editorAssistantEnabled) return null;
+            const confirmed = newsItem?.id ? dataStore.confirmedRow('news', newsItem.id) : null;
+            if (newsItem?.id && (!confirmed || confirmed.d?.deletedAt || confirmed.d?.updatedAt !== baseUpdatedAt)) return null;
+            return JSON.stringify([actor.id, currentUser.stationId, entry, newsItem?.id ?? workspaceDraftId ?? 'new', confirmed?.v ?? 0]);
+          }}
+          readinessDraftId={canEditContent && canUseEditorialAi && !isDirty && !saving && !newerVersionAvailable &&
+            newsItem?.status === 'DRAFT' ? newsItem.id : undefined}
+          readinessSavedAt={baseUpdatedAt}
+          onApplyChanges={handleApplyAiChanges}
+        />
       </div>
 
       {/* Status Transition Comment Modal: returning and rejecting say plainly what each does */}
@@ -1783,28 +1851,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       )}
 
-      {/* AI Newsroom Co-Pilot Modal */}
-      <AiNewsCoPilotModal
-        isOpen={isAiCopilotOpen && canEditContent && canUseEditorialAi}
-        onClose={() => setIsAiCopilotOpen(false)}
-        currentTitle={title}
-        currentShortTitle={shortTitle}
-        currentSummary={summary}
-        currentContent={content}
-        broadcastSettings={apiService.getSettings()}
-        getEditorRevision={() => {
-          const actor = authClient.getSession()?.user;
-          const entry = actor && dataStore.workspaceEntryScope(actor.id);
-          if (!canEditContent || !canUseEditorialAi || newerVersionAvailable || !actor || actor.id !== currentUser.id || !entry) return null;
-          const confirmed = newsItem?.id ? dataStore.confirmedRow('news', newsItem.id) : null;
-          if (newsItem?.id && (!confirmed || confirmed.d?.deletedAt || confirmed.d?.updatedAt !== baseUpdatedAt)) return null;
-          return JSON.stringify([actor.id, currentUser.stationId, entry, newsItem?.id ?? workspaceDraftId ?? 'new', confirmed?.v ?? 0]);
-        }}
-        readinessDraftId={canEditContent && canUseEditorialAi && !isDirty && !saving && !newerVersionAvailable &&
-          newsItem?.status === 'DRAFT' ? newsItem.id : undefined}
-        readinessSavedAt={baseUpdatedAt}
-        onApplyChanges={handleApplyAiChanges}
-      />
       <WorkspaceAiInsertionReview
         key={workspaceAiInsertion?.key ?? 0}
         isOpen={!!workspaceAiInsertion}

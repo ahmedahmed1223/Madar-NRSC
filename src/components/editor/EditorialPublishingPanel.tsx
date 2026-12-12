@@ -20,7 +20,7 @@ function StylebookReview({ fields, rules, readOnly }: { fields: EditorialField[]
           <div className="min-w-0">
             <p className="text-xs text-slate-600">{issue.field} · {issue.label}</p>
             <u className="break-words font-semibold decoration-wavy decoration-amber-700 underline-offset-4">{issue.original}</u>
-            <span className="ms-2 text-slate-700">{issue.replacement ? `← ${issue.replacement}` : '← حذف العبارة'}</span>
+            <span className="ms-2 text-slate-700">{issue.replacement ? `البديل: ${issue.replacement}` : 'الإجراء: حذف العبارة'}</span>
           </div>
           {!readOnly && <button type="button" onClick={issue.fix} className="min-h-11 rounded-lg border border-blue-200 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50">
             {issue.replacement ? 'استبدال' : 'حذف العبارة'}<span className="sr-only"> «{issue.original}»</span>
@@ -86,9 +86,11 @@ export function EditorialPublishingPanel(props: Props) {
     }
     onChange(next);
   };
-  return <details className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-    <summary className="min-h-10 cursor-pointer font-bold text-sm text-slate-800">النشر الرقمي ودليل الأسلوب</summary>
-    <div className="flex flex-wrap gap-1 border-b border-slate-200" role="tablist" aria-label="أدوات التحرير الرقمي">
+  return <details className="min-w-0 bg-white border border-slate-200 rounded-xl p-3 sm:p-4 space-y-3">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg font-bold text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+      <span>النشر الرقمي ودليل الأسلوب</span>
+    </summary>
+    <div className="flex flex-wrap gap-1 border-b border-slate-200" role="tablist" aria-label="أدوات التحرير الرقمي" aria-orientation="horizontal">
       {(['digital', 'stylebook'] as const).map(item => <button key={item} type="button" role="tab" id={`${id}-tab-${item}`} aria-selected={tab === item} aria-controls={`${id}-panel-${item}`} tabIndex={tab === item ? 0 : -1}
         onClick={() => setTab(item)}
         onKeyDown={event => {
@@ -98,7 +100,7 @@ export function EditorialPublishingPanel(props: Props) {
           setTab(next);
           document.getElementById(`${id}-tab-${next}`)?.focus();
         }}
-        className={`min-h-11 px-3 text-sm font-semibold border-b-2 ${item === tab ? 'border-blue-600 text-blue-800' : 'border-transparent text-slate-600 hover:bg-slate-50'}`}>
+        className={`min-h-11 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${item === tab ? 'bg-blue-50 text-blue-900 ring-1 ring-inset ring-blue-300' : 'text-slate-700 hover:bg-slate-50'}`}>
         {item === 'digital' ? 'حزمة النشر' : 'دليل الأسلوب'}
       </button>)}
     </div>
@@ -150,7 +152,7 @@ export function EditorialPublishingPanel(props: Props) {
           <button type="button" disabled={saving || !canSave} onClick={onSave} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 text-xs font-semibold disabled:opacity-50">
             <Save className="size-4" aria-hidden="true" /> حفظ الحزمة
           </button>
-          <button type="button" disabled={saving || !canApprove || !hasDigitalCopy(draft) || approved} onClick={onApprove} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white disabled:opacity-50">
+          <button type="button" disabled={saving || !canApprove || !hasDigitalCopy(draft) || approved} onClick={onApprove} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
             {approved ? <Check className="size-4" aria-hidden="true" /> : <FileCheck className="size-4" aria-hidden="true" />} اعتماد الحزمة
           </button>
         </div>}

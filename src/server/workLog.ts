@@ -11,7 +11,7 @@ import { DEFAULT_DEPARTMENTS, departmentMemberStation, type Department } from '.
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, workLogDateError, workLogDurationValue, workLogEntriesError, workLogFieldVisible, workLogReferenceDepartment, type WorkLogFieldValue } from '../shared/workLogBatch';
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
 import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
-import { WORK_LOG_EXCEL_DEFAULT_COLUMNS } from '../shared/workLogExcel';
+import { WORK_LOG_EXCEL_DEFAULT_COLUMNS, workLogExcelFields } from '../shared/workLogExcel';
 import { makeWorkLogExport } from './workLogExport';
 import type { CollectionName } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
@@ -142,6 +142,7 @@ const excelRequest = z.object({
   filters: query,
   columns: z.array(z.enum(WORK_LOG_EXCEL_DEFAULT_COLUMNS)).max(WORK_LOG_EXCEL_DEFAULT_COLUMNS.length).optional(),
   fields: z.array(id).max(WORK_LOG_MAX_FIELDS).optional(),
+  fieldKeys: z.array(z.string().min(1).max(8192)).max(16384).optional(),
 });
 const rowQuery = z.object({ ...datesAndSearch, ...groupFilters, ...paging, sort: listSort,
   view: z.enum(['personal', 'reports']).default('personal'), kind: z.enum(WORK_LOG_ROW_KINDS).optional(),
@@ -1201,14 +1202,28 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     if (excel?.data) {
       const rows = filterWorkLogReportEntries(matchedRows, filters.data);
       const selected = departmentId && templateId ? reportTemplates.get(JSON.stringify([departmentId, templateId])) : undefined;
-      const fields = new Set(excel.data.fields ?? []);
-      const columns = [...new Set(excel.data.columns ?? WORK_LOG_EXCEL_DEFAULT_COLUMNS)];
-      const availableFields = selected?.fields.filter(field => fields.has(field.id)) ?? [];
-      if ((!columns.length && !availableFields.length) || fields.size !== availableFields.length) {
-        res.status(400).json({ error: 'اختر أعمدة التقرير من الحقول المتاحة للنموذج المحدد.' }); return;
-      }
       if (rows.length > 10_000) {
         res.status(422).json({ error: 'التقرير يتجاوز 10,000 إنجاز. ضيّق الفترة أو نطاق التقرير ثم أعد التصدير.' }); return;
+      }
+      const columns = [...new Set(excel.data.columns ?? WORK_LOG_EXCEL_DEFAULT_COLUMNS)];
+      const catalog = workLogExcelFields(rows);
+      let availableFields = catalog;
+      if (excel.data.fieldKeys !== undefined) {
+        const keys = new Set(excel.data.fieldKeys);
+        availableFields = catalog.filter(field => keys.has(field.key));
+        if (excel.data.fields !== undefined || keys.size !== availableFields.length) {
+          res.status(400).json({ error: 'تغيّرت الحقول المتاحة. حدّث التقرير وراجع الأعمدة المختارة.' }); return;
+        }
+      } else if (excel.data.fields !== undefined || excel.data.columns !== undefined) {
+        // Older clients select field ids within one explicitly filtered template.
+        const ids = new Set(excel.data.fields ?? []);
+        if (ids.size && (!selected || [...ids].some(id => !selected.fields.some(field => field.id === id)))) {
+          res.status(400).json({ error: 'اختر أعمدة التقرير من الحقول المتاحة للنموذج المحدد.' }); return;
+        }
+        availableFields = catalog.filter(field => ids.has(field.id));
+      }
+      if (!columns.length && !availableFields.length) {
+        res.status(400).json({ error: 'اختر عمودًا واحدًا على الأقل.' }); return;
       }
       const stationNames = new Map(stationsOf(settings).filter(station => reportDepartments.some(department =>
         moduleAllowed(auth, 'tasks', station.id) && canManage(auth, { departmentId: department.id, stationId: station.id }, list)))

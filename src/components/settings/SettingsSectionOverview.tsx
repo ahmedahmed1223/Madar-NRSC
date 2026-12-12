@@ -8,7 +8,7 @@ const context: Record<SettingsSection, string> = {
   departments: 'اضبط تبعية القسم ومحطاته ورئيسه. اختر قسمًا في المخطط لعرض تفاصيله وتعديلها.',
   structure: 'اختر محطة أو قسمًا من المخطط لعرض التفاصيل وإجراءات النقل والترتيب والحذف.',
   workLog: 'اختر قسمًا أو قالبًا مؤسسيًا لإدارة نماذج الإنجاز والحقول والمهلة والاعتماد.',
-  editorial: 'اضبط القيم الافتراضية للأخبار وقوالب الكتابة والمصطلحات المعتمدة قبل النشر.',
+  editorial: 'خصّص افتراضات التحرير لكل محطة. تبقى القوالب ودليل الأسلوب وقاموس النطق مشتركة.',
   bulletins: 'أضف أنواع النشرات، وخصّص مسميات الفقرات والشارات حسب اصطلاح غرفة الأخبار.',
   categories: 'اجمع المواضيع المتقاربة تحت تصنيف رئيسي. تساعد ألوان التصنيفات على تمييزها في مكتب الأخبار.',
   sources: 'حرّر بيانات الوكالة أو افتح إعدادات RSS في صفها لاختبار الخلاصة.',
@@ -34,7 +34,7 @@ const scope: Partial<Record<SettingsSection, string>> = {
   workLog: 'حسب القسم أو قالب المؤسسة',
   modules: 'المؤسسة أو المحطة أو القسم',
   cg: 'حسب المحطة',
-  editorial: 'إعداد مشترك للمؤسسة',
+  editorial: 'المؤسسة أو محطة محدّدة',
   system: 'خادم مدار',
   ai: 'المؤسسة',
 };
@@ -57,10 +57,10 @@ export function SettingsSectionOverview({ section, omit = [] }: { section: Setti
     target.scrollIntoView({ block: 'start' });
     target.focus({ preventScroll: true });
   };
-  return <div className="grid gap-2 border-b border-slate-200 pb-3">
+  return <div className="grid min-w-0 gap-2 border-b border-slate-200 pb-3">
     {scope[section] && <p className="text-xs text-slate-700"><strong className="me-1">نطاق الإعداد</strong>{scope[section]}</p>}
     <p className="max-w-prose text-sm leading-relaxed text-slate-700">{context[section]}</p>
-    {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="flex flex-wrap gap-x-2 gap-y-1">
+    {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="workspace-actions flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       {targets.map(([id, label]) => <button type="button" key={id} onClick={() => jump(id)}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
         {label}<ArrowDown size={14} aria-hidden="true" className="shrink-0" />
@@ -70,7 +70,7 @@ export function SettingsSectionOverview({ section, omit = [] }: { section: Setti
 }
 
 export function SettingsPanelTarget({ id, children }: { id: string; children: ReactNode }) {
-  return <div id={'settings-panel-' + id} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-blue-600">
+  return <div id={'settings-panel-' + id} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
     {children}
   </div>;
 }

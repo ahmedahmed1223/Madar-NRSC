@@ -37,3 +37,16 @@ it('resolves only the same safe output incarnation still attached to this task',
   expect(resolveTaskOutput([{ ...original, url: 'javascript:invalid' }], ref)).toBeUndefined();
   expect(resolveTaskOutput([], ref)).toBeUndefined();
 });
+
+it('ignores reordered JSON object keys on a status change but records real attachment edits', () => {
+  const file = { id: 'report', kind: 'link', name: 'تقرير', url: 'https://example.test/report', addedAt: at } as const;
+  const submitted = apply(null, { ...base, status: 'IN_REVIEW', deliverables: [file] });
+  const returned = apply(submitted, {
+    ...submitted, status: 'IN_PROGRESS', historyReason: 'استكمال تصريح المصدر',
+    deliverables: [{ name: file.name, url: file.url, kind: file.kind, addedAt: at, id: file.id }],
+  });
+  expect(taskTimeline(returned)[0].reason).toBe('استكمال تصريح المصدر');
+  expect(returned.editHistory).toEqual(submitted.editHistory);
+  const renamed = apply(returned, { ...returned, deliverables: [{ ...file, name: 'التقرير المحدّث' }] });
+  expect(renamed.editHistory?.at(-1)?.fields).toEqual(['deliverables']);
+});

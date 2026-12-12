@@ -29,7 +29,7 @@ export function AiWorkspaceAgentLibrary({ selectedProfileId = null, allowedProfi
       <ul className="grid min-w-0 list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3" aria-label="الأدوار المتاحة">
         {profiles.map(profile => <li key={profile.id}>
           <button type="button" aria-pressed={profile.id === selectedProfileId} disabled={disabled} onClick={() => onSelect(profile)}
-            className={'min-h-20 w-full rounded-xl border p-3 text-start transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60 ' +
+            className={'min-h-20 w-full rounded-xl border p-3 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60 ' +
               (profile.id === selectedProfileId ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50')}>
             <span className="block font-bold text-slate-900">{profile.label}</span>
             <span className="mt-1 block text-xs leading-5 text-slate-600">{profile.summary}</span>
@@ -48,7 +48,7 @@ export function AiWorkspaceAgentLibrary({ selectedProfileId = null, allowedProfi
         {onUseStarterPrompt && <div className="grid gap-2">
           <h4 className="text-sm font-bold text-slate-900">ابدأ بطلب</h4>
           {selected.starterPrompts.map((prompt, index) => <button key={index} type="button" disabled={disabled}
-            className="min-h-11 rounded-lg border border-slate-200 bg-white px-3 py-2 text-start text-sm leading-6 text-slate-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60"
+            className="min-h-11 rounded-lg border border-slate-200 bg-white px-3 py-2 text-start text-sm leading-6 text-slate-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
             onClick={() => onUseStarterPrompt(selected, prompt)}>{prompt}</button>)}
         </div>}
       </div>}

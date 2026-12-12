@@ -61,6 +61,7 @@ test('a shared news display applies its layout without importing private named p
   try {
     const { page } = owner;
     await openNav(page, 'الأخبار');
+    await page.locator('button[aria-controls="news-more-actions"]').click();
     const advanced = page.locator('button[aria-controls="news-advanced-filters"]');
     if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
     await page.getByText('عرض القائمة', { exact: true }).click();

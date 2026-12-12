@@ -13,8 +13,8 @@ import {
 } from '../../shared/aiWorkspaceSharedMemory';
 
 const endpoint = '/api/v1/ai-workspace/shared-memory';
-const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
-const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60';
+const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600';
+const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60';
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'تعذّر تحديث الذاكرة المشتركة.';
 type MemoryScope = AiWorkspaceSharedMemoryScopeView | AiWorkspaceProjectMemoryScopeView;
 type MemoryScopeKind = AiWorkspaceSharedMemoryScope | 'project';

@@ -437,17 +437,23 @@ body.dnd-dragging * {
   transform-origin: right center;
 }
 
-/*
- * The strap: the signature of the «مدار» identity (DESIGN.md). The screen title is drawn as an
- * on-air lower third: an ink band with a short signal tab at its start edge. A long title breaks
- * the band per line, as a two-line lower third does.
- */
+/* Keep the station accent on page titles without a second dark banner above every list. */
 #app-main h1:not(.no-strap),
 h1.form-page-title {
   font-size: 1.25rem;
   letter-spacing: 0;
 }
-#app-main h1:not(.no-strap),
+#app-main h1:not(.no-strap) {
+  color: var(--color-slate-900);
+  line-height: 1.55;
+  font-weight: 700;
+  padding-inline-start: 0.7rem;
+  box-shadow: inset -0.25rem 0 0 var(--color-blue-600);
+  overflow-wrap: anywhere;
+}
+#app-main h1:not(.no-strap):dir(ltr) {
+  box-shadow: inset 0.25rem 0 0 var(--color-blue-600);
+}
 .strap {
   display: inline;
   -webkit-box-decoration-break: clone;
@@ -468,11 +474,10 @@ h1.form-page-title {
   color: var(--color-blue-300);
   margin-inline-end: 0.4em;
 }
-:root.dark #app-main h1:not(.no-strap),
 :root.dark .strap {
   box-shadow: inset -0.375rem 0 0 var(--color-blue-600);
 }
-:root.dark #app-main h1:not(.no-strap) svg,
+#app-main h1:not(.no-strap) svg,
 :root.dark .strap svg {
   color: var(--color-blue-600);
 }

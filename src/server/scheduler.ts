@@ -1,5 +1,5 @@
 import { newId } from '../shared/ids';
-import { DEFAULT_BREAKING_HOURS } from '../shared/newsWorkflow';
+import { editorialDefaults } from '../shared/editorialDefaults';
 import type { NewsItem } from '../types/index';
 import type { NewsroomDatabase } from './db';
 import { changeBus } from './sync';
@@ -60,7 +60,9 @@ export function publishDueScheduledNews(db: NewsroomDatabase, now = new Date()):
         ],
       };
       if (updated.isBreaking) {
-        const hours = settings?.breakingDurationHours ?? DEFAULT_BREAKING_HOURS;
+        const stationId = item.stationId ?? (settings?.editorialByStation
+          ? (authors.get(item.authorId) ?? db.getRow('users', item.authorId))?.d.stationId : undefined);
+        const hours = editorialDefaults(settings, stationId).breakingDurationHours;
         updated.breakingUntil = new Date(now.getTime() + hours * 3600_000).toISOString();
       }
 
