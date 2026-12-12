@@ -27,7 +27,8 @@ type Command = ({ operation: 'save' } & z.infer<typeof saveTaskRuleDraft>)
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const keyFor = (auth: AuthContext) => 'task_rule_drafts:v1:' + hash([auth.user.id, auth.user.stationId || null]);
 const parse = (raw: string | null) => storeSchema.parse(JSON.parse(raw ?? '[]'));
-export const readTaskRuleDrafts = (db: NewsroomDatabase, auth: AuthContext) => parse(db.getMeta(keyFor(auth)));
+export const readTaskRuleDrafts = (db: NewsroomDatabase, auth: AuthContext, hold = false) =>
+  parse(hold ? db.lockMeta(keyFor(auth), '[]') : db.getMeta(keyFor(auth)));
 
 export function publicTaskRuleVersion({ requestId: _requestId, fingerprint: _fingerprint, ...visible }: StoredVersion) {
   return visible;
