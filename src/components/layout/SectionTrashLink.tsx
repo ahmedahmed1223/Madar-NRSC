@@ -4,11 +4,11 @@ import { isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS } from '../../shared
 import { RbacService } from '../../services/rbacService';
 import type { User } from '../../types';
 
-export function TrashLink({ path, onOpen, className, children }: {
-  path: string; onOpen: (path: string) => void; className: string; children: ReactNode;
+export function TrashLink({ path, onOpen, className, children, title }: {
+  path: string; onOpen: (path: string) => void; className: string; children: ReactNode; title?: string;
 }) {
   return (
-    <a href={path} onClick={event => {
+    <a title={title} href={path} onClick={event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onOpen(path);
@@ -16,9 +16,16 @@ export function TrashLink({ path, onOpen, className, children }: {
   );
 }
 
-export function SectionTrashLink({ screen, user, onOpen }: { screen: string; user: User; onOpen: (path: string) => void }) {
+export function SectionTrashLink({ screen, user, onOpen, compact }: { compact?: boolean; screen: string; user: User; onOpen: (path: string) => void }) {
   if (!isTrashScreen(screen)) return null;
   if (!RbacService.availableTrashCollections(user).some(key => TRASH_SECTIONS[key].screen === screen)) return null;
+  if (compact) {
+    const label = 'محذوفات ' + TRASH_SCREEN_LABELS[screen];
+    return <TrashLink path={'/trash/' + screen} onOpen={onOpen} title={label}
+      className="workspace-trash inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+      <Trash2 size={16} aria-hidden="true" /><span className="sr-only">{label}</span>
+    </TrashLink>;
+  }
   return (
     <div className="mb-2 flex justify-end">
       <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-600">

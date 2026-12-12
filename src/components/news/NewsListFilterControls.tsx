@@ -51,8 +51,8 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
   selectedPriority, onPriorityChange, preferences, onPageSizeChange,
   onColumnChange, onDensityChange, onResetPreferences,
 }) => (
-  <div className="flex flex-wrap items-center gap-2.5">
-    <button type="button" aria-expanded={expanded} aria-controls="news-advanced-filters" onClick={() => onExpandedChange(!expanded)} className={`min-h-11 px-3 inline-flex items-center gap-2 border rounded-lg text-sm font-semibold ${expanded || activeFilterCount ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}><Filter className="w-4 h-4" aria-hidden="true" />الفلاتر{activeFilterCount ? <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold tabular-nums leading-5">{activeFilterCount}</span> : null}</button>
+  <>
+    <button type="button" aria-expanded={expanded} aria-controls="news-advanced-filters" onClick={() => onExpandedChange(!expanded)} className={`min-h-11 px-2 sm:px-3 inline-flex items-center gap-1.5 border rounded-lg text-xs font-semibold ${expanded || activeFilterCount ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}><Filter className="w-4 h-4" aria-hidden="true" />الفلاتر{activeFilterCount ? <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold tabular-nums leading-5">{activeFilterCount}</span> : null}</button>
     <div id="news-advanced-filters" className={`${expanded ? 'flex' : 'hidden'} order-last basis-full flex-wrap items-end gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50`}>
       <label className="min-h-11 flex items-center gap-2 text-xs text-slate-700">الكاتب:
         <select aria-label="الكاتب:" value={authorId} onChange={e => onAuthorChange(e.target.value)} className="min-h-11 max-w-44 px-2 border border-slate-300 rounded-lg bg-white">
@@ -111,5 +111,5 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
         </div>
       </details>
     </div>
-  </div>
+  </>
 );

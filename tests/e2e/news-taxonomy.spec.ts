@@ -48,6 +48,8 @@ test('a saved parent category includes its descendant stories after reload', asy
     ]);
 
     await page.goto('/news');
+    const more = page.locator('button[aria-controls="news-more-actions"]');
+    await more.click();
     const saved = page.getByLabel('الفلاتر المحفوظة', { exact: true });
     await saved.selectOption({ label: 'فلتر قديم باسم التصنيف' });
     await expect(page.getByRole('row').filter({ hasText: 'خبر الاقتصاد الرئيسي' })).toBeVisible();
@@ -66,6 +68,7 @@ test('a saved parent category includes its descendant stories after reload', asy
     await dialog.getByRole('button', { name: 'حفظ', exact: true }).click();
     await expect(dialog).not.toBeVisible();
     await page.reload();
+    await more.click();
     await saved.selectOption({ label: 'أسواق الطاقة بفروعها' });
     await expect(page.getByRole('row').filter({ hasText: 'خبر أسعار النفط' })).toBeVisible();
     await expect(page.getByRole('row').filter({ hasText: 'خبر الاقتصاد الرئيسي' })).toHaveCount(0);

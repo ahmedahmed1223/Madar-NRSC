@@ -1139,8 +1139,45 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     try { hasLegacyNewsDraft = Boolean(window.localStorage.getItem(`nrcs_draft_${currentUser.id}_new`)); } catch { /* unavailable */ }
   }
 
+  const inlineTrash = <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} compact />;
+  const taskSections = RbacService.canOpenScreen(currentUser, 'tasks') && (
+    <nav aria-label="أنواع المهام" className="workspace-actions flex flex-wrap gap-2">
+      {[{ id: 'tasks', label: 'مهام العمل' }, { id: 'personal-tasks', label: 'مهامي الشخصية' }].map(({ id, label }) => (
+        <button key={id} type="button" aria-current={activeNav === id ? 'page' : undefined} onClick={() => openLink(`/${id}`)}
+          className={`min-h-11 rounded-lg border px-3 text-sm font-semibold ${activeNav === id ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+  const settingsSections = (activeNav === 'settings' || activeNav === 'database' || activeNav === 'work-log-settings') &&
+    (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
+      <div className="workspace-actions grid min-w-0 grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
+        {[
+          { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
+          { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
+        ]
+          .filter((t) => t.show)
+          .map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')}
+              onClick={() => setActiveNav(t.id)}
+              className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
+                (activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+      </div>
+    );
+
   const renderNewsDesk = (initialTab: 'ALL' | 'BREAKING') => currentUser && (
     <NewsListView
+      trashLink={activeNav === 'news' ? inlineTrash : undefined}
       newsList={newsList}
       categories={categories}
       sources={sources}
@@ -1254,7 +1291,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               </div>
             )}
             {screenAllowed && (<>
-            <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
+             {!['news','tasks'].includes(activeNav) && <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />}
             {activeNav === 'dashboard' &&
               <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')}
                 showManagementSuggestion={Boolean(currentUser.stationId) && RbacService.hasPermission(currentUser, 'workload.view_all')} />}
@@ -1550,21 +1587,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
-            {(activeNav === 'tasks' || activeNav === 'personal-tasks') && RbacService.canOpenScreen(currentUser, 'tasks') && (
-              <nav aria-label="أنواع المهام" className="mb-4 flex flex-wrap gap-2">
-                {[{ id: 'tasks', label: 'مهام العمل' }, { id: 'personal-tasks', label: 'مهامي الشخصية' }].map(({ id, label }) => (
-                  <button key={id} type="button" aria-current={activeNav === id ? 'page' : undefined} onClick={() => openLink(`/${id}`)}
-                    className={`min-h-11 rounded-lg border px-3 text-sm font-semibold ${activeNav === id ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
-                    {label}
-                  </button>
-                ))}
-              </nav>
-            )}
+            {activeNav === 'personal-tasks' && taskSections}
             {activeNav === 'personal-tasks' && (
               <PersonalTasksView key={currentUser.id} userId={currentUser.id} focusId={focusId} onClearFocus={() => setFocusId(null)} />
             )}
             {activeNav === 'tasks' && (
               <TasksView
+                taskSections={taskSections} trashLink={inlineTrash}
                 focusId={focusId} workQueue={workQueue} onClearQueue={clearWorkQueue}
                 onClearFocus={() => setFocusId(null)}
                 tasks={tasks}
@@ -1639,31 +1668,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {['settings', 'work-log-settings', 'database'].includes(activeNav) && (
               <div className="space-y-5">
-                {(currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
-                  <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
-                    {[
-                      { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
-                      { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
-                    ]
-                      .filter((t) => t.show)
-                      .map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')}
-                          onClick={() => setActiveNav(t.id)}
-                          className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
-                            (activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                  </div>
-                )}
+                {activeNav === 'database' && settingsSections}
             {(activeNav === 'settings' || activeNav === 'work-log-settings') && (
               <SettingsView
+                sectionTabs={settingsSections}
                 categories={categories}
                 sources={sources}
                 users={allUsers}
