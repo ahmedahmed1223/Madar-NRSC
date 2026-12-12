@@ -1,8 +1,9 @@
+import { createServer, request as forward } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
-test('finds Mashhad passages on demand, rechecks playback and preserves an exact source-bound deep link', async ({ browser }) => {
+test('finds Mashhad passages on demand, rechecks playback and preserves an exact source-bound deep link', async ({ browser, browserName, baseURL }) => {
   test.setTimeout(100_000);
   const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const { page } = account;
@@ -22,14 +23,22 @@ test('finds Mashhad passages on demand, rechecks playback and preserves an exact
   const calls: URL[] = [];
   const sent: string[] = [];
   const material = { materialId: 'id:timed', title: 'نشرة ميدانية', state: 'active', canPlay: true, mediaKind: 'video' };
-  const video = readFileSync('tests/fixtures/archive-timing.webm');
+  const nativeMedia = process.platform === 'win32' && browserName === 'webkit';
+  const video = readFileSync('tests/fixtures/archive-timing.' + (nativeMedia ? 'mp4' : 'webm'));
+  const mediaType = nativeMedia ? 'video/mp4' : 'video/webm';
+  const proxy = nativeMedia ? await localPlaybackServer(baseURL!, video, calls) : undefined;
   try {
     await update(original, { ...original.d.moduleAccess, aiWorkspace: { mode: 'everyone' } });
     await page.route('**/api/v1/media-archive/**', async route => {
       const url = new URL(route.request().url());
+      if (nativeMedia && url.pathname.endsWith('/stream')) return route.continue();
       calls.push(url);
-      expect(route.request().method()).toBe('GET');
       const path = decodeURIComponent(url.pathname);
+      // WebKit checks video metadata before requesting byte ranges.
+      if (path.endsWith('/materials/id:timed/stream') && route.request().method() === 'HEAD') {
+        return route.fulfill({ status: 200, headers: { 'Content-Type': mediaType, 'Content-Length': String(video.length), 'Accept-Ranges': 'bytes' } });
+      }
+      expect(route.request().method()).toBe('GET');
       if (path.endsWith('/capabilities')) return route.fulfill({ json: { enabled: true, storage: false, transcript: canRead, play: true, binding } });
       if (path.endsWith('/transcripts')) return deny
         ? route.fulfill({ status: 403, json: { code: 'ARCHIVE_FORBIDDEN', error: 'private diagnostics' } })
@@ -40,15 +49,15 @@ test('finds Mashhad passages on demand, rechecks playback and preserves an exact
       if (path.endsWith('/materials/id:timed')) return route.fulfill({ json: { ...material, canPlay } });
       if (path.endsWith('/materials/id:timed/stream')) {
         const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
-        if (!range) return route.fulfill({ body: video, contentType: 'video/webm', headers: { 'Accept-Ranges': 'bytes' } });
+        if (!range) return route.fulfill({ body: video, contentType: mediaType, headers: { 'Accept-Ranges': 'bytes' } });
         const start = Number(range[1]);
         const end = range[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
-        return route.fulfill({ status: 206, contentType: 'video/webm', body: video.subarray(start, end + 1),
+        return route.fulfill({ status: 206, contentType: mediaType, body: video.subarray(start, end + 1),
           headers: { 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + start + '-' + end + '/' + video.length } });
       }
       return route.fulfill({ status: 404, json: {} });
     });
-    await page.goto('/');
+    await page.goto(proxy?.url ?? '/');
     page.on('request', request => {
       if (request.method() === 'POST' && request.url().includes('/ai-workspace/')) sent.push(request.url());
     });
@@ -91,7 +100,10 @@ test('finds Mashhad passages on demand, rechecks playback and preserves an exact
     await cue.click();
     const preview = page.getByRole('region', { name: 'معاينة مرجع التفريغ' });
     await expect(preview.getByText(material.title)).toBeVisible();
-    await expect.poll(() => preview.locator('video').evaluate(el => (el as HTMLVideoElement).currentTime)).toBeCloseTo(1.25, 2);
+    await expect.poll(() => preview.locator('video').evaluate(el => {
+      const video = el as HTMLVideoElement;
+      return video.readyState >= 2 && !video.seeking ? video.currentTime : -1;
+    })).toBeCloseTo(1.25, 2);
     await expect(page).toHaveURL(new URL(href!, page.url()).href);
     const streams = () => calls.filter(url => url.pathname.endsWith('/stream'));
     expect(streams().length).toBeGreaterThan(0);
@@ -110,6 +122,39 @@ test('finds Mashhad passages on demand, rechecks playback and preserves an exact
     expect(account.errors).toEqual([]);
   } finally {
     try { await update(await settings(), original.d.moduleAccess); }
-    finally { await account.close(); }
+    finally { proxy?.close(); await account.close(); }
   }
 });
+
+// Windows WebKit uses the native media stack, which cannot use a page.route
+// byte stream. Keep it same-origin on loopback and serve real HTTP ranges.
+async function localPlaybackServer(base: string, video: Buffer, calls: URL[]) {
+  const origin = new URL(base);
+  if (origin.hostname !== 'localhost') throw new Error('Local fixtures only');
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, origin);
+    if (decodeURIComponent(url.pathname) === '/api/v1/media-archive/materials/id:timed/stream') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
+      calls.push(url);
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      const start = Number(range?.[1] ?? 0);
+      const end = Math.min(Number(range?.[2] || video.length - 1), video.length - 1);
+      if (start > end) return res.writeHead(416).end();
+      res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/mp4', 'Content-Length': end - start + 1,
+        'Accept-Ranges': 'bytes', ...(range && { 'Content-Range': 'bytes ' + start + '-' + end + '/' + video.length }) });
+      return res.end(req.method === 'HEAD' ? undefined : video.subarray(start, end + 1));
+    }
+    const request = forward({ hostname: '127.0.0.1', port: origin.port, method: req.method,
+      path: url.pathname + url.search, headers: req.headers }, response => {
+      res.writeHead(response.statusCode!, response.headers);
+      response.pipe(res);
+    });
+    request.on('error', () => res.destroy());
+    res.once('close', () => request.destroy());
+    req.pipe(request);
+  });
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No port');
+  return { url: 'http://localhost:' + address.port, close: () => { server.close(); server.closeAllConnections(); } };
+}

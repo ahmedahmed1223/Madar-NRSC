@@ -78,6 +78,7 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
   const [loaded, setLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const pendingCheck = useRef<AbortController | null>(null);
+  const pendingStart = useRef<null | { media: HTMLMediaElement; seconds: number }>(null);
   const source = base + (item.streamPath ?? pathFor(item) + '/stream');
   useEffect(() => () => pendingCheck.current?.abort(), []);
   async function inspectFailure(code?: number) {
@@ -96,7 +97,22 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
   const audio = archiveMediaKind(item, item.title) === 'audio';
   const Player = audio ? 'audio' : 'video';
   return <div className="min-w-0 space-y-2">
-    <Player key={attempt} controls playsInline preload="metadata"
+    <Player key={JSON.stringify([attempt, source, item.startMs])} controls playsInline preload="metadata"
+      onPointerDown={() => { pendingStart.current = null; }}
+      onPlaying={() => { pendingStart.current = null; }}
+      onKeyDown={() => { pendingStart.current = null; }}
+      onCanPlay={event => {
+        const pending = pendingStart.current;
+        const media = event.currentTarget;
+        if (!pending || pending.media !== media) return;
+        // Windows WebKit can reset a metadata-time seek after canplay. Let the
+        // native decoder settle once, and never reposition after user interaction.
+        window.setTimeout(() => {
+          if (!media.isConnected || pendingStart.current !== pending) return;
+          pendingStart.current = null;
+          if (media.paused && media.currentTime < 0.05 && pending.seconds > 0.05) media.currentTime = pending.seconds;
+        }, 250);
+      }}
       className={audio ? 'w-full min-w-0' : 'aspect-video max-h-[50vh] w-full rounded-lg bg-slate-950 object-contain'}
       aria-label={item.title} src={source} {...(!audio && !item.streamPath && { poster: thumbnailFor(item, item.id, item.storage) })}
       onLoadedMetadata={event => {
@@ -107,7 +123,10 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
           (item.endMs !== null && item.endMs / 1000 > media.duration))) {
           setFailure('توقيت المعاينة خارج مدة المقطع. عدّل حدود القص ثم أعد المعاينة.'); return;
         }
-        if (item.startMs !== null) media.currentTime = item.startMs / 1000;
+        if (item.startMs !== null) {
+          pendingStart.current = { media, seconds: item.startMs / 1000 };
+          media.currentTime = item.startMs / 1000;
+        }
       }}
       onPlay={event => { if (failure) event.currentTarget.pause(); }}
       onTimeUpdate={event => { if (item.endMs !== null && event.currentTarget.currentTime >= item.endMs / 1000) event.currentTarget.pause(); }}
