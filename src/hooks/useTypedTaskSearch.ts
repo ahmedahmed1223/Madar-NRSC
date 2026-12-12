@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { dataStore } from "../services/dataStore";
 import { ApiError } from "../services/http";
+import { createTaskSearchRefresh } from "./taskSearchRefresh";
 import {
 	sameTaskLauncherHit,
 	TASK_LAUNCHER_QUERY_LENGTH,
@@ -70,9 +71,7 @@ export function useTypedTaskSearch(
 			const finish = (hits: TaskLauncherHit[], unavailable = false) => {
 				if (active !== request || !current()) return;
 				setVerified({ query, userId, dbId, hits, unavailable });
-				timer = window.setTimeout(() => {
-					void refresh();
-				}, REVALIDATE_MS);
+				timer = window.setTimeout(scheduler.schedule, REVALIDATE_MS);
 			};
 			const deadline = window.setTimeout(() => {
 				request.abort();
@@ -124,38 +123,33 @@ export function useTypedTaskSearch(
 				}
 			})();
 		};
+		const scheduler = createTaskSearchRefresh(
+			() => dataStore.syncState(),
+			fence,
+			() => { void refresh(); },
+		);
+		const stop = () => {
+			scheduler.cancel();
+			fence();
+		};
 		const recheck = () => {
-			void refresh();
+			if (current()) scheduler.schedule();
+			else stop();
 		};
 		retry.current = recheck;
-		const unsubscribe = dataStore.subscribe((event) => {
-			if (event.type === "storage-warning") fence();
-			if (
-				event.type === "server-revision" ||
-				(event.type === "data-changed" &&
-					event.collections.some(
-						(name) =>
-							name === "tasks" ||
-							name === "settings" ||
-							name === "roles" ||
-							name === "users",
-					))
-			) {
-				recheck();
-			}
-		});
+		const unsubscribe = dataStore.subscribe(scheduler.onEvent);
 		window.addEventListener("online", recheck);
-		window.addEventListener("offline", fence);
+		window.addEventListener("offline", stop);
 		document.addEventListener("visibilitychange", recheck);
 		timer = window.setTimeout(recheck, 180);
 		return () => {
 			stopped = true;
-			fence();
+			stop();
 			pick.current = () => {};
 			retry.current = () => {};
 			unsubscribe();
 			window.removeEventListener("online", recheck);
-			window.removeEventListener("offline", fence);
+			window.removeEventListener("offline", stop);
 			document.removeEventListener("visibilitychange", recheck);
 		};
 	}, [enabled, query, userId, dbId]);
