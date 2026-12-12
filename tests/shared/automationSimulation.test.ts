@@ -30,6 +30,36 @@ describe('task automation dry-run', () => {
     expect([rule, event, task]).toEqual([rulesBefore, eventBefore, taskBefore]);
   });
 
+  it('simulates one branch only and never treats missing access or a missing event as a failed condition', () => {
+    const branching = { ...rule, actions: ['request_approval'], otherwiseActions: ['assignee_reminder'] };
+    expect(simulateTaskAutomation(branching, event, task, access)).toEqual({
+      status: 'matched', branch: 'then', effects: [{ kind: 'request_approval' }],
+    });
+    expect(simulateTaskAutomation(branching, event, { ...task, status: 'TODO' }, access)).toEqual({
+      status: 'matched', branch: 'otherwise', failedConditionIndex: 0,
+      effects: [{ kind: 'assignee_reminder', assigneeId: task.assigneeId }],
+    });
+    expect(simulateTaskAutomation(branching, event, { ...task, dueDate: undefined }, access)).toMatchObject({
+      status: 'blocked', reason: 'deadline_unavailable', effects: [],
+    });
+    expect(simulateTaskAutomation(branching, event, task, { ...access, canReadTask: false })).toMatchObject({
+      status: 'blocked', reason: 'forbidden', effects: [],
+    });
+    for (const otherwiseActions of [[], ['unknown'], ['request_approval', 'request_approval']]) {
+      expect(simulateTaskAutomation({ ...rule, otherwiseActions }, event, task, access)).toMatchObject({ reason: 'invalid_rule' });
+    }
+    expect(simulateTaskAutomation({ ...branching, conditions: [] }, event, task, access)).toMatchObject({ reason: 'invalid_rule' });
+  });
+
+  it('checks that a task is in review before simulating an approval request', () => {
+    const review = { event: 'task.in_review', conditions: [], actions: ['request_approval'] };
+    const trigger = { ...event, kind: review.event };
+    expect(simulateTaskAutomation(review, trigger, task, access)).toMatchObject({ status: 'blocked', reason: 'task_not_in_review' });
+    expect(simulateTaskAutomation(review, trigger, { ...task, status: 'IN_REVIEW' }, access)).toEqual({
+      status: 'matched', effects: [{ kind: 'request_approval' }],
+    });
+  });
+
   it('explains the first failed condition in the configured order', () => {
     const noMatchTask = { ...task, status: 'BLOCKED' as const, dueDate: '2026-12-07T21:50:00Z' };
     expect(simulateTaskAutomation(rule, event, noMatchTask, access)).toEqual({

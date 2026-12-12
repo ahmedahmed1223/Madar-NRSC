@@ -43,6 +43,12 @@ for (const width of [390, 1440]) {
       });
       expect(created.ok()).toBe(true);
 
+      const rehearsal = randomUUID();
+      const saved = await page.request.post(`${draftEndpoint}/${rehearsal}/versions`, {
+        headers, data: { requestId: randomUUID(), expectedRevision: 0,
+          rule: { ...rule, otherwiseActions: ['request_approval'] } },
+      });
+      expect(saved.ok()).toBe(true);
       const initial = await page.request.get(runtimeEndpoint, { headers });
       expect(initial.ok()).toBe(true);
       const snapshot = (await initial.json()).data;
@@ -68,6 +74,12 @@ for (const width of [390, 1440]) {
       const publishReview = runtime.getByRole('region', { name: 'مراجعة إجراء أتمتة المهام' });
       await expect(publishReview).toContainText('ضمن حسابك ومحطتك وقسمك الحاليين');
       await expect(publishReview).toContainText('الإصدار 1');
+      await panel.getByRole('combobox', { name: 'المسودة', exact: true }).selectOption(rehearsal);
+      await expect(runtime.getByText(/هذا الإصدار للمحاكاة فقط/)).toBeVisible();
+      await expect(runtime.getByRole('button', { name: 'مراجعة نشر الإصدار 1' })).toHaveCount(0);
+      await expect(publishReview).toHaveCount(0);
+      await panel.getByRole('combobox', { name: 'المسودة', exact: true }).selectOption(draftId);
+      await runtime.getByRole('button', { name: 'مراجعة نشر الإصدار 1' }).click();
       const publishRequestPromise = page.waitForRequest(request => request.url().includes(runtimeEndpoint) && request.method() === 'PUT' && request.postDataJSON()?.action === 'publish');
       await publishReview.getByRole('button', { name: 'تأكيد نشر الإصدار' }).click();
       const publishRequest = await publishRequestPromise;
@@ -89,8 +101,26 @@ for (const width of [390, 1440]) {
 
       const finalState = await page.request.get(runtimeEndpoint, { headers });
       expect(finalState.ok()).toBe(true);
-      const publication = (await finalState.json()).data.publications.find((item: { id: string }) => item.id === publicationId);
+      const finalSnapshot = (await finalState.json()).data;
+      const publication = finalSnapshot.publications.find((item: { id: string }) => item.id === publicationId);
       expect(publication?.disabledAt).toBeTruthy();
+
+      // Supply a full history page plus a final failed attempt without executing a task.
+      const recent = Array.from({ length: 21 }, (_, index) => ({
+        id: (index + 1).toString(16).padStart(64, '0'), publicationId, draftId, ruleRevision: 1,
+        taskId: 'history-' + index, stationId: 'gaza', event: rule.event,
+        occurredAt: publication.publishedAt, completedAt: publication.disabledAt, nextAttemptAt: publication.publishedAt,
+        attempts: index === 20 ? 3 : 1, result: index === 20 ? 'retry-limit' : 'already-delivered', notifications: 0,
+      }));
+      await page.route('**/api/v1/task-automation', route => route.request().method() === 'GET'
+        ? route.fulfill({ json: { data: { ...finalSnapshot, recent } } }) : route.abort());
+      await runtime.getByRole('button', { name: 'تحديث حالة القواعد والطابور' }).click();
+      const history = runtime.getByRole('region', { name: 'نتائج تنفيذ قواعد الأتمتة' });
+      await expect(history.getByRole('listitem')).toHaveCount(20);
+      await history.getByRole('button', { name: 'عرض نتائج أقدم' }).click();
+      await expect(history.getByRole('listitem')).toHaveCount(21);
+      await expect(history.getByText(/انتهت محاولات إعادة الإرسال/)).toBeVisible();
+      expect(userSession.errors).toEqual([]);
     } finally {
       if (published && scope && publicationId) {
         const read = await page.request.get(runtimeEndpoint, { headers });
