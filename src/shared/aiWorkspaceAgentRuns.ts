@@ -21,9 +21,11 @@ export const agentRunCommand = z.union([
   z.strictObject({ revision, draftScope: draftScope.optional(), action: z.enum(['confirm', 'pause', 'resume', 'approve', 'retry', 'cancel', 'recover']) }),
 ]);
 
+export const agentStageDraft = aiWorkspaceDraftSchema.extend({ version: revision, text: draftText });
+
+// This strict stored shape is also read by the 7.10 server after a rollback.
 export const agentRun = agentPlan.extend({
   revision,
-  draft: aiWorkspaceDraftSchema.extend({ version: revision, text: draftText }).optional(),
   phase: z.enum(['plan', 'active', 'review', 'done', 'cancelled']),
   paused: z.boolean(),
   index: z.int().min(0).max(7),
@@ -44,7 +46,8 @@ export const agentRun = agentPlan.extend({
 
 export type AgentPlan = z.infer<typeof agentPlan>;
 export type AgentRun = z.infer<typeof agentRun>;
-export type AgentRunView = AgentRun & { draftScope: string };
+export type AgentStageDraft = z.infer<typeof agentStageDraft>;
+export type AgentRunView = AgentRun & { draftScope: string; draft?: AgentStageDraft };
 export type AgentRunCommand = z.infer<typeof agentRunCommand>;
 
 export function stageSuggestion(run: AgentRun) {

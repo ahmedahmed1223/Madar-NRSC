@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { agentPlan, agentRun, agentRunCommand, stagePrompt, STAGE_LEASE_MS, type AgentRun, type AgentRunCommand, type AgentRunView } from '../../shared/aiWorkspaceAgentRuns';
+import { agentPlan, agentRun, agentRunCommand, agentStageDraft, stagePrompt, STAGE_LEASE_MS, type AgentRun, type AgentRunCommand, type AgentRunView, type AgentStageDraft } from '../../shared/aiWorkspaceAgentRuns';
 import { effectiveAiServiceConfig } from '../aiServicePreferences';
 import { requireAuth } from '../auth';
 import { recordAuditEntry } from '../businessAudit';
@@ -14,13 +14,16 @@ import { localWorkspaceServiceCloudDisabled, readLocalWorkspacePolicy } from './
 import { workspaceActorScope } from './threads';
 
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-const storedRun = agentRun.extend({ draftBinding: z.string().regex(/^[a-f0-9]{64}$/).optional() });
+const storedDraft = agentStageDraft.extend({ binding: z.string().regex(/^[a-f0-9]{64}$/) });
+const draftKey = (scope: string, id: string) => 'aiWorkspace:agentStageDraft:' + scope + ':' + id;
+const binding = (database: string, scope: string, run: AgentRun) =>
+  digest([database, scope, run.id, run.index, run.agents[run.index], run.attempts.length, run.revision, run.updatedAt]);
 const conflict = () => new BusinessWriteError(409, 'تغيّرت المهمة أو المرحلة. حدّث سجل الأعمال قبل المتابعة.');
 const forbidden = () => new BusinessWriteError(403, 'لم تعد أدوار المساعد أو سياسة المحادثة المحلية تتيح هذا العمل.');
 
 // Human-only coordination. This path never invokes a model, starts an L2/L3 run,
 // acquires source access or performs an editorial action.
-function advance(run: AgentRun, command: AgentRunCommand, now: number) {
+function advance(run: AgentRun, command: AgentRunCommand, now: number, draft?: AgentStageDraft) {
   if (command.revision !== run.revision || run.phase === 'cancelled' || run.phase === 'done') throw conflict();
   const agent = run.agents[run.index];
   if (!agent) throw conflict();
@@ -35,9 +38,8 @@ function advance(run: AgentRun, command: AgentRunCommand, now: number) {
     throw conflict();
   } else if (command.action === 'draft') {
     if (run.phase !== 'active' || run.generations?.at(-1)?.state === 'running' || attempts.length >= run.attemptLimit) throw conflict();
-    if (command.text) run.draft = { version: run.revision + 1, text: command.text };
-    else if (run.draft) delete run.draft;
-    else throw conflict();
+    if (!command.text && !draft) throw conflict();
+    draft = command.text ? { version: run.revision + 1, text: command.text } : undefined;
   } else if (command.action === 'recover') {
     const pending = run.generations?.at(-1);
     if (run.phase !== 'active' || pending?.state !== 'running' || pending.agent !== agent ||
@@ -66,9 +68,8 @@ function advance(run: AgentRun, command: AgentRunCommand, now: number) {
   const inflight = run.generations?.at(-1);
   if (inflight?.state === 'running') inflight.state = 'interrupted';
   run.revision++;
-  if (run.phase !== 'active') delete run.draft;
-  else if (run.draft) run.draft.version = run.revision;
   run.updatedAt = now;
+  if (run.phase === 'active' && draft) return { version: run.revision, text: draft.text };
 }
 
 function parseStored<T>(schema: z.ZodType<T>, raw: string) {
@@ -77,6 +78,17 @@ function parseStored<T>(schema: z.ZodType<T>, raw: string) {
   } catch {
     throw new BusinessWriteError(503, 'تعذّر التحقق من سجل أعمال الوكلاء.');
   }
+}
+
+// A 7.10 writer can advance a run without touching its sidecar. Ignore such drafts
+// and remove them on the next successful write, never during a read-only request.
+function readDraft(db: NewsroomDatabase, scope: string, run: AgentRun, database: string) {
+  if (run.phase !== 'active' || run.generations?.at(-1)?.state === 'running') return;
+  const raw = db.getMeta(draftKey(scope, run.id));
+  if (raw === null) return;
+  const value = parseStored(storedDraft, raw);
+  if (value.version !== run.revision || value.binding !== binding(database, scope, run)) return;
+  return { version: value.version, text: value.text };
 }
 
 // Called only inside the gateway's existing transactions. Run mutations and
@@ -89,8 +101,8 @@ export function localStageLease(db: NewsroomDatabase, scope: string, actor: Auth
   const read = () => {
     const ids = parseStored(z.array(z.uuid()), db.lockMeta(prefix, '[]'));
     if (!ids.includes(target.id)) throw conflict();
-    const run = parseStored(storedRun, db.getMeta(key) ?? '');
-    if (run.draft || run.draftBinding) throw conflict();
+    const run = parseStored(agentRun, db.getMeta(key) ?? '');
+    if (run.id !== target.id || readDraft(db, scope, run, db.dbId)) throw conflict();
     if (run.phase !== 'active' || run.paused || run.agents[run.index] !== target.agent) throw conflict();
     return run;
   };
@@ -100,6 +112,7 @@ export function localStageLease(db: NewsroomDatabase, scope: string, actor: Auth
   };
   const persist = (run: AgentRun, event: string) => {
     db.setMeta(key, JSON.stringify(agentRun.parse(run)));
+    if (event === 'START') db.deleteMeta(draftKey(scope, run.id));
     recordAuditEntry(db, actor.user, 'AI_AGENT_STAGE_' + event, 'aiWorkspaceAgentRun', run.id, 'INFO',
       'revision=' + run.revision + ' agent=' + target.agent, ip);
   };
@@ -163,23 +176,26 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     const key = 'aiWorkspace:agentRuns:' + scope;
     // Only the ordered IDs share a lock. Each job's outputs live in their own record.
     const ids = parseStored(z.array(z.uuid()), (write ? db.lockMeta(key, '[]') : db.getMeta(key)) ?? '[]');
-    // A private draft lives in the existing job record. Persist its identity across restarts,
-    // but never accept a stale write from another app instance, database, job or stage.
+    // Persist a stable binding with the sidecar. Write consent also depends on the live session.
     const database = db.dbId;
     const currentAccess = digest([epoch, db.generation, db.tombstoneFloor(), actor.sessionId, policy.revision, service.revision]);
-    const binding = (run: AgentRun) => digest([database, scope, run.id, run.index, run.agents[run.index], run.attempts.length, run.revision]);
-    const draftScope = (run: AgentRun) => digest([currentAccess, binding(run)]);
-    const view = (run: AgentRun) => ({ ...run, draft: run.paused ? undefined : run.draft, draftScope: draftScope(run) });
+    const draftScope = (run: AgentRun) => digest([currentAccess, binding(database, scope, run)]);
+    const currentDraft = (run: AgentRun) => readDraft(db, scope, run, database);
+    const view = (run: AgentRun): AgentRunView => ({
+      ...run, draft: run.paused ? undefined : currentDraft(run), draftScope: draftScope(run),
+    });
     const load = (id: string) => {
       const raw = db.getMeta(key + ':' + id);
       if (raw === null) throw new BusinessWriteError(503, 'تعذّر تحميل المهمة المحفوظة.');
-      const { draftBinding, ...run } = parseStored(storedRun, raw);
-      if (run.id !== id || (run.draft && (run.phase !== 'active' || run.draft.version !== run.revision ||
-          draftBinding !== binding(run))) || (!run.draft && draftBinding)) throw conflict();
+      const run = parseStored(agentRun, raw);
+      if (run.id !== id) throw conflict();
       return run;
     };
-    return { ids, load, visible, view, draftScope, save(run: AgentRun, action: string) {
-      db.setMeta(key + ':' + run.id, JSON.stringify(run.draft ? { ...run, draftBinding: binding(run) } : run));
+    return { ids, load, visible, view, draftScope, currentDraft, save(run: AgentRun, action: string, draft?: AgentStageDraft) {
+      db.setMeta(key + ':' + run.id, JSON.stringify(agentRun.parse(run)));
+      const sidecar = draftKey(scope, run.id);
+      if (draft) db.setMeta(sidecar, JSON.stringify({ ...draft, binding: binding(database, scope, run) }));
+      else db.deleteMeta(sidecar);
       if (action === 'create') db.setMeta(key, JSON.stringify([run.id, ...ids]));
       recordAuditEntry(db, actor.user, 'AI_AGENT_RUN_' + action.toUpperCase(), 'aiWorkspaceAgentRun', run.id,
         'INFO', 'revision=' + run.revision + ' approved=' + run.index + ' attempts=' + run.attempts.length, req.ip);
@@ -229,13 +245,14 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     const input = agentRunCommand.safeParse(req.body);
     if (!input.success) throw new BusinessWriteError(400, 'أمر المرحلة أو نص المخرج غير صالح.');
     const data = db.transaction(() => {
-      const { ids, load, visible, view, draftScope, save } = access(req, true);
+      const { ids, load, visible, view, draftScope, currentDraft, save } = access(req, true);
       const run = ids.includes(req.params.id) ? load(req.params.id) : undefined;
       if (!run || !visible(run)) throw new BusinessWriteError(404, 'المهمة غير متاحة لهذا الحساب.');
       const command = input.data;
-      if ((run.draft || command.draftScope) && command.draftScope !== draftScope(run)) throw conflict();
-      advance(run, command, Date.now());
-      save(run, command.action === 'draft' && !command.text ? 'discard_draft' : command.action);
+      const draft = currentDraft(run);
+      if ((draft || command.draftScope) && command.draftScope !== draftScope(run)) throw conflict();
+      const next = advance(run, command, Date.now(), draft);
+      save(run, command.action === 'draft' && !command.text ? 'discard_draft' : command.action, next);
       return view(run);
     });
     res.json({ data });
