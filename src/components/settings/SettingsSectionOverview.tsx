@@ -8,7 +8,7 @@ const context: Record<SettingsSection, string> = {
   departments: 'اضبط تبعية القسم ومحطاته ورئيسه. اختر قسمًا في المخطط لعرض تفاصيله وتعديلها.',
   structure: 'اختر محطة أو قسمًا من المخطط لعرض التفاصيل وإجراءات النقل والترتيب والحذف.',
   workLog: 'اختر قسمًا أو قالبًا مؤسسيًا لإدارة نماذج الإنجاز والحقول والمهلة والاعتماد.',
-  editorial: 'اضبط القيم الافتراضية للأخبار وقوالب الكتابة والمصطلحات المعتمدة قبل النشر.',
+  editorial: 'خصّص افتراضات التحرير لكل محطة. تبقى القوالب ودليل الأسلوب وقاموس النطق مشتركة.',
   bulletins: 'أضف أنواع النشرات، وخصّص مسميات الفقرات والشارات حسب اصطلاح غرفة الأخبار.',
   categories: 'اجمع المواضيع المتقاربة تحت تصنيف رئيسي. تساعد ألوان التصنيفات على تمييزها في مكتب الأخبار.',
   sources: 'حرّر بيانات الوكالة أو افتح إعدادات RSS في صفها لاختبار الخلاصة.',
@@ -34,7 +34,7 @@ const scope: Partial<Record<SettingsSection, string>> = {
   workLog: 'حسب القسم أو قالب المؤسسة',
   modules: 'المؤسسة أو المحطة أو القسم',
   cg: 'حسب المحطة',
-  editorial: 'إعداد مشترك للمؤسسة',
+  editorial: 'المؤسسة أو محطة محدّدة',
   system: 'خادم مدار',
   ai: 'المؤسسة',
 };
@@ -57,7 +57,7 @@ export function SettingsSectionOverview({ section, omit = [] }: { section: Setti
     target.scrollIntoView({ block: 'start' });
     target.focus({ preventScroll: true });
   };
-  return <div className="grid gap-2 border-b border-slate-200 pb-3">
+  return <div className="grid min-w-0 gap-2 border-b border-slate-200 pb-3">
     {scope[section] && <p className="text-xs text-slate-700"><strong className="me-1">نطاق الإعداد</strong>{scope[section]}</p>}
     <p className="max-w-prose text-sm leading-relaxed text-slate-700">{context[section]}</p>
     {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="flex flex-wrap gap-x-2 gap-y-1">

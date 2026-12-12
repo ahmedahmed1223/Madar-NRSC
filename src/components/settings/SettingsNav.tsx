@@ -13,12 +13,12 @@ const GROUPS: { id: SectionGroup; label: string }[] = [
 ];
 
 const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint: string; keywords?: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }[] = [
-  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', icon: Tv },
+  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', keywords: 'اسم المؤسسة بالإنجليزية توقيت المحطة لوحة الألوان الهوية', icon: Tv },
   { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
   { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
   { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', keywords: 'قوالب الانجازات حقول مخصصة سجل الأعمال', icon: NotebookPen },
-  { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', icon: FileText },
+  { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', keywords: 'مساعد المحرر الذكاء الاصطناعي دليل الأسلوب الوسوم قاموس النطق العبارات الممنوعة استعادة عنوان مسودة موروث المحطة التخصيص', icon: FileText },
   { id: 'bulletins', group: 'news', label: 'النشرات', hint: 'إضافة أنواع النشرات وتعديل مسميات الفقرات والشارات', icon: Tv },
   { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
   { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },

@@ -1,10 +1,10 @@
+import { editorialDefaults } from '../../shared/editorialDefaults';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import type { NewsArchiveFilters } from '../../shared/newsArchive';
 import type { CreateCorrectionInput, NewsCorrection } from '../../shared/newsCorrections';
 import { COLLECTIONS } from '../../shared/collections';
 import { newId } from '../../shared/ids';
 import {
-  DEFAULT_BREAKING_HOURS,
   NEWS_INITIAL_STATUSES,
   NEWS_STATUS_LABELS,
   canEditNewsContent,
@@ -114,7 +114,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
         const updated: NewsItem = { ...old, ...editable, updatedAt: now };
         if (data.title && data.title !== old.title) updated.slug = makeNewsSlug(data.title, old.id);
         if (updated.isBreaking && !old.isBreaking && !updated.breakingUntil) {
-          updated.breakingUntil = new Date(Date.now() + (deps.getSettings().breakingDurationHours ?? DEFAULT_BREAKING_HOURS) * 3600_000).toISOString();
+          updated.breakingUntil = new Date(Date.now() + editorialDefaults(deps.getSettings(), updated.stationId ?? currentUser.stationId).breakingDurationHours * 3600_000).toISOString();
         }
         all[idx] = updated;
         setStored(STORAGE_KEYS.NEWS, all);
@@ -131,6 +131,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
 
     const newsId = data.id && !all.some((n) => n.id === data.id) ? data.id : newId('nws');
     const title = data.title || 'خبر جديد بدون عنوان';
+    const defaults = editorialDefaults(deps.getSettings(), currentUser.stationId);
     const newItem: NewsItem = {
       id: newsId,
       title,
@@ -152,14 +153,14 @@ export function createNewsApi(deps: ApiDomainDeps) {
       categoryName: data.categoryName || '',
       authorId: currentUser.id,
       authorName: currentUser.fullName,
-      priority: data.priority || deps.getSettings().defaultNewsPriority || 'NORMAL',
+      priority: data.priority || defaults.defaultNewsPriority,
       status: initialStatus,
       keywords: data.keywords || [],
       locationName: data.locationName || '',
       eventDate: data.eventDate || now,
       isBreaking: !!data.isBreaking,
       breakingUntil: data.isBreaking
-        ? data.breakingUntil || new Date(Date.now() + (deps.getSettings().breakingDurationHours ?? DEFAULT_BREAKING_HOURS) * 3600_000).toISOString()
+        ? data.breakingUntil || new Date(Date.now() + defaults.breakingDurationHours * 3600_000).toISOString()
         : undefined,
       internalNotes: data.internalNotes || '',
       messageOrigin: data.messageOrigin,
@@ -252,7 +253,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
       Object.assign(updated, { publishedById: by.id, publishedByName: by.name });
       if (!item.publishDate) updated.publishDate = now;
       // A story flagged breaking goes on air for the standard window from the moment it is published.
-      if (updated.isBreaking) updated.breakingUntil = new Date(Date.now() + (deps.getSettings().breakingDurationHours ?? DEFAULT_BREAKING_HOURS) * 3600_000).toISOString();
+      if (updated.isBreaking) updated.breakingUntil = new Date(Date.now() + editorialDefaults(deps.getSettings(), updated.stationId ?? currentUser.stationId).breakingDurationHours * 3600_000).toISOString();
     }
     // Content that leaves the air also leaves the breaking ticker.
     if (['ARCHIVED', 'UNPUBLISHED', 'REJECTED'].includes(toStatus)) {
@@ -284,7 +285,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
     return getNews().filter((n) => isBreakingLive(n));
   }
 
-  function setBreaking(newsId: string, on: boolean, hours = deps.getSettings().breakingDurationHours ?? DEFAULT_BREAKING_HOURS): NewsItem {
+  function setBreaking(newsId: string, on: boolean, hours?: number): NewsItem {
     const user = deps.getCurrentUser();
     if (!RbacService.hasPermission(user, 'news.breaking_push')) {
       throw new Error('عذراً، صلاحياتك لا تسمح بإطلاق الأخبار العاجلة أو إيقافها.');
@@ -292,6 +293,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
     const all = getStored<NewsItem[]>(STORAGE_KEYS.NEWS, []);
     const idx = all.findIndex((n) => n.id === newsId);
     if (idx === -1) throw new Error('الخبر غير موجود');
+    hours ??= editorialDefaults(deps.getSettings(), all[idx].stationId ?? user.stationId).breakingDurationHours;
     if (on && all[idx].status !== 'PUBLISHED') throw new Error('يجب نشر الخبر قبل إطلاقه على شريط العاجل.');
     all[idx] = {
       ...all[idx],

@@ -231,12 +231,13 @@ const SETTING_LABELS: Record<string, string> = {
   organizationName: 'اسم المؤسسة', organizationNameEn: 'الاسم بالإنجليزية', primaryChannelName: 'القناة الرئيسية', defaultTimezone: 'المنطقة الزمنية',
   messageChangeMinutes: 'مهلة تعديل الرسائل وحذفها (دقيقة)',
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
+  editorAssistantEnabled: 'مساعد التحرير', editorialByStation: 'تخصيص التحرير للمحطات',
   breakingDurationHours: 'مدة العاجل', newsTemplates: 'قوالب الأخبار', cardStepTypes: 'أنواع مهام البطاقات', setup: 'الإعداد السريع',
   storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'تعديل النصوص وموجز الحلقة دون اتصال',
   moduleAccess: 'إتاحة الوحدات', colorPalette: 'ألوان الواجهة',
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };
-const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
+const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'editorAssistantEnabled', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
 /** Sections described elsewhere (stations, departments) or not worth an entry. */
 const NOT_SETTINGS = new Set(['stations', 'stationsArchive', 'stationGroups', 'departments', 'id', 'updatedAt']);
 
@@ -248,6 +249,19 @@ export function settingsAuditEntries(before: any, after: any): AuditEntryDraft[]
     const parts = keys.map((k) => {
       const label = SETTING_LABELS[k] || k;
       if (SCALAR.has(k)) return `${label}: ${q(before?.[k])} ← ${q(after?.[k])}`;
+      if (k === 'editorialByStation') {
+        const stations = new Map([...stationsOf(before), ...stationsOf(after)].map(station => [station.id, station.name]));
+        const changes: string[] = [];
+        const describe = (value: unknown) => value === undefined ? 'موروث' : value === true ? 'مفعّل' : value === false ? 'معطّل' : q(value);
+        for (const [id, name] of stations) {
+          const previous = before?.editorialByStation?.[id] ?? {};
+          const next = after?.editorialByStation?.[id] ?? {};
+          for (const key of ['defaultNewsPriority', 'breakingDurationHours', 'defaultSegmentDurationSeconds', 'editorAssistantEnabled']) {
+            if (previous[key] !== next[key]) changes.push([name, SETTING_LABELS[key], describe(previous[key]), '←', describe(next[key])].join(' '));
+          }
+        }
+        return changes.length ? list(changes) : label;
+      }
       if (k === 'newsTemplates') return `${label}: ${(before?.[k] || []).length} ← ${(after?.[k] || []).length} قالباً`;
       if (k === 'cardStepTypes') {
         const b = stepTypesOf(before);

@@ -366,3 +366,71 @@ test('a broadcast soundbite template requires a source, quote and valid in and o
     expect(paidCalls).toBe(0);
   } finally { await close(); }
 });
+
+test('desktop newsroom reviews the selected paragraph without sending the rest or silently widening after edits', async ({ browser }, testInfo) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  try {
+    await mockProviders(page);
+    const calls: Record<string, unknown>[] = [];
+    await page.route('**/api/v1/ai/copilot', route => {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true, data: {
+        type: 'PROOFREAD', notes: [], polishedContent: '<p>الصياغة المقترحة للمادة.</p>',
+      } } });
+    });
+    await page.goto('/news/new');
+    const body = page.getByRole('textbox', { name: 'محتوى الخبر', exact: true });
+    await body.evaluate(element => {
+      element.innerHTML = '<p>مقدمة داخلية لا ترسل.</p><p>النص الجاري تحريره.</p><p>النص الجاري تحريره.</p>';
+      element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    await body.evaluate(element => {
+      const text = element.lastElementChild!.firstChild!;
+      window.getSelection()!.setBaseAndExtent(text, 1, text, 5);
+      element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await page.getByRole('button', { name: 'مراجعة الفقرة المحددة' }).click();
+    const panel = page.getByRole('dialog', { name: 'المساعد التحريري الذكي لغرفة الأخبار' });
+    await expect(panel.getByLabel('نطاق مراجعة النص')).toHaveValue('2');
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await expect(page.locator('#news-editor-metadata')).toBeHidden();
+    expect((await panel.boundingBox())!.x).toBeLessThan((await body.boundingBox())!.x);
+    const sources = panel.getByRole('button', { name: 'مقارنة المصادر', exact: true });
+    await sources.click();
+    await expect(panel.getByRole('region', { name: 'أدلة الخبر' })).toBeVisible();
+    await panel.getByRole('button', { name: 'مراجعة النص', exact: true }).click();
+    expect(calls).toHaveLength(0);
+    const generate = panel.getByRole('button', { name: 'توليد المقترحات' });
+    await generate.click();
+    const apply = panel.getByRole('button', { name: 'تطبيق تعديل الفقرة' });
+    await expect(apply).toBeEnabled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ mode: 'PROOFREAD', content: 'النص الجاري تحريره.' });
+    await apply.scrollIntoViewIfNeeded();
+    const captured = await panel.evaluate(element => {
+      const close = element.querySelector('button[aria-label="إغلاق"]')!.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2));
+    });
+    expect(captured).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('news-editor-panel.png') });
+    await page.setViewportSize({ width: 1280, height: 768 });
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await expect(apply).toBeEnabled();
+    await apply.scrollIntoViewIfNeeded();
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await expect.poll(() => page.evaluate(() => {
+      const bar = document.querySelector('.app-topbar')!;
+      const actions = document.querySelector('[role="toolbar"][aria-label="إجراءات تحرير الخبر"]')!.parentElement!;
+      return actions.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom - 1;
+    })).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('news-editor-panel-dark.png') });
+    await body.fill('نص جديد من المحرر أثناء مراجعة الاقتراح.');
+    await expect(panel.getByText(/تغيّرت الفقرة/)).toBeVisible();
+    await expect(apply).toBeDisabled();
+    await expect(generate).toBeDisabled();
+    await panel.getByRole('button', { name: 'إغلاق', exact: true }).click();
+    await expect(page.locator('#news-editor-metadata')).toBeVisible();
+    await expect(body).toHaveText('نص جديد من المحرر أثناء مراجعة الاقتراح.');
+    expect(calls).toHaveLength(1);
+  } finally { await close(); }
+});

@@ -120,6 +120,31 @@ export const Topbar: React.FC<TopbarProps> = ({
   const snoozesRef = useRef(entries);
   snoozesRef.current = entries;
   const inbox = useMemo(() => groupNotifications(notifications, userId, entries, now), [notifications, userId, entries, now]);
+  const topbar = useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => {
+    const bar = topbar.current;
+    const scroller = bar?.closest<HTMLElement>('.app-scroll');
+    const main = scroller?.querySelector<HTMLElement>('#app-main');
+    const forms = scroller?.querySelector<HTMLElement>('#form-page-root');
+    if (!bar || !scroller || !main) return;
+    // Include forms rendered in the adjacent portal. Feeding the height back to the
+    // bar's own min-height would keep a wrapped toolbar tall after resizing.
+    const measure = () => {
+      const height = bar.offsetHeight;
+      main.style.setProperty('--workspace-toolbar-height', height + 'px');
+      forms?.style.setProperty('--workspace-toolbar-height', height + 'px');
+      scroller.style.scrollPaddingBlockStart = 'calc(' + height + 'px + 0.75rem)';
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    measure();
+    return () => {
+      observer.disconnect();
+      main.style.removeProperty('--workspace-toolbar-height');
+      forms?.style.removeProperty('--workspace-toolbar-height');
+      scroller.style.removeProperty('scroll-padding-block-start');
+    };
+  }, []);
   const bellButton = useRef<HTMLButtonElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
@@ -251,7 +276,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const roleName = findUserRole(currentUser, RbacService.getRoleDefinitions())?.nameAr?.split(' (')[0] || currentUser.jobTitle;
 
   return (
-    <header className="app-topbar workspace-topbar no-print bg-white border-b border-slate-200 sticky top-0 z-30">
+    <header ref={topbar} className="app-topbar workspace-topbar no-print bg-white border-b border-slate-200 sticky top-0 z-30">
       {/* Right side (RTL Start): Station Live Clock & Search */}
       <div className="workspace-toolbar-group">
         {/* Mobile menu trigger */}

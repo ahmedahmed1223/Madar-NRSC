@@ -22,8 +22,13 @@ import { confirmSaved } from '../services/confirmSave';
 import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
-import { resolveColorPalette } from '../shared/appearancePalette';
-import { DEFAULT_BREAKING_HOURS } from '../shared/newsWorkflow';
+import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
+import { editorialDefaults } from '../shared/editorialDefaults';
+import { stationsOf } from '../shared/stations';
+import { EditorialDefaultsPanel } from '../components/settings/EditorialDefaultsPanel';
+import { SettingsChangeReview, type SettingChange } from '../components/settings/SettingsChangeReview';
+import { generalSettingsPatch, generalSettingsValues, recoveredGeneralSettings } from '../components/settings/generalSettingsDraft';
+import { canonicalOverrides, displayEditorialValue, editorialKeys, editorialLabels, scopeReview, stationChanges, updateOverride } from '../components/settings/editorialScope';
 import { CATEGORY_HAS_CHILDREN, categoryBranchIds, categoryTree } from '../shared/newsCategories';
 import { EditorialPublishingSettings } from '../components/settings/EditorialPublishingSettings';
 import { themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
@@ -219,7 +224,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try { supported = intl.supportedValuesOf?.('timeZone') || []; } catch { /* Older browsers retain the common zones. */ }
     return [...new Set([...common, initialSettings.defaultTimezone || 'Asia/Riyadh', ...supported])];
   }, [initialSettings.defaultTimezone]);
-  const [defaultDuration, setDefaultDuration] = useState(initialSettings.defaultSegmentDurationSeconds ?? 180);
+  const stations = stationsOf(initialSettings);
+  const [defaults, setDefaults] = useState(() => editorialDefaults(initialSettings));
+  const [overrides, setOverrides] = useState(() => canonicalOverrides(initialSettings.editorialByStation ?? {}, stations));
   const [isSaved, setIsSaved] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -227,8 +234,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [channelName, setChannelName] = useState(initialSettings.primaryChannelName || '');
   const [colorPalette, setColorPalette] = useState(() => resolveColorPalette(initialSettings.colorPalette));
   const [organizationNameEn, setOrganizationNameEn] = useState(initialSettings.organizationNameEn || '');
-  const [newsPriority, setNewsPriority] = useState(initialSettings.defaultNewsPriority || 'NORMAL');
-  const [breakingHours, setBreakingHours] = useState(initialSettings.breakingDurationHours ?? DEFAULT_BREAKING_HOURS);
   const [appearance, setAppearance] = useState(themePreference());
   const [lessMotion, setLessMotion] = useState(reducedMotion());
   const [textSize, setTextSize] = useState<TextScale>(textScale());
@@ -248,20 +253,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return () => { active = false; };
   }, [needsRuntime, runtimeRevision]);
   const [useStationTime, setUseStationTime] = useState(sanitizeDateSettings(initialSettings.dateTime).timeBasis === 'station');
-  const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, defaultSegmentDurationSeconds: defaultDuration, defaultNewsPriority: newsPriority, breakingDurationHours: breakingHours, timeBasis: useStationTime };
+  const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, ...defaults, editorialByStation: overrides, timeBasis: useStationTime };
   const [baseline, setBaseline] = useState(values);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
   const restoreGeneral = (saved: typeof values) => {
     setStationName(saved.organizationName); setOrganizationNameEn(saved.organizationNameEn);
     setChannelName(saved.primaryChannelName); setTimezone(saved.defaultTimezone);
     setColorPalette(resolveColorPalette(saved.colorPalette ?? apiService.getSettings().colorPalette));
-    setDefaultDuration(saved.defaultSegmentDurationSeconds); setNewsPriority(saved.defaultNewsPriority);
-    setBreakingHours(saved.breakingDurationHours); setUseStationTime(saved.timeBasis);
+    setDefaults(editorialDefaults({ ...baseline, ...saved }));
+    setOverrides(canonicalOverrides(saved.editorialByStation ?? baseline.editorialByStation, stations));
+    setUseStationTime(saved.timeBasis);
   };
-  const draft = useFormDraft(`settings:${apiService.getCurrentUser().id}`, true, values, restoreGeneral, ['colorPalette']);
+  const draft = useFormDraft(`settings:${apiService.getCurrentUser().id}`, true, { ...values, origin: baseline },
+    saved => restoreGeneral(recoveredGeneralSettings(saved, baseline, stations)),
+    ['origin', 'colorPalette', 'editorialByStation', 'editorAssistantEnabled']);
+  const localChanges = stationChanges(baseline.editorialByStation, overrides, stations);
+  const review: SettingChange[] = [];
+  const identityFields = {
+    organizationName: 'اسم المؤسسة', organizationNameEn: 'اسم المؤسسة بالإنجليزية',
+    primaryChannelName: 'اسم قناة البث', defaultTimezone: 'المنطقة الزمنية',
+    timeBasis: 'توقيت الزملاء', colorPalette: 'لوحة الألوان',
+  };
+  for (const key of Object.keys(identityFields) as (keyof typeof identityFields)[]) {
+    if (baseline[key] === values[key]) continue;
+    const display = (data: typeof values) => key === 'colorPalette' ? COLOR_PALETTES[data[key]].label
+      : key === 'timeBasis' ? data[key] ? 'توقيت المحطة' : 'توقيت الجهاز' : String(data[key]);
+    review.push({ key, label: identityFields[key], before: display(baseline), after: display(values),
+      revert: () => restoreGeneral({ ...values, [key]: baseline[key] }) });
+  }
+  for (const key of editorialKeys) {
+    if (baseline[key] === values[key]) continue;
+    review.push({ key, label: 'المؤسسة · ' + editorialLabels[key],
+      before: displayEditorialValue(key, baseline[key]), after: displayEditorialValue(key, values[key]),
+      revert: () => setDefaults(previous => ({ ...previous, [key]: baseline[key] })) });
+  }
+  review.push(...scopeReview(baseline, values, localChanges, (id, key) =>
+    setOverrides(previous => updateOverride(previous, stations, id, key, baseline.editorialByStation[id]?.[key]))));
   const resetGeneral = () => {
     restoreGeneral(baseline);
-    draft.clearDraft(baseline);
+    draft.clearDraft({ ...baseline, origin: baseline });
     setGeneralError(null); setIsSaved(false);
   };
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -349,12 +379,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsSaved(false);
     setGeneralError(null);
     const name = stationName.trim();
-    const duration = Math.round(Number(defaultDuration));
+    const duration = defaults.defaultSegmentDurationSeconds;
     if (!name) {
       setGeneralError('اسم المؤسسة مطلوب');
       return;
     }
-    if (!Number.isFinite(duration) || duration < 10 || duration > 3600) {
+    if (!Number.isInteger(duration) || duration < 10 || duration > 3600) {
       setGeneralError('الزمن الافتراضي للفقرة يجب أن يكون بين 10 و 3600 ثانية');
       return;
     }
@@ -364,43 +394,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     setSaving(true);
     try {
-      const patch = {
-        organizationName: name,
-        organizationNameEn: organizationNameEn.trim(),
-        primaryChannelName: channelName.trim(),
-        colorPalette,
-        defaultTimezone: timezone.trim() || 'Asia/Riyadh',
-        defaultSegmentDurationSeconds: duration,
-        defaultNewsPriority: newsPriority,
-        breakingDurationHours: breakingHours,
-        dateTime: { ...sanitizeDateSettings(apiService.getSettings().dateTime), timeBasis: useStationTime ? 'station' as const : 'device' as const },
-      };
-      const current = apiService.getSettings();
-      const error = settingsError({ ...current, ...patch }, current);
-      if (error) { setGeneralError(error); return; }
+      if (draft.recovered && !await confirmNamedChanges(review.map(item =>
+        item.label + ' · من «' + (item.before || 'دون قيمة') + '» إلى «' + (item.after || 'دون قيمة') + '»'))) return;
       if (timezone !== baseline.defaultTimezone || useStationTime !== baseline.timeBasis) {
         if (!await confirmDialog({ title: 'تغيير توقيت المحطة', message: 'يتغير عرض وإدخال الأوقات لجميع الزملاء، ولا تتغير المواعيد المحفوظة. اعتماد التغيير؟', confirmLabel: 'اعتماد التوقيت' })) return;
       }
-      // Preserve fields another administrator changed while this form was open.
-      const changed = Object.fromEntries(Object.entries(patch).filter(([key]) => key === 'dateTime'
-        ? useStationTime !== baseline.timeBasis
-        : (values as Record<string, unknown>)[key] !== (baseline as Record<string, unknown>)[key]));
+      // Re-read after the confirmation dialog, which can stay open during another admin's save.
+      const current = apiService.getSettings();
+      const changed = generalSettingsPatch(baseline, values, current, stations);
+      const error = settingsError({ ...current, ...changed }, current);
+      if (error) { setGeneralError(error); return; }
       apiService.saveSettings(changed);
       if (!await confirmSaved('settings', SINGLETON_ID, 'حُفظت إعدادات المحطة')) {
         setGeneralError('لم يؤكد الخادم حفظ الإعدادات. بقيت القيم المدخلة؛ أعد المحاولة بعد التحقق من الاتصال.');
         return;
       }
-      const confirmed = {
-        ...values,
-        organizationName: patch.organizationName,
-        organizationNameEn: patch.organizationNameEn,
-        primaryChannelName: patch.primaryChannelName,
-        defaultTimezone: patch.defaultTimezone,
-        defaultSegmentDurationSeconds: patch.defaultSegmentDurationSeconds,
-      };
+      const confirmed = generalSettingsValues(apiService.getSettings());
       restoreGeneral(confirmed);
       setBaseline(confirmed);
-      draft.clearDraft();
+      draft.clearDraft({ ...confirmed, origin: confirmed });
       setIsSaved(true);
     } catch (err: any) {
       setGeneralError(err?.message || 'تعذر حفظ الإعدادات');
@@ -793,9 +805,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 
       {(section === 'station' || section === 'editorial') && (
-        <div className={`grid grid-cols-1 gap-6 ${section === 'station' ? 'xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'max-w-2xl'}`}>
+        <div className={`grid grid-cols-1 gap-6 ${section === 'station' ? '@6xl/settings:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}`}>
         {/* General Station Config */}
-        <div id="settings-panel-identity" tabIndex={-1} className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
+        <div id="settings-panel-identity" tabIndex={-1} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-5 space-y-4">
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             {section === 'station' ? <Tv className="w-4 h-4 text-blue-600" aria-hidden="true" /> : <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />}
             <span>{section === 'station' ? 'بيانات المؤسسة والبث' : 'الافتراضات التحريرية'}</span>
@@ -803,7 +815,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <form onSubmit={handleSaveGeneral} className="space-y-4 text-sm" aria-busy={saving}>
             {draft.recovered && <p role="status" className="text-xs text-slate-700">استُعيدت مسودة من هذا الجهاز. راجع التعديلات قبل حفظها.</p>}
-            <fieldset disabled={saving} aria-label="إعدادات المحطة والتحرير" className="space-y-4">
+            <SettingsChangeReview changes={review} saving={saving}>
+            <fieldset disabled={saving} aria-label="إعدادات المحطة والتحرير" className="min-w-0 space-y-4">
             {section === 'station' && <>
             <div>
               <label htmlFor="station-name-input" className={GENERAL_LABEL}>اسم القناة / المؤسسة الإعلامية</label>
@@ -826,17 +839,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <ColorPalettePicker value={colorPalette} onChange={setColorPalette} />
             </>}
 
-            {section === 'editorial' && <>
-            <div>
-              <label htmlFor="station-duration-input" className={GENERAL_LABEL}>الزمن الافتراضي للفقرة (ثانية)</label>
-              <input id="station-duration-input" type="number" min={10} max={3600} step={5} inputMode="numeric" value={defaultDuration} onChange={(e) => setDefaultDuration(Number(e.target.value))} className={`${GENERAL_INPUT} font-mono tabular-nums`} />
-            </div>
-            <label className={GENERAL_LABEL}>أولوية الخبر الافتراضية<select value={newsPriority} onChange={e => setNewsPriority(e.target.value as typeof newsPriority)} className={`${GENERAL_INPUT} mt-1 font-normal`}><option value="LOW">منخفضة</option><option value="NORMAL">عادية</option><option value="HIGH">عالية</option><option value="URGENT">عاجلة</option></select></label>
-            <label className={GENERAL_LABEL}>مدة العاجل الافتراضية (ساعة)<input type="number" min={0.25} max={24} step={0.25} value={breakingHours} onChange={e => setBreakingHours(Number(e.target.value))} className={`${GENERAL_INPUT} mt-1 font-normal tabular-nums`} /></label>
-            </>}
+            {section === 'editorial' && <EditorialDefaultsPanel stations={stations} defaults={defaults} baseline={baseline}
+              previous={baseline.editorialByStation} overrides={overrides} onChange={(id, key, value) => {
+                setGeneralError(null);
+                if (id) setOverrides(previous => updateOverride(previous, stations, id, key, value));
+                else if (value !== undefined) setDefaults(previous => ({ ...previous, [key]: value }));
+              }} />}
             </fieldset>
+            </SettingsChangeReview>
             {generalError && <p id="settings-error" role="alert" className="text-rose-700 font-bold">{generalError}</p>}
-            <FormSaveBar draft={draft} saving={saving} status={isSaved ? 'حُفظت الإعدادات على الخادم' : undefined}>
+            <FormSaveBar className="max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" draft={draft} saving={saving} status={isSaved ? 'حُفظت الإعدادات على الخادم' : undefined}>
               <button type="submit" disabled={saving || !dirty} className="flex min-h-11 items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-colors disabled:opacity-50">
                 <Save className="w-4 h-4" aria-hidden="true" />
                 <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الإعدادات العامة'}</span>

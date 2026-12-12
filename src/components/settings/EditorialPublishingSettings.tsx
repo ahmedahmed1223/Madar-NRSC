@@ -1,3 +1,4 @@
+import { SettingsChangeReview, type SettingChange } from './SettingsChangeReview';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { SettingsDiscardButton } from './SettingsDiscardButton';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
@@ -40,6 +41,29 @@ export function EditorialPublishingSettings() {
     setError('');
   };
 
+  const changes: SettingChange[] = [];
+  if (tags !== baseline.preferredTags.join(' ')) {
+    changes.push({ key: 'tags', label: 'الوسوم المفضلة', before: baseline.preferredTags.join(' '), after: preferredTags.join(' '),
+      revert: () => { setTags(baseline.preferredTags.join(' ')); setError(''); } });
+  }
+  if (undoChanged) {
+    const describe = (option: typeof draftTitleUndo) => (option?.enabled ? 'مفعّل' : 'معطّل') +
+      ' · ' + (option?.windowMinutes ?? NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES) + ' دقيقة';
+    changes.push({ key: 'title', label: 'استعادة عنوان المسودة', before: describe(baseline.draftTitleUndo), after: describe(undo),
+      revert: () => { setDraftTitleUndo(baseline.draftTitleUndo); setError(''); } });
+  }
+  const labels = { numbers: 'كتابة الأرقام', dates: 'صيغة التاريخ الرقمي', currencies: 'موضع رمز العملة', terms: 'العبارات والبدائل' };
+  const examples: Record<string, string> = {
+    keep: 'دون قاعدة', arab: '١٢٣', latn: '123', dmy: '22/11/2026', iso: '2026-11-22', 'code-before': 'USD 100', 'code-after': '100 USD',
+  };
+  const describeRule = (value: StylebookRules[keyof StylebookRules]) => typeof value === 'string' ? examples[value] :
+    value.map(pair => (pair.term || 'عبارة فارغة') + ' ← ' + (pair.replacement || 'حذف')).join('، ');
+  for (const key of Object.keys(labels) as (keyof StylebookRules)[]) {
+    if (JSON.stringify(baseline.stylebook[key]) === JSON.stringify(stylebook[key])) continue;
+    changes.push({ key, label: labels[key], before: describeRule(baseline.stylebook[key]), after: describeRule(stylebook[key]),
+      revert: () => update(key, baseline.stylebook[key]) });
+  }
+
   const save = async () => {
     if (saving || !dirty) return;
     if (JSON.stringify(read()) !== JSON.stringify(baseline)) {
@@ -71,14 +95,15 @@ export function EditorialPublishingSettings() {
   return <section className="min-w-0 bg-white border border-slate-200 rounded-xl p-3 sm:p-5 space-y-4" aria-labelledby="editorial-stylebook-settings">
     <header className="space-y-1">
       <h2 id="editorial-stylebook-settings" className="font-bold text-slate-900">دليل الأسلوب والنشر الرقمي</h2>
-      <p className="max-w-3xl text-sm leading-relaxed text-slate-700">تظهر القواعد كملاحظات في محرر الخبر؛ يختار المحرر ما يطبّقه. احفظ التعديلات لتصبح متاحة للمحررين.</p>
+      <p className="max-w-3xl text-sm leading-relaxed text-slate-700">بعد الحفظ تظهر القواعد للمحررين في جميع المحطات. يختار المحرر ما يطبّقه في الخبر.</p>
     </header>
-    <fieldset disabled={saving} className="space-y-4">
+    <SettingsChangeReview changes={changes} saving={saving}>
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       <label className="block text-sm font-medium">
         الوسوم المفضلة لـ X وTelegram
         <input className={field} value={tags} maxLength={1500} onChange={event => { setTags(event.target.value); setError(''); }} placeholder="#الأخبار #غرفة_الأخبار" />
       </label>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 @xl/review:grid-cols-3">
         <label className="block text-sm font-medium">
           كتابة الأرقام
           <select className={field} value={stylebook.numbers} onChange={event => update('numbers', event.target.value as StylebookRules['numbers'])}>
@@ -134,7 +159,8 @@ export function EditorialPublishingSettings() {
         <p id="draft-undo-window-note" className="text-sm text-slate-600">المهلة الموصى بها {NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES} دقائق من حفظ تعديل العنوان.</p>
       </fieldset>
     </fieldset>
-    <FormSaveBar saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
+    </SettingsChangeReview>
+    <FormSaveBar className="max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
       <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
       <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : settingsLabel}
       </button>

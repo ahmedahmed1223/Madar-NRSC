@@ -14,6 +14,20 @@ export function editorialParagraphs(html: string): Paragraph[] {
   });
 }
 
+// Resolve by DOM position and content so duplicate paragraphs never target the first match.
+export function selectedEditorialParagraph(editor: HTMLElement, selection: Selection, html: string) {
+  if (selection.isCollapsed || !selection.toString().trim()) return;
+  const blockOf = (node: Node | null) => {
+    if (!node || !editor.contains(node)) return null;
+    while (node?.parentNode && node.parentNode !== editor) node = node.parentNode;
+    return node instanceof HTMLElement && ['P', 'DIV'].includes(node.tagName) ? node : null;
+  };
+  const start = blockOf(selection.anchorNode);
+  if (!start || start !== blockOf(selection.focusNode)) return;
+  const index = Array.from(editor.children).indexOf(start);
+  return editorialParagraphs(html).find(item => item.index === index && item.text === start.textContent?.trim());
+}
+
 export function replaceEditorialParagraph(html: string, index: number, original: string, replacement: string) {
   const template = document.createElement('template');
   template.innerHTML = html;

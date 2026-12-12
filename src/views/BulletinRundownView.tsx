@@ -1021,7 +1021,15 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
         </div>
       </Modal>}
-      <StoryEditor bulletin={bulletin} story={editing} focusIssue={editorFocus} currentUser={currentUser} insertBefore={insertBeforeStory} onClose={() => {
+      <StoryEditor bulletin={bulletin} rundown={{ stories: all, timing,
+        presenterPace: name => paces.get(presenterKey(name))?.wpm,
+        onSelect: next => {
+          if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();
+          setInsertBeforeStory(undefined);
+          setEditorFocus(undefined);
+          setEditing(next);
+        },
+      }} story={editing} focusIssue={editorFocus} currentUser={currentUser} insertBefore={insertBeforeStory} onClose={() => {
         setEditing(null);
         setInsertBeforeStory(undefined);
         setEditorFocus(undefined);

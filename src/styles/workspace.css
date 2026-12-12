@@ -17,6 +17,11 @@
     scroll-padding-block-end: 1rem;
   }
 
+  /* Keep focused controls above the sticky save actions, including wrapped RTL actions. */
+  :where(form:has([data-form-save-bar].sticky)) :is(input, select, textarea, [contenteditable="true"]) {
+    scroll-margin-block-end: 7rem;
+  }
+
   .workspace-content {
     padding-inline: var(--workspace-gutter);
     padding-block-start: var(--workspace-inset, clamp(0.875rem, 1.35vw, 1.75rem));
@@ -25,6 +30,16 @@
 
   #app-main.workspace-content {
     max-inline-size: var(--workspace-measure, 96rem);
+  }
+
+  @media (min-width: 64rem) {
+    #app-main.workspace-content {
+      max-inline-size: var(--custom-workspace-width, var(--workspace-measure, 96rem));
+    }
+
+    #form-page-root.workspace-content {
+      max-inline-size: var(--custom-workspace-width, 100%);
+    }
   }
 
   .workspace-content[data-layout='overview'] {
