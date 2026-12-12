@@ -33,6 +33,7 @@ test('reviews or rejects an explicit preference without saving it from a tempora
     await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
     const suggestion = dock.getByRole('region', { name: 'اقتراح تفضيل للذاكرة' });
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     const temporary = dock.getByRole('checkbox', { name: 'محادثة مؤقتة' });
     const send = dock.getByRole('button', { name: 'إرسال', exact: true });
     const oldEntries = await entries();
@@ -66,16 +67,20 @@ test('reviews or rejects an explicit preference without saving it from a tempora
     const memory = dock.getByRole('region', { name: 'ذاكرتي الشخصية' });
     await expect(dock.getByRole('textbox', { name: 'اكتب رسالتك', exact: true })).toHaveCount(0);
     await expect(memory.getByRole('textbox', { name: 'النص', exact: false })).toHaveValue(acceptedText);
+    await expect(memory.getByText('اقتراح بانتظار مراجعتك')).toBeVisible();
     expect(await entries()).toEqual(oldEntries);
     await memory.getByRole('textbox', { name: 'النص', exact: false }).fill(acceptedText + ' بالعربية');
     await memory.getByRole('button', { name: 'حفظ ملاحظة محلية', exact: true }).click({ timeout: 10_000 });
     await expect.poll(async () => (await entries()).map(entry => entry.text)).toContain(acceptedText + ' بالعربية');
     await expect(memory.getByText(/اقتراح تفضيل من رسالتك/)).toHaveCount(0);
+    await expect(memory.getByText('اقتراح بانتظار مراجعتك')).toHaveCount(0);
     await memory.getByLabel('نوع الحفظ').selectOption('template');
     await memory.getByLabel('اسم القالب').fill('صيغة تقرير');
     await memory.getByRole('textbox', { name: 'النص' }).fill('اقترح صياغة افتتاحية قصيرة.');
     await memory.getByRole('button', { name: 'حفظ قالب الطلب' }).click();
     await expect(memory.getByRole('heading', { name: 'صيغة تقرير' })).toBeVisible();
+    const one = await page.evaluate(() => (1).toLocaleString('ar'));
+    await expect(memory.getByText(`التفضيلات المفعّلة ${one} · قوالب الطلب المفعّلة ${one}`, { exact: true })).toBeVisible();
     await dock.getByText('محادثة عامة', { exact: true }).last().click();
     await expect(input).toBeEnabled();
     await input.fill('مسودتي الأصلية');

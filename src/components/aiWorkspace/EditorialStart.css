@@ -1,0 +1,105 @@
+.aiw-dock .aiw-start { width: min(100%, 32rem); text-align: start; }
+.aiw-start h2 { font-weight: 650; margin: 0 0 .4rem; }
+.aiw-start p { font-size: .9rem; margin: 0; }
+.aiw-start-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-block-start: 1rem; }
+.aiw-dock .aiw-start-actions button, .aiw-dock .aiw-turn-context button {
+  display: inline-flex; align-items: center; gap: .5rem; border-radius: .5rem;
+  font-size: .85rem; min-height: 44px; padding-inline: .75rem; color: var(--color-slate-800);
+  border: 1px solid var(--color-slate-300);
+}
+.aiw-start-actions button:first-child, .aiw-start-actions button:hover, .aiw-turn-context button:hover {
+  background: var(--color-blue-50); color: var(--color-blue-800);
+}
+.aiw-turn-context {
+  display: flex; align-items: center; justify-content: space-between; flex: none; gap: .5rem;
+  font-size: .78rem; color: var(--color-slate-700); padding-inline: .85rem;
+  background: var(--color-slate-50); border-bottom: 1px solid var(--color-slate-200);
+}
+.aiw-dock .aiw-turn-context button { min-height: 36px; max-width: 46%; padding-inline: .25rem; border: none; font-size: inherit; }
+.aiw-turn-context svg { flex: none; }
+.aiw-turn-context bdi, .aiw-conversation-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aiw-conversation-title > div { min-width: 0; }
+.aiw-turn-context span { overflow-wrap: anywhere; }
+@media (pointer: coarse) { .aiw-dock .aiw-turn-context button { min-height: 44px; } }
+@media (max-height: 540px) { .aiw-dock .aiw-conversation { overflow-y: auto; } }
+
+.aiw-claim-review { font-size: .825rem; margin-block-start: .4rem; }
+.aiw-claim-review summary { padding-block: .6rem; cursor: pointer; font-weight: 600; }
+.aiw-claim-review dl { display: grid; grid-template-columns: max-content minmax(0,1fr); column-gap: .75rem; }
+.aiw-claim-review dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.aiw-claim-review p { margin-block-start: .5rem; }
+
+.aiw-dock .aiw-turn-context .aiw-mode-toggle {
+  color: var(--color-slate-700);
+  border: 1px solid var(--color-slate-300);
+  padding-inline: .6rem;
+  border-radius: 99px;
+  min-height: 34px;
+  margin-block: 4px;
+}
+.aiw-dock .aiw-turn-context [aria-pressed=true], .aiw-dock .aiw-turn-context [aria-expanded=true] {
+  background: var(--color-blue-50); border-color: var(--color-blue-400);
+  color: var(--color-blue-900);
+}
+.aiw-turn-context > span { flex: 1; }
+.aiw-dock .aiw-prompts { display: flex; flex-wrap: wrap; gap: .375rem; }
+.aiw-dock .aiw-prompts button {
+  padding: .25rem .75rem; border: 1px solid var(--color-slate-200); color: var(--color-slate-700);
+  background: var(--color-slate-50); font-size: .81rem; min-height: 36px; border-radius: 2rem;
+}
+.aiw-dock .aiw-prompts button:hover { border-color: var(--color-blue-300); color: var(--color-blue-900); }
+.aiw-dock .aiw-conversation-title > div > span, .aiw-dock .aiw-heading div > span { display:none; }
+.aiw-dock .aiw-conversation-title { padding-block: .4rem; }
+.aiw-start-actions button { flex: 1 1 9rem; }
+.aiw-dock .aiw-composer > label { position: absolute; clip-path: inset(50%); block-size: 1px; overflow: hidden; }
+.aiw-dock .aiw-composer textarea { min-height: 66px; height: 76px; resize: vertical; }
+.aiw-dock .aiw-composer-options:empty, .aiw-dock .aiw-composer-tools:empty { display: none; }
+.aiw-dock .aiw-composer .aiw-generation-options {
+  border-radius: .625rem; background: var(--color-slate-50); border: 1px solid var(--color-slate-200);
+  padding: .6rem; overflow-wrap: anywhere;
+}
+.aiw-dock .aiw-history-top button { font-size: .825rem; color: var(--color-blue-800); }
+.aiw-dock .aiw-composer-footer .aiw-begin { min-width: max-content; }
+.aiw-start-actions { margin-bottom: .5rem; }
+@container aiw-dock (max-width: 700px) {
+  .aiw-dock .aiw-areas { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1px; padding: .2rem; overflow-x: hidden; }
+  .aiw-dock .aiw-areas button { font-size: .75rem; padding-inline: 1px; white-space: normal; min-width: 0; line-height: 1.3; }
+  .aiw-turn-context button bdi { display: none; }
+  .aiw-dock .aiw-turn-context button { min-width: 44px; min-height: 44px; }
+  .aiw-dock .aiw-start-actions button { flex: 1 1 7.5rem; padding-inline: .25rem; font-size: .79rem; }
+  .aiw-dock .aiw-prompts button { padding-inline: .5rem; min-height: 44px; font-size: .75rem; }
+  .aiw-start p { display: none; }
+  .aiw-dock .aiw-start-actions { margin-top: .25rem; }
+  .aiw-dock .aiw-composer { padding: .5rem .75rem; gap: .375rem; }
+  .aiw-dock .aiw-turn-context { padding-inline: .6rem; }
+  .aiw-dock .aiw-history-top { min-height: 44px; }
+}
+@media(max-height:480px) { .aiw-dock .aiw-areas { display: none; } }
+
+.aiw-dock .aiw-conversation-title > div { display: flex; align-items: center; gap: .75rem; }
+.aiw-dock .aiw-conversation-title h1 { margin: 0; }
+.aiw-dock .aiw-conversation-title small { min-width: 0; text-overflow: ellipsis; overflow:hidden; white-space:nowrap; }
+.aiw-dock .aiw-context-link { flex: none; color:var(--color-blue-800); font-size: .78rem; min-height: 36px; }
+.aiw-dock .aiw-start { text-align: center; }
+.aiw-dock .aiw-start h2 { font-size: clamp(1.15rem, 2.4vw, 1.55rem); }
+.aiw-dock .aiw-start .aiw-start-actions { justify-content: center; }
+.aiw-dock .aiw-start .aiw-start-actions button { flex: none; padding-inline:.75rem; }
+.aiw-dock .aiw-composer > div.aiw-prompts { justify-content: start; }
+@container aiw-dock (max-width:700px) {
+  .aiw-dock .aiw-history-top h2 { font-size: .82rem; font-weight: 500; }
+  .aiw-dock .aiw-history { padding-block: 2px; }
+  .aiw-dock .aiw-prompts button { flex: 1 1 5rem; }
+  .aiw-dock .aiw-context-link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.aiw-dock .aiw-head-actions button.aiw-new-mobile { display: none; }
+@media (max-width: 760px) {
+  .aiw-dock .aiw-head-actions button.aiw-new-mobile { display: inline-flex; min-width: 44px; min-height: 44px; }
+  .aiw-dock .aiw-body:not(.aiw-history-open) .aiw-history,
+  .aiw-dock .aiw-head-actions .aiw-layout-action:disabled,
+  .aiw-dock:not(.aiw-compact) .aiw-head-actions .aiw-layout-action { display: none; }
+  .aiw-compact .aiw-body.aiw-history-open .aiw-history { display: flex; }
+  .aiw-dock .aiw-conversation-title > div { min-width: 0; }
+  .aiw-dock .aiw-mobile-history-toggle { flex: none; }
+  .aiw-dock .aiw-composer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+  .aiw-dock .aiw-heading > div > span { display: none; }
+}

@@ -80,8 +80,15 @@ test('a review-only account inspects the exact restored instruction and approves
     await center.locator('summary').filter({ hasText: 'نسخة 4' }).click();
     await expect(center.getByText('تحتاج هذه المسودة إلى اعتماد مراجع آخر.')).toBeVisible();
     await expect(center.getByRole('button', { name: 'اعتماد ونشر النسخة 4' })).toHaveCount(0);
+    await expect(center.getByRole('button', { name: 'رفض النسخة 4' })).toHaveCount(0);
     await center.locator('summary').filter({ hasText: 'نسخة 3' }).click();
     await expect(center.getByText(restored)).toBeVisible();
+    await center.locator('details').filter({ hasText: restored }).getByText('مقارنة بالنسخة السارية 2').click();
+    await expect(center.getByText('النسخة النافذة', { exact: true }).filter({ visible: true })).toBeVisible();
+    await center.getByRole('button', { name: 'رفض النسخة 3' }).click();
+    await page.getByRole('button', { name: 'تأكيد الرفض' }).click();
+    await expect.poll(() => submitted).toEqual([{ action: 'reject', key: 'common', domain: 'news', scope, version: 3, expectedRevision: 5 }]);
+    submitted.length = 0;
     await expect(center.getByText('مسترجعة من النسخة 1')).toBeVisible();
     await center.getByRole('button', { name: 'اعتماد ونشر النسخة 3' }).click();
     await expect.poll(() => submitted).toEqual([{ action: 'publish', key: 'common', domain: 'news', scope, version: 3, expectedRevision: 5 }]);

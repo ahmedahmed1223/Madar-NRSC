@@ -18,8 +18,7 @@ const clean = (value: unknown, max = 1200) => typeof value === 'string' ? value.
 const searchable = (query: string, ...parts: unknown[]) => {
   return matchesSearch(query, ...parts.map(value => clean(value, 5000)));
 };
-const snippet = (query: string, ...parts: unknown[]) => {
-  const text = parts.map(value => clean(value)).filter(Boolean).join(' — ');
+const snippet = (query: string, text: string) => {
   const position = text ? foldArabic(text).indexOf(foldArabic(query).split(' ')[0] || '') : -1;
   return text.length <= 220 ? text : text.slice(Math.max(0, (position < 0 ? 0 : position) - 70), Math.max(0, (position < 0 ? 0 : position) - 70) + 220) + '…';
 };
@@ -59,7 +58,9 @@ export function resolvePublishedStudioEvidence(db: NewsroomDatabase, auth: AuthC
 }
 
 function hit(row: EntityRow, kind: StudioEvidenceKind, query: string, title: unknown, body: unknown, extra: Partial<StudioEvidenceHit> = {}): StudioEvidenceHit {
-  return { id: row.id, kind, title: clean(title, 300) || 'مادة بلا عنوان', excerpt: snippet(query, title, body),
+  // Wire titles and attribution have separate fields. Keep this preview for the actual text.
+  const text = kind === 'wire' ? clean(body, 4000) : [title, body].map(value => clean(value)).filter(Boolean).join(' — ');
+  return { id: row.id, kind, title: clean(title, 300) || 'مادة بلا عنوان', excerpt: snippet(query, text),
     href: kindPath[kind] + encodeURIComponent(row.id), version: row.v, ...extra };
 }
 

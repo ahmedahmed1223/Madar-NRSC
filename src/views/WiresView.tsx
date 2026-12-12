@@ -566,16 +566,17 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                 )}
               </div>
               <h2 className="text-sm font-bold text-slate-900 leading-relaxed">{w.title}</h2>
-              {w.summary && (
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  className="block min-h-11 w-full rounded text-start text-xs leading-relaxed text-slate-600 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600"
-                  onClick={() => setExpanded(isOpen ? null : w.id)}
-                >
-                  <span className={`whitespace-pre-line ${isOpen ? 'block' : 'line-clamp-3'}`}>{w.summary}</span>
-                </button>
-              )}
+              {w.summary ? <div className="space-y-1">
+                <p id={'wire-text-' + w.id} dir="auto" className={`whitespace-pre-line wrap-anywhere text-sm leading-7 text-slate-700 ${isOpen ? '' : 'line-clamp-3'}`}>{w.summary}</p>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <button type="button" aria-expanded={isOpen} aria-controls={'wire-text-' + w.id}
+                    className="min-h-11 rounded px-2 font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+                    onClick={() => setExpanded(isOpen ? null : w.id)}>
+                    {isOpen ? 'طي نص المادة' : 'معاينة نص المادة'}
+                  </button>
+                  {w.feedTextKind && <span>{w.feedTextKind === 'content' ? 'متن من الخلاصة' : 'ملخص من الخلاصة'}{w.feedTextTruncated && ' · مقتطف حتى ٤٠٠٠ حرف'}</span>}
+                </div>
+              </div> : !w.manual && <p className="text-xs text-slate-600">وصل العنوان دون نص من المصدر.</p>}
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {can('news.create') && (
                   <button

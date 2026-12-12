@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type request from 'supertest';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
-import { agentRun, stagePrompt } from '../../src/shared/aiWorkspaceAgentRuns';
+import { agentRun, stagePrompt, approvedStageText } from '../../src/shared/aiWorkspaceAgentRuns';
+import { defaultWorkspaceCapabilities } from '../../src/shared/aiWorkspaceLocalSettings';
 import { createTestServer, loginAgent } from '../helpers';
 
 const base = '/api/v1/ai-workspace/agent-runs';
@@ -78,6 +79,40 @@ it('persists a reviewed plan, keeps each attempt and requires independent approv
   expect(JSON.stringify(audit)).not.toContain(task);
 });
 
+it('rechecks one job before previewing only approved, explicitly selected outputs in stage order', async () => {
+  const input = plan();
+  const path = base + '/' + input.id;
+  await create(input).expect(201);
+  await transition(input.id, 1, 'confirm').expect(200);
+  await transition(input.id, 2, 'submit', 'اقتراح مردود').expect(200);
+  await transition(input.id, 3, 'retry').expect(200);
+  await transition(input.id, 4, 'submit', 'ملخص البحث').expect(200);
+  const partial = (await transition(input.id, 5, 'approve').expect(200)).body.data;
+  expect(approvedStageText(partial, partial, ['researcher'])).toBeNull();
+  await transition(input.id, 6, 'submit', 'الصياغة الأخيرة').expect(200);
+  const done = (await transition(input.id, 7, 'approve').expect(200)).body.data;
+  const snapshot = await owner.get(path).expect(200);
+  expect(snapshot.headers['cache-control']).toContain('no-store');
+  const fresh = snapshot.body.data;
+  expect(fresh).toEqual(done);
+  expect(approvedStageText(done, fresh, [])).toBeNull();
+  expect(approvedStageText(done, fresh, ['producer'])).toBeNull();
+  expect(approvedStageText(done, fresh, ['editor', 'editor'])).toBeNull();
+  expect(approvedStageText(done, fresh, ['editor'])).toBe('الصياغة الأخيرة');
+  expect(approvedStageText(done, fresh, ['editor', 'researcher'])).toBe('ملخص البحث\n\nالصياغة الأخيرة');
+  for (const change of [{ id: randomUUID() }, { revision: 99 }, { draftScope: partial.draftScope },
+    { phase: 'cancelled' }, { paused: true }, { attempts: [done.attempts[0]] }]) {
+    expect(approvedStageText(done, { ...fresh, ...change }, ['researcher'])).toBeNull();
+  }
+  await other.get(path).expect(404);
+  await owner.get(path + '?scope=other').expect(400);
+  policy(false);
+  try { await owner.get(path).expect(403); } finally { policy(true); }
+  const renewed = (await owner.get(path).expect(200)).body.data;
+  expect(approvedStageText(done, renewed, ['researcher'])).toBeNull();
+  expect(renewed.revision).toBe(done.revision);
+});
+
 it('rejects unknown commands, duplicate roles and attempts to bypass account scope, cancellation or policy', async () => {
   const input = { ...plan(), suggestions: false };
   await create({ ...input, agents: ['editor', 'editor'] }).expect(400);
@@ -89,6 +124,12 @@ it('rejects unknown commands, duplicate roles and attempts to bypass account sco
   await transition(input.id, 1, 'confirm').expect(200);
   await other.post(base + '/' + input.id).set(headers).send({ revision: 2, action: 'approve' }).expect(404);
   expect((await other.get(base)).text).not.toContain(task);
+  server.db.transaction(() => server.db.setMeta('integrations.aiWorkspace.localPolicy.v1', JSON.stringify({
+    revision: randomUUID(), values: { enabled: true, allowedModels: ['qwen3:8b'], defaultModel: 'qwen3:8b',
+      capabilities: { ...defaultWorkspaceCapabilities, agents: false } },
+  })));
+  await create(plan()).expect(403);
+  await transition(input.id, 2, 'submit', output).expect(403);
   policy(false);
   await owner.get(base).expect(403);
   await transition(input.id, 2, 'submit', output).expect(403);

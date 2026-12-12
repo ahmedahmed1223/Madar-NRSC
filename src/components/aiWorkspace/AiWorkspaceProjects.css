@@ -106,8 +106,14 @@
 .aiw-project-list-top span,.aiw-project-version { color: var(--project-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .aiw-project-search { margin-bottom: 8px; }
 .aiw-projects-items { display: grid; gap: 5px; max-height: 260px; overflow: auto; margin: 0; padding: 0; list-style: none; }
-.aiw-projects-items li { display: flex; min-width: 0; align-items: stretch; gap: 4px; border: 1px solid transparent; border-radius: 8px; }
-.aiw-projects-items li.is-selected { border-color: var(--color-blue-200, #bfdbfe); background: var(--project-blue-soft); }
+.aiw-projects-items li { min-width: 0; }
+.aiw-project-episodes { display: grid; gap: 4px; margin-block: 4px; margin-inline-start: 14px; padding: 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--project-field); list-style: none; }
+.aiw-project-sources { display: grid; min-width: 0; gap: 4px; padding: 10px; border-inline-start: 3px solid var(--project-blue); background: var(--project-blue-soft); border-radius: 7px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; }
+.aiw-project-sources h4,.aiw-project-sources p { margin: 0; }
+.aiw-project-sources h4 { font-weight: 700; }
+.aiw-project-sources strong { color: var(--project-blue); }
+.aiw-project-row { display: flex; min-width: 0; align-items: stretch; gap: 4px; border: 1px solid transparent; border-radius: 8px; }
+.aiw-project-row.is-selected { border-color: var(--color-blue-200, #bfdbfe); background: var(--project-blue-soft); }
 .aiw-projects-items .aiw-projects-open { display: grid; flex: 1; min-width: 0; justify-items: start; gap: 3px; border-color: transparent; text-align: start; }
 .aiw-projects-items .aiw-projects-open strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aiw-projects-items .aiw-projects-open span { color: var(--project-muted); font-size: 11px; font-weight: 400; }

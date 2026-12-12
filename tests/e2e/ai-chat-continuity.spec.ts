@@ -62,6 +62,7 @@ test('restores saved replies on another device and scopes history disclosure to 
     await page.goto('/');
     await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     const model = dock.getByLabel('المزوّد والنموذج');
     const history = dock.getByRole('checkbox', { name: 'إرفاق آخر الرسائل' });
     const composer = dock.getByLabel('اكتب رسالتك');

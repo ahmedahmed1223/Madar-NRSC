@@ -169,7 +169,7 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     const { actor, scope } = workspaceActorScope(db, req, write);
     const policy = readLocalWorkspacePolicy(db, write);
     const service = effectiveAiServiceConfig(db, config, write);
-    if (!localWorkspaceServiceCloudDisabled() || !policy.enabled || !policy.allowedModels.length ||
+    if (!localWorkspaceServiceCloudDisabled() || !policy.enabled || policy.capabilities?.agents === false || !policy.allowedModels.length ||
         !service.generationEnabled || !service.config.aiProviderEnabled.ollama) throw forbidden();
     const allowed = new Set(permittedWorkspaceAgents(actor).map(profile => profile.id));
     const visible = (plan: Pick<AgentRun, 'agents'>) => plan.agents.every(id => allowed.has(id));
@@ -218,6 +218,17 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
         }
       }
       return { data, observedAt: Date.now(), next: null };
+    }));
+  });
+
+  // A selected job can be outside the first page after a generation or a lost response.
+  router.get('/agent-runs/:id', (req, res) => {
+    if (Object.keys(req.query).length) throw new BusinessWriteError(400, 'لا تقبل المهمة نطاقًا خارجيًا.');
+    res.json(db.transaction(() => {
+      const { ids, load, visible, view } = access(req, false);
+      const run = ids.includes(req.params.id) ? load(req.params.id) : undefined;
+      if (!run || !visible(run)) throw new BusinessWriteError(404, 'المهمة غير متاحة لهذا الحساب.');
+      return { data: view(run), observedAt: Date.now() };
     }));
   });
 

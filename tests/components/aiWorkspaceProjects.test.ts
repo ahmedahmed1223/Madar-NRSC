@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { AiWorkspaceProjects, canEditAiWorkspaceProject, type AiWorkspaceProjectsProps } from '../../src/components/aiWorkspace/AiWorkspaceProjects';
+import { AiWorkspaceProjects, canEditAiWorkspaceProject, groupWorkspaceProjects, type AiWorkspaceProjectsProps } from '../../src/components/aiWorkspace/AiWorkspaceProjects';
 import type { AiWorkspaceProject } from '../../src/shared/aiWorkspaceProjects';
 
 vi.mock('../../src/services/http', () => ({ apiFetch: vi.fn() }));
@@ -26,6 +26,23 @@ describe('AI workspace projects panel', () => {
     expect(html).toContain('لا تُرسل لمزوّد');
     expect(html).not.toContain('generate');
     expect(html).not.toContain('api/copilot');
+  });
+
+  it('groups only explicitly linked and visible episodes from the same programme, even when filtering', () => {
+    const programme = { ...project, title: 'البرنامج الصباحي', id: 'programme', programId: 'p' };
+    const child = { ...project, title: 'الحلقة الأولى', id: 'episode', programId: 'p', episodeId: 'a', parentProjectId: programme.id };
+    const sibling = { ...child, id: 'second', title: 'الحلقة الثانية', episodeId: 'b' };
+    const independent = { ...child, id: 'independent', parentProjectId: undefined };
+    const otherProgramme = { ...child, id: 'mismatch', programId: 'q' };
+    const invisibleParent = { ...child, id: 'hidden', parentProjectId: 'unavailable' };
+    const visible = [child, independent, programme, sibling, otherProgramme, invisibleParent];
+    const groups = groupWorkspaceProjects(visible, '');
+    expect(groups.find(row => row.project === programme)?.episodes).toEqual([child, sibling]);
+    expect(groups.filter(row => row.project !== programme).map(row => row.project)).toEqual([independent, otherProgramme, invisibleParent]);
+    expect(groupWorkspaceProjects(visible, 'الثانية')).toEqual([{ project: programme, episodes: [sibling] }]);
+    expect(groupWorkspaceProjects(visible, 'الصباحي')).toEqual([{ project: programme, episodes: [child, sibling] }]);
+    expect(groupWorkspaceProjects([child], '')).toEqual([{ project: child, episodes: [] }]);
+    expect(groupWorkspaceProjects(visible, 'unavailable')).toEqual([]);
   });
 
   it('derives instruction editing only for the owner or an editor member', () => {

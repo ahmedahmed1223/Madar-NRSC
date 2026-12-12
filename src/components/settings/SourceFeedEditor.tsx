@@ -28,7 +28,7 @@ export const SourceFeedEditor: React.FC<SourceFeedEditorProps> = ({ source, onSa
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const busy = useRef(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string; sample?: string[] } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string; sample?: string[]; sampleText?: string[] } | null>(null);
 
   const validUrl = /^https?:\/\/\S+$/i.test(feedUrl.trim());
 
@@ -37,7 +37,7 @@ export const SourceFeedEditor: React.FC<SourceFeedEditorProps> = ({ source, onSa
     setResult(null);
     try {
       const r = await apiService.testFeed(feedUrl.trim(), mode);
-      setResult({ ok: true, text: `${mode === 'web' ? 'صفحة قابلة للقراءة' : 'خلاصة صالحة'}${r.title ? `: ${r.title}` : ''} (${r.itemCount} مادة)`, sample: r.sample });
+      setResult({ ok: true, text: `${mode === 'web' ? 'صفحة قابلة للقراءة' : 'خلاصة صالحة'}${r.title ? `: ${r.title}` : ''} (${r.itemCount} مادة)`, sample: r.sample, sampleText: r.sampleText });
     } catch (err: any) {
       setResult({ ok: false, text: err?.message || 'تعذر قراءة الخلاصة' });
     } finally {
@@ -129,7 +129,9 @@ export const SourceFeedEditor: React.FC<SourceFeedEditorProps> = ({ source, onSa
           {result.sample && result.sample.length > 0 && (
             <ul className="list-disc pr-5 mt-1 space-y-0.5">
               {result.sample.map((t, i) => (
-                <li key={i}>{t}</li>
+                <li key={i} className="wrap-anywhere"><strong>{t}</strong>
+                  {result.sampleText && <p className="mt-1 whitespace-pre-line" dir="auto">{result.sampleText[i] || 'وصل العنوان دون نص من المصدر.'}</p>}
+                </li>
               ))}
             </ul>
           )}

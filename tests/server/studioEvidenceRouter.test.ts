@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { resolvePublishedStudioEvidence, searchStudioEvidence } from '../../src/server/studioEvidenceRouter';
+import { parseFeed, ingestFeed } from '../../src/server/wires';
 import { buildAuthContext } from '../../src/server/auth';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -48,6 +49,20 @@ it('returns authorized local material with separate event date and source attrib
     expect.objectContaining({ id: 'studio-search-story', kind: 'story' }),
   ]));
   expect(JSON.stringify(response)).not.toMatch(/محجوب|سري/);
+});
+
+it('previews an attributed feed match deep in the body without authorizing it as published copy', () => {
+  const feed = parseFeed(`<rss xmlns:content="urn:content"><channel><item><title>${'عنوان'.repeat(50)}</title>
+    <description>وصف قصير</description><content:encoded><![CDATA[<p>${'فقرة '.repeat(560)}مطابقة متأخرة</p>]]></content:encoded>
+    </item></channel></rss>`);
+  ingestFeed(server.db, { id: 'fixture-rss', name: 'مصدر محلي' }, feed, { allowPrivateHosts: false, pollMinutes: 1, retentionDays: 2 });
+  const result = searchStudioEvidence(server.db, local, 'newsroom', undefined, 'مطابقة متأخرة');
+  const wire = result.items.find(item => item.kind === 'wire')!;
+  expect(wire).toMatchObject({ source: 'مصدر محلي', canAttach: false });
+  expect(wire.excerpt).toContain('مطابقة متأخرة');
+  expect(wire.excerpt.length).toBeLessThanOrEqual(221);
+  expect(wire.publishedExcerpt).toBeUndefined();
+  expect(resolvePublishedStudioEvidence(server.db, local, [{ kind: 'news', id: wire.id, version: wire.version }])).toBeNull();
 });
 
 it('keeps workspace context access and station ACL in force', async () => {

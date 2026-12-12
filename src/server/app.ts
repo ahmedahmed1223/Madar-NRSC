@@ -1201,7 +1201,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       if (!url) throw new HttpError(400, 'رابط الخلاصة مطلوب');
       try {
         const feed = await readMonitoredSource(url, req.body?.mode === 'web' ? 'web' : 'feed', config.wires.allowPrivateHosts);
-        res.json({ success: true, data: { title: feed.title, itemCount: feed.items.length, sample: feed.items.slice(0, 3).map((i) => i.title) } });
+        const sample = feed.items.slice(0, 3);
+        res.json({ success: true, data: { title: feed.title, itemCount: feed.items.length,
+          sample: sample.map(item => item.title),
+          sampleText: sample.map(item => item.summary.length > 320 ? item.summary.slice(0, 319) + '…' : item.summary),
+        } });
       } catch (err: any) {
         const message = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بمصدر الخلاصة' : String(err?.message || err);
         throw new HttpError(422, message, 'FEED_INVALID');

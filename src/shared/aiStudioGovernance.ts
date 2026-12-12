@@ -23,7 +23,7 @@ export const qualityReviewSchema = z.strictObject({
   note: z.string().trim().max(800).default(''),
 });
 
-export type PromptVersion = { number: number; title: string; restoredFrom?: number; body: string; status: 'draft'|'published'|'superseded'; createdAt: string; createdBy: string; publishedAt?: string; publishedBy?: string };
+export type PromptVersion = { number: number; title: string; restoredFrom?: number; body: string; status: 'draft'|'published'|'superseded'|'rejected'; rejectedAt?: string; createdAt: string; createdBy: string; publishedAt?: string; publishedBy?: string };
 export type PromptRecord = { key: string; title: string; domain: 'news'|'programmes'; scope: StudioEditorialScope; revision: number; versions: PromptVersion[]; activeVersion: number|null; changedAt: string };
 export type EditorialExemplar = { id: string; title: string; domain: 'news'|'programmes'; scope: StudioEditorialScope; material: string; rationale: string; sourceRef?: string; revision: number; status: 'pending'|'approved'|'rejected'; submittedBy: string; submittedAt: string; reviewedBy?: string; reviewedAt?: string; reviewNote?: string };
 export type QualityReview = { id: string; sampleIds: string[]; sampleSetId: string; domain: 'news'|'programmes'; scope: StudioEditorialScope; evaluation: { runLabel:string; modelLabel:string; promptKey?:string; promptVersion?:number }; rubric: { citation:number; grounding:number; factualFidelity:number; arabic:number; usefulness:number }; note: string; reviewedBy: string; reviewedAt: string };

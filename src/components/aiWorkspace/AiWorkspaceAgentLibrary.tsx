@@ -12,12 +12,13 @@ export interface AiWorkspaceAgentLibraryProps {
   allowedProfileIds?: readonly AiWorkspaceAgentId[];
   domain?: AiWorkspaceAgentDomain;
   disabled?: boolean;
+  onUseOutput?: (text: string) => void;
   onSelect: (profile: AiWorkspaceAgentProfile) => void;
   onUseStarterPrompt?: (profile: AiWorkspaceAgentProfile, prompt: string) => void;
 }
 
 export function AiWorkspaceAgentLibrary({ selectedProfileId = null, allowedProfileIds, domain, disabled = false,
-  onSelect, onUseStarterPrompt }: AiWorkspaceAgentLibraryProps) {
+  onSelect, onUseStarterPrompt, onUseOutput }: AiWorkspaceAgentLibraryProps) {
   const allowed = allowedProfileIds === undefined ? null : new Set(allowedProfileIds);
   const profiles = aiWorkspaceAgentProfiles.filter(profile => (!allowed || allowed.has(profile.id)) && (!domain || profile.domains.includes(domain)));
   const selected = profiles.find(profile => profile.id === selectedProfileId);
@@ -27,7 +28,7 @@ export function AiWorkspaceAgentLibrary({ selectedProfileId = null, allowedProfi
       <p className="mt-1 text-sm leading-6 text-slate-600">اختر اختصاصًا للمحادثة. الصلاحيات الفعلية يحددها حسابك وبيانات السياق المتاحة.</p>
     </div>
     {profiles.length ? <>
-      {allowedProfileIds && <AiWorkspaceAgentRuns key={allowedProfileIds.join()} profiles={profiles} disabled={disabled} onPrompt={onUseStarterPrompt} />}
+      {allowedProfileIds && <AiWorkspaceAgentRuns key={allowedProfileIds.join()} profiles={profiles} disabled={disabled} onPrompt={onUseStarterPrompt} onUseOutput={onUseOutput} />}
       <ul className="grid min-w-0 list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3" aria-label="الأدوار المتاحة">
         {profiles.map(profile => <li key={profile.id}>
           <button type="button" aria-pressed={profile.id === selectedProfileId} disabled={disabled} onClick={() => onSelect(profile)}

@@ -110,6 +110,7 @@ export interface SidebarProps {
   onNavigate?: (view: any) => void;
   activeNav?: string;
   onSelectNav?: (navId: string) => void;
+  onOpenAssistant?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
   isMobileOpen?: boolean;
@@ -134,6 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   activeNav,
   onSelectNav,
+  onOpenAssistant,
   isCollapsed: controlledCollapsed,
   onToggleCollapse: controlledToggle,
   isMobileOpen = false,
@@ -499,6 +501,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {mode === 'simple' ? 'مبسّط' : 'احترافي'}
         </button>)}
       </div>}
+      {onOpenAssistant && <button type="button" aria-label="مساعد مدار" title="مساعد مدار"
+        className={`mx-2 mt-2 flex min-h-11 shrink-0 items-center gap-3 rounded-lg border border-slate-600 text-sm font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-white ${isCollapsed ? 'justify-center' : 'px-3'}`}
+        onClick={() => { onCloseMobile?.(); onOpenAssistant(); }}>
+        <Sparkles className="size-4" aria-hidden />{!isCollapsed && 'مساعد مدار'}
+      </button>}
       {!isCollapsed && simpleNavigation && !editingShortcuts && <div className="px-3 pt-2 text-xs leading-5 text-slate-300">
         {currentUser && <button ref={customizeTrigger} type="button" onClick={() => setEditorKey(shortcutKey)}
           className="min-h-11 w-full rounded-md border border-slate-700 px-2 text-start text-xs font-semibold text-white hover:bg-slate-800 lg:pointer-fine:min-h-9">

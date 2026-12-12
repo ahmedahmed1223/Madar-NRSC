@@ -167,8 +167,9 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
                 ? <button type="button" onClick={() => onOpen(item)} className="font-semibold text-blue-700 hover:underline wrap-anywhere">{item.title}</button>
                 : <a href={item.href} className="font-semibold text-blue-700 hover:underline wrap-anywhere">{item.title}</a>}
               <p className="mt-1 text-xs text-slate-600">{kindLabel[item.kind]}{item.source ? ` · ${item.source}` : ''}{item.eventDate ? ` · حدث: ${item.eventDate}` : ''}{item.publishedAt ? ` · نشر: ${item.publishedAt}` : ''}{item.retrievedAt ? ` · جلب: ${item.retrievedAt}` : ''}</p>
-              {item.excerpt && <p className="mt-1 text-xs leading-5 text-slate-700">{item.excerpt}</p>}
-              {!readOnly && !attachable && <p className="mt-1 text-xs text-amber-800">{publishedOnly ? 'تتاح الإضافة من الأخبار المنشورة المتاحة للحساب.' : item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
+              {item.excerpt ? <p dir="auto" className="mt-1 wrap-anywhere text-xs leading-5 text-slate-700">{item.excerpt}</p>
+                : item.kind === 'wire' && <p className="mt-1 text-xs text-slate-600">وصل العنوان دون نص من المصدر.</p>}
+              {!readOnly && !attachable && <p className="mt-1 text-xs text-amber-800">{publishedOnly && item.kind === 'wire' ? 'للمعاينة فقط. يمكن إرفاق مقتطف من خبر منشور بعد مراجعته.' : publishedOnly ? 'تتاح الإضافة من الأخبار المنشورة المتاحة للحساب.' : item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
             </div>
           </li>;
         })}

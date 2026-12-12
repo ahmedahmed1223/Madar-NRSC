@@ -146,7 +146,7 @@ export function AiWorkspaceSharedMemory({ userId, dbScope, enabled = true, proje
       <p className="mt-1 text-sm leading-6 text-slate-700">{projectId
         ? `حقائق وتفضيلات تخص ${projectTitle || 'هذا المشروع'} وتحفظ داخل مدار. لا تضف أسرارًا أو بيانات شخصية أو تعليمات تحريرية. اختر ذاكرة المشروع في محادثة دائمة. لا تُرسل إلى مزوّد خارجي إلا بعد سماح الإدارة ومراجعة النص وتأكيده.`
         : 'حقائق وتفضيلات عمل مشتركة تحفظ داخل مدار. لا تضف أسرارًا أو بيانات شخصية أو تعليمات تحريرية. لا يُرفق أي بند تلقائيًا. يتطلب الإرسال الخارجي سماح الإدارة ومراجعة النص وتأكيده.'}</p>
-      {projectId && programmeTitle && <p className="mt-1 rounded-lg bg-blue-50 p-3 text-sm leading-6 text-slate-800">مشروع البرنامج المرتبط: {programmeTitle}. لا تظهر بنوده هنا؛ قد تُستخدم عند اختيار ذاكرة المشروع إذا تحقق الخادم من ارتباط الحلقة وصلاحية قراءة المشروعين.</p>}
+      {projectId && programmeTitle && <p className="mt-1 rounded-lg bg-blue-50 p-3 text-sm leading-6 text-slate-800">ذاكرة البرنامج المرتبط · <bdi>{programmeTitle}</bdi>. تعرض القائمة بنود هذا المشروع فقط. قد تُضاف بنود البرنامج المفعّلة عند اختيار ذاكرة المشروع وبعد التحقق من الارتباط وصلاحية القراءة.</p>}
     </header>
     {error && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {loading ? <p role="status" className="text-sm text-slate-700">جارٍ تحميل ذاكرة النطاقات…</p> : data.scopes.length === 0
@@ -154,7 +154,9 @@ export function AiWorkspaceSharedMemory({ userId, dbScope, enabled = true, proje
       : <div className="space-y-4">{data.scopes.map(scope => <section key={scope.kind} aria-label={'ذاكرة ' + scope.label} className="space-y-3 rounded-lg border border-slate-200 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><h3 className="font-bold">{scope.kind === 'institution' ? 'المؤسسة' : scope.kind === 'station' ? 'محطتي' : scope.kind === 'department' ? 'قسمي' : 'المشروع'} · {scope.label}</h3>
-            <p className="text-xs text-slate-600">{scope.canEdit ? 'يمكنك إدارة هذا النطاق' : 'قراءة فقط'} · الإصدار {scope.version}</p></div>
+            <p className="text-xs text-slate-600">{scope.canEdit ? 'يمكنك إدارة هذا النطاق' : 'قراءة فقط'} · الإصدار {scope.version}</p>
+            <p className="mt-1 text-sm text-slate-700">البنود المفعّلة {scope.items.filter(item => item.enabled).length.toLocaleString('ar')} من {scope.items.length.toLocaleString('ar')}</p>
+          </div>
           {!scope.canEdit && <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">قراءة فقط</span>}
         </div>
         {scope.items.length === 0 ? <p className="text-sm text-slate-600">لا توجد حقائق أو تفضيلات مسجلة.</p> : <ul className="space-y-2">{scope.items.map(item => <li key={item.id} className="rounded-lg bg-slate-50 p-3">

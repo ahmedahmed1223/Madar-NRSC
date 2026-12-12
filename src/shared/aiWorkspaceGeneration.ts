@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WorkspaceGenerationCapabilities } from './aiWorkspaceLocalSettings';
 import { aiServiceProvider, type AiServiceTextRoute } from './aiServicePreferences';
 import { ENTITY_ID_PATTERN } from './collections';
 import { aiWorkspaceAgentIdSchema, type AiWorkspaceAgentId } from './aiWorkspaceAgents';
@@ -42,6 +43,7 @@ export interface AiWorkspaceGenerationAvailability {
   allowedModels: readonly string[];
   remoteRoutes?: readonly AiServiceTextRoute[];
   remoteContext?: boolean;
+  capabilities?: WorkspaceGenerationCapabilities;
   defaultModel: string | null;
   requestKey: string;
   allowedAgentIds?: readonly AiWorkspaceAgentId[];

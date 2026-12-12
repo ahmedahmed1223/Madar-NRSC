@@ -1,7 +1,8 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { AiWorkspaceLocalModelCheck, AiWorkspaceLocalSettings } from '../../src/components/settings/AiWorkspaceLocalSettings';
+import { defaultWorkspaceCapabilities } from '../../src/shared/aiWorkspaceLocalSettings';
+import { AiWorkspaceCapabilities, AiWorkspaceLocalModelCheck, AiWorkspaceLocalSettings } from '../../src/components/settings/AiWorkspaceLocalSettings';
 
 vi.mock('../../src/services/http', () => ({ apiFetch: vi.fn() }));
 
@@ -26,6 +27,18 @@ describe('local Ollama model check UI', () => {
     expect(renderToStaticMarkup(React.createElement(AiWorkspaceLocalModelCheck, { ...props,
       result: { model: 'qwen3:8b', status: 'available' as const, checkedAt: '2026-12-11T10:00:00.000Z' },
     }))).toContain('متاح محليًا');
+  });
+
+  it('labels the seven shared model controls and locks their saved choices during review', () => {
+    const html = renderToStaticMarkup(React.createElement(AiWorkspaceCapabilities, {
+      values: { ...defaultWorkspaceCapabilities, agents: false, personalMemory: false }, disabled: true, onChange: vi.fn(),
+    }));
+    expect(html).toMatch(/<fieldset[^>]*disabled=""/);
+    expect(html.match(/type="checkbox"/g)).toHaveLength(7);
+    expect(html.match(/checked=""/g)).toHaveLength(5);
+    expect(html).toContain('قدرات النماذج المحلية والخارجية');
+    expect(html).toContain('مراجعة الموظف لكل إرسال');
+    for (const label of ['الذاكرة الشخصية', 'الوكلاء المتخصصون']) expect(html).toContain('<input type="checkbox"/>' + label);
   });
 
   it('disables the action for stale or unsaved policy', () => {

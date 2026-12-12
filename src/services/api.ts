@@ -704,7 +704,7 @@ export class ApiService {
   static getWires(): WireItem[] { return newsApi.getWires(); }
   static getWireStatus(): Promise<WireStatusInfo> { return newsApi.getWireStatus(); }
   static refreshWires(): Promise<WireFeedStatus[]> { return newsApi.refreshWires(); }
-  static testFeed(url: string, mode?: 'feed' | 'web'): Promise<{ title: string; itemCount: number; sample: string[] }> { return newsApi.testFeed(url, mode); }
+  static testFeed(url: string, mode?: 'feed' | 'web'): Promise<{ title: string; itemCount: number; sample: string[]; sampleText?: string[] }> { return newsApi.testFeed(url, mode); }
 
   // --- NOTIFICATION PREFERENCES & DELIVERY ---
   static getMyNotificationPrefs(): NotificationPrefs {

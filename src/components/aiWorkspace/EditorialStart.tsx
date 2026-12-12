@@ -1,0 +1,59 @@
+import { BookOpenCheck, ClipboardCheck, FolderOpen, Newspaper, Radio, Settings } from 'lucide-react';
+import type { AiWorkspaceArea } from './AiWorkspaceDock';
+import type { StudioEvidenceHit } from '../../shared/studioEvidence';
+import './EditorialStart.css';
+
+type Domain = 'news' | 'programmes';
+
+export function EditorialStart({ free, newsroom, programmes, reviews, project, domain, changeArea }: {
+  free: boolean; newsroom: boolean; programmes: boolean; reviews: boolean; project: boolean;
+  domain?: Domain; changeArea: (area: AiWorkspaceArea) => void;
+}) {
+  const actions = [
+    { area: 'reviews', label: 'المراجعات المعلّقة', icon: ClipboardCheck, allowed: reviews },
+    { area: 'projects', label: programmes ? 'مشاريعي وحلقاتي' : 'مشاريعي', icon: FolderOpen, allowed: true },
+    { area: 'newsroom', label: 'أخبار المناوبة', icon: Newspaper, allowed: newsroom && domain !== 'programmes' },
+    { area: 'programmes', label: 'إعداد حلقة', icon: Radio, allowed: programmes && !newsroom },
+    { area: 'knowledge', label: 'مقارنة المصادر', icon: BookOpenCheck, allowed: (programmes || newsroom) && !reviews },
+  ] as const;
+  const first = domain === 'programmes' ? 'projects' : domain === 'news' ? 'newsroom'
+    : reviews ? 'reviews' : newsroom ? 'newsroom' : 'projects';
+  return <div className="aiw-welcome aiw-start">
+    <h2>{free ? 'ما الذي يشغل بالك؟' : project ? 'ما الذي تريد إعداده في هذا المشروع؟' : 'بماذا نبدأ؟'}</h2>
+    <p>{free ? 'اسأل بحرّية دون قالب أو ذاكرة أو مرفقات. تبقى سياسة المؤسسة سارية.' : project ? 'اختر الذاكرة التي تحتاجها لهذا الحوار، ثم راجع المخرجات قبل إدراجها.'
+      : 'اختر اقتراحًا وعدّله قبل الإرسال، أو ابدأ محادثة من اختيارك.'}</p>
+    {!project && !free && <div className="aiw-start-actions">
+      {actions.filter(a => a.allowed).sort((a,b) => Number(b.area === first) - Number(a.area === first))
+        .map(({area, label, icon: Icon}) => <button key={area} type="button" onClick={() => changeArea(area)}>
+          <Icon aria-hidden size={17}/>{label}</button>)}
+    </div>}
+  </div>;
+}
+
+export function TurnContext(props: {
+  free: boolean; switchMode?: () => void; sending: boolean;
+  optionsOpen: boolean; toggleOptions: () => void;
+  model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
+  personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
+  evidence: readonly StudioEvidenceHit[];
+}) {
+  const { model, remote, temporary, personal, shared, project, evidence } = props;
+  const memory = [personal && 'شخصية', shared && 'مشتركة', project && 'المشروع'].filter(Boolean);
+  const refs = evidence.filter(item => item.kind === 'news' && item.publishedExcerpt);
+  const summary = [
+    temporary && 'مؤقتة', !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
+    model && (memory.length ? 'ذاكرة ' + memory.join('، ') : 'دون ذاكرة'),
+    props.include && props.agent, remote && props.history && 'آخر الرسائل',
+    refs.length > 0 && (props.include ? refs.length + ' مصادر' : 'المصادر غير مرفقة'),
+  ].filter(Boolean).join(' · ');
+  return <div className="aiw-turn-context" role="group" aria-label="خيارات الطلب التالي">
+    {props.switchMode && <button type="button" className="aiw-mode-toggle" disabled={props.sending}
+      aria-pressed={props.free} title={props.free ? 'العودة إلى وضع الإعداد' : 'استخدام المحادثة دون سياق تحريري'}
+      onClick={props.switchMode}>الوضع الحر</button>}
+    <span title={model}>{summary}</span>
+    {!!model && <button type="button" title={'خيارات المحادثة · ' + model} aria-label="خيارات المحادثة"
+      aria-expanded={props.optionsOpen} onClick={props.toggleOptions}>
+      <Settings size={18} aria-hidden/><bdi>{model}</bdi>
+    </button>}
+  </div>;
+}

@@ -102,7 +102,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     const editorialDomain = temporary || !instructions ? undefined : options.editorialDomain;
     const agent = temporary || !instructions ? undefined : options.agent;
     let availableHistory = 8000;
-    const temporaryHistory = temporary && (!remote || options.includeHistory) ? temporaryMessages.slice(-6).reverse().flatMap(item => {
+    const temporaryHistory = availability.capabilities?.history !== false && temporary && (!remote || options.includeHistory) ? temporaryMessages.slice(-6).reverse().flatMap(item => {
       if (!availableHistory) return [];
       const content = item.text.slice(0, Math.min(availableHistory, 2500));
       availableHistory -= content.length;

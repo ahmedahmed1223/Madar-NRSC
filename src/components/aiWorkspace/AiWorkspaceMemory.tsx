@@ -100,13 +100,20 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSugg
     setEditing(item); setTitle(item.title); setText(item.text); setPendingDelete(null);
   }
 
+  const activePreferences = state.items.filter(item => !item.template && item.enabled).length;
+  const activeTemplates = state.items.filter(item => item.template && item.enabled).length;
+
   return <section aria-labelledby="ai-workspace-memory-title" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm">
     <header>
       <h2 id="ai-workspace-memory-title" className="text-lg font-bold">ذاكرتي الشخصية</h2>
       <p className="mt-1 text-sm leading-6 text-slate-700">التفضيلات متاحة عند اختيار الذاكرة. لا تُرسل إلى مزوّد خارجي إلا بعد مراجعة الرسالة وتأكيدها. القوالب تضيفها بنفسك إلى النص.</p>
+      {enabled && !loading && !error && !!state.items.length && <p className="mt-2 text-sm font-semibold">
+        التفضيلات المفعّلة {activePreferences.toLocaleString('ar')} · قوالب الطلب المفعّلة {activeTemplates.toLocaleString('ar')}
+      </p>}
     </header>
     {suggestionDraft && !editing && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-950">
-      اقتراح تفضيل من رسالتك. راجعه وعدّله قبل الحفظ؛ لن تُضاف ملاحظة إلى الذاكرة حتى تضغط «حفظ ملاحظة محلية».
+      <strong className="block">اقتراح بانتظار مراجعتك</strong>
+      اقتراح تفضيل من رسالتك. راجعه وعدّله قبل الحفظ. اختر حفظ الملاحظة أو إلغاء الاقتراح قبل تعديل ملاحظة أخرى.
       <button type="button" className={button + ' ms-2'} onClick={() => {
         setSuggestionDraft(false); setTitle(''); setText(''); pendingCreate.current = null;
         onSuggestionResolved?.();
@@ -147,7 +154,7 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSugg
             <p className="mt-2 text-xs text-slate-600">{item.template ? 'قالب طلب' : 'تفضيل'} · {item.enabled ? 'مفعّل' : 'متوقف'}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} onClick={() => beginEdit(item)} disabled={saving}>تعديل</button>
+            <button type="button" className={button} onClick={() => beginEdit(item)} disabled={saving || suggestionDraft}>تعديل</button>
             <button type="button" className={button} onClick={() => void setEnabled(item, !item.enabled)} disabled={saving}>
               {item.enabled ? 'إيقاف' : 'تفعيل'}
             </button>
