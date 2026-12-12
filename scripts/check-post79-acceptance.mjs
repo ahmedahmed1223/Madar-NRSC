@@ -9,10 +9,20 @@ export const matrix = read('docs/releases/post-7.9-acceptance.md');
 
 // The tag and the later merge have different CI results, despite the same package version.
 const baselines = new Map([
+  ['استعادة 179', {
+    release: null,
+    commit: '2fc57c6df0fed424550ad335d04fd1400b39e7f3',
+    runs: {}, // Local browser evidence only. Never infer CI from an earlier head.
+  }],
+  ['متابعة 179', {
+    release: null,
+    commit: 'b8fdda71523c16787695294f4d39e506d71f0a33',
+    runs: { ci: 48986708804, database: 48986708979, browser: 48986709555 },
+  }],
   ['تجميع 177', {
     release: null,
-    commit: '1a5470406eaa5541fe6710904a4c82d97a65352d',
-    runs: { ci: 48983675087, database: 48983675096, browser: 48983675111, search: 48983675168 },
+    commit: 'c25d47dcfa374615d888f209d946ca21a74a84a7',
+    runs: { ci: 48984639974, database: 48984639975, browser: 48984639996, search: 48984639950 },
   }],
   ['قياس 167', {
     release: null,
