@@ -168,3 +168,15 @@ it('queues prechecks fairly, dropping cancelled and expired requests without lea
   active[1]!();
   active[2]!();
 });
+
+it('coalesces a burst only for scheduling and starts a fresh window for later arrivals', async () => {
+  const gate = createTaskSearchSaveGate();
+  const finish = gate.startWrite();
+  const first = gate.yieldBurst(performance.now() + 1000);
+  assert.equal(gate.yieldBurst(performance.now() + 1000), first);
+  await gate.yieldAdmission();
+  const next = gate.yieldBurst(performance.now() + 1000);
+  assert.notEqual(next, first);
+  finish();
+  assert.deepEqual(await Promise.all([first,next]), [true,true]);
+});

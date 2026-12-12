@@ -230,10 +230,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
       }
       waiting++;
       try {
-        await searchSaveGate.yieldAdmission();
-        if (!req.aborted && !res.destroyed) {
-          if (!await searchSaveGate.waitUntilIdle(deadline)) res.locals.searchBusy = true;
-        }
+        if (!await searchSaveGate.yieldBurst(deadline) || performance.now() >= deadline)
+          res.locals.searchBusy = true;
       } finally { waiting--; }
       if (!req.aborted && !res.destroyed) next();
     });

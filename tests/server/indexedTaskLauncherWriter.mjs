@@ -25,7 +25,7 @@ export async function timedSave(url, writer, phase, index) {
     }] }),
   });
   const body = await res.json();
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 200, 'Save rejected in ' + phase + ' at round ' + index + ' (HTTP ' + res.status + ', ' + (body.code || 'unknown') + ')');
   assert.equal(body.results[0].ok, true);
   const end = performance.now();
   return { phase, start, end };

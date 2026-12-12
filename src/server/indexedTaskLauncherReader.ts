@@ -50,6 +50,7 @@ export function createTaskSearchSaveGate() {
   let idle: Promise<void> | undefined;
   let notifyIdle = () => {};
   let admissionWindow: Promise<void> | undefined;
+  let burst: Promise<boolean> | undefined;
   function startWrite() {
     if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
     let released = false;
@@ -73,6 +74,18 @@ export function createTaskSearchSaveGate() {
         }, 8);
       });
       return admissionWindow;
+    },
+    // A single waiter for the burst, before any of its JSON parsing. Late
+    // arrivals after the window closes start a fresh window. No identity,
+    // permission check or results are shared between requests.
+    yieldBurst(deadline: number) {
+      if (!burst) {
+        burst = this.yieldAdmission().then(() => {
+          burst = undefined;
+          return this.waitUntilIdle(deadline);
+        });
+      }
+      return burst;
     },
     duringWriteAdmission(dispatch: () => void) {
       const release = startWrite();
