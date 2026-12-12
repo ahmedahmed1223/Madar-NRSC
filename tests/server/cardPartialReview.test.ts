@@ -101,6 +101,11 @@ describe('partial review and revision', () => {
     expect(await save(worker, id, { ...preFinal.d, steps: steps(preFinal.d, 'IN_REVIEW', final.text), log: [...preFinal.d.log, final] },
       preFinal.v)).toMatchObject({ ok: true });
     const awaiting = row(id);
+    const withoutPendingStep = awaiting.d.steps.filter((step: { id: string }) => step.id !== 'copy');
+    expect(await save(editor, id, { ...awaiting.d, steps: withoutPendingStep }, awaiting.v)).toMatchObject({
+      ok: false, message: expect.stringContaining('المراجعة'),
+    });
+    expect(row(id)).toEqual(awaiting);
     expect(await save(editor, id, { ...awaiting.d, steps: steps(awaiting.d, 'DONE') }, awaiting.v)).toMatchObject({ ok: false });
     expect(achievements()).toHaveLength(0);
     expect(await save(reviewer, id, { ...awaiting.d, steps: steps(awaiting.d, 'DONE') }, awaiting.v)).toMatchObject({ ok: true });

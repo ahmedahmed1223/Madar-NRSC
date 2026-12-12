@@ -792,7 +792,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   disabled={batchApproval.busy} onChange={checked => batchApproval.select(visibleApprovalIds, checked)} />
               </th>}
               <th className="p-2 text-start w-8">#</th>
-              <th className="p-2 text-start" aria-label="القصة">القصة<TableSizeGrip axis="column" id="title" label="القصة" min={144} /></th>
+              <th className="p-2 text-start" aria-label="القصة">القصة<TableSizeGrip axis="column" id="title" label="القصة" min={144} compactTouch /></th>
               <th className="p-2 text-center hidden sm:table-cell" aria-label="النوع">النوع<TableColumnFilter label="نوع القصة" value={storyKind} allLabel="كل الأنواع"
                 options={kindOptions} onChange={setStoryKind} />
                 <TableSizeGrip axis="column" id="kind" label="النوع" /></th>

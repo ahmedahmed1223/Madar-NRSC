@@ -14,6 +14,8 @@ type SearchableSelectProps = Omit<ComponentProps<'select'>, 'children' | 'value'
   onChange: (value: string) => void;
   label: string;
   options: readonly SearchableSelectOption[];
+  /** Supplied options already reflect this query (for an authorized server directory). */
+  search?: { value: string; onChange: (value: string) => void; maxLength?: number };
 };
 
 export function filterSelectOptions(options: readonly SearchableSelectOption[], input: string, value: string) {
@@ -28,11 +30,12 @@ export function filterSelectOptions(options: readonly SearchableSelectOption[], 
 }
 
 /** Filter only the choices supplied by the caller, keeping a native select as the form control. */
-export function SearchableSelect({ options, label, value, onChange, disabled, id, className, ...props }: SearchableSelectProps) {
+export function SearchableSelect({ options, label, value, onChange, disabled, id, className, search, ...props }: SearchableSelectProps) {
   const [query, setQuery] = useState('');
+  const changeQuery = search?.onChange ?? setQuery;
   const generatedId = useId();
   const selectedId = id ?? generatedId;
-  const { options: visible, hasMatchingChoice } = filterSelectOptions(options, disabled ? '' : query, value);
+  const { options: visible, hasMatchingChoice } = search ? { options, hasMatchingChoice: true } : filterSelectOptions(options, disabled ? '' : query, value);
 
   return <div className="min-w-0 space-y-1.5">
     {!disabled && <input
@@ -41,14 +44,15 @@ export function SearchableSelect({ options, label, value, onChange, disabled, id
       aria-controls={selectedId}
       placeholder="ابحث في الخيارات"
       autoComplete="off"
-      value={query}
-      onChange={event => setQuery(event.target.value)}
+      value={search?.value ?? query}
+      maxLength={search?.maxLength}
+      onChange={event => changeQuery(event.target.value)}
       onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }}
       className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
     />}
     <select id={selectedId} {...props} disabled={disabled} className={`min-h-11 min-w-0 max-w-full ${className ?? ''}`}
       value={value} onChange={event => {
-        setQuery('');
+        changeQuery('');
         onChange(event.target.value);
       }}>
       {visible.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}

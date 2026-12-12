@@ -187,6 +187,10 @@ test('two personal news views restore their filters, columns and density', async
   await expect(priority).toBeChecked();
   await expect(density).toHaveValue('standard');
   await expect(search).toHaveValue('مساء');
+  await expect(choices).toHaveValue('');
+  await choices.selectOption({ label: 'عرض أعمدة المساء' });
+  await expect(category).not.toBeChecked();
+  await expect(priority).toBeChecked();
 
   await page.reload();
   await page.locator('button[aria-controls="news-more-actions"]').click();

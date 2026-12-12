@@ -12,6 +12,8 @@ import { sameNewsFilterDefinition, savedNewsFilterError, type SavedNewsFilterDef
 interface Props {
   userId: string;
   definition: SavedNewsFilterDefinition;
+  selected: string;
+  onSelect: (id: string) => void;
   onApply: (definition: SavedNewsFilterDefinition) => void;
 }
 
@@ -20,14 +22,13 @@ const control = 'min-h-11 px-3 border border-slate-300 rounded-lg bg-white text-
 let confirmedCache: { userId: string; rows: SavedNewsFilterRow[] } | null = null;
 const validRows = (rows: SavedNewsFilterRow[], userId: string) => rows.filter(row => row.d?.ownerId === userId && row.id === row.d.id && Number.isInteger(row.v) && row.v > 0 && !savedNewsFilterError(row.d)).slice(0, 30);
 
-export function SavedNewsFilters({ userId, definition, onApply }: Props) {
+export function SavedNewsFilters({ userId, definition, selected, onSelect, onApply }: Props) {
   const { isOnline } = useOnlineStatus();
   const [rows, setRows] = useState<SavedNewsFilterRow[]>(() => {
     if (confirmedCache?.userId === userId) return validRows(confirmedCache.rows, userId);
     confirmedCache = null;
     return [];
   });
-  const [selected, setSelected] = useState('');
   const [manage, setManage] = useState(false);
   const [draft, setDraft] = useState<SavedNewsFilterInput | null>(null);
   const [baseV, setBaseV] = useState<number | undefined>();
@@ -131,7 +132,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       ++loadGeneration.current;
       rememberRows(rows.filter(item => item.id !== row.id));
       unknown.current.delete(key);
-      if (selected === row.id) setSelected('');
+      if (selected === row.id) onSelect('');
       notify({ message: 'حُذف الفلتر', type: 'success' });
     } catch (e) { if (e instanceof SavedFilterUnknownOutcome) unknown.current.add(key); if (mounted.current) setError(e instanceof Error ? e.message : 'تعذر حذف الفلتر'); }
     finally { mutation.current = null; if (mounted.current) { setPending(false); setLoading(false); } }
@@ -143,7 +144,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <label htmlFor="saved-news-filter" className="text-xs text-slate-700 max-sm:sr-only">الفلاتر المحفوظة</label>
         <select id="saved-news-filter" value={selected} disabled={loading && !rows.length} className={`${control} min-w-0 w-full sm:w-auto sm:max-w-52`} onChange={e => {
-          setSelected(e.target.value);
+          onSelect(e.target.value);
           const row = rows.find(item => item.id === e.target.value);
           if (row) onApply({ ...row.d.definition });
         }}>

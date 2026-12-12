@@ -343,7 +343,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                   setEmail(e.target.value);
                   if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
                 }}
-                placeholder="user@akhbar.tv"
+                placeholder="user@madar.example"
                 className={`w-full text-xs pr-9 pl-3 py-2.5 bg-white border rounded-xl focus:outline-none text-left ${
                   errors.email ? 'border-red-500 bg-red-50/20' : 'border-slate-200 focus:border-blue-500'
                 }`}
