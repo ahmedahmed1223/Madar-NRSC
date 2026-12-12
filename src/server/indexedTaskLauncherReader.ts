@@ -118,6 +118,17 @@ export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSave
   type Arrival = { method?: string; url?: string; aborted: boolean };
   const arrivals = new WeakMap<Arrival, {deadline: number; busy: boolean}>();
   let waiting = 0;
+  // Give the HTTP loop a chance to receive other requests between batches
+  // instead of constructing up to 50 Express stacks in one microtask drain.
+  const readyQueue: {deadline: number; resume: (ready: boolean) => void}[] = [];
+  let scheduled = false;
+  async function dispatchBatch() {
+    const batch = readyQueue.splice(0, indexedTaskLauncherConcurrency);
+    const ready = await gate.waitUntilIdle(batch[0].deadline);
+    for (const entry of batch) entry.resume(ready);
+    if (readyQueue.length) setImmediate(dispatchBatch);
+    else scheduled = false;
+  }
   return {
     schedule(req: Arrival, res: {destroyed: boolean}, dispatch: () => void) {
       if (req.method !== 'POST' || !/^\/api\/v1\/data\/task-launcher-search\/?(?:\?|$)/i.test(req.url ?? '')) {
@@ -137,7 +148,14 @@ export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSave
         arrivals.set(req, {deadline, busy: !ready || performance.now() >= deadline});
         dispatch();
       };
-      void gate.yieldBurst(deadline).then(resume, () => resume(false));
+      void gate.yieldBurst(deadline).then(ready => {
+        if (!ready) return resume(false);
+        readyQueue.push({deadline, resume});
+        if (!scheduled) {
+          scheduled = true;
+          setImmediate(dispatchBatch);
+        }
+      }, () => resume(false));
     },
     take(req: Arrival) {
       const state = arrivals.get(req);

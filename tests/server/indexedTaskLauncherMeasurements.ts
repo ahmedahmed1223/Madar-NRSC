@@ -1,6 +1,7 @@
 import { channel } from 'node:diagnostics_channel';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Client } from 'pg';
+import type { NewsroomDatabase } from '../../src/server/db';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 
 export type SaveStamp = { phase: string; start: number; sentAt: number; end: number };
@@ -8,32 +9,83 @@ const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(
 
 // One outstanding write per phase in the isolated driver. Use the process-wide
 // monotonic clock, never payloads, cookies or account identifiers.
-export function measureSaveIngress() {
-  const times: {start: number; end?: number}[] = [];
+export function measureSaveIngress(db: NewsroomDatabase) {
+  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean};
+  const times: Phase[] = [];
+  // This fixture has a single outstanding writer, separately from the
+  // read-only search pool. Only timings cross the observation boundary.
+  // Include checkout and drain in the observation, so a zero count rules
+  // out even a queued indexed read during this server-side save.
+  let pending = 0;
+  let readAttempts = 0;
+  const begin = () => {
+    pending++;
+    readAttempts++;
+    const last = times.at(-1);
+    if (last && last.end === undefined) last.pendingSearch = true;
+  };
+  const endRead = () => { pending--; };
+  const authenticate = db.authenticateIndexedTaskSearch;
+  db.authenticateIndexedTaskSearch = (...args) => {
+    begin();
+    const result = authenticate.apply(db,args);
+    void result.then(endRead,endRead);
+    return result;
+  };
+  const source = db.indexedTaskLauncherSource;
+  db.indexedTaskLauncherSource = () => {
+    const instance = source.call(db);
+    if (!instance) return;
+    return { ...instance, readBefore(read, deadline, admit) {
+      begin();
+      const work = instance.readBefore(read, deadline, admit);
+      void work.drained.then(endRead,endRead);
+      return work;
+    } };
+  };
+  const dispatch = db.dispatchBusiness;
+  db.dispatchBusiness = async request => {
+    const timing = times.at(-1);
+    if (!timing || timing.writer !== undefined) throw new Error('Unpaired business dispatch');
+    timing.writer = performance.now();
+    try { return await dispatch.call(db,request); }
+    finally { timing.written = performance.now(); }
+  };
   const events = channel('http.server.request.start');
   const onStart = (event: unknown) => {
     const {request, response} = event as {request: IncomingMessage; response: ServerResponse};
     if (request.url !== '/api/v1/data/sync' || request.method !== 'POST') return;
-    const slot = times.push({start: performance.now()}) - 1;
+    const slot = times.push({start: performance.now(), pendingSearch: pending > 0}) - 1;
     response.once('finish', () => { times[slot].end = performance.now(); });
   };
   events.subscribe(onStart);
   return {
-    stop: () => events.unsubscribe(onStart),
+    stop: () => {
+      events.unsubscribe(onStart);
+      db.dispatchBusiness = dispatch;
+      db.authenticateIndexedTaskSearch = authenticate;
+      db.indexedTaskLauncherSource = source;
+    },
     summarize(stamps: SaveStamp[]) {
+      if (!readAttempts) throw new Error('Indexed reads were not observed');
       if (stamps.length !== times.length) throw new Error('Unpaired save measurements');
       const pairs = stamps.map((stamp, i) => {
-        const {start,end} = times[i];
+        const {start,writer,written,end} = times[i];
+        if (writer === undefined || written === undefined || writer < start || written < writer)
+          throw new Error('Invalid business dispatch timestamps');
         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
-        return {phase: stamp.phase, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
-          transit: start-stamp.sentAt, server: end-start, finishOffset: stamp.end-end};
+        return {phase: stamp.phase, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
+          transit: start-stamp.sentAt, server: end-start,
+          admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
       });
       return Object.fromEntries(['save-only','incumbent','indexed','separate-control','separate-mixed'].map(phase => {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
-        return [phase, {n: records.length, beforeRequestP95: p95(records.map(s=>s.before)),
+        return [phase, {n: records.length, overlappingSaves: records.filter(s=>s.pendingSearch).length,
+          beforeRequestP95: p95(records.map(s=>s.before)),
           clientDispatchP95: p95(records.map(s=>s.dispatch)), dispatchToIngressP95: p95(records.map(s=>s.transit)),
-          serverP95: p95(records.map(s=>s.server)), clientEndMinusFinishP95: p95(records.map(s=>s.finishOffset))}];
+          admissionP95: p95(records.map(s=>s.admission)), businessP95: p95(records.map(s=>s.business)),
+          responseP95: p95(records.map(s=>s.response)), serverP95: p95(records.map(s=>s.server)), clientEndMinusFinishP95: p95(records.map(s=>s.finishOffset))}];
       }));
     },
   };

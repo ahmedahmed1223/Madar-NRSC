@@ -133,7 +133,7 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       const eventLoop = monitorEventLoopDelay({ resolution: 10 });
       const cpuStart = process.cpuUsage();
       eventLoop.enable();
-      const ingress = measureSaveIngress();
+      const ingress = measureSaveIngress(db);
       const driver = new Worker(new URL('./indexedTaskLauncherLoadDriver.mjs', import.meta.url), {
         workerData: {
           baselineUrl: canonical.baseUrl, candidateUrl: indexed.baseUrl, scopeId: db.dbId,

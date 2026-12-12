@@ -38,7 +38,7 @@ export function assignedTaskSearchCandidateDDL(concurrently: boolean, name: Inde
 }
 // Decode only the bounded index page. OFFSET 0 keeps the lateral cast from being
 // inlined once per projected field while preserving the first and cursor index scans.
-export const assignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
+const buildAssignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
  json_build_array(fields->'id',fields->'title',fields->'status',
   fields->'assigneeId',fields->'assignedToId',fields->'assigneeName',fields->'assignedToName',
   fields->'stationId',fields->'ownerStationId',fields->'deletedAt')::text AS task
@@ -48,6 +48,9 @@ export const assignedTaskSearchPageSQL = (seek: boolean) => `SELECT id,position,
  ) AS page
  CROSS JOIN LATERAL (SELECT page.data::jsonb AS fields OFFSET 0) AS decoded
  ORDER BY position,id`;
+const firstPageSql = buildAssignedTaskSearchPageSQL(false);
+const cursorPageSql = buildAssignedTaskSearchPageSQL(true);
+export const assignedTaskSearchPageSQL = (seek: boolean) => seek ? cursorPageSql : firstPageSql;
 
 type Row={id:string;position:number;task:string};
 type Result={kind:'complete';hits:TaskLauncherHit[]}|{kind:'unsupported'|'unavailable'};

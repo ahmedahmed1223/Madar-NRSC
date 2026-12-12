@@ -90,6 +90,28 @@ it('restarts a discarded proof when a commit advances between reads without rele
 });
 
 
+it('gives a save arriving between batches priority before the rest of the queued readers', async () => {
+  const gate = createTaskSearchSaveGate();
+  const ingress = createSearchIngress(gate, 1000);
+  const order: number[] = [];
+  await new Promise<void>(resolve => {
+    for (let index = 0; index < 6; index++) {
+      ingress.schedule({method:'POST',url:'/api/v1/data/task-launcher-search',aborted:false}, {destroyed:false}, () => {
+        order.push(index);
+        if (index === 2) {
+          const finish = gate.startWrite();
+          setImmediate(() => {
+            order.push(99);
+            finish();
+          });
+        }
+        if (index === 5) resolve();
+      });
+    }
+  });
+  assert.deepEqual(order,[0,1,2,99,3,4,5]);
+});
+
 it('defers raw search requests while allowing a sync to enter first with bounded backlog', async () => {
   const gate = createTaskSearchSaveGate();
   const ingress = createSearchIngress(gate, 500);

@@ -17,11 +17,13 @@ export interface AsyncReadSession {
 export class PostgresReadPool {
 	private readonly pool: Pool;
 	private absoluteReadsPending = 0;
+	private readonly statements?: Map<string, ReturnType<typeof compilePostgresStatement>>;
 	constructor(
 		connectionString: string,
 		private readonly schema: string,
 		max = 4,
 		private readonly maxAbsoluteReads = 1,
+		options?: { reuseSql: boolean },
 	) {
 		if (
 			!/^[a-z_][a-z0-9_]{0,62}$/.test(schema) ||
@@ -30,6 +32,7 @@ export class PostgresReadPool {
 			throw new Error("Invalid PostgreSQL read schema");
 		if (!Number.isSafeInteger(maxAbsoluteReads) || maxAbsoluteReads < 1 || maxAbsoluteReads > max)
 			throw new Error("Invalid PostgreSQL absolute read capacity");
+		if (options?.reuseSql) this.statements = new Map();
 		this.pool = new Pool({
 			connectionString,
 			max,
@@ -175,7 +178,14 @@ export class PostgresReadPool {
 	private session(client: PoolClient, run: <T>(execute: () => Promise<T>) => Promise<T>): AsyncReadSession {
 		return {
 			all: async <T>(sql: string, ...args: unknown[]) => {
-				const statement = compilePostgresStatement(sql);
+				// Cache only the static SQL translation in the dedicated search pool.
+				// Each call still binds new arguments and executes a fresh statement.
+				let statement = this.statements?.get(sql);
+				if (!statement) {
+					statement = compilePostgresStatement(sql);
+					if (this.statements && this.statements.size < 16 && sql.length <= 16384)
+						this.statements.set(sql, statement);
+				}
 				return (await run(() => client.query(statement.text, statement.bind(args))))
 					.rows as T[];
 			},
