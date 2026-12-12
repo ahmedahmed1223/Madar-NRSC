@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	latestTaskForecastWindow,
 	taskWorkloadForecast,
 	taskWorkloadForecastRows,
 } from "../../src/shared/taskWorkloadForecast";
@@ -43,6 +44,48 @@ function sufficientTasks() {
 }
 
 describe("taskWorkloadForecast", () => {
+	const flags = { ...period, asOf, timeZone: "Asia/Gaza", registeredTimeZone: true, aggregateAllowed: true, sourceComplete: true };
+
+	it("does not unlock a forecast with repeated completion snapshots, including legacy DONE aliases", () => {
+		const tasks = sufficientTasks();
+		tasks[1] = task("still-open", tasks[1].createdAt);
+		const log = tasks[0].statusHistory;
+		log.push({ ...log[log.length - 1], status: "DONE", at: "2026-12-13T07:00:00Z" });
+		expect(taskWorkloadForecast(tasks, flags)).toMatchObject({
+			status: "insufficient", reason: "insufficient-sample",
+			sample: { incomingTasks: 20, completedTasks: 19, completionDays: 16 },
+		});
+	});
+
+	it("retains a new completion after a genuine reopening without moving the initial event to a later week", () => {
+		const tasks = sufficientTasks();
+		tasks[0].statusHistory.push(
+			{ status: "DONE", at: "2026-12-13T07:00:00Z", byId: "editor-1" },
+			{ status: "IN_PROGRESS", at: "2026-12-14T07:00:00Z", byId: "editor-1" },
+			{ status: "COMPLETED", at: "2026-12-15T07:00:00Z", byId: "editor-1" },
+		);
+		expect(taskWorkloadForecast(tasks, flags)).toMatchObject({
+			status: "observed", weekly: { completed: [5, 5, 6, 5] },
+			projectedOpenTasks: { minimum: 1, maximum: 2 },
+		});
+	});
+	it("suggests the most recent closed Monday-Sunday window using the station day", () => {
+		expect(latestTaskForecastWindow("2026-01-04")).toEqual({ from: "2025-12-01", to: "2025-12-28" });
+		expect(latestTaskForecastWindow("2026-01-05")).toEqual({ from: "2025-12-08", to: "2026-01-04" });
+		expect(latestTaskForecastWindow("2026-03-30")).toEqual({ from: "2026-03-02", to: "2026-03-29" });
+		expect(latestTaskForecastWindow("2026-02-30")).toBeNull();
+	});
+
+	it("does not attribute a duplicate to a new period or issue a range using invalid saved thresholds", () => {
+		const sample = sufficientTasks();
+		const before = task("earlier", "2026-11-10T04:00:00Z", "2026-11-10T05:00:00Z");
+		before.statusHistory.push({ status: "DONE", at: "2026-12-01T06:00:00Z", byId: "editor-1" });
+		expect(taskWorkloadForecast([...sample, before], flags)).toEqual(taskWorkloadForecast(sample, flags));
+		const invalid = taskWorkloadForecast(sample, { ...flags, thresholdsValid: false });
+		expect(invalid).toMatchObject({ status: "insufficient", reason: "invalid-thresholds" });
+		expect(taskWorkloadForecastRows(invalid).map(row => row[0])).toEqual(["سبب نقص البيانات"]);
+	});
+
 	it("requires a complete aggregate scope and registered station time zone", () => {
 		expect(taskWorkloadForecast(sufficientTasks(), {
 			...period, asOf, timeZone: "Asia/Gaza", registeredTimeZone: true, aggregateAllowed: false, sourceComplete: true,

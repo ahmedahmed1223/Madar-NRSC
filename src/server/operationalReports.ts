@@ -207,6 +207,7 @@ export function operationalTaskReport(
 		timeZone: configuredZone || "UTC",
 		registeredTimeZone: !!configuredZone,
 		aggregateAllowed: aggregateAllowed || canEdit,
+		thresholdsValid,
 		sourceComplete: scopeComplete && !trashedRecordsAffectWindow,
 		sampleThresholds: {
 			incomingTasks: configured.forecastIncomingMin ?? DEFAULT_TASK_WORKLOAD_SAMPLE_THRESHOLDS.incomingTasks,
