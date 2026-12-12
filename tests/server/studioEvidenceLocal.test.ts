@@ -63,11 +63,9 @@ it('drops incomplete or failed score batches and never invokes the scorer for li
 });
 
 it.runIf(process.env.MADAR_E5_FIXTURE && process.env.MADAR_E5_PG_PORT)('runs pinned CPU E5 and exact pgvector on local Arabic and English examples', async () => {
-  const { createLocalEvidenceScorer } = await import('../../tools/localEvidenceScorer');
-  const score = createLocalEvidenceScorer({
-    root: process.env.MADAR_E5_FIXTURE!, python: process.env.MADAR_E5_PYTHON!,
-    port: Number(process.env.MADAR_E5_PG_PORT), password: process.env.MADAR_E5_PG_PASSWORD!,
-  });
+  const { configuredEvidenceScorer } = await import('../../tools/localEvidenceScorer');
+  const score = configuredEvidenceScorer(server.config, { ...process.env, MADAR_E5_ENABLED: '1' });
+  if (!score) throw new Error('Local scorer was not configured for the isolated test');
   const completed: number[][] = [];
   const passages: string[][] = [];
   const read = await reader(async (...args) => {
@@ -80,11 +78,12 @@ it.runIf(process.env.MADAR_E5_FIXTURE && process.env.MADAR_E5_PG_PORT)('runs pin
     const original = await read(c.q, 'lexical');
     expect(original.filter((value: string) => value !== 'private')).toEqual([c.noise, c.title]);
     const ranked = await read(c.q);
+    expect(await read(c.q, 'semantic')).toEqual(ranked);
     expect(ranked.filter((value: string) => value !== 'private')).toEqual([c.title, c.noise]);
     expect(ranked.indexOf('private')).toBe(original.indexOf('private'));
   }
-  expect(passages).toEqual(cases.map(c => [c.noise + '. ' + c.noiseText, c.title + '. ' + c.text]));
-  expect(completed).toHaveLength(cases.length);
+  expect(passages).toEqual(cases.flatMap(c => Array(2).fill([c.noise + '. ' + c.noiseText, c.title + '. ' + c.text])));
+  expect(completed).toHaveLength(2 * cases.length);
   expect(completed.every(scores => scores.length === 2 && scores[1] > scores[0])).toBe(true);
 }, 40_000);
 
