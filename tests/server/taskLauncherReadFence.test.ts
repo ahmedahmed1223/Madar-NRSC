@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
-import { createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
+import { EventEmitter } from 'node:events';
+import { createSearchPrechecks, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
 import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
 
 const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1', stationId: 'gaza' };
@@ -141,4 +142,29 @@ it('retains the actual save lease after provisional priority ends', async () => 
   assert.equal(await waiting, false);
   finishSave();
   assert.equal(await gate.waitUntilIdle(deadlineAt), true);
+});
+
+it('queues prechecks fairly, dropping cancelled and expired requests without leaking slots', async () => {
+  const checks = createSearchPrechecks();
+  const response = () => Object.assign(new EventEmitter(), { destroyed: false });
+  const deadline = performance.now()+2000;
+  const active = await Promise.all(Array.from({length: 3}, () => checks.acquire(deadline,response())));
+  const closed = response();
+  const cancelled = checks.acquire(deadline,closed);
+  closed.emit('close');
+  assert.equal(await cancelled, undefined);
+  assert.equal(closed.listenerCount('close'), 0);
+  assert.equal(await checks.acquire(performance.now()+5,response()), undefined);
+  const order: number[] = [];
+  const queue = [1,2].map(n => checks.acquire(deadline,response()).then(done => {order.push(n); return done;}));
+  active[0]!();
+  active[0]!();
+  const first = await queue[0];
+  assert.deepEqual(order,[1]);
+  first!();
+  const second = await queue[1];
+  assert.deepEqual(order,[1,2]);
+  second!();
+  active[1]!();
+  active[2]!();
 });

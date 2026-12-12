@@ -1,3 +1,4 @@
+import { compareIndexWrites, measureSaveIngress, type SaveStamp } from './indexedTaskLauncherMeasurements';
 import { availableParallelism } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Worker } from 'node:worker_threads';
@@ -24,6 +25,8 @@ type Trial = {
   matched: number; wrong: number; unavailable: number;
 };
 type LoadResult = {
+  stamps: SaveStamp[];
+  independent: {control: Trial['save']; saves: Trial['save']; firstMiddleLast: Trial['save'][]; search: Trial['search']};
   baseline: Trial; candidate: Trial; control: Trial['save'];
   warmUpMs: number;
   measuredMs: number;
@@ -130,6 +133,7 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       const eventLoop = monitorEventLoopDelay({ resolution: 10 });
       const cpuStart = process.cpuUsage();
       eventLoop.enable();
+      const ingress = measureSaveIngress();
       const driver = new Worker(new URL('./indexedTaskLauncherLoadDriver.mjs', import.meta.url), {
         workerData: {
           baselineUrl: canonical.baseUrl, candidateUrl: indexed.baseUrl, scopeId: db.dbId,
@@ -144,6 +148,7 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
           driver.once('exit', code => reject(new Error(`Search load driver exited without reporting results (${code})`)));
         });
       } finally {
+        ingress.stop();
         eventLoop.disable();
         await driver.terminate();
       }
@@ -159,15 +164,25 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       const saveRatio = candidate.save.p95 / control.p95;
       const writeOverhead = Math.round(1000 * (saveRatio - 1)) / 10;
       // Validate the committed rows after measurement so the verifier cannot distort either control.
+      const diagnostic = await sql.query<{ id: string }>(`SELECT id FROM entities WHERE collection='tasks'
+        AND deleted=0 AND id LIKE 'search-save-separate-%' ORDER BY id`);
+      const expectedDiagnostic = ['search-save-separate-prime-0', ...['control', 'mixed'].flatMap(
+        phase => Array.from({ length: rounds }, (_, i) => `search-save-separate-${phase}-${i}`),
+      )].sort();
+      expect(diagnostic.rows.map(row => row.id).sort()).toEqual(expectedDiagnostic);
+      expect(results.independent.search.n).toBe(ownerCount * rounds);
       const saved = await sql.query<{ id: string }>(`SELECT id FROM entities
-        WHERE collection='tasks' AND deleted=0 AND id LIKE 'search-save-%' ORDER BY id`);
+        WHERE collection='tasks' AND deleted=0 AND id LIKE 'search-save-%' AND id NOT LIKE 'search-save-separate-%' ORDER BY id`);
       const expectedSaveIds = ['search-save-prime-0', ...['save-only', 'incumbent', 'indexed'].flatMap(
         phase => Array.from({ length: rounds }, (_, round) => `search-save-${phase}-${round}`),
       )].sort();
       expect(saved.rows.map(row => row.id).sort()).toEqual(expectedSaveIds);
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
+      const phases = ingress.summarize(results.stamps);
+      console.log('Independent writer:', JSON.stringify(results.independent));
       console.log('Indexed search rehearsal:', JSON.stringify({
+        phases,
         actors: actors.length, stations: stations.length, tasks: fixtureSize, indexMs, indexBytes,
         control, baseline, candidate, writeOverhead, warmUpMs, measuredMs, resources, indexPlan,
         verifiedSavedRows: saved.rowCount, gate,
@@ -205,6 +220,10 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       await sql.query('DROP INDEX ' + assignedTaskSearchReplacementIndexName);
       expect(await search(indexed.baseUrl, actors[2], queries[0])).toMatchObject({ status: 503, hits: undefined });
       expect((await search(canonical.baseUrl, actors[2], queries[0])).hits).toEqual(sample.thirdCommon);
+      // The main trial keeps the index present for all arms. Isolate maintenance
+      // after the original gate, identity and rollover measurements are complete.
+      const maintenance = await compareIndexWrites(sql, indexed.baseUrl, writer);
+      console.log('Isolated index maintenance:', JSON.stringify(maintenance));
       if (process.env.MADAR_SEARCH_ENFORCE_BUDGET === '1') {
         expect(rounds).toBe(60);
         expect(gate).toBe(true);
@@ -216,5 +235,5 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       await sql.end();
     }
   },
-  Math.min(900_000, Math.max(180_000, fixtureSize / 10_000 * rounds * 9_000)),
+  Math.min(900_000, Math.max(360_000, fixtureSize / 10_000 * rounds * 9_000)),
 );

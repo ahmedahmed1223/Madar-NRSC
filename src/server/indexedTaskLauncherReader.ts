@@ -3,6 +3,48 @@ import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import type { NativeTaskLauncherFixture } from './db';
 import type { NativeTaskLauncherTestReader } from './dataRead';
 
+// Bound pre-auth work independently of the database proof slots. A search
+// waiting for its turn holds no connection and never outlives its request.
+export function createSearchPrechecks() {
+  let available = indexedTaskLauncherConcurrency;
+  type Release = () => void;
+  type CloseSource = {
+    destroyed: boolean;
+    once(event: 'close', listener: () => void): void;
+    off(event: 'close', listener: () => void): void;
+  };
+  const waiting = new Set<() => void>();
+  function lease(): Release {
+    available--;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      available++;
+      while (available && waiting.size) waiting.values().next().value!();
+    };
+  }
+  function acquire(deadline: number, response: CloseSource): Promise<Release | undefined> {
+    const valid = () => !response.destroyed && performance.now() < deadline;
+    if (!valid()) return Promise.resolve(undefined);
+    if (available) return Promise.resolve(lease());
+    return new Promise(resolve => {
+      const finish = (ready: boolean) => {
+        if (!waiting.delete(resume)) return;
+        clearTimeout(timeout);
+        response.off('close', cancel);
+        resolve(ready && valid() ? lease() : undefined);
+      };
+      const cancel = () => finish(false);
+      const resume = () => finish(true);
+      const timeout = setTimeout(cancel, Math.max(0, deadline - performance.now()));
+      waiting.add(resume);
+      response.once('close', cancel);
+    });
+  }
+  return { acquire };
+}
+
 export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
