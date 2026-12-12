@@ -319,7 +319,9 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   router.get('/projects/:id', projectTimeline);
   router.put('/projects/:id', projectTimeline);
   router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets, verifySearchScope: true }));
-  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveTranscriptPage, redactUpstreamErrors: true, verifySearchScope: true }));
+  router.get('/transcripts', proxy((req, connection) => req.query.binding === undefined || matchesProjectBinding(req, connection)
+    ? '/transcripts' + query(req, ['q', 'state'], true) : null,
+  { missingStatus: 409, adapt: archiveTranscriptPage, redactUpstreamErrors: true, verifySearchScope: true }));
   router.get('/storage/sources', proxy(() => '/storage/sources'));
   router.get('/storage/:source/entries', proxy(req => idLike(req.params.source)
     ? '/storage/' + encodeURIComponent(req.params.source) + '/entries' + query(req, ['q', 'folder', 'cursor', 'deep'], req.query.deep !== '1')

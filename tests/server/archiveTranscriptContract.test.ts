@@ -1,4 +1,4 @@
-import { generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import express from 'express';
 import { expect, it, vi } from 'vitest';
 import { createTestServer, listen, loginAgent } from '../helpers';
@@ -79,8 +79,12 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
     await blocked.get(path + '/transcripts').query({ q }).expect(403);
     expect(calls).toHaveLength(0);
     await admin.get(path + '/transcripts').query({ q }).expect(403, { code: 'ARCHIVE_FORBIDDEN' });
+    const count = calls.length;
+    await editor.get(path + '/transcripts').query({ q, binding: 'e'.repeat(64) }).expect(409);
+    expect(calls).toHaveLength(count);
+    const binding = createHash('sha256').update(new URL(remote.baseUrl).origin).digest('hex');
     const response = await editor.get(path + '/transcripts')
-      .query({ q: q.normalize('NFD'), state: 'active', actorId: support.id, stationId: 'another-station' }).expect(200);
+      .query({ binding, q: q.normalize('NFD'), state: 'active', actorId: support.id, stationId: 'another-station' }).expect(200);
     expect(response.body).toEqual({ items: [{ ...material, mediaKind: 'video', contentType: 'video/mp4', canThumbnail: true }], nextCursor: null });
     expect(calls.at(-1)).toEqual({ subject: authorized, method: 'GET', path: '/internal/v1/archive/transcripts', query: { q, state: 'active' } });
     malformed = true;
