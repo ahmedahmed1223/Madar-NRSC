@@ -607,7 +607,7 @@ export class DataStore {
       };
       sent = true;
       const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-        method: 'POST', json: { ops: [op], syncScope: { userId, dbId } },
+        method: 'POST', priority: 'high', json: { ops: [op], syncScope: { userId, dbId } },
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store',
       });
       if (!current() || reply.dbId !== dbId || !Array.isArray(reply.results) || reply.results.length !== 1) return 'unconfirmed';
@@ -1365,7 +1365,7 @@ export class DataStore {
       const syncScope = storage?.scope ?? (userId && this.dbId ? { userId, dbId: this.dbId } : undefined);
       const timeout = signal && typeof window !== 'undefined' ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
       const res = await this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-        method: 'POST', json: { ops, syncScope }, signal: timeout,
+        method: 'POST', priority: 'high', json: { ops, syncScope }, signal: timeout,
       });
       if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return 'idle';
       if (syncScope && res.dbId && res.dbId !== syncScope.dbId) {
