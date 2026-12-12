@@ -9,9 +9,9 @@ export const matrix = read('docs/releases/post-7.9-acceptance.md');
 
 // The tag and the later merge have different CI results, despite the same package version.
 const baselines = new Map([
-  ['بحث 64cf43cc', {
-    release: null, commit: '64cf43ccf1a749caf612ee913c184ba24d2913a6',
-    runs: { performance: 48990369590 },
+  ['بحث 02ec3ad2', {
+    release: null, commit: '02ec3ad2eac4489e1e7bd85a24649db219ba2ee5',
+    runs: { performance: 48995560099 },
   }],
   ['دفعة c9bab74b', {
     release: null, commit: 'c9bab74be55248953195dcab2d5cdc5d5846e693', runs: {},

@@ -7,7 +7,7 @@
 
 ## متابعة الدفعات المعزولة
 
-- **بحث 64cf43cc** على `64cf43ccf1a749caf612ee913c184ba24d2913a6`. في [بروفة الأداء](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/48990369590) تطابقت 24000 استجابة في عينتين عبر 50 حسابًا و4 محطات. نجح 10 آلاف فقط. أثر الحفظ في العينة الأصلية بالترتيب 10 و50 و100 و500 ألف بلغ ‎−9.1% و‎+28.9% و‎+46.9% و‎+38.0%. تجاوز الانتظار قبل دخول الطلب إلى الخادم 3 مللي ثانية في المئين 95. في عينة 100 ألف ارتفع زمن الخادم نفسه من 22.07 إلى 30.69 مللي ثانية أيضًا. لا تُجمع مئينات المراحل كأنها طلب واحد. القياس منفصل عن حزمة الإصدار والفهرس معطّل في الإنتاج.
+- **بحث 02ec3ad2** على `02ec3ad2eac4489e1e7bd85a24649db219ba2ee5`. في [بروفة الأداء](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/48995560099) تطابقت 24000 استجابة في عينتين عبر 50 حسابًا و4 محطات. لم تجتز أي من العينتين حد زيادة زمن الحفظ البالغ 10% في أي من الأحجام الأربعة. في العينة الأصلية بلغ زمن البحث عند المئين 95 حتى 410 مللي ثانية وعند المئين 99 حتى 443 مللي ثانية، وبلغ زمن الحفظ عند المئين 95 بين 17.56 و31.32 مللي ثانية. زاد زمن الحفظ بين 4.03 و7.16 مللي ثانية عن عينة الضبط. القياس يخص تجربة #167 وحدها. يبقى الفهرس التجريبي معطّلًا في الإنتاج.
 - **دفعة c9bab74b** على `c9bab74be55248953195dcab2d5cdc5d5846e693` فرع مستقل عن الإصدار. نجح 2229 اختبارًا على SQLite مع تخطي 53 و2254 على PostgreSQL 19 مع تخطي 28 و16 اختبارًا في ثمانية ملفات على كل من Chromium وWebKit. الأدلة محلية ولا تمنح قبولًا ميدانيًا. استُخدم E5 الفعلي مع pgvector وPostgreSQL 19 في عيّنتين، واستُخدمت محاكاة حالة الترتيب في المتصفح. أمر الأتمتة المؤقت محصور بفرع مُراجع وإشعارات داخلية واختبار معزول. لا يُشغَّل في الإنتاج. تحقّق اختبار الخادم من إعادة فتح مخطط مع عامل متوقف، ومن بقاء صيغة مهمة الوكيل مقروءة بعد التراجع دون المسودة الجانبية.
 
 
@@ -232,7 +232,7 @@
 
 | المعرّف | التنفيذ | التقني | الميداني | الأساس | ملفات الفحص | المتبقي |
 | --- | --- | --- | --- | --- | --- | --- |
-| `USE-G03` | تجريبي — مطابقة إجابات البحث ومراجعة الصلاحيات والمعاملات | فجوة | غير موثّق | بحث 64cf43cc | [server/indexedTaskLauncherIdentity.test.ts](../../tests/server/indexedTaskLauncherIdentity.test.ts)، [server/indexedTaskLauncherRehearsal.test.ts](../../tests/server/indexedTaskLauncherRehearsal.test.ts) | لم يجتز شرط الحفظ في 50 و100 و500 ألف. يظل الفهرس معطّلًا. |
+| `USE-G03` | تجريبي — مطابقة إجابات البحث ومراجعة الصلاحيات والمعاملات | فجوة | غير موثّق | بحث 02ec3ad2 | [server/indexedTaskLauncherIdentity.test.ts](../../tests/server/indexedTaskLauncherIdentity.test.ts)، [server/indexedTaskLauncherRehearsal.test.ts](../../tests/server/indexedTaskLauncherRehearsal.test.ts) | لم يجتز شرط الحفظ في 10 و50 و100 و500 ألف. يظل الفهرس معطّلًا. |
 | `USE-ACL` | موجود — ضبط نطاق النتائج والمراجع | جزئي | غير موثّق | 7.9 | [server/taskLauncherReadFence.test.ts](../../tests/server/taskLauncherReadFence.test.ts)، [e2e/work-context-media-revocation.spec.ts](../../tests/e2e/work-context-media-revocation.spec.ts) | تبديل قاعدة وسحب إذن أثناء العد والاقتراح والمعاينة والسياق الذكي |
 | `USE-CORE` | جزئي — بحث لأنواع متعددة | جزئي | غير موثّق | 7.9 | [e2e/universal-search-availability.spec.ts](../../tests/e2e/universal-search-availability.spec.ts)، [client/globalSearch.test.ts](../../tests/client/globalSearch.test.ts) | إتمام محولات المصادر الناقصة ورحلة مستقلة لكل نوع |
 | `USE-AR` | جزئي — تطبيع عربي ومطابقة نصية | جزئي | غير موثّق | 7.9 | [shared/arabicSearch.test.ts](../../tests/shared/arabicSearch.test.ts)، [e2e/search.spec.ts](../../tests/e2e/search.spec.ts)، [shared/search.test.ts](../../tests/shared/search.test.ts) | عينة مصنفة ثنائية اللغة لقياس الترتيب والأسماء والعبارات الدقيقة |
@@ -241,7 +241,7 @@
 | `USE-UX` | جزئي — مرشحات ومشغّل أوامر وحالات بحث | جزئي | غير موثّق | 7.9 | [e2e/universal-search-availability.spec.ts](../../tests/e2e/universal-search-availability.spec.ts)، [e2e/command-launcher.spec.ts](../../tests/e2e/command-launcher.spec.ts)، [e2e/typed-task-search-scope.spec.ts](../../tests/e2e/typed-task-search-scope.spec.ts) | عزل السجل والمفضلة وإلغاء الرد القديم واختبار 390 و1366 و1440 |
 | `USE-RAG` | جزئي — أزمنة وروابط وعزل مصدر التفريغ عند الاستعراض | جزئي | معلّق | تجميع 177 | [server/aiWorkspaceGeneration.test.ts](../../tests/server/aiWorkspaceGeneration.test.ts)، [server/assistantArchiveSource.test.ts](../../tests/server/assistantArchiveSource.test.ts)، [server/archiveTranscriptContract.test.ts](../../tests/server/archiveTranscriptContract.test.ts) | الإدراج المصرّح مع إعادة التحقق قبل الإرسال |
 | `USE-OPS` | مفتوح — قياس اختباري للأداء | فجوة | غير موثّق | 7.9 | [server/indexedTaskLauncherRehearsal.test.ts](../../tests/server/indexedTaskLauncherRehearsal.test.ts) | لوحة إدارة الفهارس والطوابير والقياس وإعادة الفهرسة حسب الإذن |
-| `USE-PERF` | تجريبي — تحقق من ثبات الكتابة ومقارنة زمن العميل والخادم مع كاتب مستقل | فجوة | غير موثّق | بحث 64cf43cc | [server/indexedTaskLauncherRehearsal.test.ts](../../tests/server/indexedTaskLauncherRehearsal.test.ts) | إعادة قياس الحفظ على عتاد ثابت ومولّد حمل مستقل مع الالتزام بالحدود الأصلية. |
+| `USE-PERF` | تجريبي — تحقق من ثبات الكتابة ومقارنة زمن العميل والخادم مع كاتب مستقل | فجوة | غير موثّق | بحث 02ec3ad2 | [server/indexedTaskLauncherRehearsal.test.ts](../../tests/server/indexedTaskLauncherRehearsal.test.ts) | إعادة قياس الحفظ على عتاد ثابت ومولّد حمل مستقل مع الالتزام بالحدود الأصلية. |
 
 ## مساحة الذكاء الاصطناعي
 
