@@ -147,19 +147,24 @@ export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceRepl
         total: result.total, items, partial: result.partial };
     });
     let data = read();
-    if (scorer && req.query.ranking === 'hybrid' && !data.partial) {
+    const requested = req.query.ranking === 'semantic' || req.query.ranking === 'hybrid' ? req.query.ranking : 'lexical';
+    let applied = 'lexical';
+    if (scorer && requested !== 'lexical' && !data.partial) {
       // Never hold an application transaction during inference. Discard scores if any authorized result changed.
       const closed = new AbortController();
-      const pending = rankLocalEvidence(scorer, data.query, data.items, closed.signal);
+      const pending = rankLocalEvidence(scorer, data.query, data.items, closed.signal, requested);
       if (pending) {
         res.once('close', () => closed.abort());
         const ranked = await pending;
         if (closed.signal.aborted) return;
         const current = read();
-        data = JSON.stringify(current) === JSON.stringify(data) ? { ...current, items: ranked } : current;
+        if (ranked !== data.items && JSON.stringify(current) === JSON.stringify(data)) {
+          applied = requested;
+          data = { ...current, items: ranked };
+        } else data = current;
       }
     }
-    res.json({ data });
+    res.json({ data: scorer ? { ...data, ranking: { requested, applied } } : data });
   });
   return router;
 }

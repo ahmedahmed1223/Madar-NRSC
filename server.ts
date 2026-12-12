@@ -35,6 +35,9 @@ const JOBS = { publish: 'النشر المجدول', bulletins: 'إنشاء ال
 async function main() {
   const config = loadConfig();
   setLogLevel(config.logLevel);
+  const evidenceLocalScorer = config.experimentalEvidenceReplay && !config.isProduction
+    ? (await import('./tools/localEvidenceScorer')).configuredEvidenceScorer(config)
+    : undefined;
   const journal = await ErrorJournal.open(path.join(config.dataDir, 'error-journal'));
   setErrorJournal(journal);
 
@@ -51,7 +54,7 @@ async function main() {
     });
   }
 
-  const { app } = createApp(db, config);
+  const { app } = createApp(db, config, { evidenceLocalScorer });
 
   if (!config.isProduction) {
     // Loaded lazily so production images do not need Vite.

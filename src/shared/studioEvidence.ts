@@ -18,7 +18,10 @@ export interface StudioEvidenceHit {
   publishedExcerpt?: { title: string; text: string };
 }
 
+export type StudioEvidenceOrder = 'lexical' | 'semantic' | 'hybrid';
+
 export interface StudioEvidenceSearch {
+  ranking?: { requested: StudioEvidenceOrder; applied: StudioEvidenceOrder };
   workspace: StudioEvidenceWorkspace;
   contextId?: string;
   scope: { userId: string; dbId: string };

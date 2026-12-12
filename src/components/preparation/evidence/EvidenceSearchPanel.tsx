@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, apiFetch } from '../../../services/http';
 import { dataStore } from '../../../services/dataStore';
-import type { StudioEvidenceHit, StudioEvidenceSearch, StudioEvidenceWorkspace } from '../../../shared/studioEvidence';
+import type { StudioEvidenceHit, StudioEvidenceOrder, StudioEvidenceSearch, StudioEvidenceWorkspace } from '../../../shared/studioEvidence';
 
 export interface EvidenceSearchPanelProps {
   workspace: StudioEvidenceWorkspace;
@@ -27,6 +27,8 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
   const queryId = useId();
   const [query, setQuery] = useState('');
   const [data, setData] = useState<StudioEvidenceSearch | null>(null);
+  const [ranking, setRanking] = useState<StudioEvidenceOrder>('lexical');
+  const [canRank, setCanRank] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [archiveHits, setArchiveHits] = useState<ArchiveImageHit[]>([]);
@@ -36,7 +38,11 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
   const controller = useRef<AbortController | null>(null);
   const archiveController = useRef<AbortController | null>(null);
   const chips = selectedEvidence.slice(0, 12);
-  useEffect(() => () => { controller.current?.abort(); archiveController.current?.abort(); }, []);
+  useEffect(() => {
+    setData(null); setArchiveHits([]); setCanRank(false); setRanking('lexical'); setQuery('');
+    setError(''); setArchiveError(''); setBusy(false); setArchiveBusy(false);
+    return () => { controller.current?.abort(); archiveController.current?.abort(); };
+  }, [userId, entry, workspace, storyId, episodeId]);
 
   async function search(event: React.FormEvent) {
     event.preventDefault();
@@ -48,11 +54,16 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
     setBusy(true); setError(''); setData(null);
     try {
       const params = new URLSearchParams({ workspace, q: query.trim(), limit: '12' });
+      if (canRank && ranking !== 'lexical') params.set('ranking', ranking);
       if (storyId) params.set('storyId', storyId);
       if (episodeId) params.set('episodeId', episodeId);
       const response = await apiFetch<{ data: StudioEvidenceSearch }>('/api/v1/studio/evidence?' + params, { signal: current.signal });
       if (!current.signal.aborted && (!entry || dataStore.workspaceEntryScope(userId) === entry) && response.data.scope.userId === userId &&
-          response.data.scope.dbId === dataStore.workspaceDatabase(userId) && response.data.workspace === workspace) setData(response.data);
+          response.data.scope.dbId === dataStore.workspaceDatabase(userId) && response.data.workspace === workspace) {
+        setCanRank(!!response.data.ranking);
+        if (!response.data.ranking) setRanking('lexical');
+        setData(response.data);
+      }
     } catch (failure) {
       if (!current.signal.aborted) setError(failure instanceof ApiError ? failure.message : 'تعذّر البحث في الأدلة المتاحة.');
     } finally {
@@ -101,8 +112,22 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
       <label className="sr-only" htmlFor={queryId}>ابحث في الأدلة</label>
       <input id={queryId} value={query} onChange={event => setQuery(event.target.value)} maxLength={100}
         className="min-h-11 min-w-0 flex-[1_1_11rem] rounded-lg border border-slate-300 bg-white px-3 text-start text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600" placeholder="عنوان، اسم، أو عبارة من المادة" />
+      {canRank && <select aria-label="ترتيب أدلة الصفحة" disabled={busy} value={ranking}
+        onChange={event => setRanking(event.target.value as StudioEvidenceOrder)}
+        className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+        <option value="lexical">ترتيب نصّي</option>
+        <option value="semantic">حسب المعنى محليًا</option>
+        <option value="hybrid">النص والمعنى محليًا</option>
+      </select>}
       <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">{busy ? 'جارٍ البحث…' : 'بحث'}</button>
     </form>
+    {data?.ranking && <p role="status" className="text-xs leading-5 text-slate-600 dark:text-slate-300">
+      {data.ranking.applied !== data.ranking.requested
+        ? 'بقي الترتيب النصّي. تعذّرت المقارنة المحلية أو لم يتوفر مقتطفان منشوران صالحان للمقارنة.'
+        : data.ranking.applied === 'lexical'
+          ? 'يمكنك إعادة ترتيب الأخبار المنشورة في هذه الصفحة حسب المعنى، محليًا على خادم مدار.'
+          : data.ranking.applied === 'semantic' ? 'رُتّبت مقتطفات الصفحة محليًا حسب المعنى.' : 'جُمعت الصلة النصيّة والدلالية لترتيب مقتطفات هذه الصفحة محليًا.'}
+    </p>}
     {showArchive && <div className="space-y-2 border-t border-slate-200 pt-3">
       <button type="button" disabled={archiveBusy} onClick={() => void searchArchiveImages()} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-800 disabled:opacity-50">
         {archiveBusy ? 'جارٍ البحث في أرشيف الصور…' : 'البحث في أرشيف الصور'}

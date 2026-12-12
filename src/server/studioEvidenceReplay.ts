@@ -39,13 +39,13 @@ function candidates(query: string, items: StudioEvidenceHit[]) {
 }
 
 // Weighted reciprocal rank fusion. Similarity never decides whether a result exists.
-function fuse(items: StudioEvidenceHit[], eligible: ReturnType<typeof candidates>, scores: number[]) {
+function fuse(items: StudioEvidenceHit[], eligible: ReturnType<typeof candidates>, scores: number[], order: 'semantic' | 'hybrid' = 'hybrid') {
   if (!Array.isArray(scores) || scores.length !== eligible.length ||
       eligible.some((_, i) => !Number.isFinite(scores[i]) || Math.abs(scores[i]!) > 1.000001)) return items;
   const ranked = eligible.map(({ hit, index }, i) => ({ hit, index, similarity: scores[i]!, score: 0 }));
   ranked.sort((a, b) => b.similarity - a.similarity || a.index - b.index);
   ranked.forEach((row, position) => { row.score = 1 / (61 + row.index) + 2 / (61 + position); });
-  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  if (order === 'hybrid') ranked.sort((a, b) => b.score - a.score || a.index - b.index);
   const result = items.slice();
   eligible.forEach(({ index }, i) => { result[index] = ranked[i]!.hit; });
   return result;
@@ -84,14 +84,15 @@ export function replayEvidenceRanking(replay: EvidenceReplay, scope: Scope, quer
 
 export type EvidenceLocalScorer = (query: string, passages: string[], signal: AbortSignal) => Promise<number[]>;
 
-export function rankLocalEvidence(score: EvidenceLocalScorer, query: string, items: StudioEvidenceHit[], closed: AbortSignal) {
+export function rankLocalEvidence(score: EvidenceLocalScorer, query: string, items: StudioEvidenceHit[], closed: AbortSignal,
+  order: 'semantic' | 'hybrid' = 'hybrid') {
   const eligible = candidates(query, items);
   if (eligible.length < 2 || closed.aborted) return;
-  return calculateRanking(score, query, items, eligible, closed);
+  return calculateRanking(score, query, items, eligible, closed, order);
 }
 
 async function calculateRanking(score: EvidenceLocalScorer, query: string, items: StudioEvidenceHit[],
-  eligible: ReturnType<typeof candidates>, closed: AbortSignal) {
+  eligible: ReturnType<typeof candidates>, closed: AbortSignal, order: 'semantic' | 'hybrid') {
   const started = performance.now();
   const signal = AbortSignal.any([closed, AbortSignal.timeout(8000)]);
   let outcome = 'fallback';
@@ -102,7 +103,7 @@ async function calculateRanking(score: EvidenceLocalScorer, query: string, items
       new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
     ]);
     if (signal.aborted) return items;
-    const result = fuse(items, eligible, scores);
+    const result = fuse(items, eligible, scores, order);
     if (result !== items) outcome = 'ranked';
     return result;
   } catch {
