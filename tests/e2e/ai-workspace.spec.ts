@@ -110,8 +110,11 @@ test('keeps private drafts through presentation changes and navigation while lea
     await expect(mobileDock).toBeVisible();
     const history = mobileDock.locator('#aiw-thread-history');
     await expect(history).toBeHidden();
+    const create = mobileDock.getByRole('button', { name: 'إنشاء محادثة جديدة', exact: true });
+    await expect(create).toBeVisible();
     await mobileDock.getByRole('button', { name: 'عرض قائمة المحادثات' }).click();
     await expect(history).toBeVisible();
+    await expect(create).toHaveCount(1);
     await expect(mobileDock.getByText('لا توجد محادثات هنا بعد.')).toBeVisible();
     await mobileDock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
     await expect(mobileDock.getByLabel('اكتب رسالتك')).toBeEnabled();

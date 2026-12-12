@@ -91,7 +91,9 @@
   .aiw-dock .aiw-prompts button { flex: 1 1 5rem; }
   .aiw-dock .aiw-context-link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+.aiw-dock .aiw-head-actions button.aiw-new-mobile { display: none; }
 @media (max-width: 760px) {
+  .aiw-dock .aiw-head-actions button.aiw-new-mobile { display: inline-flex; min-width: 44px; min-height: 44px; }
   .aiw-dock .aiw-body:not(.aiw-history-open) .aiw-history,
   .aiw-dock .aiw-head-actions .aiw-layout-action:disabled,
   .aiw-dock:not(.aiw-compact) .aiw-head-actions .aiw-layout-action { display: none; }

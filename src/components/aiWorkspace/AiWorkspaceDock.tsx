@@ -504,6 +504,16 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		}
 		onSelectThread(thread);
 	};
+	const createConversation = async () => {
+		if (starting.current || list.loading || sending) return;
+		starting.current = true;
+		try {
+			const thread = await list.create("محادثة جديدة");
+			if (thread) chooseThread(thread);
+		} finally {
+			starting.current = false;
+		}
+	};
 	const openPending = async (save: boolean) => {
 		if (pendingSelection === undefined) return;
 		if (save && !(await list.saveDraft())) return;
@@ -655,6 +665,13 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						</div>
 					</div>
 					<div className="aiw-head-actions">
+						{area === "chat" && areaAvailable && !mobileHistoryOpen && !temporary && (
+							<button className="aiw-new-mobile" type="button"
+								onClick={createConversation} disabled={list.loading || sending}
+								aria-label="إنشاء محادثة جديدة" title="محادثة جديدة">
+								<MessageSquarePlus size={18} aria-hidden />
+							</button>
+						)}
 						{area === "chat" && areaAvailable && (
 							<button className="aiw-layout-action"
 								type="button"
@@ -746,12 +763,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							<h2>المحادثات</h2>
 							<button
 								type="button"
-								onClick={async () => {
-									const thread = await list.create("محادثة جديدة");
-									if (thread) chooseThread(thread);
-								}}
-								disabled={list.loading}
-								aria-label="إنشاء محادثة جديدة"
+								onClick={createConversation}
+                                disabled={list.loading || sending}
+                                aria-label="إنشاء محادثة جديدة"
 								title="محادثة جديدة"
 							>
 								<MessageSquarePlus size={17} /><span>جديدة</span>
