@@ -24,6 +24,7 @@ test('manual pagination replaces the previously restored anchor', async ({ brows
 test('confirmed filters remain available when navigating offline', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('فلتر أوفلاين');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('فلتر متاح دون اتصال');
@@ -31,6 +32,7 @@ test('confirmed filters remain available when navigating offline', async ({ brow
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }); dispatchEvent(new Event('offline')); });
   await openNav(page, 'الرئيسية'); await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await expect(page.getByLabel('الفلاتر المحفوظة', { exact: true }).locator('option').filter({ hasText: 'فلتر متاح دون اتصال' })).toHaveCount(1);
   await page.getByLabel('الفلاتر المحفوظة', { exact: true }).selectOption({ label: 'فلتر متاح دون اتصال' });
   await expect(page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true })).toHaveValue('فلتر أوفلاين');
@@ -42,6 +44,7 @@ test('confirmed filters remain available when navigating offline', async ({ brow
 test('a stalled filter save can stop waiting without losing its draft', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('طلب لم يصل');
   await page.route('**/api/v1/data/sync', async route => {
@@ -64,6 +67,7 @@ test('a stalled filter save can stop waiting without losing its draft', async ({
 test('a committed filter with a lost acknowledgement reconciles instead of duplicating', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('تأكيد مفقود');
   await page.route('**/api/v1/data/sync', async route => {
@@ -106,6 +110,7 @@ test('bulletin work remains usable when session storage is blocked', async ({ br
 test('Escape stops a stalled deletion and a lost delete acknowledgement reconciles safely', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   await page.getByRole('dialog').getByLabel('اسم الفلتر', { exact: true }).fill('حذف متعثر آمن');
   await page.getByRole('dialog').getByRole('button', { name: 'حفظ', exact: true }).click();
