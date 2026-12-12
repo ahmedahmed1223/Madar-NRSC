@@ -1,6 +1,6 @@
 import { isOperationalTaskDateRange, parseRecordedTaskInstant } from "./operationalTaskMetrics";
 import { stationWall } from "./stationTime";
-import { stationTimeZone } from "./dates";
+import { addDaysIso, stationTimeZone } from "./dates";
 
 const DAY_MS = 86_400_000;
 const HISTORY_DAYS = 28;
@@ -15,18 +15,19 @@ const statuses = new Set([
 	"TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED", "COMPLETED", "DONE", "CANCELLED",
 ]);
 const openStatuses = new Set(["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED"]);
-const labels = {
+export const taskWorkloadForecastReasons = {
 	"aggregate-scope-required": "يلزم عرض الأعباء المجمعة للمحطة.",
 	"registered-time-zone-required": "اضبط توقيت المحطة قبل حساب الأسابيع المحلية.",
 	"incomplete-source": "سجل الوارد أو تغيّرات الحالات غير مكتمل أو غير موثّق.",
 	"closed-four-week-window-required": "اختر أربعة أسابيع محلية مكتملة قبل الأسبوع الجاري.",
 	"insufficient-sample": "العينة المرصودة أقل من الحد المعتمد لهذه المحطة.",
+	"invalid-thresholds": "تعذّر التحقق من حدود المحطة المحفوظة. راجع الإعدادات قبل حساب التوقع.",
 } as const;
 
 export type TaskWorkloadForecast =
 	| {
 			status: "insufficient";
-		reason: keyof typeof labels;
+		reason: keyof typeof taskWorkloadForecastReasons;
 			minimumSample: TaskWorkloadSampleThresholds;
 			sample?: { incomingTasks: number; completedTasks: number; incomingDays: number; completionDays: number };
 	  }
@@ -64,6 +65,7 @@ export type TaskWorkloadForecastOptions = {
 	aggregateAllowed: boolean;
 	sourceComplete: boolean;
 	sampleThresholds?: TaskWorkloadSampleThresholds;
+	thresholdsValid?: boolean;
 };
 
 function sampleThresholds(value?: TaskWorkloadSampleThresholds): TaskWorkloadSampleThresholds {
@@ -78,8 +80,13 @@ function sampleThresholds(value?: TaskWorkloadSampleThresholds): TaskWorkloadSam
 	};
 }
 
-function dateOffset(date: string, days: number) {
-	return new Date(Date.parse(date + "T00:00:00Z") + days * DAY_MS).toISOString().slice(0, 10);
+const mondayOffset = (date: string) => (new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7;
+
+/** Use the server's station calendar day, including on DST changes and year boundaries. */
+export function latestTaskForecastWindow(stationDay: string) {
+	if (!isOperationalTaskDateRange(stationDay, stationDay)) return null;
+	const monday = addDaysIso(stationDay, -mondayOffset(stationDay));
+	return { from: addDaysIso(monday, -HISTORY_DAYS), to: addDaysIso(monday, -1) };
 }
 
 function weekIndex(date: string, from: string) {
@@ -93,21 +100,20 @@ function weekIndex(date: string, from: string) {
  */
 export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: TaskWorkloadForecastOptions): TaskWorkloadForecast {
 	const minimumSample = sampleThresholds(options.sampleThresholds);
-	const unknown = (reason: keyof typeof labels): TaskWorkloadForecast => ({ status: "insufficient", reason, minimumSample });
+	const unknown = (reason: keyof typeof taskWorkloadForecastReasons): TaskWorkloadForecast => ({ status: "insufficient", reason, minimumSample });
 	if (!options.aggregateAllowed) return unknown("aggregate-scope-required");
 	const zone = stationTimeZone(options.timeZone);
 	const asOf = parseRecordedTaskInstant(options.asOf);
 	if (!options.registeredTimeZone || !zone || asOf === null) return unknown("registered-time-zone-required");
+	if (options.thresholdsValid === false) return unknown("invalid-thresholds");
 	if (!options.sourceComplete) return unknown("incomplete-source");
 	if (!isOperationalTaskDateRange(options.from, options.to))
 		return unknown("closed-four-week-window-required");
 	const fromMs = Date.parse(options.from + "T00:00:00Z");
 	const toMs = Date.parse(options.to + "T00:00:00Z");
-	const mondayOffset = (date: string) => (new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7;
-	const stationDay = stationWall(asOf, zone).date;
-	const currentWeekStart = dateOffset(stationDay, -mondayOffset(stationDay));
+	const latest = latestTaskForecastWindow(stationWall(asOf, zone).date);
 	if (toMs - fromMs !== (HISTORY_DAYS - 1) * DAY_MS || mondayOffset(options.from) !== 0 ||
-		dateOffset(options.to, 1) > currentWeekStart)
+		!latest || options.to > latest.to)
 		return unknown("closed-four-week-window-required");
 
 	const incoming = [0, 0, 0, 0];
@@ -144,8 +150,14 @@ export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: Task
 			incoming[index]++;
 			incomingDays.add(createdDay);
 		}
+		// A repeated legacy DONE/COMPLETED snapshot is not another completion.
+		// Walk the full history so an event before the window also fences duplicates.
+		let previouslyCompleted = false;
 		for (const event of history) {
-			if (event.status !== "DONE" && event.status !== "COMPLETED") continue;
+			const completedNow = event.status === "DONE" || event.status === "COMPLETED";
+			const enteredCompletion = completedNow && !previouslyCompleted;
+			previouslyCompleted = completedNow;
+			if (!enteredCompletion) continue;
 			const at = parseRecordedTaskInstant(event.at)!;
 			const completedDay = stationWall(at, zone).date;
 			if (completedDay < options.from || completedDay > options.to) continue;
@@ -180,14 +192,18 @@ export function taskWorkloadForecast(tasks: readonly TaskRecord[], options: Task
 }
 
 export function taskWorkloadForecastRows(value: TaskWorkloadForecast): [string, string | number][] {
+	if (value.status === "insufficient" && value.reason === "invalid-thresholds")
+		return [["سبب نقص البيانات", taskWorkloadForecastReasons[value.reason]]];
 	if (value.status === "insufficient") return [
 		["حد العينة المعتمد للمحطة", `وارد ${formatNumber.format(value.minimumSample.incomingTasks)}، إتمام ${formatNumber.format(value.minimumSample.completedTasks)}، أيام نشاط ${formatNumber.format(value.minimumSample.activeDays)}`],
 		...(value.sample ? [
 			["الوارد المتوفر / المطلوب", `${formatNumber.format(value.sample.incomingTasks)} / ${formatNumber.format(value.minimumSample.incomingTasks)}`],
 			["الإتمام المتوفر / المطلوب", `${formatNumber.format(value.sample.completedTasks)} / ${formatNumber.format(value.minimumSample.completedTasks)}`],
+			["أيام ورود موثقة ضمن العينة", formatNumber.format(value.sample.incomingDays)],
+			["أيام إتمام موثقة ضمن العينة", formatNumber.format(value.sample.completionDays)],
 			["أيام النشاط المتاحة / المطلوبة", `${formatNumber.format(Math.min(value.sample.incomingDays, value.sample.completionDays))} / ${formatNumber.format(value.minimumSample.activeDays)}`],
 		] as [string, string][] : []),
-		["سبب نقص البيانات", labels[value.reason]],
+		["سبب نقص البيانات", taskWorkloadForecastReasons[value.reason]],
 	];
 	return [
 		["فترة القياس المحلية", `${value.window.from} – ${value.window.to}`],
@@ -203,4 +219,4 @@ export function taskWorkloadForecastRows(value: TaskWorkloadForecast): [string, 
 	];
 }
 
-export const taskWorkloadForecastNote = "يظهر بعد أربعة أسابيع محلية مكتملة وتحقيق حد العينة المضبوط لهذه المحطة. يعتمد على سجلات المهام المحفوظة داخل مدار، ولا يثبت اكتمال الوارد من مصادر خارجية. النطاق الحسابي يعكس أقل وأعلى أسبوع مرصود؛ ليس فترة ثقة إحصائية ولا تقديرًا لساعات العمل أو طاقة الأفراد أو موعد إنجاز، ولا ينفّذ إجراءات تلقائية.";
+export const taskWorkloadForecastNote = "يعتمد التوقع على أربعة أسابيع مكتملة من الاثنين إلى الأحد بتوقيت المحطة. يُحتسب الإتمام مرة واحدة حتى تُفتح المهمة مجددًا. نضيف إلى المفتوح الآن أقل وارد أسبوعي ونطرح أكبر عدد إتمامات للحد الأدنى، ونعكس الاختيار للحد الأعلى. يقتصر التقدير على أعداد المهام المحفوظة في مدار. هذا النطاق ليس فترة ثقة إحصائية ولا يقيس طاقة الأفراد أو يضمن موعدًا. لا ينفّذ التقرير أي إجراء تلقائي.";

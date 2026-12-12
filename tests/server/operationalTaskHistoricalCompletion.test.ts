@@ -276,6 +276,22 @@ it("serves the count-based workload envelope only from four closed, verified sta
 			minimumSample: { incomingTasks: 10, completedTasks: 10, activeDays: 3 },
 		});
 		expect(db.listCollection("tasks")).toEqual(beforeReport);
+		// Legacy duplicate terminal snapshots must not suppress the reported open range.
+		const closed = db.getRow("tasks", "forecast-0-0")!;
+		const aliased = { ...closed.d, statusHistory: [
+			...closed.d.statusHistory!, { status: "DONE", at: "2025-12-16T10:00:00Z", byId: "usr-1" },
+		] };
+		db.writeRow("tasks", closed.id, aliased, closed.p, "usr-1");
+		const repeat = await admin.get(endpoint).query({ station: a, from: "2025-12-08", to: "2026-01-04" }).expect(200);
+		expect(repeat.body.data.stationWarnings.forecast).toEqual(estimate.body.data.stationWarnings.forecast);
+		const stationSettings = db.getRow("settings", "singleton")!;
+		const stations = [{ id: a, name: "محطة اختبار العينة", linkedIds: [], taskWarnings: { forecastIncomingMin: 1 } }];
+		db.writeRow("settings", stationSettings.id, { ...stationSettings.d, stations }, stationSettings.p, null);
+		const invalid = await admin.get(endpoint).query({ station: a, from: "2025-12-08", to: "2026-01-04" }).expect(200);
+		expect(invalid.body.data.stationWarnings).toMatchObject({
+			thresholdsValid: false, forecast: { status: "insufficient", reason: "invalid-thresholds" },
+		});
+		db.writeRow("settings", stationSettings.id, stationSettings.d, stationSettings.p, null);
 		const trashed = db.getRow("tasks", "forecast-0-0")!;
 		db.writeRow("tasks", trashed.id, { ...trashed.d, deletedAt: "2026-01-08T10:00:00.000Z" }, trashed.v, "usr-1");
 		const withTrashedHistory = await admin.get(endpoint)

@@ -14,6 +14,7 @@ import type { HandoverSummaryDate } from "../../shared/assistantHandoverSummary"
 import { durationWords } from "../../shared/bulletinReadiness";
 import { appLocale, formatDay, zoneOptions } from "../../shared/dateFormat";
 import { shiftName } from "../../shared/roster";
+import { taskWorkloadForecastReasons } from "../../shared/taskWorkloadForecast";
 
 const name = "مساعد مساحة العمل";
 const taskQuestion = "مهامي اليوم";
@@ -27,13 +28,6 @@ const queueStageLabels = {
 	IN_REVIEW: "قيد المراجعة",
 	BLOCKED: "متوقفة",
 } as const;
-const forecastReasons: Record<string, string> = {
-	"aggregate-scope-required": "يتطلب عرض الأعباء المجمعة للمحطة.",
-	"registered-time-zone-required": "اضبط توقيت المحطة قبل احتساب الأسابيع المحلية.",
-	"incomplete-source": "سجل الوارد أو تغيّرات الحالات غير مكتمل أو غير موثّق.",
-	"closed-four-week-window-required": "لا تتوفر أربعة أسابيع محلية مكتملة بعد.",
-	"insufficient-sample": "العينة المرصودة أقل من الحد المعتمد للمحطة.",
-};
 const handoverDateLabels: Record<HandoverSummaryDate["kind"], string> = {
 	event: "تاريخ الحدث",
 	published: "تاريخ النشر المسجّل",
@@ -406,7 +400,13 @@ function Facts({
 						{answer.forecast.status === "observed" ? (
 							<p>من {formatDay(answer.forecast.window.from)} إلى {formatDay(answer.forecast.window.to)}، يتراوح عدد المهام المفتوحة المتوقع بعد {answer.forecast.horizonDays} أيام بين {answer.forecast.projectedOpenTasks.minimum} و{answer.forecast.projectedOpenTasks.maximum}، استنادًا إلى {answer.forecast.sample.incomingTasks} مهمة واردة و{answer.forecast.sample.completedTasks} إتمام موثق. العدد المفتوح الآن: {answer.forecast.currentOpenTasks}.</p>
 						) : (
-							<p>لا يعرض التقرير رقمًا متوقعًا: {forecastReasons[answer.forecast.reason] || "العينة غير كافية."} الحد المطلوب: {answer.forecast.minimumSample.incomingTasks} واردة، {answer.forecast.minimumSample.completedTasks} مكتملة، و{answer.forecast.minimumSample.activeDays} أيام نشاط.{answer.forecast.sample ? ` المتاح: ${answer.forecast.sample.incomingTasks} واردة و${answer.forecast.sample.completedTasks} مكتملة.` : ""}</p>
+							<>
+								<p>{taskWorkloadForecastReasons[answer.forecast.reason] || "العينة غير كافية."}</p>
+								{answer.forecast.reason !== "invalid-thresholds" && <p>
+									يتطلّب التوقع {answer.forecast.minimumSample.incomingTasks} مهمة واردة و{answer.forecast.minimumSample.completedTasks} إتمامًا و{answer.forecast.minimumSample.activeDays} أيام نشاط.
+									{answer.forecast.sample && <> يتوفر {answer.forecast.sample.incomingTasks} مهمة واردة و{answer.forecast.sample.completedTasks} إتمامًا.</>}
+								</p>}
+							</>
 						)}
 						<p className="mt-1">{answer.forecastNote}</p>
 					</div>

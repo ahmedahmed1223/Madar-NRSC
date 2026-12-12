@@ -253,6 +253,12 @@ it("exports station warning evidence and withholds stale snapshots when a thresh
 	expect(csv).toContain('"حد العينة المعتمد للمحطة","وارد 20، إتمام 20، أيام نشاط 4"');
 	expect(csv).toContain('"الوارد المتوفر / المطلوب","12 / 20"');
 	expect(csv).toContain('"أيام النشاط المتاحة / المطلوبة","3 / 4"');
+	expect(csv).toContain('"أيام ورود موثقة ضمن العينة","4"');
+	expect(csv).toContain('"أيام إتمام موثقة ضمن العينة","3"');
+	const invalid = { ...data, stationWarnings: { ...stationWarnings, thresholdsValid: false,
+		forecast: { ...stationWarnings.forecast, reason: "invalid-thresholds" as const } } };
+	expect(toCsv(taskExportRows(invalid, "غزة"))).not.toContain("حد العينة المعتمد للمحطة");
+	expect(renderHtml(taskExportDocument(invalid, "غزة"))).toContain("تعذّر التحقق من حدود المحطة المحفوظة");
 	expect(csv).toContain('"سبب نقص البيانات","العينة المرصودة أقل من الحد المعتمد لهذه المحطة."');
 	expect(renderHtml(taskExportDocument(data, "غزة"))).toContain("حدود متابعة المحطة");
 	const observed = {
