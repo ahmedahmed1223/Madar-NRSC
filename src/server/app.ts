@@ -10,6 +10,7 @@ import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { episodeResearchRouter } from './episodeResearch';
 import { publishedStudioEvidenceSelection, resolvePublishedStudioEvidence, studioEvidenceRouter } from './studioEvidenceRouter';
+import { aiWorkspaceAgentRunsRouter } from './aiWorkspace/agentRuns';
 import { aiWorkspaceGenerationRouter } from './aiWorkspace/generation';
 import { aiWorkspaceLocalSettingsRouter } from './aiWorkspace/localSettings';
 import { aiWorkspaceMemoryRouter } from './aiWorkspace/memory';
@@ -713,6 +714,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceSharedMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceMemoryRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceAgentRunsRouter(db, config));
   app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config));
   app.use(aiWorkspaceLocalSettingsRouter(db));
   app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));
