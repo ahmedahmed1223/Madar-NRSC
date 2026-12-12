@@ -18,18 +18,18 @@ export type WorkLogSourcePrefill = { title: string; description?: string; priori
 type SourceRow = { id: string; title: string; trail?: string; path?: string; prefill?: WorkLogSourcePrefill };
 type ReferenceContext = { templateId: string; fieldId: string; entryId?: string; departmentId?: string; workDate?: string };
 type ReferenceOptions = { stations: { id: string; name: string }[]; departments: { id: string; name: string }[]; categories?: { id: string; name: string }[] };
-type FieldProps = { field: WorkLogField; value?: WorkLogFieldValue; employeeId?: string; context?: 'photography';
+type FieldProps = { controlId?: string; field: WorkLogField; value?: WorkLogFieldValue; employeeId?: string; context?: 'photography';
   referenceContext?: ReferenceContext;
   onChange: (value: WorkLogFieldValue) => void };
 
-export function WorkLogEntryField({ field, value, employeeId, context, referenceContext, onChange }: FieldProps) {
+export function WorkLogEntryField({ controlId, field, value, employeeId, context, referenceContext, onChange }: FieldProps) {
   const label = field.label + (field.required ? ' *' : '');
   if (field.kind === 'duration') return <label className="grid gap-1">{label}
     <output className={input + ' flex items-center bg-slate-50 tabular-nums'}>{typeof value === 'number' ? value + ' دقيقة' : 'بعد إدخال وقتَي البدء والانتهاء'}</output>
   </label>;
   if (field.kind === 'referenceList' && field.referenceKind) return <ReferenceList kind={field.referenceKind}
     label={label} required={field.required} employeeId={employeeId} context={context} referenceContext={referenceContext} value={Array.isArray(value) ? value : []} onChange={onChange} />;
-  if (field.kind === 'longText') return <LongTextField label={label} required={field.required} value={String(value ?? '')} onChange={onChange} />;
+  if (field.kind === 'longText') return <LongTextField controlId={controlId} label={label} required={field.required} value={String(value ?? '')} onChange={onChange} />;
   if (field.kind === 'tags') return <TagsField label={label} required={field.required} value={Array.isArray(value) ? value : []} onChange={onChange} />;
   if (field.kind === 'attachment') return <RecordPicker kind="media" label={label}
     required={field.required} employeeId={employeeId} context={context} value={String(value ?? '')} onChange={onChange} />;
@@ -48,7 +48,7 @@ export function WorkLogEntryField({ field, value, employeeId, context, reference
       <select className={input} required={field.required} value={String(value ?? '')} onChange={event => onChange(event.target.value)}>
         <option value="">اختر</option>{field.options?.map(option => <option key={option}>{option}</option>)}
       </select> :
-      <input className={input} required={field.required} type={field.kind === 'number' || field.kind === 'date' || field.kind === 'time'
+      <input id={controlId} className={input} required={field.required} type={field.kind === 'number' || field.kind === 'date' || field.kind === 'time'
           ? field.kind : field.kind === 'dateTime' ? 'datetime-local' : 'text'}
         min={field.kind === 'number' ? field.min : undefined} step={field.kind === 'number' ? field.whole ? 1 : 'any' : undefined}
         value={String(value ?? '')} onChange={event => onChange(field.kind === 'number' && event.target.value !== ''
@@ -56,10 +56,11 @@ export function WorkLogEntryField({ field, value, employeeId, context, reference
   </label>;
 }
 
-function LongTextField({ label, required, value, onChange }: {
-  label: string; required?: boolean; value: string; onChange: (value: string) => void;
+function LongTextField({ controlId, label, required, value, onChange }: {
+  controlId?: string; label: string; required?: boolean; value: string; onChange: (value: string) => void;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   const [expanded, setExpanded] = useState(false);
   const counter = <p id={id + '-length'} className="text-xs text-slate-600">
     <bdi className="tabular-nums">{value.length.toLocaleString('ar')} / {WORK_LOG_LONG_TEXT_MAX.toLocaleString('ar')}</bdi> حرف

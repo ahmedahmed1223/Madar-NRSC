@@ -33,7 +33,7 @@ export function runTaskScheduling(
 	db.transaction(() => {
 		const settings = db.getRow("settings", "singleton")?.d;
 		const deadlineRules = readTaskAutomationPolicy(db).publications.filter(rule =>
-			rule.rule.event === "task.deadline_passed" && taskAutomationPublicationActive(rule, now.getTime())
+			!rule.reviewed && rule.rule.event === "task.deadline_passed" && taskAutomationPublicationActive(rule, now.getTime())
 		);
 		const departments = departmentsOf(settings);
 		const users = db

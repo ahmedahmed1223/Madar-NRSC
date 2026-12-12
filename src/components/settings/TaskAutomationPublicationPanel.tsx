@@ -4,8 +4,8 @@ import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
-import { taskAutomationRuleSchema, type taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
-import { taskAutomationExecutionResult, taskAutomationPublicationSchema, type TaskAutomationPublication } from '../../shared/taskAutomationRuntime';
+import { reviewedNoticeRuleSchema, taskAutomationRuleSchema, type taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
+import { taskAutomationExecutionResult, taskAutomationPublicationSchema, taskAutomationPublicationsSchema, type ReviewedTaskTarget, type TaskAutomationPublication } from '../../shared/taskAutomationRuntime';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
 
 type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
@@ -14,11 +14,12 @@ type Job = {
   occurredAt: string; event: Rule['event']; taskVersion?: number; sourceEventId?: number; dueDate?: string;
   attempts: number; nextAttemptAt: string; completedAt?: string; result?: z.infer<typeof taskAutomationExecutionResult>; notifications?: number;
 };
-type Snapshot = { scope: string; version: number; publications: TaskAutomationPublication[]; pending: Job[]; recent: Job[] };
+type Snapshot = { reviewedRunsEnabled?: boolean; scope: string; version: number; publications: TaskAutomationPublication[]; pending: Job[]; recent: Job[] };
 type SelectedRule = { draftId: string; revision: number; rule: Rule };
 type PublishReview = { action: 'publish'; expectedVersion: number; scope: string; requestId: string; draftId: string; revision: number; activeHours: number; confirmed: true; rule: Rule };
 type DisableReview = { action: 'disable'; expectedVersion: number; scope: string; publicationId: string; confirmed: true; publication: TaskAutomationPublication };
-type Review = PublishReview | DisableReview;
+type OnceReview = Omit<PublishReview, 'action' | 'activeHours'> & ReviewedTaskTarget & { action: 'run-once'; title: string };
+type Review = PublishReview | DisableReview | OnceReview;
 
 const taskAutomationBase = '/api/v1/task-automation';
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900';
@@ -38,16 +39,17 @@ const jobSchema = z.strictObject({
   attempts: z.int().min(0).max(3), nextAttemptAt: z.iso.datetime(),
 });
 const snapshotSchema = z.strictObject({
+  reviewedRunsEnabled: z.boolean().optional(),
   scope: z.string().regex(/^[a-f0-9]{64}$/), version: z.int().nonnegative(),
-  publications: z.array(taskAutomationPublicationSchema).max(40),
+  publications: taskAutomationPublicationsSchema,
   pending: z.array(jobSchema),
   recent: z.array(jobSchema.extend({ completedAt: z.iso.datetime(), result: taskAutomationExecutionResult, notifications: z.int().nonnegative() })),
 });
 const resultSchema = z.strictObject({ version: z.int().nonnegative(), publication: taskAutomationPublicationSchema });
 
-export function TaskAutomationPublicationPanel({ dbId, userId, stationId, departmentId, selected, disabled = false, onReviewChange }: {
+export function TaskAutomationPublicationPanel({ dbId, userId, stationId, departmentId, selected, completed, disabled = false, onReviewChange }: {
   dbId: string; userId: string; stationId: string | null; departmentId: string | null;
-  selected?: SelectedRule; disabled?: boolean; onReviewChange?: (open: boolean) => void;
+  selected?: SelectedRule; completed?: ReviewedTaskTarget; disabled?: boolean; onReviewChange?: (open: boolean) => void;
 }) {
   useLiveData(['tasks']);
   const tasks = apiService.getTasks();
@@ -59,8 +61,12 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
   const [review, setReview] = useState<Review>();
   const [historyLimit, setHistoryLimit] = useState(20);
   const simulationOnly = !!selected && !taskAutomationRuleSchema.safeParse(selected.rule).success;
-  const changedSelection = review?.action === 'publish' &&
-    (review.draftId !== selected?.draftId || review.revision !== selected.revision || simulationOnly);
+  const eligible = snapshot?.reviewedRunsEnabled && reviewedNoticeRuleSchema.safeParse(selected?.rule).success;
+  const target = completed && eligible ? tasks.find(item => item.id === completed.taskId) : undefined;
+  const approved = completed && snapshot?.publications.some(item => item.reviewed?.cursor === completed.cursor);
+  const changedSelection = review && review.action !== 'disable' &&
+    (review.draftId !== selected?.draftId || review.revision !== selected.revision ||
+      (review.action === 'publish' ? simulationOnly : review.cursor !== completed?.cursor || !target || target.title !== review.title));
   const [activeHours, setActiveHours] = useState(24);
   const loadingRef = useRef(false);
   const currentRef = useRef<Snapshot | undefined>(undefined);
@@ -160,16 +166,21 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     setNotice('تغيّرت المسودة أو النسخة المختارة. افتح مراجعة جديدة قبل النشر.');
   }, [changedSelection, busy, onReviewChange]);
 
-  async function beginPublish() {
-    if (!selected || simulationOnly || disabled || !identityMatches()) return;
+  async function beginPublish(once = false) {
+    if (!selected || (once ? !target || !completed || approved : simulationOnly) || disabled || !identityMatches()) return;
     setLoading(true);
     setError('');
     try {
       const fresh = await freshForReview();
       if (!globalThis.crypto?.randomUUID) throw new Error('افتح مدار عبر اتصال آمن لبدء مراجعة نشر جديدة.');
-      const command = { action: 'publish' as const, scope: fresh.scope, expectedVersion: fresh.version,
-        requestId: crypto.randomUUID(), draftId: selected.draftId, revision: selected.revision, activeHours, confirmed: true as const };
-      const pending: PublishReview = { ...command, rule: selected.rule };
+      const base = { scope: fresh.scope, expectedVersion: fresh.version, requestId: crypto.randomUUID(),
+        draftId: selected.draftId, revision: selected.revision, confirmed: true as const, rule: selected.rule };
+      if (once && (!fresh.reviewedRunsEnabled || fresh.publications.some(item => item.reviewed?.cursor === completed?.cursor))) {
+        throw new Error('لم تعد هذه المحاكاة متاحة للاعتماد. راجع سجل التنفيذ.');
+      }
+      const pending: PublishReview | OnceReview = once
+        ? { ...base, ...completed!, action: 'run-once', title: target!.title }
+        : { ...base, action: 'publish', activeHours };
       requestRef.current = pending;
       setReview(pending);
       onReviewChange?.(true);
@@ -216,28 +227,30 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     setError('');
     setNotice('');
     try {
-      const command = current.action === 'publish'
-        ? { action: current.action, scope: current.scope, expectedVersion: current.expectedVersion,
-          requestId: current.requestId, draftId: current.draftId, revision: current.revision, activeHours: current.activeHours, confirmed: true as const }
-        : { action: current.action, scope: current.scope, expectedVersion: current.expectedVersion,
-          publicationId: current.publicationId, confirmed: true as const };
+      const base = { action: current.action, scope: current.scope, expectedVersion: current.expectedVersion, confirmed: true };
+      const command = current.action === 'disable' ? { ...base, publicationId: current.publicationId }
+        : { ...base, requestId: current.requestId, draftId: current.draftId, revision: current.revision,
+          ...(current.action === 'publish' ? { activeHours: current.activeHours }
+            : { taskId: current.taskId, branch: current.branch, cursor: current.cursor }) };
       const reply = await apiFetch<{ data: unknown }>(taskAutomationBase, { method: 'PUT', json: command, cache: 'no-store' });
       const parsed = resultSchema.safeParse(reply.data);
       if (!parsed.success) throw new Error('أرسل الخادم ردًا لا يمكن التحقق منه.');
       const { version, publication } = parsed.data;
-      const valid = current.action === 'publish'
-        ? publication.id === current.requestId && publication.draftId === current.draftId && publication.revision === current.revision && publication.disabledAt === null
-        : publication.id === current.publicationId && publication.disabledAt !== null;
+      const matches = (item: TaskAutomationPublication) => current.action === 'disable'
+        ? item.id === current.publicationId && item.disabledAt !== null
+        : item.id === current.requestId && item.draftId === current.draftId && item.revision === current.revision && item.disabledAt === null &&
+          (current.action === 'publish' ? !item.reviewed : item.reviewed?.cursor === current.cursor &&
+            item.reviewed.taskId === current.taskId && item.reviewed.branch === current.branch);
+      const valid = matches(publication);
       if (!valid || version < current.expectedVersion) throw new Error('لم يطابق رد الخادم الإجراء المطلوب.');
       const fresh = await readSnapshot();
       if (fresh.scope !== current.scope) throw new ApiError(409, 'تغيّر نطاق الحساب بعد الإجراء. أعد فتح الحالة للتحقق.', 'AUTOMATION_SCOPE_CHANGED');
       const confirmed = fresh.publications.find(item => item.id === publication.id);
-      if (!confirmed || (current.action === 'publish'
-        ? confirmed.draftId !== current.draftId || confirmed.revision !== current.revision || confirmed.disabledAt !== null
-        : confirmed.disabledAt === null)) throw new Error('أُرسل الأمر لكن تعذّر تأكيد حالته في القراءة الجديدة.');
+      if (!confirmed || !matches(confirmed)) throw new Error('أُرسل الأمر لكن تعذّر تأكيد حالته في القراءة الجديدة.');
       currentRef.current = fresh;
       setSnapshot(fresh);
-      const result = current.action === 'publish'
+      const result = current.action === 'run-once' ? 'اعتُمد التنفيذ لمرة واحدة. راقب النتيجة في سجل الأتمتة.'
+        : current.action === 'publish'
         ? 'نُشر الإصدار ضمن نطاق حسابك حتى ' + timestamp.format(new Date(confirmed.expiresAt)) + '.'
         : 'أُوقف الإصدار المحدد.';
       cancelReview();
@@ -274,7 +287,12 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     </div>}
     {notice && <p role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">{notice}</p>}
     {snapshot && <>
-      {simulationOnly && <p className="text-sm font-semibold text-blue-800">هذا الإصدار للمحاكاة فقط. لا يمكن نشر الفروع أو طلبات الموافقة أو حدث المراجعة.</p>}
+      {eligible && !approved && <div className="grid justify-items-start gap-2 text-sm">
+        {target ? <button type="button" className={primary} disabled={disabled || loading || busy || !!review}
+          onClick={() => void beginPublish(true)}>مراجعة التنفيذ لمرة واحدة</button>
+          : <p>أكمل محاكاة الفرع لمهمة متأخرة لإتاحة مراجعة التنبيهات الداخلية.</p>}
+      </div>}
+      {simulationOnly && !eligible && <p className="text-sm font-semibold text-blue-800">هذا الإصدار للمحاكاة فقط. لا يمكن نشر الفروع أو طلبات الموافقة أو حدث المراجعة.</p>}
       {selected && !simulationOnly && <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
         <div className="min-w-0"><p className="text-sm font-bold text-slate-900">مراجعة نشر المسودة المحددة</p>
           <p className="mt-1 break-words text-xs text-slate-700">{taskAutomationEventLabel(selected.rule.event)} · الإصدار {selected.revision}</p></div>
@@ -286,7 +304,14 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         <button type="button" className={primary} disabled={disabled || loading || busy || !!review} onClick={() => void beginPublish()}>مراجعة نشر الإصدار {selected.revision}</button>
       </div>}
       {review && !changedSelection && <section aria-label="مراجعة إجراء أتمتة المهام" className="grid min-w-0 gap-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
-        <h4 className="text-sm font-bold text-slate-900">{review.action === 'publish' ? 'مراجعة نشر القاعدة' : 'مراجعة إيقاف القاعدة'}</h4>
+        <h4 className="text-sm font-bold text-slate-900">{review.action === 'run-once' ? 'مراجعة التنبيهات الداخلية'
+          : review.action === 'publish' ? 'مراجعة نشر القاعدة' : 'مراجعة إيقاف القاعدة'}</h4>
+        {review.action === 'run-once' ? <>
+          <p className="break-words text-sm font-bold">{review.title} · الإصدار {review.revision} · {review.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
+          <ol className="list-decimal ps-5 text-sm">{(review.branch === 'then' ? review.rule.actions : review.rule.otherwiseActions!).map(action =>
+            <li key={action}>{action === 'assignee_reminder' ? 'تذكير المكلّف' : 'رفع تنبيه إلى القسم'}</li>)}</ol>
+          <p className="text-sm">تُعتمد تنبيهات داخلية لهذه المهمة وحدها لمدة عشر دقائق. يتلقى كل مستلم مخوّل تنبيهًا واحدًا دون نشر قاعدة متكررة.</p>
+        </> : <>
         <p className="text-sm text-slate-800">{review.action === 'publish'
           ? `سينشر الإصدار ${review.revision} لمدة ${review.activeHours} ساعة ضمن حسابك ومحطتك وقسمك الحاليين.`
           : `سيوقف الإصدار ${review.publication.revision} من ${taskAutomationEventLabel(review.publication.rule.event)} ضمن حسابك ومحطتك وقسمك الحاليين.`}</p>
@@ -294,8 +319,10 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         <p className="text-xs leading-relaxed text-slate-700">{review.action === 'publish'
           ? 'سيصبح الإصدار نشطًا حتى الموعد المعروض بعد التأكيد. وقد يتوقف الإصدار النشط السابق للمسودة نفسها.'
           : 'لن تُجدول محاولات جديدة لهذا الإصدار بعد تأكيد الإيقاف؛ تُعرض المهام الموجودة في الطابور أدناه للتحقق.'}</p>
+        </>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={primary} disabled={busy || disabled} onClick={() => void applyReview()}>{busy ? 'جارٍ تأكيد الإجراء…' : review.action === 'publish' ? 'تأكيد نشر الإصدار' : 'تأكيد إيقاف الإصدار'}</button>
+          <button type="button" className={primary} disabled={busy || disabled} onClick={() => void applyReview()}>{busy ? 'جارٍ تأكيد الإجراء…'
+            : review.action === 'run-once' ? 'تأكيد التنبيهات الداخلية' : review.action === 'publish' ? 'تأكيد نشر الإصدار' : 'تأكيد إيقاف الإصدار'}</button>
           <button type="button" className={secondary} disabled={busy} onClick={cancelReview}>إلغاء المراجعة</button>
         </div>
       </section>}
@@ -303,14 +330,16 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         <h4 className="text-sm font-bold text-slate-900">الإصدارات المنشورة</h4>
         {!snapshot.publications.length ? <p className="text-sm text-slate-600">لا توجد إصدارات محفوظة ضمن نطاق حسابك الحالي.</p> : <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
           {[...snapshot.publications].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).map(publication => {
-            const active = !publication.disabledAt && Date.parse(publication.expiresAt) > Date.now();
+            const waiting = snapshot.pending.some(job => job.publicationId === publication.id);
+            const active = !publication.disabledAt && Date.parse(publication.expiresAt) > Date.now() && (!publication.reviewed || waiting);
             return <li key={publication.id} data-publication-id={publication.id} className="flex min-w-0 flex-wrap items-start justify-between gap-3 p-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-sm"><strong>{taskAutomationEventLabel(publication.rule.event)} · الإصدار {publication.revision}</strong>
                   <span className={active ? 'rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800' : 'rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700'}>
-                    {active ? 'نشطة' : publication.disabledAt ? 'موقوفة' : 'انتهى التفعيل'}
+                    {publication.reviewed ? active ? 'بانتظار التنفيذ لمرة واحدة' : 'اعتماد لمرة واحدة' :
+                      active ? 'نشطة' : publication.disabledAt ? 'موقوفة' : 'انتهى التفعيل'}
                   </span></div>
-                <p className="mt-1 text-xs text-slate-600">نُشرت {timestamp.format(new Date(publication.publishedAt))} · تنتهي {timestamp.format(new Date(publication.expiresAt))}</p>
+                <p className="mt-1 text-xs text-slate-600">{publication.reviewed ? 'اعتُمدت ' : 'نُشرت '}{timestamp.format(new Date(publication.publishedAt))} · تنتهي {timestamp.format(new Date(publication.expiresAt))}</p>
                 <div className="mt-2"><TaskAutomationRuleDisplay rule={publication.rule} /></div>
               </div>
               {active && <button type="button" className={secondary} disabled={busy || loading || disabled || !!review} onClick={() => void beginDisable(publication.id)}>مراجعة إيقاف هذا الإصدار</button>}
@@ -334,9 +363,11 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
           <h4 className="text-sm font-bold text-slate-900">النتائج الأخيرة ({snapshot.recent.length.toLocaleString('ar')})</h4>
           {!snapshot.recent.length ? <p className="mt-2 text-sm text-slate-600">لا توجد نتائج تنفيذ حديثة لهذا النطاق.</p> : <ul className="mt-2 divide-y divide-slate-200">
             {snapshot.recent.slice(0, historyLimit).map(job => {
+              const reviewed = snapshot.publications.find(item => item.id === job.publicationId)?.reviewed;
               const task = tasks.find(item => item.id === job.taskId);
               return <li key={job.id} className="py-2 text-sm"><strong>{task?.title || 'مهمة غير ظاهرة في قائمة حسابك'}</strong>
-                <p className="mt-1 text-xs text-slate-600">{taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {job.result ? runResultLabel[job.result] : 'النتيجة غير متاحة'} · {timestamp.format(new Date(job.completedAt || job.occurredAt))} · إشعارات {job.notifications ?? 0}</p>
+                <p className="mt-1 text-xs text-slate-600">{taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {reviewed &&
+                  (reviewed.branch === 'then' ? 'المسار الأساسي · ' : 'المسار البديل · ')}{job.result ? runResultLabel[job.result] : 'النتيجة غير متاحة'} · {timestamp.format(new Date(job.completedAt || job.occurredAt))} · إشعارات {job.notifications ?? 0}</p>
               </li>;
             })}
           </ul>}

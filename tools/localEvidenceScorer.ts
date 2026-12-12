@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import type { EvidenceLocalScorer } from '../src/server/studioEvidenceReplay';
 
@@ -8,7 +7,7 @@ type OfflineOptions = { root: string; python: string; port: number; password: st
 
 function embed(options: OfflineOptions, texts: string[], signal: AbortSignal) {
   return new Promise<number[][]>((resolve, reject) => {
-    const child = execFile(options.python, ['-I', '-B', fileURLToPath(new URL('./local-e5.py', import.meta.url)), options.root], {
+    const child = execFile(options.python, ['-I', '-B', path.resolve('tools/local-e5.py'), options.root], {
       timeout: 6500, signal, windowsHide: true, encoding: 'utf8',
       env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, HF_HUB_OFFLINE: '1', TOKENIZERS_PARALLELISM: 'false' },
     }, (error, stdout) => {
@@ -25,7 +24,18 @@ function embed(options: OfflineOptions, texts: string[], signal: AbortSignal) {
   });
 }
 
-/** Only injected by an isolated harness. Neither model nor PostgreSQL dependencies enter the web bundle. */
+/** Explicitly enabled for an isolated operator-managed pilot. Never start a process on startup. */
+export function configuredEvidenceScorer(config: { isProduction: boolean; experimentalEvidenceReplay: boolean },
+  env: NodeJS.ProcessEnv = process.env): EvidenceLocalScorer | undefined {
+  if (config.isProduction || !config.experimentalEvidenceReplay || env.MADAR_E5_ENABLED !== '1' ||
+      !['test', 'development', 'staging'].includes(env.NODE_ENV ?? '')) return;
+  return createLocalEvidenceScorer({
+    python: env.MADAR_E5_PYTHON ?? '', root: env.MADAR_E5_FIXTURE ?? '',
+    port: Number(env.MADAR_E5_PG_PORT), password: env.MADAR_E5_PG_PASSWORD ?? '',
+  });
+}
+
+/** The private reader only compares vectors for the authorized page. */
 export function createLocalEvidenceScorer(options: OfflineOptions): EvidenceLocalScorer {
   if (!['test', 'development', 'staging'].includes(process.env.NODE_ENV ?? '') || !path.isAbsolute(options.python) ||
       !path.isAbsolute(options.root) || !Number.isInteger(options.port) || options.port < 1024 || options.port > 65535 ||

@@ -333,7 +333,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
           </select>
         </label> : <p className="text-sm text-slate-700">لا توجد مهمة متاحة لك للاختبار الآن.</p>)}
         {!compareOpen && <div>
-          <button type="button" onClick={() => void simulate()} disabled={locked || !taskAvailable}
+          <button type="button" onClick={() => void simulate()} disabled={locked || reviewing || !taskAvailable}
             className="min-h-11 rounded-lg border border-blue-600 px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
             {pending ? 'جارٍ تشغيل المعاينة…' : 'معاينة هذا الإصدار'}
           </button>
@@ -341,7 +341,11 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
       </>}
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
-      {canManageAutomation && stationId && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId} departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined} disabled={locked} onReviewChange={setReviewing} />}
+      {canManageAutomation && stationId && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId}
+        departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined}
+        completed={taskAvailable && preview?.status === 'matched' && preview.branch && progress?.status === 'completed'
+          ? { taskId, branch: preview.branch, cursor: progress.cursor } : undefined}
+        disabled={locked} onReviewChange={setReviewing} />}
       {preview && !editing && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
         <p className="font-bold">نتيجة معاينة الإصدار {revision}</p>
         {preview.status === 'blocked' ? <p>لم تنطبق القاعدة: {blockedText[preview.reason]}
@@ -377,7 +381,8 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
                 </>}
             </div>}
           </>}
-        <p className="mt-1 text-slate-700">لم يُنفّذ أي إجراء.</p>
+        <p className="mt-1 text-slate-700">{progress?.status === 'completed'
+          ? 'المحاكاة لا ترسل تنبيهات. راجع سجل الأتمتة عند اعتماد تنفيذ منفصل.' : 'لم يُنفّذ أي إجراء.'}</p>
       </div>}
     </>}
   </section>;

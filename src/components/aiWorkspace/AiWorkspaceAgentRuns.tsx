@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { aiWorkspaceGenerationEvent, type AiWorkspaceGenerationAvailability } from '../../shared/aiWorkspaceGeneration';
 import { readEvents } from './useAiWorkspaceGeneration';
 import { apiFetch, ApiError, streamApiResponse } from '../../services/http';
-import { STAGE_LEASE_MS, stagePrompt, stageSuggestion, type AgentPlan, type AgentRun, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
+import { STAGE_LEASE_MS, stagePrompt, stageSuggestion, type AgentPlan, type AgentRunView, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId, type AiWorkspaceAgentProfile } from '../../shared/aiWorkspaceAgents';
 
 const base = '/api/v1/ai-workspace/agent-runs';
@@ -10,7 +10,7 @@ const control = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 
 const primary = 'min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
 const field = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900';
 const phaseLabels = { plan: 'بانتظار اعتماد الخطة', active: 'قيد التحضير', review: 'بانتظار مراجعة المخرج', done: 'اكتملت المراجعة', cancelled: 'ملغاة' };
-const stateLabel = (run: AgentRun) => run.paused ? 'متوقفة مؤقتًا' : phaseLabels[run.phase];
+const stateLabel = (run: AgentRunView) => run.paused ? 'متوقفة مؤقتًا' : phaseLabels[run.phase];
 const attemptLabels = { submitted: 'للمراجعة', approved: 'معتمد', returned: 'أُعيد للمحاولة' };
 
 interface Props {
@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
-  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [runs, setRuns] = useState<AgentRunView[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
   const [draftOutput, setDraftOutput] = useState<string | null>(null);
@@ -34,8 +34,8 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   const [agents, setAgents] = useState<AiWorkspaceAgentId[]>([]);
   const [attemptLimit, setLimit] = useState(2);
   const [suggestions, setSuggestions] = useState(false);
-  // No cross-account browser storage. Reopening a stage in this mounted
-  // centre only restores its own unsubmitted attempt.
+  // Unsaved edits stay in memory for this server-verified revision only.
+  const [discarding, setDiscarding] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [observedAt, setObservedAt] = useState(0);
   const [cancelling, setCancelling] = useState(false);
@@ -45,13 +45,16 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   const run = runs.find(item => item.id === selected);
   const profile = run && profiles.find(p => p.id === run.agents[run.index]);
   const suggestion = run && stageSuggestion(run);
-  const draftKey = run && run.id + '/' + run.index + '/' + run.attempts.length;
-  const text = draftKey ? drafts[draftKey] ?? '' : '';
+  const draftKey = run?.draftScope;
+  const savedText = run?.draft?.text ?? '';
+  const text = draftKey ? drafts[draftKey] ?? savedText : '';
+  const dirty = text !== savedText;
   const setText = (value: string) => {
     if (!draftKey) return;
+    setDiscarding(false);
     setDrafts(previous => {
       const next = { ...previous };
-      if (value) next[draftKey] = value;
+      if (value !== savedText) next[draftKey] = value;
       else delete next[draftKey];
       return next;
     });
@@ -71,7 +74,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         setModel(current => data.allowedModels.includes(current) ? current : data.defaultModel ?? '');
       })
       .catch(() => { if (!controller.signal.aborted) setModels([]); });
-    void apiFetch<{ data: AgentRun[]; next: string | null; observedAt: number }>(base, { signal: controller.signal }).then(({ data, next, observedAt }) => {
+    void apiFetch<{ data: AgentRunView[]; next: string | null; observedAt: number }>(base, { signal: controller.signal }).then(({ data, next, observedAt }) => {
       if (controller.signal.aborted) return;
       setObservedAt(observedAt);
       setRuns(data);
@@ -97,7 +100,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
     request.current = controller;
     setBusy(true);
     try {
-      const page = await apiFetch<{ data: AgentRun[]; next: string | null; observedAt: number }>(base + '?before=' + encodeURIComponent(next), { signal: controller.signal });
+      const page = await apiFetch<{ data: AgentRunView[]; next: string | null; observedAt: number }>(base + '?before=' + encodeURIComponent(next), { signal: controller.signal });
       if (controller.signal.aborted) return;
       setRuns(previous => [...previous, ...page.data]);
       setObservedAt(page.observedAt);
@@ -116,6 +119,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
 
   function select(id: string) {
     setSelected(id);
+    setDiscarding(false);
     setStatus('');
     setCancelling(false);
   }
@@ -128,7 +132,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
     setBusy(true);
     setError('');
     try {
-      const { data } = await apiFetch<{ data: AgentRun }>(creating ? base : base + '/' + selected,
+      const { data } = await apiFetch<{ data: AgentRunView }>(creating ? base : base + '/' + selected,
         { method: 'POST', json: body, signal: controller.signal });
       if (controller.signal.aborted) return;
       setRuns(previous => [data, ...previous.filter(item => item.id !== data.id)]);
@@ -139,13 +143,25 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
         planId.current = null;
       }
       setStatus('');
-      if (!creating && (body.action === 'submit' || body.action === 'cancel')) setText('');
+      setDiscarding(false);
+      if (!creating && draftKey) {
+        setDrafts(previous => {
+          const next = { ...previous };
+          delete next[draftKey];
+          // Carry a local edit through our own pause only, never through a new review.
+          if ((body.action === 'pause' || body.action === 'resume') && previous[draftKey] !== undefined) {
+            next[data.draftScope] = previous[draftKey];
+          }
+          return next;
+        });
+        if (body.action === 'draft' && !body.text) setStatus('حُذفت مسودة المرحلة الخاصة.');
+      }
       if (!creating && body.action === 'recover') setStatus('أُغلقت المحاولة المنقطعة. يمكنك إدخال النتيجة يدويًا.');
       setCancelling(false);
     } catch (failure) {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiError && [401, 403, 404, 409].includes(failure.status)) {
-        if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setDrafts({});
+        if (failure.status !== 409) setDrafts({});
         setRuns([]);
         setNext(null);
         select('');
@@ -157,7 +173,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
   }
 
   async function generateStage() {
-    if (executing.current || !run || !profile || text || busy || disabled || !model || draftOutput !== null || request.current?.signal.aborted) return;
+    if (executing.current || !run || !profile || text || run.draft || busy || disabled || !model || draftOutput !== null || request.current?.signal.aborted) return;
     executing.current = true;
     const controller = new AbortController();
     request.current = controller;
@@ -189,9 +205,10 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
     }
   }
 
-  function change(action: AgentRunCommand['action']) {
-    if (!run) return;
-    void save(action === 'submit' ? { action, revision: run.revision, text } : { action, revision: run.revision });
+  function change(action: AgentRunCommand['action'], value = text) {
+    if (!run || !draftKey) return;
+    const target = { revision: run.revision, draftScope: draftKey };
+    void save(action === 'submit' || action === 'draft' ? { ...target, action, text: value } : { ...target, action });
   }
 
   return <section aria-label="مركز أعمال الوكلاء" className="grid min-w-0 gap-3 border-b border-slate-200 pb-4">
@@ -200,6 +217,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
       <button type="button" className={control} disabled={busy} onClick={() => { select(selected); setRefresh(n => n + 1); }}>تحديث السجل</button>
     </div>
     <p className="text-xs leading-5 text-slate-600">خطة خاصة بحسابك. تكلفة التنسيق ٠ ولا تُرسل أي بيانات تلقائيًا. الاقتراح المحلي اختياري ويُحتسب ضمن حصتك. يتوقف العمل عند كل مرحلة لاعتمادك.</p>
+    {run && !draftKey && <p role="alert" className="text-sm text-red-700">تعذّر التحقق من نسخة المهمة. حدّث السجل قبل تحريرها.</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {status && <p role="alert" className="text-sm">{status}</p>}
     {draftOutput !== null && <div>
@@ -207,7 +225,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
       <button type="button" className={control} onClick={() => request.current?.abort()}>إيقاف التوليد</button>
     </div>}
     {busy && draftOutput === null && <p role="status"  className="text-sm">جارٍ تحديث سجل الأعمال…</p>}
-    <fieldset disabled={disabled || busy} className="grid min-w-0 gap-3">
+    <fieldset disabled={disabled || busy || (!!run && !draftKey)} className="grid min-w-0 gap-3">
       {runs.length > 0 && <label className="grid min-w-0 gap-1 text-sm">المهام المحفوظة
         <select className={field} value={selected} onChange={event => select(event.target.value)}>
           <option value="">مهمة جديدة</option>
@@ -270,7 +288,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
               <button type="button" className={control} onClick={() => change('recover')}>إغلاق المحاولة المنقطعة</button>
             </> : <p>التوليد قيد التحقق. حدّث السجل لمعرفة النتيجة قبل المحاولة التالية.</p>}
           </div>}
-          {!pending && localModels.length > 0 && !text && (run.generations?.filter(item => item.agent === profile.id).length ?? 0) < run.attemptLimit &&
+          {!pending && localModels.length > 0 && !text && !run.draft && (run.generations?.filter(item => item.agent === profile.id).length ?? 0) < run.attemptLimit &&
             <details key={profile.id} className="text-sm leading-6">
               <summary className="cursor-pointer font-bold">إعداد اقتراح محلي للمرحلة</summary>
               <p className="my-2 max-h-44 overflow-y-auto whitespace-pre-wrap break-words" dir="auto">{stagePrompt(run)}</p>
@@ -288,8 +306,19 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
             <textarea className={field} rows={4} value={text} maxLength={2400} placeholder="اكتب النتيجة أو ألصق الجزء الذي اخترته من الرد"
               onChange={event => setText(event.target.value)} />
           </label>
-          {text && <p className="text-xs text-slate-600">مسودة في هذه النافذة حتى إغلاق مركز الوكلاء. احفظها للمراجعة قبل المغادرة.</p>}
-          <button type="button" className={primary} disabled={!text.trim() || !!pending} onClick={() => change('submit')}>حفظ المخرج للمراجعة</button>
+          {dirty && <p className="text-xs text-slate-600">تعديلات غير محفوظة. احفظها كمسودة خاصة للعودة إليها بعد إغلاق النافذة.</p>}
+          {run.draft && !dirty && <p role="status" className="text-xs text-slate-600">مسودة خاصة محفوظة في حسابك. لم تُسلّم للمراجعة.</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={control} disabled={!dirty || !text.trim() || !!pending}
+              onClick={() => change('draft')}>حفظ كمسودة خاصة</button>
+            <button type="button" className={primary} disabled={!text.trim() || !!pending} onClick={() => change('submit')}>حفظ المخرج للمراجعة</button>
+            {run.draft && !discarding && <button type="button" className={control} onClick={() => { setCancelling(false); setDiscarding(true); }}>حذف المسودة</button>}
+          </div>
+          {run.draft && discarding && <div className="flex flex-wrap gap-2 text-sm">
+            <p className="w-full">سيُحذف النص المحفوظ وأي تعديلات في هذه المرحلة.</p>
+            <button type="button" className={control} onClick={() => setDiscarding(false)}>الاحتفاظ بالمسودة</button>
+            <button type="button" className={control} onClick={() => change('draft', '')}>تأكيد حذف المسودة</button>
+          </div>}
         </>}
         {run.phase !== 'done' && run.phase !== 'cancelled' && <div className="flex flex-wrap gap-2">
           {run.phase === 'plan' && <button type="button" className={primary} onClick={() => change('confirm')}>اعتماد الخطة والبدء</button>}
@@ -302,9 +331,10 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt }: Props) {
           {run.phase !== 'plan' && <button type="button" className={control} onClick={() => change(run.paused ? 'resume' : 'pause')}>
             {run.paused ? 'استئناف' : 'إيقاف مؤقت'}</button>}
           {cancelling ? <>
+            {run.phase === 'active' && <p className="w-full text-sm">سيؤدي الإلغاء إلى حذف أي مسودة خاصة لهذه المرحلة.</p>}
             <button type="button" className={control} onClick={() => setCancelling(false)}>تراجع</button>
             <button type="button" className={control} onClick={() => change('cancel')}>تأكيد إلغاء المهمة</button>
-          </> : <button type="button" className={control} onClick={() => setCancelling(true)}>إلغاء المهمة</button>}
+          </> : <button type="button" className={control} onClick={() => { setDiscarding(false); setCancelling(true); }}>إلغاء المهمة</button>}
         </div>}
         <p className="text-xs leading-5 text-slate-600">الاعتماد يخص هذه الخطة فقط. لا ينشر مادة ولا يغيّر النشرة أو الإسناد.</p>
       </>}

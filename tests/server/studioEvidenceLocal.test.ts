@@ -63,11 +63,9 @@ it('drops incomplete or failed score batches and never invokes the scorer for li
 });
 
 it.runIf(process.env.MADAR_E5_FIXTURE && process.env.MADAR_E5_PG_PORT)('runs pinned CPU E5 and exact pgvector on local Arabic and English examples', async () => {
-  const { createLocalEvidenceScorer } = await import('../../tools/localEvidenceScorer');
-  const score = createLocalEvidenceScorer({
-    root: process.env.MADAR_E5_FIXTURE!, python: process.env.MADAR_E5_PYTHON!,
-    port: Number(process.env.MADAR_E5_PG_PORT), password: process.env.MADAR_E5_PG_PASSWORD!,
-  });
+  const { configuredEvidenceScorer } = await import('../../tools/localEvidenceScorer');
+  const score = configuredEvidenceScorer(server.config, { ...process.env, MADAR_E5_ENABLED: '1' });
+  if (!score) throw new Error('Local scorer was not configured for the isolated test');
   const completed: number[][] = [];
   const passages: string[][] = [];
   const read = await reader(async (...args) => {
@@ -80,10 +78,48 @@ it.runIf(process.env.MADAR_E5_FIXTURE && process.env.MADAR_E5_PG_PORT)('runs pin
     const original = await read(c.q, 'lexical');
     expect(original.filter((value: string) => value !== 'private')).toEqual([c.noise, c.title]);
     const ranked = await read(c.q);
+    expect(await read(c.q, 'semantic')).toEqual(ranked);
     expect(ranked.filter((value: string) => value !== 'private')).toEqual([c.title, c.noise]);
     expect(ranked.indexOf('private')).toBe(original.indexOf('private'));
   }
-  expect(passages).toEqual(cases.map(c => [c.noise + '. ' + c.noiseText, c.title + '. ' + c.text]));
-  expect(completed).toHaveLength(cases.length);
+  expect(passages).toEqual(cases.flatMap(c => Array(2).fill([c.noise + '. ' + c.noiseText, c.title + '. ' + c.text])));
+  expect(completed).toHaveLength(2 * cases.length);
   expect(completed.every(scores => scores.length === 2 && scores[1] > scores[0])).toBe(true);
 }, 40_000);
+
+it('offers local reranking only on pilot servers, distinguishes fallback and never scores on first search', async () => {
+  const score = vi.fn().mockResolvedValueOnce([0.1, 0.9]).mockRejectedValueOnce(new Error('offline'));
+  const app = createApp(server.db, server.config, { evidenceLocalScorer: score }).app;
+  const agent = await loginAgent(app, 'editor@akhbar.tv');
+  const query = { workspace: 'newsroom', q: cases[0].q };
+  const read = async (ranking?: string) => (await agent.get('/api/v1/studio/evidence')
+    .query({ ...query, ranking }).expect(200)).body.data;
+  const first = await read();
+  expect(first.ranking).toEqual({ requested: 'lexical', applied: 'lexical' });
+  expect(score).not.toHaveBeenCalled();
+  const semantic = await read('semantic');
+  expect(semantic.ranking).toEqual({ requested: 'semantic', applied: 'semantic' });
+  expect(semantic.items.filter((i: { title: string }) => i.title !== 'private')[0].title).toBe(cases[0].title);
+  expect(semantic.total).toBe(first.total);
+  const unavailable = await read('hybrid');
+  expect(unavailable.items).toEqual(first.items);
+  expect(unavailable.ranking).toEqual({ requested: 'hybrid', applied: 'lexical' });
+  const off = createApp(server.db, { ...server.config, experimentalEvidenceReplay: false }, { evidenceLocalScorer: score }).app;
+  const normal = await loginAgent(off, 'editor@akhbar.tv');
+  const result = await normal.get('/api/v1/studio/evidence').query({ ...query, ranking: 'hybrid' }).expect(200);
+  expect(result.body.data.ranking).toBeUndefined();
+  expect(score).toHaveBeenCalledTimes(2);
+});
+
+it('gates the isolated E5 runtime on both options and a nonproduction environment', async () => {
+  const { configuredEvidenceScorer } = await import('../../tools/localEvidenceScorer');
+  const settings = { experimentalEvidenceReplay: true, isProduction: false };
+  const env = { NODE_ENV: 'test', MADAR_E5_ENABLED: '1', MADAR_E5_PYTHON: process.execPath,
+    MADAR_E5_FIXTURE: process.cwd(), MADAR_E5_PG_PORT: '54000', MADAR_E5_PG_PASSWORD: 'fixture' };
+  expect(configuredEvidenceScorer(settings, env)).toBeTypeOf('function');
+  expect(configuredEvidenceScorer(settings, { ...env, NODE_ENV: 'production' })).toBeUndefined();
+  expect(configuredEvidenceScorer({ ...settings, isProduction: true }, env)).toBeUndefined();
+  expect(configuredEvidenceScorer({ ...settings, experimentalEvidenceReplay: false }, env)).toBeUndefined();
+  expect(configuredEvidenceScorer(settings, { ...env, MADAR_E5_ENABLED: '0' })).toBeUndefined();
+  expect(() => configuredEvidenceScorer(settings, { ...env, MADAR_E5_PG_PORT: '' })).toThrow('isolated');
+});

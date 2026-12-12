@@ -54,6 +54,34 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await click('تحديث السجل');
     await expect(stage).toBeEnabled();
     await expect(stage).toHaveValue('مقترح أول');
+    const saved = center.getByText('مسودة خاصة محفوظة في حسابك. لم تُسلّم للمراجعة.');
+    await click('حفظ كمسودة خاصة');
+    await expect(saved).toBeVisible();
+    await open();
+    await expect(stage).toHaveValue('مقترح أول');
+    await expect(saved).toBeVisible();
+    await expect(center.getByRole('button', { name: 'اعتماد مخرج المرحلة' })).toHaveCount(0);
+    expect(await page.evaluate(() => [localStorage, sessionStorage].some(storage =>
+      Object.values(storage).some(value => String(value).includes('مقترح أول'))))).toBe(false);
+    const pathRuns = '/api/v1/ai-workspace/agent-runs';
+    const original = (await (await page.request.get(pathRuns)).json()).data[0];
+    const newer = await page.request.post(pathRuns + '/' + firstPlan, { headers, data: {
+      action: 'draft', revision: original.revision, draftScope: original.draftScope, text: 'مقترح من نافذة أخرى',
+    } });
+    expect(newer.ok()).toBe(true);
+    await stage.fill('تعديل قديم لم يُعتمد');
+    await click('حفظ كمسودة خاصة');
+    await expect(center.getByRole('alert')).toContainText('تغيّرت المهمة أو المرحلة');
+    await click('تحديث السجل');
+    await expect(stage).toHaveValue('مقترح من نافذة أخرى');
+    await click('حذف المسودة');
+    await click('تأكيد حذف المسودة');
+    await expect(stage).toHaveValue('');
+    await open();
+    await expect(stage).toHaveValue('');
+    await stage.fill('مقترح أول');
+    await click('حفظ كمسودة خاصة');
+    await expect(saved).toBeVisible();
     await click('حفظ المخرج للمراجعة');
     await click('إيقاف مؤقت');
     await expect(center.getByRole('button', { name: 'استئناف' })).toBeVisible();
@@ -75,9 +103,18 @@ test('a coordinator reviews local stages, restores a paused job and never starts
     await expect(preview).toContainText('مقترح مصحح');
     await expect(preview).not.toContainText('مقترح أول');
     expect(await center.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await stage.fill('مسودة المرحلة الثانية');
+    await click('حفظ كمسودة خاصة');
+    await expect(saved).toBeVisible();
+    await open();
+    await expect(stage).toHaveValue('مسودة المرحلة الثانية');
     await click('إلغاء المهمة');
     await click('تأكيد إلغاء المهمة');
     await expect(center.getByText(/ملغاة · 1 من 2 مراحل معتمدة/)).toBeVisible();
+    await open();
+    await expect(center.getByText(/ملغاة · 1 من 2 مراحل معتمدة/)).toBeVisible();
+    await expect(stage).toHaveCount(0);
+    expect(await (await page.request.get('/api/v1/ai-workspace/agent-runs')).text()).not.toContain('مسودة المرحلة الثانية');
     expect(modelCalls).toEqual([]);
   } finally {
     const dismiss = page.getByRole('button', { name: 'إغلاق مساحة المساعد' });

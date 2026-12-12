@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import express from 'express';
+import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
+import { runScheduledWrites } from '../../src/server/scheduledBusinessWrites';
+import { browserBuildDir } from './buildDir';
 import { expect, test } from '@playwright/test';
 import { enterWorkspace, openSettingsSection, signIn } from './helpers';
 
@@ -139,3 +143,99 @@ for (const width of [390, 1440]) {
     }
   });
 }
+
+test('reviews only the simulated branch on one overdue task before sending the opted-in request', async ({ browser }) => {
+  // Give only this isolated app a test environment. The production server is never opted in.
+  const instance = await createTestServer();
+  const { db, app } = instance;
+  app.use(express.static(browserBuildDir));
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: browserBuildDir }));
+  const server = await listen(app);
+  const context = await browser.newContext({ baseURL: server.baseUrl, viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const flag = 'EXPERIMENTAL_TASK_REVIEWED_RUNS';
+  const originalFlag = process.env[flag];
+  const originalEnv = process.env.NODE_ENV;
+  const draftId = randomUUID();
+  const taskId = 'reviewed-run-' + randomUUID();
+  const title = 'عرض فرع التدريب لمهمة واحدة';
+  const rule = { event: 'task.deadline_passed', conditions: [{ kind: 'status_is', value: 'TODO' }],
+    actions: ['assignee_reminder'], otherwiseActions: ['department_escalation', 'assignee_reminder'] };
+  try {
+    process.env.NODE_ENV = 'test';
+    delete process.env[flag];
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d,
+      departments: [{ id: 'newsroom', name: 'قسم الاختبار', headUserId: 'usr-2' }],
+    }, settings.p, null);
+    for (const id of ['usr-1', 'usr-2']) {
+      const user = db.getRow('users', id)!;
+      db.writeRow('users', id, { ...user.d, role: 'SUPER_ADMIN', stationId: 'gaza', departmentId: 'newsroom' }, user.p, null);
+    }
+    db.writeRow('tasks', taskId, { id: taskId, title, status: 'IN_PROGRESS', priority: 'NORMAL',
+      creatorId: 'usr-1', assigneeId: 'usr-1', stationId: 'gaza', departmentId: 'newsroom',
+      dueDate: new Date(Date.now() - 60_000).toISOString() }, 0, 'usr-1');
+    const login = await page.request.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } });
+    expect(login.ok()).toBe(true);
+    const created = await page.request.post(draftEndpoint + '/' + draftId + '/versions', {
+      headers, data: { requestId: randomUUID(), expectedRevision: 0, rule },
+    });
+    expect(created.ok()).toBe(true);
+    const snapshot = (await (await page.request.get(runtimeEndpoint)).json()).data;
+    expect(snapshot.reviewedRunsEnabled).not.toBe(true);
+    process.env[flag] = '1';
+    const requests: unknown[] = [];
+    page.on('request', request => {
+      if (request.url().endsWith(runtimeEndpoint) && request.method() === 'PUT') requests.push(request.postDataJSON());
+    });
+    const notices = () => db.listCollection('notifications').filter(row => row.id.startsWith('task-rule-'));
+    await page.goto('/settings');
+    await enterWorkspace(page);
+    await openSettingsSection(page, 'قوائم الإنتاج');
+    await page.getByText(panelName, { exact: true }).click();
+    const panel = page.getByRole('region', { name: panelName });
+    await panel.getByRole('combobox', { name: 'المسودة', exact: true }).selectOption(draftId);
+    await panel.getByRole('combobox', { name: 'مهمة للمحاكاة', exact: true }).selectOption(taskId);
+    await panel.getByRole('button', { name: 'معاينة هذا الإصدار' }).click();
+    const next = panel.getByRole('button', { name: 'محاكاة الخطوة التالية' });
+    const review = panel.getByRole('button', { name: 'مراجعة التنفيذ لمرة واحدة' });
+    await next.click();
+    await expect(panel.getByText('الخطوة 2 من 2')).toBeVisible();
+    await expect(review).toHaveCount(0);
+    await next.click();
+    await review.click();
+    const confirmation = panel.getByRole('region', { name: 'مراجعة إجراء أتمتة المهام' });
+    await expect(confirmation).toContainText(title);
+    await expect(confirmation).toContainText('المسار البديل');
+    await expect(confirmation).toContainText('تذكير المكلّف');
+    await expect(confirmation).toContainText('رفع تنبيه إلى القسم');
+    expect(requests).toHaveLength(0);
+    expect(notices()).toHaveLength(0);
+    await confirmation.getByRole('button', { name: 'تأكيد التنبيهات الداخلية' }).click();
+    await expect(panel.getByText('اعتُمد التنفيذ لمرة واحدة. راقب النتيجة في سجل الأتمتة.')).toBeVisible();
+    expect(requests).toEqual([expect.objectContaining({ action: 'run-once', draftId, revision: 1, taskId,
+      confirmed: true, cursor: expect.stringMatching(/^[a-f0-9]{64}$/), branch: 'otherwise' })]);
+    await expect(review).toHaveCount(0);
+    await expect(panel.getByText('بانتظار التنفيذ لمرة واحدة', { exact: true })).toBeVisible();
+    expect(notices()).toHaveLength(0);
+    await runScheduledWrites(db, { job: 'workReminders' });
+    await runScheduledWrites(db, { job: 'workReminders' });
+    expect(notices().map(row => row.d.userId).sort()).toEqual(['usr-1', 'usr-2']);
+    expect(notices().every(row => row.d.inAppOnly)).toBe(true);
+    await panel.getByRole('button', { name: 'تحديث حالة القواعد والطابور' }).click();
+    const history = panel.getByRole('region', { name: 'نتائج تنفيذ قواعد الأتمتة' });
+    await expect(history.getByRole('listitem')).toHaveCount(1);
+    await expect(history).toContainText(title);
+    await expect(history).toContainText('المسار البديل · اكتمل التنفيذ');
+    await expect(history).toContainText('إشعارات 2');
+    expect(errors).toEqual([]);
+  } finally {
+    if (originalFlag === undefined) delete process.env[flag]; else process.env[flag] = originalFlag;
+    if (originalEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalEnv;
+    await context.close();
+    await server.close();
+    instance.close();
+  }
+});

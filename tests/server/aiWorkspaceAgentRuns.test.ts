@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type request from 'supertest';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
+import { agentRun, stagePrompt } from '../../src/shared/aiWorkspaceAgentRuns';
 import { createTestServer, loginAgent } from '../helpers';
 
 const base = '/api/v1/ai-workspace/agent-runs';
@@ -11,23 +13,27 @@ let server: Awaited<ReturnType<typeof createTestServer>>;
 let owner: request.Agent;
 let other: request.Agent;
 
-function policy(enabled: boolean) {
-  server.db.transaction(() => server.db.setMeta('integrations.aiWorkspace.localPolicy.v1', JSON.stringify({
+function policy(enabled: boolean, instance = server) {
+  instance.db.transaction(() => instance.db.setMeta('integrations.aiWorkspace.localPolicy.v1', JSON.stringify({
     revision: randomUUID(), values: { enabled, allowedModels: ['qwen3:8b'], defaultModel: 'qwen3:8b' },
   })));
+}
+
+function enableWorkspace(instance: typeof server) {
+  const settings = instance.db.getRow('settings', 'singleton')!;
+  instance.db.writeRow('settings', 'singleton', {
+    ...settings.d, moduleAccess: { ...settings.d.moduleAccess,
+      aiWorkspace: { mode: 'everyone' }, editorialAi: { mode: 'everyone' } },
+  }, settings.p, null);
+  policy(true, instance);
 }
 
 beforeAll(async () => {
   vi.stubEnv('OLLAMA_NO_CLOUD', 'true');
   server = await createTestServer();
-  const settings = server.db.getRow('settings', 'singleton')!;
-  server.db.writeRow('settings', 'singleton', {
-    ...settings.d, moduleAccess: { ...settings.d.moduleAccess,
-      aiWorkspace: { mode: 'everyone' }, editorialAi: { mode: 'everyone' } },
-  }, settings.p, null);
+  enableWorkspace(server);
   owner = await loginAgent(server.app, 'admin@akhbar.tv');
   other = await loginAgent(server.app, 'editor@akhbar.tv');
-  policy(true);
 });
 afterAll(() => { server?.close(); vi.unstubAllEnvs(); });
 
@@ -116,6 +122,186 @@ it('rechecks the active station and assigned profile on every read and write', a
   expect((await other.get(base).expect(200)).body.data[0]).toMatchObject({ id: job.id, revision: 1 });
 });
 
+// Pin the strict shape accepted by the 7.10 reader, including its optional fields.
+const run710 = agentRun.pick({
+  id: true, task: true, agents: true, suggestions: true, attemptLimit: true, revision: true,
+  phase: true, paused: true, index: true, updatedAt: true, confirmedAt: true, generations: true, attempts: true,
+}).strict();
+function keysFor(id: string, email = 'admin@akhbar.tv') {
+  const user = server.db.listCollection('users').find(row => row.d.email === email)!;
+  const scope = createHash('sha256').update(JSON.stringify([user.id, user.d.stationId ?? null, user.d.departmentId ?? null])).digest('hex');
+  return { run: 'aiWorkspace:agentRuns:' + scope + ':' + id, draft: 'aiWorkspace:agentStageDraft:' + scope + ':' + id };
+}
+
+it('keeps raw 7.10 records readable and ignores a stale sidecar when an older client advances the stage', async () => {
+  const job = plan();
+  await create(job).expect(201);
+  const active = (await transition(job.id, 1, 'confirm').expect(200)).body.data;
+  const text = 'مسودة الباحث الخاصة التي لا يراها المحرر';
+  await owner.post(base + '/' + job.id).set(headers).send({
+    action: 'draft', text, revision: active.revision, draftScope: active.draftScope,
+  }).expect(200);
+  const keys = keysFor(job.id);
+  const db = server.db;
+  const raw = db.getMeta(keys.run)!;
+  const run = run710.parse(JSON.parse(raw));
+  expect(raw).not.toContain(text);
+  expect(run.revision).toBe(3);
+  expect(JSON.parse(db.getMeta(keys.draft)!)).toMatchObject({ text, version: 3 });
+  // Simulate submit and approve by 7.10. That server is unaware of the private draft.
+  const now = Date.now();
+  db.transaction(() => db.setMeta(keys.run, JSON.stringify(run710.parse({
+    ...run, revision: 5, index: 1, updatedAt: now,
+    attempts: [{ agent: 'researcher', text: output, status: 'approved', submittedAt: now, reviewedAt: now }],
+  }))));
+  const restored = await owner.get(base).expect(200);
+  expect(restored.text).not.toContain(text);
+  expect(restored.body.data[0]).toMatchObject({ index: 1, revision: 5, phase: 'active' });
+  expect(restored.body.data[0].draft).toBeUndefined();
+  await transition(job.id, 5, 'cancel').expect(200);
+  expect(db.getMeta(keys.draft)).toBeNull();
+  expect(run710.parse(JSON.parse(db.getMeta(keys.run)!)).phase).toBe('cancelled');
+});
+
+it('saves a private draft without submitting it and fences every stage revision and account', async () => {
+  const a = plan();
+  const b = plan();
+  const text = '  ملاحظات خاصة لم تجهز للتسليم بعد  ';
+  const save = (id: string, revision: number, draftScope: string, value = text) =>
+    owner.post(base + '/' + id).set(headers).send({ action: 'draft', revision, draftScope, text: value });
+  await create(a).expect(201);
+  await create(b).expect(201);
+  const active = (await transition(a.id, 1, 'confirm').expect(200)).body.data;
+  const another = (await transition(b.id, 1, 'confirm').expect(200)).body.data;
+  expect(active.draftScope).toMatch(/^[a-f0-9]{64}$/);
+  await save(a.id, 2, another.draftScope).expect(409);
+  await save(a.id, 2, active.draftScope, 'x'.repeat(2401)).expect(400);
+  await transition(a.id, 2, 'draft', text).expect(400);
+  const draft = (await save(a.id, 2, active.draftScope).expect(200)).body.data;
+  expect(draft).toMatchObject({ phase: 'active', index: 0, attempts: [], revision: 3, draft: { text, version: 3 } });
+  expect(draft.generations).toBeUndefined();
+  expect(stagePrompt(draft)).not.toContain(text.trim());
+  const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No transport in this fixture'));
+  try {
+    await owner.post(base + '/' + a.id + '/generate').set(headers).send({
+      revision: draft.revision, agent: 'researcher', text: stagePrompt(draft), model: 'qwen3:8b',
+      requestKey: Date.now() + '.' + randomUUID(),
+    }).expect(409);
+    expect(network).not.toHaveBeenCalled();
+  } finally { network.mockRestore(); }
+  await save(a.id, 2, active.draftScope, 'قديم').expect(409);
+  await save(a.id, 3, active.draftScope, 'قديم').expect(409);
+  const restored = await owner.get(base).expect(200);
+  expect(restored.headers['cache-control']).toContain('no-store');
+  expect(restored.body.data.find((item: { id: string }) => item.id === a.id)).toEqual(draft);
+  expect(restored.body.data.find((item: { id: string }) => item.id === b.id)).toEqual(another);
+  expect((await other.get(base).expect(200)).text).not.toContain(text);
+  await other.post(base + '/' + a.id).set(headers).send({ revision: 3, action: 'draft', draftScope: draft.draftScope, text }).expect(404);
+  policy(false);
+  try {
+    await owner.get(base).expect(403);
+    await save(a.id, 3, draft.draftScope).expect(403);
+  } finally { policy(true); }
+  const command = (run: typeof draft, action: string, value?: string) => owner.post(base + '/' + a.id).set(headers)
+    .send({ action, revision: run.revision, draftScope: run.draftScope, text: value });
+  await transition(a.id, 3, 'submit', 'فوق المسودة').expect(409);
+  await command(draft, 'pause').expect(409);
+  const rechecked = (await owner.get(base).expect(200)).body.data.find((item: { id: string }) => item.id === a.id);
+  const paused = (await command(rechecked, 'pause').expect(200)).body.data;
+  expect(paused.draft).toBeUndefined();
+  await save(a.id, paused.revision, paused.draftScope).expect(409);
+  const resumed = (await command(paused, 'resume').expect(200)).body.data;
+  expect(resumed.draft.text).toBe(text);
+  const keys = keysFor(a.id);
+  const before = [server.db.getMeta(keys.run), server.db.getMeta(keys.draft)];
+  const remove = server.db.deleteMeta.bind(server.db);
+  const interrupted = vi.spyOn(server.db, 'deleteMeta').mockImplementation(key => {
+    remove(key);
+    if (key === keys.draft) throw new BusinessWriteError(503, 'synthetic draft removal failure');
+  });
+  try { await command(resumed, 'submit', output).expect(503); }
+  finally { interrupted.mockRestore(); }
+  expect([server.db.getMeta(keys.run), server.db.getMeta(keys.draft)]).toEqual(before);
+  const submitted = (await command(resumed, 'submit', output).expect(200)).body.data;
+  expect(submitted.draft).toBeUndefined();
+  expect(server.db.getMeta(keysFor(a.id).draft)).toBeNull();
+  expect(submitted.attempts).toMatchObject([{ text: output, status: 'submitted' }]);
+  await save(a.id, submitted.revision, submitted.draftScope).expect(409);
+  const returned = (await command(submitted, 'retry').expect(200)).body.data;
+  expect(returned.draft).toBeUndefined();
+  await save(a.id, returned.revision, resumed.draftScope).expect(409);
+  const rewritten = (await save(a.id, returned.revision, returned.draftScope).expect(200)).body.data;
+  const discarded = (await save(a.id, rewritten.revision, rewritten.draftScope, '').expect(200)).body.data;
+  expect(discarded.draft).toBeUndefined();
+  expect(server.db.getMeta(keysFor(a.id).draft)).toBeNull();
+  const saved = (await save(a.id, discarded.revision, discarded.draftScope).expect(200)).body.data;
+  const cancelled = (await command(saved, 'cancel').expect(200)).body.data;
+  expect(cancelled.draft).toBeUndefined();
+  expect(server.db.getMeta(keysFor(a.id).draft)).toBeNull();
+  await save(a.id, cancelled.revision, cancelled.draftScope).expect(409);
+  expect((await owner.get(base)).text).not.toContain(text);
+  const closed = (await transition(b.id, 2, 'submit', output).expect(200)).body.data;
+  const next = (await transition(b.id, closed.revision, 'approve').expect(200)).body.data;
+  await save(b.id, next.revision, another.draftScope).expect(409);
+  await transition(b.id, next.revision, 'submit', output).expect(200);
+  const done = (await transition(b.id, next.revision + 1, 'approve').expect(200)).body.data;
+  await save(b.id, done.revision, done.draftScope).expect(409);
+  expect(JSON.stringify(server.db.listCollection('auditLogs'))).not.toContain(text.trim());
+});
+
+it('restores the same draft in a fresh authorized session only in its original database, department and role', async () => {
+  const second = await createTestServer();
+  const user = server.db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!;
+  const settings = server.db.getRow('settings', 'singleton')!;
+  const input = { ...plan(), agents: ['editor'] };
+  const path = base + '/' + input.id;
+  const text = 'مسودة خاصة بقاعدة واحدة';
+  const start = async (agent: request.Agent) => {
+    await agent.post(base).set(headers).send(input).expect(201);
+    return (await agent.post(path).set(headers).send({ revision: 1, action: 'confirm' }).expect(200)).body.data;
+  };
+  const save = (agent: request.Agent, { revision, draftScope }: { revision: number; draftScope: string }) =>
+    agent.post(path).set(headers).send({ action: 'draft', text, revision, draftScope });
+  try {
+    enableWorkspace(second);
+    expect(second.db.dbId).not.toBe(server.db.dbId);
+    const elsewhere = await loginAgent(second.app, 'editor@akhbar.tv');
+    const first = await start(other);
+    const twin = await start(elsewhere);
+    expect(first.revision).toBe(twin.revision);
+    await save(elsewhere, first).expect(409);
+    const stored = (await save(other, first).expect(200)).body.data;
+    expect((await elsewhere.get(base).expect(200)).text).not.toContain(text);
+    // Even an exact copy of both records in another database must not hydrate the draft.
+    const keys = keysFor(input.id, 'editor@akhbar.tv');
+    second.db.transaction(() => {
+      second.db.setMeta(keys.run, server.db.getMeta(keys.run)!);
+      second.db.setMeta(keys.draft, server.db.getMeta(keys.draft)!);
+    });
+    const copy = await elsewhere.get(base).expect(200);
+    expect(copy.body.data[0].revision).toBe(stored.revision);
+    expect(copy.text).not.toContain(text);
+    const nextSession = await loginAgent(server.app, 'editor@akhbar.tv');
+    const restored = (await nextSession.get(base).expect(200)).body.data[0];
+    expect(restored.draft.text).toBe(text);
+    expect(restored.draftScope).not.toBe(stored.draftScope);
+    await save(nextSession, stored).expect(409);
+    server.db.writeRow('users', user.id, { ...user.d, departmentId: 'unrelated' }, user.p, null);
+    expect((await other.get(base).expect(200)).text).not.toContain(text);
+    await save(other, stored).expect(404);
+    server.db.writeRow('users', user.id, user.d, user.p, null);
+    server.db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: {
+      ...settings.d.moduleAccess, editorialAi: { mode: 'disabled' },
+    } }, settings.p, null);
+    expect((await other.get(base).expect(200)).text).not.toContain(text);
+    await save(other, stored).expect(404);
+  } finally {
+    server.db.writeRow('settings', settings.id, settings.d, settings.p, null);
+    server.db.writeRow('users', user.id, user.d, user.p, null);
+    second.close();
+  }
+}, 30_000);
+
 it('pages older jobs without losing prior jobs after a new insertion', async () => {
   const jobs = Array.from({ length: 12 }, plan);
   for (const job of jobs) await create(job).expect(201);
@@ -132,14 +318,16 @@ it('pages older jobs without losing prior jobs after a new insertion', async () 
 it('recovers an abandoned stage once without advancing, rerunning or refunding its attempt', async () => {
   const input = plan();
   await create(input).expect(201);
-  const started = (await transition(input.id, 1, 'confirm').expect(200)).body.data;
-  const user = server.db.listCollection('users').find(row => row.d.email === 'admin@akhbar.tv')!;
-  const scope = createHash('sha256').update(JSON.stringify([user.id, user.d.stationId ?? null, user.d.departmentId ?? null])).digest('hex');
-  const key = 'aiWorkspace:agentRuns:' + scope + ':' + input.id;
+  await transition(input.id, 1, 'confirm').expect(200);
+  const key = keysFor(input.id).run;
+  const started = JSON.parse(server.db.getMeta(key)!);
   const generation = { id: randomUUID(), agent: 'researcher', state: 'running', model: 'qwen3:8b', startedAt: Date.now() };
   const simulateCrash = () => server.db.transaction(() => server.db.setMeta(key,
     JSON.stringify({ ...started, revision: 3, generations: [generation] })));
   simulateCrash();
+  const running = (await owner.get(base).expect(200)).body.data[0];
+  await owner.post(base + '/' + input.id).set(headers)
+    .send({ revision: 3, action: 'draft', draftScope: running.draftScope, text: output }).expect(409);
   await transition(input.id, 3, 'recover').expect(409);
   generation.startedAt -= 151_000;
   simulateCrash();

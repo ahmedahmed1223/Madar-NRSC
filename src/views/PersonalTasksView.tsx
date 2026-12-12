@@ -1,3 +1,4 @@
+import { DraftTextInsertion } from '../components/editor/DraftTextInsertion';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, CheckCircle2, Circle, Copy, Plus, Search, Trash2 } from 'lucide-react';
@@ -95,6 +96,11 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
     }
   };
 
+  const canInsertNotes = () => {
+    if (model || !draft || busy || writing.current || pending(draft.id)) return false;
+    const task = apiService.getPersonalTasks().find(item => item.id === draft.id);
+    return draft.sourceUpdatedAt ? task?.ownerId === userId && task.updatedAt === draft.sourceUpdatedAt : !task;
+  };
   const saveTask = (id: string, input: PersonalTaskInput) => {
     if (model) return model.save(id, input);
     apiService.savePersonalTask(id, input);
@@ -238,9 +244,12 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
               <span className="mt-1 block text-end text-xs font-normal text-slate-500">{draft.title.length}/{PERSONAL_TASK_TITLE_LIMIT}</span>
             </label>
             <label className="block text-sm font-semibold">ملاحظات
-              <textarea className={field} rows={3} value={draft.notes} maxLength={PERSONAL_TASK_NOTES_LIMIT} onChange={event => setDraft({ ...draft, notes: event.target.value })} />
+              <textarea id="personal-task-notes" className={field} rows={3} value={draft.notes} maxLength={PERSONAL_TASK_NOTES_LIMIT} onChange={event => setDraft({ ...draft, notes: event.target.value })} />
               <span className="mt-1 block text-end text-xs font-normal text-slate-500">{draft.notes.length}/{PERSONAL_TASK_NOTES_LIMIT}</span>
             </label>
+            {canInsertNotes() && <DraftTextInsertion key={draft.id} fieldId="personal-task-notes" screen="personal-tasks"
+              label="ملاحظات المهمة الشخصية" subtitle={draft.title} value={draft.notes} maxLength={PERSONAL_TASK_NOTES_LIMIT}
+              canEdit={canInsertNotes} onChange={notes => setDraft({ ...draft, notes })} />}
             <p className="text-xs text-slate-600">{zone ? <>التوقيت المعتمد للمواعيد <bdi>{zone}</bdi></> : 'تُعرض المواعيد بتوقيت جهازك.'}</p>
             <label className="block min-w-0 text-sm font-semibold">موعد المهمة
               <input className={field} type="datetime-local" dir="ltr" value={draft.due} required={draft.mode === 'due'} onChange={event => setDraft({ ...draft, due: event.target.value })} />

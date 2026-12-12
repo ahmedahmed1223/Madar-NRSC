@@ -122,3 +122,19 @@ describe('DataStore.getSnapshot', () => {
     store.stop();
   });
 });
+
+it('prioritizes pending saves without promoting background reads', async () => {
+  const mock = createMockTransport([], []);
+  const calls: { url: string; priority?: RequestPriority }[] = [];
+  const store = new DataStore(async <T>(url: string, init?: RequestInit & { json?: unknown }) => {
+    calls.push({ url, priority: init?.priority });
+    return mock.transport<T>(url, init);
+  }, false);
+  try {
+    await store.start('usr-1');
+    store.set(TASKS_KEY, [{ id: 'task-foreground', title: 'تسليم تقرير' }]);
+    await store.flush({ force: true });
+    expect(calls.filter(call => call.url === '/api/v1/data/sync').map(call => call.priority)).toEqual(['high']);
+    expect(calls.filter(call => call.url !== '/api/v1/data/sync').every(call => !call.priority)).toBe(true);
+  } finally { store.stop(); }
+});
