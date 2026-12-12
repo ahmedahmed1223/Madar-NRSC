@@ -32,7 +32,7 @@ export interface FeedStatus {
 
 export interface ParsedFeed {
   title: string;
-  items: { guid: string; title: string; summary: string; link?: string; publishedAt?: string; categories: string[] }[];
+  items: (Pick<WireItem, 'title' | 'summary' | 'link' | 'categories' | 'feedTextKind' | 'feedTextTruncated'> & { guid: string; publishedAt?: string })[];
 }
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -103,7 +103,33 @@ const parser = new XMLParser({
   trimValues: true,
   parseTagValue: false,
   removeNSPrefix: true,
+  // Preserve the ordering of mixed text and nested XHTML, including Atom paragraphs.
+  stopNodes: ['*.encoded', '*.content', '*.description', '*.summary'],
 });
+
+const MAX_WIRE_TEXT = 4000;
+
+function feedBody(content: unknown, fallback: unknown): Pick<WireItem, 'summary' | 'feedTextKind' | 'feedTextTruncated'> {
+  for (const [kind, field] of [['content', content], ['summary', fallback]] as const) {
+    for (const value of asArray(field)) {
+      if (value && typeof value === 'object') {
+        const attrs = value as Record<string, unknown>;
+        const type = String(attrs['@_type'] ?? 'text').split(';')[0].trim().toLowerCase();
+        if ('@_src' in attrs || '@_url' in attrs || !['text', 'html', 'xhtml', 'text/plain', 'text/html', 'application/xhtml+xml'].includes(type)) continue;
+      }
+      const raw = textOf(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+      if (!raw.trim()) continue;
+      const markup = decodeEntities(decodeEntities(raw)).replace(/<br\s*\/?>|<\/(?:p|div|li|blockquote|h[1-6])\s*>/gi, '\n');
+      const plain = sanitizeHtml(markup, { allowedTags: [], allowedAttributes: {},
+        nonTextTags: ['script', 'style', 'noscript', 'template', 'iframe', 'svg'] });
+      const summary = toPlainText(plain, MAX_WIRE_TEXT + 1);
+      if (!summary) continue;
+      if (summary.length <= MAX_WIRE_TEXT) return { summary, feedTextKind: kind };
+      return { summary: summary.slice(0, MAX_WIRE_TEXT - 1).replace(/[\uD800-\uDBFF]$/, '') + '…', feedTextKind: kind, feedTextTruncated: true };
+    }
+  }
+  return { summary: '' };
+}
 
 /** Parses RSS 2.0, RSS 1.0 (RDF) and Atom feeds. */
 export function parseFeed(xml: string): ParsedFeed {
@@ -123,7 +149,7 @@ export function parseFeed(xml: string): ParsedFeed {
         return {
           guid: textOf(it.guid) || link || textOf(it.title),
           title: toPlainText(it.title, 300),
-          summary: toPlainText(it.description ?? it.encoded ?? '', 2000),
+          ...feedBody(it.encoded, it.description),
           link,
           publishedAt: isoDate(it.pubDate ?? it.date),
           categories: asArray(it.category).map((c) => toPlainText(c, 60)).filter(Boolean).slice(0, 8),
@@ -142,7 +168,7 @@ export function parseFeed(xml: string): ParsedFeed {
         return {
           guid: textOf(e.id) || link || textOf(e.title),
           title: toPlainText(e.title, 300),
-          summary: toPlainText(e.summary ?? e.content ?? '', 2000),
+          ...feedBody(e.content, e.summary),
           link,
           publishedAt: isoDate(e.published ?? e.updated),
           categories: asArray(e.category).map((c: any) => toPlainText(c?.['@_term'] ?? c, 60)).filter(Boolean).slice(0, 8),
@@ -251,6 +277,8 @@ export function ingestFeed(db: NewsroomDatabase, source: Pick<NewsSource, 'id' |
         sourceName: source.name,
         title: item.title,
         summary: item.summary,
+        ...(item.feedTextKind && { feedTextKind: item.feedTextKind }),
+        ...(item.feedTextTruncated && { feedTextTruncated: true }),
         link: item.link,
         categories: item.categories,
         publishedAt: new Date(publishedMs).toISOString(),
