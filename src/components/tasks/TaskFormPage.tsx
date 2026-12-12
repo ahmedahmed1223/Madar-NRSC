@@ -1,4 +1,6 @@
 import { assignmentLocationLabels } from '../../shared/assignmentLocation';
+import { DraftTextInsertion } from '../editor/DraftTextInsertion';
+import { isLockActive, lockIdFor } from '../../shared/collections';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { EditLeaseNotice } from '../common/EditLeaseNotice';
 import { FormSaveBar } from '../common/FormSaveBar';
@@ -233,6 +235,15 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [openedVersion] = useState(() => editingTask && dataStore.confirmedRow('tasks', editingTask.id)?.v);
   const lease = useEditLock('tasks', editingTask?.id, isOpen && !!editingTask && canAssign);
   const leaseBlocked = lease.status === 'locked' || lease.status === 'acquiring';
+  const canInsertDescription = () => {
+    if (!isOpen || formBusy || queued || bridgeManaged) return false;
+    if (!editingTask) return canCreateTask;
+    if (lease.status !== 'held' || !openedVersion || !canManage(editingTask)) return false;
+    const row = dataStore.confirmedRow('tasks', editingTask.id);
+    const lock = apiService.getEditLocks().find(item => item.id === lockIdFor('tasks', editingTask.id));
+    return row?.v === openedVersion && !!row.d && !row.d.deletedAt && !dataStore.hasPendingWrite('tasks', editingTask.id) &&
+      lock?.userId === currentUser.id && isLockActive(lock);
+  };
   const effectiveAssigneeId = canCreateOwn && !editingTask ? currentUser.id : assigneeId;
   const allowPool = canAssign && workflow?.allowSelfClaim === true;
   const originalAssignee = taskAssigneeId(editingTask);
@@ -455,6 +466,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               placeholder="وصف المطلوب، الخطوات الأساسية، وأي ملاحظات تنفيذية..."
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
             />
+            {canInsertDescription() && <DraftTextInsertion screen="tasks" fieldId="task-desc-textarea"
+              label="التفاصيل والتوجيهات" subtitle={title || (guided ? 'مسودة التكليف' : 'مسودة المهمة')}
+              value={description} canEdit={canInsertDescription} maxLength={4000} onChange={setDescription} />}
           </div>}
 
           {(!guided || step !== 2) && <div className={guided ? '' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>

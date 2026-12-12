@@ -479,6 +479,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         {template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} context={template.profile} value={entry.source}
           employeeId={recipient?.employee.id} onChange={(source, prefill) => patchEntry(index, { ...entry, source, values: prefillWorkLogFields(template, entry.values, prefill) })} />}
         {template && <WorkLogFormFields key={'fields-' + entry.templateId} template={template} employeeId={recipient?.employee.id} workDate={date} values={entry.values}
+          draftLabel={!delegated && !recipient && account && isOnline && !busy && !switching && !loadError && loadedQuery === dataQuery
+            ? 'إنجاز ' + (index + 1) + ' · ' + template.title + ' · ' + date : undefined}
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}

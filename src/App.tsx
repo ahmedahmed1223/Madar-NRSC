@@ -18,6 +18,7 @@ import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
 import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
 import { newsDraftKey } from './shared/newsDraftKey';
 import type { WorkspaceNewsEditor } from './views/NewsEditorView';
+import { DraftTargetContext, type DraftTarget } from './components/editor/draftInsertionTarget';
 import type { EpisodeScriptEditor } from './components/episodes/EpisodeScriptInsertion';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
@@ -222,6 +223,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const workspaceLayout = useWorkspaceLayout(currentUser.id, draftDatabase, workspace.records);
   const recordEditor = useRef<WorkspaceNewsEditor>(null);
   const scriptEditor = useRef<EpisodeScriptEditor>(null);
+  const [draftTarget, selectDraftTarget] = useState<DraftTarget | null>(null);
   const selectedNewsScope = useRef<string | null>(null);
   const [taskWorkspaceId, setTaskWorkspaceId] = useState<string | null>(null);
   const taskWorkspaceCloser = useRef<(() => void) | undefined>(undefined);
@@ -1024,6 +1026,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     !!assignedProduction && RbacService.canUseModule(currentUser, 'assignments') &&
     !assignedWorkOnly((permission) => RbacService.hasPermission(currentUser, permission)) &&
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
+  const draftContext = screenAllowed && workspaceScope && ['tasks', 'personal-tasks', 'work-log'].includes(activeNav) &&
+    dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true
+    ? { screen: activeNav, scope: workspaceScope, user: currentUser, target: draftTarget, select: selectDraftTarget } : null;
   const activeProgram = selectedProgramId ? programs.find((p) => p.id === selectedProgramId) : programs[0];
 
   // Deep-linked records can arrive after navigation, e.g. via loadReferences().
@@ -1590,6 +1595,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
+            <DraftTargetContext.Provider value={draftContext}>
             {activeNav === 'personal-tasks' && taskSections}
             {activeNav === 'personal-tasks' && (
               <PersonalTasksView key={currentUser.id} userId={currentUser.id} focusId={focusId} onClearFocus={() => setFocusId(null)} />
@@ -1615,6 +1621,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               canCreateTask={RbacService.canOpenScreen(currentUser, 'tasks') && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser))}
               canCreateCard={RbacService.canOpenScreen(currentUser, 'cards') && apiService.cardActor(undefined, false).canManage && RbacService.acceptsNewAssignments(currentUser)} />}
             {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
+            </DraftTargetContext.Provider>
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} initialEntryId={focusId} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
@@ -1810,6 +1817,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               !episodeRoute.episodeSegmentId && screenAllowed && RbacService.hasPermission(currentUser, 'episodes.edit') ? text => {
               const accepted = scriptEditor.current?.previewAiInsertion(activeEpisode.id, text) ?? false;
               if (!accepted) addToast({ type: 'warning', title: 'تعذّرت مراجعة المقدمة', message: 'افتح نص المقدّم وتحقق من قفل التحرير ونسخة الحلقة وطول الرد.' });
+              return accepted;
+            } : draftContext && draftTarget ? text => {
+              const accepted = draftTarget.current?.preview(text) ?? false;
+              if (!accepted) addToast({ type: 'warning', title: 'تعذّرت مراجعة الإدراج', message: 'تحقق من الحقل وصلاحية التحرير وطول الرد.' });
               return accepted;
             } : undefined}
             programId={activeNav === 'program-detail' ? selectedProgramId : null}
