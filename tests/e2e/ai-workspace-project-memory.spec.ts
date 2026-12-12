@@ -119,3 +119,48 @@ test('manages project memory locally, preserves edits across revision conflict, 
     await account.close();
   }
 });
+
+test('creates a permanent programme from an episode and binds only that programme to a separate episode project', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = account;
+  const headers = { 'X-NRCS-Client': 'web' };
+  const settings = async () => (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
+  const original = await settings();
+  const changeModules = async (row: typeof original, moduleAccess: typeof original.d.moduleAccess) => {
+    const changed = await page.request.post('/api/v1/data/sync', {
+      headers, data: { ops: [{ c: 'settings', id: row.id, baseV: row.v, op: 'upsert', d: { ...row.d, moduleAccess } }] },
+    });
+    expect(changed.ok(), await changed.text()).toBe(true);
+  };
+  try {
+    await changeModules(original, { ...original.d.moduleAccess, aiWorkspace: { mode: 'everyone' }, programmeAi: { mode: 'everyone' } });
+    await page.goto('/episodes/ep-101');
+    await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
+    const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    await dock.getByRole('button', { name: 'المشاريع', exact: true }).click();
+    const projects = dock.getByRole('region', { name: 'مشاريع مساحة الذكاء الاصطناعي' });
+    const create = async (name: string) => {
+      await projects.getByLabel('اسم المشروع').fill(name);
+      const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/ai-workspace/projects');
+      await projects.getByRole('button', { name: 'إنشاء مشروع', exact: true }).click();
+      const result = await response;
+      expect(result.status(), await result.text()).toBe(201);
+      return (await result.json()).data;
+    };
+    const binding = projects.getByRole('combobox', { name: 'ربط المشروع' });
+    await expect(binding).toHaveValue('episode');
+    await binding.selectOption('programme');
+    const parent = await create('ذاكرة البرنامج الدائمة');
+    expect(parent.programId).toBe('prg-1');
+    expect(parent.episodeId).toBeUndefined();
+    await expect(binding).toHaveValue('episode');
+    await projects.getByRole('combobox', { name: /مشروع البرنامج المرتبط/ }).selectOption({ label: parent.title });
+    const episode = await create('إعداد الحلقة الحالية');
+    expect(episode).toMatchObject({ programId: 'prg-1', episodeId: 'ep-101', parentProjectId: parent.id });
+    await expect(projects.getByRole('region', { name: 'ذاكرة المشروع' }).getByText(/ذاكرة البرنامج الدائمة/)).toBeVisible();
+    expect(account.errors).toEqual([]);
+  } finally {
+    try { await changeModules(await settings(), original.d.moduleAccess); }
+    finally { await account.close(); }
+  }
+});

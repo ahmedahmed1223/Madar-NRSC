@@ -1,21 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
-import { z } from 'zod';
 import {
   aiWorkspaceProjectMemoryItemSchema, aiWorkspaceProjectMemoryResponseSchema,
   aiWorkspaceProjectMemoryStateSchema, createAiWorkspaceProjectMemorySchema,
   deleteAiWorkspaceProjectMemorySchema, updateAiWorkspaceProjectMemorySchema,
   type AiWorkspaceProjectMemoryItem, type AiWorkspaceProjectMemoryState,
 } from '../../shared/aiWorkspaceProjectMemory';
+import { aiWorkspaceProjectId as projectId } from '../../shared/aiWorkspaceProjects';
+import { aiWorkspaceSharedMemoryItemId as itemId, aiWorkspaceSharedMemoryLimit as limit } from '../../shared/aiWorkspaceSharedMemory';
 import { requireAuth } from '../auth';
 import type { NewsroomDatabase } from '../db';
 import { recordAuditEntry } from '../businessAudit';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { workspaceProjectAccess } from './projects';
 
-const projectId = z.string().regex(/^ai-project-[a-f0-9]{64}$/);
-const itemId = z.string().regex(/^ai-shared-memory-[a-f0-9]{64}$/);
-const limit = 30;
 const stateKey = (id: string) => 'aiWorkspace:project-memory:' + createHash('sha256').update(id).digest('hex');
 const emptyState = (): AiWorkspaceProjectMemoryState => ({ version: 0, items: [] });
 
@@ -134,8 +132,8 @@ export function aiWorkspaceProjectMemoryRouter(db: NewsroomDatabase): Router {
       if (state.items.some(existing => normalizedKey(existing.key) === normalizedKey(item.key))) throw new BusinessWriteError(409, 'يوجد عنصر بهذا العنوان في ذاكرة المشروع.');
       const next = aiWorkspaceProjectMemoryStateSchema.parse({ version: state.version + 1, items: [...state.items, item] });
       db.setMeta(key, JSON.stringify(next));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_MEMORY_ADDED', 'AI_WORKSPACE_MEMORY', project.id,
-        'إضافة عنصر إلى ذاكرة مشروع', req.ip);
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_MEMORY_ADDED', 'AI_WORKSPACE_MEMORY', project.id, 'INFO',
+        `إضافة عنصر إلى ذاكرة مشروع · الإصدار ${next.version}`, req.ip);
       return view(db, req, id.data, true);
     });
     res.status(201).json({ data: scope });
@@ -166,8 +164,8 @@ export function aiWorkspaceProjectMemoryRouter(db: NewsroomDatabase): Router {
       const items = state.items.slice(); items[index] = changedItem;
       const next = aiWorkspaceProjectMemoryStateSchema.parse({ version: state.version + 1, items });
       db.setMeta(key, JSON.stringify(next));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_MEMORY_UPDATED', 'AI_WORKSPACE_MEMORY', project.id,
-        'تحديث عنصر في ذاكرة مشروع', req.ip);
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_MEMORY_UPDATED', 'AI_WORKSPACE_MEMORY', project.id, 'INFO',
+        `تحديث عنصر في ذاكرة مشروع · الإصدار ${next.version}`, req.ip);
       return view(db, req, id.data, true);
     });
     res.json({ data: scope });
@@ -187,8 +185,8 @@ export function aiWorkspaceProjectMemoryRouter(db: NewsroomDatabase): Router {
       if (!state.items.some(value => value.id === item.data)) throw new BusinessWriteError(404, 'عنصر ذاكرة المشروع غير متاح.');
       const next = aiWorkspaceProjectMemoryStateSchema.parse({ version: state.version + 1, items: state.items.filter(value => value.id !== item.data) });
       db.setMeta(key, JSON.stringify(next));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_MEMORY_REMOVED', 'AI_WORKSPACE_MEMORY', project.id,
-        'حذف عنصر من ذاكرة مشروع', req.ip);
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_MEMORY_REMOVED', 'AI_WORKSPACE_MEMORY', project.id, 'INFO',
+        `حذف عنصر من ذاكرة مشروع · الإصدار ${next.version}`, req.ip);
       return view(db, req, id.data, true);
     });
     res.json({ data: scope });

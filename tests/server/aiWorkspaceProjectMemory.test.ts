@@ -153,7 +153,12 @@ it('enforces project role ACL, version CAS, and isolates memory by project', asy
   expect((await editor.post(path).send({ version: 7, key: 'بعد سحب التحرير', text: 'ممنوع.' })).status).toBe(403);
   await member(project.id, 'usr-2', 'EDITOR');
   const audit = server.db.listCollection('auditLogs').filter(row => row.d.targetId === project.id && row.d.targetEntity === 'AI_WORKSPACE_MEMORY');
-  expect(audit.length).toBeGreaterThan(0);
+  expect(audit).toHaveLength(7);
+  for (const row of audit) {
+    expect(row.d.severity).toBe('INFO');
+    expect(row.d.details).toMatch(/الإصدار [1-7]$/);
+    expect(row.d.ipAddress).not.toBe('unknown');
+  }
   expect(JSON.stringify(audit)).not.toContain('لا يظهر في السجل العام');
 });
 
@@ -171,6 +176,22 @@ it('inherits only the matching programme project that the actor can read now', a
   expect(sources[0].items).toMatchObject([{ key: 'ضيف الحلقة' }]);
   expect(sources[1].items).toMatchObject([{ key: 'وقت البث' }]);
 
+  // Another episode can inherit the same permanent programme without inheriting its sibling.
+  server.db.writeRow('episodes', 'second-episode', { id: 'second-episode', title: 'الحلقة الثانية',
+    programId: 'project-memory-program', stationId: 'gaza' }, 0, null);
+  const second = await owner.post(projects).send({ requestId: '94ab000f-3261-4788-9d0f-3d15fab1f177',
+    title: 'مشروع حلقة ثانية', scope: 'SHARED', episodeId: 'second-episode', parentProjectId: parent.id });
+  expect(second.status).toBe(201);
+  const secondId = second.body.data.id;
+  expect((await editor.get(`/test/project-memory/${secondId}`)).status).toBe(404);
+  const sibling = await owner.get(`/test/project-memory/${secondId}`);
+  expect(sibling.body.data.sources).toMatchObject([
+    { scope: 'project', projectId: secondId, items: [] },
+    { scope: 'programme', projectId: parent.id, items: [{ key: 'وقت البث' }] },
+  ]);
+  expect((await owner.get(`/test/project-memory/${parent.id}`)).body.data.sources).toMatchObject([
+    { scope: 'project', items: [{ key: 'وقت البث' }] },
+  ]);
   const parentProject = (await owner.get(`${projects}/${parent.id}`)).body.data;
   await owner.put(`${projects}/${parent.id}/members`).send({ version: parentProject.version, members: [] });
   const afterRevoke = (await editor.get(`/test/project-memory/${child.id}`)).body.data.sources;
