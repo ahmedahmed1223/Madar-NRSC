@@ -610,7 +610,8 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
     return <BoundPreview key={address} {...cue} onClose={onClose} />;
   }
   if (caps?.enabled) return <Browser caps={caps} overview={
-    <ArchiveAchievements key={apiService.getCurrentUser().id + ':' + caps.binding} supported={caps.archiveAchievements === true}
+    <ArchiveAchievements key={JSON.stringify([apiService.getCurrentUser().id, caps.binding, caps.archiveAchievements])}
+      capability={caps.archiveAchievements}
       renderPreview={caps.play && caps.binding ? (row, onClose) => <BoundPreview key={row.materialId}
         id={row.materialId} binding={caps.binding!} onClose={onClose} /> : undefined} />
   } />;

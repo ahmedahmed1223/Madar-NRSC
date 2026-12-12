@@ -11,10 +11,11 @@ it('validates an archive achievement page, signs only the logged-in user, and di
   const requested = new URLSearchParams({ from, to, limit: '20', offset: '0' });
   const calls: string[] = [];
   let mode = 'normal';
+  let capability: boolean | undefined = true;
   const counts = { uploaded: 1, described: 1, corrected: 0, uniqueMaterials: 1 };
   const common = { materialId: 'id:sample', title: 'مادة مَشهد', performedAt: from, folder: 'مجلد اليوم' };
   upstream.get('/internal/v1/archive/capabilities', (_req, res) => res.json({
-    storage: false, transcript: false, play: true, archiveAchievements: true,
+    storage: false, transcript: false, play: true, archiveAchievements: capability,
   }));
   upstream.get('/internal/v1/archive/achievements', (req, res) => {
     const [header, payload, signature] = (req.get('Authorization') || '').replace(/^Bearer /, '').split('.');
@@ -41,6 +42,11 @@ it('validates an archive achievement page, signs only the logged-in user, and di
     const path = base + '/achievements?' + requested;
     const caps = (await editor.get(base + '/capabilities').expect(200)).body;
     expect(caps.archiveAchievements).toBe(true);
+    capability = false;
+    expect((await editor.get(base + '/capabilities').expect(200)).body.archiveAchievements).toBe(false);
+    capability = undefined;
+    expect((await editor.get(base + '/capabilities').expect(200)).body).not.toHaveProperty('archiveAchievements');
+    capability = true;
     await editor.get(path + '&actor=usr-1').expect(400);
     await editor.get(path + '&limit=25').expect(400);
     await editor.get(path.replace('limit=20', 'limit=1000')).expect(400);
