@@ -33,9 +33,34 @@ type LoadResult = {
   sample: { firstRare: { id: string }; thirdCommon: unknown[] };
 };
 
-it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
-  'compares PostgreSQL indexed HTTP search for 50 distinct accounts with canonical search and concurrent saves',
-  async () => {
+// Keep the original, including its budget gate, as a required independent
+// run. The additional comparison creates a new app, schema and load driver.
+const timeout = Math.min(900_000, Math.max(360_000, fixtureSize / 10_000 * rounds * 9_000));
+const rehearsal = it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1');
+rehearsal('compares PostgreSQL indexed HTTP search for 50 distinct accounts with canonical search and concurrent saves',
+  () => measure('legacy'), timeout);
+if (process.env.MADAR_SEARCH_COMPARE_REVISIONS === '1') {
+  rehearsal('repeats the full search and save budget with the seed revision aligned to imported rows',
+    () => measure('aligned'), timeout);
+}
+
+// Bulk inserts bypass NewsroomDatabase.nextRev(). On this disposable schema
+// only, advance the counter to the imported maximum before app traffic. This
+// keeps changedCollectionsSince(before) scoped to the current writes.
+async function alignImportedRevisions(sql: Client, schema: string) {
+  const target = (await sql.query('SELECT current_schema() AS name')).rows[0].name;
+  expect(target).toBe(schema);
+  expect(schema).toMatch(/^madar_test_[a-f0-9]{12}$/);
+  const result = await sql.query(`UPDATE meta SET value = GREATEST(value::bigint,
+    (SELECT MAX(rev) FROM entities))::text WHERE key = 'rev' RETURNING value`);
+  expect(result.rowCount).toBe(1);
+  expect(result.rows[0].value).toBe(String(1_000_000 + fixtureSize));
+  const future = await sql.query(`SELECT COUNT(*)::int AS count FROM entities
+    WHERE rev > (SELECT value::bigint FROM meta WHERE key='rev')`);
+  expect(future.rows[0].count).toBe(0);
+}
+
+async function measure(seed: 'legacy' | 'aligned') {
     if (![10_000, 50_000, 100_000, 500_000].includes(fixtureSize) || ![12, 60].includes(rounds))
       throw new Error('Unsupported search rehearsal dataset or sample count');
     const connectionString = process.env.POSTGRES_TEST_URL;
@@ -82,6 +107,10 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
         FROM generate_series(1,$3::int) n
         CROSS JOIN LATERAL (SELECT (n - 1) % $2::int AS owner_idx, 'search-load-' || n AS item_id) ids`,
       [stations, ownerCount, fixtureSize]);
+      if (seed === 'aligned') await alignImportedRevisions(sql, schema);
+      const seedRevision = db.currentRev();
+      if (seed === 'aligned') expect(seedRevision).toBe(1_000_000 + fixtureSize);
+      else expect(seedRevision).toBeLessThan(1_000_001);
       const indexStart = performance.now();
       await sql.query(assignedTaskSearchCandidateDDL(true));
       const indexMs = Math.round(performance.now() - indexStart);
@@ -180,9 +209,16 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       const phases = ingress.summarize(results.stamps);
-      console.log('Independent writer:', JSON.stringify(results.independent));
+      if (seed === 'aligned') {
+        // All 302 actual HTTP saves must now have advanced past the seed.
+        const newer = await sql.query(`SELECT COUNT(*)::int AS count, MAX(rev) AS latest
+          FROM entities WHERE collection='tasks' AND deleted=0 AND id LIKE 'search-save-%' AND rev > $1`, [seedRevision]);
+        expect(newer.rows[0].count).toBe(expectedSaveIds.length + expectedDiagnostic.length);
+        expect(Number(newer.rows[0].latest)).toBeLessThanOrEqual(db.currentRev());
+      }
+      console.log('Independent writer:', JSON.stringify({ seed, ...results.independent }));
       console.log('Indexed search rehearsal:', JSON.stringify({
-        phases,
+        seed, seedRevision, phases,
         actors: actors.length, stations: stations.length, tasks: fixtureSize, indexMs, indexBytes,
         control, baseline, candidate, writeOverhead, warmUpMs, measuredMs, resources, indexPlan,
         verifiedSavedRows: saved.rowCount, gate,
@@ -223,7 +259,7 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       // The main trial keeps the index present for all arms. Isolate maintenance
       // after the original gate, identity and rollover measurements are complete.
       const maintenance = await compareIndexWrites(sql, indexed.baseUrl, writer);
-      console.log('Isolated index maintenance:', JSON.stringify(maintenance));
+      console.log('Isolated index maintenance:', JSON.stringify({ seed, ...maintenance }));
       if (process.env.MADAR_SEARCH_ENFORCE_BUDGET === '1') {
         expect(rounds).toBe(60);
         expect(gate).toBe(true);
@@ -234,6 +270,4 @@ it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1')(
       if (db.postgresSchema) await sql.query(`DROP SCHEMA IF EXISTS "${db.postgresSchema}" CASCADE`).catch(() => {});
       await sql.end();
     }
-  },
-  Math.min(900_000, Math.max(360_000, fixtureSize / 10_000 * rounds * 9_000)),
-);
+}
