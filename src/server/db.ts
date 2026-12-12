@@ -1373,6 +1373,25 @@ export class NewsroomDatabase {
 
   private writeEntity(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     const now = new Date().toISOString();
+    // The outer transaction already holds the revision row lock. Allocate the
+    // revision, persist the row and return its canonical database version in
+    // one round trip, including when reviving a tombstone.
+    if (this.db instanceof PostgresDatabase && (collection === 'tasks' || collection === 'auditLogs')) {
+      const { rows } = this.db.query<RawEntityRow>(`
+        WITH revision AS (
+          UPDATE meta SET value = (value::bigint + 1)::text WHERE key = 'rev'
+          RETURNING value::bigint AS rev
+        )
+        INSERT INTO entities AS stored (collection, id, data, position, version, rev, deleted, created_at, updated_at, updated_by)
+          SELECT $1, $2, $3, $4, 1, revision.rev, 0, $5, $5, $6 FROM revision
+          ON CONFLICT (collection, id) DO UPDATE SET
+            data = excluded.data, position = excluded.position, version = stored.version + 1,
+            rev = excluded.rev, deleted = 0, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+          RETURNING collection, id, data, position, version, rev, deleted
+      `, [collection, id, JSON.stringify(data), position, now, userId]);
+      if (!rows[0]) throw new Error('Missing database revision');
+      return this.decodeEntityRow(rows[0]);
+    }
     const rev = this.nextRev();
     const json = JSON.stringify(data);
     const existing = this.db.prepare('SELECT version FROM entities WHERE collection = ? AND id = ?').get(collection, id) as

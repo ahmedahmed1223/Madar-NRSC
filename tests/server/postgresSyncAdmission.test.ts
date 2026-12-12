@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { expect, it, vi } from 'vitest';
+import { PostgresDatabase } from '../../src/server/postgres/driver';
 import { changeBus } from '../../src/server/sync';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -63,4 +64,39 @@ pgTest('reads role order, live user and settings together and reauthorizes a pen
     expect(reply.body.results[0]).toMatchObject({ ok:false, code:'FORBIDDEN' });
     expect(db.getRow('tasks','sync-revoked')).toBeNull();
   } finally { close(); }
+});
+
+pgTest('writes each task and audit row with its revision in one statement under the existing lock', async () => {
+  const { db, close } = await createTestServer();
+  const statements = vi.spyOn(PostgresDatabase.prototype, 'query');
+  try {
+    for (const c of ['tasks', 'auditLogs'] as const) {
+      const id = 'atomic-' + c;
+      const start = db.currentRev();
+      const row = db.transaction(() => {
+        statements.mockClear();
+        const written = db.writeRow(c, id, { id, title: 'إنشاء' }, 1, null);
+        expect(statements).toHaveBeenCalledTimes(1);
+        return written;
+      });
+      expect(row).toEqual(db.getRow(c, id));
+      expect(row.v).toBe(1);
+      const edited = db.writeRow(c, id, { id, title: 'تعديل' }, 2, 'writer');
+      expect(edited).toEqual(db.getRow(c, id));
+      expect(edited.v).toBe(2);
+      db.deleteRow(c, id, 'writer');
+      const restored = db.writeRow(c, id, { id, title: 'إعادة' }, 3, 'writer');
+      expect(restored).toEqual(db.getRow(c, id));
+      expect(restored.v).toBe(4);
+      expect(() => db.transaction(() => {
+        db.writeRow(c, id, { id, title: 'تراجع' }, 4, null);
+        throw new Error('rollback');
+      })).toThrow('rollback');
+      expect(db.currentRev()).toBe(start + 4);
+      expect(db.getRow(c, id)).toEqual(restored);
+    }
+  } finally {
+    statements.mockRestore();
+    close();
+  }
 });
