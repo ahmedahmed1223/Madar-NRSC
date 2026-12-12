@@ -14,6 +14,7 @@ import { AiWorkspaceMemory } from './AiWorkspaceMemory';
 import { AiWorkspaceSharedMemory } from './AiWorkspaceSharedMemory';
 import { AiWorkspaceProjectReferences } from './AiWorkspaceProjectReferences';
 import { AiWorkspaceProjects } from './AiWorkspaceProjects';
+import { AiWorkspaceTranscriptSearch } from './AiWorkspaceTranscriptSearch';
 import { EvidenceSearchPanel } from '../preparation/evidence/EvidenceSearchPanel';
 import type { StudioEvidenceHit, StudioEvidenceWorkspace } from '../../shared/studioEvidence';
 import { AiWorkspaceDock, type AiWorkspaceArea, type AiWorkspaceMessage, type AiWorkspacePresentation } from './AiWorkspaceDock';
@@ -385,6 +386,8 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
           </label>}
           {canOpenArchive && <button type="button" className="mb-3 min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700"
             onClick={() => { onNavigate('/media-archive'); setPresentation('quick'); }}>فتح أرشيف الوسائط</button>}
+          {canOpenArchive && <AiWorkspaceTranscriptSearch userId={userId} entry={entryScope}
+            onOpen={path => { onNavigate(path); setPresentation('quick'); }} />}
           {(canOpenNewsroom || canOpenProgrammes) && <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
             readOnly={!enabled || !thread || isTemporary} showArchive={canOpenArchive} publishedOnly selectedEvidence={evidence}
             onSelectionChange={items => { if (thread && enabled && !isTemporary) setEvidenceSelection({ threadId: thread.id, items: items.slice(-6) }); }}

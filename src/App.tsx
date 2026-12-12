@@ -1640,7 +1640,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             </div>}
             {activeNav === 'media-archive' && <div className="space-y-4">
               <MediaNavigation active="media-archive" user={currentUser} />
-              <ArchivePage key={currentUser.id} />
+              <ArchivePage key={currentUser.id + ':' + (focusId ?? '')} address={focusId} onClose={() => setFocusId(null)} />
             </div>}
             {activeNav === 'media-projects' && <div className="space-y-4">
               <MediaNavigation active="media-projects" user={currentUser} />

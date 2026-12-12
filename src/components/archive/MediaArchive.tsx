@@ -6,6 +6,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
 import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { parseTranscriptCue, transcriptTimecode } from './archiveTranscriptCue';
 import { ArchiveFocusLink } from './ArchiveFocusLink';
 import { ArchiveAchievements } from './ArchiveAchievements';
 import { ArchiveAssistantSource } from './ArchiveAssistantSource';
@@ -39,15 +40,6 @@ interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
-
-function transcriptTimecode(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const milliseconds = ms % 1000;
-  const pair = (value: number) => String(value).padStart(2, '0');
-  const hours = Math.floor(minutes / 60);
-  return `${hours ? pair(hours) + ':' : ''}${pair(minutes % 60)}:${pair(seconds % 60)}${milliseconds ? '.' + String(milliseconds).padStart(3, '0') : ''}`;
-}
 
 function isPlayableArchiveStream(item: ArchiveMedia, title: string): boolean {
   const kind = archiveMediaKind(item, title);
@@ -546,7 +538,9 @@ function useArchive() {
   return { caps, notice, retry: () => { setNotice(''); setRetry(value => value + 1); } };
 }
 
-function AchievementPreview({ id, binding, onClose }: { id: string; binding: string; onClose: () => void }) {
+function BoundPreview({ id, binding, onClose, startMs = null }: {
+  id: string; binding: string; onClose: () => void; startMs?: number | null;
+}) {
   const [material, setMaterial] = useState<Material | null>(null);
   const [notice, setNotice] = useState('');
   const basePath = '/materials/' + encoded(id);
@@ -560,11 +554,15 @@ function AchievementPreview({ id, binding, onClose }: { id: string; binding: str
     }).catch(error => { if (!controller.signal.aborted) setNotice(message(error)); });
     return () => controller.abort();
   }, [basePath, bound, id]);
-  return <section aria-label="معاينة مادة من سجل الإنجاز" className="space-y-2 rounded border border-slate-200 p-2">
-    <button type="button" className={button} onClick={onClose}>إغلاق معاينة الإنجاز</button>
+  return <section aria-label={startMs === null ? 'معاينة مادة من سجل الإنجاز' : 'معاينة مرجع التفريغ'} className="space-y-2 rounded border border-slate-200 p-2">
+    <button type="button" className={button} onClick={onClose}>{startMs === null ? 'إغلاق معاينة الإنجاز' : 'العودة إلى الأرشيف'}</button>
+    {startMs !== null && material && <header>
+      <h2 className="font-bold wrap-anywhere" dir="auto">{material.title}</h2>
+      <p className="text-sm text-slate-700">مشهد · موضع التفريغ <bdi>{transcriptTimecode(startMs)}</bdi></p>
+    </header>}
     {notice ? <p role="alert">{notice}</p> : !material ? <p role="status">جارٍ تجهيز المعاينة…</p>
-      : material.canPlay && isPlayableArchiveStream(material, material.title) ? <ClipPlayer
-        item={{ ...material, id, startMs: null, endMs: null, streamPath: basePath + '/stream' + bound }} />
+      : material.canPlay === true && isPlayableArchiveStream(material, material.title) ? <ClipPlayer
+        item={{ ...material, id, startMs, endMs: null, streamPath: basePath + '/stream' + bound }} />
       : <p>لا يتوفر تشغيل لهذه المادة.</p>}
   </section>;
 }
@@ -579,11 +577,22 @@ export function ArchiveEditorialBrowser(editorial: EditorialPreview) {
   return caps ? <p>الأرشيف غير متاح لهذا الحساب.</p> : <p role="status">جارٍ الاتصال بالأرشيف…</p>;
 }
 
-export function ArchivePage() {
+export function ArchivePage({ address, onClose }: { address?: string | null; onClose: () => void }) {
   const { caps, notice, retry } = useArchive();
+  if (caps?.enabled && address) {
+    const cue = parseTranscriptCue(address);
+    if (!cue || cue.binding !== caps.binding || !caps.play || !caps.transcript) {
+      return <section className="space-y-2">
+        <p role="alert">{!cue ? 'رابط المقطع غير صالح.' : cue.binding !== caps.binding
+          ? 'تغيّر ربط الأرشيف. ابحث عن المادة مجددًا.' : 'يتطلب فتح المقطع صلاحية التفريغ والتشغيل.'}</p>
+        <button type="button" className={button} onClick={onClose}>العودة إلى الأرشيف</button>
+      </section>;
+    }
+    return <BoundPreview key={address} {...cue} onClose={onClose} />;
+  }
   if (caps?.enabled) return <Browser caps={caps} overview={
     <ArchiveAchievements key={apiService.getCurrentUser().id + ':' + caps.binding} supported={caps.archiveAchievements === true}
-      renderPreview={caps.play && caps.binding ? (row, onClose) => <AchievementPreview key={row.materialId}
+      renderPreview={caps.play && caps.binding ? (row, onClose) => <BoundPreview key={row.materialId}
         id={row.materialId} binding={caps.binding!} onClose={onClose} /> : undefined} />
   } />;
   return <div className="space-y-3">
