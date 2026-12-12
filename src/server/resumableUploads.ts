@@ -152,8 +152,10 @@ export function createResumableUploadRouter(
   function ownedStage(req: Request, verifyDestination = true) {
     const stage = loadStage(routeId(req));
     if (!stage || stage.owner !== requestOwner(req)) throw new UploadError(404, 'جلسة الرفع غير متاحة');
-    checkStation(req, stage);
+    // Keep the existing 409 for an automatic folder whose station changed.
+    // A still-authorized destination must also pass the origin station check.
     if (verifyDestination) authorizeDestination(req, stage.destination);
+    checkStation(req, stage);
     return stage;
   }
 
@@ -200,11 +202,11 @@ export function createResumableUploadRouter(
       }
       const previous = loadStage(fieldId);
       if (previous) {
-        checkStation(req, previous);
         if (previous.owner !== requestOwner(req) || previous.size !== size || previous.mimeType !== mimeType || previous.originalName !== originalName) {
           throw new UploadError(409, 'اختر الملف الأصلي المرتبط بهذه العملية');
         }
         if (!sameDestination(previous.destination)) throw new UploadError(409, 'تغيّرت وجهة هذا الرفع الميداني');
+        checkStation(req, previous);
         res.json({ data: { id: fieldId, offset: previous.offset, chunkBytes: CHUNK_BYTES, completed: previous.completed } });
         return;
       }
