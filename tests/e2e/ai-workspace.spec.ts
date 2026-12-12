@@ -39,7 +39,13 @@ test('keeps private drafts through presentation changes and navigation while lea
     await dock.getByRole('button', { name: 'ملء الشاشة', exact: true }).click();
     await expect(input).toHaveValue(draft);
     await dock.getByTitle('تصغير', { exact: true }).click();
+    // Wait for the lazy news page itself, not just the persistent assistant.
+    // A reload while WebKit starts this fetch can abort the navigation's first read.
+    const pageFilters = editor.page.waitForResponse(r => r.url().endsWith('/api/v1/saved-news-filters') && r.request().method() === 'GET');
     await openNav(editor.page, 'الأخبار');
+    const filters = await pageFilters;
+    expect(filters.status()).toBe(200);
+    await filters.finished();
     await launcher(editor).click();
     await expect(input).toHaveValue(draft);
     await dock.getByRole('button', { name: 'حفظ المسودة', exact: true }).click();

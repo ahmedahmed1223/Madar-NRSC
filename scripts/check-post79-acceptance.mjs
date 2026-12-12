@@ -9,6 +9,16 @@ export const matrix = read('docs/releases/post-7.9-acceptance.md');
 
 // The tag and the later merge have different CI results, despite the same package version.
 const baselines = new Map([
+  ['تجميع 177', {
+    release: null,
+    commit: '1a5470406eaa5541fe6710904a4c82d97a65352d',
+    runs: { ci: 48983675087, database: 48983675096, browser: 48983675111, search: 48983675168 },
+  }],
+  ['قياس 167', {
+    release: null,
+    commit: '28c0866b7aed2505311c7b1bbeda80d78a9c58df',
+    runs: { search: 48981204209 },
+  }],
   ['7.9', {
     release: 'v7.9.0',
     commit: 'e2c081e513a18ba246e1c0d8cacf2b31f22d9d35',

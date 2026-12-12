@@ -15,13 +15,14 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
   await expect(dialog.getByLabel('اسم الفلتر', { exact: true })).toHaveAttribute('maxlength', '80');
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
+    await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(scheme === 'dark');
     const colors = await dialog.getByRole('button', { name: 'حفظ', exact: true }).evaluate(button => {
       const style = getComputedStyle(button);
       return { foreground: style.color, background: style.backgroundColor };
     });
     expect(colors.foreground).not.toBe(colors.background);
     await page.addScriptTag({ content: axeSource });
-    const violations = await page.evaluate(async () => (await (window as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((v: any) => `${v.id}: ${v.nodes.map((n: any) => n.target.join(' ')).join(', ')}`));
+    const violations = await page.evaluate(async () => (await (window as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((v: any) => `${v.id}: ${v.nodes.map((n: any) => n.target.join(' ') + ': ' + n.failureSummary).join(', ')}`));
     expect(violations).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/saved-filters-${width}-${scheme}.png` });
@@ -95,7 +96,8 @@ test('stale filter edits cannot overwrite another session and missing references
 });
 
 test('a failed filter save keeps its draft and offline mutations are disabled', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  // Intercept the actual write before the service worker can forward it.
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
   await openNav(page, 'الأخبار');
   await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
