@@ -65,6 +65,32 @@ it.each(Object.keys(cases) as (keyof typeof cases)[])('streams %s, decoding spli
   }
 });
 
+it('keeps OpenRouter routing fixed and accounts for the reported final cost exactly once', async () => {
+  const fake = fixture([...compatible.slice(0, 2), {
+    choices: [], usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10, cost: 0.00002 },
+  }, '[DONE]']);
+  const chat = input();
+  await streamWorkspaceProvider({ provider: 'openrouter', ...chat }, 'test-only-credential');
+  expect(fake).toHaveBeenCalledTimes(1);
+  const [url, options] = fake.mock.calls[0];
+  expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+  expect(JSON.parse(String(options.body))).toMatchObject({
+    model: chat.model, stream: true, stream_options: { include_usage: true },
+    provider: { allow_fallbacks: false, require_parameters: true },
+  });
+  expect(chat.observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    usage: { input: 8, output: 2, total: 10 }, cost: { kind: 'actual', amount: '0.00002', currency: 'USD' },
+  }));
+});
+
+it('keeps missing OpenRouter usage unknown without inventing a zero cost or sending another request', async () => {
+  const fake = fixture([...compatible.slice(0, 2), '[DONE]']);
+  const chat = input();
+  await streamWorkspaceProvider({ provider: 'openrouter', ...chat }, 'test-only-credential');
+  expect(fake).toHaveBeenCalledTimes(1);
+  expect(chat.observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ usage: {}, cost: { kind: 'unknown' } }));
+});
+
 it('rejects incomplete streams, split credential echoes and aborted requests without retry', async () => {
   const chat = input();
   const start = () => streamWorkspaceProvider({ provider: 'openai', ...chat }, 'fixture-key');

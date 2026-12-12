@@ -1,0 +1,109 @@
+import { expect, test, type Page } from '@playwright/test';
+import { signIn } from './helpers';
+
+test('one account keeps two independent named Studio displays across reloads without output writes', async ({ browser }) => {
+  const { page: central, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const secondary = await central.context().newPage();
+  await central.setViewportSize({ width: 1440, height: 900 });
+  await secondary.setViewportSize({ width: 390, height: 844 });
+  const mutations: string[] = [];
+  const secondaryErrors: string[] = [];
+  secondary.on('pageerror', error => secondaryErrors.push(error.message));
+  for (const page of [central, secondary]) page.on('request', request => {
+    if (request.method() !== 'GET' && /\/(?:data\/sync|on-air|onair|cg|air-offline)\b/.test(new URL(request.url()).pathname)) {
+      mutations.push(request.url());
+    }
+  });
+  const chooser = (page: Page) => page.getByRole('combobox', { name: 'ملف عرض هذه النافذة', exact: true });
+  const reader = (page: Page) => page.getByLabel('قراءة نص المذيع', { exact: true });
+  const mode = (page: Page, name: 'نص المذيع' | 'تشغيلي') => page.getByRole('radio', { name, exact: true });
+  const measured = (page: Page, size: string) => expect(reader(page)).toHaveCSS('font-size', size);
+  try {
+    for (const page of [central, secondary]) {
+      await page.goto('/studio-screen/ep-101');
+      await expect(page.getByTestId('studio-wall')).toContainText('خارج الهواء');
+      await expect(chooser(page)).toHaveValue('');
+      await expect(mode(page, 'نص المذيع')).toBeChecked();
+      await measured(page, '32px');
+    }
+
+    await chooser(central).selectOption('central');
+    await chooser(secondary).selectOption('secondary');
+    await mode(secondary, 'تشغيلي').check();
+    await central.getByRole('button', { name: 'تكبير نص المذيع', exact: true }).press('Enter');
+    await measured(central, '40px');
+    await expect(reader(secondary)).toHaveCount(0);
+    await central.reload();
+    await secondary.reload();
+    await expect(chooser(central)).toHaveValue('central');
+    await expect(chooser(secondary)).toHaveValue('secondary');
+    await measured(central, '40px');
+    await expect(mode(secondary, 'تشغيلي')).toBeChecked();
+
+    await secondary.getByRole('button', { name: 'اتباع وضع العرض الافتراضي', exact: true }).click();
+    await expect(mode(secondary, 'نص المذيع')).toBeChecked();
+    await measured(secondary, '32px');
+    await secondary.getByRole('button', { name: 'تصغير نص المذيع', exact: true }).click();
+    await secondary.reload();
+    await expect(chooser(secondary)).toHaveValue('secondary');
+    await measured(secondary, '28px');
+    await measured(central, '40px');
+
+    await chooser(central).selectOption('');
+    await measured(central, '32px');
+    await chooser(central).selectOption('central');
+    await measured(central, '40px');
+    for (const page of [central, secondary]) {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+      expect(await chooser(page).evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    }
+    await central.screenshot({ path: test.info().outputPath('studio-profile-1440.png') });
+    const episodePicker = secondary.getByRole('combobox', { name: 'الحلقة', exact: true });
+    expect(await episodePicker.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(240);
+    await secondary.screenshot({ path: test.info().outputPath('studio-profile-390.png') });
+    // A browser denying writes must preserve subsequent local edits in this window.
+    await central.evaluate(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage && key.startsWith('nrcs-studio-display-v1:')) throw new DOMException('blocked for test', 'QuotaExceededError');
+        setItem.call(this, key, value);
+      };
+    });
+    await central.getByRole('button', { name: 'تكبير نص المذيع', exact: true }).click();
+    await expect(central.getByRole('status').filter({ hasText: 'تعذّر حفظ إعداد العرض' })).toBeVisible();
+    await mode(central, 'تشغيلي').check();
+    await mode(central, 'نص المذيع').check();
+    await measured(central, '48px');
+    await measured(secondary, '28px');
+    // A replacement-database response runs the real scope transition without replacing either document.
+    await chooser(central).selectOption('');
+    await mode(central, 'تشغيلي').check();
+    await chooser(secondary).selectOption('');
+    await secondary.getByRole('button', { name: 'تكبير نص المذيع', exact: true }).click();
+    await measured(secondary, '40px');
+    for (const page of [central, secondary]) {
+      const wall = await page.getByTestId('studio-wall').elementHandle();
+      await page.route(/\/api\/v1\/data(?:\/changes\?.*)?$/, async route => {
+        const original = await route.fetch();
+        const json = await original.json();
+        await route.fulfill({ response: original, json: { ...json, dbId: 'studio-replacement-db-fixture' } });
+      });
+      const refreshed = page.waitForResponse(async response => response.url().endsWith('/api/v1/data') &&
+        response.ok() && (await response.json()).dbId === 'studio-replacement-db-fixture');
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await refreshed;
+      await expect(chooser(page)).toBeEnabled();
+      await expect(chooser(page)).toHaveValue('');
+      await expect(mode(page, 'نص المذيع')).toBeChecked();
+      await measured(page, '32px');
+      expect(await wall?.evaluate(element => element.isConnected)).toBe(true);
+    }
+    await chooser(central).selectOption('central');
+    await chooser(secondary).selectOption('secondary');
+    await measured(central, '32px');
+    await measured(secondary, '32px');
+    expect(mutations).toEqual([]);
+    expect([...errors, ...secondaryErrors]).toEqual([]);
+  } finally { await central.context().close(); }
+});

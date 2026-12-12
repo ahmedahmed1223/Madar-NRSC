@@ -1,5 +1,5 @@
 import { guestKey, guestRoleName, questionKindName, segmentGuests, segmentQuestions } from '../shared/episodePlan';
-import { airDisplayDefault, type AirDisplayMode } from '../shared/airDisplay';
+import { airDisplayDefault, DEFAULT_AIR_TEXT_SIZE, type AirDisplayMode } from '../shared/airDisplay';
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
 import React, { useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import { appLocale } from '../shared/dateFormat';
 import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner } from '../components/onair/StudioTimers';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
+import { STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
 
 interface StudioScreenViewProps {
   currentUser: User;
@@ -27,9 +28,15 @@ const lowerThirdsFromStory = (seg: any): string[] => (seg?.graphics || []).flatM
 export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser, selectedShowId, onSelectShow }) => {
   useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'settings']);
   const connected = useAirConnection();
-  const [displayOverride, setDisplayOverride] = useState<AirDisplayMode | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const displayMode = displayOverride || airDisplayDefault(apiService.getSettings(), 'studio');
+  const profile = useStudioDisplayProfile(currentUser.id);
+  const [displayOverride, setDisplayOverride] = useState<{ scope: string; mode: AirDisplayMode | null }>(
+    () => ({ scope: profile.presentationKey, mode: null }),
+  );
+  const samePresentationScope = displayOverride.scope === profile.presentationKey;
+  if (!samePresentationScope) setDisplayOverride({ scope: profile.presentationKey, mode: null });
+  const defaultMode = airDisplayDefault(apiService.getSettings(), 'studio');
+  const displayMode = (profile.id ? profile.preferences.mode : samePresentationScope ? displayOverride.mode : null) ?? defaultMode;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -81,8 +88,8 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+      <div className="flex flex-wrap items-end justify-between gap-2 sm:items-center">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
           <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
             {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
             {shows
@@ -105,17 +112,35 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
             </button>
           )}
         </div>
+        <label className="grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm">
+          ملف عرض هذه النافذة
+          <select value={profile.id} disabled={!profile.available} onChange={event => profile.select(event.target.value)}
+            className="min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm">
+            <option value="">بلا ملف · عرض مؤقت</option>
+            {STUDIO_DISPLAY_PROFILES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
         <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-blue-700 text-xs font-bold">
           {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
           {isFullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
         </button>
       </div>
 
+      {profile.warning && <p role="status" className="text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
       <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-black text-white rounded-2xl min-h-[70vh] p-6 sm:p-10 flex flex-col gap-6 overflow-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <AirSourceStatus connected={connected} />
-            <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+            <AirDisplayControls mode={displayMode} onChange={mode => {
+              if (profile.id) profile.update({ mode });
+              else setDisplayOverride({ scope: profile.presentationKey, mode });
+            }} />
+            {profile.id && (profile.preferences.mode ? (
+              <button type="button" onClick={() => profile.update({ mode: undefined })}
+                className="min-h-11 rounded-lg border border-slate-600 px-3 text-sm font-semibold text-white hover:bg-slate-800">
+                اتباع وضع العرض الافتراضي
+              </button>
+            ) : <span className="text-sm text-slate-300">يتبع وضع العرض الافتراضي</span>)}
             <PresenterInstructionSound user={currentUser} />
           </div>
           {isFullscreen && (
@@ -162,7 +187,9 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           <StudioProgrammeTimers episode={episode} state={state} />
         </div>
 
-        {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel segmentId={seg?.id || episode?.rundown?.[0]?.id} script={seg ? seg.scriptText : episode?.rundown?.[0]?.scriptText} live={state?.status === 'LIVE'} />}
+        {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel key={profile.presentationKey} segmentId={seg?.id || episode?.rundown?.[0]?.id} script={seg ? seg.scriptText : episode?.rundown?.[0]?.scriptText} live={state?.status === 'LIVE'}
+          {...(profile.id ? { fontSize: profile.preferences.fontSize ?? DEFAULT_AIR_TEXT_SIZE,
+            onFontSizeChange: fontSize => profile.update({ fontSize }) } : {})} />}
         {questions.length > 0 && (
           <div className="border-t-2 border-slate-700 pt-4 space-y-2" aria-label="أسئلة الفقرة">
             {questions.map((q: any) => (
