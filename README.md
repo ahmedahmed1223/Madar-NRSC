@@ -117,6 +117,11 @@ NODE_ENV=production ADMIN_EMAIL=... ADMIN_PASSWORD=... npm start
 | `npm run lint` | فحص الأنواع (TypeScript) |
 | `npm run check` | الفحص + الاختبارات + البناء (كما في CI) |
 
+## المساهمة والإبلاغ
+
+- قدّم [طلب دمج](https://github.com/ahmedahmed1223/Madar-NRSC/pulls) محدد النطاق مع خطوات التحقق وبيانات اختبار مصطنعة.
+- اذكر الإصدار والمتصفح وخطوات إعادة المشكلة في [البلاغ العام](https://github.com/ahmedahmed1223/Madar-NRSC/issues) بعد حذف بيانات الأشخاص والمحطات. أبلغ مسؤول المستودع بالثغرات عبر قناة خاصة.
+
 ## الأمان باختصار
 
 - دخول بكلمة مرور (scrypt) وجلسات httpOnly؛ يُخزَّن في قاعدة البيانات تجزئة رمز الجلسة فقط.
