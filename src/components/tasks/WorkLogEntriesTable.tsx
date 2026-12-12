@@ -1,8 +1,9 @@
+import { SearchableSelect } from '../common/SearchableSelect';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { confirmDialog } from '../../services/dialogs';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
@@ -88,6 +89,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const [status, setStatus] = useState<Status | ''>('');
   const [photographyOnly, setPhotographyOnly] = useState(false);
   const [ownReview, setOwnReview] = useState(false);
+  const groupFilterId = useId();
   const [groupsFilter, setGroupsFilter] = useState(emptyGroups);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<WorkLogSort>('recent');
@@ -260,13 +262,22 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
               ['departmentId', 'القسم', 'كل الأقسام', groups.departments],
               ['employeeId', 'الموظف', 'كل الموظفين', groups.employees],
               ['stationId', 'المحطة', 'كل المحطات', groups.stations],
-            ] as const).map(([key, label, placeholder, options]) => <label key={key} className="grid min-w-0 gap-1 text-xs font-semibold">
-              {label}<select className={control} value={groupsFilter[key]}
-                onChange={event => { setGroupsFilter(current => ({ ...current, [key]: event.target.value })); setPage(1); }}>
-                <option value="">{placeholder}</option>
-                {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-              </select>
-            </label>)}
+            ] as const).map(([key, label, placeholder, options]) => {
+              const change = (value: string) => { setGroupsFilter(current => ({ ...current, [key]: value })); setPage(1); };
+              const className = 'grid min-w-0 content-start gap-1 text-xs font-semibold';
+              if (key === 'stationId') return <label key={key} className={className}>
+                {label}<select className={control} value={groupsFilter[key]} onChange={event => change(event.target.value)}>
+                  <option value="">{placeholder}</option>
+                  {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                </select>
+              </label>;
+              const id = groupFilterId + '-' + key;
+              return <div key={key} className={className}>
+                <label htmlFor={id}>{label}</label>
+                <SearchableSelect id={id} label={label} className={control} value={groupsFilter[key]} onChange={change}
+                  options={[{ value: '', label: placeholder, fixed: true }, ...options.map(option => ({ value: option.id, label: option.name }))]} />
+              </div>;
+            })}
           </div>}
           <WorkLogTimeFields control={control} values={time} onChange={next => { setTime(next); setPage(1); }} />
           {hasPhotography && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
