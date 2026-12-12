@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { simulateTaskAutomation, taskAutomationRuleSchema } from '../shared/automationSimulation';
+import { simulateTaskAutomation, taskAutomationDraftRuleSchema } from '../shared/automationSimulation';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
@@ -9,7 +9,7 @@ import type { SyncService } from './sync';
 
 const previewRequest = z.strictObject({
   taskId: z.string().regex(ENTITY_ID_PATTERN),
-  rule: taskAutomationRuleSchema,
+  rule: taskAutomationDraftRuleSchema,
 });
 
 /** Refresh the actor and retain the request's station and department within the preview read transaction. */

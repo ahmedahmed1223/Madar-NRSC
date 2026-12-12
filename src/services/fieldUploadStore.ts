@@ -1,7 +1,7 @@
 import type { MediaStoragePlace } from '../shared/storage';
 import type { ResumableMediaSource, UploadedFile, UploadStorageChoice } from './mediaUpload';
 
-export type FieldScope = { userId: string; dbId: string };
+export type FieldScope = { userId: string; dbId: string; stationId?: string | null };
 export type FieldUploadContext = { kind: 'news' | 'task'; id: string; title: string };
 export type FieldUploadState = 'needs-file' | 'waiting' | 'paused' | 'error' | 'done' | 'cancelled';
 
@@ -79,7 +79,9 @@ const aad = (entry: FieldUpload, index: number) => new TextEncoder().encode(chun
 export function listFieldUploads(scope: FieldScope) {
   return transact<FieldUpload[]>(['entries'], 'readonly', (tx, finish) => {
     const request = tx.objectStore('entries').getAll(prefixRange(prefix(scope)));
-    request.onsuccess = () => finish(request.result as FieldUpload[]);
+    // Keep existing IndexedDB keys because they also authenticate encrypted chunks.
+    request.onsuccess = () => finish((request.result as FieldUpload[]).filter(row =>
+      row.stationId === undefined || row.stationId === scope.stationId));
   });
 }
 

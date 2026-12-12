@@ -247,7 +247,9 @@ it('refuses to redirect an automatic field upload when its operator changes stat
     const before = fixture.transfers.length;
     await operator.get(url + '/' + id).expect(200);
     await operator.post(uploads).set(fieldHeaders).send(plan).expect(409);
+    await operator.get(path).set(fieldHeaders).expect(409);
     await operator.post(path + '/complete').set(fieldHeaders).expect(409);
+    await operator.delete(path).set(fieldHeaders).expect(404);
     expect(fixture.transfers.slice(before).map(args => args[0])).toEqual(['lsjson']);
   } finally {
     server.db.writeRow('users', owner.id, owner.d, owner.p, null);

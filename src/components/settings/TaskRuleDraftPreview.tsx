@@ -6,33 +6,25 @@ import { ApiError, apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
 import { confirmRuleDraftScope, requireRuleDraftScope, ruleDraftHeaders, taskRuleDraftEndpoint as endpoint } from '../../services/taskRuleDraftScope';
 import type { TaskRuleDraftScope } from '../../shared/taskRuleDraftScope';
-import type { TaskAutomationPreview, taskAutomationRuleSchema } from '../../shared/automationSimulation';
+import type { RehearsalDecision, RehearsalProgress, TaskAutomationPreview, taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
 
 import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
 import { TaskAutomationPublicationPanel } from './TaskAutomationPublicationPanel';
-import { TaskAutomationRuleDisplay } from './TaskAutomationRuleDisplay';
+import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
 
-type Rule = z.infer<typeof taskAutomationRuleSchema>;
+type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
 type DraftSummary = { draftId: string; event: Rule['event']; revision: number; updatedAt: string };
 type SavedVersion = { revision: number; createdAt: string; rule: Rule; operation: 'save' | 'restore'; fromRevision?: number };
 type Restoration = { expectedRevision: number; fromRevision: number; requestId: string };
 const title = 'معاينة مسودات قواعد المهام';
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900';
-const actionLabel: Record<Rule['actions'][number], string> = {
-  assignee_reminder: 'تذكير المكلّف',
-  department_escalation: 'رفع تنبيه إلى القسم',
-};
-const eventLabel: Record<Rule['event'], string> = {
-  'task.deadline_passed': 'تجاوز موعد المهمة',
-  'task.blocked': 'تعطّل المهمة',
-};
-const statusLabel = { TODO: 'جديدة', IN_PROGRESS: 'قيد التنفيذ', IN_REVIEW: 'قيد المراجعة', BLOCKED: 'متعثّرة' };
 const blockedText: Record<Extract<TaskAutomationPreview, { status: 'blocked' }>['reason'], string> = {
   forbidden: 'هذه المهمة غير متاحة للمعاينة.',
   invalid_rule: 'تعذّر قراءة هذه النسخة من القاعدة.',
   invalid_event: 'تعذّر التحقق من وقت المعاينة.',
   event_mismatch: 'الحدث لا يطابق القاعدة.',
   task_closed: 'المهمة مغلقة.',
+  task_not_in_review: 'المهمة ليست قيد المراجعة.',
   task_not_blocked: 'المهمة ليست متعثّرة.',
   deadline_unavailable: 'لا يوجد موعد تسليم صالح لهذه المهمة.',
   deadline_not_reached: 'لم يحِن موعد تسليم المهمة بعد.',
@@ -77,6 +69,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
   const [revision, setRevision] = useState(0);
   const [taskId, setTaskId] = useState('');
   const [preview, setPreview] = useState<TaskAutomationPreview>();
+  const [progress, setProgress] = useState<RehearsalProgress>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
@@ -94,7 +87,9 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
   const latest = versions?.[0];
   const selected = versions?.find(version => version.revision === revision);
   const taskAvailable = tasks.some(task => task.id === taskId);
-  const locked = pending || compareOpen;
+  const [editing, setEditing] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const locked = pending || compareOpen || editing;
   useEffect(() => () => {
     restoreController.current?.abort();
     previewController.current?.abort();
@@ -229,7 +224,8 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     }
   }
 
-  const simulate = async () => {
+  const simulate = async (decision?: RehearsalDecision) => {
+    if (decision && (!progress || !preview || locked || reviewing)) return;
     if (!scope || !selected || !taskAvailable || previewController.current || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
     const control = new AbortController();
     previewController.current = control;
@@ -237,18 +233,23 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     setPreview(undefined);
     setError('');
     try {
-      const reply = await apiFetch<{ mode: 'preview'; executionEnabled: false; draftId: string; revision: number; taskId: string; result: TaskAutomationPreview; scope: unknown }>(
-        endpoint + '/' + encodeURIComponent(draftId) + '/preview',
-        { method: 'POST', json: { taskId, revision }, signal: control.signal, headers: ruleDraftHeaders(scope) },
+      const reply = await apiFetch<{ mode: 'preview'; executionEnabled: false; draftId: string; revision: number; taskId: string;
+        result: TaskAutomationPreview; progress?: RehearsalProgress; scope: unknown }>(
+        endpoint + '/' + encodeURIComponent(draftId) + (decision ? '/rehearse' : '/preview'),
+        { method: 'POST', json: { taskId, revision, ...(decision && { cursor: progress!.cursor, decision }) },
+          signal: control.signal, headers: ruleDraftHeaders(scope) },
       );
       if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
       requireRuleDraftScope(reply.scope, scope, scope);
       if (reply.mode !== 'preview' || reply.executionEnabled !== false || reply.draftId !== draftId || reply.revision !== revision || reply.taskId !== taskId) {
         throw new Error('لم تطابق نتيجة المعاينة المهمة والإصدار المحددين.');
       }
+      setProgress(reply.progress);
       setPreview(reply.result);
     } catch (failure) {
-      if (!control.signal.aborted) handleError(failure);
+      if (control.signal.aborted) return;
+      if (decision && !(failure instanceof ApiError)) setError('تعذّر تأكيد الخطوة. أعد المعاينة للتحقق من تقدّم المحاكاة.');
+      else handleError(failure);
     } finally {
       if (previewController.current === control) previewController.current = null;
       if (!control.signal.aborted) setPending(false);
@@ -262,9 +263,10 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     </div> : denied ? <p role="alert" className="text-sm text-rose-700">لم تعد مسودات القواعد متاحة لهذا الحساب.</p> : <>
       <p className="text-sm text-slate-700">مسودات خاصة بحسابك ومحطتك الحالية. المعاينة تحاكي ما كان سيحدث بناءً على حالة المهمة الآن؛ لا تفعّل القاعدة، ولا تعدّل مهمة، ولا ترسل إشعارًا.</p>
       {!items && !error && <p role="status" className="text-sm text-slate-700">جارٍ جلب مسوداتك المحفوظة…</p>}
-        {items && scope && !locked && <TaskRuleDraftCreate scope={scope} onScopeChanged={() => handleError(new ApiError(409, '', 'DRAFT_SCOPE_CHANGED'))} onCreated={id => {
-        setDraftId(id); setVersions(undefined); setRevision(0); setPreview(undefined); setError('');
-        setListReload(count => count + 1);
+      {items && scope && !pending && !compareOpen && !reviewing && <TaskRuleDraftCreate scope={scope} open={editing} setOpen={setEditing}
+          source={latest && selected === latest ? { draftId, revision: latest.revision, rule: latest.rule } : undefined} onScopeChanged={() => handleError(new ApiError(409, '', 'DRAFT_SCOPE_CHANGED'))} onCreated={id => {
+        setDraftId(id); setPreview(undefined); setError(''); setNotice('');
+        reloadHistory();
       }} />}
       {items?.length === 0 && <p className="text-sm text-slate-700">لا توجد مسودات محفوظة لهذا الحساب والمحطة.</p>}
       {!!items?.length && <label className="grid min-w-0 gap-1 text-sm">المسودة
@@ -274,7 +276,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
         }}>
           <option value="">اختر مسودة</option>
           {items.map((item, index) => <option key={item.draftId} value={item.draftId}>
-            {index + 1}. {eventLabel[item.event]} · آخر إصدار {item.revision} · {timestamp.format(new Date(item.updatedAt))}
+            {index + 1}. {taskAutomationEventLabel(item.event)} · آخر إصدار {item.revision} · {timestamp.format(new Date(item.updatedAt))}
           </option>)}
         </select>
       </label>}
@@ -291,7 +293,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
       {selected && <>
         {!compareOpen && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><TaskAutomationRuleDisplay rule={selected.rule} /></div>}
         {latest && latest.revision !== selected.revision && <div>
-          <button ref={restoreButton} type="button" className={secondary} disabled={pending || compareOpen}
+          <button ref={restoreButton} type="button" className={secondary} disabled={locked || reviewing}
             aria-expanded={compareOpen} onClick={() => {
               setError(''); setNotice(''); setPreview(undefined); setCompareOpen(true);
             }}>استعادة هذه النسخة كمسودة جديدة</button>
@@ -323,7 +325,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
           </div>
         </section>}
         {!compareOpen && (tasks.length ? <label className="grid min-w-0 gap-1 text-sm">مهمة للمحاكاة
-          <select className={input} value={taskAvailable ? taskId : ''} disabled={pending} onChange={event => {
+          <select className={input} value={taskAvailable ? taskId : ''} disabled={locked} onChange={event => {
             setTaskId(event.target.value); setPreview(undefined); setError('');
           }}>
             <option value="">اختر من المهام المتاحة لك</option>
@@ -331,7 +333,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
           </select>
         </label> : <p className="text-sm text-slate-700">لا توجد مهمة متاحة لك للاختبار الآن.</p>)}
         {!compareOpen && <div>
-          <button type="button" onClick={() => void simulate()} disabled={pending || !taskAvailable}
+          <button type="button" onClick={() => void simulate()} disabled={locked || !taskAvailable}
             className="min-h-11 rounded-lg border border-blue-600 px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
             {pending ? 'جارٍ تشغيل المعاينة…' : 'معاينة هذا الإصدار'}
           </button>
@@ -339,13 +341,42 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
       </>}
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
-      {canManageAutomation && stationId && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId} departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined} disabled={locked} />}
-      {preview && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
+      {canManageAutomation && stationId && <TaskAutomationPublicationPanel dbId={dbId} userId={userId} stationId={stationId} departmentId={departmentId} selected={selected ? { draftId, revision: selected.revision, rule: selected.rule } : undefined} disabled={locked} onReviewChange={setReviewing} />}
+      {preview && !editing && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
         <p className="font-bold">نتيجة معاينة الإصدار {revision}</p>
         {preview.status === 'blocked' ? <p>لم تنطبق القاعدة: {blockedText[preview.reason]}
           {preview.reason === 'condition_not_met' && ' (الشرط ' + (preview.conditionIndex + 1) + ')'}</p>
-          : <ul className="list-disc ps-5">{preview.effects.map(effect => <li key={effect.kind}>{effect.kind === 'assignee_reminder'
-            ? 'كان التذكير سيُوجّه إلى المكلّف.' : 'كان التنبيه سيُرفع إلى القسم.'}</li>)}</ul>}
+          : <>
+            {preview.branch === 'then' && <p>تحققت جميع الشروط. اختير المسار الأساسي.</p>}
+            {preview.branch === 'otherwise' && preview.failedConditionIndex !== undefined &&
+              <p>اختير المسار البديل لعدم تحقق الشرط {preview.failedConditionIndex + 1}.</p>}
+            <ol className="list-decimal ps-5">{preview.effects.map((effect, index) => <li key={effect.kind}
+              aria-current={progress && progress.step === index && progress.status !== 'rejected' ? 'step' : undefined}
+              className="aria-[current=step]:font-bold">
+              {effect.kind === 'request_approval' ? 'كان سيُطلب اعتماد بشري.'
+                : effect.kind === 'assignee_reminder' ? 'كان التذكير سيُوجّه إلى المكلّف.' : 'كان التنبيه سيُرفع إلى القسم.'}
+            </li>)}</ol>
+            {progress && <div className="mt-3 grid gap-2 border-t border-slate-200 pt-3">
+              <p>تُحفظ آخر 12 تجربة في مسودتك الخاصة. الموافقة هنا تجريبية فقط.</p>
+              {(progress.status === 'completed' || progress.status === 'rejected') &&
+                <button type="button" className={secondary} disabled={locked || reviewing}
+                  onClick={() => void simulate('restart')}>إعادة المحاكاة من البداية</button>}
+              {progress.status === 'completed' ? <p className="font-bold">اكتملت المحاكاة.</p>
+                : progress.status === 'rejected' ? <p className="font-bold">توقفت المحاكاة بعد الرفض.</p>
+                : <>
+                  <p className="font-bold">الخطوة {progress.step + 1} من {preview.effects.length}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {progress.status === 'awaiting_approval' ? <>
+                      <button type="button" className={primary} disabled={locked || reviewing}
+                        onClick={() => void simulate('approve')}>محاكاة الموافقة</button>
+                      <button type="button" className={secondary} disabled={locked || reviewing}
+                        onClick={() => void simulate('reject')}>محاكاة الرفض</button>
+                    </> : <button type="button" className={primary} disabled={locked || reviewing}
+                      onClick={() => void simulate('advance')}>محاكاة الخطوة التالية</button>}
+                  </div>
+                </>}
+            </div>}
+          </>}
         <p className="mt-1 text-slate-700">لم يُنفّذ أي إجراء.</p>
       </div>}
     </>}

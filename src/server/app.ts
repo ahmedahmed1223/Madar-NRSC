@@ -9,11 +9,14 @@ import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { episodeResearchRouter } from './episodeResearch';
+import type { EvidenceLocalScorer, EvidenceReplay } from './studioEvidenceReplay';
 import { publishedStudioEvidenceSelection, resolvePublishedStudioEvidence, studioEvidenceRouter } from './studioEvidenceRouter';
+import { aiWorkspaceAgentRunsRouter } from './aiWorkspace/agentRuns';
 import { aiWorkspaceGenerationRouter } from './aiWorkspace/generation';
 import { aiWorkspaceLocalSettingsRouter } from './aiWorkspace/localSettings';
 import { aiWorkspaceMemoryRouter } from './aiWorkspace/memory';
 import { aiWorkspaceProjectReferencesRouter } from './aiWorkspace/projectReferences';
+import { aiWorkspaceProjectMemoryRouter } from './aiWorkspace/projectMemory';
 import { aiWorkspaceSharedMemoryRouter } from './aiWorkspace/sharedMemory';
 import { aiWorkspaceProjectsRouter } from './aiWorkspace/projects';
 import { aiWorkspaceThreadsRouter } from './aiWorkspace/threads';
@@ -197,7 +200,12 @@ function securityHeaders(config: AppConfig) {
   };
 }
 
-export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { taskLauncherTestReader?: TaskLauncherTestReader; nativeTaskLauncherFixture?: NativeTaskLauncherFixture }) {
+export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
+  taskLauncherTestReader?: TaskLauncherTestReader;
+  nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
+  evidenceReplay?: EvidenceReplay;
+  evidenceLocalScorer?: EvidenceLocalScorer;
+}) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
@@ -745,12 +753,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/episodes', episodeResearchRouter(db));
-  app.use('/api/v1/studio', studioEvidenceRouter(db));
+  const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
+  app.use('/api/v1/studio', studioEvidenceRouter(db, pilot?.evidenceReplay, pilot?.evidenceLocalScorer));
   app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceProjectMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceSharedMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceMemoryRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceAgentRunsRouter(db, config));
   app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config));
   app.use(aiWorkspaceLocalSettingsRouter(db));
   app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));

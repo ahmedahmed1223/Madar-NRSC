@@ -5,8 +5,25 @@ export const aiWorkspaceMemoryTitle = z.string().trim().min(1).max(100);
 export const aiWorkspaceMemoryText = z.string().trim().min(1).max(1_500);
 export const aiWorkspaceMemoryId = z.string().regex(/^ai-memory-[a-f0-9]{64}$/);
 
+/**
+ * Recognize only a bounded, single-line, explicitly phrased Arabic preference.
+ * This creates a review suggestion; callers must ask the user before saving it.
+ */
+export function workspacePreferenceSuggestion(text: string): { title: string; text: string } | undefined {
+  if (typeof text !== 'string' || text.length > 220 || /[\r\n\u2028\u2029]/u.test(text)) return undefined;
+  const line = text.normalize('NFC').trim().replace(/\s+/gu, ' ');
+  const remember = /^(?:تذكّر|تذكر)\s+أنني\s+أفضل\s+(.+)$/u.exec(line);
+  const stated = /^تفضيلي\s*[:：]\s*(.+)$/u.exec(line);
+  const detail = (remember?.[1] ?? stated?.[1])?.trim();
+  if (!detail || detail.length > 180) return undefined;
+  return remember
+    ? { title: 'تفضيل أسلوب الرد', text: 'أفضل ' + detail }
+    : { title: 'تفضيل شخصي', text: detail };
+}
+
 export const aiWorkspaceMemoryItemSchema = z.strictObject({
   id: aiWorkspaceMemoryId,
+  template: z.literal(true).optional(),
   title: aiWorkspaceMemoryTitle,
   text: aiWorkspaceMemoryText,
   enabled: z.boolean(),
@@ -24,6 +41,7 @@ export type AiWorkspaceMemoryState = z.infer<typeof aiWorkspaceMemoryStateSchema
 export const createAiWorkspaceMemorySchema = z.strictObject({
   version: z.int().min(0),
   requestId: z.uuid(),
+  template: z.literal(true).optional(),
   title: aiWorkspaceMemoryTitle,
   text: aiWorkspaceMemoryText,
 });

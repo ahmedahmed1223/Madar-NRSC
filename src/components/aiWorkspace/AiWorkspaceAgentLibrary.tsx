@@ -1,3 +1,4 @@
+import { AiWorkspaceAgentRuns } from './AiWorkspaceAgentRuns';
 import {
   aiWorkspaceAgentProfiles,
   type AiWorkspaceAgentDomain,
@@ -26,6 +27,7 @@ export function AiWorkspaceAgentLibrary({ selectedProfileId = null, allowedProfi
       <p className="mt-1 text-sm leading-6 text-slate-600">اختر اختصاصًا للمحادثة. الصلاحيات الفعلية يحددها حسابك وبيانات السياق المتاحة.</p>
     </div>
     {profiles.length ? <>
+      {allowedProfileIds && <AiWorkspaceAgentRuns key={allowedProfileIds.join()} profiles={profiles} disabled={disabled} onPrompt={onUseStarterPrompt} />}
       <ul className="grid min-w-0 list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3" aria-label="الأدوار المتاحة">
         {profiles.map(profile => <li key={profile.id}>
           <button type="button" aria-pressed={profile.id === selectedProfileId} disabled={disabled} onClick={() => onSelect(profile)}

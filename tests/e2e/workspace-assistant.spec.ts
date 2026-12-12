@@ -95,6 +95,41 @@ for (const width of [390, 1440])
 		}
 	});
 
+test("the wait answer explains invalid station thresholds without presenting fallback numbers", async ({ browser }) => {
+	const { page, close } = await signIn(browser, "admin@akhbar.tv", {
+		serviceWorkers: "block", viewport: { width: 390, height: 844 },
+	});
+	try {
+		const empty = { total: 0, known: 0, unknown: 0, p50Seconds: null, p95Seconds: null };
+		await page.route(assistant, async route => {
+			if (route.request().method() === "GET") return route.fulfill({ json: { success: true, available: true } });
+			expect(route.request().postDataJSON()).toEqual({ question: "ملخص انتظار المهام" });
+			const headers = route.request().headers();
+			return route.fulfill({ json: {
+				success: true, scope: { userId: headers["x-nrcs-assistant-actor"], dbId: headers["x-nrcs-assistant-database"] },
+				data: {
+					kind: "management-task-wait",
+					source: { path: "/work-log-reports", stationName: "محطة التدريب", from: "2025-12-08", to: "2026-01-04", timeZone: "Asia/Gaza" },
+					measuredAt: "2026-01-05T10:00:00Z", definition: { label: "عمر الانتظار", note: "وقت القياس" },
+					byStage: { TODO: empty, IN_REVIEW: empty, BLOCKED: empty },
+					forecast: { status: "insufficient", reason: "invalid-thresholds",
+						minimumSample: { incomingTasks: 987, completedTasks: 876, activeDays: 17 } },
+					forecastNote: "نطاق أسبوعي",
+				},
+			} });
+		});
+		await page.goto("/");
+		await page.getByRole("button", { name, exact: true }).click();
+		const input = page.getByRole("region", { name }).getByLabel("سؤالك");
+		await input.fill("ملخص انتظار المهام");
+		await input.press("Enter");
+		const answer = page.getByRole("region", { name: "مؤشرات انتظار المهام" });
+		await expect(answer).toContainText("تعذّر التحقق من حدود المحطة المحفوظة");
+		await expect(answer).not.toContainText(/987|876|يتطلّب التوقع|يتراوح عدد المهام/);
+		await expect(answer.getByRole("link", { name: /محطة التدريب/ })).toBeVisible();
+	} finally { await close(); }
+});
+
 test("feature stays hidden if the server has not enabled it", async ({
 	browser,
 }) => {

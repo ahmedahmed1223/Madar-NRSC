@@ -20,6 +20,7 @@ if (outputFlag !== -1) {
   args.splice(outputFlag, combined ? 1 : 2);
 }
 const featuresBySpec = {
+  'ai-agent-runs': { OLLAMA_NO_CLOUD: 'true' },
   'ai-admin-usage-report': { AI_ADMIN_USAGE_REPORT_ENABLED: 'true', AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true' },
   'workspace-assistant': { WORKSPACE_ASSISTANT_ENABLED: 'true' },
 };

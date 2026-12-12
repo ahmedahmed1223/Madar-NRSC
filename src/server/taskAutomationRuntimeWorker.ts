@@ -156,6 +156,7 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
   const selected = new Set<string>();
   const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
   for (const effect of match.effects) {
+    if (effect.kind === 'request_approval') return result('rule-not-matched');
     if (effect.kind === 'assignee_reminder') selected.add(effect.assigneeId);
     else {
       const escalation = taskEscalationContext(task, departments, userId => users.find(user => user.id === userId));
@@ -187,7 +188,9 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
 
 function finish(db: NewsroomDatabase, job: Job, outcome: ReturnType<typeof dispatchOutcome>, now: Date) {
   removePending(db, job);
-  const recent = [...readHistory(db, job.ownerId, true), { ...job, ...outcome, completedAt: now.toISOString() }].slice(-historyLength);
+  // Pending counts prior failed attempts. History includes the terminal attempt itself.
+  const completed = { ...job, attempts: job.attempts + 1, ...outcome, completedAt: now.toISOString() };
+  const recent = [...readHistory(db, job.ownerId, true), completed].slice(-historyLength);
   db.setMeta(historyForOwner(job.ownerId), JSON.stringify(historySchema.parse(recent)));
   db.setMeta(taskAutomationReceiptPrefix + job.id, JSON.stringify({
     expiresAt: new Date(now.getTime() + 32 * day).toISOString(), result: outcome.result,

@@ -40,6 +40,8 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Type check
         run: npm run lint
+      - name: Verify post-7.9 acceptance inventory
+        run: node --test scripts/test-post79-acceptance.mjs
       - name: Verify Madar 7.5 release evidence rules
         run: |
           bash scripts/test-check-7.5-traceability.sh

@@ -4,12 +4,16 @@ import request from 'supertest';
 import { afterAll, expect, it, vi } from 'vitest';
 import { sessionMiddleware } from '../../src/server/auth';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
+import { stagePrompt } from '../../src/shared/aiWorkspaceAgentRuns';
+import { aiWorkspaceAgentRunsRouter } from '../../src/server/aiWorkspace/agentRuns';
 import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
 import { aiWorkspaceMemoryRouter } from '../../src/server/aiWorkspace/memory';
 import { aiWorkspaceSharedMemoryRouter } from '../../src/server/aiWorkspace/sharedMemory';
 import { aiWorkspaceProjectsRouter } from '../../src/server/aiWorkspace/projects';
+import { aiWorkspaceProjectMemoryRouter } from '../../src/server/aiWorkspace/projectMemory';
 import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
 import type { LocalChatEvent } from '../../src/server/aiWorkspace/localChat';
+import { parseAiTextTariffs } from '../../src/server/aiUsagePricing';
 import { createTestServer, DEMO_PASSWORD } from '../helpers';
 
 const base = '/api/v1/ai-workspace';
@@ -54,6 +58,7 @@ function actor(app: Express, cookie: string) {
     get: (path: string) => request(app).get(path).set('Cookie', cookie),
     post: (path: string) => request(app).post(path).set('Cookie', cookie).set(headers),
     put: (path: string) => request(app).put(path).set('Cookie', cookie).set(headers),
+    patch: (path: string) => request(app).patch(path).set('Cookie', cookie).set(headers),
   };
 }
 
@@ -87,9 +92,11 @@ async function runScenario(server: Fixture) {
   let chatStarts = 0;
   let beforeChatAction: (() => Promise<void>) | undefined;
   let fakeReply = 0;
+  let adapterDestination = 'http://127.0.0.1:11434/api/chat';
   const fakeTransport = vi.fn((_config: { enabled: boolean; cloudDisabled: boolean; models: readonly string[] }) => {
     adapterCreations++;
     return {
+      destination: adapterDestination,
       stream: (input: { model: string; messages: readonly { role: string; content: string }[]; beforeChat?: () => void }) => (async function* (): AsyncGenerator<LocalChatEvent> {
         if (beforeChatAction) { const action = beforeChatAction; beforeChatAction = undefined; await action(); }
         input.beforeChat?.();
@@ -108,10 +115,21 @@ async function runScenario(server: Fixture) {
   app.use(express.json());
   app.use(sessionMiddleware(server.db, server.config));
   app.use(base, aiWorkspaceProjectsRouter(server.db));
+  app.use(base, aiWorkspaceProjectMemoryRouter(server.db));
   app.use(base, aiWorkspaceThreadsRouter(server.db));
   app.use(base, aiWorkspaceMemoryRouter(server.db));
+  app.use(base, aiWorkspaceAgentRunsRouter(server.db, server.config));
   app.use(base, aiWorkspaceSharedMemoryRouter(server.db));
-  app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, { transport: fakeTransport as never, cloudDisabled: () => true }));
+  const remoteCalls: Array<{ provider: string; model: string; content: string[] }> = [];
+  app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, {
+    transport: fakeTransport as never, cloudDisabled: () => true,
+    remoteTransport: async input => {
+      remoteCalls.push({ provider: input.provider, model: input.model, content: input.messages.map(m => m.content) });
+      input.onText('رد ');
+      input.onText('تجريبي');
+      input.observe({ usage: { input: 10, output: 3, total: 13 }, cost: { kind: 'unknown' }, latencyMs: 1 });
+    },
+  }));
   app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (error instanceof BusinessWriteError) { res.status(error.status).json({ success: false, error: error.message, code: error.code }); return; }
     next(error);
@@ -150,9 +168,19 @@ async function runScenario(server: Fixture) {
   const instruction = await owner.put(projectPath + '/instructions').send({ version: 0, text: 'استخدم أسلوبًا إذاعيًا واضحًا.' });
   expect(instruction.status).toBe(200);
 
+  const projectMemoryText = 'البند الاصطناعي: تُراجع وقائع الحلقة بالمحطة قبل التسجيل.';
+  const projectMemory = await owner.post(projectPath + '/memory').send({ version: 0, key: 'وقائع الحلقة', text: projectMemoryText });
+  expect(projectMemory.status).toBe(201);
+  const projectMemoryId = projectMemory.body.data.items[0].id as string;
+
   const memory = await editor.post(base + '/memory').send({ version: 0, requestId: randomUUID(),
     title: 'تفضيل خاص', text: 'يفضّل المستخدم إجابات موجزة.' });
   expect(memory.status).toBe(201);
+  const privateTemplate = 'صيغة مرجعية لا تُرسل ضمن الذاكرة';
+  const templateRequest = { version: 1, requestId: randomUUID(), title: 'صياغة', text: privateTemplate, template: true };
+  expect((await editor.post(base + '/memory').send(templateRequest)).status).toBe(201);
+  expect((await editor.post(base + '/memory').send({ ...templateRequest, template: undefined })).status).toBe(409);
+  expect((await owner.get(base + '/memory')).text).not.toContain(privateTemplate);
   const sharedText = 'تُكتب أسماء المؤسسات كاملة في أول ذكر.';
   const shared = await admin.post(base + '/shared-memory/institution').send({ version: 0, key: 'تحرير', text: sharedText });
   expect(shared.status).toBe(201);
@@ -184,19 +212,23 @@ async function runScenario(server: Fixture) {
   expect(firstMessages[0]?.content).toContain('مقتطف منشور من النشرة التجريبية.');
   expect(firstMessages[0]?.content).toContain('اختصاص المساعد لهذا الطلب');
   expect(firstMessages[0]?.content).not.toContain(sharedText);
+  expect(firstMessages[0]?.content).not.toContain(projectMemoryText);
   expect(firstMessages.at(-1)).toEqual({ role: 'user', content: firstText });
 
+  expect(JSON.stringify(firstMessages)).not.toContain(privateTemplate);
   const secondKey = requestKey();
-  const second = await editor.post(generatePath).send({ requestKey: secondKey, model, text: 'تابع من الافتتاحية.', useMemory: true, useSharedMemory: true });
+  const second = await editor.post(generatePath).send({ requestKey: secondKey, model, text: 'تابع من الافتتاحية.', useMemory: true, useSharedMemory: true, useProjectMemory: true });
   expect(second.status).toBe(200);
   const secondMessages = captured.at(-1)!.messages;
   expect(secondMessages.some(message => message.role === 'user' && message.content === firstText)).toBe(true);
   expect(secondMessages.some(message => message.role === 'assistant' && message.content === 'رد مصطنع 1')).toBe(true);
   expect(secondMessages[0]?.content).toContain('يفضّل المستخدم إجابات موجزة.');
   expect(secondMessages[0]?.content).toContain(sharedText);
+  expect(secondMessages[0]?.content).toContain(projectMemoryText);
+  expect(parseEvents(second)[0]?.instructions).toContain('ذاكرة المشروع');
 
   const priorStarts = chatStarts;
-  const replay = await editor.post(generatePath).send({ requestKey: firstKey, model, text: firstText, useMemory: true, evidence,
+  const replay = await editor.post(generatePath).send({ requestKey: firstKey, model, text: firstText, useMemory: true, useProjectMemory: false, evidence,
     agent: 'editor', editorialDomain: 'news' });
   expect(replay.status).toBe(200);
   expect(parseEvents(replay).map(event => event.type)).toEqual(['accepted', 'delta', 'complete']);
@@ -205,6 +237,7 @@ async function runScenario(server: Fixture) {
   const turns = await editor.get(`${base}/threads/${threadId}/turns${projectQuery}`);
   expect(turns.body.data).toHaveLength(2);
   expect(turns.text).not.toContain('تفضيل خاص');
+  expect(turns.text).not.toContain(projectMemoryText);
 
   const forkEndpoint = `${base}/threads/${threadId}/fork${projectQuery}`;
   const targetTurn = turns.body.data[1];
@@ -237,6 +270,64 @@ async function runScenario(server: Fixture) {
   expect((await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'ممنوع', useMemory: true })).status).toBe(400);
   expect((await owner.post(base + '/temporary/generate?project=' + projectId).send({ requestKey: requestKey(), model, text: 'ممنوع', useMemory: false })).status).toBe(400);
 
+  const beforeProjectGuards = chatStarts;
+  expect((await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'ممنوع', useProjectMemory: true })).status).toBe(400);
+  const unscoped = await owner.post(base + '/threads').send({ requestId: randomUUID(), title: 'محادثة عامة' });
+  expect(unscoped.status).toBe(201);
+  expect((await owner.post(base + '/threads/' + unscoped.body.data.id + '/generate').send({
+    requestKey: requestKey(), model, text: 'ممنوع', useProjectMemory: true,
+  })).status).toBe(400);
+
+  // The synthetic transport can advertise an invalid destination but implements no network calls.
+  adapterDestination = 'https://external.invalid/api/chat';
+  const wrongTransport = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'محاولة بديل غير محلي', useProjectMemory: true });
+  expect(parseEvents(wrongTransport).at(-1)?.type).toBe('interrupted');
+  expect(chatStarts).toBe(beforeProjectGuards);
+  adapterDestination = 'http://127.0.0.1:11434/api/chat';
+
+  beforeChatAction = async () => {
+    const disabledMemory = await owner.patch(projectPath + '/memory/' + projectMemoryId).send({ version: 1, enabled: false });
+    expect(disabledMemory.status).toBe(200);
+  };
+  const changedMemory = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'ذاكرة تغيّرت أثناء التحضير', useProjectMemory: true });
+  expect(parseEvents(changedMemory).at(-1)?.type).toBe('interrupted');
+  expect(chatStarts).toBe(beforeProjectGuards);
+
+  const noActiveMemory = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'سؤال بعد إيقاف البند', useProjectMemory: true });
+  expect(parseEvents(noActiveMemory).at(-1)?.type).toBe('complete');
+  expect(parseEvents(noActiveMemory)[0]?.instructions).not.toContain('ذاكرة المشروع');
+  expect(captured.at(-1)?.messages[0]?.content).not.toContain(projectMemoryText);
+
+  vi.stubEnv('OLLAMA_NO_CLOUD', 'true');
+  try {
+    const path = base + '/agent-runs';
+    const id = randomUUID();
+    const stage = path + '/' + id;
+    const call = stage + '/generate';
+    const plan = await editor.post(path).send({ id, task: 'مراجعة العنوان', agents: ['researcher', 'editor'], suggestions: true, attemptLimit: 2 });
+    expect(plan.status).toBe(201);
+    const activated = await editor.post(stage).send({ revision: 1, action: 'confirm' });
+    const args = { revision: 2, agent: 'researcher', text: stagePrompt(activated.body.data), model, requestKey: requestKey() };
+    const beforeStage = chatStarts;
+    expect((await owner.post(call).send(args)).status).toBe(409);
+    expect((await editor.post(call).send({ ...args, provider: 'openai' })).status).toBe(400);
+    expect((await editor.post(call).send({ ...args, text: 'نص مختلف' })).status).toBe(409);
+    expect(parseEvents(await editor.post(call).send(args)).at(-1)?.type).toBe('complete');
+    expect((await editor.post(call).send(args)).status).toBe(409);
+    const review = (await editor.get(path)).body.data[0];
+    expect(review).toMatchObject({ phase: 'review', index: 0, revision: 4, generations: [{ state: 'complete', tokens: 16, model }] });
+    expect(review.attempts[0].generationId).toBe(review.generations[0].id);
+    const second = (await editor.post(stage).send({ action: 'approve', revision: 4 })).body.data;
+    expect(stagePrompt(second)).toContain(review.attempts[0].text);
+    beforeChatAction = async () => {
+      expect((await editor.post(stage).send({ revision: 6, action: 'pause' })).status).toBe(200);
+    };
+    const blocked = await editor.post(call).send({ revision: 5, agent: 'editor', text: stagePrompt(second), model, requestKey: requestKey() });
+    expect(parseEvents(blocked).at(-1)?.type).toBe('interrupted');
+    expect((await editor.get(path)).body.data[0]).toMatchObject({ paused: true, index: 1, generations: [{ state: 'complete' }, { state: 'interrupted' }] });
+    expect(chatStarts).toBe(beforeStage + 1);
+  } finally { vi.unstubAllEnvs(); }
+
   const beforeRevocationStarts = chatStarts;
   expect((await viewer.post(`${base}/temporary/generate`).send({ requestKey: requestKey(), model, text: 'محاولة غير مصرّح بها' })).status).toBe(200);
   // Temporary work remains account scoped. A named project is available only to its current members.
@@ -251,12 +342,79 @@ async function runScenario(server: Fixture) {
     expect(revoked.status).toBe(200);
   };
   const startsBeforeRevokedDispatch = chatStarts;
-  const revokedRequest = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'يجب ألا يصل بعد سحب عضويتي.', useMemory: true });
+  const revokedRequest = await editor.post(generatePath).send({ requestKey: requestKey(), model, text: 'يجب ألا يصل بعد سحب عضويتي.', useMemory: true, useProjectMemory: true });
   expect(revokedRequest.status).toBe(200);
   expect(parseEvents(revokedRequest).at(-1)?.type).toBe('interrupted');
   expect(chatStarts).toBe(startsBeforeRevokedDispatch);
 
+  const route = { provider: 'openai', model: 'test-alpha' };
+  const configureRemote = (allowContext = false) => {
+    server.db.transaction(() => server.db.setMeta(policyKey, JSON.stringify({ revision: randomUUID(), values: {
+      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext },
+    } })));
+  };
+  server.config.openai.apiKey = 'synthetic-fixture';
+  expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toBeUndefined();
+  configureRemote();
+  expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toEqual([route]);
+  const remoteThread = await owner.post(base + '/threads' + projectQuery).send({ requestId: randomUUID(), title: 'تجربة خارجية' });
+  const remotePath = base + '/threads/' + remoteThread.body.data.id;
+  const review = remotePath + '/review' + projectQuery;
+  const send = remotePath + '/generate' + projectQuery;
+  const disclosure = { includeHistory: false, includeInstructions: false };
+  const remoteFirst = { ...route, text: 'تحية', requestKey: requestKey(), disclosure };
+  expect((await owner.post(send).send(remoteFirst)).status).toBe(409);
+  expect((await owner.post(review).send({ ...remoteFirst, model: 'another' })).status).toBe(403);
+  expect((await owner.post(review).send({ ...remoteFirst, useSharedMemory: true })).status).toBe(403);
+  expect((await viewer.post(review).send(remoteFirst)).status).toBeGreaterThanOrEqual(400);
+  const remotePreview = await owner.post(review).send(remoteFirst);
+  expect(remotePreview.status).toBe(200);
+  expect(remotePreview.body.data.messages).toHaveLength(2);
+  expect(JSON.stringify(remotePreview.body)).not.toContain(sharedText);
+  const remoteConfirmed = { ...remoteFirst, disclosure: { ...disclosure, confirmation: remotePreview.body.data.confirmation } };
+  expect((await owner.post(send).send({ ...remoteConfirmed, text: 'تغيّر' })).status).toBe(409);
+  expect(remoteCalls).toHaveLength(0);
+  const remoteSent = await owner.post(send).send(remoteConfirmed);
+  expect(parseEvents(remoteSent).map(e => e.type)).toEqual(['accepted', 'delta', 'delta', 'complete']);
+  expect(parseEvents(await owner.post(send).send(remoteConfirmed)).at(-1)?.type).toBe('complete');
+  expect(remoteCalls).toHaveLength(1);
+  const history = await owner.get(remotePath + '/turns' + projectQuery);
+  expect(history.body.data[0]).toMatchObject({ ...route, instructions: ['سياسة مؤسسة مدار'] });
+  configureRemote(true);
+  const remoteSecond = { ...remoteFirst, requestKey: requestKey(), useSharedMemory: true, disclosure: { includeHistory: true, includeInstructions: true } };
+  const contextual = await owner.post(review).send(remoteSecond);
+  expect(contextual.body.data.messages[0].content).toContain(sharedText);
+  expect(contextual.body.data.messages[2].content).toBe('رد تجريبي');
+  const regenerate = { ...remoteSecond, text: remoteFirst.text, regenerateFrom: history.body.data[0].id };
+  expect((await owner.post(review).send(regenerate)).body.data.messages).toHaveLength(2);
+  expect((await owner.post(review).send({ ...regenerate, text: 'تغيير' })).status).toBe(409);
+  const body = { ...remoteSecond, disclosure: { ...remoteSecond.disclosure, confirmation: contextual.body.data.confirmation } };
+  configureRemote(true);
+  expect((await owner.post(send).send(body)).status).toBe(409);
+  expect(remoteCalls).toHaveLength(1);
+  body.disclosure.confirmation = (await owner.post(review).send(remoteSecond)).body.data.confirmation;
+  expect(parseEvents(await owner.post(send).send(body)).at(-1)?.type).toBe('complete');
+  expect(remoteCalls[1].content).toEqual(contextual.body.data.messages.map((m: {content: string}) => m.content));
+  const previousBudget = server.config.aiUsage.monetaryBudgets;
+  server.config.aiUsage.monetaryBudgets = { USD: { daily: '0.10', monthly: '5' } };
+  const overBudget = { ...remoteFirst, requestKey: requestKey() };
+  const reviewSpend = await owner.post(review).send(overBudget);
+  const approvedSpend = { ...overBudget, disclosure: { ...disclosure, confirmation: reviewSpend.body.data.confirmation } };
+  expect((await owner.post(send).send(approvedSpend)).status).toBe(503);
+  server.config.aiUsageTextTariffs = parseAiTextTariffs(JSON.stringify([{
+    provider: route.provider, modelId: route.model, currency: 'USD', priceRef: 'fixture-v1',
+    pricedAt: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z',
+    inputPerMillion: '2', outputPerMillion: '8', maxChargePerAttempt: '0.40',
+  }]));
+  expect((await owner.post(send).send(approvedSpend)).status).toBe(429);
+  expect(remoteCalls).toHaveLength(2);
+  server.config.aiUsage.monetaryBudgets = previousBudget;
   server.config.aiUsage.dailyRequests = 0;
+  const remoteLast = { ...remoteFirst, requestKey: requestKey() };
+  const lastReview = await owner.post(review).send(remoteLast);
+  expect((await owner.post(send).send({ ...remoteLast, disclosure: { ...disclosure, confirmation: lastReview.body.data.confirmation } })).status).toBe(429);
+  expect(remoteCalls).toHaveLength(2);
+  setPolicy(server.db, true);
   const startsBeforeBudget = chatStarts;
   const exhausted = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'لا يتجاوز الحصة.' });
   expect(exhausted.status).toBe(429);

@@ -13,13 +13,17 @@ export interface AiWorkspaceMemoryProps {
   userId: string;
   dbScope: string;
   enabled?: boolean;
+  initialSuggestion?: { title: string; text: string };
+  onSuggestionResolved?: () => void;
 }
 
 /** Personal memory stored inside Madar. It never sends or applies notes to an AI provider. */
-export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspaceMemoryProps) {
+export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSuggestion, onSuggestionResolved }: AiWorkspaceMemoryProps) {
   const [state, setState] = useState<AiWorkspaceMemoryState>({ version: 0, items: [] });
-  const [title, setTitle] = useState('');
-  const [text, setText] = useState('');
+  const [template, setTemplate] = useState(false);
+  const [title, setTitle] = useState(() => initialSuggestion?.title ?? '');
+  const [text, setText] = useState(() => initialSuggestion?.text ?? '');
+  const [suggestionDraft, setSuggestionDraft] = useState(() => initialSuggestion !== undefined);
   const [editing, setEditing] = useState<AiWorkspaceMemoryItem | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -53,10 +57,13 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
         pendingCreate.current = { title, text, requestId: crypto.randomUUID() };
       }
       const payload = editing ? { version: state.version, title, text }
-        : { version: state.version, requestId: pendingCreate.current!.requestId, title, text };
+        : { version: state.version, requestId: pendingCreate.current!.requestId, title, text, ...(template && { template: true }) };
       const response = await apiFetch<{ data: unknown }>(url, { method: editing ? 'PATCH' : 'POST', json: payload });
       setState(aiWorkspaceMemoryStateSchema.parse(response.data));
       pendingCreate.current = null;
+      setTemplate(false);
+      if (suggestionDraft) onSuggestionResolved?.();
+      setSuggestionDraft(false);
       setTitle(''); setText(''); setEditing(null);
     } catch (cause) {
       setError(errorText(cause));
@@ -89,16 +96,32 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
   }
 
   function beginEdit(item: AiWorkspaceMemoryItem) {
+    setSuggestionDraft(false);
     setEditing(item); setTitle(item.title); setText(item.text); setPendingDelete(null);
   }
 
   return <section aria-labelledby="ai-workspace-memory-title" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm">
     <header>
       <h2 id="ai-workspace-memory-title" className="text-lg font-bold">ذاكرتي الشخصية</h2>
-      <p className="mt-1 text-sm leading-6 text-slate-700">ملاحظات تحفظها داخل مدار لهذا الحساب. لا تُرسل للمزوّد ولا تُضاف إلى المحادثات تلقائيًا.</p>
+      <p className="mt-1 text-sm leading-6 text-slate-700">التفضيلات متاحة عند اختيار الذاكرة. لا تُرسل إلى مزوّد خارجي إلا بعد مراجعة الرسالة وتأكيدها. القوالب تضيفها بنفسك إلى النص.</p>
     </header>
+    {suggestionDraft && !editing && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-950">
+      اقتراح تفضيل من رسالتك. راجعه وعدّله قبل الحفظ؛ لن تُضاف ملاحظة إلى الذاكرة حتى تضغط «حفظ ملاحظة محلية».
+      <button type="button" className={button + ' ms-2'} onClick={() => {
+        setSuggestionDraft(false); setTitle(''); setText(''); pendingCreate.current = null;
+        onSuggestionResolved?.();
+      }} disabled={saving}>إلغاء الاقتراح</button>
+    </div>}
     <form onSubmit={event => void save(event)} className="space-y-3 rounded-lg bg-slate-50 p-3">
-      <label className="block text-sm font-semibold">عنوان الملاحظة
+      {!editing && !suggestionDraft && <label className="flex items-center gap-2 text-sm font-semibold">
+        نوع الحفظ
+        <select className={field} disabled={!enabled || saving} value={template ? 'template' : 'memory'}
+          onChange={event => { setTemplate(event.target.value === 'template'); pendingCreate.current = null; }}>
+          <option value="memory">تفضيل شخصي</option>
+          <option value="template">قالب طلب</option>
+        </select>
+      </label>}
+      <label className="block text-sm font-semibold">{(editing?.template ?? (!editing && template)) ? 'اسم القالب' : 'عنوان الملاحظة'}
         <input className={field} value={title} maxLength={100} required onChange={event => setTitle(event.target.value)} disabled={!enabled || saving} />
       </label>
       <label className="block text-sm font-semibold">النص
@@ -107,7 +130,7 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={button} disabled={!enabled || saving || !title.trim() || !text.trim()}>
-          {saving ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديل' : 'حفظ ملاحظة محلية'}
+          {saving ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديل' : template ? 'حفظ قالب الطلب' : 'حفظ ملاحظة محلية'}
         </button>
         {editing && <button type="button" className={button} onClick={() => { setEditing(null); setTitle(''); setText(''); }} disabled={saving}>إلغاء التعديل</button>}
         <button type="button" className={button} onClick={() => void refresh()} disabled={!enabled || loading || saving}>تحديث</button>
@@ -121,7 +144,7 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true }: AiWorkspa
           <div className="min-w-0 flex-1">
             <h3 className="break-words font-bold">{item.title}</h3>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{item.text}</p>
-            <p className="mt-2 text-xs text-slate-600">{item.enabled ? 'مفعّلة محليًا' : 'متوقفة'} · لا تُرسل تلقائيًا</p>
+            <p className="mt-2 text-xs text-slate-600">{item.template ? 'قالب طلب' : 'تفضيل'} · {item.enabled ? 'مفعّل' : 'متوقف'}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={button} onClick={() => beginEdit(item)} disabled={saving}>تعديل</button>

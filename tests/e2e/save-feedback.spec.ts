@@ -27,7 +27,9 @@ test('connection feedback remains in layout on desktop and mobile without claimi
 });
 
 test('episode script keeps failed input and retries only the script save', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'producer@akhbar.tv');
+  // This scenario injects a server rejection via page.route. Do not let
+  // an already installed WebKit service worker bypass that route.
+  const { page, close, errors } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
   await openNav(page, 'الحلقات');
   await page.getByRole('button', { name: 'فتح مساحة العمل', exact: true }).last().click();
   await page.getByRole('button', { name: 'سكريبت المقدمة والأوتوكيو', exact: true }).click();

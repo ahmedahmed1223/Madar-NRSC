@@ -37,7 +37,7 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     await openSettingsSection(page, 'الذكاء الاصطناعي');
     const localSettingsJump = page.getByRole('navigation', { name: 'الانتقال داخل القسم' });
     if (await localSettingsJump.isVisible().catch(() => false)) {
-      await localSettingsJump.getByRole('button', { name: 'المحادثة المحلية', exact: true }).click();
+      await localSettingsJump.getByRole('button', { name: 'نماذج المحادثة', exact: true }).click();
     }
     const local = page.locator('section[aria-labelledby="ai-workspace-local-settings-title"]');
     await expect(local).toBeVisible();
@@ -61,7 +61,7 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     expect((await (await page.request.get('/api/v1/admin/ai/workspace-local-settings')).json()).data.policy.allowedModels).toEqual([]);
     await local.getByRole('button', { name: 'مراجعة الحفظ' }).click();
     await local.getByRole('button', { name: 'تأكيد الحفظ' }).click();
-    await expect(local.getByRole('status').filter({ hasText: 'حُفظت سياسة الخدمة المحلية' })).toBeVisible();
+    await expect(local.getByRole('status').filter({ hasText: 'حُفظت سياسة المحادثة' })).toBeVisible();
     const savedSettings = await (await page.request.get('/api/v1/admin/ai/workspace-local-settings')).json();
     expect(savedSettings.data.policy).toMatchObject({ enabled: false, allowedModels: ['qwen3:8b', 'llama3.2:3b'], defaultModel: 'llama3.2:3b' });
 
@@ -131,6 +131,86 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     expect(account.errors).toEqual([]);
   } finally {
     if (settingsChanged) await setWorkspaceModule(originalModuleAccess);
+    await account.close();
+  }
+});
+
+
+test('reviews an external turn, cancels without losing the draft, then changes models without sending local history', async ({ browser }, info) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = account;
+  const headers = { 'X-NRCS-Client': 'web' };
+  const data = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
+  const setAccess = async (moduleAccess: unknown) => {
+    const row = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0];
+    const result = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'settings', id: row.id, baseV: row.v, op: 'upsert', d: { ...row.d, moduleAccess } },
+    ] } });
+    expect(result.ok()).toBeTruthy();
+  };
+  try {
+    await setAccess({ ...data.d.moduleAccess, aiWorkspace: { mode: 'everyone' } });
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'الذكاء الاصطناعي');
+    const settings = page.locator('section[aria-labelledby="ai-workspace-local-settings-title"]');
+    await settings.getByRole('button', { name: 'إضافة نموذج خارجي' }).click();
+    await settings.getByLabel('معرّف النموذج').fill('sample');
+    await settings.getByRole('button', { name: 'مراجعة الحفظ' }).click();
+    await expect(settings.getByText(/OpenAI \/ sample/)).toBeVisible();
+    await settings.getByRole('button', { name: 'العودة إلى التحرير' }).click();
+    await settings.getByRole('button', { name: 'إلغاء التغييرات' }).click();
+    await expect(settings.getByLabel('معرّف النموذج')).toHaveCount(0);
+    await openNav(page, 'الرئيسية');
+    const sent: unknown[] = [];
+    const confirmation = 'f'.repeat(64);
+    await page.route('**/api/v1/ai-workspace/generation*', route => route.fulfill({ json: { data: {
+      enabled: true, allowedModels: ['local'], defaultModel: 'local', requestKey: 'test', remoteContext: true,
+      remoteRoutes: [{ provider: 'openai', model: 'sample' }, { provider: 'gemini', model: 'sample' }],
+    } } }));
+    await page.route('**/api/v1/ai-workspace/temporary/review', route => route.fulfill({ json: { data: {
+      confirmation, instructionLabels: ['سياسة مؤسسة مدار'],
+      messages: [{ role: 'system', content: 'تعليمات الاختبار' }, { role: 'user', content: route.request().postDataJSON().text }],
+    } } }));
+    await page.route('**/api/v1/ai-workspace/temporary/generate', async route => {
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ contentType: 'text/event-stream', body: [
+        { type: 'accepted', model: 'sample', id: 'test' + sent.length, createdAt: Date.now() },
+        { type: 'delta', text: 'جواب ' + sent.length }, { type: 'complete' },
+      ].map(e => 'data: ' + JSON.stringify(e) + '\n\n').join('') });
+    });
+    await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
+    const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    await dock.getByRole('checkbox', { name: 'محادثة مؤقتة' }).check();
+    const select = dock.getByLabel('المزوّد والنموذج');
+    const composer = dock.getByLabel('اكتب رسالة مؤقتة');
+    const send = dock.getByRole('button', { name: 'إرسال', exact: true });
+    await composer.fill('سؤال محلي');
+    await send.click();
+    await expect(dock.getByText('جواب 1')).toBeVisible();
+    await select.selectOption('openai/sample');
+    await composer.fill('رسالة جديدة');
+    await send.click();
+    const review = page.getByRole('dialog', { name: /مراجعة الإرسال/ });
+    await expect(review).toContainText('OpenAI');
+    await expect(review).not.toContainText('سؤال محلي');
+    await page.screenshot({ path: info.outputPath('review-desktop.png') });
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveValue('رسالة جديدة');
+    expect(sent.length).toBe(1);
+    await select.selectOption('gemini/sample');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await send.click();
+    await expect(review).toContainText('Gemini');
+    await page.screenshot({ path: info.outputPath('review-mobile.png') });
+    const accept = review.getByRole('button', { name: 'تأكيد الإرسال' });
+    await expect(accept).toBeInViewport();
+    await accept.click();
+    await expect(dock.getByText('جواب 2')).toBeVisible();
+    expect(sent[1]).toMatchObject({ provider: 'gemini', model: 'sample', text: 'رسالة جديدة', temporaryHistory: [],
+      disclosure: { confirmation, includeHistory: false, includeInstructions: false } });
+    expect(account.errors).toEqual([]);
+  } finally {
+    await setAccess(data.d.moduleAccess);
     await account.close();
   }
 });

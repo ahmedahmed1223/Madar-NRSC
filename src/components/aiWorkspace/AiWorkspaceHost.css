@@ -45,3 +45,72 @@
   gap: .5rem;
   min-block-size: 2.75rem;
 }
+
+.aiw-remote-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .125rem .875rem;
+  flex: 1 1 100%;
+  color: var(--color-slate-700);
+}
+.aiw-remote-context > span { flex-basis: 100%; }
+.aiw-disclosure {
+  margin: auto;
+  padding: 0;
+  inline-size: min(36rem, calc(100vw - 1.5rem));
+  max-block-size: 90dvh;
+  background: var(--color-slate-50);
+  color: var(--color-slate-900);
+  border: 1px solid var(--color-slate-300);
+  border-radius: .875rem;
+  overflow-wrap: anywhere;
+}
+.aiw-disclosure[open] { display: flex; flex-direction: column; }
+.aiw-disclosure::backdrop { background: rgb(8 18 30 / 55%); }
+.aiw-disclosure header, .aiw-disclosure footer { padding: 1rem 1.25rem; }
+.aiw-disclosure footer { display: flex; gap: .75rem; justify-content: end; }
+.aiw-disclosure button { font-weight: 600; min-block-size: 2.75rem; padding-inline: 1rem; border-radius: .5rem; }
+.aiw-review-body {
+  padding: 1rem 1.25rem;
+  border-block: 1px solid var(--color-slate-200);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: .9375rem;
+  line-height: 1.8;
+}
+.aiw-review-body p { white-space: pre-wrap; margin-block: .25rem .75rem; }
+.aiw-review-body summary { font-weight: 600; cursor: pointer; padding-block: .5rem; }
+
+.aiw-reply-origin { margin-block-end: .5rem; font-size: .8rem; }
+.aiw-reply-origin summary { cursor: pointer; color: var(--color-slate-700); }
+.aiw-dock .aiw-composer {
+  grid-auto-rows: max-content;
+  scroll-padding-block-end: 4.5rem;
+}
+.aiw-composer-options { min-inline-size: 0; }
+.aiw-dock .aiw-messages { min-block-size: min(18dvh, 9rem); }
+.aiw-dock .aiw-generation-options { align-items: center; gap: .25rem .75rem; }
+.aiw-dock .aiw-generation-options select { min-block-size: 2.5rem; }
+.aiw-dock .aiw-option-check { min-block-size: 2rem; }
+
+.aiw-composer-tools:empty { display: none; }
+.aiw-template-library { font-size: .875rem; color: var(--color-slate-800); }
+.aiw-template-library summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  cursor: pointer;
+  min-block-size: 2rem;
+  font-weight: 600;
+  color: var(--color-blue-800);
+}
+.aiw-template-library select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: .625rem;
+  background: var(--color-slate-50);
+  border: 1px solid var(--color-slate-300);
+  border-radius: .5rem;
+  min-block-size: 2.75rem;
+}

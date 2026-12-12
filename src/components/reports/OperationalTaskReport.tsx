@@ -21,6 +21,7 @@ import {
 } from "../../services/taskReportWarning";
 import { navigateTo } from "../../services/uiEvents";
 import { addDaysIso } from "../../shared/dates";
+import { latestTaskForecastWindow } from "../../shared/taskWorkloadForecast";
 import { TASK_STATUS_LABELS } from "../../shared/labels";
 import { isOperationalTaskDateRange } from "../../shared/operationalTaskMetrics";
 import { type Station, stationPlacementLabel } from "../../shared/stations";
@@ -72,6 +73,11 @@ export function OperationalTaskReport({
 	const pending = Boolean(current && !latest);
 	const data = latest && "data" in latest ? latest.data : undefined;
 	const error = latest && "error" in latest ? latest.error : "";
+	const forecast = data?.stationWarnings?.forecast;
+	const forecastWindow = data && forecast?.status === "insufficient" &&
+		forecast.reason === "closed-four-week-window-required"
+		? latestTaskForecastWindow(data.report.stationDay)
+		: null;
 
 	useEffect(() => {
 		if (!current) return;
@@ -115,8 +121,7 @@ export function OperationalTaskReport({
 				تشغيل المهام حسب المحطة
 			</h2>
 			<p id={hint} className="text-xs text-slate-600">
-				المهام المنسوبة صراحةً إلى المحطة والمتاحة لحسابك. الاستثناءات تعكس
-				الحالة الآن؛ الفترة تخصّ مدد المهام المكتملة فقط.
+				تخصّ الفترة مدد المهام المكتملة والإتمام التاريخي وتوقع العبء. تعرض الاستثناءات والحدود حالة المهام المتاحة لك الآن في المحطة المختارة.
 			</p>
 			{stations.length === 0 ? (
 				<p className="text-sm text-slate-600">
@@ -181,6 +186,22 @@ export function OperationalTaskReport({
 						{error ? "إعادة تحميل التقرير" : "عرض تقرير المهام"}
 					</button>
 				</form>
+			)}
+			{forecastWindow && station && (
+				<div className="flex flex-wrap items-center gap-2">
+					<button type="button" className="min-h-11 rounded-lg border border-blue-300 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+						onClick={() => {
+							const filter = { station: station.id, ...forecastWindow };
+							setDraft(filter);
+							setValidation("");
+							setRequest(filter);
+						}}>
+						عرض آخر أربعة أسابيع مكتملة للتوقع
+					</button>
+					<span className="text-xs text-slate-600">
+						من <bdi>{forecastWindow.from}</bdi> إلى <bdi>{forecastWindow.to}</bdi> بتوقيت المحطة
+					</span>
+				</div>
 			)}
 			{pending && (
 				<p role="status" className="text-sm text-slate-600">

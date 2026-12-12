@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
+import { taskAutomationRuleSchema } from '../shared/automationSimulation';
 import { taskAutomationControlSchema, TASK_AUTOMATION_PERMISSION, type TaskAutomationPublication } from '../shared/taskAutomationRuntime';
 import { currentBusinessActor, requirePermission, type AuthContext } from './auth';
 import { recordAuditEntry } from './businessAudit';
@@ -69,10 +70,12 @@ export function taskAutomationRuntimeRouter(db: NewsroomDatabase) {
       if (input.action === 'publish') {
         const rule = readTaskRuleDrafts(db, actor).find(item => item.id === input.draftId)?.versions.find(v => v.revision === input.revision);
         if (!rule) throw new BusinessWriteError(404, 'إصدار المسودة المطلوب غير متاح.');
+        const executable = taskAutomationRuleSchema.safeParse(rule.rule);
+        if (!executable.success) throw new BusinessWriteError(400, 'هذا الإصدار للمحاكاة فقط. لا يمكن نشر الفروع أو طلبات الموافقة أو حدث المراجعة.');
         const remaining = state.publications.filter(item => Date.parse(item.expiresAt) + 32 * 86_400_000 > now.getTime());
         if (remaining.length >= taskAutomationPublicationLimit) throw new BusinessWriteError(409, 'بلغت القواعد المحفوظة حدها الحالي.');
         publication = {
-          id: input.requestId, draftId: input.draftId, revision: input.revision, rule: rule.rule,
+          id: input.requestId, draftId: input.draftId, revision: input.revision, rule: executable.data,
           ownerId: actor.user.id, stationId: actor.user.stationId!, departmentId: actor.user.departmentId ?? null,
           publishedAt: now.toISOString(), expiresAt: new Date(now.getTime() + input.activeHours * 3_600_000).toISOString(),
           disabledAt: null,

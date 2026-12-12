@@ -22,6 +22,7 @@ import { notify } from "../../services/notify";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
+import { WorkspaceTemplates } from "./WorkspaceTemplates";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
@@ -39,6 +40,9 @@ export interface AiWorkspaceMessage {
 	text: string;
 	createdAt?: string;
 	streaming?: boolean;
+	interrupted?: boolean;
+	model?: string;
+	instructions?: string[];
 }
 export function isForkableAiMessage(
 	message: AiWorkspaceMessage,
@@ -78,7 +82,7 @@ export interface AiWorkspaceDockProps {
 	temporary?: boolean;
 	onDraftChange?: (draft: string) => void;
 	onDirtyChange?: (dirty: boolean) => void;
-	onSend?: (draft: string) => void | Promise<boolean>;
+	onSend?: (draft: string, regenerateFrom?: string) => void | Promise<boolean>;
 	onStop?: () => void;
 	onUseOutput?: (text: string) => void | Promise<void>;
 	onForkMessage?: (
@@ -208,7 +212,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const title = selected?.title ?? "محادثة جديدة";
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
-	const canDraft = areaAvailable && (temporary || Boolean(selected && !list.draftLoading && selected.state !== 'archived'));
+	const canDraft = areaAvailable && (temporary || Boolean(
+		selected && list.draftThreadId === selected.id && !list.draftLoading && selected.state !== 'archived',
+	));
 	const changeComposerDraft = (text: string) => {
 		if (temporary) setEphemeralDraft(text);
 		else list.setDraft(text);
@@ -410,6 +416,21 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		void list.loadDraft(selectedThreadId || null);
 	}, [selectedThreadId, list.loadDraft, userId, dbScope, projectId, temporary]);
 	useEffect(() => {
+		if (temporary || sending || presentation === "quick" || isHidden || isBroadcastScreen) return;
+		const sync = () => {
+			if (document.visibilityState === "hidden") return;
+			void list.refresh();
+			void list.checkDraft();
+			if (selectedThreadId) props.onRetryHistory?.();
+		};
+		window.addEventListener("online", sync);
+		window.addEventListener("focus", sync);
+		return () => {
+			window.removeEventListener("online", sync);
+			window.removeEventListener("focus", sync);
+		};
+	}, [temporary, sending, presentation, isHidden, isBroadcastScreen, selectedThreadId, list.checkDraft, list.refresh, props.onRetryHistory]);
+	useEffect(() => {
 		onDirtyChange?.(list.draftDirty);
 	}, [list.draftDirty, onDirtyChange]);
 	useEffect(() => {
@@ -497,7 +518,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	};
 	const orderedMessages = useMemo(() => messages, [messages]);
 	const submit = () => {
-		if (!areaAvailable || !onSend || !composerDraft.trim() || sending) return;
+		if (!canDraft || !onSend || !composerDraft.trim() || sending) return;
 		void onSend(composerDraft);
 	};
 	const copyOutput = async (text: string, trigger: HTMLButtonElement) => {
@@ -895,13 +916,17 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</div>
 								)}
 								{orderedMessages.length ? (
-									orderedMessages.map((message) => (
+									orderedMessages.map((message, index) => (
 										<article
 											className={`aiw-message aiw-message-${message.role}`}
 											key={message.id}
 										>
-											<p>
-												<bdi dir="auto">{message.text}</bdi>
+												{message.model && <details className="aiw-reply-origin">
+													<summary><bdi>{message.model}</bdi>{message.interrupted && " · رد غير مكتمل"}</summary>
+													{message.instructions?.join("، ") || "لا توجد تفاصيل إضافية"}
+												</details>}
+												<p>
+													<bdi dir="auto">{message.text}</bdi>
 											</p>
 											{message.role === "assistant" && (
 												<>
@@ -926,9 +951,20 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 																<Copy size={16} />
 																<span className="aiw-sr-only">نسخ الرد</span>
 															</button>
+															{onSend && !temporary && index > 0 && isForkableAiMessage(orderedMessages[index - 1]) && (
+																<button type="button" title="إعادة التوليد بالنموذج المختار" aria-label="إعادة التوليد بالنموذج المختار"
+																	disabled={!canDraft || sending || !!message.streaming}
+																	onClick={() => {
+																		const original = orderedMessages[index - 1];
+																		void onSend(original.text, original.id.replace(/-input$/, ""));
+																	}}>
+																	<RotateCcw size={16} />
+																</button>
+															)}
 															{onUseOutput && (
 																<button
 																	type="button"
+																	disabled={message.streaming || message.interrupted}
 																	aria-label="استخدام الرد في المحرر"
 																	title="استخدام الرد في المحرر"
 																	onClick={() =>
@@ -975,7 +1011,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								)}
 							</div>
 						)}
-						<form
+						{area === "chat" && areaAvailable && <form
 							className="aiw-composer"
 							onSubmit={(event) => {
 								event.preventDefault();
@@ -1004,6 +1040,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									اقتراح طلب لهذا القسم
 								</button>
 							)}
+							<div className="aiw-composer-tools">
+								{!temporary && canDraft && !sending && <WorkspaceTemplates key={selectedThreadId}
+									available={12000 - composerDraft.length - (composerDraft ? 1 : 0)}
+									insert={text => {
+										changeComposerDraft((composerDraft ? composerDraft + "\n" : "") + text);
+										dockRef.current?.querySelector("textarea")?.focus();
+									}} />}
+							</div>
 							<label htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
@@ -1014,13 +1058,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								placeholder="ما الذي تريد العمل عليه؟"
 								rows={3}
 								maxLength={12_000}
-								disabled={
-									!areaAvailable ||
-									(!temporary &&
-										(!selected ||
-											list.draftLoading ||
-											selected.state === "archived"))
-								}
+								disabled={!canDraft}
 							/>
 							{localVoice && canDraft && !sending && (
 								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
@@ -1042,7 +1080,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									جارٍ تحميل المسودة…
 								</span>
 							)}
-							{!temporary && list.draftDirty && (
+							{!temporary && list.draftDirty && !list.incoming && (
 								<button
 									className="aiw-save-draft"
 									type="button"
@@ -1052,14 +1090,24 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									{list.draftSaving ? "جارٍ الحفظ…" : "حفظ المسودة"}
 								</button>
 							)}
-							{!temporary && list.draftError && (
+							{!temporary && list.incoming && (
+								<div className="aiw-draft-error" role="alert">
+									<span>حُفظت نسخة أحدث على جهاز آخر. بقي نصك في المحرر.</span>
+									<details><summary>مقارنة بالنسخة المحفوظة</summary>
+										<p dir="auto">{list.incoming.text || "المسودة المحفوظة فارغة"}</p>
+									</details>
+									<button type="button" onClick={() => list.resolveDraft("mine")}>متابعة تحرير نصي</button>
+									<button type="button" onClick={() => list.resolveDraft("saved")}>استبدال نصي بالمحفوظ</button>
+								</div>
+							)}
+							{!temporary && list.draftError && !list.incoming && (
 								<div className="aiw-draft-error" role="alert">
 									<span>{list.draftError}</span>
 									<button
 										type="button"
-										onClick={() => selected && void list.loadDraft(selected.id)}
+										onClick={() => selected && void (list.draftDirty ? list.checkDraft() : list.loadDraft(selected.id))}
 									>
-										تحميل النسخة المحفوظة
+										{list.draftDirty ? "فحص النسخة المحفوظة" : "تحميل النسخة المحفوظة"}
 									</button>
 								</div>
 							)}
@@ -1128,7 +1176,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 											? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
 											: "لا يُحفظ النص المؤقت ولا يتصل بخدمة الإرسال بعد."
 										: onSend
-											? "المعاينة قبل الإرسال متاحة عند توصيل المحادثة."
+											? "تُحفظ الردود في هذه المحادثة."
 											: "الإرسال سيتاح عند توصيل خدمة المحادثة."}
 								</small>
 								{sending && onStop ? (
@@ -1140,7 +1188,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									<button
 										type="submit"
 										disabled={
-											!areaAvailable ||
+											!canDraft || (!temporary && !!list.incoming) ||
 											!onSend ||
 											!composerDraft.trim() ||
 											sending
@@ -1152,7 +1200,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</button>
 								)}
 							</div>
-						</form>
+						</form>}
 					</section>
 				</div>
 			</aside>
