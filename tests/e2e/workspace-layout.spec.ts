@@ -86,3 +86,44 @@ test('personal workspace sizing, order and pins survive reload without replacing
     await expect(title).toHaveValue('مسودة تخصيص مساحة العمل');
   } finally { await close(); }
 });
+
+test('rechecking access during a drag hides unverified tabs and cancels the old drop', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+    serviceWorkers: 'block', viewport: { width: 1440, height: 900 },
+  });
+  let release = () => {};
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const program = collections.programs.find((row: { d: { name?: string } }) => row.d?.name);
+    const bulletin = collections.bulletins.find((row: { d: { title?: string } }) => row.d?.title);
+    const bar = page.getByRole('navigation', { name: 'تبويبات مساحة العمل' });
+    const tabs = bar.getByRole('listitem');
+    await page.goto('/programs/' + encodeURIComponent(program.id));
+    await expect(tabs).toHaveText([program.d.name]);
+    await page.goto('/bulletins/' + encodeURIComponent(bulletin.id));
+    await expect(tabs).toHaveText([program.d.name, bulletin.d.title]);
+    await page.route('**/api/v1/data/references', async route => {
+      await hold;
+      await route.continue();
+    });
+    const source = (await tabs.nth(1).boundingBox())!;
+    const target = (await tabs.first().boundingBox())!;
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(tabs).toHaveCount(0);
+    await expect(page.getByText('توقف السحب للتحقق من الصلاحيات. أعد السحب بعد ظهور التبويبات.', { exact: true })).toBeVisible();
+    release();
+    await expect(tabs).toHaveText([program.d.name, bulletin.d.title]);
+    await page.mouse.up();
+    await expect(tabs).toHaveText([program.d.name, bulletin.d.title]);
+    await tabs.nth(1).dragTo(tabs.first(), { steps: 12 });
+    await expect(tabs).toHaveText([bulletin.d.title, program.d.name]);
+  } finally {
+    release();
+    await page.mouse.up();
+    await close();
+  }
+});

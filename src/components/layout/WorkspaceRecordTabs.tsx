@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { notify } from '../../services/notify';
 import { WorkspaceLayoutDialog, type VisibleRecord, type WorkspacePreferences } from './WorkspaceLayoutDialog';
 import { moveTab, orderedTabs } from '../../services/workspaceLayoutPreferences';
 import { CalendarDays, ClipboardList, Clapperboard, Files, ListVideo, Newspaper, PanelsTopLeft, Route, X, Pin, SlidersHorizontal, Maximize2, Minimize2 } from 'lucide-react';
@@ -25,6 +26,14 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   const strip = useRef<HTMLUListElement>(null);
   const { layout, update } = preferences;
   const ordered = orderedTabs(records, layout);
+  // A permission refresh can remove the native drag source without firing dragend.
+  // Discard its handle before the next paint, even if the same tab later returns.
+  useLayoutEffect(() => {
+    const source = dragged.current;
+    if (!source || (!checking && records.some(ref => workspaceRecordKey(ref) === source))) return;
+    dragged.current = null;
+    notify({ type: 'info', message: 'توقف السحب للتحقق من الصلاحيات. أعد السحب بعد ظهور التبويبات.' });
+  }, [checking, records]);
   const previousSize = useRef({ width: 0, collapsed: false });
   const expanded = layout.width === 100 && layout.collapsed;
   function toggleSize() {
