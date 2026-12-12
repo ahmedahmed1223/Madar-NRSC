@@ -116,7 +116,8 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 // These rows all carry working content or parent-specific broadcast state.
 
 export class SyncService {
-  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false) {}
+  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false,
+    private readonly experimentalTaskSync = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -876,7 +877,8 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
-    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger };
+    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia,
+      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync' };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);

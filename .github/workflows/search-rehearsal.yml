@@ -65,6 +65,7 @@ jobs:
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
           MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
+          MADAR_SEARCH_COMPARE_REVISIONS: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail

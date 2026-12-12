@@ -1,5 +1,7 @@
+import { timedSave } from './indexedTaskLauncherWriter.mjs';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { parentPort, workerData } from 'node:worker_threads';
+import { parentPort, workerData, Worker } from 'node:worker_threads';
 
 const { baselineUrl, candidateUrl, scopeId, actors, queries, writer, rounds } = workerData;
 for (const endpoint of [baselineUrl, candidateUrl]) {
@@ -13,7 +15,7 @@ const searchPath = '/api/v1/data/task-launcher-search';
 
 function distribution(samples) {
   const sorted = [...samples].sort((a, b) => a - b);
-  const percentile = p => Number(sorted[Math.ceil(sorted.length * p) - 1].toFixed(1));
+  const percentile = p => sorted[Math.ceil(sorted.length * p) - 1];
   return { n: sorted.length, p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) };
 }
 
@@ -32,19 +34,11 @@ async function search(url, actor, query) {
   }
 }
 
+const stamps = [];
 async function save(phase, index, url = candidateUrl) {
-  const id = 'search-save-' + phase + '-' + index;
-  const start = performance.now();
-  const res = await fetch(url + '/api/v1/data/sync', {
-    method: 'POST', headers: { ...headers, Cookie: writer },
-    body: JSON.stringify({ ops: [{ c: 'tasks', id, op: 'upsert',
-      d: { id, title: 'تكليف اختبار الحفظ', stationId: 'gaza', status: 'TODO', priority: 'NORMAL' },
-    }] }),
-  });
-  const body = await res.json();
-  assert.equal(res.status, 200);
-  assert.equal(body.results[0].ok, true);
-  return performance.now() - start;
+  const stamp = await timedSave(url, writer, phase, index);
+  stamps.push(stamp);
+  return stamp.end - stamp.start;
 }
 
 const warmUpStart = performance.now();
@@ -100,11 +94,58 @@ for (let round = 0; round < rounds; round++) {
 function summarize({ reads, writes, ...counts }) {
   return { search: distribution(reads), save: distribution(writes), ...counts };
 }
+const measuredMs = Math.round(performance.now() - measuredStart);
+// Diagnostic only. Keep all 60 original writer-last rounds and their strict
+// thresholds. Alternate controls and rotate the independent writer's arrival.
+async function separateWriter() {
+  const client = new Worker(new URL('./indexedTaskLauncherWriter.mjs', import.meta.url), {
+    workerData: { independentSearchWriter: true, url: candidateUrl, writer },
+  });
+  async function write(phase, round) {
+    const pending = once(client, 'message');
+    client.postMessage({phase, round});
+    const [stamp] = await pending;
+    stamps.push(stamp);
+    return stamp.end - stamp.start;
+  }
+  const byPosition = [[], [], []];
+  const controls = [];
+  const reads = [];
+  try {
+    await write('separate-prime', 0);
+    for (let round = 0; round < rounds; round++) {
+      const position = round % 3;
+      const kind = Math.floor(round / 3) % queries.length;
+      const control = async () => controls.push(await write('separate-control', round));
+      if (round % 2 === 0) await control();
+      const pending = [];
+      for (let i = 0; i <= actors.length; i++) {
+        if (i === position * actors.length / 2) {
+          pending.push(write('separate-mixed', round).then(ms => byPosition[position].push(ms)));
+        }
+        if (i < actors.length) pending.push(search(candidateUrl, actors[i], queries[kind]).then(result => {
+          assert.equal(result.status, 200);
+          assert.deepEqual(result.hits, references[kind][i]);
+          reads.push(result.ms);
+        }));
+      }
+      await Promise.all(pending);
+      if (round % 2 !== 0) await control();
+    }
+    return {control: distribution(controls), saves: distribution(byPosition.flat()),
+      firstMiddleLast: byPosition.map(distribution), search: distribution(reads)};
+  } finally {
+    await client.terminate();
+  }
+}
+const independent = await separateWriter();
 parentPort.postMessage({
+  independent,
+  stamps,
   baseline: summarize(baseline),
   candidate: summarize(candidate),
   control: distribution(saveOnly),
   warmUpMs: Math.round(measuredStart - warmUpStart),
-  measuredMs: Math.round(performance.now() - measuredStart),
+  measuredMs,
   sample: { firstRare: references[1][0][0], thirdCommon: references[0][2] },
 });

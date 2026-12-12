@@ -26,7 +26,7 @@ export type TaskLauncherHit = {
 	assignee: string;
 };
 
-export function taskLauncherHit(task: EditorialTask): TaskLauncherHit | null {
+export function taskLauncherHit(task: Pick<EditorialTask, 'id' | 'title' | 'status' | 'assigneeName' | 'assignedToName'>): TaskLauncherHit | null {
 	if (
 		!task ||
 		!ENTITY_ID_PATTERN.test(task.id) ||
