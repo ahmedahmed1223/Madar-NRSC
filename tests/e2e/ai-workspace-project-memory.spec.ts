@@ -98,6 +98,7 @@ test('manages project memory locally, preserves edits across revision conflict, 
     await projects.getByRole('button', { name: 'فتح محادثات المشروع', exact: true }).click();
     const projectDock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]').first();
     await projectDock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
+    await projectDock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     const projectMemoryChoice = projectDock.getByRole('checkbox', { name: /استخدام ذاكرة هذا المشروع/ });
     await expect(projectMemoryChoice).toBeVisible();
     await expect(projectMemoryChoice).not.toBeChecked();

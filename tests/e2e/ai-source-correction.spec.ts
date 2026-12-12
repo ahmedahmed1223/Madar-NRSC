@@ -16,11 +16,12 @@ test('S1/S2/S3: the editor reviews and inserts only the attributed correction in
     'تداولت حسابات شائعة غير مؤكدة عن 200 أسرة (S2).',
     'أكدت بلدية سُهيمار في تصحيحها الرسمي (S3) أن عدد الأسر المستفيدة بلغ 100 أسرة.',
   ];
+  let manualSubmit = false;
   const sent: unknown[] = [];
   const unexpected: string[] = [];
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
     serviceWorkers: 'block',
-    beforeNavigate: page => page.route('**/*', async route => {
+    beforeNavigate: async page => { await page.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.port === '11434') {
@@ -41,16 +42,16 @@ test('S1/S2/S3: the editor reviews and inserts only the attributed correction in
         return route.fulfill({ headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' }, body: frames });
       }
       if (url.pathname.endsWith('/generate') || url.pathname === '/api/v1/ai/copilot' ||
-          (url.pathname === '/api/v1/data/sync' && request.method() === 'POST' &&
+          (!manualSubmit && url.pathname === '/api/v1/data/sync' && request.method() === 'POST' &&
             request.postDataJSON().ops.some((op: { c: string }) => op.c === 'news'))) {
         unexpected.push(url.pathname);
         return route.abort();
       }
       return route.continue();
-    }),
+    }); },
   });
   try {
-    // Only the isolated fixture API creates this DRAFT. The browser must issue no news write.
+    // Only the isolated fixture API creates this DRAFT. The assistant must issue no news write before manual submission.
     const data = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     const settings = (await data()).settings[0];
@@ -77,11 +78,46 @@ test('S1/S2/S3: the editor reviews and inserts only the attributed correction in
     const launcher = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
     await launcher.click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    await expect(dock.getByRole('button', { name: 'خيارات المحادثة' })).toHaveAttribute('aria-expanded', 'false');
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await dock.getByRole('button', { name: 'ملء الشاشة', exact: true }).click();
+    await expect(dock.getByRole('heading', { name: 'بماذا نبدأ؟' })).toBeVisible();
+    await expect(dock.getByRole('button', { name: 'أخبار المناوبة', exact: true })).toBeVisible();
+    await expect(dock.getByRole('button', { name: 'مشاريعي وحلقاتي', exact: true })).toBeVisible();
+    if (process.env.MADAR_UAT_IMAGES) await page.screenshot({ path: 'test-results/desk.png' });
+    await dock.getByRole('button', { name: 'المراجعات المعلّقة', exact: true }).click();
+    await expect(dock.getByRole('heading', { name: 'مراجعة التعليمات التحريرية' })).toBeVisible();
+    await expect(dock.getByText('لا توجد تعليمات تنتظر قرارك.')).toBeVisible();
+    await dock.getByRole('button', { name: 'محادثة عامة', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dock.getByRole('button', { name: 'خيارات المحادثة' })).toHaveAttribute('aria-expanded', 'false');
+    expect(await dock.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    if (process.env.MADAR_UAT_IMAGES) await page.screenshot({ path: 'test-results/phone.png' });
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
+    const scope = dock.getByRole('group', { name: 'خيارات الطلب التالي' });
     await expect(dock.getByLabel('النموذج المحلي')).toHaveValue(model);
+    await dock.getByRole('checkbox', { name: 'استخدام ذاكرتي' }).check();
+    await expect(scope).toContainText('شخصية');
     await dock.getByRole('checkbox', { name: 'محادثة مؤقتة' }).check();
-    await dock.getByLabel('اكتب رسالة مؤقتة').fill(prompt);
+    await expect(scope).toContainText('دون ذاكرة');
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
+    const free = dock.getByRole('button', { name: 'الوضع الحر', exact: true });
+    await free.click();
+    await expect(free).toHaveAttribute('aria-pressed', 'true');
+    await dock.getByRole('button', { name: 'فكّر معي' }).click();
+    const input = dock.getByLabel('اكتب رسالة مؤقتة');
+    await expect(input).toHaveValue(/اقترح ثلاثة مسارات/);
+    expect(sent).toEqual([]);
+    await free.click();
+    await expect(input).toHaveValue(/اقترح ثلاثة مسارات/);
+    await input.fill(prompt);
     await dock.getByRole('button', { name: 'إرسال', exact: true }).click();
     const useReply = dock.getByRole('button', { name: 'استخدام الرد في المحرر' });
+    const compare = dock.locator('.aiw-claim-review');
+    await compare.locator('summary').click();
+    await expect(compare).toContainText('100');
+    await expect(compare).toContainText('200');
     await useReply.click();
     const review = page.getByRole('dialog', { name: 'مراجعة إدراج المقترح' });
     const proposals = review.getByRole('group', { name: 'الفقرات المقترحة' });
@@ -110,6 +146,13 @@ test('S1/S2/S3: the editor reviews and inserts only the attributed correction in
     expect((await data()).news).toEqual(stored);
     expect(sent).toEqual([expect.objectContaining({ model, text: prompt, useMemory: false })]);
     expect((await (await page.request.get('/api/v1/ai-workspace/threads')).json()).data).toEqual([]);
+    manualSubmit = true;
+    await page.getByRole('button', { name: 'إرسال للمراجعة والتدقيق', exact: true }).click();
+    const submit = page.getByRole('dialog', { name: /نقل الخبر إلى/ });
+    await submit.getByRole('button', { name: 'تأكيد ونقل الحالة' }).click();
+    await expect.poll(async () => (await data()).news.find((row: { id: string }) => row.id === id)?.d).toMatchObject({
+      status: 'UNDER_REVIEW', content: expect.stringContaining('100 أسرة'),
+    });
     expect(unexpected).toEqual([]);
     expect(errors).toEqual([]);
   } finally {

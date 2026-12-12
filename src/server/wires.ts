@@ -270,7 +270,19 @@ export function ingestFeed(db: NewsroomDatabase, source: Pick<NewsSource, 'id' |
       const publishedMs = item.publishedAt ? Math.min(Date.parse(item.publishedAt), now) : now;
       if (publishedMs < oldest) continue;
       const id = wireIdFor(source.id, item.guid);
-      if (db.getRow('wires', id, true)) continue;
+      const stored = db.getRow('wires', id, true);
+      if (stored) {
+        // A feed can add the body in a later refresh. Never revive a tombstone,
+        // change the original headline/time, or issue a second intake notification.
+        const prior = stored.d as WireItem | undefined;
+        if (!stored.deleted && prior?.sourceId === source.id && prior.title === item.title &&
+            (prior.link ?? '') === (item.link ?? '') && item.summary && item.summary.trim() !== prior.title.trim() && item.feedTextKind &&
+            (!prior.summary?.trim() || prior.summary.trim() === prior.title.trim())) {
+          db.writeRow('wires', id, { ...prior, summary: item.summary, feedTextKind: item.feedTextKind,
+            feedTextTruncated: !!item.feedTextTruncated }, stored.p, null);
+        }
+        continue;
+      }
       const wire: WireItem = {
         id,
         sourceId: source.id,

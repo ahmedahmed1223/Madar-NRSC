@@ -19,6 +19,8 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../services/clipboard";
 import { notify } from "../../services/notify";
+import { QuickSuggestions } from "./QuickSuggestions";
+import { ClaimReview } from "./ClaimReview";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
@@ -33,6 +35,7 @@ export type AiWorkspaceArea =
 	| "projects"
 	| "knowledge"
 	| "memory"
+	| "reviews"
 	| "agents";
 export interface AiWorkspaceMessage {
 	id: string;
@@ -76,6 +79,10 @@ export interface AiWorkspaceDockProps {
 	renderArea?: (area: AiWorkspaceArea) => React.ReactNode;
 	historyError?: string | null;
 	onRetryHistory?: () => void;
+	freeMode?: boolean;
+	suggestionDomain?: "news" | "programmes";
+	contextStrip?: React.ReactNode;
+	startPanel?: React.ReactNode;
 	composerOptions?: React.ReactNode;
 	localVoice?: boolean;
 	generationNotice?: string;
@@ -95,6 +102,7 @@ const areas: { id: AiWorkspaceArea; label: string }[] = [
 	{ id: "chat", label: "محادثة عامة" },
 	{ id: "newsroom", label: "غرفة الأخبار" },
 	{ id: "programmes", label: "استوديو البرامج" },
+	{ id: "reviews", label: "المراجعات" },
 	{ id: "projects", label: "المشاريع" },
 	{ id: "knowledge", label: "المعرفة" },
 	{ id: "memory", label: "ذاكرتي" },
@@ -145,6 +153,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		historyError,
 		onRetryHistory,
 		composerOptions,
+		freeMode,
+		suggestionDomain,
+		contextStrip,
+		startPanel,
 		localVoice,
 		generationNotice,
 		temporary = false,
@@ -220,7 +232,34 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		else list.setDraft(text);
 		onDraftChange?.(text);
 	};
-	const workspaceTitle = projectTitle || activeAreaTitle;
+	const workspaceTitle = projectTitle || (freeMode && area === "chat" ? "محادثة حرّة" : activeAreaTitle);
+	const pendingPrompt = useRef<{ id: string; text: string } | null>(null);
+	const starting = useRef(false);
+	const start = async (text = "") => {
+		if (starting.current || list.loading || sending) return;
+		if (canDraft) {
+			if (composerDraft.trim()) return;
+			changeComposerDraft(text);
+			dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft")?.focus();
+			return;
+		}
+		if (selectedThreadId || list.draftDirty || temporary) return;
+		starting.current = true;
+		try {
+			const thread = await list.create("محادثة جديدة");
+			if (thread) {
+				pendingPrompt.current = { id: thread.id, text };
+				chooseThread(thread);
+			}
+		} finally { starting.current = false; }
+	};
+	useEffect(() => {
+		const pending = pendingPrompt.current;
+		if (!pending || !canDraft || temporary || pending.id !== selectedThreadId) return;
+		pendingPrompt.current = null;
+		if (!composerDraft && pending.text) list.setDraft(pending.text);
+		dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft")?.focus();
+	}, [canDraft, temporary, selectedThreadId, composerDraft, list.setDraft]);
 	useEffect(() => {
 		const previous = previousPresentation.current;
 		previousPresentation.current = presentation;
@@ -694,16 +733,6 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						))}
 					</nav>
 				)}
-				{areaAvailable && area === "chat" && context && (
-					<div className="aiw-context-row">
-						<span>{context.label}</span>
-						{context.action && (
-							<button type="button" onClick={context.action.open}>
-								{context.action.label}
-							</button>
-						)}
-					</div>
-				)}
 				<div
 					className={`aiw-body${mobileHistoryOpen ? " aiw-history-open" : ""}`}
 				>
@@ -724,7 +753,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								aria-label="إنشاء محادثة جديدة"
 								title="محادثة جديدة"
 							>
-								<MessageSquarePlus size={17} />
+								<MessageSquarePlus size={17} /><span>جديدة</span>
 							</button>
 						</div>
 						<label className="aiw-search">
@@ -865,8 +894,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					<section className="aiw-conversation" aria-label={title}>
 						<div className="aiw-conversation-title">
 							<div>
-								<span>{workspaceTitle}</span>
-								<h1>{title}</h1>
+								<h1>{area === "chat" ? title : workspaceTitle}</h1>
+                                {projectTitle ? <small>{projectTitle}</small> : area === "chat" && context &&
+                                  (context.action ? <button className="aiw-context-link" type="button" title={context.label}
+                                    onClick={context.action.open}>{context.action.label}</button> : <small>{context.label}</small>)}
 							</div>
 							<button
 								type="button"
@@ -888,6 +919,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								<span>المحادثات</span>
 							</button>
 						</div>
+						{areaAvailable && area === "chat" && contextStrip}
 						{!areaAvailable ? (
 							<div className="aiw-area-host">
 								<p>هذه المساحة غير متاحة لهذا الحساب.</p>
@@ -928,7 +960,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 												<p>
 													<bdi dir="auto">{message.text}</bdi>
 											</p>
-											{message.role === "assistant" && (
+											{message.role === "assistant" && !message.streaming && !message.interrupted && orderedMessages[index - 1]?.role === "user" && (
+                          <ClaimReview request={orderedMessages[index - 1].text} response={message.text} />
+                        )}
+                        {message.role === "assistant" && (
 												<>
 													<span className="aiw-sr-only" aria-live="polite">
 														{message.streaming
@@ -1001,13 +1036,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 										</article>
 									))
 								) : (
-									<div className="aiw-welcome">
-										<h2>مساحة عمل واحدة، وسياقك معك</h2>
-										<p>
-											ابدأ محادثة عامة أو اختر مساحة العمل المناسبة. تبقى
-											المساحة متاحة أثناء تنقلك بين الصفحات.
-										</p>
-									</div>
+									startPanel ?? <p className="aiw-welcome">اكتب رسالتك لبدء المحادثة.</p>
 								)}
 							</div>
 						)}
@@ -1031,16 +1060,13 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									مؤقتة · لن تُحفظ في سجل المحادثة
 								</span>
 							)}
-							{context?.starter && canDraft && !composerDraft.trim() && !sending && (
-								<button type="button" className="min-h-11 justify-self-start rounded-lg border border-slate-200 px-3 text-xs font-medium text-blue-700 hover:bg-slate-100"
-									onClick={() => {
-										if (context.starter) changeComposerDraft(context.starter);
-										dockRef.current?.querySelector("textarea")?.focus();
-									}}>
-									اقتراح طلب لهذا القسم
-								</button>
-							)}
-							<div className="aiw-composer-tools">
+							{!composerDraft.trim() && !sending && (canDraft || !selectedThreadId) && (
+                                <QuickSuggestions disabled={list.loading}
+                                    starter={!freeMode && !lastReply ? context?.starter : undefined}
+                                    area={freeMode ? "free" : lastReply ? "followUp" : suggestionDomain ?? "general"}
+                                    onChoose={text => void start(text)} />
+                            )}
+                            <div className="aiw-composer-tools">
 								{!temporary && canDraft && !sending && <WorkspaceTemplates key={selectedThreadId}
 									available={12000 - composerDraft.length - (composerDraft ? 1 : 0)}
 									insert={text => {
@@ -1048,7 +1074,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 										dockRef.current?.querySelector("textarea")?.focus();
 									}} />}
 							</div>
-							<label htmlFor="aiw-draft">
+							{(selectedThreadId || temporary) && <>
+                            <label htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
 							<textarea
@@ -1060,7 +1087,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								maxLength={12_000}
 								disabled={!canDraft}
 							/>
-							{localVoice && canDraft && !sending && (
+							</>}
+                            {localVoice && canDraft && !sending && (
 								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
 									<summary className="min-h-8 cursor-pointer font-medium">الصوت على الجهاز</summary>
 									{voiceOpen && <AiWorkspaceVoice key={temporary ? 'temporary' : selectedThreadId}
@@ -1176,10 +1204,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 											? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
 											: "لا يُحفظ النص المؤقت ولا يتصل بخدمة الإرسال بعد."
 										: onSend
-											? "تُحفظ الردود في هذه المحادثة."
+											? selectedThreadId ? "تُحفظ الردود في هذه المحادثة." : "ابدأ محادثة أو اختر اقتراحًا لتعديله."
 											: "الإرسال سيتاح عند توصيل خدمة المحادثة."}
 								</small>
-								{sending && onStop ? (
+								{!temporary && !selectedThreadId && !sending ? (
+                                    <button type="button" className="aiw-begin" disabled={list.loading} onClick={() => void start()}>
+                                      <MessageSquarePlus size={16} aria-hidden /> بدء محادثة
+                                    </button>
+                                ) : sending && onStop ? (
 									<button className="aiw-stop" type="button" onClick={onStop}>
 										<X size={16} />
 										<span>إيقاف</span>

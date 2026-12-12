@@ -33,6 +33,7 @@ test('reviews or rejects an explicit preference without saving it from a tempora
     await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
     const suggestion = dock.getByRole('region', { name: 'اقتراح تفضيل للذاكرة' });
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     const temporary = dock.getByRole('checkbox', { name: 'محادثة مؤقتة' });
     const send = dock.getByRole('button', { name: 'إرسال', exact: true });
     const oldEntries = await entries();

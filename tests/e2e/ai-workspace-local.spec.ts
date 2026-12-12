@@ -90,6 +90,7 @@ test('reviews local settings, selects an allowed model, and keeps a temporary st
     await expect(launcher).toBeVisible();
     await launcher.click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     await expect(dock.getByLabel('النموذج المحلي')).toHaveValue('llama3.2:3b');
     await dock.getByLabel('النموذج المحلي').selectOption('qwen3:8b');
     await dock.getByRole('checkbox', { name: 'محادثة مؤقتة' }).check();
@@ -180,6 +181,7 @@ test('reviews an external turn, cancels without losing the draft, then changes m
     });
     await page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ }).click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
+    await dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
     await dock.getByRole('checkbox', { name: 'محادثة مؤقتة' }).check();
     const select = dock.getByLabel('المزوّد والنموذج');
     const composer = dock.getByLabel('اكتب رسالة مؤقتة');

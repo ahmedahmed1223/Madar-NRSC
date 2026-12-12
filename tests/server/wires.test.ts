@@ -2,7 +2,7 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { ingestFeed, parseFeed, parseMonitoredPage, pollWires, toPlainText } from '../../src/server/wires';
+import { wireIdFor, ingestFeed, parseFeed, parseMonitoredPage, pollWires, toPlainText } from '../../src/server/wires';
 
 const RSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>وكالة الاختبار</title>
@@ -92,6 +92,23 @@ describe('wire ingestion', () => {
     const src = { id: 'src-t', name: 'اختبار' };
     expect(ingestFeed(server.db, src, feed, cfg)).toBe(2);
     expect(ingestFeed(server.db, src, feed, cfg)).toBe(0);
+  });
+
+  it('fills a title-only wire on refresh once, without another intake or replacing an existing body', () => {
+    const source = { id: 'late-rss', name: 'وكالة الاختبار' };
+    const cfg = { pollMinutes: 5, retentionDays: 3, allowPrivateHosts: false };
+    const refresh = (text: string) => ingestFeed(server.db, source, parseFeed(
+      '<rss><channel><title>اختبار</title><item><guid>repeat</guid><title>خدمات المدينة</title>' +
+      '<description>' + text + '</description></item></channel></rss>'), cfg);
+    const row = () => server.db.getRow('wires', wireIdFor(source.id, 'repeat'))!;
+    expect(refresh('')).toBe(1);
+    const initial = row();
+    expect(refresh('بدأ العمل اليوم في المدينة.')).toBe(0);
+    const updated = row();
+    expect(updated.d).toMatchObject({ summary: 'بدأ العمل اليوم في المدينة.', feedTextKind: 'summary', fetchedAt: initial.d.fetchedAt });
+    expect(updated.p).toBe(initial.p);
+    expect(refresh('محتوى آخر')).toBe(0);
+    expect(row()).toEqual(updated);
   });
 
   it('skips items older than the retention window', () => {
