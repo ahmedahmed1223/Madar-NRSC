@@ -377,7 +377,8 @@ export default function AiWorkspaceHost({ userId, entryScope, databaseId, screen
       renderArea={current => {
         if (current === 'projects') return (
           <div className="grid min-w-0 gap-3">
-          <AiWorkspaceProjects userId={userId} dbScope={entryScope} users={apiService.getUsers()} programId={canOpenProgrammes ? programId : null}
+          <AiWorkspaceProjects userId={userId} dbScope={entryScope} users={apiService.getUsers()}
+            programId={canOpenProgrammes ? (episodeId ? apiService.getEpisodeById(episodeId)?.programId : programId) : null}
             episodeId={canOpenProgrammes ? episodeId : null} activeProjectId={referenceProjectId ?? project?.id}
             onOpenProject={next => setReferenceProjectId(next.id)}
             onOpenConversations={next => void openProjectConversations(next)} />
