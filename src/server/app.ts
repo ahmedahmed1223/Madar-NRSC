@@ -9,7 +9,7 @@ import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { episodeResearchRouter } from './episodeResearch';
-import type { EvidenceReplay } from './studioEvidenceReplay';
+import type { EvidenceLocalScorer, EvidenceReplay } from './studioEvidenceReplay';
 import { publishedStudioEvidenceSelection, resolvePublishedStudioEvidence, studioEvidenceRouter } from './studioEvidenceRouter';
 import { aiWorkspaceGenerationRouter } from './aiWorkspace/generation';
 import { aiWorkspaceLocalSettingsRouter } from './aiWorkspace/localSettings';
@@ -202,6 +202,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   taskLauncherTestReader?: TaskLauncherTestReader;
   nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
   evidenceReplay?: EvidenceReplay;
+  evidenceLocalScorer?: EvidenceLocalScorer;
 }) {
   const app = express();
   initializeTrashRetention(db);
@@ -712,8 +713,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/episodes', episodeResearchRouter(db));
-  const replay = config.experimentalEvidenceReplay && !config.isProduction ? options?.evidenceReplay : undefined;
-  app.use('/api/v1/studio', studioEvidenceRouter(db, replay));
+  const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
+  app.use('/api/v1/studio', studioEvidenceRouter(db, pilot?.evidenceReplay, pilot?.evidenceLocalScorer));
   app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));

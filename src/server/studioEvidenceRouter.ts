@@ -10,7 +10,7 @@ import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { coverageRecordAccess } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
-import { replayEvidenceRanking, type EvidenceReplay } from './studioEvidenceReplay';
+import { rankLocalEvidence, replayEvidenceRanking, type EvidenceLocalScorer, type EvidenceReplay } from './studioEvidenceReplay';
 
 const id = z.string().regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..');
 const querySchema = z.string().trim().min(2).max(100);
@@ -124,9 +124,9 @@ export function searchStudioEvidence(db: NewsroomDatabase, auth: AuthContext, wo
 }
 
 /** Authorized, local-only evidence search for AI Newsroom and Programs Studio. */
-export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceReplay): Router {
+export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceReplay, scorer?: EvidenceLocalScorer): Router {
   const router = Router();
-  router.get('/evidence', requireAuth, (req, res) => {
+  router.get('/evidence', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const workspace = z.enum(['newsroom', 'programmes']).safeParse(req.query.workspace);
     const contextId = req.query.storyId ?? req.query.episodeId;
@@ -136,16 +136,29 @@ export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceRepl
     if (!workspace.success || !query.success || (contextId !== undefined && !parsedContext?.success) || (req.query.storyId && req.query.episodeId)) throw new BusinessWriteError(400, 'طلب البحث عن الأدلة غير صالح.');
     if (workspace.data === 'newsroom' && req.query.episodeId || workspace.data === 'programmes' && req.query.storyId) throw new BusinessWriteError(400, 'معرّف السياق لا يطابق مساحة البحث.');
     const selectedId = parsedContext?.success ? parsedContext.data : undefined;
-    const data = db.transaction(() => {
+    const read = () => db.transaction(() => {
       const auth = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
       if (!auth) throw new BusinessWriteError(404, 'التغطية غير متاحة.');
       const result = searchStudioEvidence(db, auth, workspace.data, selectedId, query.data, limit);
       const scope = { userId: auth.user.id, dbId: db.dbId };
-      const items = replay && req.query.ranking === 'hybrid' && !result.partial
+      const items = !scorer && replay && req.query.ranking === 'hybrid' && !result.partial
         ? replayEvidenceRanking(replay, { ...scope, workspace: workspace.data }, query.data, result.items) : result.items;
       return { workspace: workspace.data, contextId: selectedId, scope, query: query.data,
         total: result.total, items, partial: result.partial };
     });
+    let data = read();
+    if (scorer && req.query.ranking === 'hybrid' && !data.partial) {
+      // Never hold an application transaction during inference. Discard scores if any authorized result changed.
+      const closed = new AbortController();
+      const pending = rankLocalEvidence(scorer, data.query, data.items, closed.signal);
+      if (pending) {
+        res.once('close', () => closed.abort());
+        const ranked = await pending;
+        if (closed.signal.aborted) return;
+        const current = read();
+        data = JSON.stringify(current) === JSON.stringify(data) ? { ...current, items: ranked } : current;
+      }
+    }
     res.json({ data });
   });
   return router;
