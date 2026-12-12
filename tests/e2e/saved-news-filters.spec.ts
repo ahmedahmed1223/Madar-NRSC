@@ -8,7 +8,7 @@ const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-co
 for (const width of [390, 1440]) test(`saved filters have a confirmed private lifecycle at ${width}`, async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv', { bypassCSP: true, viewport: { width, height: 900 } });
   await openNav(page, 'الأخبار');
-  if (width < 1024) await page.locator('button[aria-controls="news-advanced-filters"]').click();
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('اختبار فلتر');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -30,7 +30,7 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
   await dialog.getByRole('button', { name: 'حفظ', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await page.reload();
-  if (width < 1024) await page.locator('button[aria-controls="news-advanced-filters"]').click();
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByLabel('الفلاتر المحفوظة', { exact: true }).selectOption({ label: `فلتر خاص ${width}` });
   await expect(page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true })).toHaveValue('اختبار فلتر');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('تعريف محدّث');
@@ -48,6 +48,7 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
   await expect(page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true })).toHaveValue('تعريف محدّث');
   const colleague = await signIn(browser, 'reporter@akhbar.tv');
   await openNav(colleague.page, 'الأخبار');
+  await colleague.page.locator('button[aria-controls="news-more-actions"]').click();
   await expect(colleague.page.getByLabel('الفلاتر المحفوظة', { exact: true }).locator('option').filter({ hasText: `فلتر معدّل ${width}` })).toHaveCount(0);
   await colleague.close();
   await page.getByRole('button', { name: 'إدارة الفلاتر', exact: true }).click();
@@ -56,6 +57,11 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
   await expect(dialog.getByText(`فلتر معدّل ${width}`, { exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'إدارة الفلاتر', exact: true })).toBeFocused();
+  const moreTrigger = page.locator('button[aria-controls="news-more-actions"]');
+  await expect(moreTrigger).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(moreTrigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(moreTrigger).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await close();
 });
@@ -69,6 +75,7 @@ test('stale filter edits cannot overwrite another session and missing references
   });
   expect((await response.json()).results[0].ok).toBe(true);
   await first.page.goto('/news');
+  await first.page.locator('button[aria-controls="news-more-actions"]').click();
   await first.page.getByLabel('الفلاتر المحفوظة', { exact: true }).selectOption({ label: 'نسخة قبل التعارض' });
   await expect(first.page.getByRole('button', { name: 'إزالة القسم غير المتاح', exact: true })).toBeVisible();
   await first.page.getByRole('button', { name: 'إدارة الفلاتر', exact: true }).click();
@@ -90,6 +97,7 @@ test('stale filter edits cannot overwrite another session and missing references
 test('a failed filter save keeps its draft and offline mutations are disabled', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const name = 'محاولة حفظ آمنة';
@@ -137,6 +145,7 @@ test('two personal news views restore their filters, columns and density', async
     await expect(dialog).toBeHidden();
   };
   await openNav(page, 'الأخبار');
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   const advanced = page.locator('button[aria-controls="news-advanced-filters"]');
   if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
   await details.click();
@@ -178,6 +187,7 @@ test('two personal news views restore their filters, columns and density', async
   await expect(search).toHaveValue('مساء');
 
   await page.reload();
+  await page.locator('button[aria-controls="news-more-actions"]').click();
   await page.setViewportSize({ width: 390, height: 844 });
   if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
   await details.click();

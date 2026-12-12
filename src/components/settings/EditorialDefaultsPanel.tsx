@@ -86,7 +86,7 @@ export function EditorialDefaultsPanel({ stations, defaults, baseline, overrides
           {changed(key) && <span className="ms-2 inline-block text-xs font-semibold text-blue-800">معدّل</span>}
           <p id={ids[key] + '-description'} className="mt-1 text-xs leading-5 text-slate-600">{descriptions[key]}</p>
         </div>
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
           {control(key)}
           {scope && !inherited(key) && <button type="button" onClick={() => onChange(scope, key, undefined)}
             aria-label={'استعادة الموروث · ' + editorialLabels[key]} className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-blue-800 hover:underline">

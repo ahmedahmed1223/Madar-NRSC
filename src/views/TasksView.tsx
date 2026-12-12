@@ -90,6 +90,8 @@ const subscribeToSplitWidth = (update: () => void) => {
 const noDesktopSplit = () => false;
 
 interface TasksViewProps {
+  taskSections?: React.ReactNode;
+  trashLink?: React.ReactNode;
   workQueue?: WorkQueue;
   onClearQueue?: () => void;
   focusId?: string | null;
@@ -107,7 +109,7 @@ interface TasksViewProps {
 }
 
 export const TasksView: React.FC<TasksViewProps> = ({
-  workQueue, onClearQueue,
+  taskSections, trashLink, workQueue, onClearQueue,
   focusId,
   onClearFocus,
   tasks = [],
@@ -824,7 +826,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
       {focusId && !contextualFocus && !requestedFocus && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>{focusedTask ? 'المهمة المحددة' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span>
@@ -852,7 +854,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="workspace-actions flex flex-wrap items-center gap-2">
           {resumeRef && <button type="button"
             aria-busy={resumeAttempt?.key === contextKey && resumeAttempt.checking}
             onClick={() => void restoreTaskContext(resumeRef)}
@@ -891,6 +893,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             {canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
           </button>
           )}
+          {trashLink}
         </div>
       </div>
 
@@ -905,15 +908,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
         onOpen={item => void restoreTaskContext(item, true)}
         onClose={id => { cancelResume(); updatePin(contextKey, id); }}
       />}
-      <div role="group" aria-label="طريقة العرض" className="grid min-w-0 grid-cols-4 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
-        {TASK_VIEWS.map(view => {
-          const { label, accessible, icon: Icon } = viewLabels[view];
-          return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => { onClearQueue?.(); setActiveTab(view); }}
-            className={'flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm ' +
-              (activeTab === view ? 'bg-white text-blue-800' : 'text-slate-700 hover:bg-slate-50')}>
-            <Icon size={15} aria-hidden="true" className="hidden shrink-0 min-[390px]:block" />{label}
-          </button>;
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {taskSections}
+        <div role="group" aria-label="طريقة العرض" className="workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
+          {TASK_VIEWS.map(view => {
+            const { label, accessible, icon: Icon } = viewLabels[view];
+            return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => { onClearQueue?.(); setActiveTab(view); }}
+              className={'flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm ' +
+                (activeTab === view ? 'bg-white text-blue-800' : 'text-slate-700 hover:bg-slate-50')}>
+              <Icon size={15} aria-hidden="true" className="hidden shrink-0 min-[390px]:block" />{label}
+            </button>;
+          })}
+        </div>
       </div>
       {workQueue ? <div role="group" aria-label="نطاق قائمة المهام" className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm">
         <strong>{WORK_QUEUE_LABELS[workQueue]}</strong><span className="text-xs text-slate-600">{filteredTasks.length} مهمة</span>

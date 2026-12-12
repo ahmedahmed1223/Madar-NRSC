@@ -60,7 +60,7 @@ export function SettingsSectionOverview({ section, omit = [] }: { section: Setti
   return <div className="grid min-w-0 gap-2 border-b border-slate-200 pb-3">
     {scope[section] && <p className="text-xs text-slate-700"><strong className="me-1">نطاق الإعداد</strong>{scope[section]}</p>}
     <p className="max-w-prose text-sm leading-relaxed text-slate-700">{context[section]}</p>
-    {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="flex flex-wrap gap-x-2 gap-y-1">
+    {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="workspace-actions flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       {targets.map(([id, label]) => <button type="button" key={id} onClick={() => jump(id)}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
         {label}<ArrowDown size={14} aria-hidden="true" className="shrink-0" />

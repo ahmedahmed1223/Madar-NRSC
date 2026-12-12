@@ -41,7 +41,7 @@ export function MessagePolicySettings() {
     finally { setBusy(false); }
   }
 
-  return <form onSubmit={save} aria-labelledby="message-policy-title" className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+  return <form onSubmit={save} aria-labelledby="message-policy-title" className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
     <h2 id="message-policy-title" className="text-base font-bold text-slate-900">سياسة المراسلات</h2>
     <div className="my-4 max-w-sm space-y-1.5">
       <label htmlFor="message-change-minutes" className="block text-sm font-semibold">مهلة تعديل أو حذف الرسالة بعد الإرسال</label>
@@ -55,7 +55,7 @@ export function MessagePolicySettings() {
       <p id="message-change-hint" className="text-xs text-slate-600">الافتراضي {DEFAULT_MESSAGE_CHANGE_MINUTES} دقيقة. استخدم 0 لتعطيل التعديل والحذف. المهلة تخصّ المرسل وتُحتسب من وقت الإرسال.</p>
     </div>
     {error && <p role="alert" className="mb-2 text-sm text-rose-800">{error}</p>}
-    <FormSaveBar saving={busy} status={saved ? 'حُفظت سياسة المراسلات' : undefined}>
+    <FormSaveBar className="workspace-actions max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" saving={busy} status={saved ? 'حُفظت سياسة المراسلات' : undefined}>
       <button type="submit" disabled={!dirty || busy} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-60">حفظ سياسة المراسلات</button>
       <button type="button" disabled={!dirty || busy} onClick={discard}
         className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold disabled:opacity-50">إلغاء التغييرات</button>

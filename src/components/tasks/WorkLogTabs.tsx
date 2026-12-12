@@ -13,7 +13,7 @@ export function WorkLogTabs({ label, active, change, children }: {
 }) {
   const id = useId();
   return <>
-    <div role="tablist" aria-label={label} className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:w-fit">
+    <div role="tablist" aria-label={label} className="workspace-actions grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:w-fit">
       {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={id + '-' + tab.id}
         aria-controls={id + '-panel-' + tab.id} aria-selected={active === tab.id} tabIndex={active === tab.id ? 0 : -1}
         onClick={() => change(tab.id)} onKeyDown={event => {

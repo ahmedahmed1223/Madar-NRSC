@@ -83,7 +83,7 @@ export function UnifiedWorkInboxView({
   ];
 
   return <section aria-label="صندوق العمل الموحّد" className="grid min-w-0 gap-3">
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="نوع العمل في العرض الموحّد">
+    <div className="workspace-actions flex flex-wrap items-center gap-2" role="group" aria-label="نوع العمل في العرض الموحّد">
       {pills.map(([kind, label, count]) => <button key={kind} type="button" aria-pressed={selected === kind}
         onClick={() => onSource(kind)}
         className={'min-h-11 rounded-lg border px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' +
@@ -92,7 +92,7 @@ export function UnifiedWorkInboxView({
       </button>)}
     </div>
     <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
-      {page.total === 0 ? <div className="space-y-2 px-4 py-6">
+      {page.total === 0 ? <div className="workspace-actions space-y-2 px-4 py-4">
         <p role="status" className="text-sm text-slate-700">
           {query || selected !== 'ALL' ? 'لا نتائج تطابق البحث أو نوع العمل المحدد.' : 'لا أعمال مفتوحة لك ضمن التصفية الحالية.'}
         </p>
@@ -135,11 +135,11 @@ export function UnifiedWorkInboxView({
           </li>;
         })}
       </ul>}
-      <TaskResultsPager {...page} pageSize={pageSize} onPageSize={onPageSize} canLoadMore={searchMore || otherMore.length > 0}
+      {(page.total > 0 || searchMore || otherMore.length > 0) && <TaskResultsPager {...page} pageSize={pageSize} onPageSize={onPageSize} canLoadMore={searchMore || otherMore.length > 0}
         onLoadMore={() => Promise.all([
           ...(searchMore ? [query ? dataStore.loadMoreSearchCollection('tasks', query) : dataStore.loadMoreCollection('tasks')] : []),
           ...otherMore.map(([collection]) => dataStore.loadMoreCollection(collection)),
-        ])} />
+        ])} />}
     </div>
   </section>;
 }

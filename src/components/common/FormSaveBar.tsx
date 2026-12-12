@@ -44,7 +44,7 @@ export function FormSaveBar({ children, draft, status, statusLabel, error, savin
         <Indicator aria-hidden="true" size={16} className={'mt-0.5 shrink-0 ' + (saving ? 'motion-safe:animate-spin' : '')} />
         <span>{feedback}</span>
       </p>}
-      <div className="ms-auto flex min-w-0 flex-wrap items-center gap-2 [&>button]:min-h-11 [&>button]:max-w-full">{children}</div>
+      <div className="workspace-actions ms-auto flex min-w-0 flex-wrap items-center gap-2 [&>button]:max-w-full">{children}</div>
     </div>
   );
 }

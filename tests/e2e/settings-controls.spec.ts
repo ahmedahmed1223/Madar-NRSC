@@ -28,6 +28,15 @@ test('settings sections fit desktop and mobile and device preferences apply', as
   await openNav(page, 'الإعدادات');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
+    const header = page.locator('header').filter({ has: page.getByRole('heading', { name: 'الإعدادات', exact: true }) });
+    const tabs = header.getByRole('tablist', { name: 'أقسام الإعدادات' });
+    await expect(tabs.getByRole('tab', { name: 'الإعدادات العامة' })).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.getByRole('tab', { name: 'النسخ الاحتياطي وقاعدة البيانات' })).toBeVisible();
+    if (width === 1440) {
+      const title = await header.getByRole('heading', { name: 'الإعدادات', exact: true }).boundingBox();
+      const actions = await tabs.boundingBox();
+      expect(actions!.x + actions!.width).toBeLessThanOrEqual(title!.x);
+    }
     for (const section of ['المؤسسة والفريق', 'الأخبار والتحرير', 'تفضيلات هذا الجهاز', 'حالة النظام']) {
       await openSettingsSection(page, section);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
