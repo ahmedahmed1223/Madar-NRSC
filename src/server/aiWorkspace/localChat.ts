@@ -1,3 +1,6 @@
+import { Agent, request as httpRequest } from 'node:http';
+import { Readable } from 'node:stream';
+
 /** Local-only Ollama adapter. Its destination is intentionally not configurable. */
 const OLLAMA_CHAT_URL = 'http://127.0.0.1:11434/api/chat';
 const OLLAMA_SHOW_URL = 'http://127.0.0.1:11434/api/show';
@@ -8,6 +11,41 @@ const MAX_OUTPUT_CHARS = 24_000;
 const MAX_RESPONSE_BYTES = 1_048_576;
 const MAX_LINE_CHARS = 96_000;
 const REQUEST_TIMEOUT_MS = 60_000;
+
+// This agent accepts no proxy environment settings. Global fetch may use a proxy even for HTTP localhost.
+const localHttpAgent = new Agent({ keepAlive: true, proxyEnv: {} });
+
+const requestLocalOllama: typeof fetch = async (url, init) => {
+  if ((url !== OLLAMA_SHOW_URL && url !== OLLAMA_CHAT_URL) ||
+      init?.method !== 'POST' || typeof init.body !== 'string') {
+    throw new Error('LOCAL_OLLAMA_DESTINATION_INVALID');
+  }
+  const body = init.body;
+  const headers = Object.fromEntries(new Headers(init.headers).entries());
+  headers['accept-encoding'] = 'identity';
+  headers['content-length'] = String(Buffer.byteLength(body));
+
+  return new Promise<Response>((resolve, reject) => {
+    const outgoing = httpRequest(url, {
+      agent: localHttpAgent, method: 'POST', headers, signal: init.signal ?? undefined,
+    }, incoming => {
+      const status = incoming.statusCode ?? 502;
+      if (status < 200 || (status >= 300 && status < 400) || status > 599) {
+        incoming.destroy();
+        reject(new Error('LOCAL_OLLAMA_RESPONSE_INVALID'));
+        return;
+      }
+      if (status >= 400 || status === 204 || status === 205) {
+        incoming.destroy();
+        resolve(new Response(null, { status }));
+        return;
+      }
+      resolve(new Response(Readable.toWeb(incoming), { status }));
+    });
+    outgoing.once('error', reject);
+    outgoing.end(body);
+  });
+};
 
 export type LocalChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 export type LocalChatEvent =
@@ -101,7 +139,7 @@ export function createLocalChatAdapter(config: LocalChatAdapterConfig) {
   if (!models.size || models.size !== config.models.length || new Set(config.models).size !== config.models.length) {
     throw new Error('LOCAL_CHAT_CONFIG_INVALID');
   }
-  const requestFetch = config.fetch ?? globalThis.fetch;
+  const requestFetch = config.fetch ?? requestLocalOllama;
 
   async function verifyLocalModel(model: string, signal: AbortSignal) {
     let response: Response;
@@ -246,5 +284,5 @@ export function createLocalChatAdapter(config: LocalChatAdapterConfig) {
     }
   }
 
-  return { stream, checkModel };
+  return Object.freeze({ stream, checkModel, destination: OLLAMA_CHAT_URL });
 }

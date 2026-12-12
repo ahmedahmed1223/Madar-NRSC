@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aiServiceProvider, type AiServiceTextRoute } from './aiServicePreferences';
 import { ENTITY_ID_PATTERN } from './collections';
 import { aiWorkspaceAgentIdSchema, type AiWorkspaceAgentId } from './aiWorkspaceAgents';
 
@@ -9,10 +10,18 @@ export type AiWorkspaceEvidenceReference = z.infer<typeof aiWorkspaceEvidenceRef
 
 export const aiWorkspaceGenerationRequest = z.strictObject({
   requestKey: z.string().max(65),
+  provider: aiServiceProvider.optional(),
+  regenerateFrom: z.string().regex(/^ai-turn-[a-f0-9]{64}$/).optional(),
+  disclosure: z.strictObject({
+    includeHistory: z.boolean(),
+    includeInstructions: z.boolean(),
+    confirmation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  }).optional(),
   model: z.string().min(1).max(120),
   text: z.string().min(1).max(12_000).refine(text => text.trim().length > 0),
   useMemory: z.boolean().default(false),
   useSharedMemory: z.boolean().default(false),
+  useProjectMemory: z.boolean().default(false),
   editorialDomain: z.enum(['news', 'programmes']).optional(),
   agent: aiWorkspaceAgentIdSchema.optional(),
   temporaryHistory: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(2500) }))
@@ -22,16 +31,24 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
 });
 export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationRequest>;
 
+export interface WorkspaceDisclosureReview {
+  confirmation: string;
+  messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
+  instructionLabels: string[];
+}
+
 export interface AiWorkspaceGenerationAvailability {
   enabled: boolean;
   allowedModels: readonly string[];
+  remoteRoutes?: readonly AiServiceTextRoute[];
+  remoteContext?: boolean;
   defaultModel: string | null;
   requestKey: string;
   allowedAgentIds?: readonly AiWorkspaceAgentId[];
 }
 
 export const aiWorkspaceGenerationEvent = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('accepted'), id: z.string(), createdAt: z.int().nonnegative(), model: z.string(), instructions: z.array(z.string()).max(12).optional() }),
+  z.strictObject({ type: z.literal('accepted'), id: z.string(), createdAt: z.int().nonnegative(), model: z.string(), instructions: z.array(z.string()).max(16).optional() }),
   z.strictObject({ type: z.literal('delta'), text: z.string().max(24_000) }),
   z.strictObject({ type: z.literal('complete') }),
   z.strictObject({ type: z.literal('interrupted'), message: z.string() }),

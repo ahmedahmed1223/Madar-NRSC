@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
+import { aiServiceProviders, type AiServicePreferences } from '../../shared/aiServicePreferences';
+import { providerName } from '../aiWorkspace/WorkspaceDisclosure';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import {
@@ -15,14 +17,14 @@ const snapshotSchema = z.object({
   serviceCloudDisabled: z.boolean(),
 });
 type Snapshot = z.infer<typeof snapshotSchema>;
-type Draft = { enabled: boolean; modelsText: string; defaultModel: string };
+type Draft = { remote?: LocalWorkspacePolicyValues['remote']; enabled: boolean; modelsText: string; defaultModel: string };
 const checkResultSchema = z.strictObject({ model: z.string(), status: z.literal('available'), checkedAt: z.iso.datetime() });
 type CheckResult = z.infer<typeof checkResultSchema>;
 const field = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600';
 const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60';
 const initialDraft = (): Draft => ({ enabled: false, modelsText: '', defaultModel: '' });
 const makeDraft = (policy: LocalWorkspacePolicyValues): Draft => ({
-  enabled: policy.enabled, modelsText: policy.allowedModels.join('\n'), defaultModel: policy.defaultModel ?? '',
+  remote: policy.remote, enabled: policy.enabled, modelsText: policy.allowedModels.join('\n'), defaultModel: policy.defaultModel ?? '',
 });
 const modelsFrom = (draft: Draft) => draft.modelsText.split(/\r?\n/).map(model => model.trim()).filter(Boolean);
 
@@ -54,12 +56,12 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   useEffect(() => { void refresh(); }, [refresh, reload]);
 
   const values = (): LocalWorkspacePolicyValues => ({
-    enabled: draft.enabled,
+    remote: draft.remote, enabled: draft.enabled,
     allowedModels: modelsFrom(draft),
     defaultModel: draft.defaultModel || null,
   });
   const dirty = !!snapshot && JSON.stringify(values()) !== JSON.stringify({
-    enabled: snapshot.policy.enabled, allowedModels: snapshot.policy.allowedModels,
+    remote: snapshot.policy.remote, enabled: snapshot.policy.enabled, allowedModels: snapshot.policy.allowedModels,
     defaultModel: snapshot.policy.defaultModel,
   });
   const discard = () => { setDraft(snapshot ? makeDraft(snapshot.policy) : initialDraft()); setReview(false); setError(''); setNotice(''); };
@@ -77,7 +79,7 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
       const next = snapshotSchema.parse(response?.data);
       setSnapshot(next); setDraft(makeDraft(next.policy)); setReview(false);
       setCheckModel(next.policy.defaultModel ?? next.policy.allowedModels[0] ?? ''); setCheckResult(null); setCheckError('');
-      setNotice('حُفظت سياسة الخدمة المحلية. الحفظ لا يشغّل نموذجًا ولا يبدأ محادثة.');
+      setNotice('حُفظت سياسة المحادثة. الحفظ لا يشغّل نموذجًا ولا يبدأ محادثة.');
       onSaved?.();
     } catch (cause) {
       setReview(false);
@@ -99,15 +101,53 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
     } finally { setChecking(false); }
   }
 
+  const [suggestions, setSuggestions] = useState<AiServicePreferences>();
+  const remote = draft.remote ?? { routes: [], allowContext: false };
+  const routes = remote.routes;
+  const changeRoutes = (next: typeof routes) => setDraft(current => ({
+    ...current, remote: next.length ? { ...remote, routes: next } : undefined,
+  }));
   const modelList = modelsFrom(draft);
   const activateDisabled = !snapshot?.serviceCloudDisabled;
   return <section aria-labelledby="ai-workspace-local-settings-title" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 id="ai-workspace-local-settings-title" className="text-base font-bold text-slate-900">التوليد المحلي لمساحة العمل</h2>
+      <h2 id="ai-workspace-local-settings-title" className="text-base font-bold text-slate-900">نماذج المحادثة والمشاريع</h2>
       <button type="button" className={button} disabled={busy || dirty || review} onClick={() => setReload(value => value + 1)}>تحديث الإعداد</button>
     </div>
-    <p className="text-sm leading-6 text-slate-700">يتيح هذا الخيار خدمة Ollama المحلية فقط بعد إعدادها مستقلًا. لا يقبل مدار عنوان خدمة أو مفتاح مزوّد، ولا يشغّل النموذج عند حفظ الإعداد.</p>
+    <p className="text-sm leading-6 text-slate-700">تُضبط الاتصالات والحصص في إعدادات الخدمة. اختر هنا النماذج المتاحة للمحادثة. الحفظ لا يرسل طلب توليد.</p>
     {!snapshot && error ? <p role="alert" className="text-sm font-bold text-red-800">{error}</p> : !snapshot ? <p role="status">جارٍ تحميل الإعداد…</p> : <>
+      <fieldset disabled={busy || review} className="space-y-3 border-b border-slate-200 pb-4">
+        <legend className="text-sm font-bold">المزوّدون الخارجيون ({routes.length})</legend>
+        <p className="text-sm text-slate-700">يظهر النموذج للموظف عند تفعيل اتصاله وتوفر الإذن. يراجع الموظف كل رسالة قبل إرسالها.</p>
+        {routes.map((route, index) => <div key={index} className="flex flex-wrap items-end gap-2">
+          <label className="min-w-0 flex-1 text-sm">المزوّد
+            <select className={field} value={route.provider} onChange={event => {
+              const provider = event.target.value as typeof route.provider;
+              changeRoutes(routes.map((row, i) => i === index ? { provider, model: suggestions?.models[provider] ?? '' } : row));
+            }}>
+              {aiServiceProviders.filter(id => id !== 'ollama').map(id => <option key={id} value={id}>{providerName[id]}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0 flex-[2_1_12rem] text-sm">معرّف النموذج
+            <input dir="ltr" className={field} maxLength={120} list={'aiw-models-' + index} value={route.model}
+              onChange={event => changeRoutes(routes.map((row, i) => i === index ? { ...row, model: event.target.value } : row))} />
+            <datalist id={'aiw-models-' + index}>{suggestions && <option value={suggestions.models[route.provider]} />}</datalist>
+          </label>
+          <button type="button" className={button} aria-label={'إزالة ' + providerName[route.provider] + ' ' + route.model}
+            onClick={() => changeRoutes(routes.filter((_, i) => i !== index))}>إزالة</button>
+        </div>)}
+        <button type="button" disabled={routes.length >= 32} className={button} onClick={() => {
+          changeRoutes([...routes, { provider: 'openai', model: suggestions?.models.openai ?? '' }]);
+          if (!suggestions) void apiFetch<{ data: { values: AiServicePreferences } }>('/api/v1/admin/ai/service-settings')
+            .then(response => setSuggestions(response.data.values)).catch(() => {});
+        }}>إضافة نموذج خارجي</button>
+        {!!routes.length && <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={remote.allowContext}
+            onChange={event => setDraft({ ...draft, remote: { ...remote, allowContext: event.target.checked } })} />
+          السماح بإرفاق سجل المحادثة والتعليمات والذاكرة بعد اختيار الموظف ومراجعته لكل إرسال
+        </label>}
+      </fieldset>
+      <h3 className="font-bold">المحادثة المحلية</h3>
       <p role="status" className={'rounded-lg border p-3 text-sm ' + (snapshot.serviceCloudDisabled ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-amber-300 bg-amber-50 text-amber-900')}>
         {snapshot.serviceCloudDisabled ? 'أكد إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.' : 'التفعيل متاح بعد أن يثبت إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.'}
       </p>
@@ -142,13 +182,15 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
       {review ? <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
         <p className="text-sm font-bold">راجع التغيير قبل الحفظ</p>
         <p className="mt-1 text-sm">{draft.enabled ? 'التوليد المحلي متاح' : 'التوليد المحلي متوقف'} · {modelList.length} نموذج محلي · الافتراضي: <bdi>{draft.defaultModel || 'غير محدد'}</bdi></p>
+        <p className="mt-1 text-sm">النماذج الخارجية · {routes.map(r => providerName[r.provider] + ' / ' + r.model).join('، ') || 'معطّلة'}</p>
+        {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري بعد المراجعة' : 'الرسالة الحالية فقط'}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void save()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد الحفظ'}</button>
           <button type="button" className={button} disabled={busy} onClick={() => setReview(false)}>العودة إلى التحرير</button>
         </div>
       </div> : <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || !dirty} onClick={() => {
-          if (!localWorkspacePolicySchema.safeParse(values()).success) { setError('تحقق من أسماء النماذج الفريدة واختر الافتراضي من القائمة.'); return; }
+          if (!localWorkspacePolicySchema.safeParse(values()).success) { setError('راجع معرّفات النماذج وتأكد من عدم التكرار ومن صحة النموذج الافتراضي.'); return; }
           setError(''); setReview(true);
         }}>مراجعة الحفظ</button>
         <button type="button" className={button} disabled={busy || !dirty} onClick={discard}>إلغاء التغييرات</button>

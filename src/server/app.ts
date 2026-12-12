@@ -14,6 +14,7 @@ import { aiWorkspaceGenerationRouter } from './aiWorkspace/generation';
 import { aiWorkspaceLocalSettingsRouter } from './aiWorkspace/localSettings';
 import { aiWorkspaceMemoryRouter } from './aiWorkspace/memory';
 import { aiWorkspaceProjectReferencesRouter } from './aiWorkspace/projectReferences';
+import { aiWorkspaceProjectMemoryRouter } from './aiWorkspace/projectMemory';
 import { aiWorkspaceSharedMemoryRouter } from './aiWorkspace/sharedMemory';
 import { aiWorkspaceProjectsRouter } from './aiWorkspace/projects';
 import { aiWorkspaceThreadsRouter } from './aiWorkspace/threads';
@@ -711,6 +712,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: { t
   app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceProjectMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceSharedMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config));
