@@ -495,6 +495,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		}
 	};
 	const chooseThread = (thread: AiWorkspaceThread | null) => {
+		if (window.matchMedia("(max-width: 760px)").matches) setMobileHistoryOpen(false);
 		setPendingFork(null);
 		if (thread?.id === selectedThreadId) return;
 		if (list.draftDirty) {
@@ -655,7 +656,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					</div>
 					<div className="aiw-head-actions">
 						{area === "chat" && areaAvailable && (
-							<button
+							<button className="aiw-layout-action"
 								type="button"
 								aria-label="محادثة سريعة"
 								title="محادثة سريعة"
@@ -665,7 +666,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								<MessageSquare size={17} />
 							</button>
 						)}
-						<button
+						<button className="aiw-layout-action"
 							type="button"
 							aria-label="ملء الشاشة"
 							title="ملء الشاشة"
@@ -683,7 +684,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							<PanelRightClose size={17} />
 						</button>
 						{(presentation === "compact" || presentation === "full") && (
-							<button
+							<button className="aiw-layout-action"
 								type="button"
 								aria-label="فتح اللوحة الجانبية"
 								title="لوحة جانبية"

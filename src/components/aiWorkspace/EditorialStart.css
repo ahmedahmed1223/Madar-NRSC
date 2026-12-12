@@ -89,5 +89,15 @@
   .aiw-dock .aiw-history-top h2 { font-size: .82rem; font-weight: 500; }
   .aiw-dock .aiw-history { padding-block: 2px; }
   .aiw-dock .aiw-prompts button { flex: 1 1 5rem; }
-  .aiw-dock .aiw-context-link { display:none; }
+  .aiw-dock .aiw-context-link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 760px) {
+  .aiw-dock .aiw-body:not(.aiw-history-open) .aiw-history,
+  .aiw-dock .aiw-head-actions .aiw-layout-action:disabled,
+  .aiw-dock:not(.aiw-compact) .aiw-head-actions .aiw-layout-action { display: none; }
+  .aiw-compact .aiw-body.aiw-history-open .aiw-history { display: flex; }
+  .aiw-dock .aiw-conversation-title > div { min-width: 0; }
+  .aiw-dock .aiw-mobile-history-toggle { flex: none; }
+  .aiw-dock .aiw-composer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+  .aiw-dock .aiw-heading > div > span { display: none; }
 }

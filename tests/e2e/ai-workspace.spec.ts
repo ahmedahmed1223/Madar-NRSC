@@ -108,10 +108,14 @@ test('keeps private drafts through presentation changes and navigation while lea
     }
     const mobileDock = producer.page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
     await expect(mobileDock).toBeVisible();
+    const history = mobileDock.locator('#aiw-thread-history');
+    await expect(history).toBeHidden();
     await mobileDock.getByRole('button', { name: 'عرض قائمة المحادثات' }).click();
+    await expect(history).toBeVisible();
     await expect(mobileDock.getByText('لا توجد محادثات هنا بعد.')).toBeVisible();
     await mobileDock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
     await expect(mobileDock.getByLabel('اكتب رسالتك')).toBeEnabled();
+    await expect(history).toBeHidden();
     const rect = await mobileDock.boundingBox();
     expect(rect!.x).toBeGreaterThanOrEqual(0);
     expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);
