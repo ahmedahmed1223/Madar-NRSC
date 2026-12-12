@@ -81,7 +81,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
     }
   }
   const revision = db.currentRev();
-  return { result, revision, collections: revision > before ? db.changedCollectionsSince(before) : [] };
+  return { result, revision, collections: revision > before ? db.changedCollectionsSince(before, revision) : [] };
 }
 
 export async function runScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {

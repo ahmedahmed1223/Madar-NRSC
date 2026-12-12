@@ -665,6 +665,21 @@ export class NewsroomDatabase {
     return this.decodeEntityRow(raw);
   }
 
+  /** One snapshot per check. The writer takes its own after acquiring the session lock. */
+  syncAccessRows(userId: string) {
+    const raw = this.db.prepare(`
+      SELECT * FROM entities WHERE collection = 'users' AND id = ? AND deleted = 0
+      UNION ALL SELECT * FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+      UNION ALL SELECT * FROM entities WHERE collection = 'roles' AND deleted = 0
+      ORDER BY position, id`).all(userId) as RawEntityRow[];
+    const rows = raw.map(this.decodeEntityRow);
+    return {
+      user: rows.find(row => row.c === 'users')?.d,
+      settings: rows.find(row => row.c === 'settings')?.d,
+      roles: rows.filter(row => row.c === 'roles').map(row => row.d),
+    };
+  }
+
   listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
     const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
     const stmt = this.db.prepare(sql);
@@ -1225,9 +1240,11 @@ export class NewsroomDatabase {
     };
   }
 
-  /** Live rows of one collection written after `sinceRev` (oldest first). */
-  changedCollectionsSince(revision: number): CollectionName[] {
-    return (this.db.prepare('SELECT DISTINCT collection FROM entities WHERE rev > ? ORDER BY collection').all(revision) as { collection: string }[])
+  /** Include tombstones. A notification through a known revision must match changesSince's upper bound. */
+  changedCollectionsSince(revision: number, throughRev?: number): CollectionName[] {
+    const sql = `SELECT DISTINCT collection FROM entities WHERE rev > ?${throughRev === undefined ? '' : ' AND rev <= ?'} ORDER BY collection`;
+    const params = throughRev === undefined ? [revision] : [revision, throughRev];
+    return (this.db.prepare(sql).all(...params) as { collection: string }[])
       .map(row => row.collection).filter(isCollectionName);
   }
 

@@ -197,7 +197,7 @@ function execute<K extends keyof Operations>(command: BusinessCommand<K>, contex
 export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase, sync: SyncService, request: BusinessRequest<K>) {
   return db.transaction(() => {
     const before = db.currentRev();
-    const auth = currentBusinessActor(db, request.actor, true, request.command.kind === 'changeOwnPassword');
+    const auth = currentBusinessActor(db, request.actor, true, request.command.kind === 'changeOwnPassword', request.command.kind);
     if (!auth) {
       if (request.command.kind === 'sync' || request.command.kind === 'restore' || request.command.kind === 'createAccount') {
         return { result: sessionChanged as BusinessResult<K>, revision: before, collections: [] as CollectionName[] };
@@ -206,6 +206,6 @@ export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase
     }
     const result = execute(request.command, { db, sync, auth, ip: request.actor.ip });
     const revision = db.currentRev();
-    return { result, revision, collections: revision > before ? db.changedCollectionsSince(before) : [] };
+    return { result, revision, collections: revision > before ? db.changedCollectionsSince(before, revision) : [] };
   });
 }

@@ -1,0 +1,66 @@
+import { Client } from 'pg';
+import { expect, it, vi } from 'vitest';
+import { changeBus } from '../../src/server/sync';
+import { createTestServer, loginAgent } from '../helpers';
+
+const pgTest = it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql');
+const task = (id: string) => ({ c: 'tasks', op: 'upsert', id,
+  d: { id, title: 'مهمة اختبار المراجعات', stationId: 'gaza', status: 'TODO', priority: 'NORMAL' } });
+
+pgTest('binds sync notifications to the same revision interval as the committed change feed', async () => {
+  const { app, db, close } = await createTestServer();
+  const sql = new Client({ connectionString: process.env.POSTGRES_TEST_URL });
+  const events: { revision: number; collections: string[] }[] = [];
+  const capture = (revision: number, collections: string[]) => events.push({ revision, collections });
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    await sql.connect();
+    expect(db.postgresSchema).toMatch(/^madar_test_[a-f0-9]{12}$/);
+    await sql.query(`SET search_path TO "${db.postgresSchema}"`);
+    const before = db.currentRev();
+    // A bulk-imported revision above the counter must not be attributed to this write.
+    await sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+      VALUES ('guests','future-guest','{"id":"future-guest"}',0,$1,0,'fixture','fixture')`, [before + 10000]);
+    changeBus.on('rev', capture);
+    const reply = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops:[task('sync-bounds')] }).expect(200);
+    expect(reply.body.results[0].ok).toBe(true);
+    const through = reply.body.rev;
+    const rows = db.changesSince(before, 100, through).rows;
+    const collections = [...new Set(rows.map(row => row.c))].sort();
+    expect(collections).toContain('tasks');
+    expect(collections).toContain('auditLogs');
+    expect(collections).not.toContain('guests');
+    expect(events).toEqual([{revision:through, collections}]);
+    expect(db.changedCollectionsSince(before)).toContain('guests');
+  } finally {
+    changeBus.off('rev', capture);
+    await sql.end();
+    close();
+  }
+});
+
+pgTest('reads role order, live user and settings together and reauthorizes a pending sync inside the writer', async () => {
+  const { app, db, close } = await createTestServer();
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    const id = db.findUserIdByEmail('admin@akhbar.tv')!;
+    const settings = db.getRow('settings','singleton')!;
+    const profile = db.syncAccessRows(id);
+    expect(profile.user).toEqual(db.getRow('users',id)?.d);
+    expect(profile.settings).toEqual(settings.d);
+    expect(profile.roles).toEqual(db.listCollection('roles').map(row => row.d));
+    expect(db.syncAccessRows('missing-user').user).toBeUndefined();
+    const dispatch = db.dispatchBusiness.bind(db);
+    const observed = vi.spyOn(db,'syncAccessRows');
+    vi.spyOn(db,'dispatchBusiness').mockImplementationOnce(request => {
+      db.writeRow('settings',settings.id,{ ...settings.d, moduleAccess: { tasks: { mode:'disabled' } } },settings.p,null);
+      return dispatch(request);
+    });
+    const reply = await agent.post('/api/v1/data/sync').set('X-NRCS-Client','web')
+      .send({ ops:[task('sync-revoked')] }).expect(200);
+    expect(observed).toHaveBeenCalledWith(id);
+    expect(reply.body.results[0]).toMatchObject({ ok:false, code:'FORBIDDEN' });
+    expect(db.getRow('tasks','sync-revoked')).toBeNull();
+  } finally { close(); }
+});
