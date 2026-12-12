@@ -423,6 +423,109 @@ async function runScenario(server: Fixture) {
   expect(captured.every(item => item.model === model)).toBe(true);
 }
 
+it('uses only the independently approved instruction at the editorial model boundary after rejection, publication and restore', async () => {
+  const server = await createTestServer();
+  const { db, config } = server;
+  try {
+    enableWorkspaceModule(server);
+    setPolicy(db, true);
+    config.aiUsage.dailyRequests = 100;
+    config.aiUsage.roleLimits = {};
+    for (const id of ['usr-1', 'usr-2']) stationUser(server, id, 'gaza');
+    const editorRow = db.getRow('users', 'usr-2')!;
+    db.writeRow('users', editorRow.id, { ...editorRow.d, customPermissions: ['news.review', 'news.edit_own'] }, editorRow.p, null);
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d,
+      moduleAccess: { ...settings.d.moduleAccess, editorialAi: { mode: 'everyone' } },
+    }, settings.p, null);
+    const writerCookie = await loginCookie(server, 'admin@akhbar.tv');
+    const reviewerCookie = await loginCookie(server, 'editor@akhbar.tv');
+    const writer = actor(server.app, writerCookie);
+    const chief = actor(server.app, reviewerCookie);
+    const app = express();
+    app.use(express.json(), sessionMiddleware(db, config));
+    app.use(base, aiWorkspaceThreadsRouter(db));
+    const inputs: string[] = [];
+    const remote = vi.fn(async () => { throw new Error('Unexpected provider call'); });
+    app.use(base, aiWorkspaceGenerationRouter(db, config, {
+      cloudDisabled: () => true,
+      remoteTransport: remote,
+      transport: () => ({
+        destination: 'http://127.0.0.1:11434/api/chat' as const,
+        checkModel: async () => { throw new Error('Unexpected model lookup'); },
+        async *stream(input): AsyncGenerator<LocalChatEvent> {
+          input.beforeChat?.();
+          expect(input.messages[0].role).toBe('system');
+          inputs.push(input.messages[0].content);
+          yield { type: 'delta', sequence: 0, text: 'رد محلي معزول' };
+          yield { type: 'usage', promptEvalCount: 12, evalCount: 4, elapsedMs: 1 };
+          yield { type: 'done', finishReason: 'stop' };
+        },
+      }),
+    }));
+    const editor = actor(app, reviewerCookie);
+    const thread = await editor.post(base + '/threads').send({ requestId: randomUUID(), title: 'تعليمات التحرير' }).expect(201);
+    const endpoint = base + '/threads/' + thread.body.data.id + '/generate';
+    const path = '/api/v1/ai-studio/governance';
+    const prompt = { key: 'chief-editor-style', domain: 'news', scope: { domain: 'news', stationId: 'gaza', departmentId: 'production' } };
+    const original = { title: 'صياغة افتتاحية النشرة', body: 'افتح كل خبر بمكان الحدث وزمنه وفق المصدر.' };
+    const rejected = { title: 'عنوان مرفوض خاص', body: 'تعليمة مرفوضة يجب ألا تظهر في مدخلات النموذج.' };
+    const updated = { title: 'أولوية المصدر المحدثة', body: 'افتح الخبر بذكر مصدر التصريح قبل تفاصيله.' };
+    const propose = (expectedRevision: number, value: typeof original) =>
+      writer.post(path).send({ action: 'save-draft', ...prompt, ...value, expectedRevision }).expect(200);
+    const decide = (action: string, version: number, expectedRevision: number, principal = chief) =>
+      principal.post(path).send({ action, ...prompt, version, expectedRevision });
+    const verifyInput = async (expected: typeof original, version: number) => {
+      const count = inputs.length;
+      const reply = await editor.post(endpoint).send({ requestKey: requestKey(), model, editorialDomain: 'news',
+        text: 'صغ الخبر من المواد المتاحة.' }).expect(200);
+      expect(parseEvents(reply).at(-1)?.type).toBe('complete');
+      expect(inputs).toHaveLength(count + 1);
+      const system = inputs.at(-1)!;
+      expect(system).toContain(expected.title + ' (الإصدار ' + version + ')\n' + expected.body);
+      for (const other of [original, rejected, updated]) {
+        if (other === expected) continue;
+        expect(system).not.toContain(other.title);
+        expect(system).not.toContain(other.body);
+      }
+    };
+
+    await propose(0, original);
+    await decide('publish', 1, 1).expect(200);
+    await propose(2, rejected);
+    await verifyInput(original, 1);
+    await decide('reject', 2, 3, writer).expect(403).expect(({ body }) => {
+      expect(body.code).toBe('AI_STUDIO_INDEPENDENT_REVIEW');
+    });
+    await chief.post(path).send({ ...prompt, action: 'reject', version: 2, expectedRevision: 3,
+      scope: { ...prompt.scope, departmentId: 'other' } }).expect(403);
+    await decide('reject', 1, 3).expect(404);
+    await decide('reject', 2, 2).expect(409);
+    const denied = await decide('reject', 2, 3).expect(200);
+    expect(denied.body.data.prompts[0]).toMatchObject({ revision: 4, activeVersion: 1, title: original.title,
+      versions: [{ status: 'published' }, { number: 2, status: 'rejected', canPublish: false }] });
+    for (const operation of ['publish', 'reject', 'revert']) await decide(operation, 2, 4).expect(404);
+    await verifyInput(original, 1);
+
+    await propose(4, updated);
+    await decide('publish', 3, 5, writer).expect(403);
+    await decide('publish', 3, 5).expect(200);
+    await verifyInput(updated, 3);
+    const restored = await decide('revert', 1, 6, writer).expect(200);
+    expect(restored.body.data.prompts[0].versions.at(-1)).toMatchObject({
+      number: 4, restoredFrom: 1, status: 'draft', canPublish: false, ...original,
+    });
+    await decide('publish', 4, 7, writer).expect(403);
+    await verifyInput(updated, 3);
+    await decide('publish', 4, 7).expect(200);
+    await verifyInput(original, 4);
+    expect(remote).not.toHaveBeenCalled();
+    const audit = db.listCollection('auditLogs').map(row => row.d).filter(row => row.targetId === prompt.key);
+    expect(audit.filter(item => item.actionType === 'AI_STUDIO_PROMPT_REJECTED')).toMatchObject([{ userId: 'usr-2' }]);
+    expect(JSON.stringify(audit)).not.toContain(rejected.body);
+  } finally { server.close(); }
+});
+
 it('gates, streams, scopes, replays, and accounts for synthetic local generation on SQLite', async () => {
   const server = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
   try { await runScenario(server); } finally { server.close(); }
