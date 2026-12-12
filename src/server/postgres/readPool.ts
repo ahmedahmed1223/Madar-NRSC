@@ -5,6 +5,9 @@ import { acquireTaskLauncherConnection } from "./taskLauncherAcquisition";
 
 class ReadPoolDrainError extends Error {}
 
+const BEGIN_READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+const CONFIGURE_READ = "SELECT set_config('search_path', quote_ident($1), true), set_config('statement_timeout', '10000', true), set_config('lock_timeout', '2000', true), set_config('TimeZone', 'UTC', true)";
+
 export interface AsyncReadSession {
 	checkpoint?: () => void;
 	all<T = Record<string, unknown>>(
@@ -16,6 +19,7 @@ export interface AsyncReadSession {
 /** Dedicated, bounded read connections; never used inside synchronous write transactions. */
 export class PostgresReadPool {
 	private readonly pool: Pool;
+	private readonly setupBatch?: string;
 	private absoluteReadsPending = 0;
 	private readonly statements?: Map<string, ReturnType<typeof compilePostgresStatement>>;
 	constructor(
@@ -23,7 +27,7 @@ export class PostgresReadPool {
 		private readonly schema: string,
 		max = 4,
 		private readonly maxAbsoluteReads = 1,
-		options?: { reuseSql: boolean },
+		options?: { reuseSql: boolean; batchSetup?: boolean },
 	) {
 		if (
 			!/^[a-z_][a-z0-9_]{0,62}$/.test(schema) ||
@@ -33,6 +37,11 @@ export class PostgresReadPool {
 		if (!Number.isSafeInteger(maxAbsoluteReads) || maxAbsoluteReads < 1 || maxAbsoluteReads > max)
 			throw new Error("Invalid PostgreSQL absolute read capacity");
 		if (options?.reuseSql) this.statements = new Map();
+		// PostgreSQL accepts multiple statements in a simple query without parameters.
+		// Only the strictly validated, fixed pool schema is used here. All user data
+		// stays bound separately in the read statements following setup.
+		if (options?.batchSetup)
+			this.setupBatch = `${BEGIN_READ}; ${CONFIGURE_READ.replace("$1", `'${schema}'`)}`;
 		this.pool = new Pool({
 			connectionString,
 			max,
@@ -126,12 +135,9 @@ export class PostgresReadPool {
 			if (admit && !await admit()) throw new PostgresCommandTimeout();
 			await run(() => {
 				transactionRequested = true;
-				return client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+				return client.query(this.setupBatch ?? BEGIN_READ);
 			});
-			await run(() => client.query(
-				"SELECT set_config('search_path', quote_ident($1), true), set_config('statement_timeout', '10000', true), set_config('lock_timeout', '2000', true), set_config('TimeZone', 'UTC', true)",
-				[this.schema],
-			));
+			if (!this.setupBatch) await run(() => client.query(CONFIGURE_READ, [this.schema]));
 			const session = this.session(client, run);
 			session.checkpoint = () => { if (performance.now() >= until) throw new PostgresCommandTimeout(); };
 			const result = absolute ? await run(() => read(session)) : await read(session);

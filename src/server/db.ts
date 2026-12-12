@@ -993,7 +993,7 @@ export class NewsroomDatabase {
     if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
     // Keep the ordinary archive/report read pool available during search bursts.
     return this.indexedTaskPool ??= new PostgresReadPool(
-      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency, { reuseSql: true },
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency, { reuseSql: true, batchSetup: true },
     );
   }
 
