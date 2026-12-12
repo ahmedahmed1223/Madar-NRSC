@@ -148,7 +148,7 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
   </>;
 
   if (tab === 'uploads') return withDock(<>{notices}{state.snapshot?.media
-    ? <OfflineMediaQueuePanel userId={ownerId} dbId={vault.profile.dbId} offline={!canSync || !isOnline}
+    ? <OfflineMediaQueuePanel userId={ownerId} dbId={vault.profile.dbId} stationId={vault.profile.stationId} offline={!canSync || !isOnline}
       contexts={cachedUploadContexts(vault.profile)} />
     : <p className="text-sm">رفع الوسائط غير متاح في البيانات المجهزة لهذا الحساب.</p>}</>);
   if (tab === 'roster') return withDock(<>{notices}{state.snapshot?.roster

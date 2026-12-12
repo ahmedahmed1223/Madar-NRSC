@@ -8,11 +8,12 @@ const state = vi.hoisted(() => ({
   discard: vi.fn(async () => {}),
   finish: vi.fn(),
   user: 'reporter',
+  stationId: 'north',
 }));
 vi.mock('../../src/services/http', () => ({
   ApiError: Error,
   apiFetch: vi.fn(async (url: string) => url.endsWith('/health')
-    ? { dbId: state.database } : { user: { id: state.user } }),
+    ? { dbId: state.database } : { user: { id: state.user, stationId: state.stationId } }),
 }));
 vi.mock('../../src/services/authClient', () => ({
   authClient: { getSession: () => ({ user: { id: state.user } }) },
@@ -37,19 +38,22 @@ it('verifies the reopened session before reading its queue when the database cha
   vi.stubGlobal('navigator', { onLine: true });
   vi.stubGlobal('BroadcastChannel', undefined);
 
-  const cancelled = { userId: 'reporter', dbId: 'current-db', queueId: 'same-id', state: 'cancelled' };
-  await verifyFieldScope('reporter');
+  const cancelled = { userId: 'reporter', dbId: 'current-db', stationId: 'south', queueId: 'same-id', state: 'cancelled' };
+  const previous = await verifyFieldScope('reporter');
+  expect(previous.stationId).toBe('north');
+  state.stationId = 'south';
   state.database = cancelled.dbId;
   let pending = true;
   state.finish.mockImplementation(async () => { pending = false; return null; });
   state.list.mockImplementation(async (scope: typeof cancelled) =>
-    pending && scope.dbId === cancelled.dbId && scope.userId === cancelled.userId ? [cancelled] : []);
+    pending && scope.dbId === cancelled.dbId && scope.userId === cancelled.userId && scope.stationId === cancelled.stationId ? [cancelled] : []);
   state.claim.mockImplementation(async (entry: typeof cancelled) => ({ entry, token: 'scope-test' }));
 
   const stop = startFieldUploads('reporter');
   try {
     await vi.runAllTimersAsync();
-    expect(state.list).not.toHaveBeenCalledWith({ userId: 'reporter', dbId: 'previous-db' });
+    expect(state.list).not.toHaveBeenCalledWith(previous);
+    expect(state.list).toHaveBeenCalledWith({ userId: 'reporter', dbId: 'current-db', stationId: 'south' });
     expect(state.claim).toHaveBeenCalledExactlyOnceWith(cancelled, false);
     expect(state.discard).toHaveBeenCalledExactlyOnceWith(cancelled, expect.any(AbortSignal));
   } finally {

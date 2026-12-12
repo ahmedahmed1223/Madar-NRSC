@@ -18,7 +18,7 @@ const verifiedScopes = new Map<string, FieldScope>();
 export const lastFieldScope = (userId: string) => verifiedScopes.get(userId);
 let active: { claim: FieldUploadClaim; controller: AbortController; percent: number } | undefined;
 
-const sameScope = (a: FieldScope, b: FieldScope) => a.dbId === b.dbId && a.userId === b.userId;
+const sameScope = (a: FieldScope, b: FieldScope) => a.dbId === b.dbId && a.userId === b.userId && a.stationId === b.stationId;
 const scopeName = (scope: FieldScope) => JSON.stringify([scope.dbId, scope.userId]);
 
 function updateLocal(mode: 'entries' | 'progress' = 'entries') { watchers.forEach(listener => listener(mode)); }
@@ -39,13 +39,13 @@ export function fieldUploadProgress(entry: FieldUpload) {
 
 export async function verifyFieldScope(userId: string, signal?: AbortSignal): Promise<FieldScope> {
   const guard = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(12_000)]);
-  const me = await apiFetch<{ user: { id: string } | null; mustChangePassword?: boolean }>('/api/v1/auth/me?optional=1', {
+  const me = await apiFetch<{ user: { id: string; stationId?: string } | null; mustChangePassword?: boolean }>('/api/v1/auth/me?optional=1', {
     signal: guard, cache: 'no-store',
   });
   if (me.user?.id !== userId || me.mustChangePassword) throw new ApiError(403, 'سجّل الدخول بحساب صاحب الملفات قبل استئناف الرفع.');
   const health = await apiFetch<{ dbId?: string }>('/api/health', { signal: guard, cache: 'no-store' });
   if (!health.dbId) throw new ApiError(403, 'تعذّر التحقق من قاعدة بيانات هذا الحساب.');
-  const scope = { userId, dbId: health.dbId };
+  const scope = { userId, dbId: health.dbId, stationId: me.user.stationId ?? null };
   verifiedScopes.set(userId, scope);
   return scope;
 }

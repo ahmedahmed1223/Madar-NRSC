@@ -10,6 +10,7 @@ import { NamedMediaDestinationPicker, plannedDestinationPlace, preferredMediaDes
 interface Props {
   userId: string;
   dbId?: string;
+  stationId?: string | null;
   offline?: boolean;
   folderId?: string | null;
   context?: FieldUploadContext;
@@ -34,10 +35,10 @@ function byteLabel(bytes: number) {
   }).format(megabytes >= 1 ? megabytes : bytes / 1024);
 }
 
-export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId, context, contexts = [] }: Props) {
+export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = false, folderId, context, contexts = [] }: Props) {
   const headingId = useId();
   const chooseFiles = useRef<HTMLInputElement>(null);
-  const [scope, setScope] = useState<FieldScope | undefined>(() => dbId ? { userId, dbId } : lastFieldScope(userId));
+  const [scope, setScope] = useState<FieldScope | undefined>(() => dbId ? { userId, dbId, stationId } : lastFieldScope(userId));
   const [rows, setRows] = useState<FieldUpload[]>();
   const [selectedContext, setSelectedContext] = useState('');
   const [storageChoice, setStorageChoice] = useState<{ id?: string; folder: string }>({ folder: '' });
@@ -57,15 +58,15 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
     };
   }, []);
   useEffect(() => {
-    if (dbId) { setScope({ userId, dbId }); return; }
+    if (dbId) { setScope({ userId, dbId, stationId }); return; }
     if (!online) { setScope(lastFieldScope(userId)); return; }
     const controller = new AbortController();
     void verifyFieldScope(userId, controller.signal).then(value => { if (!controller.signal.aborted) setScope(value); })
       .catch(() => { if (!controller.signal.aborted) setError('تعذّر التحقق من حساب الرفع. أعد الاتصال ثم حاول مجددًا.'); });
     return () => controller.abort();
-  }, [userId, dbId, online]);
-  const scoped = scope?.userId === userId && (!dbId || dbId === scope.dbId) ? scope : undefined;
-  const destinations = useNamedMediaDestinations(online && !!scoped, scoped && JSON.stringify([scoped.dbId, scoped.userId]));
+  }, [userId, dbId, stationId, online]);
+  const scoped = scope?.userId === userId && scope.stationId === stationId && (!dbId || dbId === scope.dbId) ? scope : undefined;
+  const destinations = useNamedMediaDestinations(online && !!scoped, scoped && JSON.stringify([scoped.dbId, scoped.userId, scoped.stationId]));
   const options = destinations?.choices ?? [];
   const destinationId = storageChoice.id ?? preferredMediaDestination(options)?.id ?? '';
   const chosenDestination = options.find(item => item.id === destinationId);
@@ -86,7 +87,7 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
     const unsubscribe = observeFieldUploads(read);
     return () => { live = false; unsubscribe(); };
   }, [scoped]);
-  const scopedRows = scoped ? (rows ?? []).filter(entry => entry.userId === scoped.userId && entry.dbId === scoped.dbId) : [];
+  const scopedRows = scoped ? (rows ?? []).filter(entry => entry.userId === scoped.userId && entry.dbId === scoped.dbId && (entry.stationId === undefined || entry.stationId === scoped.stationId)) : [];
   const upNext = scopedRows.filter(row => row.state !== 'done').length;
   const pick = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.currentTarget.files ?? []);

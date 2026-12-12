@@ -5,7 +5,7 @@ const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADEl
 const image = { name: 'صورة.png', mimeType: 'image/png', buffer: tinyPng };
 const tinyJpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABv/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8APv/Z', 'base64');
 
-test('bulletin images preserve row text and use a protected revision-bound preview', async ({ browser }) => {
+test('bulletin images preserve row text and use a protected revision-bound preview', async ({ browser, browserName }) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const bulletin = { id: 'bulletin-media', name: 'موجز الصور', design: 'نشرة مصورة', revision: 1, page: 0, pageCount: 1,
@@ -13,6 +13,26 @@ test('bulletin images preserve row text and use a protected revision-bound previ
       fields: [{ name: 'Title', label: 'عنوان الفقرة', kind: 'text', required: true, maxLength: 100 }, { name: 'Body', label: 'نص الموجز', kind: 'text', maxLength: 240 }, { name: 'Picture', label: 'الصورة الرئيسية', kind: 'media' }],
       rows: [] as { id: string; values: Record<string, string>; media: string[]; skipped: boolean }[],
     };
+    // WebKit omits file parts in intercepted postDataBuffer(). Read a clone of
+    // the actual request in the browser before routing to our synthetic bridge.
+    const uploads: number[][] = [];
+    if (browserName === 'webkit') {
+      await page.exposeFunction('recordBulletinUpload', (bytes: number[]) => uploads.push(bytes));
+      await page.addInitScript(() => {
+        const original = window.fetch;
+        window.fetch = async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+          if (/\/bulletins\/photo(-row)?$/.test(url.pathname)) {
+            const request = new Request(input, init);
+            const bytes = await request.clone().arrayBuffer();
+            await (window as typeof window & { recordBulletinUpload(bytes: number[]): Promise<void> })
+              .recordBulletinUpload(Array.from(new Uint8Array(bytes)));
+            return original(request);
+          }
+          return original(input, init);
+        };
+      });
+    }
     const stages: string[] = [];
     let forceConflict = true;
     await page.route(/\/api\/v1\/cg(?:\/|$)/, async route => {
@@ -30,7 +50,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
         stages.push('create');
         expect(values).toMatchObject({ id: bulletin.id, revision: '1', field: 'Picture' });
         expect(route.request().headers()['content-type']).toContain('multipart/form-data; boundary=');
-        const buffer = route.request().postDataBuffer()!;
+        const buffer = browserName === 'webkit' ? Buffer.from(uploads.shift()!) : route.request().postDataBuffer()!;
         expect(buffer.includes(tinyJpeg)).toBe(true);
         expect(buffer.toString('utf8')).toContain('name="image"');
         expect(buffer.toString('utf8')).toContain('name="values"');
@@ -44,7 +64,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
         stages.push('replace');
         expect(values).toMatchObject({ id: bulletin.id, rowId: 'photo-row', revision: String(bulletin.revision), field: 'Picture' });
         expect(route.request().headers()['content-type']).toBe('application/octet-stream');
-        expect(route.request().postDataBuffer()).toEqual(tinyPng);
+        expect(browserName === 'webkit' ? Buffer.from(uploads.shift()!) : route.request().postDataBuffer()).toEqual(tinyPng);
         bulletin.revision++;
         if (forceConflict) {
           forceConflict = false;
