@@ -30,26 +30,38 @@ test('a private note created after an offline PWA reopen appears exactly once in
       navigator.serviceWorker.controller && await caches.match('/active-app', { cacheName: 'madar-control-app' }),
     ))).toBe(true);
 
-    await page.route('**/api/v1/data/sync', async route => {
-      if (route.request().method() !== 'POST') return route.continue();
-      const data = route.request().postDataJSON();
-      const index = data?.ops?.findIndex((op: { c: string; d?: { title?: string } }) => op.c === 'personalNotes' && op.d?.title === title);
-      if (!(index >= 0)) return route.continue();
-      expect(data.offlineWorkspace).toEqual({ userId: identity.userId, dbId: identity.dbId });
-      const { id } = data.ops[index];
-      const response = await route.fetch();
-      expect(response.status()).toBe(200);
-      const result = (await response.json()).results[index];
-      receipts.push({ id, v: (result.row ?? result.current)?.v, ok: result.ok, code: result.code });
-      if (receipts.length === 1) {
-        expect(result).toMatchObject({ ok: true, row: { id, v: 1 } });
-        // Drop only the browser's reply, after the real SQLite write has returned.
-        return route.abort('connectionreset');
-      }
-      return route.fulfill({ response });
-    });
     await context.setOffline(true);
     await page.reload();
+    // In WebKit a service-worker-controlled reload can bypass page.route.
+    // Observe the actual response in this page after the real database write.
+    // Throw once before the application receives it. No synthetic success.
+    await page.exposeFunction('recordNoteReceipt', (id: string, scope: unknown, status: number,
+      result: { ok: boolean; row?: NoteRow; current?: NoteRow; code?: string }) => {
+      expect(scope).toEqual({ userId: identity.userId, dbId: identity.dbId });
+      expect(status).toBe(200);
+      if (!receipts.length) expect(result).toMatchObject({ ok: true, row: { id, v: 1 } });
+      receipts.push({ id, v: (result.row ?? result.current)?.v, ok: result.ok, code: result.code });
+      return receipts.length === 1;
+    });
+    await page.evaluate(expectedTitle => {
+      const send = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+        if (url.origin !== location.origin || url.pathname !== '/api/v1/data/sync') return send(input, init);
+        const request = new Request(input, init);
+        if (request.method !== 'POST') return send(request);
+        const data = await request.clone().json();
+        const index = data?.ops?.findIndex((op: { c: string; d?: { title?: string } }) =>
+          op.c === 'personalNotes' && op.d?.title === expectedTitle);
+        const response = await send(request);
+        if (index >= 0) {
+          const result = (await response.clone().json()).results[index];
+          const drop = await Reflect.get(window, 'recordNoteReceipt')(data.ops[index].id, data.offlineWorkspace, response.status, result);
+          if (drop) throw new TypeError('Simulated lost note response');
+        }
+        return response;
+      };
+    }, title);
     const panel = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
     const tabs = panel.getByRole('combobox', { name: 'أقسام العمل دون اتصال' });
     await tabs.selectOption('notes');
