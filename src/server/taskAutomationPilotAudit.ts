@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { simulateTaskAutomation } from '../shared/automationSimulation';
+import { simulateTaskAutomation, taskAutomationRuleSchema } from '../shared/automationSimulation';
 import type { User } from '../types';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
@@ -72,7 +72,7 @@ export function runTaskEscalationAudit(db: NewsroomDatabase, auth: AuthContext, 
     }
 
     const rule = readTaskRuleDrafts(db, actor).find(draft => draft.id === draftId)?.versions.find(version => version.revision === ruleVersion);
-    if (!rule || rule.createdAt > event.occurredAt || rule.rule.event !== 'task.blocked' ||
+    if (!rule || !taskAutomationRuleSchema.safeParse(rule.rule).success || rule.createdAt > event.occurredAt || rule.rule.event !== 'task.blocked' ||
         rule.rule.actions.length !== 1 || rule.rule.actions[0] !== 'department_escalation') {
       return { code: 'RULE_NOT_ELIGIBLE' } as const;
     }

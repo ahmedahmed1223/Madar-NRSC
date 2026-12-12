@@ -4,11 +4,11 @@ import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
-import { taskAutomationRuleSchema } from '../../shared/automationSimulation';
+import { taskAutomationRuleSchema, type taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
 import { taskAutomationExecutionResult, taskAutomationPublicationSchema, type TaskAutomationPublication } from '../../shared/taskAutomationRuntime';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
 
-type Rule = z.infer<typeof taskAutomationRuleSchema>;
+type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
 type Job = {
   id: string; publicationId: string; draftId: string; ruleRevision: number; taskId: string; stationId: string;
   occurredAt: string; event: Rule['event']; taskVersion?: number; sourceEventId?: number; dueDate?: string;
@@ -57,6 +57,10 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [review, setReview] = useState<Review>();
+  const [historyLimit, setHistoryLimit] = useState(20);
+  const simulationOnly = !!selected && !taskAutomationRuleSchema.safeParse(selected.rule).success;
+  const changedSelection = review?.action === 'publish' &&
+    (review.draftId !== selected?.draftId || review.revision !== selected.revision || simulationOnly);
   const [activeHours, setActiveHours] = useState(24);
   const loadingRef = useRef(false);
   const currentRef = useRef<Snapshot | undefined>(undefined);
@@ -148,8 +152,16 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     return next;
   }
 
+  useEffect(() => {
+    if (!changedSelection || busy) return;
+    requestRef.current = undefined;
+    setReview(undefined);
+    onReviewChange?.(false);
+    setNotice('تغيّرت المسودة أو النسخة المختارة. افتح مراجعة جديدة قبل النشر.');
+  }, [changedSelection, busy, onReviewChange]);
+
   async function beginPublish() {
-    if (!selected || disabled || !identityMatches()) return;
+    if (!selected || simulationOnly || disabled || !identityMatches()) return;
     setLoading(true);
     setError('');
     try {
@@ -194,7 +206,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
 
   async function applyReview() {
     const current = requestRef.current;
-    if (!current || busy || disabled) return;
+    if (!current || changedSelection || busy || disabled) return;
     if (!identityMatches() || current.scope !== currentRef.current?.scope) {
       cancelReview();
       setError('تغيّر الحساب أو نطاقه منذ المراجعة. أعد فحص الحالة قبل اعتماد إجراء جديد.');
@@ -262,7 +274,8 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     </div>}
     {notice && <p role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">{notice}</p>}
     {snapshot && <>
-      {selected && <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+      {simulationOnly && <p className="text-sm font-semibold text-blue-800">هذا الإصدار للمحاكاة فقط. لا يمكن نشر الفروع أو طلبات الموافقة أو حدث المراجعة.</p>}
+      {selected && !simulationOnly && <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
         <div className="min-w-0"><p className="text-sm font-bold text-slate-900">مراجعة نشر المسودة المحددة</p>
           <p className="mt-1 break-words text-xs text-slate-700">{taskAutomationEventLabel(selected.rule.event)} · الإصدار {selected.revision}</p></div>
         <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-800">مدة التفعيل
@@ -272,7 +285,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         </label>
         <button type="button" className={primary} disabled={disabled || loading || busy || !!review} onClick={() => void beginPublish()}>مراجعة نشر الإصدار {selected.revision}</button>
       </div>}
-      {review && <section aria-label="مراجعة إجراء أتمتة المهام" className="grid min-w-0 gap-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+      {review && !changedSelection && <section aria-label="مراجعة إجراء أتمتة المهام" className="grid min-w-0 gap-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
         <h4 className="text-sm font-bold text-slate-900">{review.action === 'publish' ? 'مراجعة نشر القاعدة' : 'مراجعة إيقاف القاعدة'}</h4>
         <p className="text-sm text-slate-800">{review.action === 'publish'
           ? `سينشر الإصدار ${review.revision} لمدة ${review.activeHours} ساعة ضمن حسابك ومحطتك وقسمك الحاليين.`
@@ -320,13 +333,15 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         <section aria-label="نتائج تنفيذ قواعد الأتمتة" className="min-w-0 rounded-lg border border-slate-200 p-3">
           <h4 className="text-sm font-bold text-slate-900">النتائج الأخيرة ({snapshot.recent.length.toLocaleString('ar')})</h4>
           {!snapshot.recent.length ? <p className="mt-2 text-sm text-slate-600">لا توجد نتائج تنفيذ حديثة لهذا النطاق.</p> : <ul className="mt-2 divide-y divide-slate-200">
-            {snapshot.recent.slice(0, 20).map(job => {
+            {snapshot.recent.slice(0, historyLimit).map(job => {
               const task = tasks.find(item => item.id === job.taskId);
               return <li key={job.id} className="py-2 text-sm"><strong>{task?.title || 'مهمة غير ظاهرة في قائمة حسابك'}</strong>
                 <p className="mt-1 text-xs text-slate-600">{taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {job.result ? runResultLabel[job.result] : 'النتيجة غير متاحة'} · {timestamp.format(new Date(job.completedAt || job.occurredAt))} · إشعارات {job.notifications ?? 0}</p>
               </li>;
             })}
           </ul>}
+          {snapshot.recent.length > historyLimit && <button type="button" className={secondary}
+            onClick={() => setHistoryLimit(size => size + 20)}>عرض نتائج أقدم</button>}
         </section>
       </div>
     </>}
