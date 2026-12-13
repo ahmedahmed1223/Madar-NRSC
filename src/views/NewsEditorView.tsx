@@ -189,7 +189,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   // Broadcast Production State
   const [isCgModalOpen, setIsCgModalOpen] = useState(false);
-  const [assistant, setAssistant] = useState<{ paragraph?: ReturnType<typeof selectedEditorialParagraph> } | null>(null);
+  const [assistant, setAssistant] = useState<{
+    paragraph?: ReturnType<typeof selectedEditorialParagraph>;
+    initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD';
+    initialInstruction?: string;
+  } | null>(null);
   const [selectedParagraph, setSelectedParagraph] = useState<ReturnType<typeof selectedEditorialParagraph>>();
   const [workspaceAiInsertion, setWorkspaceAiInsertion] = useState<{ key: number; text: string; original: WorkspaceAiInsertionOriginal } | null>(null);
   const workspaceAiInsertionKey = useRef(0);
@@ -1582,6 +1586,20 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               errorDescriptionId={contentError?.field === 'content' ? 'news-content-error' : undefined}
               readTimeLead={summary}
               onProofSuggestion={ro && canPostReview ? (sg) => setReviewSeed({ quote: sg.excerpt, note: sg.note, key: Date.now() }) : undefined}
+              onAiSelectionAction={canEditContent && canUseEditorialAi && !reviewMode ? ({ selectedText, mode, instruction }) => {
+                const editor = editableWritingBody();
+                const sel = window.getSelection();
+                const para = editor && sel ? selectedEditorialParagraph(editor, sel, content) : undefined;
+                const mappedMode = mode === 'BROADCAST_FORMAT' ? 'TV_REWRITE' : mode;
+                const combinedInstruction = para && mappedMode === 'PROOFREAD'
+                  ? instruction
+                  : [instruction, `ركّز على هذا الجزء المحدد من النص: «${selectedText.slice(0, 600)}»`].filter(Boolean).join(' ');
+                setAssistant({
+                  paragraph: mappedMode === 'PROOFREAD' ? para : undefined,
+                  initialMode: mappedMode,
+                  initialInstruction: combinedInstruction,
+                });
+              } : undefined}
               minHeight={reviewMode ? '240px' : '400px'}
               placeholder="اكتب تفاصيل القصة الإخبارية كاملة، التصريحات، الخلفيات، والتحليلات الميدانية..."
             />
@@ -1745,7 +1763,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             articleId={newsItem?.id} story={stories.find(story => story.id === storyId)}
             sourceName={sources.find(source => source.id === sourceId)?.name} dirty={isDirty} />}
           initialParagraph={assistant?.paragraph}
-          initialMode={assistant?.paragraph ? 'PROOFREAD' : 'TV_REWRITE'}
+          initialMode={assistant?.initialMode ?? (assistant?.paragraph ? 'PROOFREAD' : 'TV_REWRITE')}
+          initialInstruction={assistant?.initialInstruction}
           onClose={() => { setAssistant(null); setSelectedParagraph(undefined); }}
           currentTitle={title}
           currentShortTitle={shortTitle}
@@ -1828,6 +1847,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         onClose={() => setIsCgModalOpen(false)}
         onInsertTag={handleInsertCgTag}
         defaultTitle={title}
+        storyContent={content}
         onSendToGraphics={
           newsItem?.id && can('requests.create')
             ? (tag) => setRequestDraft({ type: 'GRAPHICS', title: `شارات: ${title}`, lines: [tag], link: { kind: 'news', newsId: newsItem.id, title: newsItem.title } })

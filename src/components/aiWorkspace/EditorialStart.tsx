@@ -35,16 +35,20 @@ export function TurnContext(props: {
   optionsOpen: boolean; toggleOptions: () => void;
   model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
+  activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
   evidence: readonly StudioEvidenceHit[];
 }) {
-  const { model, remote, temporary, personal, shared, project, evidence } = props;
+  const { model, remote, temporary, personal, shared, project, evidence, activeRecordAttached, useTools, transcriptCount } = props;
   const memory = [personal && 'شخصية', shared && 'مشتركة', project && 'المشروع'].filter(Boolean);
-  const refs = evidence.filter(item => item.kind === 'news' && item.publishedExcerpt);
+  const refs = evidence.filter(item => (item.kind === 'news' || item.kind === 'wire') && item.publishedExcerpt);
+  const totalRefs = refs.length + (transcriptCount ?? 0);
   const summary = [
     temporary && 'مؤقتة', !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
     model && (memory.length ? 'ذاكرة ' + memory.join('، ') : 'دون ذاكرة'),
     props.include && props.agent, remote && props.history && 'آخر الرسائل',
-    refs.length > 0 && (props.include ? refs.length + ' مصادر' : 'المصادر غير مرفقة'),
+    props.include && activeRecordAttached && 'السجل المفتوح',
+    props.include && useTools && 'أدوات مدار',
+    totalRefs > 0 && (props.include ? totalRefs + ' مصادر' : 'المصادر غير مرفقة'),
   ].filter(Boolean).join(' · ');
   return <div className="aiw-turn-context" role="group" aria-label="خيارات الطلب التالي">
     {props.switchMode && <button type="button" className="aiw-mode-toggle" disabled={props.sending}

@@ -1,13 +1,16 @@
 import { HandoverTaskTransfers } from './HandoverTaskTransfers';
 import { HandoverReferenceStatus } from './HandoverReferenceStatus';
 import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
+import { DraftTextInsertion } from '../editor/DraftTextInsertion';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Plus, Save, Send, Check, RefreshCw, Bell, ExternalLink, Trash2, Square } from 'lucide-react';
+import { Plus, Save, Send, Check, RefreshCw, Bell, ExternalLink, Trash2, Square, Sparkles } from 'lucide-react';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
-import { ApiError } from '../../services/http';
+import { ApiError, apiFetch } from '../../services/http';
+import { createCopilotCaller } from '../../services/copilot';
+import { buildCopilotRequest, type AiProviderId } from '../../shared/aiReview';
 import { HandoverUnknownOutcome, matchingHandoverDraft } from '../../services/handoverTransport';
 import { RbacService } from '../../services/rbacService';
 import { confirmDialog } from '../../services/dialogs';
@@ -64,10 +67,14 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   const [reference, setReference] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
   const [pending, setPending] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiUndoNote, setAiUndoNote] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [conflict, setConflict] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const readRef = useRef<AbortController | null>(null);
+  const aiAbort = useRef<AbortController | null>(null);
+  const [callCopilot] = useState(createCopilotCaller);
   const unknown = useRef<{ action: string; id: string; draft?: HandoverDraftInput; baseV?: number; lastReminderAt?: string } | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const reloadRef = useRef<HTMLButtonElement>(null);
@@ -87,7 +94,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
     apiService.getShiftHandovers(controller.signal).then(rows => {
       if (!controller.signal.aborted) { setRows(rows); setListReady(true); }
     }).catch(error => { if (!controller.signal.aborted) setMessage(error.message); });
-    return () => { controller.abort(); abortRef.current?.abort(); readRef.current?.abort(); };
+    return () => { controller.abort(); abortRef.current?.abort(); readRef.current?.abort(); aiAbort.current?.abort(); };
   }, [currentUser.id, canView, isOnline]);
   useLayoutEffect(() => {
     if (dialogOpen && dialogWasOpen.current && !pending) {
@@ -187,6 +194,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
       const fresh = await apiService.getShiftHandover(id, controller.signal);
       if (controller.signal.aborted) return;
       setSelected(fresh); setBaseV(fresh.v); setReceiptNote('');
+      setAiUndoNote(null);
       setDraft(fresh.d.state === 'DRAFT' && fresh.d.references.every(r => r.available) ? editable(fresh) : null);
     } catch (error) {
       if (!controller.signal.aborted) setMessage(error instanceof ApiError && [403, 404].includes(error.status) ? 'تسليم الوردية المطلوب غير متاح.' : 'تعذر فتح تسليم الوردية. أعد المحاولة.');
@@ -199,10 +207,10 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
     void open(focusId);
     return () => { readRef.current?.abort(); setOpening(false); };
   }, [focusId, canView, isOnline, open]);
-  const create = () => { readRef.current?.abort(); setOpening(false); setMessage(''); setConflict(false); setSelected(null); setDraft(blank(currentUser)); setBaseV(undefined); unknown.current = null; };
+  const create = () => { readRef.current?.abort(); setOpening(false); setMessage(''); setConflict(false); setSelected(null); setAiUndoNote(null); setDraft(blank(currentUser)); setBaseV(undefined); unknown.current = null; };
   const close = () => {
     if (pending) { abortRef.current?.abort(); return; }
-    void session.close(() => { setSelected(null); setDraft(null); if (focusId) onNavigate('/roster/handover'); });
+    void session.close(() => { setSelected(null); setDraft(null); setAiUndoNote(null); if (focusId) onNavigate('/roster/handover'); });
   };
   const reviewCurrent = async () => {
     const id = selected?.id || draft?.id;
@@ -227,6 +235,57 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   };
   const receiptState = selected ? personalHandoverReceiptState(selected, currentUser.id) : null;
   const update = (value: Partial<HandoverDraftInput>) => setDraft(previous => previous ? { ...previous, ...value } : previous);
+  const draftHandoverBriefWithAi = async () => {
+    if (!draft || !isOnline || aiAbort.current) return;
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    setAiBusy(true);
+    setMessage('');
+    try {
+      const status = await apiFetch<{
+        defaultProvider: AiProviderId | null;
+        featureProviders?: Record<string, { provider: AiProviderId; model: string } | null | undefined>;
+        featurePolicyRevision?: string;
+      }>('/api/v1/ai/status?workspace=newsroom', { signal: controller.signal });
+      const route = status.featureProviders?.HANDOVER_BRIEF;
+      if (route === null) { setMessage('صياغة ملخص الوردية بالذكاء الاصطناعي معطّلة في الإعدادات.'); return; }
+      const provider = route?.provider ?? status.defaultProvider ?? '';
+      if (!provider) { setMessage('لا يوجد مزوّد ذكاء اصطناعي متاح لصياغة الملخص.'); return; }
+      const payload = buildCopilotRequest({
+        mode: 'HANDOVER_BRIEF',
+        provider,
+        localOnly: false,
+        title: draft.title || 'تسليم الوردية',
+        summary: `${departmentName(draft.departmentId)} · ${draft.sourceDate} ${shiftName(draft.sourceShift)} ← ${draft.recipientDate} ${shiftName(draft.recipientShift)}`,
+        content: [
+          draft.note,
+          ...draft.references.map(r => `${choices.find(c => c.reference.collection === r.collection && c.reference.id === r.id)?.title || r.id}: ${r.note}`),
+        ].filter(Boolean).join('\n'),
+      });
+      if (!payload) return;
+      const response = await callCopilot<{
+        data: { type: 'HANDOVER_BRIEF'; summary: string; priorities: string[]; risks: string[] };
+      }>({ ...payload, workspace: 'newsroom', featurePolicyRevision: status.featurePolicyRevision }, controller.signal);
+      if (controller.signal.aborted || response.data?.type !== 'HANDOVER_BRIEF') return;
+      const formatted = [
+        response.data.summary,
+        response.data.priorities.length ? `الأولويات:\n- ${response.data.priorities.join('\n- ')}` : '',
+        response.data.risks.length ? `المخاطر والتنبيهات:\n- ${response.data.risks.join('\n- ')}` : '',
+      ].filter(Boolean).join('\n\n').slice(0, 2000);
+      if (!formatted) return;
+      setAiUndoNote(draft.note);
+      update({ note: formatted });
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setMessage(err instanceof Error ? err.message : 'تعذّر توليد الملخص الأولي للوردية.');
+      }
+    } finally {
+      if (aiAbort.current === controller) {
+        aiAbort.current = null;
+        setAiBusy(false);
+      }
+    }
+  };
   const status = <>{message && <p ref={messageRef} role="status" className="text-sm text-slate-700 break-words border-s-2 border-amber-500 ps-3 py-2">{message}</p>}{!isOnline && <p role="status" className="text-sm text-amber-800">غير متصل؛ الحفظ والنشر والاستلام تحتاج تأكيد الخادم.</p>}</>;
   if (!canView) return <p role="status" className="text-sm text-slate-600">{focusId ? 'تسليم الوردية المطلوب غير متاح.' : 'تحتاج صلاحية قراءة تسليم الوردية؛ النشر وحده لا يمنح حق القراءة.'}</p>;
   return <section className="space-y-3 min-w-0" aria-label="تسليم الوردية">
@@ -268,7 +327,30 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
             <label className="block text-sm font-semibold">تاريخ الوردية المستلمة<input className={control} type="date" value={draft.recipientDate} onChange={e => update({ recipientDate: e.target.value })} /></label>
             <label className="block text-sm font-semibold">الوردية المستلمة<select aria-label="الوردية المستلمة" className={control} value={draft.recipientShift} onChange={e => update({ recipientShift: e.target.value as any })}>{SHIFTS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           </div>
-          <label className="block text-sm font-semibold">ملاحظات القسم<textarea className={control} rows={4} maxLength={2000} value={draft.note} onChange={e => update({ note: e.target.value })} /></label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="handover-draft-note" className="text-sm font-semibold">ملاحظات القسم</label>
+            <div className="flex flex-wrap items-center gap-2">
+              {aiUndoNote !== null && (
+                <button type="button" className={button + ' text-xs text-slate-700'} onClick={() => {
+                  update({ note: aiUndoNote });
+                  setAiUndoNote(null);
+                }}>
+                  تراجع عن مسودة الذكاء الاصطناعي
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!isOnline || aiBusy || pending}
+                className={button + ' border-blue-200 bg-blue-50 text-xs text-blue-900 hover:bg-blue-100'}
+                onClick={() => void draftHandoverBriefWithAi()}
+              >
+                <Sparkles size={15} aria-hidden="true" />
+                {aiBusy ? 'جارٍ صياغة الملخص…' : 'صياغة ملخص أولي للوردية'}
+              </button>
+            </div>
+          </div>
+          <textarea id="handover-draft-note" className={control} rows={4} maxLength={2000} value={draft.note} onChange={e => update({ note: e.target.value })} />
+          <DraftTextInsertion screen="roster" fieldId="handover-draft-note" label="ملاحظات تسليم الوردية" value={draft.note} maxLength={2000} canEdit={() => canPublish && !conflict} onChange={note => update({ note })} />
           <label className="block text-sm font-semibold">اختيار مرجع<select className={control} value={reference} onChange={e => setReference(e.target.value)}><option value="">اختيار</option>{choices.filter(c => !draft.references.some(r => r.collection === c.reference.collection && r.id === c.reference.id)).map(c => <option key={`${c.reference.collection}:${c.reference.id}`} value={`${c.reference.collection}:${c.reference.id}`}>{c.title}</option>)}</select></label>
           <button type="button" className={button} disabled={!reference || draft.references.length >= 30} onClick={() => { const choice = choices.find(c => `${c.reference.collection}:${c.reference.id}` === reference); if (choice) update({ references: [...draft.references, choice.reference] }); setReference(''); }}><Plus size={18} />إضافة المرجع</button>
           {draft.references.map((ref, index) => <div key={`${ref.collection}:${ref.id}`} className="border-b border-slate-200 py-2 space-y-2"><div className="flex items-center gap-2"><span className="text-sm flex-1 min-w-0 break-words">{choices.find(c => c.reference.id === ref.id && c.reference.collection === ref.collection)?.title || 'مرجع غير متاح حالياً'}</span><button className={button} aria-label={`حذف المرجع ${index + 1}`} title="حذف المرجع" onClick={async () => {

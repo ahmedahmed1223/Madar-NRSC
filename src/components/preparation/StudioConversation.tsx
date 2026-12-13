@@ -187,9 +187,22 @@ export function StudioConversation({ workspace, userId, selectedTitle, selectedE
                   </button>
                 </li>)}
               </ol> : <p className="text-slate-700">لم يصل مقترح لهذا الطلب. أضف تفاصيل للموضوع ثم جرّب مجددًا.</p>}
-              {!!item.proposals.length && <button type="button" className={control} disabled={busy} onClick={() => { setReplyTo(item); composer.current?.focus(); }}>
-                <ArrowUpLeft size={15} aria-hidden="true" />تابع هذا الرد
-              </button>}
+              {!!item.proposals.length && <div className="flex flex-wrap gap-2">
+                <button type="button" className={control} disabled={busy} onClick={() => { setReplyTo(item); composer.current?.focus(); }}>
+                  <ArrowUpLeft size={15} aria-hidden="true" />تابع هذا الرد
+                </button>
+                <button
+                  type="button"
+                  className={control + ' text-blue-800'}
+                  onClick={() => {
+                    const summary = item.proposals.map((p, idx) => `${idx + 1}. ${p.title}: ${p.reason}`).join('\n');
+                    const text = (`متابعة من استوديو الإعداد حول: ${item.question}\n\nالمقترحات:\n${summary}`).slice(0, 4000);
+                    window.dispatchEvent(new CustomEvent('madar:open-unified-assistant', { detail: { workspace, text } }));
+                  }}
+                >
+                  متابعة في مساعد مدار الموحّد
+                </button>
+              </div>}
             </div>
           </article>
         )) : <p className="text-slate-700">اكتب موضوعًا أو اختر نقطة بداية. راجع المقترحات قبل استخدامها في التحرير.</p>}

@@ -1,21 +1,34 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tv, Copy, Check, Sparkles } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { createCopilotCaller } from '../../services/copilot';
+import { apiFetch } from '../../services/http';
+import { buildCopilotRequest, type AiProviderId } from '../../shared/aiReview';
 
 interface LowerThirdGeneratorModalProps {
   isOpen: boolean;
   onClose: () => void;
   onInsertTag: (tag: string) => void;
   defaultTitle?: string;
+  storyContent?: string;
   /** Sends the lower third to the graphics desk as a request. */
   onSendToGraphics?: (tag: string) => void;
 }
+
+type LowerThirdsAiResult = {
+  type: 'LOWER_THIRDS';
+  guestTags: { name: string; title: string }[];
+  topicStraps: { headline: string; subline: string }[];
+  breakingTicker: string;
+  locationTag: { reporter: string; location: string } | null;
+};
 
 export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> = ({
   isOpen,
   onClose,
   onInsertTag,
   defaultTitle = '',
+  storyContent = '',
   onSendToGraphics,
 }) => {
   const [activeTab, setActiveTab] = useState<'GUEST' | 'HEADLINE' | 'LOCATION' | 'BREAKING'>('GUEST');
@@ -38,6 +51,66 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
   const [breakingText, setBreakingText] = useState(defaultTitle || '');
 
   const [copied, setCopied] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiSuggestions, setAiSuggestions] = useState<LowerThirdsAiResult | null>(null);
+  const aiAbort = useRef<AbortController | null>(null);
+  const [callCopilot] = useState(createCopilotCaller);
+  useEffect(() => () => aiAbort.current?.abort(), []);
+
+  const extractLowerThirds = async () => {
+    if (aiAbort.current) return;
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    setAiBusy(true);
+    setAiError('');
+    try {
+      const status = await apiFetch<{
+        defaultProvider: AiProviderId | null;
+        providers: { id: AiProviderId; model: string }[];
+        featureProviders?: Record<string, { provider: AiProviderId; model: string } | null | undefined>;
+        featurePolicyRevision?: string;
+      }>('/api/v1/ai/status?workspace=newsroom', { signal: controller.signal });
+      const route = status.featureProviders?.LOWER_THIRDS;
+      if (route === null) {
+        setAiError('استخراج الشارات الذكي معطّل في إعدادات الخدمة.');
+        return;
+      }
+      const provider = route?.provider ?? status.defaultProvider ?? '';
+      if (!provider) {
+        setAiError('لا يوجد مزوّد ذكاء اصطناعي متاح للاستخراج.');
+        return;
+      }
+      const payload = buildCopilotRequest({
+        mode: 'LOWER_THIRDS',
+        provider,
+        localOnly: false,
+        title: defaultTitle,
+        content: storyContent,
+      });
+      if (!payload) return;
+      const response = await callCopilot<{ data: LowerThirdsAiResult }>({
+        ...payload,
+        workspace: 'newsroom',
+        featurePolicyRevision: status.featurePolicyRevision,
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (response.data?.type !== 'LOWER_THIRDS') {
+        setAiError('لم تُرجع الخدمة بيانات شارات صالحة.');
+        return;
+      }
+      setAiSuggestions(response.data);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setAiError(err instanceof Error ? err.message : 'تعذّر استخراج الشارات من نص الخبر.');
+      }
+    } finally {
+      if (aiAbort.current === controller) {
+        aiAbort.current = null;
+        setAiBusy(false);
+      }
+    }
+  };
 
   // Generate Tag
   const generateTag = () => {
@@ -78,9 +151,57 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
       maxWidth="lg"
     >
       <div className="space-y-5 text-right">
-        <p className="text-xs text-slate-500 leading-relaxed">
-          توليد نصوص الشارات بصيغة موحدة يدرجها فني الجرافيكس في نظام الشارات لديكم. لا يرتبط النظام آلياً بأجهزة الجرافيكس.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-slate-500 leading-relaxed flex-1">
+            توليد نصوص الشارات بصيغة موحدة يدرجها فني الجرافيكس في نظام الشارات لديكم. لا يرتبط النظام آلياً بأجهزة الجرافيكس.
+          </p>
+          {(defaultTitle.trim() || storyContent.trim()) && (
+            <button
+              type="button"
+              disabled={aiBusy}
+              onClick={() => void extractLowerThirds()}
+              className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+            >
+              <Sparkles className="w-4 h-4" />
+              {aiBusy ? 'جارٍ الاستخراج…' : 'استخراج ذكي من نص الخبر'}
+            </button>
+          )}
+        </div>
+        {aiError && <p role="alert" className="text-xs font-semibold text-rose-700">{aiError}</p>}
+        {aiSuggestions && (
+          <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3 text-xs" aria-label="شارات مقترحة من النص">
+            <div className="flex items-center justify-between">
+              <strong className="text-blue-950">مقترحات الشارات للمراجعة</strong>
+              <button type="button" className="text-slate-600 hover:underline" onClick={() => setAiSuggestions(null)}>إغلاق المقترحات</button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {aiSuggestions.guestTags.map((g, idx) => (
+                <button key={`g-${idx}`} type="button" className="min-h-9 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-right hover:bg-blue-100"
+                  onClick={() => { setGuestName(g.name); setGuestTitle(g.title); setGuestOrg(''); setActiveTab('GUEST'); }}>
+                  <strong>{g.name}</strong>{g.title ? ` · ${g.title}` : ''}
+                </button>
+              ))}
+              {aiSuggestions.topicStraps.map((t, idx) => (
+                <button key={`t-${idx}`} type="button" className="min-h-9 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-right hover:bg-blue-100"
+                  onClick={() => { setHeadlineText(t.headline); setSubHeadlineText(t.subline); setActiveTab('HEADLINE'); }}>
+                  <strong>عنوان:</strong> {t.headline}{t.subline ? ` (${t.subline})` : ''}
+                </button>
+              ))}
+              {aiSuggestions.locationTag && (
+                <button type="button" className="min-h-9 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-right hover:bg-blue-100"
+                  onClick={() => { setReporterName(aiSuggestions.locationTag?.reporter || ''); setLocationCity(aiSuggestions.locationTag?.location || ''); setLocationCountry(''); setActiveTab('LOCATION'); }}>
+                  <strong>مراسل:</strong> {aiSuggestions.locationTag.reporter} · {aiSuggestions.locationTag.location}
+                </button>
+              )}
+              {aiSuggestions.breakingTicker && (
+                <button type="button" className="min-h-9 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-right text-red-900 hover:bg-red-50"
+                  onClick={() => { setBreakingText(aiSuggestions.breakingTicker); setActiveTab('BREAKING'); }}>
+                  <strong>عاجل:</strong> {aiSuggestions.breakingTicker}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Tab Selection */}
         <div className="flex border-b border-slate-200 gap-1 pb-1">

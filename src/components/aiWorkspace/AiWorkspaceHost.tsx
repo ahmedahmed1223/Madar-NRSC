@@ -6,7 +6,9 @@ import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
+import { askWorkspaceAssistant, type WorkspaceAnswer } from '../../services/workspaceAssistant';
 import { workspacePreferenceSuggestion } from '../../shared/aiWorkspaceMemory';
+import type { AiWorkspaceEvidenceReference } from '../../shared/aiWorkspaceGeneration';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId } from '../../shared/aiWorkspaceAgents';
 import { copyTextToClipboard } from '../../services/clipboard';
 import type { AiWorkspaceProject } from '../../shared/aiWorkspaceProjects';
@@ -67,6 +69,7 @@ interface Props {
   screen: string;
   programId?: string | null;
   episodeId?: string | null;
+  activeRecord?: { kind: 'news' | 'story' | 'episode' | 'bulletin' | 'task' | 'wire' | 'handover'; id: string; title: string } | null;
   canOpenNewsroom: boolean;
   canOpenProgrammes: boolean;
   canOpenArchive?: boolean;
@@ -86,7 +89,7 @@ interface JournalEntry {
   createdAt: number;
 }
 
-export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, entryScope, databaseId, screen, programId, episodeId, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, canReviewEditorial = false, onNavigate, onUseOutput }: Props) {
+export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, entryScope, databaseId, screen, programId, episodeId, activeRecord = null, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, canReviewEditorial = false, onNavigate, onUseOutput }: Props) {
   const hiddenKey = 'madar-ai-workspace:hidden:' + JSON.stringify([userId, databaseId]);
   const [hidden, setHidden] = useState(() => {
     try { return localStorage.getItem(hiddenKey) === 'true'; }
@@ -97,6 +100,13 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const [knowledgeWorkspace, setKnowledgeWorkspace] = useState<StudioEvidenceWorkspace>(canOpenNewsroom ? 'newsroom' : 'programmes');
   const [thread, setThread] = useState<AiWorkspaceThread | null>(null);
   const [evidenceSelection, setEvidenceSelection] = useState<{ scope: string; items: StudioEvidenceHit[] } | null>(null);
+  const [attachedTranscripts, setAttachedTranscripts] = useState<{ scope: string; items: { materialId: string; title: string; startMs: number | null; quote: string }[] } | null>(null);
+  const [attachActiveRecord, setAttachActiveRecord] = useState(false);
+  const [useTools, setUseTools] = useState(false);
+  const [quickCheckResult, setQuickCheckResult] = useState<{ label: string; answer: WorkspaceAnswer } | null>(null);
+  const [quickCheckBusy, setQuickCheckBusy] = useState(false);
+  const quickCheckAbort = useRef<AbortController | null>(null);
+  const [bridgePrompt, setBridgePrompt] = useState<{ id: string; text: string } | null>(null);
   const [project, setProject] = useState<AiWorkspaceProject | null>(null);
   const [referenceProjectId, setReferenceProjectId] = useState<string | null>(null);
   const [projectOpen, setProjectOpen] = useState(false);
@@ -150,11 +160,13 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const model = remote?.model ?? (allowedModels.includes(preferredModel) ? preferredModel : defaultModel ?? allowedModels[0] ?? '');
   const domain = freeMode ? undefined : canOpenProgrammes && (projectOpen ? !!(project?.programId || project?.episodeId) : programmeContext.has(screen))
     ? 'programmes' as const : !projectOpen && canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
-  const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model, domain, selectedAgent?.id, freeMode, capabilities]);
+  const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model, domain, selectedAgent?.id, freeMode, capabilities, activeRecord ? `${activeRecord.kind}:${activeRecord.id}` : '']);
   const memoryScope = JSON.stringify([entryScope, threadId, projectId, isTemporary, domain, freeMode]);
   const useMemory = capabilities.personalMemory && !freeMode && !isTemporary && memoryOptions?.scope === memoryScope && memoryOptions.personal;
   const useSharedMemory = capabilities.sharedMemory && !freeMode && !isTemporary && memoryOptions?.scope === memoryScope && memoryOptions.shared;
   useEffect(() => { setMemoryOptions(undefined); }, [memoryScope]);
+  useEffect(() => { setAttachActiveRecord(false); setQuickCheckResult(null); }, [activeRecord?.kind, activeRecord?.id, freeMode, isTemporary, projectOpen, capabilities.evidence]);
+  useEffect(() => { setUseTools(false); }, [freeMode, isTemporary, projectOpen, capabilities.agents, capabilities.evidence]);
   const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
   const canInclude = !!remote && generation.availability.remoteContext;
   // Leaving and returning to a model or conversation must not revive an old choice.
@@ -226,6 +238,24 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     changeHidden(false);
     setPresentation('full');
   }, [openRequest, onOpenHandled, screenBlocked, changeHidden]);
+
+  useEffect(() => {
+    const onBridge = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: unknown }>).detail;
+      const text = typeof detail?.text === 'string' ? detail.text.trim() : '';
+      if (!text || screenBlocked) return;
+      changeHidden(false);
+      setPresentation('panel');
+      setProjectOpen(false);
+      setArea('chat');
+      setBridgePrompt({ id: crypto.randomUUID(), text: text.slice(0, 6000) });
+    };
+    window.addEventListener('madar:open-unified-assistant', onBridge);
+    return () => {
+      window.removeEventListener('madar:open-unified-assistant', onBridge);
+      quickCheckAbort.current?.abort();
+    };
+  }, [screenBlocked, changeHidden]);
 
   useEffect(() => {
     if (screenBlocked) return;
@@ -302,22 +332,131 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const evidenceScope = JSON.stringify([memoryScope, evidenceWorkspace]);
   const correctDesk = !domain || (domain === 'news' ? 'newsroom' : 'programmes') === evidenceWorkspace;
   const evidence = capabilities.evidence && !freeMode && thread && !isTemporary && !projectOpen && correctDesk && evidenceSelection?.scope === evidenceScope ? evidenceSelection.items : [];
-  useEffect(() => { setEvidenceSelection(null); }, [evidenceScope]);
+  const transcriptItems = capabilities.evidence && !freeMode && thread && !isTemporary && !projectOpen && correctDesk && attachedTranscripts?.scope === evidenceScope ? attachedTranscripts.items : [];
+  useEffect(() => { setEvidenceSelection(null); setAttachedTranscripts(null); }, [evidenceScope]);
+  const effectiveActiveRecord = attachActiveRecord && activeRecord && capabilities.evidence && !freeMode && !isTemporary && !projectOpen
+    ? { kind: activeRecord.kind, id: activeRecord.id } : undefined;
+  const effectiveUseTools = useTools && capabilities.agents && capabilities.evidence && !freeMode && !isTemporary && !projectOpen;
+
+  const runQuickCheck = async (label: string, question: string, ctx: { bulletinId?: string; handoverId?: string; newsId?: string; taskId?: string; episodeId?: string } = {}) => {
+    quickCheckAbort.current?.abort();
+    const controller = new AbortController();
+    quickCheckAbort.current = controller;
+    setQuickCheckBusy(true);
+    try {
+      const answer = await askWorkspaceAssistant(question, ctx, controller.signal);
+      if (!controller.signal.aborted) setQuickCheckResult({ label, answer });
+    } catch {
+      if (!controller.signal.aborted) notify({ type: 'warning', message: 'تعذّر تنفيذ الفحص السريع الآن.' });
+    } finally {
+      if (quickCheckAbort.current === controller) {
+        quickCheckAbort.current = null;
+        setQuickCheckBusy(false);
+      }
+    }
+  };
+
+  const quickChecksNode = <div className="mb-1.5 space-y-1.5 text-xs">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {activeRecord && !isTemporary && capabilities.evidence && (
+        <button
+          type="button"
+          aria-pressed={attachActiveRecord}
+          disabled={generation.sending}
+          onClick={() => {
+            const next = !attachActiveRecord;
+            setAttachActiveRecord(next);
+            if (next && remote && canInclude && !includeInstructions) {
+              setConsent({ key: contextKey, history: !!includeHistory, instructions: true });
+            }
+          }}
+          className={`min-h-8 rounded-lg border px-2 font-semibold ${attachActiveRecord ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-slate-300 bg-white text-slate-700'}`}
+        >
+          {attachActiveRecord ? '✓ ' : '+ '}إرفاق السجل المفتوح
+        </button>
+      )}
+      <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
+        onClick={() => void runQuickCheck('مهامي اليوم', 'مهامي اليوم')}>
+        مهامي اليوم
+      </button>
+      {activeRecord?.kind === 'bulletin' && (
+        <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
+          onClick={() => void runQuickCheck('جاهزية النشرة', 'ما الذي ينقص هذه النشرة؟', { bulletinId: activeRecord.id })}>
+          فحص جاهزية النشرة
+        </button>
+      )}
+      {activeRecord?.kind === 'handover' && (
+        <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
+          onClick={() => void runQuickCheck('ملخص التسليم', 'لخّص تسليم الوردية', { handoverId: activeRecord.id })}>
+          ملخص التسليم
+        </button>
+      )}
+    </div>
+    {quickCheckResult && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-800">
+      <div className="flex items-center justify-between gap-2 font-semibold">
+        <span>{quickCheckResult.label}</span>
+        <button type="button" className="text-slate-500 hover:text-slate-800" aria-label="إغلاق الفحص السريع" onClick={() => setQuickCheckResult(null)}>×</button>
+      </div>
+      {quickCheckResult.answer.kind === 'my-tasks-today' && (
+        quickCheckResult.answer.tasks.length ? <ul className="mt-1 space-y-1">
+          {quickCheckResult.answer.tasks.slice(0, 5).map(t => <li key={t.id}>
+            <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => { onNavigate(t.path); setPresentation('quick'); }}>{t.title}</button>
+            <span className="text-slate-600"> · {t.when === 'overdue' ? 'متأخرة' : 'اليوم'}</span>
+          </li>)}
+        </ul> : <p className="mt-1 text-slate-600">لا توجد مهام مستحقة اليوم أو متأخرة.</p>
+      )}
+      {quickCheckResult.answer.kind === 'bulletin-readiness' && (
+        <div className="mt-1 space-y-1">
+          <p>{quickCheckResult.answer.issues.length ? `ملاحظات (${quickCheckResult.answer.issues.length}): ${quickCheckResult.answer.issues.slice(0, 3).map(i => i.message).join(' · ')}` : 'لم تظهر نواقص في الفقرات المتاحة.'}</p>
+          <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => { onNavigate(quickCheckResult.answer.kind === 'bulletin-readiness' ? quickCheckResult.answer.source.path : '/bulletins'); setPresentation('quick'); }}>
+            فتح النشرة
+          </button>
+        </div>
+      )}
+      {quickCheckResult.answer.kind === 'handover-summary' && (
+        <div className="mt-1 space-y-1">
+          <p className="font-semibold">{quickCheckResult.answer.source.title}</p>
+          {quickCheckResult.answer.source.note && <p className="line-clamp-3 text-slate-700">{quickCheckResult.answer.source.note}</p>}
+          <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => { onNavigate(quickCheckResult.answer.kind === 'handover-summary' ? quickCheckResult.answer.source.path : '/roster'); setPresentation('quick'); }}>
+            فتح التسليم
+          </button>
+        </div>
+      )}
+      {!['my-tasks-today', 'bulletin-readiness', 'handover-summary'].includes(quickCheckResult.answer.kind) && (
+        <p className="mt-1 text-slate-600">لا تتوفر بيانات مطابقة في السجل المحدد.</p>
+      )}
+    </div>}
+  </div>;
+
   const send = async (text: string, regenerateFrom?: string) => {
-    const references = evidence.flatMap(item => item.kind === 'news' && item.publishedExcerpt
-      ? [{ kind: 'news' as const, id: item.id, version: item.version }] : []);
+    const docRefs = evidence.flatMap((item): AiWorkspaceEvidenceReference[] =>
+      item.kind === 'news' && item.publishedExcerpt
+        ? [{ kind: 'news', id: item.id, version: item.version }]
+        : item.kind === 'wire' && item.canAttach !== false
+          ? [{ kind: 'wire', id: item.id, version: item.version }]
+          : []
+    );
+    const transcriptRefs: AiWorkspaceEvidenceReference[] = transcriptItems.map(item => ({ kind: 'transcript' as const, ...item }));
+    const references: AiWorkspaceEvidenceReference[] = [...docRefs, ...transcriptRefs].slice(0, 6);
     const screenDomain = capabilities.editorialInstructions ? domain : undefined;
     const editorialDomain = selectedAgent && screenDomain && !selectedAgent.domains.includes(screenDomain) ? undefined : screenDomain;
-    if (remote && !includeInstructions && (references.length || selectedAgent)) {
+    if (remote && !includeInstructions && (references.length || selectedAgent || effectiveActiveRecord || effectiveUseTools)) {
       setOptionsOpen(true);
-      notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
+      notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل أو السجل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
       return false;
     }
     // The disclosure flags below belong to this review only, even on cancellation or failure.
     if (remote) setConsent(null);
-    const sent = await generation.send(text, model, useMemory, { regenerateFrom, remote, includeHistory, includeInstructions, useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
-      evidence: references, editorialDomain, agent: selectedAgent?.id });
-    if (sent && references.length) setEvidenceSelection(null);
+    const sent = await generation.send(text, model, useMemory, {
+      regenerateFrom, remote, includeHistory, includeInstructions,
+      useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
+      evidence: references, editorialDomain, agent: selectedAgent?.id,
+      activeRecord: effectiveActiveRecord, useTools: effectiveUseTools,
+    });
+    if (sent && references.length) {
+      setEvidenceSelection(null);
+      setAttachedTranscripts(null);
+    }
     if (sent && capabilities.personalMemory && !freeMode && !regenerateFrom && preferenceScope) {
       const note = workspacePreferenceSuggestion(text);
       if (note) setPreferenceProposal({ scope: preferenceScope, note, reviewing: false });
@@ -411,6 +550,26 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       <small>تُرفق البنود المفعّلة بعد تحقق الخادم من الصلاحية. متاحة للمحادثة الدائمة فقط.</small>
     </label>}
     </>}
+    {activeRecord && !isTemporary && !freeMode && !projectOpen && capabilities.evidence && <label className="aiw-option-check">
+      <input type="checkbox" checked={attachActiveRecord} disabled={generation.sending} onChange={event => {
+        const checked = event.target.checked;
+        setAttachActiveRecord(checked);
+        if (checked && remote && canInclude && !includeInstructions) {
+          setConsent({ key: contextKey, history: !!includeHistory, instructions: true });
+        }
+      }} />
+      إرفاق السجل المفتوح تلقائيًا ({activeRecord.title})
+    </label>}
+    {!isTemporary && !freeMode && !projectOpen && capabilities.agents && capabilities.evidence && <label className="aiw-option-check">
+      <input type="checkbox" checked={useTools} disabled={generation.sending} onChange={event => {
+        const checked = event.target.checked;
+        setUseTools(checked);
+        if (checked && remote && canInclude && !includeInstructions) {
+          setConsent({ key: contextKey, history: !!includeHistory, instructions: true });
+        }
+      }} />
+      الاستعانة بأدوات مدار للقراءة فقط
+    </label>}
   </fieldset>}
     {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
       <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
@@ -425,12 +584,19 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       <span>{selectedAgent.label}</span>
       <button type="button" disabled={generation.sending} onClick={() => setAgentId(null)}>العودة للمحادثة العامة</button>
     </div>}
-    {evidence.length > 0 && <ul className="mt-2 flex flex-wrap gap-1" aria-label="أدلة مختارة للرد التالي">
+    {(evidence.length > 0 || transcriptItems.length > 0) && <ul className="mt-2 flex flex-wrap gap-1" aria-label="أدلة مختارة للرد التالي">
       {evidence.map(item => <li key={item.id}>
         <button type="button" className="rounded-lg border border-blue-300 px-2 text-xs"
           aria-label={'إزالة الدليل ' + item.title} disabled={generation.sending}
           onClick={() => { if (thread) setEvidenceSelection({ scope: evidenceScope, items: evidence.filter(ref => ref.id !== item.id) }); }}>
           {item.title} <span aria-hidden="true">×</span>
+        </button>
+      </li>)}
+      {transcriptItems.map(item => <li key={`t:${item.materialId}:${String(item.startMs ?? '')}`}>
+        <button type="button" className="rounded-lg border border-emerald-300 px-2 text-xs"
+          aria-label={'إزالة مقطع التفريغ ' + item.title} disabled={generation.sending}
+          onClick={() => setAttachedTranscripts(prev => prev ? { ...prev, items: prev.items.filter(ref => !(ref.materialId === item.materialId && ref.startMs === item.startMs)) } : null)}>
+          تفريغ: {item.title} <span aria-hidden="true">×</span>
         </button>
       </li>)}
     </ul>}
@@ -442,6 +608,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     model={enabled ? model : ''} remote={!!remote}
     personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}
     temporary={isTemporary} history={!!includeHistory} include={usingContext}
+    activeRecordAttached={!!effectiveActiveRecord} useTools={effectiveUseTools} transcriptCount={transcriptItems.length}
     agent={selectedAgent?.label} evidence={evidence} domain={domain} />;
   const startPanel = <EditorialStart free={freeMode} newsroom={canOpenNewsroom && !projectOpen} programmes={canOpenProgrammes && (!projectOpen || domain === 'programmes')}
     reviews={canReviewEditorial && !projectOpen} domain={domain} project={projectOpen}
@@ -518,9 +685,18 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
               {canOpenArchive && <button type="button" className="mb-3 min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700"
             onClick={() => { onNavigate('/media-archive'); setPresentation('quick'); }}>فتح أرشيف الوسائط</button>}
           {canOpenArchive && <AiWorkspaceTranscriptSearch userId={userId} entry={entryScope}
+            onAttachTranscript={item => {
+              if (!thread || !enabled || isTemporary || !capabilities.evidence || freeMode || !correctDesk) return;
+              setAttachedTranscripts(prev => {
+                const current = prev?.scope === evidenceScope ? prev.items : [];
+                if (current.some(existing => existing.materialId === item.materialId && existing.startMs === item.startMs)) return prev ?? { scope: evidenceScope, items: current };
+                return { scope: evidenceScope, items: [...current, item].slice(-4) };
+              });
+              notify({ type: 'info', message: `أُرفق مقطع «${item.title}» لسياق الإرسال التالي.` });
+            }}
             onOpen={path => { onNavigate(path); setPresentation('quick'); }} />}
           {(canOpenNewsroom || canOpenProgrammes) && <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
-            readOnly={!enabled || !thread || isTemporary || freeMode || !correctDesk || !capabilities.evidence} showArchive={canOpenArchive} publishedOnly selectedEvidence={evidence}
+            readOnly={!enabled || !thread || isTemporary || freeMode || !correctDesk || !capabilities.evidence} showArchive={canOpenArchive} publishedOnly allowWires={capabilities.evidence} selectedEvidence={evidence}
             onSelectionChange={items => { if (thread && enabled && !isTemporary) setEvidenceSelection({ scope: evidenceScope, items: items.slice(-6) }); }}
             onOpen={item => { onNavigate(item.href); setPresentation('quick'); }} />}
         </div>
@@ -536,6 +712,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       generationNotice={generation.error ?? undefined}
       historyError={!isTemporary && historyError?.threadId === thread?.id ? historyError?.message : undefined}
       onRetryHistory={refreshHistory}
+      stylebook={apiService.getSettings().editorialPublishing?.stylebook}
+      quickChecks={!freeMode && !projectOpen ? quickChecksNode : undefined}
+      bridgePrompt={!projectOpen ? bridgePrompt : undefined}
+      onBridgePromptApplied={() => setBridgePrompt(null)}
     />
     {project && <AiWorkspaceDock key={project.id}
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
@@ -553,6 +733,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       generationNotice={generation.error ?? undefined}
       historyError={historyError?.threadId === projectThread?.id ? historyError?.message : undefined}
       onRetryHistory={refreshHistory}
+      stylebook={apiService.getSettings().editorialPublishing?.stylebook}
     />}
   </>;
 }

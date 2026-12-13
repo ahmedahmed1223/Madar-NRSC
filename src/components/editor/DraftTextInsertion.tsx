@@ -7,7 +7,7 @@ import { beginParagraphReview, DraftParagraphReview, reviewedText, type Paragrap
 import { DraftTargetContext } from './draftInsertionTarget';
 
 interface Props {
-  screen: 'tasks' | 'personal-tasks' | 'work-log';
+  screen: 'tasks' | 'personal-tasks' | 'work-log' | 'roster' | 'my-roster' | 'episode-workspace' | 'bulletins';
   fieldId: string;
   label: string;
   subtitle?: string;

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AiServiceTextRoute } from '../../shared/aiServicePreferences';
 import type { WorkspaceDisclosureReview } from '../../shared/aiWorkspaceGeneration';
 
@@ -9,9 +9,10 @@ export const providerName = {
 export const routeKey = ({ provider, model }: AiServiceTextRoute) => provider + '/' + model;
 
 export function WorkspaceDisclosure({ route, data, decide }: {
-  route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean) => void;
+  route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean, remember?: boolean) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [remember, setRemember] = useState(false);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -19,7 +20,7 @@ export function WorkspaceDisclosure({ route, data, decide }: {
   }, []);
   const last = data.messages.at(-1);
   return <dialog dir="rtl" ref={ref} className="aiw-disclosure" aria-labelledby="aiw-disclosure-title"
-    onCancel={event => { event.preventDefault(); decide(false); }}>
+    onCancel={event => { event.preventDefault(); decide(false, false); }}>
     <header>
       <h2 id="aiw-disclosure-title" className="text-lg font-bold">مراجعة الإرسال إلى {providerName[route.provider]}</h2>
       <bdi className="text-sm text-slate-600">{route.model}</bdi>
@@ -39,10 +40,14 @@ export function WorkspaceDisclosure({ route, data, decide }: {
         <summary>{data.instructionLabels.join('، ')}</summary>
         <p dir="auto">{data.messages[0].content}</p>
       </details>
+      <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs text-slate-700">
+        <input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />
+        تثبيت الموافقة لهذه المحادثة طالما لم يتغيّر السياق أو المزوّد
+      </label>
     </div>
     <footer>
-      <button className="border border-slate-300" type="button" onClick={() => decide(false)}>إلغاء</button>
-      <button type="button" className="bg-blue-700 text-white" onClick={() => decide(true)}>تأكيد الإرسال</button>
+      <button className="border border-slate-300" type="button" onClick={() => decide(false, false)}>إلغاء</button>
+      <button type="button" className="bg-blue-700 text-white" onClick={() => decide(true, remember)}>تأكيد الإرسال</button>
     </footer>
   </dialog>;
 }

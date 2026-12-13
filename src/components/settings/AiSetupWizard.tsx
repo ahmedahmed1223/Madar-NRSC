@@ -79,6 +79,7 @@ export function AiSetupWizard({ encrypted, generationEnabled, catalogEnabled, ha
       </li>)}
     </ol>
     <div className="sage-footer" hidden={!expanded}>
+      <p className="mb-2 text-xs text-slate-600">يتضمن قسم «ضبط سياسات وميزات المساعد» أنماط تهيئة جاهزة للتشغيل السحابي أو الهجين أو المحلي المستقبلي.</p>
       <button type="button" className="sage-action-bar" onClick={() => open(next)}>
         {next === 1 ? 'تابع إلى فحص الاتصال' :
           credentialsTarget === 'ai-accounts' ? 'افتح ربط الحسابات' :

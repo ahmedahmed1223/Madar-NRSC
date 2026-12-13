@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Copy, Sparkles } from 'lucide-react';
 import { NewsCopilotFrame } from './NewsCopilotFrame';
 import { apiFetch, ApiError } from '../../services/http';
-import { createCopilotCaller } from '../../services/copilot';
+import { createCopilotCaller, createCopilotStreamCaller } from '../../services/copilot';
 import { plainText } from '../../shared/newsWorkflow';
 import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
 import type { AiStationQuotaNotice } from '../../shared/aiStationQuotaNotice';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { buildCopilotRequest, type AiEditorPatch, type CopilotWorkspace } from '../../shared/aiReview';
+import { checkEditorialStyleCompliance } from '../../shared/editorialStyleCheck';
+import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import {
   askWorkspaceAssistant, currentWorkspaceAssistantScope, observeWorkspaceAssistantInvalidation,
@@ -20,6 +22,7 @@ import { changedEditorialFacts, editorialParagraphs, replaceEditorialParagraph }
 
 const TEXT_MODES = [
   { id: 'TV_REWRITE', label: 'الصياغة التلفزيونية' },
+  { id: 'PROMPTER_POLISH', label: 'تشكيل للتلقين' },
   { id: 'HEADLINES', label: 'توليد العناوين والشارات' },
   { id: 'ANCHOR_LEAD', label: 'مقدمة المذيع' },
   { id: 'PROOFREAD', label: 'التدقيق الأسلوبي' },
@@ -51,6 +54,7 @@ type ProviderStatus = {
 type Suggestion = { title: string; reason: string };
 type Result =
   | { type: 'TV_REWRITE'; title: string; summary: string; content: string }
+  | { type: 'PROMPTER_POLISH'; paragraphs: string[]; polishedContent: string; breathWarnings: string[]; diacriticNotes: string[] }
   | { type: 'HEADLINES'; headlines: { title: string; type: string; strap: string }[] }
   | { type: 'ANCHOR_LEAD'; lead1: string; lead2: string }
   | { type: 'PROOFREAD'; notes: string[]; polishedContent: string }
@@ -86,6 +90,7 @@ interface Props {
   planningOnly?: boolean;
   workspace?: CopilotWorkspace;
   initialMode?: Mode;
+  initialInstruction?: string;
   onApplyChanges?: (data: EditorPatch) => void;
   getEditorRevision?: () => string | null;
   readinessDraftId?: string;
@@ -101,8 +106,9 @@ function localResult(mode: TextMode, title: string, summary: string, html: strin
     const review = createLocalProofreadReview(html, revision);
     return review && { type: 'LOCAL_PROOFREAD', review };
   }
-  if (mode === 'HEADLINES') return { type: mode, headlines: [{ title: (title.trim() || excerpt).slice(0, 90), type: 'من النص', strap: excerpt }] };
-  if (mode === 'ANCHOR_LEAD') return { type: mode, lead1: excerpt, lead2: title.trim() !== excerpt ? title.trim() : '' };
+  if (mode === 'PROMPTER_POLISH') return { type: 'PROMPTER_POLISH', paragraphs: [plainText(html)], polishedContent: html, breathWarnings: [], diacriticNotes: [] };
+  if (mode === 'HEADLINES') return { type: 'HEADLINES', headlines: [{ title: (title.trim() || excerpt).slice(0, 90), type: 'من النص', strap: excerpt }] };
+  if (mode === 'ANCHOR_LEAD') return { type: 'ANCHOR_LEAD', lead1: excerpt, lead2: title.trim() !== excerpt ? title.trim() : '' };
   return { type: mode, title, summary: excerpt, content: html };
 }
 
@@ -197,7 +203,7 @@ function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) 
 
 function OpenCopilot({
   onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
-  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
+  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', initialInstruction = '', onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
   readinessDraftId, readinessSavedAt, workspace, broadcastSettings, sidePanel, scriptOnly, sources, initialParagraph,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -209,8 +215,13 @@ function OpenCopilot({
   const [tone, setTone] = useState('NEUTRAL_FORMAL');
   const [briefTitle, setBriefTitle] = useState(currentTitle);
   const [brief, setBrief] = useState('');
-  const [instruction, setInstruction] = useState('');
+  const [instruction, setInstruction] = useState(initialInstruction);
   const [selectedParagraph, setSelectedParagraph] = useState(initialParagraph);
+  useEffect(() => {
+    setMode(initialMode);
+    setInstruction(initialInstruction);
+    setSelectedParagraph(initialParagraph);
+  }, [initialMode, initialInstruction, initialParagraph]);
   const [paragraphGoal, setParagraphGoal] = useState('');
   const paragraphs = useMemo(() => editorialParagraphs(currentContent), [currentContent]);
   const paragraph = mode === 'PROOFREAD' && selectedParagraph
@@ -222,6 +233,8 @@ function OpenCopilot({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [local, setLocal] = useState(false);
+  const [fallbackUsed, setFallbackUsed] = useState(false);
+  const [lastFeedbackMeta, setLastFeedbackMeta] = useState<{ feature: string; provider: string; model?: string } | null>(null);
   const [error, setError] = useState('');
   const responseStart = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -235,6 +248,7 @@ function OpenCopilot({
   const [selectedQuestions, setSelectedQuestions] = useState<number[]>([]);
   const request = useRef<AbortController | null>(null);
   const [callCopilot] = useState(createCopilotCaller);
+  const [callCopilotStream] = useState(createCopilotStreamCaller);
   const [chosenProof, setChosenProof] = useState<number[]>([]);
   const [chosenRewrite, setChosenRewrite] = useState<RewriteField[]>([]);
   const revision = () => getEditorRevision ? getEditorRevision() : 'modal-local';
@@ -251,10 +265,35 @@ function OpenCopilot({
   const externalCostBlocked = canSendExternally && (budgetCheckFailed === 'cost' || status?.budget?.blocked === 'unverified-cost');
   const externalBudgetBlocked = canSendExternally && (budgetCheckFailed === 'ledger' || status?.budget?.blocked === 'unverified-ledger');
   const budgetExhausted = canSendExternally && status?.budget?.remaining === 0 && !externalBudgetBlocked && !externalCostBlocked;
-  const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD'
+  const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH'
     ? !!plainText(currentContent) : !!(currentTitle.trim() || currentSummary.trim() || plainText(currentContent));
   const waitingForProvider = !localOnly && !!status?.providers.length && !provider;
   const canGenerate = !invalidParagraph && validInput && (localOnly || route !== null) && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
+
+  const stylebook = useMemo(() => {
+    try { return apiService.getSettings()?.editorialPublishing?.stylebook; }
+    catch { return undefined; }
+  }, []);
+  const styleReport = useMemo(() => {
+    if (!result || !stylebook) return null;
+    if (result.type === 'TV_REWRITE') return checkEditorialStyleCompliance(plainText(result.content), stylebook);
+    if (result.type === 'PROOFREAD' || result.type === 'PROMPTER_POLISH') {
+      return checkEditorialStyleCompliance(plainText(result.polishedContent), stylebook);
+    }
+    return null;
+  }, [result, stylebook]);
+
+  const sendFeedback = (outcome: 'applied' | 'edited' | 'dismissed') => {
+    if (!lastFeedbackMeta) return;
+    const payload = { ...lastFeedbackMeta, outcome };
+    setLastFeedbackMeta(null);
+    void apiFetch('/api/v1/ai/feedback', { method: 'POST', json: payload }).catch(() => undefined);
+  };
+
+  const handleClose = () => {
+    sendFeedback('dismissed');
+    onClose();
+  };
 
   useEffect(() => {
     const abort = new AbortController();
@@ -276,6 +315,7 @@ function OpenCopilot({
 
   const clearResult = () => {
     setResult(null);
+    setFallbackUsed(false);
     setError('');
     setCopyStatus('');
     setVerifiedGuests(new Set());
@@ -316,9 +356,30 @@ function OpenCopilot({
     setBusy(true);
     setLocal(false);
     try {
-      const response = await callCopilot<{ data: Result; budget?: Budget }>({
-        ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision,
-      }, controller.signal);
+      const requestBody = { ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision };
+      const streamable = mode === 'PROMPTER_POLISH';
+      let response: { data: Result; budget?: Budget; fallbackUsed?: boolean };
+      if (streamable) {
+        try {
+          response = await callCopilotStream<{ data: Result; budget?: Budget; fallbackUsed?: boolean }>(
+            requestBody,
+            controller.signal,
+          );
+        } catch (streamError) {
+          if (controller.signal.aborted || (streamError instanceof ApiError && streamError.status >= 400 && streamError.status < 500)) {
+            throw streamError;
+          }
+          response = await callCopilot<{ data: Result; budget?: Budget; fallbackUsed?: boolean }>(
+            requestBody,
+            controller.signal,
+          );
+        }
+      } else {
+        response = await callCopilot<{ data: Result; budget?: Budget; fallbackUsed?: boolean }>(
+          requestBody,
+          controller.signal,
+        );
+      }
       if (controller.signal.aborted) return;
       if (response.data?.type !== mode) throw new Error('تعذر قراءة المقترح');
       if (response.budget) setStatus(current => current ? { ...current, budget: response.budget } : current);
@@ -326,6 +387,9 @@ function OpenCopilot({
         setError(staleEdit);
         return;
       }
+      const modelName = route?.model ?? status?.providers.find(p => p.id === provider)?.model;
+      setFallbackUsed(response.fallbackUsed === true);
+      setLastFeedbackMeta({ feature: mode, provider: provider || 'unknown', ...(modelName ? { model: modelName } : {}) });
       setResult(response.data);
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -374,6 +438,7 @@ function OpenCopilot({
       if (changed === null) { setError(staleEdit); return; }
       next = changed;
     }
+    sendFeedback(result?.type === 'TV_REWRITE' && chosenRewrite.length > 0 && chosenRewrite.length < rewriteOptions.length ? 'edited' : 'applied');
     onApplyChanges(next === undefined ? patch : { ...patch, content: sanitizeHtml(next) });
     onClose();
   };
@@ -389,11 +454,12 @@ function OpenCopilot({
   if (broadcastReview && onApplyChanges) {
     const current = () => revision() === broadcastReview.revision && currentContent === broadcastReview.content &&
       currentTitle === broadcastReview.title && currentSummary === broadcastReview.summary;
-    return <NewsCopilotFrame sidePanel={sidePanel} onClose={onClose} title="قوالب الصياغة للبث">
+    return <NewsCopilotFrame sidePanel={sidePanel} onClose={handleClose} title="قوالب الصياغة للبث">
       <div className="space-y-3">
         <button type="button" className={control + ' px-3'} onClick={() => setBroadcastReview(undefined)}>العودة إلى المساعد</button>
-        <AiBroadcastFormatReview original={broadcastReview} settings={broadcastSettings} current={current} onApply={patch => {
+        <AiBroadcastFormatReview original={broadcastReview} settings={broadcastSettings} stylebook={stylebook} current={current} onApply={patch => {
           if (!current()) return;
+          sendFeedback('applied');
           onApplyChanges(patch.content === undefined ? patch : { ...patch, content: sanitizeHtml(patch.content) });
           onClose();
         }} />
@@ -402,7 +468,7 @@ function OpenCopilot({
   }
 
   const modes = planningOnly ? PLANNING_MODES : scriptOnly ? TEXT_MODES.filter(option => option.id !== 'HEADLINES') : [...TEXT_MODES, ...PLANNING_MODES];
-  return <NewsCopilotFrame sidePanel={sidePanel} sources={sources} onClose={onClose}
+  return <NewsCopilotFrame sidePanel={sidePanel} sources={sources} onClose={handleClose}
     title={planningOnly ? 'المساعد الذكي لإعداد الحلقة' : scriptOnly ? 'مساعد نص المذيع' : 'المساعد التحريري الذكي لغرفة الأخبار'}>
     <div className="space-y-4">
       {!planningOnly && readinessDraftId && <SavedDraftReadiness key={JSON.stringify([readinessDraftId, readinessSavedAt])}
@@ -489,7 +555,7 @@ function OpenCopilot({
       </> : !localProofreading && <div className={sidePanel ? 'grid gap-2' : 'grid gap-3 sm:grid-cols-2'}>
         <label className="block space-y-1 text-sm font-semibold">
           <span>نبرة التحرير</span>
-          <select aria-label="نبرة التحرير" disabled={busy || !canSendExternally || mode === 'PROOFREAD'} className={control + ' block w-full'} value={tone} onChange={event => { setTone(event.target.value); clearResult(); }}>
+          <select aria-label="نبرة التحرير" disabled={busy || !canSendExternally || mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH'} className={control + ' block w-full'} value={tone} onChange={event => { setTone(event.target.value); clearResult(); }}>
             <option value="NEUTRAL_FORMAL">أسلوب إخباري رصين</option>
             <option value="URGENT">تغطية عاجلة وميدانية</option>
             <option value="ANALYTICAL">قراءة تحليلية معمقة</option>
@@ -503,7 +569,7 @@ function OpenCopilot({
         </label>
       </div>}
       {canSendExternally && !invalidParagraph && !externalBudgetBlocked && provider && <p className="text-xs text-slate-700">
-        عند التوليد يُرسل إلى {PROVIDER_NAMES[provider]} {planning ? 'عنوان الموضوع والموجز المدخلان.' : mode === 'PROOFREAD'
+        عند التوليد يُرسل إلى {PROVIDER_NAMES[provider]} {planning ? 'عنوان الموضوع والموجز المدخلان.' : mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH'
           ? (paragraph ? 'الفقرة المحددة والتوجيه الاختياري.' : scriptOnly ? 'نص المذيع والتوجيه الاختياري.' : 'متن الخبر كنص والتوجيه الاختياري.') : mode === 'TV_REWRITE'
             ? (scriptOnly ? 'عنوان القصة ونص المذيع والنبرة والتوجيه الاختياري.' : 'العنوان والملخص والمتن كنص والنبرة والتوجيه الاختياري.')
             : scriptOnly ? 'عنوان القصة ومقتطف من نص المذيع والنبرة والتوجيه الاختياري.'
@@ -515,8 +581,18 @@ function OpenCopilot({
       {(error || result) && <div ref={responseStart} />}
       {error && <p role="alert" className="flex gap-2 text-sm text-rose-700"><AlertCircle size={16} aria-hidden="true" />{error}</p>}
       {copyStatus && <p role="status" className="text-sm text-slate-600">{copyStatus}</p>}
+      {fallbackUsed && result && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900">
+        تم التوليد عبر مزوّد احتياطي تلقائيًا بعد تعذّر المزوّد الأساسي.
+      </p>}
       {local && result && <p className="text-sm text-amber-800">الناتج محلي ويعتمد على النص الموجود.</p>}
       {stale && <p role="status" className="text-sm text-amber-800">تغير النص في المحرر. أعد التوليد لتراجعه مع أحدث نسخة.</p>}
+      {styleReport && (
+        <p className={`text-xs font-semibold ${styleReport.count > 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+          {styleReport.count > 0
+            ? `تنبيهات الدليل الأسلوبي (${styleReport.count}): ${styleReport.violations.slice(0, 3).map(v => `${v.term}${v.replacement ? ` ← ${v.replacement}` : ''}`).join(' · ')}`
+            : '✓ متوافق مع الدليل الأسلوبي المعتمد'}
+        </p>
+      )}
       {result?.type === 'TV_REWRITE' && !scopeChanged && <section className={resultPanel} aria-label="المسودة التلفزيونية المقترحة">
         <h3 className="font-bold">{result.title}</h3>{!scriptOnly && <p className="text-sm">{result.summary}</p>}
         <div className="rich-content text-sm break-words" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.content) }} />
@@ -598,6 +674,15 @@ function OpenCopilot({
         </p>}
         <button type="button" className={action} disabled={applyUnavailable || !plainText(result.polishedContent)} onClick={() => apply({ content: result.polishedContent })}>
           {reviewParagraph.current ? 'تطبيق تعديل الفقرة' : 'تطبيق النص المصوب'}
+        </button>
+      </section>}
+      {result?.type === 'PROMPTER_POLISH' && !scopeChanged && <section className={resultPanel} aria-label="نتيجة التشكيل والتلقين">
+        {result.breathWarnings.length > 0 && <ul className="list-disc ps-5 text-xs text-amber-800">{result.breathWarnings.map((note, index) => <li key={index}>{note}</li>)}</ul>}
+        {result.diacriticNotes.length > 0 && <ul className="list-disc ps-5 text-xs text-slate-700">{result.diacriticNotes.map((note, index) => <li key={index}>{note}</li>)}</ul>}
+        <div className="rich-content text-sm" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.polishedContent) }} />
+        <AiEditComparison before={snapshot.current} patch={{ content: result.polishedContent }} />
+        <button type="button" className={action} disabled={applyUnavailable || !plainText(result.polishedContent)} onClick={() => apply({ content: result.polishedContent })}>
+          تطبيق صياغة التلقين في المتن
         </button>
       </section>}
       {result && 'suggestions' in result && <section className="space-y-3" aria-label="المقترحات">

@@ -4,10 +4,32 @@ import { aiServiceProvider, type AiServiceTextRoute } from './aiServicePreferenc
 import { ENTITY_ID_PATTERN } from './collections';
 import { aiWorkspaceAgentIdSchema, type AiWorkspaceAgentId } from './aiWorkspaceAgents';
 
-export const aiWorkspaceEvidenceReference = z.strictObject({
-  kind: z.literal('news'), id: z.string().regex(ENTITY_ID_PATTERN).refine(id => id !== '.' && id !== '..'), version: z.int().positive(),
-});
+const entityId = z.string().regex(ENTITY_ID_PATTERN).refine(id => id !== '.' && id !== '..');
+
+export const aiWorkspaceEvidenceReference = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('news'), id: entityId, version: z.int().positive() }),
+  z.strictObject({ kind: z.literal('wire'), id: entityId, version: z.int().positive() }),
+  z.strictObject({
+    kind: z.literal('transcript'),
+    materialId: z.string().regex(/^[\w:.-]{1,200}$/).refine(id => id !== '.' && id !== '..'),
+    title: z.string().trim().min(1).max(200),
+    startMs: z.int().nonnegative().nullable(),
+    quote: z.string().trim().min(1).max(500),
+  }),
+]);
 export type AiWorkspaceEvidenceReference = z.infer<typeof aiWorkspaceEvidenceReference>;
+
+export const aiWorkspaceActiveRecordReference = z.strictObject({
+  kind: z.enum(['news', 'story', 'episode', 'bulletin', 'task', 'wire', 'handover']),
+  id: entityId,
+});
+export type AiWorkspaceActiveRecordReference = z.infer<typeof aiWorkspaceActiveRecordReference>;
+
+export function evidenceRefIdentity(item: AiWorkspaceEvidenceReference): string {
+  return item.kind === 'transcript'
+    ? `transcript:${item.materialId}:${String(item.startMs ?? '')}`
+    : `${item.kind}:${item.id}`;
+}
 
 export const aiWorkspaceGenerationRequest = z.strictObject({
   requestKey: z.string().max(65),
@@ -25,10 +47,12 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
   useProjectMemory: z.boolean().default(false),
   editorialDomain: z.enum(['news', 'programmes']).optional(),
   agent: aiWorkspaceAgentIdSchema.optional(),
+  activeRecord: aiWorkspaceActiveRecordReference.optional(),
+  useTools: z.boolean().default(false),
   temporaryHistory: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(2500) }))
     .max(6).refine(items => items.reduce((size, item) => size + item.text.length, 0) <= 8000).default([]),
   evidence: z.array(aiWorkspaceEvidenceReference).max(6)
-    .refine(items => new Set(items.map(item => item.id)).size === items.length).default([]),
+    .refine(items => new Set(items.map(evidenceRefIdentity)).size === items.length).default([]),
 });
 export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationRequest>;
 

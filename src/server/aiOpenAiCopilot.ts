@@ -18,6 +18,40 @@ export const copilotOutputSchemas = {
   IDEAS: suggestions,
   QUESTIONS: suggestions,
   GUESTS: suggestions,
+  BROADCAST_FORMAT: z.object({
+    formatCode: z.string(),
+    title: z.string(),
+    anchorIntro: z.string(),
+    voiceOver: strings,
+    soundbiteCue: z.string(),
+    estimatedSeconds: z.number(),
+    notes: strings,
+  }),
+  PROMPTER_POLISH: z.object({
+    paragraphs: strings,
+    breathWarnings: strings,
+    diacriticNotes: strings,
+  }),
+  LOWER_THIRDS: z.object({
+    guestTags: z.array(z.object({ name: z.string(), title: z.string() })),
+    topicStraps: z.array(z.object({ headline: z.string(), subline: z.string() })),
+    breakingTicker: z.string(),
+    locationTag: z.object({ reporter: z.string(), location: z.string() }).nullable(),
+  }),
+  CLAIM_DIFF: z.object({
+    comparisons: z.array(z.object({
+      claim: z.string(),
+      wireId: z.string(),
+      sourceQuote: z.string(),
+      relation: z.enum(['supports', 'contradicts', 'unclear']),
+      reason: z.string(),
+    })),
+  }),
+  HANDOVER_BRIEF: z.object({
+    summary: z.string(),
+    priorities: strings,
+    risks: strings,
+  }),
 } satisfies Record<CopilotMode, z.ZodType<Record<string, unknown>>>;
 const completed = z.object({ status: z.literal('completed') });
 

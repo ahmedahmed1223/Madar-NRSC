@@ -1,7 +1,9 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Sparkles } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { dataStore } from '../../services/dataStore';
 import { ApiError, apiFetch } from '../../services/http';
+import { createCopilotCaller } from '../../services/copilot';
+import { buildCopilotRequest, type AiProviderId } from '../../shared/aiReview';
 import type { ClaimComparison, ClaimComparisonPrepared, ClaimEvidenceRelation, ClaimSourceOption } from '../../shared/coverageClaimComparison';
 import type { CoverageResearch } from '../../shared/coverageResearch';
 import type { CoverageNewsDate } from '../../shared/coverageSourceDate';
@@ -32,18 +34,23 @@ export function CoverageClaimComparison({ review, entry }: { review: CoverageRes
   const [claim, setClaim] = useState('');
   const [drafts, setDrafts] = useState<[Draft, Draft]>([blank, blank]);
   const [checked, setChecked] = useState(false);
+  const [aiAssisted, setAiAssisted] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [result, setResult] = useState<ClaimComparison | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const articleField = useId();
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const aiAbort = useRef<AbortController | null>(null);
+  const [callCopilot] = useState(createCopilotCaller);
+  useEffect(() => () => { request.current?.abort(); aiAbort.current?.abort(); }, []);
 
   function reset() {
     setPrepared(null);
     setClaim('');
     setDrafts([blank, blank]);
     setChecked(false);
+    setAiAssisted(false);
     setResult(null);
     setError('');
   }
@@ -71,6 +78,86 @@ export function CoverageClaimComparison({ review, entry }: { review: CoverageRes
     } finally {
       request.current = null;
       if (current()) setBusy(false);
+    }
+  }
+
+  async function analyzeWithAi() {
+    if (!prepared || aiAbort.current || dataStore.workspaceEntryScope(review.scope.userId) !== entry) return;
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    setAiBusy(true);
+    setError('');
+    try {
+      const status = await apiFetch<{
+        defaultProvider: AiProviderId | null;
+        featureProviders?: Record<string, { provider: AiProviderId; model: string } | null | undefined>;
+        featurePolicyRevision?: string;
+      }>('/api/v1/ai/status?workspace=newsroom', { signal: controller.signal });
+      const route = status.featureProviders?.CLAIM_DIFF;
+      if (route === null) {
+        setError('تحليل الاختلافات بالذكاء الاصطناعي معطّل في الإعدادات.');
+        return;
+      }
+      const provider = route?.provider ?? status.defaultProvider ?? '';
+      if (!provider) {
+        setError('لا يوجد مزوّد ذكاء اصطناعي متاح لهذا التحليل.');
+        return;
+      }
+      const payload = buildCopilotRequest({
+        mode: 'CLAIM_DIFF',
+        provider,
+        localOnly: false,
+        title: review.articles.find(item => item.id === articleId)?.title || '',
+        claimContext: {
+          claims: prepared.claim.excerpts.slice(0, 12),
+          sources: prepared.sources.slice(0, 8).map(item => ({
+            wireId: item.wireId,
+            source: item.source,
+            excerpts: item.excerpts.slice(0, 8),
+          })),
+        },
+      });
+      if (!payload) return;
+      const response = await callCopilot<{
+        data: { type: 'CLAIM_DIFF'; comparisons: { claim: string; wireId: string; sourceQuote: string; relation: ClaimEvidenceRelation; reason: string }[] };
+      }>({ ...payload, workspace: 'newsroom', featurePolicyRevision: status.featurePolicyRevision }, controller.signal);
+      if (controller.signal.aborted || response.data?.type !== 'CLAIM_DIFF') return;
+      const items = response.data.comparisons ?? [];
+      if (!items.length) {
+        setError('لم يرصد المساعد اختلافات إضافية بين الاقتباسات المختارة.');
+        return;
+      }
+      const firstClaim = prepared.claim.excerpts.find(c => items.some(it => it.claim === c)) ?? items[0]!.claim;
+      const matched = items.filter(it => it.claim === firstClaim).slice(0, 2);
+      const nextDrafts: [Draft, Draft] = [blank, blank];
+      let slot = 0;
+      for (const hit of matched) {
+        const src = prepared.sources.find(s => s.wireId === hit.wireId);
+        if (!src || slot > 1) continue;
+        const quote = src.excerpts.find(q => q === hit.sourceQuote) ?? src.excerpts[0] ?? '';
+        if (!quote) continue;
+        nextDrafts[slot] = {
+          wireId: src.wireId,
+          quote,
+          relation: prepared.canJudge && src.date ? hit.relation : 'unclear',
+          reason: hit.reason.slice(0, 220),
+        };
+        slot++;
+      }
+      if (prepared.claim.excerpts.includes(firstClaim)) setClaim(firstClaim);
+      setDrafts(nextDrafts);
+      setChecked(false);
+      setResult(null);
+      setAiAssisted(true);
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError(failure instanceof Error ? failure.message : 'تعذّر إتمام التحليل الأولي بالذكاء الاصطناعي.');
+      }
+    } finally {
+      if (aiAbort.current === controller) {
+        aiAbort.current = null;
+        setAiBusy(false);
+      }
     }
   }
 
@@ -113,6 +200,16 @@ export function CoverageClaimComparison({ review, entry }: { review: CoverageRes
       {error && <p role="alert" className="text-rose-700">{error}</p>}
       {prepared && !prepared.claim.excerpts.length && <p>لا يوجد اقتباس مناسب في النص المحفوظ. اختر خبرًا آخر.</p>}
       {prepared && !!prepared.claim.excerpts.length && <>
+        {prepared.sources.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={secondary + ' border-blue-200 bg-blue-50 text-blue-900 hover:bg-blue-100'} disabled={busy || aiBusy}
+              onClick={() => void analyzeWithAi()}>
+              <Sparkles className="size-4 me-1.5" aria-hidden="true" />
+              {aiBusy ? 'جارٍ التحليل الأولي…' : 'تحليل أولي للاختلافات بالذكاء الاصطناعي'}
+            </button>
+            {aiAssisted && <span role="status" className="text-xs font-semibold text-amber-800">تحليل أولي — راجع كل اقتباس وأكّد التحقق بنفسك قبل الاعتماد.</span>}
+          </div>
+        )}
         <QuoteChoice label="اقتباس الادعاء" value={claim} excerpts={prepared.claim.excerpts} disabled={busy}
           onChange={value => { setClaim(value); setChecked(false); setResult(null); }} />
         {prepared.sources.length === 0 && <p>لا توجد نصوص متاحة لمواد مصدر مرتبطة في هذه المراجعة.</p>}

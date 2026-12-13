@@ -19,9 +19,10 @@ const results = z.object({
 });
 type Search = { binding: string; play: boolean; items: z.infer<typeof results>['items']; partial: boolean };
 
-// References remain in this panel only. A search never modifies the conversation or the AI request.
-export function AiWorkspaceTranscriptSearch({ userId, entry, onOpen }: {
+// References remain in this panel only by default; optional attach feeds explicit workspace evidence review.
+export function AiWorkspaceTranscriptSearch({ userId, entry, onOpen, onAttachTranscript }: {
   userId: string; entry: string; onOpen: (path: string) => void;
+  onAttachTranscript?: (item: { materialId: string; title: string; startMs: number | null; quote: string }) => void;
 }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState<Search>();
@@ -102,18 +103,38 @@ export function AiWorkspaceTranscriptSearch({ userId, entry, onOpen }: {
             ? transcriptCuePath(page.binding, item.materialId, match.startMs) : undefined;
           return <div className="mt-1 rounded-lg bg-slate-50 px-3 py-2" key={index}>
             <p dir="auto">{match.text}</p>
-            {path ? <a href={path} aria-label={`فتح ${item.title} من ${time}`}
-              className="inline-flex min-h-11 items-center gap-2 font-semibold text-blue-800 underline"
-              onClick={event => {
-                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                if (dataStore.workspaceEntryScope(userId) === entry) onOpen(path);
-                else clear();
-              }}>
-              <Play size={15} aria-hidden="true" />فتح من <bdi className="font-mono">{time}</bdi>
-            </a> : <p className="mt-1 text-xs text-slate-600">{time
-              ? <><bdi className="font-mono">{time}</bdi> · التشغيل غير متاح لهذه المادة</>
-              : 'التوقيت غير متاح'}</p>}
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {path ? <a href={path} aria-label={`فتح ${item.title} من ${time}`}
+                className="inline-flex min-h-11 items-center gap-2 font-semibold text-blue-800 underline"
+                onClick={event => {
+                  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  if (dataStore.workspaceEntryScope(userId) === entry) onOpen(path);
+                  else clear();
+                }}>
+                <Play size={15} aria-hidden="true" />فتح من <bdi className="font-mono">{time}</bdi>
+              </a> : <p className="text-xs text-slate-600">{time
+                ? <><bdi className="font-mono">{time}</bdi> · التشغيل غير متاح لهذه المادة</>
+                : 'التوقيت غير متاح'}</p>}
+              {onAttachTranscript && (
+                <button
+                  type="button"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-50"
+                  onClick={() => {
+                    if (dataStore.workspaceEntryScope(userId) === entry) {
+                      onAttachTranscript({
+                        materialId: item.materialId,
+                        title: item.title,
+                        startMs: match.startMs,
+                        quote: match.text.slice(0, 500),
+                      });
+                    } else clear();
+                  }}
+                >
+                  إرفاق بالـ Timecode
+                </button>
+              )}
+            </div>
           </div>;
         })}
       </li>)}

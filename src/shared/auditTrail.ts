@@ -77,6 +77,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   AI_WORKSPACE_SHARED_MEMORY_ADDED: 'إضافة ذاكرة نطاق ذكية',
   AI_WORKSPACE_SHARED_MEMORY_UPDATED: 'تحديث ذاكرة نطاق ذكية',
   AI_WORKSPACE_SHARED_MEMORY_REMOVED: 'حذف ذاكرة نطاق ذكية',
+  AI_COPILOT_FALLBACK: 'تحويل تلقائي إلى مزوّد ذكاء اصطناعي احتياطي',
+  AI_VOICE_TRANSCRIBE: 'تفريغ صوتي عبر مزوّد الذكاء الاصطناعي',
+  AI_QUALITY_AB_COMPARE: 'مقارنة جودة نموذجين على مثال معتمد',
 };
 export const auditActionName = (action: string) => AUDIT_ACTION_LABELS[action] || action;
 
@@ -100,7 +103,7 @@ export function auditCategory(action: string, entity: string): AuditCategory {
       /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
   if (action.startsWith('CG_WORK_') || action.startsWith('SHIFT_HANDOVER_')) return 'work';
   if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST', 'ANNOUNCEMENT', 'AI_STUDIO_PROMPT', 'AI_STUDIO_EXEMPLAR', 'AI_STUDIO_QUALITY_REVIEW'].includes(target) ||
-      /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR|ANNOUNCEMENT_|AI_STUDIO_)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
+      /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR|ANNOUNCEMENT_|AI_STUDIO_|AI_COPILOT_|AI_VOICE_|AI_QUALITY_)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
   if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE', 'SHIFT_HANDOVER'].includes(target) ||
       /^(WORK_LOG_|TASK_|REQUEST_)/.test(action)) return 'work';
   if (['SETTINGS', 'SYSTEM', 'BACKUP', 'DATABASE', 'STATION', 'AI_WORKSPACE_PROJECT', 'AI_WORKSPACE_MEMORY', 'AIWORKSPACE'].includes(target) ||

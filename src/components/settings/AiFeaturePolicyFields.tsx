@@ -10,6 +10,8 @@ const providerNames: Record<Provider, string> = { openai: 'OpenAI', gemini: 'Gem
 const workModes: Record<Mode, string> = {
   TV_REWRITE: 'إعادة الصياغة للبث', HEADLINES: 'العناوين', ANCHOR_LEAD: 'مقدمة المذيع',
   PROOFREAD: 'التدقيق', BRIEF: 'الموجز التحريري', IDEAS: 'الأفكار', QUESTIONS: 'الأسئلة', GUESTS: 'اقتراح الضيوف',
+  BROADCAST_FORMAT: 'قالب البث المضبوط بالزمن', PROMPTER_POLISH: 'تجهيز النص للتلقين',
+  LOWER_THIRDS: 'حزمة شارات الغرافيك', CLAIM_DIFF: 'مقارنة الادعاءات بالمصادر', HANDOVER_BRIEF: 'موجز تسليم الوردية',
 };
 const field = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 
