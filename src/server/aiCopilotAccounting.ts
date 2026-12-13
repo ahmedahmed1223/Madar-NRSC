@@ -30,6 +30,7 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
   let measurement: CopilotMeasurement | undefined;
   let fence: ReturnType<NewsroomDatabase['reserveAiUsageAttempt']> | undefined;
   let monetary: (NonNullable<ReturnType<typeof aiAttemptCostCeiling>> & { at: number }) | undefined;
+  let dispatched = false;
   return {
     reserveMonetary: () => {
       const now = Date.now();
@@ -40,6 +41,7 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
       monetary = pin;
     },
     reserve: () => { fence = db.reserveAiUsageAttempt(reserved); },
+    markDispatched: () => { dispatched = true; },
     canDispatchMonetary: () => {
       const now = Date.now();
       return !!(fence && monetary && aiAttemptCostCeiling(tariff, now) && canDispatchAiMonetaryReservation(db, monetary, now));
@@ -47,6 +49,24 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
     observe: (report: CopilotMeasurement) => { measurement = report; },
     async finish(result: { success: true; empty: boolean } | { success: false; error: unknown }) {
       if (!fence) return;
+      if (result.success === false && !dispatched) {
+        try {
+          const pin = monetary;
+          const zeroCost: AiUsageAttempt['cost'] = pin
+            ? { kind: 'actual', amount: '0', currency: pin.currency }
+            : { kind: 'unknown' };
+          await db.settleAiUsageAttempt(fence, reserved, {
+            outcome: 'failure',
+            usage: {},
+            cost: zeroCost,
+          }, pin ? () => {
+            settleAiMonetaryBudget(db, pin, zeroCost);
+          } : undefined);
+        } catch {
+          logger.warn('AI accounting pre-dispatch release was not confirmed');
+        }
+        return;
+      }
       const classification: AiUsageAttempt['classification'] = result.success === true
         ? (result.empty ? 'valid-empty' : 'completed')
         : result.error instanceof CopilotConnectorError ? result.error.classification : undefined;

@@ -80,6 +80,7 @@ export interface UseAiWorkspaceThreadsResult {
 	draftDirty: boolean;
 	draftLoading: boolean;
 	draftSaving: boolean;
+	draftFailed: boolean;
 	draftError: string | null;
 	incoming: AiWorkspaceDraft | null;
 	checkDraft: () => Promise<void>;
@@ -109,6 +110,7 @@ export function useAiWorkspaceThreads(
 	const [draftDirty, setDraftDirty] = useState(false);
 	const [draftLoading, setDraftLoading] = useState(false);
 	const [draftSaving, setDraftSaving] = useState(false);
+	const [draftFailed, setDraftFailed] = useState(false);
 	const [draftError, setDraftError] = useState<string | null>(null);
 	const [incoming, setIncoming] = useState<AiWorkspaceDraft | null>(null);
 	const draftRef = useRef({
@@ -143,6 +145,7 @@ export function useAiWorkspaceThreads(
 		setDraftVersion(0);
 		setIncoming(null);
 		setDraftDirty(false);
+		setDraftFailed(false);
 		setDraftError(null);
 	}, [userId, dbScope, projectId]);
 
@@ -226,6 +229,7 @@ export function useAiWorkspaceThreads(
 			draftDirtyRef.current = false;
 			draftHydratedRef.current = false;
 			setDraftError(null);
+			setDraftFailed(false);
 			setDraftDirty(false);
 			setDraft("");
 			setDraftVersion(0);
@@ -254,15 +258,18 @@ export function useAiWorkspaceThreads(
 				};
 				draftTextRef.current = saved.text;
 				draftHydratedRef.current = true;
+				setDraftFailed(false);
 				setDraft(saved.text);
 				setDraftVersion(saved.version);
 			} catch (cause) {
-				if (current === draftSequence.current)
+				if (current === draftSequence.current) {
+					setDraftFailed(true);
 					setDraftError(
 						cause instanceof Error
 							? cause.message
 							: "تعذّر تحميل مسودة المحادثة.",
 					);
+				}
 			} finally {
 				if (current === draftSequence.current) setDraftLoading(false);
 			}
@@ -271,9 +278,11 @@ export function useAiWorkspaceThreads(
 	);
 
 	const changeDraft = useCallback((text: string) => {
+		if (!draftHydratedRef.current && draftRef.current.threadId) return;
 		draftTextRef.current = text;
 		draftHydratedRef.current = true;
 		draftDirtyRef.current = text !== draftRef.current.text;
+		setDraftFailed(false);
 		setDraft(text);
 		setDraftDirty(draftDirtyRef.current);
 		setDraftError(null);
@@ -330,7 +339,7 @@ export function useAiWorkspaceThreads(
 		const base = draftRef.current;
 		const scopeSnapshot = scopeRef.current;
 		const textToSave = draftTextRef.current;
-		if (incoming || !base.threadId || textToSave.length > 12_000 || draftSavingRef.current)
+		if (incoming || !base.threadId || !draftHydratedRef.current || textToSave.length > 12_000 || draftSavingRef.current)
 			return false;
 		draftSavingRef.current = true;
 		setDraftSaving(true);
@@ -492,6 +501,7 @@ export function useAiWorkspaceThreads(
 		draftDirty,
 		draftLoading,
 		draftSaving,
+		draftFailed,
 		draftError,
 		loadDraft,
 		saveDraft,

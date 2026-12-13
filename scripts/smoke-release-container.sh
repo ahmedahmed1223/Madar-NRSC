@@ -36,19 +36,22 @@ ADMIN_PASSWORD=InitialContainer2026
 COOKIE_SECURE=false
 SEED_DEMO_DATA=false
 WIRE_POLL_MINUTES=0
-SESSION_SECRET=disposable-container-smoke-session-2026
 BACKUP_INTERVAL_HOURS=0
 EOF
 
 if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   # Load the reviewed artifact before building since a development branch can
   # still have the same package version.
-  pinned_tag="v7.4.0"
-  pinned_sha="d074fe950593681a9f3b3731a0bdb77340e6e9e9c5c1b79f11b347d2958b1ee3"
-  if [[ "$RELEASE_VERSION" == 7.11.* ]]; then
+  pinned_tag=""
+  pinned_sha=""
+  if [[ "$RELEASE_VERSION" == 7.11.0 ]]; then
     # Published v7.10.0 container built from 05bb93bc.
     pinned_tag="v7.10.0"
     pinned_sha="2d569b6ca01f90dbd0391e9bb83018a3ebe5b5ada3c3d681aad21067940b64ac"
+  elif [[ "$RELEASE_VERSION" == 7.11.* ]]; then
+    # Published v7.11.0 container built from 8215aa1a.
+    pinned_tag="v7.11.0"
+    pinned_sha="c3adc2db138ce700ed0249d99ea94e523f3719f93165206f667ed5155d190f23"
   elif [[ "$RELEASE_VERSION" == 7.10.0 ]]; then
     # Pinned to the v7.9.0 release archive for e2c081e5 (not a rebuild).
     pinned_tag="v7.9.0"
@@ -59,6 +62,9 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   elif [[ "$RELEASE_VERSION" == 7.6.* ]]; then
     pinned_tag="v7.5.0"
     pinned_sha="f46095e2493dc0d5587ad131e3ba93ec685b1555093a194c15c9ead62ee16436"
+  else
+    echo "Add pinned rollback release for $RELEASE_VERSION in scripts/smoke-release-container.sh" >&2
+    exit 1
   fi
   gh release download "$pinned_tag" --repo ahmedahmed1223/Madar-NRSC \
     --pattern madar-container.tar.gz --dir "$fixture"

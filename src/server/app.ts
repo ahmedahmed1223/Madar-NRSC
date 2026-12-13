@@ -763,7 +763,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/ai-workspace', aiWorkspaceSharedMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceMemoryRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceAgentRunsRouter(db, config));
-  app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config));
+  const aiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 20,
+    key: (req) => req.auth?.user.id || req.ip || 'unknown',
+    message: 'تم تجاوز حد طلبات المساعد الذكي، حاول بعد دقيقة',
+  });
+  app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config, { rateLimiter: aiLimiter }));
   app.use(aiWorkspaceLocalSettingsRouter(db));
   app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));
   app.use('/api/v1/ai-studio/governance', aiStudioGovernanceRouter(db));
@@ -798,7 +804,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     } catch (error) { if (error instanceof OfflineAirError) throw new HttpError(error.status, error.message); throw error; }
   });
   app.post('/api/v1/air-offline/sessions', requireAuth, (req, res) => {
-    try { res.json({ success: true, record: importOfflineSession(db, req.auth!, req.body) }); }
+    try {
+      const record = importOfflineSession(db, req.auth!, req.body, req.ip);
+      changeBus.emit('rev', db.currentRev());
+      res.json({ success: true, record });
+    }
     catch (error) { if (error instanceof OfflineAirError) throw new HttpError(error.status, error.message); throw error; }
   });
   app.get('/api/v1/air-offline/draft-target/:collection/:id', requireAuth, (req: ApiRequest, res) => {
@@ -1414,13 +1424,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.json({ success: true, data: { key: Date.now() + '.' + randomUUID() } });
   });
 
-  const aiLimiter = createRateLimiter({
-    windowMs: 60_000,
-    max: 20,
-    key: (req) => req.auth?.user.id || req.ip || 'unknown',
-    message: 'تم تجاوز حد طلبات المساعد الذكي، حاول بعد دقيقة',
-  });
-
   app.post(
     '/api/v1/ai/copilot',
     requireAuth,
@@ -1584,7 +1587,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
           res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(budget.resetsAt) - Date.now()) / 1000))));
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }
-        requireCurrentAccess();
         const startAuthorized = createAiDispatchGate({
           transaction: <T,>(work: () => T) => db.transaction(work),
           policyCurrent,
@@ -1593,6 +1595,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
           expectedRole: () => reservedRole,
           evidenceCurrent,
           canDispatchMonetary,
+          onDispatched: accounting?.markDispatched,
           errors: {
             connectionChanged: credentialChanged,
             policyChanged: aiPolicyChanged,
@@ -1601,52 +1604,56 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
             costUnverified,
           },
         });
-        const result = await withAiAttemptSettlement(accounting, () => runCopilot(config, {
-          mode,
-          provider: selected,
-          tone: text(req.body?.tone),
-          title: text(req.body?.title),
-          summary: text(req.body?.summary),
-          content: text(req.body?.content),
-          instruction: text(req.body?.instruction),
-        }, pin ? start => {
-          let blockedAtDispatch = false;
-          let staleEvidence = false;
-          const outcome = dispatchVaultCopilot(db, pin, () => {
-            if (!policyCurrent(true)) {
-              stalePolicy = true;
-              return;
-            }
-            const current = resolveCurrentActor(true);
-            if (current && aiRole(current) === reservedRole) {
-              staleEvidence = !evidenceCurrent(current);
-              if (!staleEvidence) return current;
-            }
-          }, secret => {
-            if (!canDispatchMonetary()) {
-              blockedAtDispatch = true;
-              throw costUnverified();
-            }
-            return start(secret);
+        const result = await withAiAttemptSettlement(accounting, () => {
+          requireCurrentAccess();
+          return runCopilot(config, {
+            mode,
+            provider: selected,
+            tone: text(req.body?.tone),
+            title: text(req.body?.title),
+            summary: text(req.body?.summary),
+            content: text(req.body?.content),
+            instruction: text(req.body?.instruction),
+          }, pin ? start => {
+            let blockedAtDispatch = false;
+            let staleEvidence = false;
+            const outcome = dispatchVaultCopilot(db, pin, () => {
+              if (!policyCurrent(true)) {
+                stalePolicy = true;
+                return;
+              }
+              const current = resolveCurrentActor(true);
+              if (current && aiRole(current) === reservedRole) {
+                staleEvidence = !evidenceCurrent(current);
+                if (!staleEvidence) return current;
+              }
+            }, secret => {
+              if (!canDispatchMonetary()) {
+                blockedAtDispatch = true;
+                throw costUnverified();
+              }
+              accounting?.markDispatched();
+              return start(secret);
+            });
+            if (blockedAtDispatch) throw costUnverified();
+            if (stalePolicy) throw aiPolicyChanged();
+            if (staleEvidence) throw evidenceChanged();
+            if (outcome.kind === 'forbidden') throw accessChanged();
+            if (outcome.kind === 'stale') throw credentialChanged();
+            if (outcome.kind !== 'started') throw credentialUnavailable();
+            return outcome.response;
+          } : undefined, {
+            dispatchEnvironment: start => startAuthorized(start, config[selected].apiKey ?? '', () => lockUnmanagedCopilotCredential(db, selected)),
+            routedModel: route?.model, observeUsage: accounting?.observe, managedCredential: !!pin, publishedEvidence,
+            googleAccount: googleGrant ? {
+              model: googleGrant.saved.model, projectId: googleGrant.saved.projectId,
+              dispatch: async start => {
+                const token = await refreshGoogleAiGrant(db, config, auth.user.id, googleGrant);
+                return startAuthorized(start, token, () => matchesGoogle(true));
+              },
+            } : undefined,
           });
-          if (blockedAtDispatch) throw costUnverified();
-          if (stalePolicy) throw aiPolicyChanged();
-          if (staleEvidence) throw evidenceChanged();
-          if (outcome.kind === 'forbidden') throw accessChanged();
-          if (outcome.kind === 'stale') throw credentialChanged();
-          if (outcome.kind !== 'started') throw credentialUnavailable();
-          return outcome.response;
-        } : undefined, {
-          dispatchEnvironment: start => startAuthorized(start, config[selected].apiKey ?? '', () => lockUnmanagedCopilotCredential(db, selected)),
-          routedModel: route?.model, observeUsage: accounting?.observe, managedCredential: !!pin, publishedEvidence,
-          googleAccount: googleGrant ? {
-            model: googleGrant.saved.model, projectId: googleGrant.saved.projectId,
-            dispatch: async start => {
-              const token = await refreshGoogleAiGrant(db, config, auth.user.id, googleGrant);
-              return startAuthorized(start, token, () => matchesGoogle(true));
-            },
-          } : undefined,
-        }), result => 'suggestions' in result && result.suggestions.length === 0);
+        }, result => 'suggestions' in result && result.suggestions.length === 0);
         res.setHeader('Cache-Control', 'no-store');
         requireCurrentAccess();
         if (!matchesGoogle()) throw credentialChanged();

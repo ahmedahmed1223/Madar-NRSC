@@ -5,10 +5,11 @@ import { requireAuth, buildAuthContext } from './auth';
 import { projectDatabaseRoster } from './rosterProjection';
 import { writeNotification } from './notifications';
 import { enrollReceiptEscalation } from './receiptEscalation';
+import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
 import type { EntityRow } from '../shared/collections';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { departmentsOf, isDepartmentId } from '../shared/departments';
+import { departmentsOf, departmentStationIds, isDepartmentId } from '../shared/departments';
 import { handoverDraftError, handoverPlainText, shiftHandoverPath, type HandoverDraftInput, type HandoverReference, type HandoverRow, type ShiftHandover } from '../shared/shiftHandovers';
 import { canRead, stationBindingVisible } from './policy';
 import { moduleAllowed, requireModule } from './moduleAccess';
@@ -21,6 +22,22 @@ class HandoverError extends Error {
 const deny = () => { throw new HandoverError(403, 'صلاحياتك لا تسمح بهذا الإجراء'); };
 const notFound = () => { throw new HandoverError(404, 'التسليم غير متاح'); };
 
+function handoverAuthorStationVisible(
+  db: NewsroomDatabase,
+  auth: AuthContext,
+  handover: ShiftHandover,
+  settings = db.getRow('settings', 'singleton')?.d,
+): boolean {
+  const departments = departmentsOf(settings);
+  const department = departments.find(item => item.id === handover.departmentId);
+  const deptStations = department ? departmentStationIds(department, departments) : undefined;
+  if (deptStations && !deptStations.some(stationId => stationBindingVisible(auth, stationId, settings))) {
+    return false;
+  }
+  const authorStationId = db.getRow('users', handover.authorId)?.d?.stationId;
+  return stationBindingVisible(auth, authorStationId, settings);
+}
+
 export function handoverRosterMembers(db: NewsroomDatabase, handover: HandoverDraftInput, source = false): string[] {
   if (!source && handover.recipientUserId) return [handover.recipientUserId];
   const date = source ? handover.sourceDate : handover.recipientDate;
@@ -30,8 +47,18 @@ export function handoverRosterMembers(db: NewsroomDatabase, handover: HandoverDr
 export function handoverVisible(db: NewsroomDatabase, auth: AuthContext, handover: ShiftHandover): boolean {
   if (!auth.can('handover.view')) return false;
   if (handover.state === 'DRAFT') return handover.authorId === auth.user.id;
-  const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
-  return auth.can('handover.manage') || (isDepartmentId(auth.user.departmentId, departments) && auth.user.departmentId === handover.departmentId) || handoverRosterMembers(db, handover).includes(auth.user.id);
+  if (handoverRosterMembers(db, handover).includes(auth.user.id)) return true;
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const departments = departmentsOf(settings);
+  const department = departments.find(item => item.id === handover.departmentId);
+  const deptStations = department ? departmentStationIds(department, departments) : undefined;
+  if (deptStations && !deptStations.some(stationId => stationBindingVisible(auth, stationId, settings))) {
+    return false;
+  }
+  if (isDepartmentId(auth.user.departmentId, departments) && auth.user.departmentId === handover.departmentId) {
+    return true;
+  }
+  return auth.can('handover.manage') && handoverAuthorStationVisible(db, auth, handover, settings);
 }
 const canSource = (db: NewsroomDatabase, auth: AuthContext, draft: HandoverDraftInput) =>
   (isDepartmentId(auth.user.departmentId, departmentsOf(db.getRow('settings', 'singleton')?.d)) && auth.user.departmentId === draft.departmentId) || handoverRosterMembers(db, draft, true).includes(auth.user.id);
@@ -47,6 +74,7 @@ export function handoverTarget(db: NewsroomDatabase, auth: AuthContext, referenc
 export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: EntityRow, receiptsByPublication?: Map<string, any[]>): HandoverRow {
   const { references, lastRemindedAt: _private, ...record } = row.d as ShiftHandover;
   const settings = db.getRow('settings', 'singleton')?.d;
+  const canManageHandover = auth.can('handover.manage') && handoverAuthorStationVisible(db, auth, row.d, settings);
   const currentRecipients = record.state === 'PUBLISHED' ? handoverRosterMembers(db, row.d) : [];
   // Roster assignment grants access to this handover, not to unrelated station identities.
   // Filter only what is shown: acknowledgments and incoming membership remain independent.
@@ -70,9 +98,9 @@ export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: En
         : ref.collection === 'tasks' ? { work: handoverTaskWork(target) } : {}) } : { available: false as const };
   }) }, receipts, recipients,
     canAcknowledge: record.state === 'PUBLISHED' && record.authorId !== auth.user.id && currentRecipients.includes(auth.user.id),
-    canPublish: record.state === 'DRAFT' && record.authorId === auth.user.id && auth.can('handover.publish') && (canSource(db, auth, row.d) || !!record.supersedesId && auth.can('handover.manage')),
-    canRemind: record.state === 'PUBLISHED' && auth.can('handover.manage'),
-    lastReminderAt: auth.can('handover.manage') ? row.d.lastRemindedAt : undefined,
+    canPublish: record.state === 'DRAFT' && record.authorId === auth.user.id && auth.can('handover.publish') && (canSource(db, auth, row.d) || !!record.supersedesId && canManageHandover),
+    canRemind: record.state === 'PUBLISHED' && canManageHandover,
+    lastReminderAt: canManageHandover ? row.d.lastRemindedAt : undefined,
   };
 }
 export function accessibleHandover(db: NewsroomDatabase, auth: AuthContext, id: string): EntityRow {
@@ -89,9 +117,10 @@ function checkDraftAuthority(db: NewsroomDatabase, auth: AuthContext, draft: Han
   if (!auth.can('handover.view') || !auth.can('handover.publish')) deny();
   if (draft.supersedesId) {
     const previous = accessibleHandover(db, auth, draft.supersedesId);
+    const canManagePrevious = auth.can('handover.manage') && handoverAuthorStationVisible(db, auth, previous.d);
     if (previous.d.state !== 'PUBLISHED' || previous.d.departmentId !== draft.departmentId) deny();
-    if (!auth.can('handover.manage') && previous.d.authorId !== auth.user.id) deny();
-    if (!auth.can('handover.manage') && !canSource(db, auth, draft)) deny();
+    if (!canManagePrevious && previous.d.authorId !== auth.user.id) deny();
+    if (!canManagePrevious && !canSource(db, auth, draft)) deny();
   } else if (!canSource(db, auth, draft)) deny();
 }
 
@@ -173,6 +202,7 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     checkDraftAuthority(db, auth, row.d);
     checkVersion(db, auth, row, req.body?.baseV);
     db.deleteRow('shiftHandovers', row.id, auth.user.id);
+    recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_DELETE', 'SHIFT_HANDOVER', row.id, 'INFO', `حذف مسودة تسليم مناوبة: ${row.d.title || row.id}`, req.ip);
     return { success: true };
   }, true));
   router.post('/:id/publish', endpoint((auth, req) => {
@@ -185,6 +215,7 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     const now = new Date().toISOString();
     const published = db.writeRow('shiftHandovers', row.id, { ...row.d, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
     alertHandoverRecipients(db, published.d, 'publication', Date.now(), published);
+    recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_PUBLISH', 'SHIFT_HANDOVER', row.id, 'INFO', `نشر تسليم مناوبة: ${row.d.title || row.id} (${row.d.departmentId})`, req.ip);
     return { row: projectHandover(db, auth, published) };
   }, true));
   router.post('/:id/acknowledge', endpoint((auth, req) => {
@@ -200,7 +231,7 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
   }, true));
   router.post('/:id/remind', endpoint((auth, req) => {
     const row = accessibleHandover(db, auth, req.params.id);
-    if (!auth.can('handover.manage') || row.d.state !== 'PUBLISHED') deny();
+    if (!auth.can('handover.manage') || !handoverAuthorStationVisible(db, auth, row.d) || row.d.state !== 'PUBLISHED') deny();
     const now = Date.now();
     if (row.d.lastRemindedAt && now - Date.parse(row.d.lastRemindedAt) < 600_000) throw new HandoverError(429, 'يمكن التذكير مرة واحدة كل عشر دقائق');
     const sent = alertHandoverRecipients(db, row.d, `reminder-${now}`, now);

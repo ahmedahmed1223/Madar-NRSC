@@ -39,7 +39,13 @@ export function createNewsCorrection(db: NewsroomDatabase, auth: AuthContext, in
   return db.transaction(() => {
     db.writeRow('newsCorrections', id, record, db.positionBounds('newsCorrections').max + 1, current.user.id);
     const auditId = id + '-audit';
-    db.writeRow('auditLogs', auditId, { id: auditId, userId: current.user.id, userName: current.user.fullName, action: 'NEWS_CORRECTION', entityType: 'NEWS', entityId: row.id, severity: 'INFO', details: `تسجيل تصحيح للنسخة ${row.v}`, createdAt: record.createdAt }, db.positionBounds('auditLogs').min - 1, current.user.id);
+    db.writeRow('auditLogs', auditId, {
+      id: auditId, userId: current.user.id, userName: current.user.fullName, userRole: current.user.role,
+      actionType: 'NEWS_CORRECTION', targetEntity: 'NEWS', targetId: row.id,
+      action: 'NEWS_CORRECTION', entityType: 'NEWS', entityId: row.id,
+      severity: 'INFO', details: `تسجيل تصحيح للنسخة ${row.v}`, ipAddress: 'internal',
+      timestamp: record.createdAt, createdAt: record.createdAt,
+    }, db.positionBounds('auditLogs').min - 1, current.user.id);
     const recipients = new Set<string>();
     const consider = (userId: unknown, collection: 'episodes' | 'bulletins', target: any) => {
       if (typeof userId !== 'string' || !userId) return;

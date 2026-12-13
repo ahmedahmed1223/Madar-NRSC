@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Smartphone, WifiOff } from 'lucide-react';
+import { Bell, Smartphone, WifiOff } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import { navigateTo } from '../../services/uiEvents';
+import { apiService } from '../../services/api';
+import { enablePush, pushSupport } from '../../services/push';
 
 const MOBILE = '(max-width: 767px), (hover: none) and (pointer: coarse)';
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -33,6 +35,9 @@ export function PWAMobilePrompt({ userId }: { userId: string }) {
   const key = storageKey(userId);
   const { isInstalled } = usePWAInstall();
   const [visible, setVisible] = useState(false);
+  const [pushKey, setPushKey] = useState<string | null>(null);
+  const [pushState, setPushState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const screen = window.matchMedia(MOBILE);
@@ -49,10 +54,39 @@ export function PWAMobilePrompt({ userId }: { userId: string }) {
     return () => screen.removeEventListener('change', showIfDue);
   }, [key]);
 
+  useEffect(() => {
+    if (!visible || !pushSupport().ok || typeof Notification === 'undefined' || Notification.permission !== 'default') {
+      return;
+    }
+    let active = true;
+    void apiService.getDeliveryStatus().then(status => {
+      if (active && status.push && status.publicKey) setPushKey(status.publicKey);
+    }).catch(() => {
+      /* Ignore when push delivery is unconfigured or the browser is offline. */
+    });
+    return () => { active = false; };
+  }, [visible]);
+
   const dismiss = (value: string) => {
     remember(key, value);
     setVisible(false);
   };
+
+  const activatePush = async () => {
+    if (!pushKey || pushState === 'busy') return;
+    setPushState('busy');
+    setPushMessage(null);
+    try {
+      await enablePush(pushKey);
+      setPushState('done');
+      setPushKey(null);
+      setPushMessage('فُعّلت إشعارات الجهاز لهذا المتصفح.');
+    } catch (error) {
+      setPushState('error');
+      setPushMessage(error instanceof Error ? error.message : 'تعذّر تفعيل إشعارات الجهاز.');
+    }
+  };
+
   if (!visible) return null;
   return <section aria-labelledby="pwa-mobile-intro" className="rounded-xl border border-blue-200 bg-blue-50 p-4">
     <div className="flex items-start gap-3">
@@ -66,10 +100,26 @@ export function PWAMobilePrompt({ userId }: { userId: string }) {
         <p className="max-w-3xl text-sm leading-relaxed text-slate-700">
           يجهّز مدار بيانات العمل بعد تسجيل الدخول. قبل الانقطاع، انتظر ظهور «بيانات العمل جاهزة على هذا الجهاز» في الرئيسية.
         </p>
+        {pushMessage && (
+          <p role="status" className={`text-xs font-semibold ${pushState === 'error' ? 'text-rose-700' : 'text-emerald-700'}`}>
+            {pushMessage}
+          </p>
+        )}
       </div>
     </div>
     <div className="mt-3 flex flex-wrap gap-2 text-sm">
       <PWAInstallButton variant="intro" />
+      {pushKey && pushState !== 'done' && (
+        <button
+          type="button"
+          onClick={() => void activatePush()}
+          disabled={pushState === 'busy'}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-600 px-3 font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          <Bell size={16} aria-hidden="true" />
+          <span>{pushState === 'busy' ? 'جارٍ التفعيل…' : 'تفعيل الإشعارات'}</span>
+        </button>
+      )}
       <a href={GUIDE} onClick={event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
         event.preventDefault();

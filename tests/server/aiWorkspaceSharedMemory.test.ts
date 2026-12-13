@@ -106,6 +106,9 @@ it('resolves institution, own station, and own department; uses scoped editor ri
   expect(paused.body.data.items[0]).toMatchObject({ enabled: false });
   expect((await stationManager.get('/test/shared-memory')).body.data.items)
     .not.toEqual(expect.arrayContaining([expect.objectContaining({ scope: 'department', key: 'اسم المؤسسة' })]));
+  const memoryAudits = server.db.listCollection('auditLogs').filter(row => row.d.actionType?.startsWith('AI_WORKSPACE_SHARED_MEMORY_'));
+  expect(memoryAudits.length).toBeGreaterThanOrEqual(3);
+  expect(memoryAudits.every(row => row.d.severity === 'INFO')).toBe(true);
 });
 
 it('drops station and department memory from the resolved scope when the actor moves', async () => {

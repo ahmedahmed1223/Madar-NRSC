@@ -92,6 +92,12 @@ it('rechecks project membership and target ACL, suppressing labels and paths whe
     expect(hidden.body.data.items[0]).not.toHaveProperty('path');
     expect((await owner.get(projectPath + '/reference-candidates?q=' + encodeURIComponent('خبر قابل'))).body.data).toEqual([]);
     expect((await owner.patch(projectPath + '/references/' + referenceId).set(headers).send({ version: hidden.body.data.version, note: 'تعديل ممنوع' })).status).toBe(404);
+    const removedHidden = await owner.delete(projectPath + '/references/' + referenceId).set(headers).send({ version: hidden.body.data.version });
+    expect(removedHidden.status).toBe(200);
+    expect(removedHidden.body.data.items).toEqual([]);
+    const refAudits = server.db.listCollection('auditLogs').filter(row => row.d.actionType?.startsWith('AI_WORKSPACE_PROJECT_REFERENCE_'));
+    expect(refAudits.length).toBeGreaterThanOrEqual(2);
+    expect(refAudits.every(row => row.d.severity === 'INFO')).toBe(true);
   } finally {
     server.db.writeRow('settings', 'singleton', settings.d, settings.p, null);
   }

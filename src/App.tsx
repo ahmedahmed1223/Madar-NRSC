@@ -1162,29 +1162,55 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     </nav>
   );
   const settingsSections = (activeNav === 'settings' || activeNav === 'database' || activeNav === 'work-log-settings') &&
-    (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
-      <div className="workspace-actions grid min-w-0 grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
-        {[
-          { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
-          { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
-        ]
-          .filter((t) => t.show)
-          .map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')}
-              onClick={() => setActiveNav(t.id)}
-              className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
-                (activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-      </div>
-    );
+    (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (() => {
+      const visibleSettingsTabs = [
+        { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
+        { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
+      ].filter((t) => t.show);
+      const activeSettingsTab = visibleSettingsTabs.some(t => t.id === activeNav) ? activeNav : visibleSettingsTabs[0]?.id;
+      return (
+        <div
+          className="workspace-actions grid min-w-0 grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap"
+          role="tablist"
+          aria-label="أقسام الإعدادات"
+          onKeyDown={(e) => {
+            if (!visibleSettingsTabs.length) return;
+            const currentIdx = Math.max(0, visibleSettingsTabs.findIndex(t => t.id === (activeNav === 'work-log-settings' ? 'settings' : activeSettingsTab)));
+            let nextIdx: number | null = null;
+            if (e.key === 'ArrowLeft') nextIdx = (currentIdx + 1) % visibleSettingsTabs.length;
+            else if (e.key === 'ArrowRight') nextIdx = (currentIdx - 1 + visibleSettingsTabs.length) % visibleSettingsTabs.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = visibleSettingsTabs.length - 1;
+            if (nextIdx === null) return;
+            e.preventDefault();
+            const targetTab = visibleSettingsTabs[nextIdx];
+            if (!targetTab) return;
+            setActiveNav(targetTab.id);
+            const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            buttons[nextIdx]?.focus();
+          }}
+        >
+          {visibleSettingsTabs.map((t) => {
+            const selected = activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings');
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActiveNav(t.id)}
+                className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
+                  selected ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      );
+    })();
 
   const renderNewsDesk = (initialTab: 'ALL' | 'BREAKING') => currentUser && (
     <NewsListView
@@ -1522,6 +1548,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 openNewRequest={createTarget === 'programs'}
                 onOpenNewHandled={clearCreateTarget}
               />
+            )}
+
+            {(activeNav === 'program-detail' || activeNav === 'program_detail') && !activeProgram && (
+              <div className="py-24 text-center space-y-3">
+                <p className="text-sm font-bold text-slate-700">هذا البرنامج لم يعد متاحاً (ربما حُذف).</p>
+                <button type="button" onClick={() => setActiveNav('programs')} className="min-h-11 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
+                  العودة لقائمة البرامج
+                </button>
+              </div>
             )}
 
             {(activeNav === 'program-detail' || activeNav === 'program_detail') && activeProgram && (

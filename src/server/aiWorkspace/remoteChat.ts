@@ -20,6 +20,7 @@ export function permittedChatRoutes(db: NewsroomDatabase, req: Request, actor: A
   config: AppConfig, policy?: WorkspaceRemotePolicy) {
   if (!policy?.routes.length || !actor.moduleAllowsNewWork?.('aiWorkspace')) return [];
   const project = projectId && workspaceProjectAccess(db, req, projectId).project;
+  if (project && (project.episodeId || project.programId) && !actor.moduleAllowsNewWork?.('programmeAi')) return [];
   const allowed = (['newsroom', 'programmes'] as const).filter(scope => {
     const news = scope === 'newsroom';
     if (news && project && (project.episodeId || project.programId)) return false;
@@ -56,7 +57,7 @@ export function disclosureReview(context: Context, binding: unknown[], includeIn
 
 export function dispatchChat(db: NewsroomDatabase, config: AppConfig, route: AiServiceTextRoute,
   pin: ReturnType<typeof getCopilotVaultPin>, role: string, check: () => AuthContext,
-  monetary: () => boolean, start: (credential: string) => Promise<void>) {
+  monetary: () => boolean, start: (credential: string) => Promise<void>, onDispatched?: () => void) {
   const changed = () => new BusinessWriteError(409, 'تغيّر الاتصال أو الإذن. راجع الإرسال مجددًا.');
   const cost = () => new BusinessWriteError(409, 'تغيّر حد الإنفاق. راجع الميزانية قبل الإرسال.');
   if (pin) {
@@ -65,6 +66,7 @@ export function dispatchChat(db: NewsroomDatabase, config: AppConfig, route: AiS
       return workspaceRole(actor) === role ? actor : undefined;
     }, secret => {
       if (!monetary()) throw cost();
+      onDispatched?.();
       return start(secret);
     });
     if (outcome.kind !== 'started') throw changed();
@@ -80,6 +82,7 @@ export function dispatchChat(db: NewsroomDatabase, config: AppConfig, route: AiS
     },
     actorForDispatch: () => verified, roleOf: workspaceRole, expectedRole: () => role,
     evidenceCurrent: actor => actor === verified, canDispatchMonetary: monetary,
+    onDispatched,
     errors: { connectionChanged: changed, policyChanged: changed, accessChanged: changed,
       evidenceChanged: changed, costUnverified: cost },
   });

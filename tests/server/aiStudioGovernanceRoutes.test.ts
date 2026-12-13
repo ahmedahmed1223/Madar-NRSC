@@ -122,3 +122,59 @@ it('pins the last known legacy title and requires a scoped independent review in
     fixture.close();
   }
 });
+
+it('requires independent exemplar review, respects disabled editorialAi module, keeps published titles, and prunes superseded versions', async () => {
+  const fixture = await createTestServer();
+  try {
+    for (const [id, extra] of [['usr-1', {}], ['usr-2', { customPermissions: ['news.review', '!news.edit_any', '!news.edit_own', '!news.create'] }]] as const) {
+      const user = fixture.db.getRow('users', id)!;
+      fixture.db.writeRow('users', id, { ...user.d, stationId: 'gaza', departmentId: 'newsroom', ...extra }, user.p, null);
+    }
+    const owner = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const reviewer = await loginAgent(fixture.app, 'editor@akhbar.tv');
+
+    const submitted = await owner.post(path).set(web).send({
+      action: 'submit-exemplar', title: 'نموذج خبر تحريري', domain: 'news', scope,
+      material: 'صيغة موثقة تعتمد على اقتباس مباشر من البيان الرسمي.', rationale: 'الالتزام بالإسناد الصريح.',
+    }).expect(200);
+    const exemplar = submitted.body.data.exemplars[0];
+    // Dual control: owner has news.approve via admin role, yet must not self-approve own exemplar.
+    await owner.post(path).set(web).send({
+      action: 'review-exemplar', id: exemplar.id, decision: 'approve', note: 'موافقة ذاتية مرفوضة', expectedRevision: exemplar.revision,
+    }).expect(403).expect(({ body }) => expect(body.code).toBe('AI_STUDIO_INDEPENDENT_REVIEW'));
+    await reviewer.post(path).set(web).send({
+      action: 'review-exemplar', id: exemplar.id, decision: 'approve', note: 'اعتماد مستقل', expectedRevision: exemplar.revision,
+    }).expect(200);
+
+    // Disable editorialAi module: news guidance & governance become unavailable while approved exemplar stays hidden.
+    const settings = fixture.db.getRow('settings', 'singleton')!;
+    fixture.db.writeRow('settings', 'singleton', {
+      ...settings.d,
+      moduleAccess: { ...settings.d.moduleAccess, editorialAi: { mode: 'disabled' } },
+    }, settings.p, null);
+    await reviewer.get(path + '/guidance?domain=news').expect(403);
+    const hiddenView = await reviewer.get(path).expect(200);
+    expect(hiddenView.body.data.exemplars).toEqual([]);
+    expect(hiddenView.body.data.permissions.news).toEqual({ manage: false, review: false });
+    fixture.db.writeRow('settings', 'singleton', settings.d, settings.p, null);
+
+    // Published title stays unchanged on draft edits, and >15 superseded cycles prune without capacity lockout.
+    const v1Save = await owner.post(path).set(web).send({ ...payload, key: 'prune-test', title: 'العنوان المعتمد الأول', expectedRevision: 0 }).expect(200);
+    const rev1 = v1Save.body.data.prompts.find((p: { key: string }) => p.key === 'prune-test').revision;
+    let promptRev = (await reviewer.post(path).set(web).send({ action: 'publish', key: 'prune-test', domain: 'news', scope, version: 1, expectedRevision: rev1 }).expect(200))
+      .body.data.prompts.find((p: { key: string }) => p.key === 'prune-test').revision;
+    for (let i = 2; i <= 17; i++) {
+      const drafted = await owner.post(path).set(web).send({
+        ...payload, key: 'prune-test', title: `مسودة ${i}`, body: `${revised} (${i})`, expectedRevision: promptRev,
+      }).expect(200);
+      const pBeforePublish = drafted.body.data.prompts.find((p: { key: string }) => p.key === 'prune-test');
+      expect(pBeforePublish.title).toBe(i === 2 ? 'العنوان المعتمد الأول' : `مسودة ${i - 1}`);
+      const pub = await reviewer.post(path).set(web).send({
+        action: 'publish', key: 'prune-test', domain: 'news', scope, version: i, expectedRevision: pBeforePublish.revision,
+      }).expect(200);
+      promptRev = pub.body.data.prompts.find((p: { key: string }) => p.key === 'prune-test').revision;
+    }
+  } finally {
+    fixture.close();
+  }
+});

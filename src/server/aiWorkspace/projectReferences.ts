@@ -142,7 +142,7 @@ export function aiWorkspaceProjectReferencesRouter(db: NewsroomDatabase): Router
         note: input.data.note, addedAt: new Date().toISOString(), addedBy: actor.user.id };
       const next = { version: state.version + 1, items: [...state.items, entry] };
       db.setMeta(key, JSON.stringify(aiWorkspaceProjectReferenceStateSchema.parse(next)));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_REFERENCE_ADDED', 'AI_WORKSPACE_PROJECT', projectId.data,
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_REFERENCE_ADDED', 'AI_WORKSPACE_PROJECT', projectId.data, 'INFO',
         `إضافة مرجع من ${input.data.collection}`, req.ip);
       return resolveView(db, actor, next);
     });
@@ -188,8 +188,6 @@ export function aiWorkspaceProjectReferencesRouter(db: NewsroomDatabase): Router
       if (state.version !== version.data) throw new BusinessWriteError(409, 'تغيّرت مراجع المشروع. حدّث القائمة قبل الحذف.');
       const item = state.items.find(reference => reference.id === referenceId.data);
       if (!item) throw new BusinessWriteError(404, 'المرجع غير متاح.');
-      const row = targetRow(db, item.collection, item.targetId);
-      if (!targetReadable(db, actor, item.collection, row)) throw new BusinessWriteError(404, 'السجل غير متاح ضمن صلاحياتك الحالية.');
       const next = { version: state.version + 1, items: state.items.filter(reference => reference.id !== item.id) };
       db.setMeta(key, JSON.stringify(aiWorkspaceProjectReferenceStateSchema.parse(next)));
       recordAuditEntry(db, actor.user, 'AI_WORKSPACE_PROJECT_REFERENCE_REMOVED', 'AI_WORKSPACE_PROJECT', projectId.data, 'INFO', `حذف مرجع من ${item.collection}`, req.ip);

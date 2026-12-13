@@ -37,8 +37,9 @@ Success: every item that airs has a visible chain of who did what; managers can 
 - Production cards across stations, workload and performance per station and person, employee records (PDF/CSV), shift handover brief.
 - Department requests, tasks, duty roster, resource bookings, media library.
 - Messaging: direct, groups, station and department channels with files and references to records.
+- Editorial workspace tools: multi-provider AI Workspace (`aiWorkspace`), Server Credential Vault, monetary/request FinOps budgets, Studio Editorial Governance, CG Bridge, Monitor Room, MediaDB Archive, and Work Log.
 - Roles with permissions enforced on the server and a per-role list of screens; per-device preferences (theme, text size, reduced motion).
-- Self-hosted Node/Express + SQLite server, React SPA, installable PWA; fonts are bundled, no external font or CDN requests (closed networks).
+- Self-hosted Node/Express + SQLite (WAL) or PostgreSQL 19 server (`business-worker.cjs` + BullMQ job queues on PG), React SPA, installable PWA; fonts are bundled, no external font or CDN requests (closed networks).
 
 ## Brand Commitments
 

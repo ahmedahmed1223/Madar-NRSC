@@ -1,5 +1,5 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai';
+import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import type { CopilotMode } from './ai';
 import { CopilotConnectorError, copilotHttpError, copilotTransportError } from './copilotConnectorResult';
@@ -112,7 +112,7 @@ export async function generateOpenAiCopilot(options: {
   } catch (error) {
     if (launchFailure !== undefined) throw launchFailure;
     if (error instanceof CopilotConnectorError) throw error;
-    if (replyRead && (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error))) {
+    if (replyRead) {
       throw new CopilotConnectorError('provider-invalid');
     }
     throw new Error('AI_UPSTREAM_ERROR');

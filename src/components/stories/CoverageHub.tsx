@@ -71,7 +71,7 @@ export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, curre
           <span>الموقع: <strong>{story.locationName || 'غير محدد'}</strong></span>
           <span>الحالة: <strong>{STORY_STATUS_LABELS[story.status] || story.status}</strong></span>
           {canManage && (
-            <button type="button" onClick={onEdit} className="mr-auto min-h-11 px-3 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-100">
+            <button type="button" onClick={onEdit} className="ms-auto min-h-11 px-3 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-100">
               تعديل بيانات التغطية
             </button>
           )}
@@ -128,7 +128,7 @@ export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, curre
                   <a href={m.url || m.fileUrl} target="_blank" rel="noopener noreferrer" className="truncate font-bold text-slate-800 hover:underline">
                     {m.title || m.fileName}
                   </a>
-                  {m.mediaType === 'VIDEO' && <span className="text-2xs text-slate-500 shrink-0 mr-auto">{videoStatusName(m.videoStatus)}</span>}
+                  {m.mediaType === 'VIDEO' && <span className="text-2xs text-slate-500 shrink-0 ms-auto">{videoStatusName(m.videoStatus)}</span>}
                 </li>
               );
             })}
@@ -142,7 +142,7 @@ export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, curre
               <li key={r.id} className="flex items-center gap-2 p-2 rounded-xl border border-slate-200 text-xs">
                 <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 font-bold shrink-0">{requestTypeOf(r.type)?.name}</span>
                 <span className="truncate text-slate-800">{r.title}</span>
-                <span className="text-2xs text-slate-500 shrink-0 mr-auto">
+                <span className="text-2xs text-slate-500 shrink-0 ms-auto">
                   {departmentName(r.departmentId)} · {requestStatusName(r.status)}
                 </span>
               </li>
@@ -162,7 +162,7 @@ export const CoverageHub: React.FC<CoverageHubProps> = ({ story, newsList, curre
                   </span>
                 </span>
                 {onOpenEpisode && (
-                  <button type="button" onClick={() => onOpenEpisode(episode.id)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg shrink-0 mr-auto" title="فتح الحلقة">
+                  <button type="button" onClick={() => onOpenEpisode(episode.id)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg shrink-0 ms-auto" title="فتح الحلقة">
                     <ExternalLink className="w-4 h-4" />
                   </button>
                 )}

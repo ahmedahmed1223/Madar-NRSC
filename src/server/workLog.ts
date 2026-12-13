@@ -37,6 +37,7 @@ import { workLogCompletionKey } from './workLogCompletions';
 import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } from './workLogNotices';
 import { dailyAchievementFacts, type DailyAchievementRow } from '../shared/dailyAchievementSummary';
 import { registerDailyAchievementAudit } from './dailyAchievementAudit';
+import { recordAuditEntry } from './businessAudit';
 import { writeNotification } from './notifications';
 
 const sourceCollections = {
@@ -1644,6 +1645,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (!row || !canChangeEntry(auth, row.d, list)) return 404;
       if (row.v !== parsed.data.version) return 409;
       db.deleteRow('workLogEntries', row.id, auth.user.id);
+      recordAuditEntry(db, auth.user, 'WORK_LOG_DELETE', 'WORK_LOG', row.id, 'INFO', `حذف بند إنجاز: ${row.d.title || row.id}`, req.ip);
       return 200;
     });
     if (code === 200) changed();

@@ -77,6 +77,7 @@ export interface AiDispatchGate<TActor> {
   expectedRole(): string | undefined;
   evidenceCurrent(actor: TActor): boolean;
   canDispatchMonetary(): boolean;
+  onDispatched?: () => void;
   errors: AiDispatchErrors;
 }
 
@@ -95,6 +96,7 @@ export function createAiDispatchGate<TActor>(checks: AiDispatchGate<TActor>) {
       if (!actor || expectedRole === undefined || checks.roleOf(actor) !== expectedRole) throw checks.errors.accessChanged();
       if (!checks.evidenceCurrent(actor)) throw checks.errors.evidenceChanged();
       if (!checks.canDispatchMonetary()) throw checks.errors.costUnverified();
+      checks.onDispatched?.();
       const response = start(credential);
       // The gate returns the original promise; avoid a transient unhandled rejection if the
       // caller unwinds its transaction before it attaches its own rejection handler.

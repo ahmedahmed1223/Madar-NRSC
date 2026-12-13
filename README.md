@@ -23,7 +23,7 @@
 
 - [الإصدارات المنشورة](https://github.com/ahmedahmed1223/Madar-NRSC/releases) هي مرجع النسخ المتاحة للتنزيل.
 - [سجل القبول بعد 7.9](docs/releases/post-7.9-acceptance.md) يربط بنود الخطة بفحوصها ويبيّن ما بقي للتحقق في المحطات.
-- [ملاحظات الإصدار 7.11.0](docs/releases/7.11.0.md) تشرح الوصول إلى مساعد مدار من الهاتف ومراجعة المصادر وإدراج النصوص وضبط قدرات النماذج.
+- [ملاحظات الإصدار 7.11.1](docs/releases/7.11.1.md) توثّق إصلاحات التباين وحوكمة الذكاء الاصطناعي وتجربة الجوال والإشعارات وإمكانية الوصول وسجل التدقيق.
 - [دليل الاستخدام](docs/USER_GUIDE.md) · [دليل التشغيل](docs/PRODUCTION_OPERATIONS.md)
 
 ## التشغيل محلياً (بيئة التطوير)
@@ -56,7 +56,7 @@ cp .env.example .env
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build --wait
 ```
 
-تستخدم الصورة PostgreSQL افتراضيًا في التثبيت الجديد. إذا كانت لديك قاعدة PostgreSQL خارجية، اضبط `POSTGRES_URL` وشغّل ملف Compose الأساسي. يبقى تثبيت SQLite القائم على قاعدته في `DATA_DIR`. [دليل تشغيل الصورة](/docs/PRODUCTION_OPERATIONS.md#database-engine-selection-and-switching)
+تستخدم الصورة PostgreSQL افتراضيًا في التثبيت الجديد. إذا كانت لديك قاعدة PostgreSQL خارجية، اضبط `POSTGRES_URL` وشغّل ملف Compose الأساسي. يبقى تثبيت SQLite القائم على قاعدته في `DATA_DIR`. [دليل تشغيل الصورة](docs/PRODUCTION_OPERATIONS.md#database-engine-selection-and-switching)
 
 البيانات تُحفظ في الـ volume `nrcs-data` (المسار `/data` داخل الحاوية)، والنسخ الاحتياطية الكاملة في volume منفصل `nrcs-backups` (`/backups`، ويُفضّل ربطه بقرص آخر). يعمل الخادم بمستخدم غير root ويحتوي على فحص صحة `/api/ready`، وسجلات Docker محدودة الحجم (`max-size`).
 
@@ -110,12 +110,13 @@ NODE_ENV=production ADMIN_EMAIL=... ADMIN_PASSWORD=... npm start
 | الأمر | الوظيفة |
 |---|---|
 | `npm run dev` | خادم التطوير مع Vite |
-| `npm run build` | بناء الواجهة وحزمة الخادم في `dist/` |
-| `npm start` | تشغيل النسخة المبنية |
+| `npm run build` | بناء الواجهة في `dist/` وحزم الخادم (`server.cjs` و`business-worker.cjs`) في `dist-server/` |
+| `npm start` | تشغيل النسخة المبنية (`node dist-server/server.cjs`) |
 | `npm test` | الاختبارات الآلية (Vitest) |
 | `npm run test:e2e` | اختبارات المتصفح (Playwright) على النسخة المبنية؛ شغّل `npm run build` قبلها، و`PLAYWRIGHT_CHROMIUM` لمسار Chromium مثبت مسبقاً |
-| `npm run lint` | فحص الأنواع (TypeScript) |
-| `npm run check` | الفحص + الاختبارات + البناء (كما في CI) |
+| `npm run lint` | فحص الأنواع (`tsc`) والتدقيق اللغوي (`biome lint src`) |
+| `npm run check` | التدقيق + الاختبارات + البناء + فحص ميزانية الحزم (كما في CI) |
+| `npm run bench:gate` | بوابة أداء 50 جلسة متزامنة والأرشيف (`--postgres` لـ PostgreSQL) |
 
 ## المساهمة والإبلاغ
 

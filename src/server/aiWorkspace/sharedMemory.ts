@@ -157,7 +157,7 @@ export function aiWorkspaceSharedMemoryRouter(db: NewsroomDatabase): Router {
         createdAt: now, updatedAt: now, updatedBy: actor.user.id };
       const next = aiWorkspaceSharedMemoryStateSchema.parse({ version: state.version + 1, items: [...state.items, item] });
       db.setMeta(key, JSON.stringify(next));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_SHARED_MEMORY_ADDED', 'AI_WORKSPACE_MEMORY', scope.kind,
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_SHARED_MEMORY_ADDED', 'AI_WORKSPACE_MEMORY', scope.kind, 'INFO',
         `إضافة معلومة أو تفضيل إلى نطاق ${scope.kind}`, req.ip);
       return { kind: scope.kind, label: scope.label, canEdit: scope.canEdit, version: next.version, items: next.items };
     });
@@ -189,7 +189,7 @@ export function aiWorkspaceSharedMemoryRouter(db: NewsroomDatabase): Router {
       const items = state.items.slice(); items[index] = nextItem;
       const next = aiWorkspaceSharedMemoryStateSchema.parse({ version: state.version + 1, items });
       db.setMeta(key, JSON.stringify(next));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_SHARED_MEMORY_UPDATED', 'AI_WORKSPACE_MEMORY', scope.kind,
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_SHARED_MEMORY_UPDATED', 'AI_WORKSPACE_MEMORY', scope.kind, 'INFO',
         `تحديث عنصر في نطاق ${scope.kind}`, req.ip);
       return { kind: scope.kind, label: scope.label, canEdit: scope.canEdit, version: next.version, items: next.items };
     });
@@ -211,7 +211,7 @@ export function aiWorkspaceSharedMemoryRouter(db: NewsroomDatabase): Router {
       if (!state.items.some(item => item.id === id.data)) throw new BusinessWriteError(404, 'عنصر الذاكرة غير متاح.');
       const next = aiWorkspaceSharedMemoryStateSchema.parse({ version: state.version + 1, items: state.items.filter(item => item.id !== id.data) });
       db.setMeta(key, JSON.stringify(next));
-      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_SHARED_MEMORY_REMOVED', 'AI_WORKSPACE_MEMORY', scope.kind,
+      recordAuditEntry(db, actor.user, 'AI_WORKSPACE_SHARED_MEMORY_REMOVED', 'AI_WORKSPACE_MEMORY', scope.kind, 'INFO',
         `حذف عنصر من نطاق ${scope.kind}`, req.ip);
       return { kind: scope.kind, label: scope.label, canEdit: scope.canEdit, version: next.version, items: next.items };
     });

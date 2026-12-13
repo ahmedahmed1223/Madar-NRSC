@@ -372,7 +372,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             type="button"
             disabled={bulkBusy}
             onClick={() => setSelectedBulkIds(new Set())}
-            className="min-h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold mr-auto"
+            className="min-h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold ms-auto"
           >
             إلغاء التحديد
           </button>

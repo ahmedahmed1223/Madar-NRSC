@@ -697,7 +697,7 @@
 	}
 	.aiw-launcher {
 		inset-inline-start: 12px;
-		inset-block-end: 12px;
+		inset-block-end: calc(4.5rem + env(safe-area-inset-bottom, 0px));
 	}
 	.aiw-resize {
 		display: none;

@@ -308,13 +308,15 @@ export function ingestFeed(db: NewsroomDatabase, source: Pick<NewsSource, 'id' |
 }
 
 function pageText(html: string) {
-  return sanitizeHtml(html, { allowedTags: [], allowedAttributes: {}, nonTextTags: ['script', 'style', 'noscript', 'template', 'iframe', 'svg'] }).replace(/\s+/g, ' ').trim();
+  const sanitized = sanitizeHtml(html, { allowedTags: [], allowedAttributes: {}, nonTextTags: ['script', 'style', 'noscript', 'template', 'iframe', 'svg'] });
+  return decodeEntities(sanitized).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 export function parseMonitoredPage(html: string, url: string): ParsedFeed {
-  const rawTitle = html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || new URL(url).hostname;
+  const bounded = html.slice(0, 512_000);
+  const rawTitle = bounded.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || new URL(url).hostname;
   const title = pageText(rawTitle).slice(0, 200);
-  const principal = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] || html;
+  const principal = bounded.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || bounded.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] || bounded;
   const text = pageText(principal.replace(/<time\b[^>]*>[\s\S]*?<\/time>/gi, ' '));
   if (!text) throw new Error('لم تظهر مادة نصية قابلة للمتابعة في الصفحة');
   const guid = crypto.createHash('sha256').update(text).digest('hex');

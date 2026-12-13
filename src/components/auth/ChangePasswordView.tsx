@@ -89,14 +89,14 @@ export const ChangePasswordView: React.FC<ChangePasswordViewProps> = ({ forced, 
           <button
             type="submit"
             disabled={isSubmitting || loggingOut}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors disabled:opacity-60"
+            className="w-full min-h-11 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors disabled:opacity-60"
           >
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>حفظ كلمة المرور</span>
           </button>
 
           {!forced && onCancel && (
-            <button type="button" onClick={onCancel} className="w-full py-2 text-xs font-bold text-slate-500 hover:text-slate-800">
+            <button type="button" onClick={onCancel} className="w-full min-h-11 py-2 text-xs font-bold text-slate-500 hover:text-slate-800">
               إلغاء
             </button>
           )}

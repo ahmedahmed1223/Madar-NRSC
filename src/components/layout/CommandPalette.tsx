@@ -26,6 +26,7 @@ import { assignedWorkOnly } from '../../shared/assignedWork';
 import { COLLECTIONS } from '../../shared/collections';
 import type { MediaFolder } from '../../shared/mediaFolders';
 import { countLabel } from '../../shared/arabicPlural';
+import { trapTab } from '../../shared/focus';
 import { PersonalKeyboardSettings } from './PersonalKeyboardSettings';
 
 interface CommandPaletteProps {
@@ -389,19 +390,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     } else if (e.key === 'Enter' && visibleResults[active] && e.target === inputRef.current) {
       e.preventDefault();
       visibleResults[active].open();
-    } else if (e.key === 'Tab') {
-      // Keep focus inside the dialog.
-      const focusables = dialogRef.current?.querySelectorAll<HTMLElement>('input, button, select');
-      if (!focusables?.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+    } else if (e.key === 'Tab' && dialogRef.current) {
+      trapTab(e.nativeEvent, dialogRef.current);
     }
   };
 

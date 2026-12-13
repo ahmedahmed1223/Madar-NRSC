@@ -102,13 +102,30 @@ export function ExternalFilePicker({ sources, onPicked }: { sources: ExternalSou
   return (
     <section aria-label="إضافة ملف من التخزين" className="space-y-3">
       {sources.length > 1 && (
-        <div role="tablist" aria-label="مكان الملف" className="flex flex-wrap gap-1.5">
+        <div
+          role="tablist"
+          aria-label="مكان الملف"
+          className="flex flex-wrap gap-1.5"
+          onKeyDown={(e) => {
+            const idx = Math.max(0, sources.indexOf(source));
+            let nextIdx: number | null = null;
+            if (e.key === 'ArrowLeft') nextIdx = (idx + 1) % sources.length;
+            else if (e.key === 'ArrowRight') nextIdx = (idx - 1 + sources.length) % sources.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = sources.length - 1;
+            if (nextIdx === null) return;
+            e.preventDefault();
+            setSource(sources[nextIdx]!);
+            e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIdx]?.focus();
+          }}
+        >
           {sources.map((s) => (
             <button
               key={s}
               type="button"
               role="tab"
               aria-selected={s === source}
+              tabIndex={s === source ? 0 : -1}
               onClick={() => setSource(s)}
               className={`min-h-10 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 ${s === source ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
             >

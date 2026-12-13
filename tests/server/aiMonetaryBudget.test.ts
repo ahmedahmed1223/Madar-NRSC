@@ -183,3 +183,32 @@ it('applies an in-program cash cap across sessions before reaching the provider'
     server.close();
   }
 });
+
+it('releases monetary hold cleanly when an attempt fails before provider dispatch', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
+  try {
+    const limits = { USD: { daily: '0.50', monthly: '0.60' } };
+    const tariffs = parseAiTextTariffs(JSON.stringify([bound]));
+    const quota = createAiBudget(server.db, { dailyRequests: 10, roleLimits: {}, scopedRequestLimits: {},
+      requireKnownAttemptCost: false, monetaryBudgets: limits });
+    const accounting = prepareCopilotAccounting(server.db, identity, tariffs, limits);
+    const taken = quota.take(identity.actorId, 'PRODUCER', {
+      requestKey: Date.now() + '.' + randomUUID(),
+      recordAdmission: accounting.reserve,
+      reserveMonetary: accounting.reserveMonetary,
+    });
+    expect(taken.allowed).toBe(true);
+    expect(readAiMonetaryBudget(server.db, limits)).toMatchObject({ status: 'available', budgets: [
+      { period: 'daily', held: '0.4', spent: '0', unresolved: '0', remaining: '0.1' },
+      { period: 'monthly', held: '0.4', spent: '0', unresolved: '0', remaining: '0.2' },
+    ] });
+
+    await accounting.finish({ success: false, error: new Error('pre-dispatch gate denied') });
+    expect(readAiMonetaryBudget(server.db, limits)).toMatchObject({ status: 'available', budgets: [
+      { period: 'daily', held: '0', spent: '0', unresolved: '0', remaining: '0.5' },
+      { period: 'monthly', held: '0', spent: '0', unresolved: '0', remaining: '0.6' },
+    ] });
+  } finally {
+    server.close();
+  }
+});

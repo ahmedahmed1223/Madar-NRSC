@@ -26,6 +26,9 @@ services:
       TRUST_PROXY: "1"
       APP_URL: https://${REHEARSAL_DOMAIN:?Set the rehearsal hostname}
       UPDATE_MODE: manual
+      TZ: ${TZ:-Asia/Riyadh}
+      XDG_CONFIG_HOME: /tmp/xdg-config
+      XDG_CACHE_HOME: /tmp/xdg-cache
     volumes:
       - data:/data
       - backups:/backups

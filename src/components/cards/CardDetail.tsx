@@ -942,7 +942,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     </button>
                   )}
                   {canEditMaterial && (
-                    <button type="button" aria-label="إزالة الملف من التكليف" onClick={() => void removeReference('إزالة ارتباط الملف بهذا التكليف؟', () => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: (c.mediaIds || []).filter((m) => m !== id) })), 'أُزيل الملف من التكليف')} className="mr-auto inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
+                    <button type="button" aria-label="إزالة الملف من التكليف" onClick={() => void removeReference('إزالة ارتباط الملف بهذا التكليف؟', () => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: (c.mediaIds || []).filter((m) => m !== id) })), 'أُزيل الملف من التكليف')} className="ms-auto inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
                       <X className="w-4 h-4" />
                     </button>
                   )}
@@ -1155,7 +1155,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     setMessage({ ok: false, text: err?.message || 'تعذر الحذف' });
                   }
                 }}
-                className={`${BTN} border border-rose-200 text-rose-700 mr-auto`}
+                className={`${BTN} border border-rose-200 text-rose-700 ms-auto`}
               >
                 حذف
               </button>
