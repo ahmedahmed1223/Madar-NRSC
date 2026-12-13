@@ -1,5 +1,6 @@
 import { Mic, Square, Volume2 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
+import { apiFetch } from "../../services/http";
 
 type SpeechAvailability =
 	| "available"
@@ -74,9 +75,18 @@ type SpeechWindow = Window & {
 	webkitSpeechRecognition?: LocalRecognitionApi;
 };
 
+type CloudVoiceStatus = {
+	available: boolean;
+	provider: string | null;
+	maxBytes: number;
+	consentRequired: boolean;
+};
+
 export interface AiWorkspaceVoiceProps {
 	text?: string;
 	onInsertTranscript?: (text: string) => void;
+	onDraftFieldBreaking?: (text: string) => void;
+	allowCloudDictation?: boolean;
 	locale?: "ar" | "en";
 	enabled?: boolean;
 }
@@ -84,6 +94,8 @@ export interface AiWorkspaceVoiceProps {
 export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	text = "",
 	onInsertTranscript,
+	onDraftFieldBreaking,
+	allowCloudDictation = true,
 	locale = "ar",
 	enabled = true,
 }) => {
@@ -95,7 +107,15 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	const [speaking, setSpeaking] = useState(false);
 	const [transcript, setTranscript] = useState("");
 	const [status, setStatus] = useState("");
+	const [cloudStatus, setCloudStatus] = useState<CloudVoiceStatus | null>(null);
+	const [cloudConsent, setCloudConsent] = useState(false);
+	const [cloudRecording, setCloudRecording] = useState(false);
+	const [transcribing, setTranscribing] = useState(false);
 	const recognitionRef = useRef<LocalRecognition | null>(null);
+	const recorderRef = useRef<MediaRecorder | null>(null);
+	const streamRef = useRef<MediaStream | null>(null);
+	const chunksRef = useRef<Blob[]>([]);
+	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const language = localeTag(locale);
 
 	useEffect(() => {
@@ -111,20 +131,52 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 		const recognitionApi =
 			speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
 		let disposed = false;
+		const statusAbort = new AbortController();
 		setRecognitionAvailable(null);
 		void hasInstalledLocalRecognition(recognitionApi, language).then(
 			(available) => {
 				if (!disposed) setRecognitionAvailable(available);
 			},
 		);
+		if (
+			allowCloudDictation &&
+			typeof MediaRecorder !== "undefined" &&
+			Boolean(navigator.mediaDevices?.getUserMedia)
+		) {
+			void apiFetch<{ success: boolean; data: CloudVoiceStatus }>(
+				"/api/v1/ai/voice/status",
+				{ signal: statusAbort.signal },
+			)
+				.then(({ data }) => {
+					if (!disposed) setCloudStatus(data);
+				})
+				.catch(() => {
+					if (!disposed) setCloudStatus(null);
+				});
+		} else {
+			setCloudStatus(null);
+		}
 		return () => {
 			disposed = true;
+			statusAbort.abort();
 			synthesis?.removeEventListener?.("voiceschanged", refreshVoice);
 			synthesis?.cancel();
 			recognitionRef.current?.abort?.();
 			recognitionRef.current = null;
+			if (timerRef.current) clearTimeout(timerRef.current);
+			timerRef.current = null;
+			if (recorderRef.current && recorderRef.current.state !== "inactive") {
+				try {
+					recorderRef.current.stop();
+				} catch {
+					/* ignore cleanup stop error */
+				}
+			}
+			recorderRef.current = null;
+			streamRef.current?.getTracks().forEach((track) => track.stop());
+			streamRef.current = null;
 		};
-	}, [enabled, language, locale]);
+	}, [allowCloudDictation, enabled, language, locale]);
 
 	if (!enabled) return null;
 	const canSpeak = Boolean(
@@ -134,14 +186,15 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			window.speechSynthesis,
 	);
 	const canListen = recognitionAvailable === true;
-	if (!canSpeak && !canListen && recognitionAvailable === null && !voice) {
+	const canCloudDictation = allowCloudDictation && cloudStatus?.available === true;
+	if (!canSpeak && !canListen && !canCloudDictation && recognitionAvailable === null && !voice) {
 		return (
 			<span className="sr-only" role="status">
-				جارٍ التحقق من إمكانات الصوت المحلي.
+				جارٍ التحقق من إمكانات الصوت.
 			</span>
 		);
 	}
-	if (!canSpeak && !canListen && recognitionAvailable === false)
+	if (!canSpeak && !canListen && !canCloudDictation && recognitionAvailable === false)
 		return <p role="status">يتطلب الصوت حزمة لغة محلية يدعمها متصفحك.</p>;
 
 	const speak = () => {
@@ -244,11 +297,127 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 		setStatus("جارٍ إيقاف الاستماع.");
 	};
 
+	const stopCloudDictation = () => {
+		if (timerRef.current) clearTimeout(timerRef.current);
+		timerRef.current = null;
+		if (recorderRef.current && recorderRef.current.state !== "inactive") {
+			recorderRef.current.stop();
+		}
+		setCloudRecording(false);
+	};
+
+	const startCloudDictation = async () => {
+		if (
+			!cloudStatus?.available ||
+			cloudRecording ||
+			transcribing ||
+			typeof window === "undefined" ||
+			typeof MediaRecorder === "undefined"
+		) {
+			return;
+		}
+		if (cloudStatus.consentRequired && !cloudConsent) {
+			setStatus("أكّد موافقتك على إرسال التسجيل الصوتي أولًا.");
+			return;
+		}
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			streamRef.current = stream;
+			const preferredMime =
+				["audio/webm", "audio/ogg", "audio/mp4"].find((mime) =>
+					typeof MediaRecorder.isTypeSupported === "function"
+						? MediaRecorder.isTypeSupported(mime)
+						: false,
+				) ?? "";
+			const recorder = preferredMime
+				? new MediaRecorder(stream, { mimeType: preferredMime })
+				: new MediaRecorder(stream);
+			chunksRef.current = [];
+			recorder.ondataavailable = (event) => {
+				if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
+			};
+			recorder.onstop = () => {
+				stream.getTracks().forEach((track) => track.stop());
+				streamRef.current = null;
+				recorderRef.current = null;
+				setCloudRecording(false);
+				const finalMime = (
+					preferredMime ||
+					recorder.mimeType ||
+					"audio/webm"
+				)
+					.split(";")[0]!
+					.trim()
+					.toLowerCase();
+				const audioBlob = new Blob(chunksRef.current, { type: finalMime });
+				chunksRef.current = [];
+				if (!audioBlob.size) {
+					setStatus("لم يُلتقط صوت كافٍ للتفريغ.");
+					return;
+				}
+				if (audioBlob.size > cloudStatus.maxBytes) {
+					setStatus("يتجاوز التسجيل الصوتي الحد الأقصى المسموح (5 ميجابايت).");
+					return;
+				}
+				setTranscribing(true);
+				setStatus("جارٍ تفريغ التسجيل الصوتي للمراجعة…");
+				void fetch("/api/v1/ai/voice/transcribe", {
+					method: "POST",
+					credentials: "same-origin",
+					headers: {
+						"X-NRCS-Client": "web",
+						"Content-Type": finalMime,
+						"X-Voice-Mime": finalMime,
+						"X-Voice-Language": locale,
+						"X-Voice-Consent": String(cloudConsent),
+						"X-Voice-Request-Key": `${Date.now()}.${crypto.randomUUID()}`,
+					},
+					body: audioBlob,
+				})
+					.then(async (response) => {
+						const payload = (await response.json()) as {
+							success?: boolean;
+							error?: string;
+							data?: { text?: string };
+						};
+						if (!response.ok || !payload.data?.text) {
+							throw new Error(payload.error || "تعذّر تفريغ التسجيل الصوتي.");
+						}
+						const spoken = payload.data.text.trim();
+						if (spoken) {
+							setTranscript((current) =>
+								`${current}${current && !current.endsWith(" ") ? " " : ""}${spoken}`.trim(),
+							);
+							setStatus("تم التفريغ. راجع النص قبل إدراجه.");
+						}
+					})
+					.catch((failure: unknown) => {
+						setStatus(
+							failure instanceof Error
+								? failure.message
+								: "تعذّر تفريغ التسجيل الصوتي.",
+						);
+					})
+					.finally(() => {
+						setTranscribing(false);
+					});
+			};
+			recorderRef.current = recorder;
+			setCloudRecording(true);
+			setStatus("جارٍ التسجيل الصوتي. اضغط إيقاف التسجيل عند الانتهاء.");
+			recorder.start();
+			timerRef.current = setTimeout(() => stopCloudDictation(), 60_000);
+		} catch {
+			setCloudRecording(false);
+			setStatus("تعذّر بدء تسجيل الميكروفون.");
+		}
+	};
+
 	return (
 		<div
 			className="flex flex-wrap items-center gap-2"
 			dir="rtl"
-			aria-label="أدوات الصوت المحلي"
+			aria-label="أدوات الصوت والإملاء"
 		>
 			{voice &&
 				(speaking ? (
@@ -295,12 +464,50 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 						<Mic size={16} aria-hidden="true" /> إملاء محلي
 					</button>
 				))}
+			{canCloudDictation && (
+				<div className="flex flex-wrap items-center gap-2">
+					{cloudStatus?.consentRequired && (
+						<label className="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs text-slate-700">
+							<input
+								type="checkbox"
+								checked={cloudConsent}
+								onChange={(e) => setCloudConsent(e.target.checked)}
+							/>
+							أوافق على إرسال الصوت للتفريغ ({cloudStatus.provider})
+						</label>
+					)}
+					{cloudRecording ? (
+						<button
+							type="button"
+							className="min-h-11 min-w-11 rounded-md border border-rose-400 bg-rose-50 px-3 text-sm font-semibold text-rose-800"
+							onClick={stopCloudDictation}
+							aria-label="إيقاف التسجيل السحابي"
+						>
+							<Square size={16} aria-hidden="true" /> إيقاف التسجيل
+						</button>
+					) : (
+						<button
+							type="button"
+							className="min-h-11 min-w-11 rounded-md border border-slate-300 bg-white px-3 text-sm disabled:opacity-50"
+							disabled={
+								transcribing ||
+								(cloudStatus?.consentRequired === true && !cloudConsent)
+							}
+							onClick={() => void startCloudDictation()}
+							aria-label="إملاء سحابي"
+						>
+							<Mic size={16} aria-hidden="true" />{" "}
+							{transcribing ? "جارٍ التفريغ…" : "إملاء سحابي"}
+						</button>
+					)}
+				</div>
+			)}
 			{transcript && (
-				<div className="basis-full rounded-md border border-slate-200 p-2 text-sm">
+				<div className="basis-full rounded-md border border-slate-200 bg-white p-2 text-sm">
 					<p className="m-0 whitespace-pre-wrap break-words" dir="auto">
 						<bdi>{transcript}</bdi>
 					</p>
-					<div className="mt-2 flex gap-2">
+					<div className="mt-2 flex flex-wrap gap-2">
 						{onInsertTranscript && (
 							<button
 								type="button"
@@ -308,6 +515,15 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 								onClick={() => onInsertTranscript(transcript)}
 							>
 								إدراج النص
+							</button>
+						)}
+						{onDraftFieldBreaking && (
+							<button
+								type="button"
+								className="min-h-11 rounded-md border border-blue-300 bg-blue-50 px-3 font-semibold text-blue-800"
+								onClick={() => onDraftFieldBreaking(transcript)}
+							>
+								إدراج في العاجل
 							</button>
 						)}
 						<button
@@ -320,7 +536,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 					</div>
 				</div>
 			)}
-			{!canListen && recognitionAvailable === false && (
+			{!canListen && !canCloudDictation && recognitionAvailable === false && (
 				<span className="text-xs text-slate-600">
 					الإملاء المحلي غير متاح لهذه اللغة على الجهاز.
 				</span>

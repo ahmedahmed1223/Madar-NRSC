@@ -5,8 +5,9 @@ export const aiHostedServiceProviders = ['gemini', 'openai', 'openrouter', 'anth
 export const aiServiceProviders = [...aiHostedServiceProviders, 'ollama', 'custom'] as const;
 export const aiServiceProvider = z.enum(aiServiceProviders);
 export const aiServicePlanningModes = ['IDEAS', 'QUESTIONS', 'GUESTS'] as const;
+export const aiServiceBroadcastModes = ['BROADCAST_FORMAT', 'PROMPTER_POLISH', 'LOWER_THIRDS', 'CLAIM_DIFF', 'HANDOVER_BRIEF'] as const;
 export const aiServiceFeatureModes = {
-  newsroom: ['TV_REWRITE', 'HEADLINES', 'ANCHOR_LEAD', 'PROOFREAD', 'BRIEF', ...aiServicePlanningModes],
+  newsroom: ['TV_REWRITE', 'HEADLINES', 'ANCHOR_LEAD', 'PROOFREAD', 'BRIEF', ...aiServicePlanningModes, ...aiServiceBroadcastModes],
   programmes: aiServicePlanningModes,
 } as const;
 
@@ -78,6 +79,9 @@ export const aiServicePreferencesSchema = z.strictObject({
   meteringEnabled: z.boolean(),
   reportsEnabled: z.boolean(),
   defaultProvider: aiServiceProvider.nullable(),
+  fallbackProviders: z.array(aiServiceProvider).max(3)
+    .refine(items => new Set(items).size === items.length, 'يجب عدم تكرار المزوّد الاحتياطي.')
+    .default([]),
   models: z.strictObject({ ...modelIds, anthropic: modelIds.anthropic.default(defaultAnthropicModel),
     deepseek: modelIds.deepseek.default(defaultDeepSeekModel),
     ollama: aiEndpointModelSchemas.ollama.default(defaultOllamaModel),

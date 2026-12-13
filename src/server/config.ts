@@ -307,6 +307,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     backgroundJobQueue: c.BACKGROUND_JOB_QUEUE,
     ...providers,
     defaultAiProvider,
+    aiFallbackProviders: [] as AiProvider[],
     aiProviderEnabled,
     openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
     geminiConnectionCheckEnabled: c.AI_GEMINI_CONNECTION_CHECK_ENABLED,

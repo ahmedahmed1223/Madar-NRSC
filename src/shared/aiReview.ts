@@ -1,12 +1,29 @@
 import { plainText } from './newsWorkflow';
 import { wordDiff } from './textDiff';
 
-export type AiReviewMode = 'TV_REWRITE' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD' | 'IDEAS' | 'QUESTIONS' | 'GUESTS';
+export type AiReviewMode =
+  | 'TV_REWRITE'
+  | 'PROOFREAD'
+  | 'HEADLINES'
+  | 'ANCHOR_LEAD'
+  | 'IDEAS'
+  | 'QUESTIONS'
+  | 'GUESTS'
+  | 'BROADCAST_FORMAT'
+  | 'PROMPTER_POLISH'
+  | 'LOWER_THIRDS'
+  | 'CLAIM_DIFF'
+  | 'HANDOVER_BRIEF';
 import type { aiServiceProviders } from './aiServicePreferences';
 
 export type AiProviderId = (typeof aiServiceProviders)[number] | 'google-account';
 export type CopilotWorkspace = 'newsroom' | 'programmes';
 export type AiEditorPatch = { title?: string; shortTitle?: string; summary?: string; content?: string };
+
+export interface CopilotClaimContext {
+  claims: string[];
+  sources: { wireId: string; source: string; excerpts: string[] }[];
+}
 
 interface RequestInput extends AiEditorPatch {
   mode: AiReviewMode;
@@ -14,6 +31,9 @@ interface RequestInput extends AiEditorPatch {
   localOnly: boolean;
   tone?: string;
   instruction?: string;
+  targetSeconds?: number;
+  formatCode?: 'VO' | 'SOT' | 'VOSOT' | 'PKG';
+  claimContext?: CopilotClaimContext;
 }
 
 /** Only the selected operation's disclosure fields become eligible to leave the browser. */
@@ -27,11 +47,25 @@ export function buildCopilotRequest(input: RequestInput) {
 
   const instruction = (input.instruction || '').trim().slice(0, 800);
   const edit = { ...basic, ...(instruction ? { instruction } : {}) };
-  if (mode === 'PROOFREAD') return { ...edit, content };
+  if (mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH') return { ...edit, content };
 
   const summary = plainText(input.summary || '').slice(0, 2000);
   const context = { ...edit, title, ...(tone ? { tone } : {}) };
   if (mode === 'TV_REWRITE') return { ...context, summary, content };
+  if (mode === 'BROADCAST_FORMAT') {
+    return {
+      ...context,
+      summary,
+      content,
+      ...(input.formatCode ? { formatCode: input.formatCode } : {}),
+      ...(typeof input.targetSeconds === 'number' && Number.isFinite(input.targetSeconds)
+        ? { targetSeconds: Math.max(10, Math.min(300, Math.round(input.targetSeconds))) }
+        : {}),
+    };
+  }
+  if (mode === 'LOWER_THIRDS') return { ...edit, title, summary, content };
+  if (mode === 'CLAIM_DIFF') return { ...basic, title, ...(input.claimContext ? { claimContext: input.claimContext } : {}) };
+  if (mode === 'HANDOVER_BRIEF') return { ...basic, title, summary, content };
   return summary ? { ...context, summary } : { ...context, content: content.slice(0, 1600) };
 }
 

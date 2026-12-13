@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, streamApiResponse } from '../../services/http';
-import { aiWorkspaceGenerationEvent, type AiWorkspaceGenerationAvailability, type AiWorkspaceEvidenceReference } from '../../shared/aiWorkspaceGeneration';
+import {
+  aiWorkspaceGenerationEvent,
+  type AiWorkspaceActiveRecordReference,
+  type AiWorkspaceGenerationAvailability,
+  type AiWorkspaceEvidenceReference,
+} from '../../shared/aiWorkspaceGeneration';
 import type { AiServiceTextRoute } from '../../shared/aiServicePreferences';
 import type { WorkspaceDisclosureReview } from '../../shared/aiWorkspaceGeneration';
 import type { AiWorkspaceAgentId } from '../../shared/aiWorkspaceAgents';
@@ -8,6 +13,15 @@ import type { AiWorkspaceMessage } from './AiWorkspaceDock';
 
 const base = '/api/v1/ai-workspace';
 const emptyAvailability: AiWorkspaceGenerationAvailability = { enabled: false, allowedModels: [], defaultModel: null, requestKey: '' };
+
+function hashSystemContent(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${(hash >>> 0).toString(16)}:${value.length}`;
+}
 
 type TurnEvent = { interrupted?: boolean; model: string; instructions?: string[]; id: string; text: string; output: string; createdAt: string };
 type Target = { threadId?: string; projectId?: string; temporary: boolean };
@@ -49,7 +63,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   const { threadId, projectId, temporary, open, onArchiveRefresh } = options;
   const [availability, setAvailability] = useState(emptyAvailability);
   const [review, setReview] = useState<{
-    target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean) => void;
+    target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean, remember?: boolean) => void;
   } | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +71,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   const [temporaryMessages, setTemporaryMessages] = useState<AiWorkspaceMessage[]>([]);
   const controller = useRef<AbortController | null>(null);
   const attempt = useRef<RequestIdentity | null>(null);
+  const pinnedApprovals = useRef<Set<string>>(new Set());
   const key = targetKey(options);
 
   useEffect(() => {
@@ -76,7 +91,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   useEffect(() => () => controller.current?.abort(), []);
 
   useEffect(() => {
-    if (review && (!open || review.target !== key)) review.decide(false);
+    if (review && (!open || review.target !== key)) review.decide(false, false);
   }, [review, key, open]);
 
   const stop = useCallback(() => controller.current?.abort(), []);
@@ -84,12 +99,27 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   function resetTemporary() {
     stop();
     attempt.current = null;
+    for (const item of pinnedApprovals.current) {
+      if (item.startsWith('["temporary"')) pinnedApprovals.current.delete(item);
+    }
     setTemporaryMessages([]);
     setOngoing(null);
     setError(null);
   }
 
-  async function send(text: string, model: string, memory: boolean, options: { regenerateFrom?: string; remote?: AiServiceTextRoute; includeHistory?: boolean; includeInstructions?: boolean; useSharedMemory?: boolean; useProjectMemory?: boolean; evidence?: readonly AiWorkspaceEvidenceReference[]; editorialDomain?: 'news' | 'programmes'; agent?: AiWorkspaceAgentId } = {}) {
+  async function send(text: string, model: string, memory: boolean, options: {
+    regenerateFrom?: string;
+    remote?: AiServiceTextRoute;
+    includeHistory?: boolean;
+    includeInstructions?: boolean;
+    useSharedMemory?: boolean;
+    useProjectMemory?: boolean;
+    evidence?: readonly AiWorkspaceEvidenceReference[];
+    editorialDomain?: 'news' | 'programmes';
+    agent?: AiWorkspaceAgentId;
+    activeRecord?: AiWorkspaceActiveRecordReference;
+    useTools?: boolean;
+  } = {}) {
     if (controller.current || !text.trim() || !model || !temporary && !threadId) return false;
     const request = new AbortController();
     controller.current = request;
@@ -101,6 +131,8 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     const evidence = temporary || !instructions ? [] : options.evidence ?? [];
     const editorialDomain = temporary || !instructions ? undefined : options.editorialDomain;
     const agent = temporary || !instructions ? undefined : options.agent;
+    const activeRecord = temporary || !instructions ? undefined : options.activeRecord;
+    const useTools = instructions && !temporary && options.useTools === true;
     let availableHistory = 8000;
     const temporaryHistory = availability.capabilities?.history !== false && temporary && (!remote || options.includeHistory) ? temporaryMessages.slice(-6).reverse().flatMap(item => {
       if (!availableHistory) return [];
@@ -108,7 +140,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       availableHistory -= content.length;
       return content ? [{ role: item.role, text: content }] : [];
     }).reverse() : [];
-    const evidenceKey = JSON.stringify([options.regenerateFrom, remote?.provider, options.includeHistory, instructions, editorialDomain, evidence, temporaryHistory, agent, useSharedMemory, useProjectMemory]);
+    const evidenceKey = JSON.stringify([options.regenerateFrom, remote?.provider, options.includeHistory, instructions, editorialDomain, evidence, temporaryHistory, agent, activeRecord, useTools, useSharedMemory, useProjectMemory]);
     const previous = attempt.current;
     const reusable = previous?.text === text && previous.model === model && previous.target === key && previous.useMemory === useMemory && previous.evidenceKey === evidenceKey;
     let turn: TurnEvent | null = null;
@@ -126,7 +158,21 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       const requestKey = reusable && previous ? previous.key : data.requestKey;
       attempt.current = { key: requestKey, target: key, model, text, useMemory, evidenceKey };
       const path = temporary ? '/temporary/generate' : '/threads/' + encodeURIComponent(threadId!) + '/generate' + projectQuery(projectId);
-      const fields = { regenerateFrom: options.regenerateFrom, requestKey, model, text, useMemory, useSharedMemory, useProjectMemory, evidence, editorialDomain, temporaryHistory, agent };
+      const fields = {
+        regenerateFrom: options.regenerateFrom,
+        requestKey,
+        model,
+        text,
+        useMemory,
+        useSharedMemory,
+        useProjectMemory,
+        evidence,
+        editorialDomain,
+        temporaryHistory,
+        agent,
+        ...(activeRecord ? { activeRecord } : {}),
+        ...(useTools ? { useTools: true } : {}),
+      };
       let approval;
       if (remote) {
         const disclosure = { includeHistory: !!options.includeHistory, includeInstructions: instructions };
@@ -134,16 +180,25 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
           method: 'POST', signal: request.signal, json: { ...fields, provider: remote.provider, disclosure },
         });
         if (request.signal.aborted) return false;
-        const approved = await new Promise<boolean>(resolve => {
-          const cancel = () => decide(false);
-          const decide = (accepted: boolean) => {
-            request.signal.removeEventListener('abort', cancel);
-            setReview(null);
-            resolve(accepted);
-          };
-          request.signal.addEventListener('abort', cancel, { once: true });
-          setReview({ data: preview.data, route: remote, target: key, decide });
-        });
+        const systemHash = hashSystemContent(preview.data.messages[0]?.content ?? '');
+        const pinKey = JSON.stringify([threadId ?? 'temporary', remote.provider, model, systemHash, !!options.includeHistory, instructions]);
+        let approved = pinnedApprovals.current.has(pinKey);
+        if (!approved) {
+          approved = await new Promise<boolean>(resolve => {
+            let settled = false;
+            const cancel = () => decide(false, false);
+            const decide = (accepted: boolean, remember = false) => {
+              if (settled) return;
+              settled = true;
+              request.signal.removeEventListener('abort', cancel);
+              if (accepted && remember) pinnedApprovals.current.add(pinKey);
+              setReview(null);
+              resolve(accepted);
+            };
+            request.signal.addEventListener('abort', cancel, { once: true });
+            setReview({ data: preview.data, route: remote, target: key, decide });
+          });
+        }
         if (!approved || request.signal.aborted) { attempt.current = null; return false; }
         approval = { provider: remote.provider, disclosure: { ...disclosure, confirmation: preview.data.confirmation } };
       }

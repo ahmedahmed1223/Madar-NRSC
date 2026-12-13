@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
 import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
 import { createIndexedTaskLauncherReader, createSearchIngress, createTaskSearchSaveGate, queueIndexedTaskLauncherReads, createSearchPrechecks } from './indexedTaskLauncherReader';
@@ -9,6 +10,7 @@ import { coverageRelationsRouter } from './coverageRelations';
 import { coverageFollowUpRouter } from './coverageFollowUp';
 import { coverageClaimComparisonRouter } from './coverageClaimComparison';
 import { episodeResearchRouter } from './episodeResearch';
+import { createCloudEvidenceIndex } from './asyncEvidenceIndex';
 import type { EvidenceLocalScorer, EvidenceReplay } from './studioEvidenceReplay';
 import { publishedStudioEvidenceSelection, resolvePublishedStudioEvidence, studioEvidenceRouter } from './studioEvidenceRouter';
 import { aiWorkspaceAgentRunsRouter } from './aiWorkspace/agentRuns';
@@ -22,6 +24,8 @@ import { aiWorkspaceProjectsRouter } from './aiWorkspace/projects';
 import { aiWorkspaceThreadsRouter } from './aiWorkspace/threads';
 import { createAiDispatchGate, prepareAiAttemptRuntime, withAiAttemptSettlement } from './aiWorkspace/attemptGateway';
 import { aiStudioGovernanceRouter } from './aiStudioGovernanceRouter';
+import { aiVoiceRouter } from './aiVoiceRouter';
+import { aiQualityAnalyticsRouter } from './aiQualityAnalytics';
 import { programmeStudioDraftsRouter } from './programmeStudioDrafts';
 import { coverageResearchRouter } from './coverageResearch';
 import { editorialIdeaBankRouter } from './editorialIdeaBank';
@@ -73,6 +77,8 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
+import { buildEditorialStyleGuidance } from './aiEditorialGuidance';
+import { CopilotConnectorError } from './copilotConnectorResult';
 import type { CopilotWorkspace } from '../shared/aiReview';
 import type { AiServiceFeatureStatus, AiServiceTextRoute } from '../shared/aiServicePreferences';
 import { dispatchVaultCopilot, getCopilotVaultPin, hasAiVaultSelection, lockUnmanagedCopilotCredential, matchesCopilotVaultPin } from './aiCredentialVault';
@@ -755,7 +761,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/episodes', episodeResearchRouter(db));
   const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
-  app.use('/api/v1/studio', studioEvidenceRouter(db, pilot?.evidenceReplay, pilot?.evidenceLocalScorer));
+  const cloudEvidenceIndex = !pilot?.evidenceLocalScorer && !pilot?.evidenceReplay ? createCloudEvidenceIndex(db, config) : undefined;
+  app.use('/api/v1/studio', studioEvidenceRouter(db, pilot?.evidenceReplay, pilot?.evidenceLocalScorer, cloudEvidenceIndex));
   app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));
@@ -770,9 +777,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     message: 'تم تجاوز حد طلبات المساعد الذكي، حاول بعد دقيقة',
   });
   app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config, { rateLimiter: aiLimiter }));
+  app.use('/api/v1/ai/voice', aiVoiceRouter(db, config, aiLimiter));
   app.use(aiWorkspaceLocalSettingsRouter(db));
   app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));
   app.use('/api/v1/ai-studio/governance', aiStudioGovernanceRouter(db));
+  app.use(aiQualityAnalyticsRouter(db, config, aiLimiter));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
   app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));
@@ -1424,126 +1433,155 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.json({ success: true, data: { key: Date.now() + '.' + randomUUID() } });
   });
 
-  app.post(
-    '/api/v1/ai/copilot',
-    requireAuth,
-    aiLimiter,
-    wrap(async (req, res) => {
-      const mode = req.body?.mode as CopilotMode;
-      const workspace = req.body?.workspace;
-      if (workspace !== undefined && workspace !== 'newsroom' && workspace !== 'programmes') {
-        throw new HttpError(400, 'مساحة استخدام المساعد غير معروفة');
-      }
-      const auth = req.auth!;
-      if (!mayUseCopilot(auth, mode, workspace)) {
-        throw new HttpError(403, 'لا تملك صلاحية استخدام المساعد التحريري');
-      }
-      if (!COPILOT_MODES.includes(mode)) throw new HttpError(400, 'وضع غير مدعوم');
-      const useGoogle = req.body?.provider === 'google-account';
-      const provider = (useGoogle ? 'gemini' : req.body?.provider) as AiProvider | undefined;
-      if (provider !== undefined && !AI_PROVIDERS.includes(provider)) throw new HttpError(400, 'خدمة ذكاء اصطناعي غير معروفة');
-      if (req.body?.model !== undefined) throw new HttpError(400, 'يُحدَّد نموذج الذكاء الاصطناعي في إعدادات الخادم');
-      if (req.body?.profileId !== undefined || req.body?.credentialProfileId !== undefined || req.body?.apiKey !== undefined ||
-          req.body?.endpoint !== undefined || req.body?.baseUrl !== undefined || req.body?.headers !== undefined) {
-        throw new HttpError(400, 'يُحدَّد مرجع الاتصال في إعدادات الخادم.', 'AI_CREDENTIAL_SERVER_SELECTED');
-      }
-      if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
-      const evidence = req.body?.publishedEvidence === undefined ? undefined
-        : publishedStudioEvidenceSelection.safeParse(req.body.publishedEvidence);
-      if (evidence && (!evidence.success || !workspace || !['IDEAS', 'QUESTIONS', 'GUESTS'].includes(mode))) {
-        throw new HttpError(400, 'اختر أخبارًا منشورة ووافق على إرسال مقتطفاتها من مساحة الإعداد.', 'AI_PUBLISHED_EVIDENCE_INVALID');
-      }
-      const evidenceRefs = evidence?.success ? evidence.data.references : undefined;
-      const requestKey = req.get('Idempotency-Key');
-      if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
-        throw new HttpError(400, 'معرّف طلب المساعد غير صالح.', 'AI_REQUEST_KEY_INVALID');
-      }
-      const text = (value: unknown) => typeof value === 'string' ? value : undefined;
-      let dispatchedProvider: AiProvider | undefined;
-      try {
-        const active = aiService();
-        const config = active.config;
-        if (req.body?.featurePolicyRevision !== undefined && req.body.featurePolicyRevision !== active.revision) {
-          throw aiPolicyChanged();
-        }
-        if (!active.generationEnabled) throw new HttpError(503, 'أوقف مسؤول النظام التوليد من إعدادات الخدمة.', 'AI_SERVICE_DISABLED');
-        const scope = workspace ?? defaultCopilotWorkspace(auth, mode);
-        const route = featureRoute(active, scope, mode);
-        if (route === null) throw new HttpError(503, 'أوقف مسؤول النظام التوليد لهذه الوظيفة.', 'AI_FEATURE_DISABLED');
-        if (route && (useGoogle || (provider !== undefined && provider !== route.provider))) {
-          throw new HttpError(409, 'تغيّر المزوّد المسموح لهذه الوظيفة. أعد تحميل إعدادات المساعد.', 'AI_FEATURE_ROUTE_CONFLICT');
-        }
-        const ready = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id], scope));
-        const managed = AI_PROVIDERS.filter(id => hasAiVaultSelection(db, id, 'copilot'));
-        const selected = route?.provider ?? provider ?? config.defaultAiProvider ?? getAiStatus(config, ready, managed).defaultProvider ?? undefined;
-        dispatchedProvider = selected;
-        if (selected && !config.aiProviderEnabled[selected]) {
-          throw new HttpError(503, 'أوقف مسؤول النظام استخدام هذا المزوّد.', 'AI_PROVIDER_DISABLED');
-        }
-        const googleGrant = useGoogle ? googleAiGrant(db, config, auth.user.id) : null;
-        if (useGoogle && !googleGrant) throw new HttpError(409, 'أعد ربط حساب Google من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
-        const profileId = !useGoogle && selected && config.aiCopilotVaultProfiles[selected];
-        const pin = !useGoogle&&selected ? getCopilotVaultPin(db, selected, profileId, scope) : undefined;
-        const managedSelection=!useGoogle&&selected ? hasAiVaultSelection(db,selected,'copilot') : false;
-        const credentialUnavailable = () =>
-          new HttpError(503, 'تعذّر التحقق من مرجع اتصال المزوّد المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
-        const credentialChanged = () =>
-          new HttpError(409, 'تغيّر مرجع اتصال المزوّد أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
-        if ((profileId || pin || managedSelection) && !pin) throw credentialUnavailable();
-        if (!selected || !aiAdapterHasDestination(config, selected) ||
-          (!useGoogle && !pin && !managedSelection && !hasAiEnvironmentConnection(config, selected))) throw new Error('AI_NOT_CONFIGURED');
-        const matchesGoogle = (hold = false) => {
-          if (!googleGrant) return true;
-          const current = googleAiGrant(db, config, auth.user.id, hold);
-          return current?.linked.id === googleGrant.linked.id && current.saved.revision === googleGrant.saved.revision;
-        };
-        const actor = { userId: auth.user.id, sessionId: auth.sessionId };
-        const resolveCurrentActor = (holdSession = false) => {
-          const session = db.getSession(actor.sessionId, holdSession);
-          if (session?.userId !== actor.userId || !(Date.parse(session.expiresAt) > Date.now())) return;
-          const current = currentBusinessActor(db, actor);
-          if (current && current.user.stationId === auth.user.stationId &&
-            current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode, workspace) &&
-            (workspace || defaultCopilotWorkspace(current, mode) === scope)) {
-            return current;
-          }
-        };
-        const resolveCurrentRole = (hold = false) => {
-          const current = resolveCurrentActor(hold);
-          return current && aiRole(current);
-        };
-        const evidenceChanged = () => new HttpError(409, 'تغيّرت المقتطفات المنشورة أو صلاحية قراءتها. أعد اختيارها ومراجعتها.', 'AI_PUBLISHED_EVIDENCE_CHANGED');
-        const publishedEvidence = evidenceRefs ? db.transaction(() => {
-          const current = resolveCurrentActor();
-          if (!current) throw accessChanged();
-          const resolved = resolvePublishedStudioEvidence(db, current, evidenceRefs);
-          if (!resolved) throw evidenceChanged();
-          return resolved;
-        }) : undefined;
-        const evidenceCurrent = (current: NonNullable<Request['auth']>) => !evidenceRefs ||
-          JSON.stringify(resolvePublishedStudioEvidence(db, current, evidenceRefs)) === JSON.stringify(publishedEvidence);
-        let reservedRole: string | undefined;
-        const policyCurrent = (hold = false) => aiService(hold).revision === active.revision;
-        const requireCurrentAccess = () => {
-          if (!policyCurrent()) throw aiPolicyChanged();
-          let role: string | undefined;
-          try { role = db.transaction(() => resolveCurrentRole()); }
-          catch {
-            throw new HttpError(503, 'تعذّر التحقق من صلاحية استخدام المساعد التحريري.', 'AI_ACCESS_UNVERIFIED');
-          }
-          if (role === undefined || role !== reservedRole) throw accessChanged();
-        };
+  const copilotClaimContextSchema = z.strictObject({
+    claims: z.array(z.string().trim().min(1).max(400)).min(1).max(12),
+    sources: z.array(z.strictObject({
+      wireId: z.string().trim().min(1).max(120),
+      source: z.string().trim().min(1).max(120),
+      excerpts: z.array(z.string().trim().min(1).max(400)).min(1).max(8),
+    })).min(1).max(8),
+  });
+  const RETRYABLE_COPILOT_FAILURES = new Set(['rate-limited', 'provider-failure', 'upstream-timeout', 'delivery-unknown']);
 
-        const modelId = googleGrant?.saved.model ?? route?.model ?? config[selected].model;
-        const costUnverified = () => new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
-        const { accounting, take, canDispatchMonetary } = prepareAiAttemptRuntime(db, config, {
-          actorId: actor.userId, stationId: auth.user.stationId ?? null, departmentId: auth.user.departmentId ?? null,
-          feature: mode, provider: selected, modelId,
-        });
+  async function executeCopilotRequest(req: ApiRequest, res: Response) {
+    const mode = req.body?.mode as CopilotMode;
+    const workspace = req.body?.workspace;
+    if (workspace !== undefined && workspace !== 'newsroom' && workspace !== 'programmes') {
+      throw new HttpError(400, 'مساحة استخدام المساعد غير معروفة');
+    }
+    const auth = req.auth!;
+    if (!mayUseCopilot(auth, mode, workspace)) {
+      throw new HttpError(403, 'لا تملك صلاحية استخدام المساعد التحريري');
+    }
+    if (!COPILOT_MODES.includes(mode)) throw new HttpError(400, 'وضع غير مدعوم');
+    const useGoogle = req.body?.provider === 'google-account';
+    const provider = (useGoogle ? 'gemini' : req.body?.provider) as AiProvider | undefined;
+    if (provider !== undefined && !AI_PROVIDERS.includes(provider)) throw new HttpError(400, 'خدمة ذكاء اصطناعي غير معروفة');
+    if (req.body?.model !== undefined) throw new HttpError(400, 'يُحدَّد نموذج الذكاء الاصطناعي في إعدادات الخادم');
+    if (req.body?.profileId !== undefined || req.body?.credentialProfileId !== undefined || req.body?.apiKey !== undefined ||
+        req.body?.endpoint !== undefined || req.body?.baseUrl !== undefined || req.body?.headers !== undefined) {
+      throw new HttpError(400, 'يُحدَّد مرجع الاتصال في إعدادات الخادم.', 'AI_CREDENTIAL_SERVER_SELECTED');
+    }
+    if (req.body?.sensitive === true) throw new HttpError(400, 'المادة مصنّفة حساسة ولا يمكن إرسالها إلى المزوّد', 'AI_SENSITIVE_CONTENT');
+    const evidence = req.body?.publishedEvidence === undefined ? undefined
+      : publishedStudioEvidenceSelection.safeParse(req.body.publishedEvidence);
+    if (evidence && (!evidence.success || !workspace || !['IDEAS', 'QUESTIONS', 'GUESTS'].includes(mode))) {
+      throw new HttpError(400, 'اختر أخبارًا منشورة ووافق على إرسال مقتطفاتها من مساحة الإعداد.', 'AI_PUBLISHED_EVIDENCE_INVALID');
+    }
+    const formatCodeRaw = req.body?.formatCode;
+    const formatCode = formatCodeRaw === undefined ? undefined
+      : ['VO', 'SOT', 'VOSOT', 'PKG'].includes(String(formatCodeRaw)) ? (formatCodeRaw as 'VO' | 'SOT' | 'VOSOT' | 'PKG') : null;
+    if (formatCode === null) throw new HttpError(400, 'صيغة القالب غير صالحة.');
+    const targetSecondsRaw = req.body?.targetSeconds;
+    const targetSeconds = targetSecondsRaw === undefined ? undefined
+      : Number.isInteger(Number(targetSecondsRaw)) && Number(targetSecondsRaw) >= 10 && Number(targetSecondsRaw) <= 300
+        ? Number(targetSecondsRaw) : null;
+    if (targetSeconds === null) throw new HttpError(400, 'المدة المستهدفة غير صالحة.');
+    const parsedClaimContext = req.body?.claimContext === undefined ? undefined
+      : copilotClaimContextSchema.safeParse(req.body.claimContext);
+    if (parsedClaimContext && !parsedClaimContext.success) {
+      throw new HttpError(400, 'بيانات مقارنة الادعاءات غير صالحة.');
+    }
+    const evidenceRefs = evidence?.success ? evidence.data.references : undefined;
+    const requestKey = req.get('Idempotency-Key');
+    if (requestKey !== undefined && !isCopilotRequestKey(requestKey)) {
+      throw new HttpError(400, 'معرّف طلب المساعد غير صالح.', 'AI_REQUEST_KEY_INVALID');
+    }
+    const text = (value: unknown) => typeof value === 'string' ? value : undefined;
+    let dispatchedProvider: AiProvider | undefined;
+    try {
+      const active = aiService();
+      const config = active.config;
+      if (req.body?.featurePolicyRevision !== undefined && req.body.featurePolicyRevision !== active.revision) {
+        throw aiPolicyChanged();
+      }
+      if (!active.generationEnabled) throw new HttpError(503, 'أوقف مسؤول النظام التوليد من إعدادات الخدمة.', 'AI_SERVICE_DISABLED');
+      const scope = workspace ?? defaultCopilotWorkspace(auth, mode);
+      const route = featureRoute(active, scope, mode);
+      if (route === null) throw new HttpError(503, 'أوقف مسؤول النظام التوليد لهذه الوظيفة.', 'AI_FEATURE_DISABLED');
+      if (route && (useGoogle || (provider !== undefined && provider !== route.provider))) {
+        throw new HttpError(409, 'تغيّر المزوّد المسموح لهذه الوظيفة. أعد تحميل إعدادات المساعد.', 'AI_FEATURE_ROUTE_CONFLICT');
+      }
+      const ready = AI_PROVIDERS.filter(id => getCopilotVaultPin(db, id, config.aiCopilotVaultProfiles[id], scope));
+      const managed = AI_PROVIDERS.filter(id => hasAiVaultSelection(db, id, 'copilot'));
+      const selected = route?.provider ?? provider ?? config.defaultAiProvider ?? getAiStatus(config, ready, managed).defaultProvider ?? undefined;
+      dispatchedProvider = selected;
+      if (selected && !config.aiProviderEnabled[selected]) {
+        throw new HttpError(503, 'أوقف مسؤول النظام استخدام هذا المزوّد.', 'AI_PROVIDER_DISABLED');
+      }
+      const googleGrant = useGoogle ? googleAiGrant(db, config, auth.user.id) : null;
+      if (useGoogle && !googleGrant) throw new HttpError(409, 'أعد ربط حساب Google من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
+      const profileId = !useGoogle && selected && config.aiCopilotVaultProfiles[selected];
+      const pin = !useGoogle && selected ? getCopilotVaultPin(db, selected, profileId, scope) : undefined;
+      const managedSelection = !useGoogle && selected ? hasAiVaultSelection(db, selected, 'copilot') : false;
+      const credentialUnavailable = () =>
+        new HttpError(503, 'تعذّر التحقق من مرجع اتصال المزوّد المحدّد على الخادم.', 'AI_CREDENTIAL_UNAVAILABLE');
+      const credentialChanged = () =>
+        new HttpError(409, 'تغيّر مرجع اتصال المزوّد أثناء الطلب. أعد المحاولة.', 'AI_CREDENTIAL_CHANGED');
+      if ((profileId || pin || managedSelection) && !pin) throw credentialUnavailable();
+      if (!selected || !aiAdapterHasDestination(config, selected) ||
+        (!useGoogle && !pin && !managedSelection && !hasAiEnvironmentConnection(config, selected))) throw new Error('AI_NOT_CONFIGURED');
+      const matchesGoogle = (hold = false) => {
+        if (!googleGrant) return true;
+        const current = googleAiGrant(db, config, auth.user.id, hold);
+        return current?.linked.id === googleGrant.linked.id && current.saved.revision === googleGrant.saved.revision;
+      };
+      const actor = { userId: auth.user.id, sessionId: auth.sessionId };
+      const resolveCurrentActor = (holdSession = false) => {
+        const session = db.getSession(actor.sessionId, holdSession);
+        if (session?.userId !== actor.userId || !(Date.parse(session.expiresAt) > Date.now())) return;
+        const current = currentBusinessActor(db, actor);
+        if (current && current.user.stationId === auth.user.stationId &&
+          current.user.departmentId === auth.user.departmentId && mayUseCopilot(current, mode, workspace) &&
+          (workspace || defaultCopilotWorkspace(current, mode) === scope)) {
+          return current;
+        }
+      };
+      const resolveCurrentRole = (hold = false) => {
+        const current = resolveCurrentActor(hold);
+        return current && aiRole(current);
+      };
+      const evidenceChanged = () => new HttpError(409, 'تغيّرت المقتطفات المنشورة أو صلاحية قراءتها. أعد اختيارها ومراجعتها.', 'AI_PUBLISHED_EVIDENCE_CHANGED');
+      const { publishedEvidence, editorialGuidance } = db.transaction(() => {
+        const current = resolveCurrentActor();
+        if (!current) throw accessChanged();
+        const resolvedEvidence = evidenceRefs ? resolvePublishedStudioEvidence(db, current, evidenceRefs) : undefined;
+        if (evidenceRefs && !resolvedEvidence) throw evidenceChanged();
+        const guidanceDomain = scope === 'programmes' ? 'programmes' : 'news';
+        const guidance = buildEditorialStyleGuidance(db, current, guidanceDomain).combined;
+        return { publishedEvidence: resolvedEvidence, editorialGuidance: guidance || undefined };
+      });
+      const evidenceCurrent = (current: NonNullable<Request['auth']>) => !evidenceRefs ||
+        JSON.stringify(resolvePublishedStudioEvidence(db, current, evidenceRefs)) === JSON.stringify(publishedEvidence);
+      let reservedRole: string | undefined;
+      const policyCurrent = (hold = false) => aiService(hold).revision === active.revision;
+      const requireCurrentAccess = () => {
+        if (!policyCurrent()) throw aiPolicyChanged();
+        let role: string | undefined;
+        try { role = db.transaction(() => resolveCurrentRole()); }
+        catch {
+          throw new HttpError(503, 'تعذّر التحقق من صلاحية استخدام المساعد التحريري.', 'AI_ACCESS_UNVERIFIED');
+        }
+        if (role === undefined || role !== reservedRole) throw accessChanged();
+      };
+      const costUnverified = () => new HttpError(503, 'تعذّر تحديد تكلفة محاولة المساعد وفق سياسة النظام.', 'AI_COST_UNVERIFIED');
+
+      const attemptProvider = async (
+        targetProvider: AiProvider,
+        targetModelId: string,
+        targetPin: ReturnType<typeof getCopilotVaultPin>,
+        targetGoogleGrant: typeof googleGrant,
+        attemptRequestKey: string | undefined,
+        routedModelOverride?: string,
+      ) => {
         let staleCredential = false;
         let stalePolicy = false;
+        const { accounting, take, canDispatchMonetary } = prepareAiAttemptRuntime(db, config, {
+          actorId: actor.userId, stationId: auth.user.stationId ?? null, departmentId: auth.user.departmentId ?? null,
+          feature: mode, provider: targetProvider, modelId: targetModelId,
+        });
         const { allowed, budget, denial, retryAt } = take(aiRole(auth), {
-          requestKey,
+          requestKey: attemptRequestKey,
           scope: { stationId: auth.user.stationId, departmentId: auth.user.departmentId, feature: mode },
           noticeStation: quotaNoticeStation(auth, config),
           reauthorize: () => {
@@ -1552,7 +1590,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
               return;
             }
             reservedRole = resolveCurrentRole();
-            if (reservedRole !== undefined && ((pin && !matchesCopilotVaultPin(db, pin)) || !matchesGoogle())) {
+            if (reservedRole !== undefined && ((targetPin && !matchesCopilotVaultPin(db, targetPin)) || !matchesGoogle())) {
               staleCredential = true;
               return;
             }
@@ -1608,16 +1646,19 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
           requireCurrentAccess();
           return runCopilot(config, {
             mode,
-            provider: selected,
+            provider: targetProvider,
             tone: text(req.body?.tone),
             title: text(req.body?.title),
             summary: text(req.body?.summary),
             content: text(req.body?.content),
             instruction: text(req.body?.instruction),
-          }, pin ? start => {
+            ...(formatCode ? { formatCode } : {}),
+            ...(targetSeconds ? { targetSeconds } : {}),
+            ...(parsedClaimContext?.success ? { claimContext: parsedClaimContext.data } : {}),
+          }, targetPin ? start => {
             let blockedAtDispatch = false;
             let staleEvidence = false;
-            const outcome = dispatchVaultCopilot(db, pin, () => {
+            const outcome = dispatchVaultCopilot(db, targetPin, () => {
               if (!policyCurrent(true)) {
                 stalePolicy = true;
                 return;
@@ -1643,43 +1684,123 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
             if (outcome.kind !== 'started') throw credentialUnavailable();
             return outcome.response;
           } : undefined, {
-            dispatchEnvironment: start => startAuthorized(start, config[selected].apiKey ?? '', () => lockUnmanagedCopilotCredential(db, selected)),
-            routedModel: route?.model, observeUsage: accounting?.observe, managedCredential: !!pin, publishedEvidence,
-            googleAccount: googleGrant ? {
-              model: googleGrant.saved.model, projectId: googleGrant.saved.projectId,
+            dispatchEnvironment: start => startAuthorized(start, config[targetProvider].apiKey ?? '', () => lockUnmanagedCopilotCredential(db, targetProvider)),
+            routedModel: routedModelOverride, observeUsage: accounting?.observe, managedCredential: !!targetPin,
+            editorialGuidance, publishedEvidence,
+            googleAccount: targetGoogleGrant ? {
+              model: targetGoogleGrant.saved.model, projectId: targetGoogleGrant.saved.projectId,
               dispatch: async start => {
-                const token = await refreshGoogleAiGrant(db, config, auth.user.id, googleGrant);
+                const token = await refreshGoogleAiGrant(db, config, auth.user.id, targetGoogleGrant);
                 return startAuthorized(start, token, () => matchesGoogle(true));
               },
             } : undefined,
           });
         }, result => 'suggestions' in result && result.suggestions.length === 0);
-        res.setHeader('Cache-Control', 'no-store');
-        requireCurrentAccess();
-        if (!matchesGoogle()) throw credentialChanged();
-        if (publishedEvidence) db.transaction(() => {
-          const current = resolveCurrentActor();
-          if (!current) throw accessChanged();
-          if (!evidenceCurrent(current)) throw evidenceChanged();
-        });
-        res.json({ success: true, data: result, budget });
-      } catch (err) {
-        if (err instanceof HttpError) throw err;
-        if (err instanceof GoogleAiCredentialRejected) {
-          throw new HttpError(409, 'انتهى إذن حساب Google. أعد ربطه من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
+        return { result, budget };
+      };
+
+      const modelId = googleGrant?.saved.model ?? route?.model ?? config[selected].model;
+      let outcome: { result: Awaited<ReturnType<typeof runCopilot>>; budget: ReturnType<ReturnType<typeof createAiBudget>['status']> };
+      let fallbackUsed: { from: AiProvider; to: AiProvider } | undefined;
+      try {
+        outcome = await attemptProvider(selected, modelId, pin, googleGrant, requestKey, route?.model);
+      } catch (primaryErr) {
+        const retryable = primaryErr instanceof CopilotConnectorError && RETRYABLE_COPILOT_FAILURES.has(primaryErr.classification);
+        const candidates = !useGoogle && retryable ? config.aiFallbackProviders.filter(candidate => candidate !== selected && candidate !== 'ollama') : [];
+        let fallbackSuccess: typeof outcome | undefined;
+        let lastFallbackError: unknown;
+        for (const fbProvider of candidates) {
+          if (!config.aiProviderEnabled[fbProvider] || !aiAdapterHasDestination(config, fbProvider)) continue;
+          const fbProfileId = config.aiCopilotVaultProfiles[fbProvider];
+          const fbPin = getCopilotVaultPin(db, fbProvider, fbProfileId, scope);
+          const fbManaged = hasAiVaultSelection(db, fbProvider, 'copilot');
+          if ((fbProfileId || fbPin || fbManaged) && !fbPin) continue;
+          if (!fbPin && !fbManaged && !hasAiEnvironmentConnection(config, fbProvider)) continue;
+          dispatchedProvider = fbProvider;
+          try {
+            fallbackSuccess = await attemptProvider(fbProvider, config[fbProvider].model, fbPin, null, undefined, undefined);
+            fallbackUsed = { from: selected, to: fbProvider };
+            audit(auth.user, 'AI_COPILOT_FALLBACK', 'ai', mode, 'INFO', `تحويل احتياطي من ${selected} إلى ${fbProvider}`, req.ip);
+            break;
+          } catch (fbErr) {
+            lastFallbackError = fbErr;
+            if (fbErr instanceof HttpError) throw fbErr;
+          }
         }
-        if (err instanceof Error && err.message === 'AI_NOT_CONFIGURED') {
-          throw new HttpError(503, 'خدمة الذكاء الاصطناعي المحددة غير مفعّلة على الخادم', 'AI_NOT_CONFIGURED');
-        }
-        const badResponse = err instanceof Error && err.message === 'AI_BAD_RESPONSE';
-        logger.error('AI copilot request failed', {
-          provider: dispatchedProvider,
-          mode,
-          reason: badResponse ? 'bad-response' : 'upstream-failure',
-        });
-        throw new HttpError(502, 'تعذر الحصول على رد من خدمة الذكاء الاصطناعي، حاول مجدداً', badResponse ? 'AI_BAD_RESPONSE' : undefined);
+        if (!fallbackSuccess) throw lastFallbackError ?? primaryErr;
+        outcome = fallbackSuccess;
       }
-    })
+
+      requireCurrentAccess();
+      if (!matchesGoogle()) throw credentialChanged();
+      if (publishedEvidence) db.transaction(() => {
+        const current = resolveCurrentActor();
+        if (!current) throw accessChanged();
+        if (!evidenceCurrent(current)) throw evidenceChanged();
+      });
+      return {
+        success: true as const,
+        data: outcome.result,
+        budget: outcome.budget,
+        ...(fallbackUsed ? { fallbackUsed } : {}),
+      };
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      if (err instanceof GoogleAiCredentialRejected) {
+        throw new HttpError(409, 'انتهى إذن حساب Google. أعد ربطه من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
+      }
+      if (err instanceof Error && err.message === 'AI_NOT_CONFIGURED') {
+        throw new HttpError(503, 'خدمة الذكاء الاصطناعي المحددة غير مفعّلة على الخادم', 'AI_NOT_CONFIGURED');
+      }
+      const badResponse = err instanceof Error && err.message === 'AI_BAD_RESPONSE';
+      logger.error('AI copilot request failed', {
+        provider: dispatchedProvider,
+        mode,
+        reason: badResponse ? 'bad-response' : 'upstream-failure',
+      });
+      throw new HttpError(502, 'تعذر الحصول على رد من خدمة الذكاء الاصطناعي، حاول مجدداً', badResponse ? 'AI_BAD_RESPONSE' : undefined);
+    }
+  }
+
+  app.post(
+    '/api/v1/ai/copilot',
+    requireAuth,
+    aiLimiter,
+    wrap(async (req: ApiRequest, res) => {
+      const payload = await executeCopilotRequest(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(payload);
+    }),
+  );
+
+  app.post(
+    '/api/v1/ai/copilot/stream',
+    requireAuth,
+    aiLimiter,
+    async (req: ApiRequest, res) => {
+      res.set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'X-Accel-Buffering': 'no',
+        'Cache-Control': 'private, no-store, no-transform',
+      });
+      res.flushHeaders();
+      const sendEvent = (event: object) => {
+        if (!res.destroyed && !res.writableEnded) res.write('data: ' + JSON.stringify(event) + '\n\n');
+      };
+      sendEvent({ type: 'accepted' });
+      try {
+        const payload = await executeCopilotRequest(req, res);
+        sendEvent({ type: 'result', ...payload });
+        sendEvent({ type: 'complete' });
+      } catch (err) {
+        const message = err instanceof HttpError ? err.message : 'تعذر الحصول على رد من خدمة الذكاء الاصطناعي، حاول مجدداً';
+        const code = err instanceof HttpError ? err.code : undefined;
+        const status = err instanceof HttpError ? err.status : 502;
+        sendEvent({ type: 'error', status, code, message });
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+    },
   );
 
   // --- Database administration ---------------------------------------------

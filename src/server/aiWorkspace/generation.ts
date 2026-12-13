@@ -12,8 +12,10 @@ import { requireAuth } from '../auth';
 import type { AppConfig } from '../config';
 import { CopilotConnectorError } from '../copilotConnectorResult';
 import type { NewsroomDatabase } from '../db';
-import { resolvePublishedStudioEvidence } from '../studioEvidenceRouter';
+import { resolveWorkspaceEvidence } from '../studioEvidenceRouter';
 import { BusinessWriteError } from '../postgres/businessCommands';
+import { resolveActiveRecordContext } from './activeRecordContext';
+import { hydrateAgentToolContext } from './agentTools';
 import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, withAiAttemptSettlement } from './attemptGateway';
 import { createLocalChatAdapter } from './localChat';
 import { readWorkspaceProjectMemory } from './projectMemory';
@@ -23,7 +25,7 @@ import { resolveInheritedWorkspaceProjectInstructions } from './projects';
 import { localWorkspaceServiceCloudDisabled, readLocalWorkspacePolicy } from './localSettings';
 import { refreshWorkspaceThreadActivity, requireActiveWorkspaceThread, workspaceActorScope } from './threads';
 import { z } from 'zod';
-import { localStageLease } from './agentRuns';
+import { localStageLease, validateStageLease } from './agentRuns';
 import { workspaceTurnJournal } from './turnJournal';
 
 const feature = 'GENERAL_CHAT';
@@ -80,7 +82,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
 
   async function generate(req: Request, res: Response) {
     const stage = req.params.stageId === undefined ? undefined : aiWorkspaceGenerationRequest
-      .pick({ agent: true, model: true, text: true, requestKey: true }).required()
+      .pick({ agent: true, model: true, text: true, requestKey: true, provider: true, disclosure: true })
+      .partial({ provider: true, disclosure: true })
+      .required({ agent: true, model: true, text: true, requestKey: true })
       .extend({ revision: z.int().positive(), id: z.uuid() }).safeParse({ ...req.body, id: req.params.stageId });
     if (stage && (!stage.success || Object.keys(req.query).length)) {
       throw new BusinessWriteError(400, 'بيانات المرحلة غير صالحة.');
@@ -88,23 +92,25 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const target = stage?.data;
     const input = aiWorkspaceGenerationRequest.safeParse(target ? {
       requestKey: target.requestKey, model: target.model, text: target.text, agent: target.agent,
+      ...(target.provider ? { provider: target.provider } : {}),
+      ...(target.disclosure ? { disclosure: target.disclosure } : {}),
     } : req.body);
     if (!input.success || !isCopilotRequestKey(input.data.requestKey)) throw new BusinessWriteError(400, 'بيانات طلب المحادثة غير صالحة.');
     const parsedId = req.params.id === undefined ? undefined : aiWorkspaceThreadId.safeParse(req.params.id);
     if (parsedId && !parsedId.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
     const threadId = parsedId?.data;
-    if (!target && !threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.useProjectMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || req.query.project !== undefined)) {
+    if (!target && !threadId && (input.data.useMemory || input.data.useSharedMemory || input.data.useProjectMemory || input.data.agent || input.data.editorialDomain || input.data.evidence.length || input.data.activeRecord || input.data.useTools || req.query.project !== undefined)) {
       throw new BusinessWriteError(400, 'المحادثة المؤقتة مستقلة عن المشاريع والذاكرة الشخصية.');
     }
     if (threadId && input.data.temporaryHistory.length) throw new BusinessWriteError(400, 'لا تدمج سجل المحادثة المؤقتة بمحادثة دائمة.');
-    const { requestKey, model, text, useMemory, useSharedMemory, useProjectMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references } = input.data;
+    const { requestKey, model, text, useMemory, useSharedMemory, useProjectMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references, activeRecord: activeRecordRef, useTools } = input.data;
     const { provider = 'ollama', disclosure, regenerateFrom } = input.data;
     const remote = provider !== 'ollama';
     const reviewOnly = req.path.endsWith('/review');
     if (remote !== Boolean(disclosure) || reviewOnly && (!remote || disclosure?.confirmation)) {
       throw new BusinessWriteError(400, 'راجع وجهة الإرسال أولًا.');
     }
-    const contextSelected = useMemory || useSharedMemory || useProjectMemory || references.length || editorialDomain || agentId;
+    const contextSelected = useMemory || useSharedMemory || useProjectMemory || references.length || editorialDomain || agentId || activeRecordRef || useTools;
     const start = db.transaction(() => {
       const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);
@@ -121,8 +127,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const { capabilities } = runtime;
       if ((!capabilities.history && (temporaryHistory.length || disclosure?.includeHistory)) ||
           (!capabilities.personalMemory && useMemory) || (!capabilities.sharedMemory && useSharedMemory) ||
-          (!capabilities.projectMemory && useProjectMemory) || (!capabilities.evidence && references.length) ||
-          (!capabilities.agents && agentId) || (!capabilities.editorialInstructions && editorialDomain) ||
+          (!capabilities.projectMemory && useProjectMemory) || (!capabilities.evidence && (references.length || activeRecordRef)) ||
+          (!capabilities.agents && (agentId || useTools)) || (!capabilities.editorialInstructions && editorialDomain) ||
           (editorialDomain && !actor.moduleAllowsNewWork?.(editorialDomain === 'news' ? 'editorialAi' : 'programmeAi'))) {
         throw new BusinessWriteError(403, 'عطّلت الإدارة إحدى القدرات المختارة. حدّث المحادثة وراجع خيارات الإرسال.', 'AI_WORKSPACE_CAPABILITY_DISABLED');
       }
@@ -132,11 +138,27 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       const agent = agentId ? workspaceAgentFor(actor, agentId, editorialDomain) : undefined;
       if (agentId && !agent) throw new BusinessWriteError(403, 'هذا الدور غير متاح ضمن صلاحيات حسابك.');
-      const stageLease = target && localStageLease(db, scope, actor, req.ip, { id: target.id, revision: target.revision, agent: agentId!, model, text });
-      const evidence = references.length ? resolvePublishedStudioEvidence(db, actor, references) : [];
+      let stageLease: ReturnType<typeof localStageLease> | undefined;
+      if (target) {
+        if (reviewOnly) {
+          validateStageLease(db, scope, actor, { id: target.id, revision: target.revision, agent: agentId!, text });
+        } else {
+          stageLease = localStageLease(db, scope, actor, req.ip, { id: target.id, revision: target.revision, agent: agentId!, model, text });
+        }
+      }
+      const evidence = references.length ? resolveWorkspaceEvidence(db, actor, references) : [];
       if (!evidence) throw new BusinessWriteError(409, 'تغيّرت إحدى المواد المختارة أو لم تعد متاحة. راجع الأدلة وأعد اختيارها.');
+      const activeRecord = activeRecordRef ? resolveActiveRecordContext(db, actor, activeRecordRef) : undefined;
+      if (activeRecordRef && !activeRecord) {
+        throw new BusinessWriteError(409, 'السجل المفتوح لم يعد متاحًا أو يخضع لقيد مشاركة أو حظر نشر.');
+      }
+      const toolResults = (useTools || agent) && capabilities.evidence
+        ? hydrateAgentToolContext(db, actor, { activeRecord: activeRecordRef, agentId: agent?.id, query: text, useTools })
+        : [];
       const journal = threadId ? workspaceTurnJournal(db, scope, threadId) : undefined;
       const options: unknown[] = [useMemory, useSharedMemory, editorialDomain, references, agentId];
+      if (activeRecord) options.push({ kind: activeRecord.kind, id: activeRecord.id, hash: activeRecord.revisionHash });
+      if (toolResults.length) options.push(toolResults);
       if (regenerateFrom) options.push(regenerateFrom);
       if (remote) options.push(disclosure?.confirmation);
       const generationOptions = createHash('sha256')
@@ -153,11 +175,13 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (regenerateFrom && (selected < 0 || turns[selected].input !== text || turns[selected].state === 'pending')) {
         throw new BusinessWriteError(409, 'تعذّر استرجاع الطلب الأصلي. حدّث المحادثة.');
       }
-      const contextOptions = { actor, projectId, programmeInstructions, useMemory, useSharedMemory, projectMemory, editorialDomain, agent, evidence, temporaryHistory,
-        editorialInstructions, history: includeHistory ? turns.slice(0, selected) : [], text };
+      const contextOptions = { actor, projectId, programmeInstructions, useMemory, useSharedMemory, projectMemory, editorialDomain, agent, evidence,
+        ...(activeRecord ? { activeRecord } : {}), ...(toolResults.length ? { toolResults } : {}),
+        temporaryHistory, editorialInstructions, history: includeHistory ? turns.slice(0, selected) : [], text };
       const context = localWorkspaceContext(db, contextOptions, true);
-      const binding = [scope, req.auth!.sessionId, threadId, requestKey, provider, model, connection?.pin,
-        runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5), useProjectMemory, regenerateFrom];
+      const binding = [scope, req.auth!.sessionId, threadId, target ? { stageId: target.id, stageRevision: target.revision } : null, requestKey, provider, model, connection?.pin,
+        runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5),
+        activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom];
       const review = disclosure && disclosureReview(context, binding, disclosure.includeInstructions, disclosure.includeHistory);
       if (reviewOnly && review) return { kind: 'review' as const, review };
       if (review && review.confirmation !== disclosure?.confirmation) throw new BusinessWriteError(409, 'تغيّر محتوى الإرسال. راجع النص مجددًا.');
@@ -186,7 +210,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       return {
         kind: 'generate' as const, runtime, scope, journal, attempt, contextOptions,
-        context, review, connection, binding, role, stageLease,
+        context, review, connection, binding, role, stageLease, activeRecord, toolResults,
         turn: creation?.turn ?? { id: randomUUID(), createdAt: Date.now() },
       };
     });
@@ -220,7 +244,11 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (threadId) requireActiveWorkspaceThread(db, start.scope, threadId, true);
       start.stageLease?.check(fresh.actor);
       if (agentId && !workspaceAgentFor(fresh.actor, agentId, editorialDomain)) throw changed();
-      if (references.length && !resolvePublishedStudioEvidence(db, fresh.actor, references)) throw changed();
+      if (references.length && !resolveWorkspaceEvidence(db, fresh.actor, references)) throw changed();
+      if (activeRecordRef) {
+        const freshRecord = resolveActiveRecordContext(db, fresh.actor, activeRecordRef);
+        if (!freshRecord || freshRecord.revisionHash !== start.activeRecord?.revisionHash) throw changed();
+      }
       const programmeInstructions = start.contextOptions.editorialInstructions && fresh.projectId ? resolveInheritedWorkspaceProjectInstructions(db, req, fresh.projectId, true) : undefined;
       if (JSON.stringify(programmeInstructions) !== JSON.stringify(start.contextOptions.programmeInstructions)) throw changed();
       return fresh.actor;
@@ -233,7 +261,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     // Revalidate the reviewed sources before dispatch and while streaming.
     const beforeChat = () => db.transaction(() => {
       const actor = recheck();
-      if (start.stageLease && (!cloudDisabled() || adapter?.destination !== 'http://127.0.0.1:11434/api/chat')) throw changed();
+      if (start.stageLease && !remote && (!cloudDisabled() || adapter?.destination !== 'http://127.0.0.1:11434/api/chat')) throw changed();
       const projectId = start.contextOptions.projectId;
       let projectMemory: ReturnType<typeof readWorkspaceProjectMemory> | undefined;
       if (useProjectMemory) {
@@ -279,7 +307,10 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
                   'INFO', [provider, model, disclosure?.includeInstructions ? 'context' : '', disclosure?.includeHistory ? 'history' : ''].filter(Boolean).join(' · '), req.ip);
                 return (options.remoteTransport ?? streamWorkspaceProvider)({
                   model, provider, messages, customOrigin: config.custom.origin, signal: controller.signal,
-                  onText: append, observe: usage => start.attempt.accounting?.observe(usage),
+                  onText: append, observe: usage => {
+                    if (usage.usage?.total !== undefined) stageTokens = usage.usage.total;
+                    start.attempt.accounting?.observe(usage);
+                  },
                 }, secret);
               }, start.attempt.accounting?.markDispatched);
             completed = !controller.signal.aborted;
@@ -330,6 +361,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   const limit = options.rateLimiter ? [options.rateLimiter] : [];
   router.post('/threads/:id/review', ...limit, generate);
   router.post('/temporary/review', ...limit, generate);
+  router.post('/agent-runs/:stageId/review', ...limit, generate);
   router.post('/threads/:id/generate', ...limit, generate);
   router.post('/agent-runs/:stageId/generate', ...limit, generate);
   router.post('/temporary/generate', ...limit, generate);

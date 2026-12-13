@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Flame, MapPin, Send, FileText } from 'lucide-react';
+import { ArrowRight, Flame, MapPin, Mic, Send, FileText } from 'lucide-react';
 import type { NewsItem, User } from '../../types';
 import { AttachmentsPanel } from '../media/AttachmentsPanel';
+import { AiWorkspaceVoice } from '../aiWorkspace/AiWorkspaceVoice';
 import { dataStore, QUEUED_MESSAGE } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
@@ -34,6 +35,7 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
   onLineChange, mediaIds, onMediaChange, dirty, draftStored, hasFullOnlyChanges,
 }) => {
   const [sending, setSending] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [validated, setValidated] = useState(false);
@@ -124,7 +126,32 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
       </label>
 
       <div className="text-sm font-bold text-slate-700">
-        <label htmlFor="field-breaking-line">سطر واحد</label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="field-breaking-line">سطر واحد</label>
+          <button
+            type="button"
+            disabled={sending}
+            onClick={() => setVoiceOpen(open => !open)}
+            className="min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50"
+            aria-expanded={voiceOpen}
+          >
+            <Mic className="w-4 h-4" />
+            إملاء صوتي
+          </button>
+        </div>
+        {voiceOpen && !sending && (
+          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2 font-normal">
+            <AiWorkspaceVoice
+              locale="ar"
+              onDraftFieldBreaking={spoken => {
+                const cleanSpoken = spoken.trim();
+                if (!cleanSpoken) return;
+                const combined = line.trim() ? `${line.trim()} ${cleanSpoken}` : cleanSpoken;
+                onLineChange(combined.slice(0, 400));
+              }}
+            />
+          </div>
+        )}
         <textarea id="field-breaking-line" ref={lineField} value={line} onChange={(e) => onLineChange(e.target.value)} required rows={2} maxLength={400} aria-invalid={invalidLine} aria-describedby={invalidLine ? 'field-breaking-line-error' : undefined} className={`${field} mt-1`} placeholder="من، ماذا، متى — بجملة واحدة" />
         {invalidLine && <span id="field-breaking-line-error" className="mt-1 block text-sm text-rose-700">أدخل سطرًا موجزًا عن الحدث.</span>}
       </div>

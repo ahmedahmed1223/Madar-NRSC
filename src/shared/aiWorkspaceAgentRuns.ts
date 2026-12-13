@@ -1,8 +1,46 @@
 import { z } from 'zod';
 import { aiWorkspaceDraftSchema } from './aiWorkspace';
-import { aiWorkspaceAgentIdSchema, getAiWorkspaceAgentProfile } from './aiWorkspaceAgents';
+import { aiWorkspaceAgentIdSchema, getAiWorkspaceAgentProfile, type AiWorkspaceAgentId } from './aiWorkspaceAgents';
+import { aiWorkspaceProjectId } from './aiWorkspaceProjects';
 
 export const MAX_AGENT_STAGES = 7;
+
+export const AGENT_CHAIN_TEMPLATES: readonly {
+  id: string;
+  label: string;
+  description: string;
+  agents: readonly AiWorkspaceAgentId[];
+  starterTask: string;
+}[] = [
+  {
+    id: 'newsroom-verified',
+    label: 'تغطية خبرية موثقة',
+    description: 'بحث المصادر ← تدقيق الحقائق ← صياغة تحريرية.',
+    agents: ['researcher', 'reviewer', 'editor'],
+    starterTask: 'إعداد تغطية خبرية متكاملة والتحقق من الادعاءات قبل التحرير',
+  },
+  {
+    id: 'programme-prep',
+    label: 'إعداد حلقة حوارية',
+    description: 'بحث الخلفية ← تخطيط المحاور ← إعداد سياق الإنتاج.',
+    agents: ['researcher', 'planner', 'producer'],
+    starterTask: 'إعداد محاور وملف حلقة متكامل للمراجعة',
+  },
+  {
+    id: 'archive-check',
+    label: 'توثيق ومراجعة أرشيفية',
+    description: 'بحث الأرشيف ← مراجعة المصادر ← تحرير المخرج.',
+    agents: ['archivist', 'reviewer', 'editor'],
+    starterTask: 'جمع الخلفية الأرشيفية المعتمدة ومراجعة اتساقها مع المسودة',
+  },
+  {
+    id: 'shift-brief',
+    label: 'موجز إشراف ومناوبة',
+    description: 'تجميع المهام والوقائع ← ملخص إشرافي للمناوبين.',
+    agents: ['researcher', 'supervisor-reports'],
+    starterTask: 'إعداد موجز متابعة المهام والأخبار الجارية للمناوبة التالية',
+  },
+];
 
 export const agentPlan = z.strictObject({
   id: z.uuid(),
@@ -10,6 +48,7 @@ export const agentPlan = z.strictObject({
   agents: z.array(aiWorkspaceAgentIdSchema).min(1).max(MAX_AGENT_STAGES).refine(ids => new Set(ids).size === ids.length),
   suggestions: z.boolean(),
   attemptLimit: z.int().min(1).max(3),
+  projectId: aiWorkspaceProjectId.optional(),
 });
 const stageText = z.string().trim().min(1).max(2400);
 const revision = z.int().positive();

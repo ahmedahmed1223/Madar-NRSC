@@ -46,7 +46,7 @@ import { apiService } from './services/api';
 import { authClient } from './services/authClient';
 import { NEWS_STATUS_LABELS, isBreakingLive } from './shared/newsWorkflow';
 import { dataStore } from './services/dataStore';
-import type { CollectionName } from './shared/collections';
+import { ENTITY_ID_PATTERN, type CollectionName } from './shared/collections';
 import { screenNeedsCollectionRefresh } from './shared/screenCollections';
 import { registerServiceWorker } from './services/push';
 import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
@@ -1030,7 +1030,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
   const assistantAvailable = !!workspaceScope && !!draftDatabase &&
     dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true;
-  const draftContext = screenAllowed && workspaceScope && ['tasks', 'personal-tasks', 'work-log'].includes(activeNav) &&
+  const draftContext = screenAllowed && workspaceScope && ['tasks', 'personal-tasks', 'work-log', 'roster', 'episode-workspace', 'bulletins'].includes(activeNav) &&
     dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true
     ? { screen: activeNav, scope: workspaceScope, user: currentUser, target: draftTarget, select: selectDraftTarget } : null;
   const activeProgram = selectedProgramId ? programs.find((p) => p.id === selectedProgramId) : programs[0];
@@ -1052,6 +1052,31 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     activeNav === 'tasks' && taskWorkspaceId ? { kind: 'task', id: taskWorkspaceId }
       : isWorkspaceRecord(recentRoute) ? recentRoute : undefined;
   const activeRecordKey = activeRecord && workspaceRecordKey(activeRecord);
+  const assistantActiveRecord =
+    activeNav === 'news-editor' && editorNewsItem?.id
+      ? { kind: 'news' as const, id: editorNewsItem.id, title: editorNewsItem.title || 'خبر قيد التحرير' }
+      : activeNav === 'episode-workspace' && activeEpisode?.id
+        ? { kind: 'episode' as const, id: activeEpisode.id, title: activeEpisode.title || 'حلقة قيد الإعداد' }
+        : activeNav === 'bulletins' && activeBulletinId
+          ? { kind: 'bulletin' as const, id: activeBulletinId, title: apiService.getBulletins().find(b => b.id === activeBulletinId)?.title || 'نشرة إخبارية' }
+          : activeNav === 'tasks' && activeRecord?.kind === 'task'
+            ? { kind: 'task' as const, id: activeRecord.id, title: tasks.find(t => t.id === activeRecord.id)?.title || 'مهمة' }
+            : activeNav === 'wires' && focusId && ENTITY_ID_PATTERN.test(focusId)
+              ? { kind: 'wire' as const, id: focusId, title: wires.find(w => w.id === focusId)?.title || 'برقية' }
+              : activeNav === 'roster' && focusId?.startsWith('handover/') && ENTITY_ID_PATTERN.test(focusId.slice('handover/'.length))
+                ? { kind: 'handover' as const, id: focusId.slice('handover/'.length), title: 'تسليم الوردية' }
+                : activeRecord && (activeRecord.kind === 'news' || activeRecord.kind === 'story' || activeRecord.kind === 'episode' || activeRecord.kind === 'bulletin' || activeRecord.kind === 'task')
+                  ? {
+                      kind: activeRecord.kind,
+                      id: activeRecord.id,
+                      title:
+                        activeRecord.kind === 'news' ? (newsList.find(n => n.id === activeRecord.id)?.title || 'خبر')
+                          : activeRecord.kind === 'story' ? (stories.find(s => s.id === activeRecord.id)?.title || 'تغطية')
+                            : activeRecord.kind === 'episode' ? (episodes.find(e => e.id === activeRecord.id)?.title || 'حلقة')
+                              : activeRecord.kind === 'bulletin' ? (apiService.getBulletins().find(b => b.id === activeRecord.id)?.title || 'نشرة')
+                                : (tasks.find(t => t.id === activeRecord.id)?.title || 'مهمة'),
+                    }
+                  : null;
   const canOpenWorkspaceNews = RbacService.canOpenScreen(currentUser, 'news') && RbacService.canOpenScreen(currentUser, 'news-editor');
   const canOpenWorkspaceTasks = RbacService.canOpenScreen(currentUser, 'tasks');
   const workspaceAccess: Record<WorkspaceRecord['kind'], boolean> = {
@@ -1595,6 +1620,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
+            <DraftTargetContext.Provider value={draftContext}>
             {activeNav === 'episode-workspace' && !activeEpisode && (
               <div className="py-24 text-center space-y-3">
                 <p className="text-sm font-bold text-slate-700">هذه الحلقة لم تعد متاحة (ربما حُذفت).</p>
@@ -1636,7 +1662,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
-            <DraftTargetContext.Provider value={draftContext}>
             {activeNav === 'personal-tasks' && taskSections}
             {activeNav === 'personal-tasks' && (
               <PersonalTasksView key={currentUser.id} userId={currentUser.id} focusId={focusId} onClearFocus={() => setFocusId(null)} />
@@ -1662,7 +1687,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               canCreateTask={RbacService.canOpenScreen(currentUser, 'tasks') && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser))}
               canCreateCard={RbacService.canOpenScreen(currentUser, 'cards') && apiService.cardActor(undefined, false).canManage && RbacService.acceptsNewAssignments(currentUser)} />}
             {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
-            </DraftTargetContext.Provider>
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} initialEntryId={focusId} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
@@ -1780,6 +1804,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               ) : (
                 <BulletinsView currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); openBulletin(id); }} />
               ))}
+            </DraftTargetContext.Provider>
 
             {activeNav === 'on-air' && (
               <OnAirView
@@ -1866,6 +1891,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             } : undefined}
             programId={activeNav === 'program-detail' ? selectedProgramId : null}
             episodeId={['episode-workspace', 'episode-detail', 'rundown'].includes(activeNav) ? selectedEpisodeId : null}
+            activeRecord={assistantActiveRecord}
             canOpenNewsroom={RbacService.canOpenScreen(currentUser, 'news-preparation')}
             canOpenProgrammes={RbacService.canOpenScreen(currentUser, 'programmes-preparation')}
             canReviewEditorial={(RbacService.canOpenScreen(currentUser, 'news-preparation') &&

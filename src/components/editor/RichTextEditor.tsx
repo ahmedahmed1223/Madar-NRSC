@@ -25,6 +25,12 @@ interface RichTextEditorProps {
   readTimeLead?: string;
   /** Read-only reviewers: proofreading findings become review notes instead of fixes. */
   onProofSuggestion?: (suggestion: ProofSuggestion) => void;
+  /** Opens editor AI assistant for selected text without modifying content automatically. */
+  onAiSelectionAction?: (payload: {
+    selectedText: string;
+    mode: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'BROADCAST_FORMAT';
+    instruction?: string;
+  }) => void;
 }
 
 const BLOCKS = new Set(['UL', 'OL', 'H2', 'H3', 'BLOCKQUOTE', 'FIGURE', 'P', 'DIV']);
@@ -69,8 +75,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   readOnly = false,
   readTimeLead,
   onProofSuggestion,
+  onAiSelectionAction,
 }) => {
   const [isSource, setIsSource] = useState(false);
+  const [selectedText, setSelectedText] = useState('');
   const text = useTextSize('story-body');
   const fs = useFullscreenField();
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
@@ -84,6 +92,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   const editorRef = useRef<HTMLDivElement>(null);
   const lastEmitted = useRef<string | null>(null);
   const savedRange = useRef<Range | null>(null);
+
+  useEffect(() => {
+    if (readOnly || isSource) setSelectedText('');
+  }, [readOnly, isSource]);
 
   // Mirror outside changes (loading a story, AI co-pilot, restored drafts) into the editable area,
   // but never overwrite what the user is typing.
@@ -107,7 +119,15 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   const saveSelection = () => {
     const sel = window.getSelection();
-    if (sel && sel.rangeCount && editorRef.current?.contains(sel.anchorNode)) savedRange.current = sel.getRangeAt(0).cloneRange();
+    if (sel && sel.rangeCount && editorRef.current?.contains(sel.anchorNode)) {
+      savedRange.current = sel.getRangeAt(0).cloneRange();
+      const trimmed = !sel.isCollapsed && editorRef.current.contains(sel.focusNode)
+        ? sel.toString().replace(/\s+/g, ' ').trim()
+        : '';
+      setSelectedText(trimmed.length >= 10 && trimmed.length <= 3000 ? trimmed : '');
+    } else {
+      setSelectedText('');
+    }
   };
 
   const restoreSelection = () => {
@@ -348,6 +368,53 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           </button>
         </div>
       </div>
+      {!readOnly && !isSource && onAiSelectionAction && selectedText && (
+        <div
+          role="toolbar"
+          aria-label="إجراءات الذكاء الاصطناعي للنص المحدد"
+          className="flex flex-wrap items-center gap-1.5 border-b border-blue-200 bg-blue-50/70 px-2 py-1.5"
+        >
+          <span className="px-1 text-xs font-semibold text-blue-900">إجراءات على المحدد:</span>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onAiSelectionAction({ selectedText, mode: 'TV_REWRITE' })}
+            className="min-h-11 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            تحسين للإلقاء
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() =>
+              onAiSelectionAction({
+                selectedText,
+                mode: 'TV_REWRITE',
+                instruction: 'اختصر النص المحدد بنسبة 20% مع الحفاظ على الحقائق والأسماء والأرقام.',
+              })
+            }
+            className="min-h-11 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            اختصار 20%
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onAiSelectionAction({ selectedText, mode: 'PROMPTER_POLISH' })}
+            className="min-h-11 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            تشكيل للتلقين
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onAiSelectionAction({ selectedText, mode: 'PROOFREAD' })}
+            className="min-h-11 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            تدقيق أسلوبي
+          </button>
+        </div>
+      )}
 
       {/* Editor Body: scrolls inside itself so long stories keep the toolbar in view */}
       <div className={`p-4 overflow-y-auto ${fs.full ? 'flex-1' : 'max-h-[75vh] resize-y'}`} {...(readOnly && !isSource ? { tabIndex: 0, role: 'region', 'aria-label': label, 'data-fullscreen-focus': true } : {})}>
@@ -394,13 +461,15 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                 sel?.addRange(range);
               }
             }}
-            onBlur={() => {
+            onBlur={(e) => {
+              if (!fs.ref.current?.contains(e.relatedTarget as Node | null)) setSelectedText('');
               if (readOnly) return;
               const el = editorRef.current;
               if (el && el.innerHTML === '<p><br></p>') el.innerHTML = '';
               saveSelection();
               emit();
             }}
+            onSelect={saveSelection}
             onKeyUp={saveSelection}
             onMouseUp={saveSelection}
             onPaste={readOnly ? undefined : handlePaste}

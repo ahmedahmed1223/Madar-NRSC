@@ -179,36 +179,40 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
           السماح بإرفاق سجل المحادثة والتعليمات والذاكرة بعد اختيار الموظف ومراجعته لكل إرسال
         </label>}
       </fieldset>
-      <h3 className="font-bold">المحادثة المحلية</h3>
-      <p role="status" className={'rounded-lg border p-3 text-sm ' + (snapshot.serviceCloudDisabled ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-amber-300 bg-amber-50 text-amber-900')}>
-        {snapshot.serviceCloudDisabled ? 'أكد إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.' : 'التفعيل متاح بعد أن يثبت إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.'}
-      </p>
-      <AiWorkspaceLocalModelCheck models={snapshot.policy.allowedModels} model={checkModel}
-        disabled={!snapshot.serviceCloudDisabled || dirty || !snapshot.policy.allowedModels.length}
-        busy={checking} error={checkError} result={checkResult}
-        onModelChange={value => { setCheckModel(value); setCheckError(''); setCheckResult(null); }}
-        onCheck={() => void checkSavedModel()} />
-      {!snapshot.saved && <p className="text-xs text-slate-600">السياسة غير محفوظة وتبدأ معطّلة.</p>}
-      <fieldset disabled={busy || review} className="space-y-4">
-        <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-900">
-          <input type="checkbox" checked={draft.enabled} disabled={activateDisabled && !draft.enabled}
-            onChange={event => setDraft(value => ({ ...value, enabled: event.target.checked }))} />
-          إتاحة التوليد المحلي
-        </label>
-        {activateDisabled && <p className="text-sm text-amber-800">لا يمكن التفعيل قبل إعداد خدمة Ollama المنفصلة بوضع `OLLAMA_NO_CLOUD=true`.</p>}
-        <label className="block text-sm font-semibold text-slate-900">النماذج المحلية المسموح بها
-          <textarea className={field + ' mt-1 min-h-28'} dir="ltr" value={draft.modelsText} maxLength={2_500}
-            placeholder={'qwen3:8b\nllama3.2:3b'} onChange={event => setDraft(value => ({ ...value, modelsText: event.target.value }))} />
-          <span className="mt-1 block text-xs font-normal text-slate-600">أدخل اسمًا دقيقًا محليًا في كل سطر، بحد أقصى 20 نموذجًا. لا تُقبل الروابط أو أسماء النطاقات.</span>
-        </label>
-        <label className="block text-sm font-semibold text-slate-900">النموذج الافتراضي
-          <select className={field + ' mt-1'} dir="ltr" value={draft.defaultModel}
-            onChange={event => setDraft(value => ({ ...value, defaultModel: event.target.value }))}>
-            <option value="">بلا نموذج افتراضي</option>
-            {modelList.map((model, index) => <option key={`${model}-${index}`} value={model}>{model}</option>)}
-          </select>
-        </label>
-      </fieldset>
+      <details open className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <summary className="cursor-pointer font-bold text-slate-900">التشغيل المحلي عبر Ollama (اختياري للمستقبل)</summary>
+        <div className="space-y-4 pt-3">
+          <p role="status" className={'rounded-lg border p-3 text-sm ' + (snapshot.serviceCloudDisabled ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-amber-300 bg-amber-50 text-amber-900')}>
+            {snapshot.serviceCloudDisabled ? 'أكد إعداد الخادم تعطيل الاتصالات السحابية لخدمة Ollama.' : 'التفعيل متاح مستقبلًا عند تشغيل خدمة Ollama المحلية وإثبات تعطيل اتصالها السحابي (OLLAMA_NO_CLOUD=true).'}
+          </p>
+          <AiWorkspaceLocalModelCheck models={snapshot.policy.allowedModels} model={checkModel}
+            disabled={!snapshot.serviceCloudDisabled || dirty || !snapshot.policy.allowedModels.length}
+            busy={checking} error={checkError} result={checkResult}
+            onModelChange={value => { setCheckModel(value); setCheckError(''); setCheckResult(null); }}
+            onCheck={() => void checkSavedModel()} />
+          {!snapshot.saved && <p className="text-xs text-slate-600">السياسة غير محفوظة وتبدأ معطّلة.</p>}
+          <fieldset disabled={busy || review} className="space-y-4">
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-900">
+              <input type="checkbox" checked={draft.enabled} disabled={activateDisabled && !draft.enabled}
+                onChange={event => setDraft(value => ({ ...value, enabled: event.target.checked }))} />
+              إتاحة التوليد المحلي
+            </label>
+            {activateDisabled && <p className="text-sm text-amber-800">لا يمكن التفعيل قبل إعداد خدمة Ollama المنفصلة بوضع `OLLAMA_NO_CLOUD=true`.</p>}
+            <label className="block text-sm font-semibold text-slate-900">النماذج المحلية المسموح بها
+              <textarea className={field + ' mt-1 min-h-28'} dir="ltr" value={draft.modelsText} maxLength={2_500}
+                placeholder={'qwen3:8b\nllama3.2:3b'} onChange={event => setDraft(value => ({ ...value, modelsText: event.target.value }))} />
+              <span className="mt-1 block text-xs font-normal text-slate-600">أدخل اسمًا دقيقًا محليًا في كل سطر، بحد أقصى 20 نموذجًا. لا تُقبل الروابط أو أسماء النطاقات.</span>
+            </label>
+            <label className="block text-sm font-semibold text-slate-900">النموذج الافتراضي
+              <select className={field + ' mt-1'} dir="ltr" value={draft.defaultModel}
+                onChange={event => setDraft(value => ({ ...value, defaultModel: event.target.value }))}>
+                <option value="">بلا نموذج افتراضي</option>
+                {modelList.map((model, index) => <option key={`${model}-${index}`} value={model}>{model}</option>)}
+              </select>
+            </label>
+          </fieldset>
+        </div>
+      </details>
       {error && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {notice && <p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {review ? <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">

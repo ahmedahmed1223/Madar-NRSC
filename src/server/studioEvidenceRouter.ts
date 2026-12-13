@@ -10,6 +10,7 @@ import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { coverageRecordAccess } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
 import { BusinessWriteError } from './postgres/businessCommands';
+import type { CloudEvidenceIndex } from './asyncEvidenceIndex';
 import { rankLocalEvidence, replayEvidenceRanking, type EvidenceLocalScorer, type EvidenceReplay } from './studioEvidenceReplay';
 
 const id = z.string().regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..');
@@ -33,7 +34,7 @@ function publishedExcerpt(row: EntityRow) {
   const data = row.d as Record<string, unknown>;
   if (data.status !== 'PUBLISHED' || flagged(data) || isUnderEmbargo(data as never)) return;
   const title = redactEditorialExcerpt(clean(data.title, 160));
-  const text = redactEditorialExcerpt(clean(data.summary || data.content, 220));
+  const text = redactEditorialExcerpt(clean(data.summary || data.content, 900));
   return title && text ? { title, text } : undefined;
 }
 
@@ -53,6 +54,60 @@ export function resolvePublishedStudioEvidence(db: NewsroomDatabase, auth: AuthC
     const excerpt = publishedExcerpt(row);
     if (!excerpt) return null;
     resolved.push({ id: row.id, version: row.v, ...excerpt });
+  }
+  return resolved;
+}
+
+export type WorkspaceEvidenceInput =
+  | { kind: 'news'; id: string; version: number }
+  | { kind: 'wire'; id: string; version: number }
+  | { kind: 'transcript'; materialId: string; title: string; startMs?: number | null; quote: string };
+
+function formatCueMs(ms?: number | null) {
+  if (ms === undefined || ms === null || !Number.isFinite(ms) || ms < 0) return '';
+  const totalSec = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = totalSec % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+/** Resolves authorized published news, wire excerpts, and Mashhad transcript citations for AI Workspace. */
+export function resolveWorkspaceEvidence(
+  db: NewsroomDatabase,
+  auth: AuthContext,
+  references: readonly WorkspaceEvidenceInput[],
+): { id: string; version: number; title: string; text: string }[] | null {
+  const access = coverageRecordAccess(db, auth);
+  const resolved: { id: string; version: number; title: string; text: string }[] = [];
+  for (const reference of references) {
+    if (reference.kind === 'news') {
+      const row = db.getRow('news', reference.id);
+      if (!row || row.v !== reference.version || !access.canRead('news', row)) return null;
+      const excerpt = publishedExcerpt(row);
+      if (!excerpt) return null;
+      resolved.push({ id: row.id, version: row.v, ...excerpt });
+    } else if (reference.kind === 'wire') {
+      const row = db.getRow('wires', reference.id);
+      if (!row || row.v !== reference.version || !access.canRead('wires', row)) return null;
+      const data = row.d as Record<string, unknown>;
+      if (flagged(data)) return null;
+      const title = redactEditorialExcerpt(clean(data.title, 160));
+      const text = redactEditorialExcerpt(clean(data.summary, 900));
+      if (!title || !text) return null;
+      resolved.push({ id: row.id, version: row.v, title: `برقية: ${title}`, text });
+    } else {
+      if (auth.moduleAllowed?.('media') === false || !auth.can('media.view')) return null;
+      const cue = formatCueMs(reference.startMs ?? null);
+      const title = redactEditorialExcerpt(clean(reference.title, 180));
+      const quote = redactEditorialExcerpt(clean(reference.quote, 500));
+      if (!title || !quote) return null;
+      resolved.push({
+        id: reference.materialId,
+        version: 1,
+        title: `تفريغ مَشهد: ${title}${cue ? ` [${cue}]` : ''}`,
+        text: quote,
+      });
+    }
   }
   return resolved;
 }
@@ -124,8 +179,13 @@ export function searchStudioEvidence(db: NewsroomDatabase, auth: AuthContext, wo
   return { total: found.length, items: found.slice(0, limit), partial };
 }
 
-/** Authorized, local-only evidence search for AI Newsroom and Programs Studio. */
-export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceReplay, scorer?: EvidenceLocalScorer): Router {
+/** Authorized evidence search (local lexical, optional local scorer, or cloud embeddings) for AI Newsroom and Programs Studio. */
+export function studioEvidenceRouter(
+  db: NewsroomDatabase,
+  replay?: EvidenceReplay,
+  scorer?: EvidenceLocalScorer,
+  cloudIndex?: CloudEvidenceIndex,
+): Router {
   const router = Router();
   router.get('/evidence', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -137,12 +197,20 @@ export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceRepl
     if (!workspace.success || !query.success || (contextId !== undefined && !parsedContext?.success) || (req.query.storyId && req.query.episodeId)) throw new BusinessWriteError(400, 'طلب البحث عن الأدلة غير صالح.');
     if (workspace.data === 'newsroom' && req.query.episodeId || workspace.data === 'programmes' && req.query.storyId) throw new BusinessWriteError(400, 'معرّف السياق لا يطابق مساحة البحث.');
     const selectedId = parsedContext?.success ? parsedContext.data : undefined;
+    const activeScorer: EvidenceLocalScorer | undefined = scorer ?? (cloudIndex?.isAvailable()
+      ? (q, passages, signal) => cloudIndex.scoreFor(
+        () => currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true),
+        q,
+        passages,
+        signal,
+      )
+      : undefined);
     const read = () => db.transaction(() => {
       const auth = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
       if (!auth) throw new BusinessWriteError(404, 'التغطية غير متاحة.');
       const result = searchStudioEvidence(db, auth, workspace.data, selectedId, query.data, limit);
       const scope = { userId: auth.user.id, dbId: db.dbId };
-      const items = !scorer && replay && req.query.ranking === 'hybrid' && !result.partial
+      const items = !activeScorer && replay && req.query.ranking === 'hybrid' && !result.partial
         ? replayEvidenceRanking(replay, { ...scope, workspace: workspace.data }, query.data, result.items) : result.items;
       return { workspace: workspace.data, contextId: selectedId, scope, query: query.data,
         total: result.total, items, partial: result.partial };
@@ -150,10 +218,10 @@ export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceRepl
     let data = read();
     const requested = req.query.ranking === 'semantic' || req.query.ranking === 'hybrid' ? req.query.ranking : 'lexical';
     let applied = 'lexical';
-    if (scorer && requested !== 'lexical' && !data.partial) {
+    if (activeScorer && requested !== 'lexical' && !data.partial) {
       // Never hold an application transaction during inference. Discard scores if any authorized result changed.
       const closed = new AbortController();
-      const pending = rankLocalEvidence(scorer, data.query, data.items, closed.signal, requested);
+      const pending = rankLocalEvidence(activeScorer, data.query, data.items, closed.signal, requested);
       if (pending) {
         res.once('close', () => closed.abort());
         const ranked = await pending;
@@ -165,7 +233,7 @@ export function studioEvidenceRouter(db: NewsroomDatabase, replay?: EvidenceRepl
         } else data = current;
       }
     }
-    res.json({ data: scorer ? { ...data, ranking: { requested, applied } } : data });
+    res.json({ data: activeScorer ? { ...data, ranking: { requested, applied } } : data });
   });
   return router;
 }

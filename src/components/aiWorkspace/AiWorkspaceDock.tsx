@@ -25,6 +25,8 @@ import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
 import { WorkspaceTemplates } from "./WorkspaceTemplates";
+import { checkEditorialStyleCompliance } from "../../shared/editorialStyleCheck";
+import type { StylebookRules } from "../../shared/editorialStylebook";
 import { trapTab } from "../../shared/focus";
 import "./AiWorkspaceDock.css";
 
@@ -98,6 +100,10 @@ export interface AiWorkspaceDockProps {
 	) => Promise<AiWorkspaceThread | null>;
 	forking?: boolean;
 	sending?: boolean;
+	stylebook?: StylebookRules;
+	quickChecks?: React.ReactNode;
+	bridgePrompt?: { id: string; text: string } | null;
+	onBridgePromptApplied?: () => void;
 }
 const areas: { id: AiWorkspaceArea; label: string }[] = [
 	{ id: "chat", label: "محادثة عامة" },
@@ -169,7 +175,12 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		onForkMessage,
 		forking = false,
 		sending = false,
+		stylebook,
+		quickChecks,
+		bridgePrompt,
+		onBridgePromptApplied,
 	} = props;
+	const hasStyleRules = useMemo(() => !!stylebook && Object.values(stylebook).some(v => Array.isArray(v) ? v.length > 0 : v === true), [stylebook]);
 	const preferenceStorageScope = preferenceScope ?? dbScope;
 	const list = useAiWorkspaceThreads(
 		userId,
@@ -271,6 +282,20 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (!composerDraft && pending.text) list.setDraft(pending.text);
 		dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft")?.focus();
 	}, [canDraft, temporary, selectedThreadId, composerDraft, list.setDraft]);
+	const handledBridgeId = useRef<string | null>(null);
+	useEffect(() => {
+		if (!bridgePrompt || handledBridgeId.current === bridgePrompt.id) return;
+		if (sending || list.loading) return;
+		handledBridgeId.current = bridgePrompt.id;
+		if (canDraft) {
+			const next = (composerDraft ? composerDraft + "\n" : "") + bridgePrompt.text;
+			changeComposerDraft(next.slice(0, 12_000));
+			dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft")?.focus();
+			onBridgePromptApplied?.();
+		} else if (!selectedThreadId && !list.draftDirty && !temporary) {
+			void start(bridgePrompt.text).then(() => onBridgePromptApplied?.());
+		}
+	}, [bridgePrompt, sending, list.loading, canDraft, composerDraft, selectedThreadId, list.draftDirty, temporary, onBridgePromptApplied]);
 	useEffect(() => {
 		const previous = previousPresentation.current;
 		previousPresentation.current = presentation;
@@ -981,6 +1006,21 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 											{message.role === "assistant" && !message.streaming && !message.interrupted && orderedMessages[index - 1]?.role === "user" && (
                           <ClaimReview request={orderedMessages[index - 1].text} response={message.text} />
                         )}
+                        {message.role === "assistant" && !message.streaming && !message.interrupted && message.text && stylebook && hasStyleRules && (() => {
+                          const styleReport = checkEditorialStyleCompliance(message.text, stylebook);
+                          return styleReport.count > 0 ? (
+                            <details className="my-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs text-amber-900">
+                              <summary className="cursor-pointer font-semibold">تنبيهات الدليل الأسلوبي ({styleReport.count})</summary>
+                              <ul className="mt-1 list-disc space-y-0.5 ps-4">
+                                {styleReport.violations.slice(0, 4).map((v, vIdx) => (
+                                  <li key={vIdx}>{v.label}: «{v.term}»{v.replacement ? ` ← البديل المقترح: «${v.replacement}»` : ''}</li>
+                                ))}
+                              </ul>
+                            </details>
+                          ) : (
+                            <p className="mt-1 text-[11px] font-semibold text-emerald-700">✓ متوافق مع الدليل الأسلوبي</p>
+                          );
+                        })()}
                         {message.role === "assistant" && (
 												<>
 													<span className="aiw-sr-only" aria-live="polite">
@@ -1065,6 +1105,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								submit();
 							}}
 						>
+							{quickChecks}
 							{composerOptions && (
 								<div className="aiw-composer-options">{composerOptions}</div>
 							)}

@@ -9,6 +9,8 @@ import { AiMonetaryBudgetFields, AiTextTariffFields, type AiSpendSnapshot } from
 import { AiFinOpsFields } from './AiFinOpsFields';
 import type { AiFinOpsDashboard } from '../../shared/aiFinOps';
 
+type QualitySummary = { totals: { applied: number; edited: number; dismissed: number; acceptanceRate: number } };
+
 type Snapshot = {
   version: string; values: Preferences; saved: boolean; encryptionConfigured: boolean;
   spend?: AiSpendSnapshot; inheritedTextTariffs?: NonNullable<Preferences['textTariffs']>; finOps?: AiFinOpsDashboard;
@@ -46,12 +48,16 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
   const [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
   const [role, setRole] = useState('');
+  const [qualityMetrics, setQualityMetrics] = useState<QualitySummary | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setSnapshot(undefined); setDraft(undefined); setReview(false); setError('');
     void apiFetch<{ data: Snapshot }>(url, { signal: controller.signal }).then(({ data }) => {
       if (!controller.signal.aborted) { setSnapshot(data); setDraft(data.values); }
     }).catch(() => { if (!controller.signal.aborted) setError('تعذّر تحميل إعدادات خدمة الذكاء الاصطناعي.'); });
+    void apiFetch<{ success: boolean; data: QualitySummary }>('/api/v1/ai/quality-metrics', { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setQualityMetrics(data); })
+      .catch(() => { /* Quality metrics summary stays optional. */ });
     return () => controller.abort();
   }, [reload]);
   useEffect(() => {
@@ -122,7 +128,41 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
         {!snapshot.encryptionConfigured && <p role="status" className="rounded-lg border border-amber-300 p-3 text-sm text-amber-800">خزنة المفاتيح تحتاج مفتاح التشفير الدائم على الخادم. لا تُحفظ مفاتيح API بدون تشفير.</p>}
         <div id="ai-settings-providers" className="scroll-mt-24 space-y-3">
           <h3 className="text-sm font-bold text-slate-900">المزوّدون والنماذج</h3>
-          <button type="button" className={button} onClick={() => change({ ...draft, catalogEnabled: true, checks: { ...draft.checks, openai: true, gemini: true, openrouter: true }, meteringEnabled: true, reportsEnabled: true })}>تفعيل أدوات الإدارة والتقارير الموصى بها</button>
+          <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+            <p className="text-xs font-bold text-slate-900">أنماط التهيئة السريعة (تُطبّق على المسودة للمراجعة قبل الحفظ)</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={button + ' bg-white'} onClick={() => change({
+                ...draft,
+                generationEnabled: true,
+                catalogEnabled: true,
+                checks: { openai: true, gemini: true, openrouter: true, anthropic: true, deepseek: true },
+                meteringEnabled: true,
+                reportsEnabled: true,
+                defaultProvider: draft.defaultProvider && draft.defaultProvider !== 'ollama' ? draft.defaultProvider : 'openai',
+                fallbackProviders: ['gemini', 'openrouter'],
+                providerEnabled: { openai: true, gemini: true, openrouter: true, anthropic: true, deepseek: true, ollama: false, custom: false },
+              })}>الوضع السحابي الموصى به (حاليًا)</button>
+              <button type="button" className={button + ' bg-white'} onClick={() => change({
+                ...draft,
+                generationEnabled: true,
+                catalogEnabled: true,
+                checks: { openai: true, gemini: true, openrouter: true, anthropic: true, deepseek: true },
+                meteringEnabled: true,
+                reportsEnabled: true,
+                fallbackProviders: ['gemini', 'openrouter'],
+                providerEnabled: { openai: true, gemini: true, openrouter: true, anthropic: true, deepseek: true, ollama: true, custom: true },
+              })}>الوضع الهجين (سحابي + محلي)</button>
+              <button type="button" className={button + ' bg-white'} onClick={() => change({
+                ...draft,
+                generationEnabled: true,
+                meteringEnabled: true,
+                reportsEnabled: true,
+                defaultProvider: 'ollama',
+                fallbackProviders: [],
+                providerEnabled: { openai: false, gemini: false, openrouter: false, anthropic: false, deepseek: false, ollama: true, custom: true },
+              })}>الوضع المحلي (للمستقبل عبر Ollama)</button>
+            </div>
+          </div>
           <div className="grid gap-2 md:grid-cols-2">
             {toggles.map(([key, label]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold">
               <input type="checkbox" checked={draft[key]} disabled={key === 'reportsEnabled' && !draft.meteringEnabled}
@@ -139,6 +179,32 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
                 {aiServiceProviders.map(id => <option key={id} value={id}>{providers[id]}</option>)}
               </select>
             </label>
+            <div className="flex flex-col gap-1 text-sm font-bold">
+              <span>المزوّدون الاحتياطيون عند التعطّل (حتى 3)</span>
+              <div className="flex flex-wrap gap-1.5">
+                {draft.fallbackProviders.map((fb, idx) => (
+                  <span key={fb} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-semibold">
+                    {idx + 1}. {providers[fb]}
+                    <button type="button" className="text-rose-700 hover:underline" aria-label={'إزالة ' + providers[fb]}
+                      onClick={() => change({ ...draft, fallbackProviders: draft.fallbackProviders.filter(item => item !== fb) })}>×</button>
+                  </span>
+                ))}
+                {draft.fallbackProviders.length < 3 && (
+                  <select aria-label="إضافة مزوّد احتياطي" className={field + ' sm:w-48'} value="" onChange={event => {
+                    const nextProvider = event.target.value as Preferences['fallbackProviders'][number];
+                    if (nextProvider && !draft.fallbackProviders.includes(nextProvider)) {
+                      change({ ...draft, fallbackProviders: [...draft.fallbackProviders, nextProvider] });
+                    }
+                  }}>
+                    <option value="">+ إضافة مزوّد احتياطي</option>
+                    {aiHostedServiceProviders.filter(id => !draft.fallbackProviders.includes(id) && draft.providerEnabled[id]).map(id => (
+                      <option key={id} value={id}>{providers[id]}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <span className="text-xs font-normal text-slate-600">يُستخدم تلقائيًا فقط إذا تعذّر الاتصال بالمزوّد الأساسي (429/5xx/انقطاع) قبل بدء الرد.</span>
+            </div>
             {aiServiceProviders.map(id => <div key={id} className="min-w-0 space-y-1">
               <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
                 <input type="checkbox" checked={draft.providerEnabled[id]}
@@ -169,6 +235,17 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
           <AiTextTariffFields value={draft.textTariffs} inherited={snapshot.inheritedTextTariffs}
             onChange={textTariffs => change({ ...draft, textTariffs })} />
           <AiFinOpsFields value={draft.finOps} dashboard={snapshot.finOps} onChange={finOps => change({ ...draft, finOps })} />
+          {qualityMetrics && (qualityMetrics.totals.applied + qualityMetrics.totals.edited + qualityMetrics.totals.dismissed) > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700" aria-label="مؤشرات قبول مخرجات الذكاء الاصطناعي">
+              <strong className="block text-slate-900 mb-1">مؤشرات قبول المقترحات التحريرية</strong>
+              <div className="flex flex-wrap gap-3">
+                <span>نسبة القبول: <b>{qualityMetrics.totals.acceptanceRate}%</b></span>
+                <span>تطبيق مباشر: <b>{qualityMetrics.totals.applied}</b></span>
+                <span>مع تعديل: <b>{qualityMetrics.totals.edited}</b></span>
+                <span>مرفوض: <b>{qualityMetrics.totals.dismissed}</b></span>
+              </div>
+            </div>
+          )}
         </div>
         <div id="ai-settings-limits" className="scroll-mt-24 space-y-2 border-t border-slate-200 pt-4">
           <h3 className="text-sm font-bold">حصص الطلبات</h3>

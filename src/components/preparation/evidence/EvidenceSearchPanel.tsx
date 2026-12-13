@@ -16,6 +16,7 @@ export interface EvidenceSearchPanelProps {
   readOnly?: boolean;
   showArchive?: boolean;
   publishedOnly?: boolean;
+  allowWires?: boolean;
 }
 
 interface ArchiveImageHit { materialId: string; title: string; mediaKind?: string; canThumbnail?: boolean; contentType?: string }
@@ -23,7 +24,7 @@ interface ArchiveImageHit { materialId: string; title: string; mediaKind?: strin
 const kindLabel = { news: 'خبر مدار', wire: 'مادة مصدر', story: 'تغطية', episode: 'حلقة', program: 'برنامج' } as const;
 
 /** Local, permission-filtered search for newsroom/programme evidence. Parent owns persistence/insertion. */
-export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, selectedEvidence = [], onSelectionChange, onSelect, onOpen, entry, readOnly = false, showArchive = true, publishedOnly = false }: EvidenceSearchPanelProps) {
+export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, selectedEvidence = [], onSelectionChange, onSelect, onOpen, entry, readOnly = false, showArchive = true, publishedOnly = false, allowWires = false }: EvidenceSearchPanelProps) {
   const queryId = useId();
   const [query, setQuery] = useState('');
   const [data, setData] = useState<StudioEvidenceSearch | null>(null);
@@ -116,8 +117,8 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
         onChange={event => setRanking(event.target.value as StudioEvidenceOrder)}
         className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
         <option value="lexical">ترتيب نصّي</option>
-        <option value="semantic">حسب المعنى محليًا</option>
-        <option value="hybrid">النص والمعنى محليًا</option>
+        <option value="semantic">حسب المعنى</option>
+        <option value="hybrid">النص والمعنى</option>
       </select>}
       <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">{busy ? 'جارٍ البحث…' : 'بحث'}</button>
     </form>
@@ -156,7 +157,9 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
       <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
         {data.items.map(item => {
           const checked = chips.some(selected => selected.kind === item.kind && selected.id === item.id);
-          const attachable = publishedOnly ? item.kind === 'news' && !!item.publishedExcerpt : item.canAttach !== false;
+          const attachable = publishedOnly
+            ? (item.kind === 'news' && !!item.publishedExcerpt) || (allowWires && item.kind === 'wire' && item.canAttach !== false)
+            : item.canAttach !== false;
           return <li key={`${item.kind}:${item.id}`} className={`flex min-h-14 min-w-0 items-start gap-2 p-3${checked ? " bg-blue-50" : ""}`}>
             {!readOnly && <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-blue-100 focus-within:outline-2 focus-within:outline-blue-600 has-disabled:cursor-not-allowed">
               <input type="checkbox" aria-label={`اختيار ${kindLabel[item.kind]}: ${item.title}`} checked={checked} disabled={!attachable}
@@ -169,7 +172,7 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
               <p className="mt-1 text-xs text-slate-600">{kindLabel[item.kind]}{item.source ? ` · ${item.source}` : ''}{item.eventDate ? ` · حدث: ${item.eventDate}` : ''}{item.publishedAt ? ` · نشر: ${item.publishedAt}` : ''}{item.retrievedAt ? ` · جلب: ${item.retrievedAt}` : ''}</p>
               {item.excerpt ? <p dir="auto" className="mt-1 wrap-anywhere text-xs leading-5 text-slate-700">{item.excerpt}</p>
                 : item.kind === 'wire' && <p className="mt-1 text-xs text-slate-600">وصل العنوان دون نص من المصدر.</p>}
-              {!readOnly && !attachable && <p className="mt-1 text-xs text-amber-800">{publishedOnly && item.kind === 'wire' ? 'للمعاينة فقط. يمكن إرفاق مقتطف من خبر منشور بعد مراجعته.' : publishedOnly ? 'تتاح الإضافة من الأخبار المنشورة المتاحة للحساب.' : item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
+              {!readOnly && !attachable && <p className="mt-1 text-xs text-amber-800">{publishedOnly && item.kind === 'wire' && !allowWires ? 'للمعاينة فقط. يمكن إرفاق مقتطف من خبر منشور بعد مراجعته.' : publishedOnly && item.kind !== 'wire' ? 'تتاح الإضافة من الأخبار المنشورة المتاحة للحساب.' : item.attachReason || 'لا يمكن استخدام هذه المادة في سياق المساعد.'}</p>}
             </div>
           </li>;
         })}
