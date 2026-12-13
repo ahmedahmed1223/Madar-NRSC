@@ -3,6 +3,7 @@ import { Router, type Request, type RequestHandler } from "express";
 import type { NewsroomDatabase } from "./db";
 import { requireAuth, type AuthContext } from "./auth";
 import { newId } from "../shared/ids";
+import { recordAuditEntry } from "./businessAudit";
 import { writeNotification } from "./notifications";
 import {
 	announcementCanRead,
@@ -216,6 +217,7 @@ export function announcementsRouter(
 				db.positionBounds("announcements").min - 1,
 				auth.user.id,
 			);
+			recordAuditEntry(db, auth.user, "ANNOUNCEMENT_PUBLISH", "ANNOUNCEMENT", id, "INFO", `نشر تعميم إداري: ${announcement.title}`, req.ip);
 			for (const user of recipients) {
 				const idForUser =
 					"announcement-" +
@@ -326,8 +328,10 @@ export function announcementsRouter(
 				? row.d.archivedAt || new Date().toISOString()
 				: undefined;
 			const updated = { ...row.d, archivedAt };
-			if (row.d.archivedAt !== archivedAt)
+			if (row.d.archivedAt !== archivedAt) {
 				db.writeRow("announcements", row.id, updated, row.p, auth.user.id);
+				recordAuditEntry(db, auth.user, archive ? "ANNOUNCEMENT_ARCHIVE" : "ANNOUNCEMENT_UNARCHIVE", "ANNOUNCEMENT", row.id, "INFO", `${archive ? "أرشفة" : "إلغاء أرشفة"} تعميم: ${row.d.title}`, req.ip);
+			}
 			return { row: updated };
 		}, true),
 	);

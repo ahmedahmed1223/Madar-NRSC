@@ -439,12 +439,12 @@ body.dnd-dragging * {
 }
 
 /* Keep the station accent on page titles without a second dark banner above every list. */
-#app-main h1:not(.no-strap),
+#app-main h1:not(.no-strap):not(.strap),
 h1.form-page-title {
   font-size: 1.25rem;
   letter-spacing: 0;
 }
-#app-main h1:not(.no-strap) {
+#app-main h1:not(.no-strap):not(.strap) {
   color: var(--color-slate-900);
   line-height: 1.55;
   font-weight: 700;
@@ -452,7 +452,7 @@ h1.form-page-title {
   box-shadow: inset -0.25rem 0 0 var(--color-blue-600);
   overflow-wrap: anywhere;
 }
-#app-main h1:not(.no-strap):dir(ltr) {
+#app-main h1:not(.no-strap):not(.strap):dir(ltr) {
   box-shadow: inset 0.25rem 0 0 var(--color-blue-600);
 }
 .strap {
@@ -468,19 +468,29 @@ h1.form-page-title {
   line-height: 1.85;
   font-weight: 700;
 }
-#app-main h1:not(.no-strap) svg,
+.strap:dir(ltr) {
+  box-shadow: inset 0.375rem 0 0 var(--color-blue-500);
+}
 .strap svg {
   display: inline-block;
   vertical-align: -0.15em;
   color: var(--color-blue-300);
   margin-inline-end: 0.4em;
 }
-:root.dark .strap {
-  box-shadow: inset -0.375rem 0 0 var(--color-blue-600);
-}
-#app-main h1:not(.no-strap) svg,
-:root.dark .strap svg {
+#app-main h1:not(.no-strap):not(.strap) svg {
+  display: inline-block;
+  vertical-align: -0.15em;
   color: var(--color-blue-600);
+  margin-inline-end: 0.4em;
+}
+:root.dark .strap {
+  box-shadow: inset -0.375rem 0 0 var(--color-blue-300);
+}
+:root.dark .strap:dir(ltr) {
+  box-shadow: inset 0.375rem 0 0 var(--color-blue-300);
+}
+:root.dark .strap svg {
+  color: var(--color-blue-200);
 }
 @media print {
   /* On paper the strap is plain bold text, and the page is white whatever the theme. */
@@ -583,6 +593,9 @@ details[open] > summary.flex::after {
 .nav-item-active {
   background: oklch(100% 0 0 / 0.09);
   box-shadow: inset -0.25rem 0 0 var(--color-blue-400);
+}
+.nav-item-active:dir(ltr) {
+  box-shadow: inset 0.25rem 0 0 var(--color-blue-400);
 }
 
 /* Interactive tour: the screen dims except a window around the control being explained. */

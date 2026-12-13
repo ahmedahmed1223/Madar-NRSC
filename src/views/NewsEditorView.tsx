@@ -1846,7 +1846,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         }}
       />
       {requestNotice && (
-        <div role="status" className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl bg-emerald-700 text-white text-xs font-bold shadow-lg">
+        <div role="status" className="fixed bottom-20 sm:bottom-6 start-6 z-50 px-4 py-3 rounded-xl bg-emerald-700 text-white text-xs font-bold shadow-lg">
           {requestNotice}
         </div>
       )}

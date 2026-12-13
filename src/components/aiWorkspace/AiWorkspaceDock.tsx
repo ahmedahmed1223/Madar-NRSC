@@ -25,6 +25,7 @@ import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
 import { WorkspaceTemplates } from "./WorkspaceTemplates";
+import { trapTab } from "../../shared/focus";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
@@ -194,6 +195,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	} | null>(null);
 	const [launcherAnnouncement, setLauncherAnnouncement] = useState("");
 	const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+	const [isMobileViewport, setIsMobileViewport] = useState(false);
 	const [ephemeralDraft, setEphemeralDraft] = useState("");
 	const [copyAnnouncement, setCopyAnnouncement] = useState("");
 	const [voiceOpen, setVoiceOpen] = useState(false);
@@ -224,8 +226,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const title = selected?.title ?? "محادثة جديدة";
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
+	const isModalDialog = presentation === "full" || (isMobileViewport && presentation !== "quick");
 	const canDraft = areaAvailable && (temporary || Boolean(
-		selected && list.draftThreadId === selected.id && !list.draftLoading && selected.state !== 'archived',
+		selected && list.draftThreadId === selected.id && !list.draftLoading && !list.draftFailed && selected.state !== 'archived',
 	));
 	const changeComposerDraft = (text: string) => {
 		if (temporary) setEphemeralDraft(text);
@@ -254,6 +257,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		} finally { starting.current = false; }
 	};
 	useEffect(() => {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const media = window.matchMedia("(max-width: 760px)");
+		const syncViewport = () => setIsMobileViewport(media.matches);
+		syncViewport();
+		media.addEventListener("change", syncViewport);
+		return () => media.removeEventListener("change", syncViewport);
+	}, []);
+	useEffect(() => {
 		const pending = pendingPrompt.current;
 		if (!pending || !canDraft || temporary || pending.id !== selectedThreadId) return;
 		pendingPrompt.current = null;
@@ -264,11 +275,15 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const previous = previousPresentation.current;
 		previousPresentation.current = presentation;
 		if (isBroadcastScreen || isHidden) return;
-		if (presentation !== "quick")
+		if (presentation !== "quick") {
 			closeButtonRef.current?.focus({ preventScroll: true });
-		else if (previous !== "quick")
+			if (previous === "quick" && !temporary && selectedThreadId) {
+				void list.checkDraft();
+			}
+		} else if (previous !== "quick") {
 			launcherRef.current?.focus({ preventScroll: true });
-	}, [presentation, isBroadcastScreen, isHidden]);
+		}
+	}, [presentation, isBroadcastScreen, isHidden, temporary, selectedThreadId, list.checkDraft]);
 	useEffect(() => {
 		try {
 			const saved = JSON.parse(
@@ -432,22 +447,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			onHide();
 			return;
 		}
-		if (presentation !== "full" || event.key !== "Tab") return;
-		const focusable = dockRef.current?.querySelectorAll<HTMLElement>(
-			'a[href],button:not(:disabled),input:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])',
-		);
-		if (!focusable?.length) return;
-		const visible = Array.from(focusable).filter(
-			(node) => node.offsetParent !== null,
-		);
-		const first = visible[0];
-		const last = visible.at(-1);
-		if (event.shiftKey && document.activeElement === first) {
-			event.preventDefault();
-			last?.focus();
-		} else if (!event.shiftKey && document.activeElement === last) {
-			event.preventDefault();
-			first?.focus();
+		if (isModalDialog && event.key === "Tab" && dockRef.current) {
+			trapTab(event.nativeEvent, dockRef.current);
 		}
 	};
 	useEffect(() => {
@@ -495,7 +496,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		}
 	};
 	const chooseThread = (thread: AiWorkspaceThread | null) => {
-		if (window.matchMedia("(max-width: 760px)").matches) setMobileHistoryOpen(false);
+		if (isMobileViewport || (typeof window !== "undefined" && (dockRef.current?.clientWidth ?? window.innerWidth) <= 560)) {
+			setMobileHistoryOpen(false);
+		}
 		setPendingFork(null);
 		if (thread?.id === selectedThreadId) return;
 		if (list.draftDirty) {
@@ -649,8 +652,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				dir="rtl"
 				style={{ "--aiw-width": `${width}px` } as React.CSSProperties}
 				aria-label="مساحة مساعد مدار"
-				role={presentation === "full" ? "dialog" : undefined}
-				aria-modal={presentation === "full" ? true : undefined}
+				role={isModalDialog ? "dialog" : undefined}
+				aria-modal={isModalDialog ? true : undefined}
 				tabIndex={-1}
 				onKeyDown={handleDockKeyDown}
 			>

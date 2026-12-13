@@ -174,3 +174,50 @@ it('supports a named recipient without a roster and projects current card work o
     server.db.writeRow('users', userId, user.d, user.p, null);
   }
 });
+
+it('isolates non-roster managers across unlinked stations for reading and reminders', async () => {
+  const isolated = await createTestServer();
+  try {
+    const settings = isolated.db.getRow('settings', 'singleton')!;
+    isolated.db.writeRow('settings', settings.id, {
+      ...settings.d,
+      stations: [{ id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] }],
+    }, settings.p, null);
+    const editorUser = isolated.db.listCollection('users').find(r => r.d.email === 'editor@akhbar.tv')!;
+    const producerUser = isolated.db.listCollection('users').find(r => r.d.email === 'producer@akhbar.tv')!;
+    const journalistUser = isolated.db.listCollection('users').find(r => r.d.email === 'journalist@akhbar.tv')!;
+    isolated.db.writeRow('users', editorUser.id, { ...editorUser.d, stationId: 'beirut', departmentId: 'newsroom' }, editorUser.p, null);
+    isolated.db.writeRow('users', producerUser.id, {
+      ...producerUser.d,
+      stationId: 'gaza',
+      departmentId: 'production',
+      customPermissions: ['handover.view', 'handover.manage'],
+    }, producerUser.p, null);
+    isolated.db.writeRow('users', journalistUser.id, {
+      ...journalistUser.d,
+      stationId: 'gaza',
+      departmentId: 'newsroom',
+      customPermissions: ['handover.view', 'handover.manage'],
+    }, journalistUser.p, null);
+
+    const beirutAuthor = await loginAgent(isolated.app, 'editor@akhbar.tv');
+    const gazaCrossDeptManager = await loginAgent(isolated.app, 'producer@akhbar.tv');
+    const gazaSameDeptManager = await loginAgent(isolated.app, 'journalist@akhbar.tv');
+    const created = await post(beirutAuthor, '', draft('station-iso-1'));
+    expect(created.status).toBe(200);
+    await post(beirutAuthor, '/station-iso-1/publish', { baseV: created.body.row.v }).expect(200);
+
+    expect((await beirutAuthor.get('/api/v1/shift-handovers/station-iso-1')).status).toBe(200);
+    expect((await gazaCrossDeptManager.get('/api/v1/shift-handovers/station-iso-1')).status).toBe(404);
+    expect((await post(gazaCrossDeptManager, '/station-iso-1/remind', {})).status).toBe(404);
+    expect((await gazaCrossDeptManager.get('/api/v1/shift-handovers')).body.rows.some((r: { id: string }) => r.id === 'station-iso-1')).toBe(false);
+
+    const sameDeptRead = await gazaSameDeptManager.get('/api/v1/shift-handovers/station-iso-1');
+    expect(sameDeptRead.status).toBe(200);
+    expect(sameDeptRead.body.row.canRemind).toBe(false);
+    expect(sameDeptRead.body.row.lastReminderAt).toBeUndefined();
+    expect((await post(gazaSameDeptManager, '/station-iso-1/remind', {})).status).toBe(403);
+  } finally {
+    isolated.close();
+  }
+});

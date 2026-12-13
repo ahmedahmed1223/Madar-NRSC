@@ -32,8 +32,9 @@ src/
 ├── server/
 │   ├── config.ts         قراءة متغيرات البيئة والتحقق منها (zod)
 │   ├── db.ts             طبقة قاعدة البيانات الموحّدة (SQLite WAL + PostgreSQL) والاستعلامات المفهرسة
-│   ├── dbMigrations.ts   ترحيلات SQLite (حتى v16) وفهارس التعبيرات الجزئية
-│   ├── postgres/         محرك PostgreSQL: الاتصال، الترحيلات (schema.ts حتى v11)، وفهارس pg_trgm
+│   ├── dbMigrations.ts   ترحيلات SQLite (حتى v23) وفهارس التعبيرات الجزئية
+│   ├── postgres/         محرك PostgreSQL 19: الاتصال، الترحيلات (schema.ts حتى v15)، عامل الأعمال المستقل (businessWorker.ts)، وفهارس pg_trgm
+│   ├── durableJobs.ts    طابور الأعمال المجدولة على PostgreSQL عبر BullMQ
 │   ├── auth.ts           scrypt، رموز الجلسات، middleware، CSRF
 │   ├── policy.ts         قواعد الصلاحيات لكل مجموعة بيانات (تُطبق على الخادم)
 │   ├── sync.ts           تطبيق عمليات الكتابة، التحكم التفاؤلي بالتزامن، بث التغييرات
@@ -42,7 +43,7 @@ src/
 │   ├── archiveSearch.ts  بحث الأرشيف العربي وترتيب النتائج (FTS5 / pg_trgm)
 │   ├── seed.ts           البيانات المرجعية، البيانات التجريبية (اختيارية)، إنشاء المدير الأول
 │   ├── app.ts            مسارات Express، بث SSE المجمّع، ترويسات الأمان ومعالجة الأخطاء
-│   ├── ai.ts             المساعد التحريري عبر Gemini (مخرجات منقّاة)
+│   ├── ai.ts             المساعد التحريري متعدد المزودين (Gemini / OpenAI / OpenRouter / Anthropic / DeepSeek / Ollama المحلي / Custom) مع الخزنة المشفرة والـ FinOps ومركز حوكمة الاستوديو (`aiStudioGovernanceRouter.ts`, `aiWorkspace/`)
 │   ├── cards.ts          بطاقات الإنتاج: ما يختمه الخادم ومن يُبلَّغ بالتغيير
 │   ├── mos.ts            تصدير MOS XML للرانداون
 │   ├── totp.ts           التحقق بخطوتين (RFC 6238)
@@ -261,3 +262,10 @@ tests/                    اختبارات Vitest (منطق مشترك، API، �
   - تصفية `/api/v1/data/workload-summary` على الخادم وفق `workload.view_all` / `workload.view` / `workload.view_department`، وتقييد تقارير وأرشفة التعاميم بالناشر أو `system.settings`.
   - تفعيل الفهرس الجزئي `idx_entities_deleted_at` (`IS NOT NULL`)، وإزالة `N+1` في `shiftHandovers` و`findOrphanUploads`، وتوحيد استعلامات PostgreSQL على `JSONB` أصيل مع `SET LOCAL statement_timeout = 0` أثناء الترحيلات وعزل `REPEATABLE READ` في `searchNewsArchiveAsync`.
   - تحويل دوال القراءة في العميل إلى `getSnapshot`، وتأخير حفظ المسودات المحلية، وتجميع أيقونات `lucide-react` لتقليص الحزم الصغيرة من 201 إلى 141 حزمة.
+
+## تحديثات البنية 6.0–7.11.1
+
+- **عامل الأعمال الخلفي وطابور BullMQ (`PostgresBusinessDispatcher`، `dist-server/business-worker.cjs`، `durableJobs.ts`):** تعمل طفرات الأعمال المجدولة وطلبات المزامنة في PostgreSQL 19 عبر عامل مستقل منفصل الحزمة وطابور مهام دائم على PostgreSQL عبر `BullMQ` (مع سقوط تلقائي للمجدول المحلي في SQLite).
+- **المساحة الذكية ومتعدد المزودين والخزنة والـ FinOps (`src/server/aiWorkspace/`، `aiCredentialVault.ts`، `aiMonetaryBudget.ts`):** دعم 7 مزودين (OpenAI وGemini وOpenRouter وAnthropic وDeepSeek وOllama المحلي وCustom) عبر بوابة إرسال مغلقة (`createAiDispatchGate`)، وحفظ مفاتيح المزودين داخل خزنة مشفرة (`AES-256-GCM`)، ومحاسبة مالية وطلبات غير قابلة للتعديل (`ai_usage_attempt_facts` + `ai_monetary_budget_v1`) مع تحرير الحجوزات عند فشل ما قبل الإرسال.
+- **مركز حوكمة وجودة الاستوديو ومقارنة الأدلة (`aiStudioGovernanceRouter.ts`، `studioEvidenceRouter.ts`):** نشر واسترجاع التعليمات التحريرية والأمثلة بالرقابة المزدوجة المربوطة بالمحطة والقسم ووحدة `editorialAi` / `programmeAi`.
+- **غرفة المراقبة، الهواء دون اتصال وأرشيف مَشهد (`MonitorRoom`، `offline-air.html` / `offlineAirSessions.ts`، `mediaDbArchiveRouter.ts`):** حزم بث موقعة رقمياً لاستمرار العمل دون اتصال واستيراد سجل التشغيل مع تدقيق المعاملة، وتكامل البحث وتشغيل المقتطفات المفهرسة من مَشهد.

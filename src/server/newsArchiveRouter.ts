@@ -106,22 +106,24 @@ export function newsArchiveRouter(
 		(req, res) => {
 			denyAssignedOnlyScope(req.auth!);
 			const id = String(req.params.id);
-			const row = db.getRow("news", id);
-			if (
-				!row ||
-				row.d?.deletedAt ||
-				!moduleAllowed(req.auth!, "news", row.d.stationId)
-			)
-				throw error(404, "الخبر غير موجود في الأرشيف");
-			const now = new Date().toISOString();
-			db.writeRow(
-				"news",
-				id,
-				{ ...row.d, updatedAt: now },
-				row.p,
-				req.auth!.user.id,
-			);
-			onReactivate(req.auth!.user, id, row.d.title, req.ip);
+			db.transaction(() => {
+				const row = db.getRow("news", id);
+				if (
+					!row ||
+					row.d?.deletedAt ||
+					!moduleAllowed(req.auth!, "news", row.d.stationId)
+				)
+					throw error(404, "الخبر غير موجود في الأرشيف");
+				const now = new Date().toISOString();
+				db.writeRow(
+					"news",
+					id,
+					{ ...row.d, updatedAt: now },
+					row.p,
+					req.auth!.user.id,
+				);
+				onReactivate(req.auth!.user, id, row.d.title, req.ip);
+			});
 			res.json({ success: true });
 		},
 	);

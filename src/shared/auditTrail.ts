@@ -50,7 +50,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   BULLETIN_IMPORT: 'استيراد إعداد نشرة',
   OFFLINE_AIR_IMPORT: 'استيراد سجل بث دون اتصال',
   TASK_UPDATE: 'تعديل بيانات مهمة',
-  WORK_LOG_CREATE: 'توثيق إنجاز',
+  NEWS_CORRECTION: 'تسجيل تصحيح خبر',
+  ANNOUNCEMENT_PUBLISH: 'نشر تعميم إداري', ANNOUNCEMENT_ARCHIVE: 'أرشفة تعميم إداري', ANNOUNCEMENT_UNARCHIVE: 'إلغاء أرشفة تعميم',
+  SHIFT_HANDOVER_PUBLISH: 'نشر تسليم مناوبة', SHIFT_HANDOVER_DELETE: 'حذف مسودة تسليم مناوبة',
+  WORK_LOG_CREATE: 'توثيق إنجاز', WORK_LOG_DELETE: 'حذف بند إنجاز',
   WORK_LOG_SUMMARY_ACCEPTED: 'استخدام ملخص الإنجاز', WORK_LOG_SUMMARY_EDITED: 'استخدام ملخص الإنجاز بعد تعديله',
   WORK_LOG_SUMMARY_REJECTED: 'رفض ملخص الإنجاز',
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
@@ -60,6 +63,20 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
   INTAKE_LINK_ISSUED: 'إنشاء رابط استلام خارجي', INTAKE_UPLOAD_RECEIVED: 'استلام ملف خارجي',
   GUEST_CHECK_LINK_ISSUED: 'إنشاء رابط فحص الضيف', GUEST_CHECK_RECEIVED: 'استلام نتيجة فحص الضيف',
+  AI_STUDIO_PROMPT_DRAFT_SAVED: 'حفظ مسودة تعليمة تحريرية',
+  AI_STUDIO_PROMPT_PUBLISHED: 'اعتماد ونشر تعليمة تحريرية',
+  AI_STUDIO_PROMPT_REJECTED: 'رفض مسودة تعليمة تحريرية',
+  AI_STUDIO_PROMPT_REVERTED: 'استرجاع تعليمة تحريرية',
+  AI_STUDIO_EXEMPLAR_SUBMITTED: 'إيداع مثال تحريري للمراجعة',
+  AI_STUDIO_EXEMPLAR_REVIEWED: 'مراجعة مثال تحريري',
+  AI_STUDIO_QUALITY_REVIEWED: 'تقييم جودة مخرجات الاستوديو',
+  AI_WORKSPACE_DISCLOSURE: 'مراجعة وإرسال طلب نموذج ذكي',
+  AI_WORKSPACE_PROJECT_REFERENCE_ADDED: 'إضافة مرجع لمشروع ذكي',
+  AI_WORKSPACE_PROJECT_REFERENCE_UPDATED: 'تحديث ملاحظة مرجع مشروع',
+  AI_WORKSPACE_PROJECT_REFERENCE_REMOVED: 'إزالة مرجع من مشروع ذكي',
+  AI_WORKSPACE_SHARED_MEMORY_ADDED: 'إضافة ذاكرة نطاق ذكية',
+  AI_WORKSPACE_SHARED_MEMORY_UPDATED: 'تحديث ذاكرة نطاق ذكية',
+  AI_WORKSPACE_SHARED_MEMORY_REMOVED: 'حذف ذاكرة نطاق ذكية',
 };
 export const auditActionName = (action: string) => AUDIT_ACTION_LABELS[action] || action;
 
@@ -81,13 +98,13 @@ export function auditCategory(action: string, entity: string): AuditCategory {
   if (/^(STORAGE_|ARCHIVE_|MEDIA_)/.test(action) || ['MEDIA', 'STORAGE'].includes(target)) return 'storage';
   if (['AUTH', 'USER', 'ROLE', 'DEPARTMENT'].includes(target) ||
       /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
-  if (action.startsWith('CG_WORK_')) return 'work';
-  if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST'].includes(target) ||
-      /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
-  if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE'].includes(target) ||
+  if (action.startsWith('CG_WORK_') || action.startsWith('SHIFT_HANDOVER_')) return 'work';
+  if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST', 'ANNOUNCEMENT', 'AI_STUDIO_PROMPT', 'AI_STUDIO_EXEMPLAR', 'AI_STUDIO_QUALITY_REVIEW'].includes(target) ||
+      /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR|ANNOUNCEMENT_|AI_STUDIO_)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
+  if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE', 'SHIFT_HANDOVER'].includes(target) ||
       /^(WORK_LOG_|TASK_|REQUEST_)/.test(action)) return 'work';
-  if (['SETTINGS', 'SYSTEM', 'BACKUP', 'DATABASE', 'STATION'].includes(target) ||
-      /^(DB_|BACKUP_|DEMO_|APP_UPDATE_|MONITOR_ROOM_)/.test(action)) return 'system';
+  if (['SETTINGS', 'SYSTEM', 'BACKUP', 'DATABASE', 'STATION', 'AI_WORKSPACE_PROJECT', 'AI_WORKSPACE_MEMORY', 'AIWORKSPACE'].includes(target) ||
+      /^(DB_|BACKUP_|DEMO_|APP_UPDATE_|MONITOR_ROOM_|AI_WORKSPACE_)/.test(action)) return 'system';
   return 'other';
 }
 

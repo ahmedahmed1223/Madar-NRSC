@@ -696,7 +696,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 void runBulkAction('ARCHIVE');
               }}
               disabled={bulkSubmitting}
-              className="min-h-11 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg font-semibold disabled:opacity-50"
+              className="min-h-11 px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded-lg font-semibold disabled:opacity-50"
             >
               أرشفة المحدد
             </button>
@@ -707,7 +707,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   void runBulkAction('DELETE');
                 }}
                 disabled={bulkSubmitting}
-                className="min-h-11 px-3 py-1.5 bg-red-600 hover:bg-red-700 rounded-lg font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 py-1.5 bg-red-600 text-white hover:bg-red-700 rounded-lg font-semibold disabled:opacity-50"
               >
                 حذف المحدد
               </button>

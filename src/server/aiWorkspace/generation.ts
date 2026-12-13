@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { aiWorkspaceThreadId } from '../../shared/aiWorkspace';
 import { aiWorkspaceGenerationRequest, type AiWorkspaceGenerationEvent } from '../../shared/aiWorkspaceGeneration';
@@ -45,6 +45,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   transport?: typeof createLocalChatAdapter;
   cloudDisabled?: () => boolean;
   remoteTransport?: typeof streamWorkspaceProvider;
+  rateLimiter?: RequestHandler;
 } = {}) {
   const router = Router();
   const makeAdapter = options.transport ?? createLocalChatAdapter;
@@ -121,7 +122,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if ((!capabilities.history && (temporaryHistory.length || disclosure?.includeHistory)) ||
           (!capabilities.personalMemory && useMemory) || (!capabilities.sharedMemory && useSharedMemory) ||
           (!capabilities.projectMemory && useProjectMemory) || (!capabilities.evidence && references.length) ||
-          (!capabilities.agents && agentId) || (!capabilities.editorialInstructions && editorialDomain)) {
+          (!capabilities.agents && agentId) || (!capabilities.editorialInstructions && editorialDomain) ||
+          (editorialDomain && !actor.moduleAllowsNewWork?.(editorialDomain === 'news' ? 'editorialAi' : 'programmeAi'))) {
         throw new BusinessWriteError(403, 'عطّلت الإدارة إحدى القدرات المختارة. حدّث المحادثة وراجع خيارات الإرسال.', 'AI_WORKSPACE_CAPABILITY_DISABLED');
       }
       if (threadId) requireActiveWorkspaceThread(db, scope, threadId, true);
@@ -256,7 +258,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         try {
           const append = (text: string) => {
             if (controller.signal.aborted) throw new CopilotConnectorError('delivery-unknown');
-            if (Date.now() - lastAccessCheck > 1000) {
+            if (Date.now() - lastAccessCheck > 3000) {
               beforeChat();
               lastAccessCheck = Date.now();
             }
@@ -279,10 +281,11 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
                   model, provider, messages, customOrigin: config.custom.origin, signal: controller.signal,
                   onText: append, observe: usage => start.attempt.accounting?.observe(usage),
                 }, secret);
-              });
+              }, start.attempt.accounting?.markDispatched);
             completed = !controller.signal.aborted;
           } else if (adapter) {
             if (useProjectMemory || start.stageLease) beforeChat();
+            start.attempt.accounting?.markDispatched();
             for await (const event of adapter.stream({ model, messages: start.context.messages, signal: controller.signal, beforeChat })) {
               if (controller.signal.aborted) throw new CopilotConnectorError('delivery-unknown');
               if (event.type === 'delta') append(event.text);
@@ -324,10 +327,11 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     }
   }
 
-  router.post('/threads/:id/review', generate);
-  router.post('/temporary/review', generate);
-  router.post('/threads/:id/generate', generate);
-  router.post('/agent-runs/:stageId/generate', generate);
-  router.post('/temporary/generate', generate);
+  const limit = options.rateLimiter ? [options.rateLimiter] : [];
+  router.post('/threads/:id/review', ...limit, generate);
+  router.post('/temporary/review', ...limit, generate);
+  router.post('/threads/:id/generate', ...limit, generate);
+  router.post('/agent-runs/:stageId/generate', ...limit, generate);
+  router.post('/temporary/generate', ...limit, generate);
   return router;
 }

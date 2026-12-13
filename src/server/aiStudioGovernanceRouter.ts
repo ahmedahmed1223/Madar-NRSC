@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
+import { moduleAllowed } from './moduleAccess';
 import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
 import { promptDraftSchema, exemplarSchema, exemplarReviewSchema, qualityReviewSchema, redactEditorialExcerpt,
@@ -44,12 +45,21 @@ const readStore = (raw: string | null): Store => {
   }
   return { ...parsed, reviews } as Store;
 };
-const canManage = (auth: AuthContext, domain: 'news'|'programmes') => domain === 'news'
+const domainModuleAllowed = (auth: AuthContext, domain: 'news'|'programmes') =>
+  moduleAllowed(auth, domain === 'news' ? 'editorialAi' : 'programmeAi', auth.user.stationId);
+const canManage = (auth: AuthContext, domain: 'news'|'programmes') => domainModuleAllowed(auth, domain) && (domain === 'news'
   ? auth.can('news.edit_any') || auth.can('news.edit_own') || auth.can('news.create')
-  : auth.can('programs.manage') || auth.can('episodes.edit');
-const canReview = (auth: AuthContext, domain: 'news'|'programmes') => domain === 'news'
+  : auth.can('programs.manage') || auth.can('episodes.edit'));
+const canReview = (auth: AuthContext, domain: 'news'|'programmes') => domainModuleAllowed(auth, domain) && (domain === 'news'
   ? auth.can('news.review') || auth.can('news.approve')
-  : auth.can('programs.manage');
+  : auth.can('programs.manage'));
+const prunePromptHistory = (prompt: PromptRecord) => {
+  while (prompt.versions.length >= MAX_VERSIONS_PER_PROMPT) {
+    const idx = prompt.versions.findIndex(v => v.number !== prompt.activeVersion && (v.status === 'rejected' || v.status === 'superseded'));
+    if (idx < 0) break;
+    prompt.versions.splice(idx, 1);
+  }
+};
 
 /**
  * Resolve the active, published newsroom instructions immediately before an assistant call.
@@ -102,7 +112,10 @@ function visibleStore(store: Store, actor: AuthContext) {
     })),
     canEdit: canManage(actor, p.domain),
   }));
-  const exemplars = store.exemplars.filter(e => { const scope = actorScope(actor, e.domain); return !!scope && sameScope(e.scope, scope); })
+  const exemplars = store.exemplars.filter(e => {
+    const scope = actorScope(actor, e.domain);
+    return !!scope && sameScope(e.scope, scope) && (canManage(actor, e.domain) || canReview(actor, e.domain));
+  })
     .filter(e => e.status === 'approved' || e.submittedBy === actor.user.id || canReview(actor, e.domain))
     .map(({ sourceRef: _sourceRef, submittedBy: _submittedBy, reviewedBy: _reviewedBy, reviewNote: _reviewNote, ...e }) => ({
       ...e, title: redactEditorialExcerpt(e.title).slice(0, 120), rationale: redactEditorialExcerpt(e.rationale).slice(0, 800),
@@ -189,10 +202,12 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
             if (store.prompts.length >= MAX_PROMPTS) return { kind: 'capacity' as const };
             prompt = { key, title, domain, scope, revision: 0, versions: [], activeVersion: null, changedAt: now }; store.prompts.push(prompt);
           }
+          prunePromptHistory(prompt);
           if (prompt.versions.length >= MAX_VERSIONS_PER_PROMPT) return { kind: 'capacity' as const };
           const number = (prompt.versions.at(-1)?.number ?? 0) + 1;
           prompt.versions.push({ number, title, body: contentSafe(body), status: 'draft', createdAt: now, createdBy: actor.user.id });
-          prompt.title = title; prompt.revision++; prompt.changedAt = now; store.revision++;
+          if (prompt.activeVersion === null) prompt.title = title;
+          prompt.revision++; prompt.changedAt = now; store.revision++;
           recordAuditEntry(db, actor.user, 'AI_STUDIO_PROMPT_DRAFT_SAVED', 'AI_STUDIO_PROMPT', key, 'INFO', `حفظ مسودة تعليمة تحريرية ${key}، النسخة ${number}`, req.ip);
         } else if (command.action === 'publish' || command.action === 'reject' || command.action === 'revert') {
           const scope = actorScope(actor, command.domain);
@@ -213,13 +228,15 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
             } else {
               prompt.versions = prompt.versions.map(v => v.number === command.version ? { ...v, status: 'published', publishedAt: now, publishedBy: actor.user.id } : v.status === 'published' ? { ...v, status: 'superseded' } : v);
               prompt.activeVersion = command.version;
+              prompt.title = candidate.title;
             }
           } else {
             const source = prompt.versions.find(v => v.number === command.version && (v.status === 'published' || v.status === 'superseded'));
             if (!source) return { kind: 'missing' as const };
+            prunePromptHistory(prompt);
             if (prompt.versions.length >= MAX_VERSIONS_PER_PROMPT) return { kind: 'capacity' as const };
             const number = (prompt.versions.at(-1)?.number ?? 0) + 1;
-            prompt.title = source.title;
+            if (prompt.activeVersion === null) prompt.title = source.title;
             prompt.versions.push({ number, title: source.title, restoredFrom: source.number, body: source.body, status: 'draft', createdAt: now, createdBy: actor.user.id });
           }
           prompt.revision++; prompt.changedAt = now; store.revision++;
@@ -242,6 +259,7 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
           const scope = exemplar ? actorScope(actor, exemplar.domain) : null;
           if (!exemplar || !scope || !sameScope(exemplar.scope, scope) || !canReview(actor, exemplar.domain)) return { kind: 'forbidden' as const };
           if (exemplar.revision !== command.expectedRevision || exemplar.status !== 'pending') return { kind: 'changed' as const };
+          if (!exemplar.submittedBy || exemplar.submittedBy === actor.user.id) return { kind: 'independent' as const };
           exemplar.status = command.decision === 'approve' ? 'approved' : 'rejected'; exemplar.revision++;
           exemplar.reviewedBy = actor.user.id; exemplar.reviewedAt = now; exemplar.reviewNote = contentSafe(command.note); store.revision++;
           recordAuditEntry(db, actor.user, 'AI_STUDIO_EXEMPLAR_REVIEWED', 'AI_STUDIO_EXEMPLAR', exemplar.id, 'INFO', `مراجعة مثال تحريري: ${command.decision}`, req.ip);

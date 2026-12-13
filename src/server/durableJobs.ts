@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createPostgresBackend, runMigrations, withBackend } from 'bullmq';
 import { Client } from 'pg';
+import { logger } from './logger';
 
 const { Queue, Worker } = withBackend(createPostgresBackend);
 const LANES = {
@@ -72,7 +73,10 @@ export class DurableJobs {
       // A retired or now-disabled periodic job has no work to perform.
       if (!handler || handler.lane !== lane) return;
       try { await handler.run(); }
-      catch { throw new Error('Madar scheduled job failed'); }
+      catch (err) {
+        logger.error('Scheduled job failed', { job: job.name, lane, error: err instanceof Error ? err.message : String(err) });
+        throw new Error('Madar scheduled job failed');
+      }
     }, { connection: this.connection, concurrency, autorun: false, maxStalledCount: 2 });
     this.workers.set(lane, worker);
     worker.on('error', this.reportError);

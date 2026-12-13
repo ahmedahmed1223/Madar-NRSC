@@ -14,7 +14,9 @@ FROM node:26.13.1-trixie-slim AS runtime
 ENV NODE_ENV=production \
     DATABASE_ENGINE=postgresql \
     PORT=3000 \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    XDG_CONFIG_HOME=/tmp/xdg-config \
+    XDG_CACHE_HOME=/tmp/xdg-cache
 WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules

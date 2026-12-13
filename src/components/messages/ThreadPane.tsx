@@ -536,7 +536,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               <span className="font-bold text-blue-800 shrink-0">الرد على {replyTo.userName}:</span>
               <span className="truncate">{replyTo.excerpt}</span>
             </div>
-            <button type="button" onClick={() => setReplyTo(null)} aria-label="إلغاء الرد" className="p-1 text-slate-500 hover:text-slate-800 shrink-0">
+            <button type="button" onClick={() => setReplyTo(null)} aria-label="إلغاء الرد" className="grid min-h-11 min-w-11 place-items-center -my-1.5 -me-2 rounded-lg text-slate-500 hover:text-slate-800 shrink-0">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>

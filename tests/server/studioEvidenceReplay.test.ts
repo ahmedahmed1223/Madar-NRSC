@@ -88,6 +88,8 @@ beforeAll(async () => { server = await createTestServer({ EXPERIMENTAL_EVIDENCE_
 afterAll(() => server.close());
 
 it('reranks only current authorized published results through the studio endpoint, including after a station switch', async () => {
+  let tick = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => (tick += 0.5));
   const { db, config } = server;
   const row = db.getRow('settings', 'singleton')!;
   db.writeRow('settings', row.id, { ...row.d, stations: [{ id: 'a', name: 'أ', linkedIds: [] }, { id: 'b', name: 'ب', linkedIds: [] }] }, row.p, null);
