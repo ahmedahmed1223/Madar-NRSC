@@ -10,14 +10,14 @@ import { CgBulkSelection, cgPartialDeletion, confirmCgDeletion, updateCgSelectio
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 
 export interface Draft {
-  items: string[]; revision: string; canManage: boolean; canRemove: boolean; canClear: boolean;
-  scheduledAt?: string; sharedDraftKey?: string; rowKeys?: string[]; maxItems?: number;
+  items: string[]; revision: string; canManage?: boolean | null; canRemove: boolean; canClear: boolean;
+  scheduledAt?: string; sharedDraftKey?: string | null; rowKeys?: string[] | null; maxItems?: number;
   canInsert?: boolean;
   paused?: { items: string[]; offset: number; page: number; pageCount: number; total: number };
 }
 export interface TickerState {
   state: string; draft?: Draft; owner?: string; maxItemLength?: number;
-  lock?: { revision?: string; canRequest: boolean; canForce: boolean; response?: string; requester?: string; waiting?: boolean; expiresAt?: string } | null;
+  lock?: { revision?: string; canRequest: boolean; canForce: boolean; response?: string; requester?: string; waiting?: boolean; expiresAt?: string; preservesAtDeadline?: boolean } | null;
   conflict?: { review: string; items: string[] }; canRestore: boolean; canPullSheet: boolean;
 }
 type Edit = { index?: number; beforeIndex?: number; text: string; revision: string; review?: string };
@@ -48,7 +48,11 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   const lockDeadline = Date.parse(data?.lock?.expiresAt ?? '');
   const deadlineText = Number.isFinite(lockDeadline)
     ? new Date(lockDeadline).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : undefined;
-  const manageable = canEdit && draft?.canManage === true;
+  // Cinegy only sets canManage for shared drafts. A private editing snapshot
+  // is returned to its owner alone; other users receive locked without a draft.
+  const privateOwner = data?.state === 'editing' && draft?.canManage == null &&
+    draft?.sharedDraftKey == null && !data.owner && !!draft?.revision?.trim();
+  const manageable = canEdit && (draft?.canManage === true || privateOwner);
   const editable = manageable || Boolean(canEdit && draft?.sharedDraftKey && !draft.scheduledAt);
   const canRequestLock = canEdit && data?.state === 'locked' && !draft && data.lock?.canRequest === true &&
     !data.lock.waiting && !!data.lock.revision?.trim();
@@ -154,9 +158,13 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           <button type="button" className={cgPrimary} disabled={actionsDisabled} onClick={() => void perform({ action: 'start' })}>{data.state === 'open' ? 'تسلّم المسودة' : 'بدء مسودة خاصة'}</button>
           <button type="button" className={cgButton} disabled={actionsDisabled} onClick={() => void perform({ action: 'start_shared' })}>{data.state === 'open' ? 'تسلّم ومشاركة المسودة' : 'بدء مسودة مشتركة'}</button>
         </>}
-        {draft && editable && <button type="button" className={cgPrimary} disabled={actionsDisabled || draftFull} onClick={() => { command.clearError(); setEdit({ text: '', revision: draft.revision, review: draft.sharedDraftKey }); }}>إضافة خبر</button>}
+        {draft && editable && <button type="button" className={cgPrimary} disabled={actionsDisabled || draftFull} onClick={() => { command.clearError(); setEdit({ text: '', revision: draft.revision, review: draft.sharedDraftKey ?? undefined }); }}>إضافة خبر</button>}
       </CgTitle>
       <CgError error={ticker.error || (!edit && !review ? command.error : '')} />
+      {canEdit && !draft && data?.state === 'open' && <p className="text-sm text-slate-600">
+        اختر «تسلّم المسودة» للتحرير بمفردك أو «تسلّم ومشاركة المسودة» للتحرير مع زملائك. ستبقى العناوين الحالية في الحالتين.
+      </p>}
+      {draftFull && editable && <p role="status" className="text-sm text-slate-600">بلغت المسودة الحد الأقصى للأخبار ({draft?.maxItems}). أزل خبرًا قبل الإضافة.</p>}
       {ticker.pending && <p role="status">جارٍ تحميل مسودة الشريط…</p>}
       {draft?.sharedDraftKey && <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
         {data.owner && <>المشرف على المسودة المشتركة <bdi>{data.owner}</bdi>. </>}
@@ -175,7 +183,9 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           if (await confirmDialog('تحرير قفل المسودة؟')) void perform({ action: 'force_release', revision: data.lock?.revision });
         }}>تحرير القفل</button>}
         {manageable && data.lock.response && <>
-          <p>طلب تسليم من {data.lock.requester || 'محرّر آخر'}{deadlineText && <> · مهلة الرد <bdi>{deadlineText}</bdi></>}</p>
+          <p role="status" className="basis-full">طلب تسليم من <bdi>{data.lock.requester || 'محرّر آخر'}</bdi>{deadlineText && <> · مهلة الرد <bdi>{deadlineText}</bdi></>}
+            {data.lock.preservesAtDeadline && <span className="block text-sm">عند الموافقة أو انتهاء المهلة دون رد، تنتقل العناوين إلى طالب التسليم ويُلغى أي موعد للنشر. اختر «متابعة التحرير» لرفض الطلب.</span>}
+          </p>
           <button type="button" className={cgButton} disabled={actionsDisabled} onClick={() => void perform({ action: 'approve_lock', review: data.lock?.response })}>تسليم المسودة</button>
           <button type="button" className={cgButton} disabled={actionsDisabled} onClick={() => void perform({ action: 'deny_lock', review: data.lock?.response })}>متابعة التحرير</button>
         </>}
@@ -211,10 +221,10 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           {(editable || manageable) && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
             {editable && <CgIconButton icon={Pencil} label={'تعديل الخبر ' + (index + 1)} tooltip="تعديل الخبر"
               disabled={actionsDisabled || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-expanded={edit?.index === index}
-              onClick={() => { command.clearError(); setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey }); }} />}
+              onClick={() => { command.clearError(); setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey ?? undefined }); }} />}
             {editable && draft.canInsert && <CgIconButton icon={ListPlus} label={'إدراج قبل خبر الشريط ' + (index + 1)}
               tooltip="إدراج قبله في ترتيب الشريط" disabled={actionsDisabled || draftFull} aria-expanded={edit?.beforeIndex === index}
-              onClick={() => { command.clearError(); setEdit({ text: '', beforeIndex: index, revision: draft.revision, review: draft.sharedDraftKey }); }} />}
+              onClick={() => { command.clearError(); setEdit({ text: '', beforeIndex: index, revision: draft.revision, review: draft.sharedDraftKey ?? undefined }); }} />}
             {manageable && <>
               {draft.canRemove && !draft.scheduledAt && <SelectionCheckbox label={'تحديد خبر المسودة ' + (index + 1)} disabled={actionsDisabled}
                 checked={indices.includes(index)} onChange={checked => selection.setSelected(updateCgSelection(indices, [index], checked))} />}
@@ -250,7 +260,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
             { action: 'handover', label: 'تسليم المسودة', ask: 'تسليم المسودة وإتاحة استلامها لمحرر آخر؟' },
 
             { action: 'discard', label: 'حذف المسودة', ask: 'حذف مسودة الشريط؟' },
-          ]).map(option => <button key={option.action} type="button"
+          ]).filter(option => option.action !== 'handover' || !data?.lock?.response).map(option => <button key={option.action} type="button"
             className={option.action === 'clear' || option.action === 'discard' ? cgRemove : cgButton}
             disabled={actionsDisabled} onClick={async () => {
               if (await confirmDialog(option.ask)) void perform({ action: option.action, revision: draft.revision });
