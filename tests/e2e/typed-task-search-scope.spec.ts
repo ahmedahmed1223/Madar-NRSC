@@ -67,9 +67,12 @@ test('typed unified search cannot reveal a revoked cached task after reassignmen
     await page.evaluate(({ memberId, oldTitle }) => {
       localStorage.setItem('nrcs-recent-searches:global:' + memberId, JSON.stringify([oldTitle]));
     }, { memberId, oldTitle });
+    // Capture the first value exposed on reopen, before a delayed reset could hide it.
     await openLauncher();
+    expect(await query.inputValue()).toBe('');
     await expect(launcher.getByRole('button', { name: oldTitle, exact: true })).toHaveCount(0);
     await query.fill(oldTitle);
+    await expect(query).toHaveValue(oldTitle);
     await expect(launcher.getByText(/لا نتائج لـ/)).toBeVisible();
     await expect(option(oldTitle)).toHaveCount(0);
     await expect(launcher.getByText(/المسند إليه:/)).toHaveCount(0);

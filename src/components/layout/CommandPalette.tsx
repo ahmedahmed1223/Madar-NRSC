@@ -179,16 +179,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     openerRef.current = document.activeElement as HTMLElement | null;
-    setQuery('');
-    setActive(0);
-    setGroupFilter('');
-    const t = setTimeout(() => inputRef.current?.focus(), 30);
+    inputRef.current?.focus();
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('[role=alertdialog]')) { event.preventDefault(); onClose(); }
     };
     window.addEventListener('keydown', escape);
     return () => {
-      clearTimeout(t);
       window.removeEventListener('keydown', escape);
       openerRef.current?.focus?.();
     };
