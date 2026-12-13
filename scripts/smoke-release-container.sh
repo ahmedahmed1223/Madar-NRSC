@@ -44,7 +44,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   # still have the same package version.
   pinned_tag=""
   pinned_sha=""
-  if [[ "$RELEASE_VERSION" == 7.11.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 7.12.* ]]; then
+    # Latest published release with container archive (v7.11.0 built from 8215aa1a; v7.11.1 has no release asset).
+    pinned_tag="v7.11.0"
+    pinned_sha="c3adc2db138ce700ed0249d99ea94e523f3719f93165206f667ed5155d190f23"
+  elif [[ "$RELEASE_VERSION" == 7.11.0 ]]; then
     # Published v7.10.0 container built from 05bb93bc.
     pinned_tag="v7.10.0"
     pinned_sha="2d569b6ca01f90dbd0391e9bb83018a3ebe5b5ada3c3d681aad21067940b64ac"
