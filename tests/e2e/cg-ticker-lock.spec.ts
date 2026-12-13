@@ -1,6 +1,110 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+for (const [initial, action, label] of [
+  ['available', 'start', 'بدء مسودة خاصة'],
+  ['open', 'start', 'تسلّم المسودة'],
+  ['open', 'start_shared', 'تسلّم ومشاركة المسودة'],
+] as const) {
+  test(initial + ' ticker lets its editor append a headline after ' + action, async ({ browser }) => {
+    const { page } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+    try {
+      const events: unknown[] = [];
+      const headline = 'افتتاح مكتبة الحي صباح الغد';
+      let state: string = initial;
+      let permission: { canManage?: boolean | null } = {};
+      const existing = initial === 'open' ? ['خبر من المحرّر السابق'] : [];
+      const share = action === 'start_shared' ? { sharedDraftKey: 'key', canManage: true } : {};
+      let items = [...existing];
+      await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (path === '/api/v1/cg') return route.fulfill({ json: {
+          canEdit: true, canAir: false, stations: [{ id: 'gaza', name: 'غزة', configured: true, modules: ['ticker'] }],
+        } });
+        if (path.endsWith('/published')) return route.fulfill({ json: { items: [], page: 0, pageCount: 1, total: 0 } });
+        if (request.method() === 'POST') {
+          const body = request.postDataJSON();
+          events.push(body);
+          if (body.action === action) state = 'editing';
+          if (body.action === 'add') {
+            items = [...items, body.text];
+            permission = { canManage: null };
+          }
+        }
+        return route.fulfill({ json: { state, draft: state !== 'editing' ? null : {
+          revision: 'r' + items.length, items, ...permission, ...share, maxItems: 5, canInsert: true,
+        } } });
+      });
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      await page.goto('/breaking');
+      await button(label).click();
+      if (existing.length) await expect(page.getByText(existing[0], { exact: true })).toBeVisible();
+      await expect(button('إضافة خبر')).toBeEnabled();
+      await button('إضافة خبر').click();
+      await page.getByRole('textbox', { name: 'نص الخبر', exact: true }).fill(headline);
+      await button('حفظ الخبر').click();
+      await expect(page.getByText(headline, { exact: true })).toBeVisible();
+      await expect(button('إضافة خبر')).toBeEnabled();
+      await expect(button('مراجعة النشر')).toBeDisabled();
+      await expect(button('جدولة النشر')).toBeDisabled();
+      if (action !== 'start_shared') {
+        permission = { canManage: false };
+        await button('تحديث المسودة').click();
+        await expect(button('إضافة خبر')).toHaveCount(0);
+      }
+      expect(events).toEqual([{ action }, { action: 'add', revision: 'r' + existing.length, text: headline,
+        ...(share.sharedDraftKey ? { review: share.sharedDraftKey } : {}) }]);
+    } finally { await page.context().close(); }
+  });
+}
+
+test('a private owner can decline or accept a specific bot handover without publishing', async ({ browser }) => {
+  const { page } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const events: unknown[] = [];
+    let response = 'first-request';
+    let released = false;
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/v1/cg') return route.fulfill({ json: {
+        canEdit: true, canAir: false, stations: [{ id: 'gaza', name: 'غزة', configured: true, modules: ['ticker'] }],
+      } });
+      if (path.endsWith('/published')) return route.fulfill({ json: { items: [], page: 0, pageCount: 1, total: 0 } });
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        events.push(body);
+        if (body.action === 'deny_lock') response = '';
+        if (body.action === 'approve_lock') released = true;
+      }
+      return route.fulfill({ json: released ? { state: 'locked', lock: null } : {
+        state: 'editing', owner: '',
+        draft: { revision: 'r1', items: ['عنوان محفوظ'], canManage: null, sharedDraftKey: null },
+        lock: response ? { response, requester: 'محرّر البوت', preservesAtDeadline: true } : null,
+      } });
+    });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.goto('/breaking');
+    await expect(page.getByText('محرّر البوت', { exact: true })).toBeVisible();
+    await expect(page.getByText(/يُلغى أي موعد للنشر/)).toBeVisible();
+    await button('متابعة التحرير').click();
+    await expect(button('متابعة التحرير')).toHaveCount(0);
+    await expect(button('إضافة خبر')).toBeEnabled();
+    await expect(page.getByText('عنوان محفوظ', { exact: true })).toBeVisible();
+    response = 'second-request';
+    await button('تحديث المسودة').click();
+    await expect(button('متابعة التحرير')).toBeVisible();
+    await button('تسليم المسودة').click();
+    await expect(page.getByText(/المسودة قيد التحرير/)).toBeVisible();
+    await expect(button('إضافة خبر')).toHaveCount(0);
+    expect(events).toEqual([
+      { action: 'deny_lock', review: 'first-request' },
+      { action: 'approve_lock', review: 'second-request' },
+    ]);
+  } finally { await page.context().close(); }
+});
+
 test('ticker scheduling cannot silently switch to a different draft revision while the dialog is open', async ({ browser }) => {
   const { page } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
