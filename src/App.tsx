@@ -1844,9 +1844,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />
       )}
 
-      {/* Global Command Palette (Ctrl + K) */}
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
+      {/* Each search starts with fresh input and deferred results, scoped to this account. */}
+      {isCommandPaletteOpen && <CommandPalette
+        key={JSON.stringify([currentUser.id, draftDatabase])}
+        isOpen
         onClose={() => setIsCommandPaletteOpen(false)}
         onNavigate={(nav) => openLink(`/${nav}`)}
         onQuickCreateNews={handleCreateNewNewsClick}
@@ -1863,7 +1864,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         currentUser={currentUser}
         recentDatabaseId={draftDatabase}
         personalKeyboard={{ ...keyboard, canCreateNews: canUseNewsWorkspace }}
-      />
+      />}
 
       {/* Global Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
