@@ -445,6 +445,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل أو السجل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
       return false;
     }
+    // The disclosure flags below belong to this review only, even on cancellation or failure.
+    if (remote) setConsent(null);
     const sent = await generation.send(text, model, useMemory, {
       regenerateFrom, remote, includeHistory, includeInstructions,
       useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
