@@ -20,6 +20,24 @@ for (const [width, height] of [[1440, 844], [390, 844], [640, 320]]) {
       await page.keyboard.press('Tab');
       expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
     }
+    if (width === 390) {
+      // Reproduce the trailing device settings while the offline workspace is loading.
+      const summary = dialog.getByText('إعدادات الجهاز التجريبية', { exact: true });
+      await dialog.evaluate(el => {
+        const settings = document.createElement('details');
+        const toggle = document.createElement('summary');
+        toggle.textContent = 'إعدادات الجهاز التجريبية';
+        settings.append(toggle, document.createElement('input'));
+        el.append(settings);
+        el.tabIndex = -1;
+        el.focus();
+      });
+      await page.keyboard.press('Shift+Tab');
+      await expect(summary).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(dialog.locator('details[open] > input')).toBeFocused();
+    }
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
