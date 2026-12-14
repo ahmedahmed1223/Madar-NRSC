@@ -1,5 +1,5 @@
 import { Check, Megaphone, Volume2, VolumeX } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { announcementsApi } from "../../services/announcements";
 import { dataStore } from "../../services/dataStore";
@@ -10,6 +10,7 @@ import {
 } from "../../shared/announcements";
 import type { User } from "../../types";
 import { AnnouncementBody } from "./AnnouncementBody";
+import { AnnouncementInteraction } from "./AnnouncementInteraction";
 
 const soundKey = (userId: string) => `madar-announcement-sound:${userId}`;
 function storedSoundPreference(userId: string) {
@@ -23,11 +24,35 @@ function storedSoundPreference(userId: string) {
 export function AnnouncementAlertHost({
 	currentUser,
 	onAir = false,
+	readingDetail = false,
 }: {
 	currentUser: User;
 	onAir?: boolean;
+	readingDetail?: boolean;
+}) {
+	return (
+		<AnnouncementQueue
+			key={currentUser.id}
+			currentUser={currentUser}
+			suspended={onAir || readingDetail}
+		/>
+	);
+}
+
+function AnnouncementQueue({
+	currentUser,
+	suspended,
+}: {
+	currentUser: User;
+	suspended: boolean;
 }) {
 	const [rows, setRows] = useState<AnnouncementRecord[]>([]);
+	const [visible, setVisible] = useState(
+		() => document.visibilityState === "visible",
+	);
+	const [dirty, setDirty] = useState(false);
+	const [discard, setDiscard] = useState(false);
+	const request = useRef(0);
 	const [soundEnabled, setSoundEnabled] = useState(() =>
 		storedSoundPreference(currentUser.id),
 	);
@@ -38,9 +63,12 @@ export function AnnouncementAlertHost({
 	const displayed = useRef(new Set<string>());
 	const [openedId, setOpenedId] = useState<string | null>(null);
 	const dialogRef = useRef<HTMLElement>(null);
+	const scrollRef = useRef<HTMLDivElement>(null);
 	const refresh = useCallback(async () => {
+		const serial = ++request.current;
 		try {
-			setRows(await announcementsApi.list());
+			const next = await announcementsApi.list();
+			if (serial === request.current) setRows(next);
 		} catch {
 			/* Poll again after a temporary connection failure. */
 		}
@@ -49,24 +77,33 @@ export function AnnouncementAlertHost({
 		.filter((a) => announcementNeedsAcknowledgment(a, currentUser.id))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	const current = pending[0];
+	const showing = !!current && visible && !suspended;
 	useEffect(() => {
-		if (
-			!current ||
-			onAir ||
-			document.visibilityState !== "visible" ||
-			displayed.current.has(current.id)
-		)
-			return;
-		displayed.current.add(current.id);
-		void announcementsApi
-			.view(current.id)
-			.catch(() => displayed.current.delete(current.id));
-	}, [current?.id, onAir]);
-	useEffect(() => setOpenedId(null), [current?.id]);
-	useModalFocus(!!current, dialogRef, {
+		if (!showing || !current || displayed.current.has(current.id)) return;
+		const frame = requestAnimationFrame(() => {
+			if (
+				document.visibilityState !== "visible" ||
+				!dialogRef.current?.getClientRects().length
+			)
+				return;
+			displayed.current.add(current.id);
+			void announcementsApi
+				.view(current.id)
+				.catch(() => displayed.current.delete(current.id));
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [current, showing]);
+	useEffect(() => {
+		setOpenedId(null);
+		setAckError("");
+		setDirty(false);
+		setDiscard(false);
+		if (scrollRef.current) scrollRef.current.scrollTop = 0;
+	}, [current?.id]);
+	useModalFocus(showing, dialogRef, {
 		close: () => undefined,
 		global: true,
-		initialFocus: () => dialogRef.current?.querySelector("button"),
+		initialFocus: () => dialogRef.current,
 	});
 	useEffect(() => {
 		void refresh();
@@ -74,6 +111,10 @@ export function AnnouncementAlertHost({
 			if (document.visibilityState === "visible") void refresh();
 		}, 15000);
 		const onFocus = () => void refresh();
+		const onVisibility = () => {
+			setVisible(document.visibilityState === "visible");
+			if (document.visibilityState === "visible") void refresh();
+		};
 		const unsubscribe = dataStore.subscribe((event) => {
 			if (
 				event.type === "data-changed" &&
@@ -84,14 +125,22 @@ export function AnnouncementAlertHost({
 				void refresh();
 		});
 		window.addEventListener("focus", onFocus);
+		document.addEventListener("visibilitychange", onVisibility);
 		return () => {
 			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", onVisibility);
 			window.removeEventListener("focus", onFocus);
 			unsubscribe();
 		};
 	}, [refresh]);
 	useEffect(() => {
-		if (!current || onAir || !soundEnabled || sounded.current.has(current.id))
+		if (
+			!current ||
+			!showing ||
+			!soundEnabled ||
+			soundBlocked ||
+			sounded.current.has(current.id)
+		)
 			return;
 		try {
 			const AudioCtor =
@@ -110,16 +159,14 @@ export function AnnouncementAlertHost({
 			gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.35);
 			oscillator.connect(gain);
 			gain.connect(context.destination);
-			oscillator.onended = () => {
-				sounded.current.add(current.id);
-				void context.close();
-			};
+			oscillator.onended = () => void context.close();
 			oscillator.start();
+			sounded.current.add(current.id);
 			oscillator.stop(context.currentTime + 0.35);
 		} catch {
 			setSoundBlocked(true);
 		}
-	}, [current?.id, onAir, soundEnabled]);
+	}, [current?.id, showing, soundEnabled, soundBlocked]);
 	if (!current) return null;
 	const enableSound = async () => {
 		const enabled = !soundEnabled || soundBlocked;
@@ -143,12 +190,17 @@ export function AnnouncementAlertHost({
 			/* This setting lasts for this visit. */
 		}
 	};
-	const acknowledge = async () => {
+	const acknowledge = async (discardAnswer = false) => {
 		if (ackPending) return;
+		if (dirty && !discardAnswer) {
+			setDiscard(true);
+			return;
+		}
 		setAckPending(true);
 		setAckError("");
 		try {
 			await announcementsApi.acknowledge(current.id);
+			setRows((previous) => previous.filter((row) => row.id !== current.id));
 			await refresh();
 		} catch (error: any) {
 			setAckError(
@@ -161,7 +213,11 @@ export function AnnouncementAlertHost({
 	};
 	return (
 		<div
-			className="fixed inset-0 z-[115] flex items-center justify-center bg-slate-950/55 p-4"
+			className={
+				showing
+					? "fixed inset-0 z-[115] flex items-center justify-center bg-slate-950/55 p-2 sm:p-4"
+					: "hidden"
+			}
 			role="presentation"
 		>
 			<section
@@ -170,76 +226,145 @@ export function AnnouncementAlertHost({
 				aria-modal="true"
 				aria-labelledby="announcement-alert-title"
 				tabIndex={-1}
-				className="w-full max-w-xl overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xl"
+				className="flex max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-xl flex-col overflow-y-auto rounded-xl bg-white shadow-2xl"
 				dir="rtl"
 			>
-				<header className="flex items-center gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 text-slate-900">
-					<Megaphone aria-hidden="true" className="text-blue-700" />
-					<div>
-						<h2 id="announcement-alert-title" className="text-lg font-bold">
-							تعميم إداري جديد
-						</h2>
-						<p className="mt-1 text-sm font-semibold">{current.title}</p>
-					</div>
-				</header>
 				<div
-					className={`overflow-y-auto px-5 py-5 text-sm leading-7 text-slate-800 ${openedId === current.id ? "max-h-[65vh]" : "max-h-[30vh]"}`}
+					ref={scrollRef}
+					className="min-h-24 overflow-y-auto overscroll-contain px-4 pb-4 text-sm leading-7 text-slate-800 sm:px-5"
 				>
-					<AnnouncementBody announcement={current} />
+					<header className="mb-3 flex items-start gap-3 border-b border-slate-200 py-3 text-slate-900">
+						<Megaphone
+							aria-hidden="true"
+							size={21}
+							className="mt-1 shrink-0 text-blue-700"
+						/>
+						<div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+							<h2 id="announcement-alert-title" className="text-base font-bold">
+								تعميم إداري جديد
+							</h2>
+							<p className="text-xs leading-5 text-slate-600">
+								{current.authorName} ·{" "}
+								{formatAnnouncementDate(current.createdAt)}
+							</p>
+						</div>
+						{pending.length > 1 && (
+							<span className="text-xs font-semibold text-slate-700">
+								١ من {pending.length.toLocaleString("ar")}
+							</span>
+						)}
+					</header>
+					<h3 className="mb-2 text-lg font-bold leading-7 text-slate-900 [overflow-wrap:anywhere]">
+						{current.title}
+					</h3>
+					<AnnouncementBody
+						announcement={current}
+						className={openedId === current.id ? "" : "line-clamp-6"}
+					/>
+					{current.interaction && (
+						<AnnouncementInteraction
+							key={current.id}
+							announcement={current}
+							onDirtyChange={setDirty}
+							onSaved={(response) => {
+								request.current++;
+								setDiscard(false);
+								setRows((previous) =>
+									previous.map((row) =>
+										row.id === current.id ? { ...row, response } : row,
+									),
+								);
+							}}
+						/>
+					)}
 				</div>
-				<div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4">
-					<span className="text-xs text-slate-600">
-						{current.authorName} · {formatAnnouncementDate(current.createdAt)}
-					</span>
-					<div className="flex flex-wrap items-center gap-2">
-						<button
-							type="button"
-							onClick={() =>
-								void announcementsApi
-									.open(current.id)
-									.then(() => setOpenedId(current.id))
-									.catch((failure) =>
-										setAckError(failure?.message || "تعذر تسجيل فتح التعميم"),
-									)
-							}
-							className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+				<div className="shrink-0 border-t border-slate-200 px-3 py-2 sm:px-5">
+					{dirty && discard ? (
+						<div
+							role="alert"
+							className="flex flex-wrap items-center gap-2 text-sm"
 						>
-							{openedId === current.id ? "تم فتح التعميم" : "قراءة النص كاملاً"}
-						</button>
-						<button
-							type="button"
-							onClick={() => void enableSound()}
-							aria-pressed={soundEnabled && !soundBlocked}
-							aria-label={
-								soundBlocked
-									? "تفعيل الصوت"
-									: soundEnabled
+							<p className="w-full text-slate-900">
+								لم ترسل إجابتك. سيؤدي تأكيد الاطلاع الآن إلى تجاهلها.
+							</p>
+							<button
+								type="button"
+								className="min-h-11 rounded-lg border border-slate-300 px-3 font-semibold text-slate-900"
+								onClick={() => setDiscard(false)}
+							>
+								العودة للإجابة
+							</button>
+							<button
+								type="button"
+								disabled={ackPending}
+								className="min-h-11 rounded-lg px-3 font-semibold text-blue-800"
+								onClick={() => void acknowledge(true)}
+							>
+								تجاهل الإجابة وتأكيد الاطلاع
+							</button>
+						</div>
+					) : (
+						<div className="flex flex-wrap items-center gap-2">
+							<button
+								type="button"
+								onClick={() =>
+									void announcementsApi
+										.open(current.id)
+										.then(() => setOpenedId(current.id))
+										.catch((failure) =>
+											setAckError(failure?.message || "تعذر تسجيل فتح التعميم"),
+										)
+								}
+								disabled={openedId === current.id}
+								className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-700"
+							>
+								{openedId === current.id
+									? "تم فتح التعميم"
+									: "قراءة النص كاملاً"}
+							</button>
+							<button
+								type="button"
+								onClick={() => void enableSound()}
+								aria-pressed={soundEnabled && !soundBlocked}
+								aria-label={
+									soundBlocked
+										? "تفعيل الصوت"
+										: soundEnabled
+											? "إيقاف الصوت"
+											: "تفعيل الصوت"
+								}
+								title={
+									soundEnabled && !soundBlocked ? "إيقاف الصوت" : "تفعيل الصوت"
+								}
+								className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-700"
+							>
+								{soundEnabled && !soundBlocked ? (
+									<Volume2 size={16} />
+								) : (
+									<VolumeX size={16} />
+								)}{" "}
+								<span className="hidden sm:inline">
+									{soundEnabled && !soundBlocked
 										? "إيقاف الصوت"
-										: "تفعيل الصوت"
-							}
-							className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
-						>
-							{soundEnabled && !soundBlocked ? (
-								<Volume2 size={16} />
-							) : (
-								<VolumeX size={16} />
-							)}{" "}
-							{soundBlocked
-								? "تفعيل الصوت"
-								: soundEnabled
-									? "إيقاف الصوت"
-									: "تفعيل الصوت"}
-						</button>
-						<button
-							type="button"
-							disabled={ackPending}
-							onClick={() => void acknowledge()}
-							className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60"
-						>
-							<Check size={17} />
-							{ackPending ? "جارٍ التسجيل…" : "تم الاطلاع"}
-						</button>
-					</div>
+										: "تفعيل الصوت"}
+								</span>
+							</button>
+							<button
+								type="button"
+								disabled={ackPending}
+								onClick={() => void acknowledge()}
+								className="ms-auto inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+							>
+								<Check size={17} />
+								{ackPending ? "جارٍ التسجيل…" : "تم الاطلاع"}
+							</button>
+						</div>
+					)}
+					{soundBlocked && (
+						<p role="status" className="mt-1 text-xs text-slate-700">
+							تعذّر تشغيل الصوت. اضغط زر الصوت لإعادة المحاولة.
+						</p>
+					)}
 					{ackError && (
 						<p role="alert" className="w-full text-sm text-rose-700">
 							{ackError}

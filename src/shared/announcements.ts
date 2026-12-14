@@ -8,7 +8,27 @@ export interface AnnouncementAudience {
 	ids: string[];
 }
 
+export interface AnnouncementInteractionSpec {
+	kind: "poll" | "issue" | "suggestion" | "feedback";
+	question: string;
+	options?: string[];
+}
+
+export interface AnnouncementResponse {
+	answer: string;
+	respondedAt: string;
+}
+
+export const interactionLabels = {
+	poll: "استبيان",
+	issue: "الإبلاغ عن مشكلة",
+	suggestion: "تقديم اقتراح",
+	feedback: "ملاحظات",
+} as const;
+
 export interface Announcement {
+	presentation?: "popup" | "inbox";
+	interaction?: AnnouncementInteractionSpec;
 	id: string;
 	title: string;
 	body: string;
@@ -23,6 +43,7 @@ export interface Announcement {
 }
 
 export interface AnnouncementAck {
+	response?: AnnouncementResponse;
 	id: string;
 	announcementId: string;
 	userId: string;
@@ -33,6 +54,10 @@ export interface AnnouncementAck {
 }
 
 export interface AnnouncementRecord {
+	presentation?: "popup" | "inbox";
+	interaction?: AnnouncementInteractionSpec;
+	response?: AnnouncementResponse;
+	respondedCount?: number;
 	id: string;
 	title: string;
 	body: string;
@@ -61,6 +86,7 @@ export const announcementNeedsAcknowledgment = (
 	userId: string,
 	now = Date.now(),
 ) =>
+	announcement.presentation !== "inbox" &&
 	announcement.isRecipient !== false &&
 	announcement.authorId !== userId &&
 	!announcement.acknowledgedAt &&
@@ -130,6 +156,7 @@ export function announcementAudienceIncludes(
 }
 
 export interface AnnouncementRecipientReport {
+	response?: AnnouncementResponse;
 	userId: string;
 	userName: string;
 	stationId?: string;
@@ -139,6 +166,8 @@ export interface AnnouncementRecipientReport {
 	acknowledgedAt?: string;
 }
 export interface AnnouncementReport {
+	interaction?: AnnouncementInteractionSpec;
+	responded: number;
 	id: string;
 	title: string;
 	total: number;

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Router, type Request, type RequestHandler } from "express";
+import { z } from "zod";
 import type { NewsroomDatabase } from "./db";
 import { requireAuth, type AuthContext } from "./auth";
 import { newId } from "../shared/ids";
@@ -25,12 +26,35 @@ class AnnouncementError extends Error {
 		super(message);
 	}
 }
-const receiptId = (announcementId: string, userId: string) =>
-	`ack-${createHash("sha256")
+const recipientKey = (announcementId: string, userId: string) =>
+	createHash("sha256")
 		.update(JSON.stringify([announcementId, userId]))
-		.digest("hex")}`;
+		.digest("hex");
 const active = (user: User) =>
 	user && user.isActive !== false && !user.deletedAt;
+
+const question = z.string().trim().min(1).max(240);
+const interactionSchema = z
+	.discriminatedUnion("kind", [
+		z.strictObject({
+			kind: z.literal("poll"),
+			question,
+			options: z
+				.array(z.string().trim().min(1).max(100))
+				.min(2)
+				.max(8)
+				.refine(
+					(items) =>
+						new Set(items.map((item) => item.normalize("NFC").toLowerCase()))
+							.size === items.length,
+				),
+		}),
+		z.strictObject({
+			kind: z.enum(["issue", "suggestion", "feedback"]),
+			question,
+		}),
+	])
+	.optional();
 
 export function announcementsRouter(
 	db: NewsroomDatabase,
@@ -54,7 +78,9 @@ export function announcementsRouter(
 		if (
 			!row?.d ||
 			!allowed(row.d, auth) ||
-			(live && row.d.expiresAt && Date.parse(row.d.expiresAt) <= Date.now())
+			(live &&
+				(row.d.archivedAt ||
+					(row.d.expiresAt && Date.parse(row.d.expiresAt) <= Date.now())))
 		)
 			throw new AnnouncementError(404, "التعميم غير متاح");
 		return row;
@@ -108,6 +134,9 @@ export function announcementsRouter(
 					const own = receipts?.get(auth.user.id);
 					const recipients = recipientsFor(announcement);
 					const record: AnnouncementRecord = {
+						presentation: announcement.presentation,
+						interaction: announcement.interaction,
+						response: own?.response,
 						id: announcement.id,
 						title: announcement.title,
 						body: announcement.body,
@@ -121,8 +150,16 @@ export function announcementsRouter(
 						archivedAt: announcement.archivedAt,
 						acknowledgedAt: own?.acknowledgedAt,
 					};
-					if (auth.can("announcements.publish") && (announcement.authorId === auth.user.id || auth.can("system.settings"))) {
+					if (
+						auth.can("announcements.publish") &&
+						(announcement.authorId === auth.user.id ||
+							auth.can("system.settings"))
+					) {
 						record.recipientCount = recipients.length;
+						if (announcement.interaction)
+							record.respondedCount = recipients.filter(
+								(id) => receipts?.get(id)?.response,
+							).length;
 						record.displayedCount = recipients.filter(
 							(id) => receipts?.get(id)?.displayedAt,
 						).length;
@@ -144,6 +181,16 @@ export function announcementsRouter(
 		endpoint((auth, req) => {
 			requirePublisher(auth);
 			const { title, body, bodyHtml, expiresAt } = req.body || {};
+			const interaction = interactionSchema.safeParse(req.body?.interaction);
+			const presentation = z
+				.enum(["popup", "inbox"])
+				.optional()
+				.safeParse(req.body?.presentation);
+			if (!interaction.success || !presentation.success)
+				throw new AnnouncementError(
+					400,
+					"راجع طريقة العرض والسؤال وأدخل خيارات مختلفة للاستبيان",
+				);
 			if (
 				typeof title !== "string" ||
 				!title.trim() ||
@@ -199,6 +246,8 @@ export function announcementsRouter(
 			const now = new Date().toISOString();
 			const id = newId("announcement");
 			const announcement: Announcement = {
+				interaction: interaction.data,
+				presentation: presentation.data,
 				id,
 				title: title.trim(),
 				body: text,
@@ -217,23 +266,33 @@ export function announcementsRouter(
 				db.positionBounds("announcements").min - 1,
 				auth.user.id,
 			);
-			recordAuditEntry(db, auth.user, "ANNOUNCEMENT_PUBLISH", "ANNOUNCEMENT", id, "INFO", `نشر تعميم إداري: ${announcement.title}`, req.ip);
+			recordAuditEntry(
+				db,
+				auth.user,
+				"ANNOUNCEMENT_PUBLISH",
+				"ANNOUNCEMENT",
+				id,
+				"INFO",
+				`نشر تعميم إداري: ${announcement.title}`,
+				req.ip,
+			);
 			for (const user of recipients) {
-				const idForUser =
-					"announcement-" +
-					createHash("sha256")
-						.update(JSON.stringify([id, user.id]))
-						.digest("hex");
+				const idForUser = "announcement-" + recipientKey(id, user.id);
 				writeNotification(
 					db,
 					{
 						userId: user.id,
 						senderId: auth.user.id,
-						title: "تعميم إداري جديد",
+						title:
+							interaction.data?.kind === "poll"
+								? "استبيان جديد"
+								: interaction.data
+									? "تعميم يستقبل الردود"
+									: "تعميم إداري جديد",
 						message: announcement.title,
 						category: "system",
 						type: "ANNOUNCEMENT",
-						linkUrl: "/announcements",
+						linkUrl: "/announcements/" + encodeURIComponent(id),
 					},
 					{ id: idForUser, createdAt: now },
 				);
@@ -242,15 +301,31 @@ export function announcementsRouter(
 		}, true),
 	);
 
-	const recordEvent = (event: "displayedAt" | "openedAt" | "acknowledgedAt") =>
+	const recordEvent = (
+		event: "displayedAt" | "openedAt" | "acknowledgedAt" | "response",
+	) =>
 		endpoint((auth, req) => {
 			const announcement = getAnnouncement(String(req.params.id), auth, true);
 			if (!recipientsFor(announcement.d).includes(auth.user.id))
 				throw new AnnouncementError(404, "التعميم غير متاح");
-			const id = receiptId(announcement.id, auth.user.id);
+			const key = recipientKey(announcement.id, auth.user.id);
+			const id = "ack-" + key;
 			const existing = db.getRow("announcementAcks", id);
 			const before = existing?.d as AnnouncementAck | undefined;
-			if (before?.[event]) return { [event]: before[event] };
+			const answer = event === "response" ? req.body?.answer : undefined;
+			if (event === "response") {
+				const spec = (announcement.d as Announcement).interaction;
+				if (
+					!spec ||
+					typeof answer !== "string" ||
+					!answer.trim() ||
+					answer.trim().length > 2000 ||
+					(spec.kind === "poll" && !spec.options?.includes(answer.trim()))
+				)
+					throw new AnnouncementError(400, "تحقق من الإجابة قبل الإرسال");
+				if (before?.response?.answer === answer.trim())
+					return { response: before.response };
+			} else if (before?.[event]) return { [event]: before[event] };
 			const now = new Date().toISOString();
 			const receipt: AnnouncementAck = {
 				...before,
@@ -259,7 +334,12 @@ export function announcementsRouter(
 				userId: auth.user.id,
 				userName: auth.user.fullName,
 				displayedAt: before?.displayedAt || now,
-				[event]: now,
+				...(event === "response"
+					? {
+							response: { answer: answer.trim(), respondedAt: now },
+							openedAt: before?.openedAt || now,
+						}
+					: { [event]: now }),
 			};
 			db.writeRow(
 				"announcementAcks",
@@ -268,11 +348,35 @@ export function announcementsRouter(
 				existing?.p ?? db.positionBounds("announcementAcks").min - 1,
 				auth.user.id,
 			);
-			return { [event]: now };
+			// Showing the popup alone must leave its bell notification unread.
+			if (event !== "displayedAt") {
+				const notice = db.getRow("notifications", "announcement-" + key);
+				if (notice && !notice.d.isRead && notice.d.userId === auth.user.id)
+					db.writeRow(
+						"notifications",
+						notice.id,
+						{ ...notice.d, isRead: true },
+						notice.p,
+						auth.user.id,
+					);
+			}
+			if (event === "response")
+				recordAuditEntry(
+					db,
+					auth.user,
+					"ANNOUNCEMENT_RESPONSE",
+					"ANNOUNCEMENT",
+					announcement.id,
+					"INFO",
+					before?.response ? "تحديث رد على تعميم" : "إرسال رد على تعميم",
+					req.ip,
+				);
+			return { [event]: receipt[event] };
 		}, true);
 	router.post("/:id/view", recordEvent("displayedAt"));
 	router.post("/:id/open", recordEvent("openedAt"));
 	router.post("/:id/ack", recordEvent("acknowledgedAt"));
+	router.post("/:id/respond", recordEvent("response"));
 
 	router.get(
 		"/:id/report",
@@ -280,7 +384,10 @@ export function announcementsRouter(
 			requirePublisher(auth);
 			const row = getAnnouncement(String(req.params.id), auth);
 			if (row.d.authorId !== auth.user.id && !auth.can("system.settings")) {
-				throw new AnnouncementError(403, "يقتصر تقرير الاطلاع على ناشر التعميم أو مدير النظام");
+				throw new AnnouncementError(
+					403,
+					"يقتصر تقرير الاطلاع على ناشر التعميم أو مدير النظام",
+				);
 			}
 			const profiles = new Map(users().map((user) => [user.id, user]));
 			const receipts = new Map(
@@ -293,6 +400,7 @@ export function announcementsRouter(
 			const recipients = recipientsFor(row.d).map((userId) => ({
 				userId,
 				userName: profiles.get(userId)?.fullName || "حساب سابق",
+				response: receipts.get(userId)?.response,
 				stationId: profiles.get(userId)?.stationId,
 				departmentId: profiles.get(userId)?.departmentId,
 				displayedAt: receipts.get(userId)?.displayedAt,
@@ -300,6 +408,8 @@ export function announcementsRouter(
 				acknowledgedAt: receipts.get(userId)?.acknowledgedAt,
 			}));
 			const data: AnnouncementReport = {
+				interaction: row.d.interaction,
+				responded: recipients.filter((person) => person.response).length,
 				id: row.id,
 				title: row.d.title,
 				total: recipients.length,
@@ -318,7 +428,10 @@ export function announcementsRouter(
 			requirePublisher(auth);
 			const row = getAnnouncement(String(req.params.id), auth);
 			if (row.d.authorId !== auth.user.id && !auth.can("system.settings")) {
-				throw new AnnouncementError(403, "تقتصر أرشفة التعميم على ناشره أو مدير النظام");
+				throw new AnnouncementError(
+					403,
+					"تقتصر أرشفة التعميم على ناشره أو مدير النظام",
+				);
 			}
 			const archive =
 				typeof req.body?.archived === "boolean"
@@ -330,7 +443,16 @@ export function announcementsRouter(
 			const updated = { ...row.d, archivedAt };
 			if (row.d.archivedAt !== archivedAt) {
 				db.writeRow("announcements", row.id, updated, row.p, auth.user.id);
-				recordAuditEntry(db, auth.user, archive ? "ANNOUNCEMENT_ARCHIVE" : "ANNOUNCEMENT_UNARCHIVE", "ANNOUNCEMENT", row.id, "INFO", `${archive ? "أرشفة" : "إلغاء أرشفة"} تعميم: ${row.d.title}`, req.ip);
+				recordAuditEntry(
+					db,
+					auth.user,
+					archive ? "ANNOUNCEMENT_ARCHIVE" : "ANNOUNCEMENT_UNARCHIVE",
+					"ANNOUNCEMENT",
+					row.id,
+					"INFO",
+					`${archive ? "أرشفة" : "إلغاء أرشفة"} تعميم: ${row.d.title}`,
+					req.ip,
+				);
 			}
 			return { row: updated };
 		}, true),
