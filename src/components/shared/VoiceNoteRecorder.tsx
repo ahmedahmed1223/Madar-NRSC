@@ -4,11 +4,14 @@ import { createPortal } from "react-dom";
 /** Records locally; the parent attaches the reviewed file through its existing upload flow. */
 export function VoiceNoteRecorder({
 	onRecorded,
+	attachmentTypes,
 	disabled = false,
 	portalHost,
 	suspendCapture = false,
 }: {
 	onRecorded: (file: File) => void | Promise<void>;
+	/** Only hosts that accept audio attachments opt into the file picker. */
+	attachmentTypes?: string[];
 	disabled?: boolean;
 	/** undefined: inline as usual; null: keep the controller private, render nothing. */
 	portalHost?: HTMLElement | null;
@@ -90,7 +93,7 @@ export function VoiceNoteRecorder({
 				"audio/webm;codecs=opus",
 				"audio/mp4",
 				"audio/ogg;codecs=opus",
-			].find((type) => MediaRecorder.isTypeSupported(type));
+			].find((type) => MediaRecorder.isTypeSupported?.(type));
 			const next = new MediaRecorder(
 				input,
 				mimeType ? { mimeType } : undefined,
@@ -135,13 +138,14 @@ export function VoiceNoteRecorder({
 		}
 	};
 	if (suspendCapture || portalHost === null) return null;
-	const controls = !supported ? (
-		<p className="text-xs text-slate-500">
-			التسجيل الصوتي غير متاح في هذا المتصفح؛ يمكنك إرفاق ملف صوتي.
-		</p>
-	) : (
+	const controls = (
 		<div className="space-y-2 rounded-xl border border-slate-200 p-3">
-			<div className="flex flex-wrap items-center gap-2">
+			{!supported && (
+				<p className="text-xs leading-6 text-slate-600">
+					التسجيل الصوتي غير متاح في هذا المتصفح. يمكنك إرفاق ملف صوتي.
+				</p>
+			)}
+			{supported && <div className="flex flex-wrap items-center gap-2">
 				{recording ? (
 					<button
 						type="button"
@@ -163,7 +167,29 @@ export function VoiceNoteRecorder({
 				<span role="status" className="text-xs text-slate-600">
 					{recording ? `جارٍ التسجيل: ${seconds} ثانية` : "الحد الأقصى دقيقتان"}
 				</span>
-			</div>
+			</div>}
+			{attachmentTypes?.length && (!supported || error) && !recording && !file ? (
+				<label className="grid min-w-0 gap-1 text-sm font-bold">
+					اختيار ملف صوتي
+					<input
+						type="file"
+						accept={attachmentTypes.join(",")}
+						disabled={disabled || starting || sending}
+						className="min-h-11 w-full min-w-0 rounded-lg border border-slate-200 text-xs file:me-2 file:min-h-11 file:bg-blue-50 file:px-3 file:font-bold file:text-blue-800"
+						onChange={(event) => {
+							const selected = event.currentTarget.files?.[0];
+							event.currentTarget.value = "";
+							if (!selected) return;
+							if (!selected.size || !attachmentTypes.includes(selected.type)) {
+								setError("اختر ملفًا صوتيًا مدعومًا وغير فارغ");
+								return;
+							}
+							setError("");
+							setFile(selected);
+						}}
+					/>
+				</label>
+			) : null}
 			{preview && (
 				<div className="space-y-2">
 					<audio

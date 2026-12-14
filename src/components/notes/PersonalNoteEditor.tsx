@@ -1,6 +1,6 @@
 import { NoteTextEditor } from './NoteText';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
-import { FileText, ListChecks, Plus, Tag, X } from 'lucide-react';
+import { ListChecks, Maximize2, Minimize2, Plus, Save, Tag, X } from 'lucide-react';
 import {
   PERSONAL_NOTE_ITEM_COUNT, PERSONAL_NOTE_ITEM_LIMIT,
   PERSONAL_NOTE_LABEL_COUNT, PERSONAL_NOTE_LABEL_LIMIT, PERSONAL_NOTE_TITLE_LIMIT, type PersonalNote,
@@ -8,7 +8,7 @@ import {
 import { newId } from '../../shared/ids';
 import type { PersonalNoteDraft } from './personalNotesModel';
 
-export const noteAction = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold disabled:opacity-50';
+export const noteAction = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 pointer-fine:min-h-9';
 export const noteSecondary = `${noteAction} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 export const notePrimary = `${noteAction} bg-blue-600 text-white hover:bg-blue-700`;
 export const noteInput = 'block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-base text-slate-900 sm:text-sm';
@@ -69,13 +69,14 @@ export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         <label className="block space-y-1 text-sm font-semibold text-slate-800">
           العنوان
-          <input dir="auto" className={`${noteInput} min-h-11`} value={draft.title} maxLength={PERSONAL_NOTE_TITLE_LIMIT} required
+          <input dir="auto" className={`${noteInput} min-h-11`} value={draft.title} maxLength={PERSONAL_NOTE_TITLE_LIMIT} placeholder="عنوان الملاحظة" required
             onChange={event => onChange({ ...draft, title: event.target.value })} />
         </label>
         <NoteTextEditor body={draft.body} expanded={expanded} inputClass={noteInput} onChange={body => onChange({ ...draft, body })} />
         <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
-          <span>{draft.body.trim() ? draft.body.trim().split(/\s+/).length : 0} كلمة</span>
-          <button type="button" aria-pressed={expanded} className={noteSecondary} onClick={() => setExpanded(value => !value)}>
+          <span className="tabular-nums">{draft.body.trim() ? draft.body.trim().split(/\s+/).length : 0} كلمة</span>
+          <button type="button" aria-pressed={expanded} className={`${noteAction} hover:bg-slate-100`} onClick={() => setExpanded(value => !value)}>
+            {expanded ? <Minimize2 className="size-4" aria-hidden="true" /> : <Maximize2 className="size-4" aria-hidden="true" />}
             {expanded ? 'تصغير مساحة الكتابة' : 'توسيع مساحة الكتابة'}
           </button>
         </div>
@@ -124,10 +125,10 @@ export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending
             onChange={event => onChange({ ...draft, pinned: event.target.checked })} />
           إظهار الملاحظة في الملصقات
         </label>
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white py-2">
           <button type="button" onClick={close} className={noteSecondary}>إغلاق</button>
           <button type="submit" disabled={busy || pending || !!conflict || !draft.title.trim() || checklist.some(item => !item.text.trim())} className={notePrimary}>
-            <FileText className="size-4" aria-hidden="true" /> {busy || pending ? 'بانتظار التأكيد' : 'حفظ الملاحظة'}
+            <Save className="size-4" aria-hidden="true" /> {busy || pending ? 'بانتظار التأكيد' : 'حفظ الملاحظة'}
           </button>
         </div>
       </fieldset>

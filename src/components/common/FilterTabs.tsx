@@ -99,7 +99,7 @@ export function FilterTabs<K extends string>({
         aria-label={label}
         className={(visibleOnMobile ? 'flex' : 'hidden sm:flex') + (isClassic
           ? ' flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold'
-          : ' flex-wrap items-center gap-1 max-w-full w-fit p-1 bg-white border border-slate-200/90 shadow-2xs rounded-2xl text-xs font-semibold')}
+          : ' workspace-filters flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-white border border-slate-200/90 shadow-2xs rounded-2xl text-xs font-semibold')}
       >
         {(() => {
           const renderTab = (t: FilterTab<K>) => {
@@ -116,7 +116,7 @@ export function FilterTabs<K extends string>({
                 tabIndex={on ? 0 : -1}
                 onClick={() => onChange(t.id)}
                 onKeyDown={onKeyDown}
-                className={`${visibleOnMobile ? 'min-h-11 sm:min-h-9' : 'min-h-9'} max-w-full inline-flex items-center gap-1.5 ${isClassic ? 'px-2.5' : 'px-3'} py-1.5 rounded-xl text-start transition-colors ${
+                className={`${visibleOnMobile ? 'min-h-11 sm:min-h-9' : 'min-h-9'} max-w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-start transition-colors ${
                   on
                     ? (isClassic ? 'bg-blue-50 text-blue-900 ring-1 ring-inset ring-blue-400' : 'bg-blue-600 text-white shadow-2xs')
                     : (isClassic ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80')
@@ -144,12 +144,12 @@ export function FilterTabs<K extends string>({
           const more = tabs.filter((t) => t.secondary);
           return (
             <>
-              <div role="presentation" className="flex flex-wrap items-center gap-0.5">
+              <div role="presentation" className="flex min-w-0 flex-wrap items-center gap-0.5">
                 {main.map(renderTab)}
               </div>
               {more.length > 0 && (
                 // Secondary views stay together and wrap as one group.
-                <div role="presentation" className="flex flex-wrap items-center gap-0.5 border-s border-slate-300 ps-1 ms-0.5">
+                <div role="presentation" className="flex min-w-0 flex-wrap items-center gap-0.5 border-s border-slate-300 ps-1 ms-0.5">
                   {more.map(renderTab)}
                 </div>
               )}

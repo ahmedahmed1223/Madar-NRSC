@@ -398,6 +398,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       (item.id === 'programs' && ['program-detail', 'program_detail'].includes(activeIdentifier)) ||
       (item.id === 'settings' && ['database', 'alerts', 'work-log-settings'].includes(activeIdentifier));
   const currentUnpinned = shortcutIds && available.find(item => !shortcutIds.includes(item.id) && isCurrentItem(item));
+  // Only scroll this rail, never the workspace or its open editor.
+  useEffect(() => {
+    if (isClassic || editingShortcuts || (isSmallScreen && !isMobileOpen)) return;
+    const rail = asideRef.current?.querySelector('nav');
+    const selected = rail?.querySelector('[aria-current="page"]');
+    if (!rail || !selected) return;
+    const item = selected.getBoundingClientRect();
+    const box = rail.getBoundingClientRect();
+    if (item.top < box.top || item.bottom > box.bottom) {
+      const group = selected.closest('[role="group"]')?.getBoundingClientRect();
+      const start = group && item.bottom - group.top <= box.height - 8 ? group.top : item.top;
+      rail.scrollTop += start - box.top - 4;
+    }
+  }, [activeIdentifier, navigationMode, isClassic, isCollapsed, editingShortcuts, isSmallScreen, isMobileOpen]);
+
   const navButton = (item: NavItem) => {
     const Icon = item.icon;
     const isActive = isCurrentItem(item);
@@ -407,7 +422,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         type="button"
         onClick={() => handleNavigate(item.id)}
         aria-current={isActive ? 'page' : undefined}
-        className={`nav-item w-full flex items-center gap-2.5 px-2.5 min-h-11 ${isClassic ? 'rounded-md' : 'rounded-xl'} text-xs lg:pointer-fine:min-h-9 font-semibold transition-colors relative ${
+        className={`nav-item w-full flex items-center gap-2.5 ${isCollapsed ? 'justify-center px-0' : 'px-2.5'} min-h-11 ${isClassic ? 'rounded-md' : 'rounded-lg'} text-xs lg:pointer-fine:min-h-9 font-semibold transition-colors relative ${
           isActive
             ? (isClassic ? 'nav-item-active text-white' : 'nav-item-active bg-blue-600 text-white shadow-xs')
             : 'text-slate-300 hover:text-white hover:bg-white/5'
@@ -454,7 +469,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         `}
       >
         {/* Brand Header */}
-        <div className="min-h-16 shrink-0 border-b border-white/10 flex items-center justify-between gap-1 px-4">
+        <div className={`shrink-0 border-b border-white/10 flex items-center gap-1 ${isClassic ? 'min-h-16' : 'min-h-[var(--workspace-toolbar-height)]'} ${isCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           {!isCollapsed && <div className="flex items-center gap-2.5 overflow-hidden">
               <img src={APP_ICON_URL} alt="" width={32} height={32} className="size-8 rounded-md shrink-0" />
               <div className="truncate">
@@ -466,10 +481,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </div>
           </div>}
-
-          {isCollapsed && (
-            <img src={APP_ICON_URL} alt="" width={32} height={32} className="size-7 shrink-0 rounded-md hidden 2xl:block" />
-          )}
 
           <div className="flex items-center gap-1">
             {/* Collapse button on desktop */}
@@ -498,7 +509,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-      {!isCollapsed && <div role="group" aria-label={isSmallScreen ? "وضع واجهة الجوال" : "وضع قائمة سطح المكتب"} className="mx-2 mt-2 flex shrink-0 gap-1 rounded-lg bg-slate-800 p-1">
+      {!isCollapsed && <div role="group" aria-label={isSmallScreen ? "وضع واجهة الجوال" : "وضع قائمة سطح المكتب"} data-mode={navigationMode} className="workspace-nav-mode mx-2 mt-2 flex shrink-0 gap-1 rounded-lg bg-slate-800 p-1">
         {(['simple', 'professional'] as const).map(mode => <button key={mode} type="button"
           className={`min-h-11 flex-1 rounded-md px-2 text-xs font-semibold lg:pointer-fine:min-h-9 ${navigationMode === mode ? 'bg-white text-slate-900' : 'text-slate-200'}`}
           aria-pressed={navigationMode === mode} onClick={() => changeNavigationMode(mode)}>
@@ -573,7 +584,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         if (!subItems.length) return null;
                         return (
                           <div key={sub.label} className="space-y-0.5">
-                            <p className="px-3 pt-2 pb-0.5 text-3xs font-bold tracking-normal text-slate-400/90">{sub.label}</p>
+                            <p className="flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 text-2xs font-semibold text-slate-400 after:h-px after:flex-1 after:bg-white/10">{sub.label}</p>
                             {subItems.map(navButton)}
                           </div>
                         );

@@ -117,7 +117,7 @@ export function SortTh<K extends string>({
           handledTouch.current = null;
           if (!duplicateTouch) onSort(sortKey, defaultDir);
         }}
-        className={`inline-flex items-center gap-1 min-h-11 sm:min-h-8 rounded-md px-1 hover:bg-blue-50 hover:text-blue-700 ${active ? 'text-blue-700' : ''}`}
+        className={`inline-flex items-center gap-1 min-h-11 lg:pointer-fine:min-h-9 rounded-md px-1 hover:bg-blue-50 hover:text-blue-700 ${active ? 'text-blue-700' : ''}`}
         title={`ترتيب حسب ${label}`}
       >
         {label}

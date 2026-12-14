@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, HelpCircle, Info } from 'lucide-react';
 import { DialogRequest, onDialogs, settleDialog } from '../../services/dialogs';
+import { DialogText } from './DialogText';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { copyTextToClipboard } from '../../services/clipboard';
 
@@ -54,7 +55,7 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
 
   // A global confirmation must also cover workspace overlays such as offline work log.
   return (
-    <div className="fixed inset-0 z-[160] flex items-center justify-center p-4" dir="rtl">
+    <div className="fixed inset-0 z-[160] flex items-center justify-center p-3 sm:p-4" dir="rtl">
       <div className="absolute inset-0 bg-slate-950/50" onClick={cancel} aria-hidden />
       <div
         ref={boxRef}
@@ -68,27 +69,30 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
           event.preventDefault();
           accept();
         }}
-        className="relative max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 sm:p-5 space-y-4 text-start"
+        className="workspace-dialog relative flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col gap-3 overflow-y-auto overscroll-contain bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-start [@media(max-height:420px)]:p-3"
       >
-        <div className="flex items-start gap-3">
-          <span className={`p-2 rounded-xl shrink-0 ${danger ? 'bg-red-50 text-red-600' : 'bg-blue-50 text-blue-600'}`}>
+        <div className="flex min-h-11 gap-3">
+          <span className={`self-start p-2 rounded-xl shrink-0 ${danger ? 'bg-red-50 text-red-600' : 'bg-blue-50 text-blue-600'}`}>
             <Icon className="w-5 h-5" aria-hidden="true" />
           </span>
-          <div className="min-w-0 space-y-1">
-            <h2 id={titleId} className="text-sm font-bold text-slate-900">
+          <DialogText titleId={titleId}>
+            <h2 id={titleId} className="text-base font-bold text-slate-900">
               {title}
             </h2>
             {opts.message && (
-              <p id={descId} className="text-sm text-slate-700 leading-relaxed whitespace-pre-line wrap-anywhere">
+              <p id={descId} className="mt-1 text-sm text-slate-700 leading-relaxed whitespace-pre-line">
                 {opts.message}
               </p>
             )}
-          </div>
+          </DialogText>
         </div>
 
         {prompt && (
-          <div>
-            <label htmlFor={inputId} className="block text-xs font-bold text-slate-700">{prompt.label || 'الإجابة'}</label>
+          <div className="shrink-0">
+            <div className="text-xs font-bold text-slate-700">
+              <label htmlFor={inputId}>{prompt.label || 'الإجابة'}</label>
+              {prompt.required && !prompt.copyOnly && <span aria-hidden="true" className="ms-1 font-normal text-slate-600">(مطلوب)</span>}
+            </div>
             {prompt.multiline ? (
               <textarea
                 ref={inputRef}
@@ -99,7 +103,7 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
                 placeholder={prompt.placeholder}
                 aria-invalid={invalid || undefined}
                 aria-required={prompt.required || undefined}
-                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="mt-1 block w-full resize-y px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             ) : (
               <div className="mt-1 flex gap-2">
@@ -114,7 +118,7 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
                   aria-required={prompt.required || undefined}
                   onFocus={prompt.copyOnly ? (event) => event.currentTarget.select() : undefined}
                   dir={prompt.copyOnly ? 'ltr' : undefined}
-                  className={`min-w-0 flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm ${prompt.copyOnly ? 'font-mono' : ''}`}
+                  className={`min-w-0 min-h-11 flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm ${prompt.copyOnly ? 'font-mono' : ''}`}
                 />
                 {prompt.copyOnly && (
                   <button
@@ -138,9 +142,9 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
           </div>
         )}
 
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {(req.kind === 'confirm' || (req.kind === 'prompt' && !prompt?.copyOnly)) && (
-            <button type="button" ref={cancelRef} onClick={cancel} className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            <button type="button" ref={cancelRef} onClick={cancel} className="min-h-11 max-w-full wrap-anywhere px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">
               {(req.kind === 'prompt' ? undefined : req.options.cancelLabel) || 'إلغاء'}
             </button>
           )}
@@ -149,7 +153,7 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
             type="button"
             onClick={accept}
             disabled={invalid}
-            className={`min-h-11 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-40 ${danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+            className={`min-h-11 max-w-full wrap-anywhere px-4 py-2 rounded-xl text-sm font-semibold text-white disabled:opacity-40 ${danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'}`}
           >
             {opts.confirmLabel || (req.kind === 'confirm' ? 'تأكيد' : req.kind === 'alert' || prompt?.copyOnly ? 'حسناً' : 'موافق')}
           </button>

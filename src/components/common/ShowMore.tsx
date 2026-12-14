@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 
 /**
@@ -21,11 +22,12 @@ export const ShowMore: React.FC<{ remaining: number; onMore: () => void; onAll?:
   if (remaining <= 0) return null;
   return (
     <div className={`flex flex-wrap items-center justify-center gap-2 py-3 ${className}`}>
-      <button type="button" onClick={onMore} className="min-h-11 px-4 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50">
+      <button type="button" onClick={onMore} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 text-sm sm:px-4 font-semibold tabular-nums text-blue-700 transition-colors hover:border-blue-400 hover:bg-blue-50 lg:pointer-fine:min-h-9">
+        <ChevronDown className="size-4 shrink-0" aria-hidden />
         عرض المزيد ({remaining} {noun} متبقٍ)
       </button>
       {onAll && remaining > 48 && (
-        <button type="button" onClick={onAll} className="min-h-11 px-3 rounded-xl text-sm font-semibold text-blue-700 hover:bg-blue-50">
+        <button type="button" onClick={onAll} className="min-h-11 px-1.5 sm:px-3 rounded-xl text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50 lg:pointer-fine:min-h-9">
           عرض الكل
         </button>
       )}

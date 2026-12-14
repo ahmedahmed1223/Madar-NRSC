@@ -12,7 +12,7 @@ export function TableColumnFilter({ label, value, all = 'ALL', allLabel, options
   const active = value !== all;
   const current = options.find(option => option.value === value)?.label;
   const name = 'تصفية عمود ' + label;
-  return <span className={'relative ms-1 hidden size-8 shrink-0 items-center justify-center rounded-md align-middle focus-within:outline-2 focus-within:outline-blue-600 ' +
+  return <span className={'relative ms-1 hidden size-11 pointer-fine:size-9 shrink-0 items-center justify-center rounded-md align-middle focus-within:outline-2 focus-within:outline-blue-600 ' +
     (active ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-100') + ' ' + className}>
     <Funnel size={15} fill={active ? 'currentColor' : 'none'} aria-hidden />
     <select aria-label={name} title={current ? name + ' · ' + current : name} value={value}

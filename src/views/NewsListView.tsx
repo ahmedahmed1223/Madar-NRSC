@@ -814,14 +814,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <SizedTable preference="news" data-density={listPreferences.density} className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" data-news-list data-density={listPreferences.density} className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th scope="col" className="w-13 px-1 text-center sm:w-10 sm:px-3">
                   <SelectionCheckbox label="تحديد صفحة الأخبار" checked={pageSelection > 0 && pageSelection === pagedNews.length}
                     mixed={pageSelection > 0 && pageSelection < pagedNews.length} disabled={bulkSubmitting || !pagedNews.length} onChange={togglePageSelection} />
                 </th>
-                <SortTh className={splitPreview ? 'px-2 sm:py-3.5' : 'px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]'} label="عنوان الخبر والموضوع" sortKey="title" compactTouchSort sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} compactTouch="start" />} sort={sort} onSort={toggleSort} />
+                <SortTh className={splitPreview ? 'px-2 sm:py-3.5' : 'px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 2xl:min-w-[16rem]'} label="عنوان الخبر والموضوع" sortKey="title" compactTouchSort sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} compactTouch="start" />} sort={sort} onSort={toggleSort} />
                 {!splitPreview && showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}
                 {!splitPreview && showColumn('priority') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="الأولوية" sortKey="priority" sizeControl={<>
                     <TableColumnFilter label="أولوية الخبر" value={selectedPriority} allLabel="جميع الأولويات" options={newsPriorityFilterOptions} onChange={setSelectedPriority} />
@@ -830,23 +830,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 {!splitPreview && showColumn('author') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="المصدر / المحرر" sortKey="author" sizeControl={<TableSizeGrip axis="column" id="author" label="المصدر / المحرر" />} sort={sort} onSort={toggleSort} />}
                 <SortTh className="py-3.5 px-3 whitespace-nowrap hidden sm:table-cell" label="الحالة" sortKey="status" sizeControl={<TableSizeGrip axis="column" id="status" label="الحالة" />} sort={sort} onSort={toggleSort} />
                 {!splitPreview && showColumn('updatedAt') && <SortTh className="py-3.5 px-3 whitespace-nowrap text-center hidden md:table-cell" label="آخر تحديث" sortKey="updatedAt" sizeControl={<TableSizeGrip axis="column" id="updatedAt" label="آخر تحديث" />} sort={sort} onSort={toggleSort} defaultDir="desc" />}
-                <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" min={120} /></th>
+                <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:w-auto 2xl:static 2xl:bg-transparent" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" min={120} /></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
-              {filteredNews.length === 0 ? (
-                <tr>
-                  <td colSpan={4 + listPreferences.columns.length} className="py-12 text-center text-slate-500">
-                    {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على الهواء الآن. يُطلق العاجل من خبر منشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
-                    <DidYouMean suggestion={correction} onPick={applySearch} className="mt-2" />
-                    {anyFilter && (
-                      <button type="button" onClick={() => { resetFilters(); document.getElementById('news-list-search-input')?.focus(); }} className="block mx-auto mt-3 min-h-11 px-4 text-blue-600 font-semibold">
-                        مسح البحث والفلاتر
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
+              {filteredNews.length > 0 && (
                 pagedNews.map((item) => {
                   const lock = lockByNewsId.get(item.id);
                   const deadline = deadlineById.get(item.id)!;
@@ -858,8 +846,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                     <tr
                       key={item.id}
                       data-news-id={item.id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        isSelected || previewId === item.id ? 'bg-blue-50/70' : ''
+                      className={`transition-colors ${
+                        isSelected || previewId === item.id ? 'bg-blue-50 hover:bg-blue-100/70' : 'hover:bg-slate-50/80'
                       }`}
                     >
                       {/* Select */}
@@ -900,7 +888,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               onClick={event => showPreview(item, event.currentTarget)}
                               aria-expanded={previewId === item.id}
                               data-testid="news-preview-title"
-                              className="block min-h-11 text-right text-base leading-snug font-bold wrap-anywhere text-slate-800 hover:text-blue-600 sm:min-h-0 sm:text-xs"
+                              className="block min-h-11 w-full rounded text-right text-base leading-snug font-bold wrap-anywhere text-slate-800 hover:text-blue-700 hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 aria-expanded:text-blue-700 sm:min-h-0 sm:text-xs"
                             >
                               <Highlight text={item.title} query={searchQuery} />
                             </button>
@@ -908,7 +896,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               <Highlight text={item.summary} query={searchQuery} />
                             </span>
                             {/* Below 1280px (tablets, laptops with the sidebar) the category, priority, author and time columns fold in here. */}
-                            <Badge variant={sInfo.variant} size="sm" className="mt-1 sm:hidden">{sInfo.label}</Badge>
+                            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 sm:hidden">
+                              <Badge variant={sInfo.variant} size="sm">{sInfo.label}</Badge>
+                              {!isClassic && !splitPreview && showColumn('updatedAt') && item.updatedAt && (
+                                <time dateTime={item.updatedAt} className="text-2xs tabular-nums text-slate-600">
+                                  {new Date(item.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                </time>
+                              )}
+                            </span>
                             <span className={splitPreview ? "mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700" : "mt-1 hidden flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-slate-700 sm:flex xl:hidden"}>
                               {showColumn('category') && <span className="font-semibold text-slate-600">{item.categoryName}</span>}
                               {showColumn('priority') && <Badge variant={pInfo.variant} size="sm">
@@ -991,8 +986,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       </td>}
 
                       {/* Actions stay in view (sticky) while a narrow table scrolls. */}
-                      <td className="sticky end-0 z-[1] bg-white px-1 text-center sm:px-3 sm:py-3.5 xl:static xl:bg-transparent">
-                        <div className="flex flex-wrap items-center justify-center gap-0.5 sm:min-w-[4.75rem] xl:min-w-0 xl:flex-nowrap">
+                      <td className="sticky end-0 z-[1] bg-white px-1 text-center sm:px-3 sm:py-3.5 2xl:static 2xl:bg-transparent">
+                        <div className="news-row-actions flex flex-wrap items-center justify-center gap-0.5 sm:min-w-[4.75rem] xl:min-w-0 xl:flex-nowrap">
                           {/* Quick Preview (on phones the title itself opens it) */}
                           <button
                             type="button"
@@ -1101,6 +1096,18 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               )}
             </tbody>
           </SizedTable>
+          {/* A mobile colspan for hidden columns would squeeze the title under the sticky actions. */}
+          {filteredNews.length === 0 && (
+            <div role="status" className="break-words px-4 py-10 text-center text-xs leading-6 text-slate-600">
+              {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على الهواء الآن. يُطلق العاجل من خبر منشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
+              <DidYouMean suggestion={correction} onPick={applySearch} className="mt-2" />
+              {anyFilter && (
+                <button type="button" onClick={() => { resetFilters(); document.getElementById('news-list-search-input')?.focus(); }} className="block mx-auto mt-3 min-h-11 px-4 text-blue-600 font-semibold">
+                  مسح البحث والفلاتر
+                </button>
+              )}
+            </div>
+          )}
         </div>
         )}
         {pageCount > 1 && (

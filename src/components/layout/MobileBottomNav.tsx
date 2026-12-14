@@ -77,7 +77,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     <nav
       aria-label="التنقل السفلي السريع"
       inert={inert || undefined}
-      className="relative md:hidden shrink-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] no-print"
+      className="workspace-mobile-nav relative md:hidden shrink-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] no-print"
     >
       <div className="grid grid-flow-col auto-cols-fr items-stretch">
         {items.map(({ id, label, Icon, match }) => {
@@ -104,7 +104,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   </span>
                 )}
               </span>
-              <span className="max-w-full truncate">{label}</span>
+              {id === 'messages' ? (
+                <>
+                  <span className="max-w-full truncate max-[384px]:sr-only">{label}</span>
+                  <span aria-hidden="true" className="hidden max-[384px]:block">رسائل</span>
+                </>
+              ) : <span className="max-w-full truncate">{label}</span>}
             </button>
           );
         })}

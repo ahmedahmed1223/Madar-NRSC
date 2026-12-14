@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { Bold, Heading2, Italic, List, ListOrdered } from 'lucide-react';
+import { Bold, Eye, Heading2, Italic, List, ListOrdered, Pencil } from 'lucide-react';
 import { PERSONAL_NOTE_BODY_LIMIT } from '../../shared/personalWorkspace';
 
 function inline(line: string) {
@@ -66,16 +66,17 @@ export function NoteTextEditor({ body, expanded, onChange, inputClass }: {
   return <div className="space-y-1">
     <div className="flex flex-wrap items-center justify-between gap-1">
       <label htmlFor={id} className="text-sm font-semibold">نص الملاحظة</label>
-      <button type="button" aria-pressed={preview} className="min-h-10 px-2 text-sm font-semibold text-blue-800" onClick={() => setPreview(!preview)}>
+      <button type="button" aria-pressed={preview} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50 pointer-fine:min-h-9" onClick={() => setPreview(!preview)}>
+        {preview ? <Pencil className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
         {preview ? 'العودة للكتابة' : 'معاينة التنسيق'}
       </button>
     </div>
-    {!preview && <div role="group" aria-label="أدوات التنسيق" className="flex flex-wrap gap-1">
+    {!preview && <div role="group" aria-label="أدوات التنسيق" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
       {tools.map(({ name, icon: Icon, marker }) => <button key={marker} type="button" aria-label={name} title={name}
-        className="grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2"
+        className="grid size-11 place-items-center rounded-md text-slate-700 transition-colors hover:bg-white hover:text-blue-800 focus-visible:outline-2 pointer-fine:size-9"
         onMouseDown={event => event.preventDefault()} onClick={() => format(marker)}><Icon size={17} /></button>)}
     </div>}
-    {preview ? <section aria-label="معاينة نص الملاحظة" className="min-h-32 rounded-lg border border-slate-200 p-3 leading-7">
+    {preview ? <section aria-label="معاينة نص الملاحظة" className={`rounded-lg border border-slate-200 p-3 leading-7 ${expanded ? 'min-h-96' : 'min-h-32'}`}>
       <NoteText text={body || 'الملاحظة فارغة'} />
     </section> : <textarea id={id} ref={ref} dir="auto" className={inputClass + ' min-h-32 resize-y leading-relaxed'}
       onKeyDown={event => {

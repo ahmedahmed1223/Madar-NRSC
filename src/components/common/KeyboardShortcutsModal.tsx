@@ -53,7 +53,8 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
 
   if (!isOpen) return null;
 
-  const filtered = SHORTCUTS.filter(sc => sc.action !== 'newDraft' || canCreateNews)
+  const visible = SHORTCUTS.filter(sc => sc.action !== 'newDraft' || canCreateNews);
+  const filtered = visible
     .map(sc => sc.action && bindings[sc.action] ? { ...sc, keys: personalKeyboardLabel(sc.action, bindings[sc.action]).split('+') } : sc)
     .filter((sc) => {
     const matchesSearch = matchesQuery(searchQuery, sc.description, sc.keys, sc.keys.join('+'));
@@ -69,10 +70,10 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
       subtitle="استخدم الاختصارات لرفع سرعة الاستجابة والتحرير في غرفة الأخبار والاستوديو"
       maxWidth="2xl"
     >
-      <div className="p-6 space-y-6">
+      <div className="space-y-4">
         {/* Search & Filter bar */}
-        <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-          <div className="relative w-full sm:w-72">
+        <div className="flex flex-col gap-3">
+          <div className="relative w-full">
             <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               ref={searchInput}
@@ -81,7 +82,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث عن اختصار أو وظيفة..."
-              className="min-h-[44px] w-full ps-9 pe-12 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all text-slate-800 placeholder-slate-500 [&::-webkit-search-cancel-button]:hidden"
+              className="min-h-[44px] w-full ps-9 pe-12 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:bg-white transition-colors text-slate-800 placeholder-slate-500 [&::-webkit-search-cancel-button]:hidden"
               autoFocus
             />
             {searchQuery && (
@@ -103,13 +104,13 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
               type="button"
               aria-pressed={selectedCategory === 'ALL'}
               onClick={() => setSelectedCategory('ALL')}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+              className={`min-h-11 lg:pointer-fine:min-h-9 px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
                 selectedCategory === 'ALL'
                   ? 'bg-blue-600 text-white shadow-2xs'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              الكل ({SHORTCUTS.length})
+              الكل ({visible.length})
             </button>
             {(Object.keys(CATEGORY_MAP) as Array<keyof typeof CATEGORY_MAP>).map((cat) => (
               <button
@@ -117,7 +118,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
                 type="button"
                 aria-pressed={selectedCategory === cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                className={`min-h-11 lg:pointer-fine:min-h-9 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
                   selectedCategory === cat
                     ? 'bg-blue-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -142,7 +143,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
                 key={idx}
                 className="flex flex-wrap items-center justify-between gap-2 p-3.5 hover:bg-slate-50/80 transition-colors"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span
                     className={`text-2xs font-bold px-2 py-0.5 rounded-md border ${
                       CATEGORY_MAP[item.category].color
@@ -150,7 +151,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
                   >
                     {CATEGORY_MAP[item.category].label}
                   </span>
-                  <span className="text-xs text-slate-700 font-medium">{item.description}</span>
+                  <span className="text-xs text-slate-700 font-medium leading-relaxed">{item.description}</span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 font-mono" dir="ltr">
@@ -169,7 +170,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
         </div>
 
         {/* Footer tip */}
-        <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 flex items-center justify-between text-xs text-slate-600">
+        <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 flex items-center justify-between gap-2 text-xs text-slate-600">
           <div className="flex items-center gap-2">
             <HelpCircle className="w-4 h-4 text-blue-500 shrink-0" />
             <span>
@@ -179,7 +180,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 transition-colors"
+            className="min-h-11 shrink-0 px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 transition-colors lg:pointer-fine:min-h-9"
           >
             إغلاق
           </button>

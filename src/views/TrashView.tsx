@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArchiveRestore, ChevronLeft, ChevronRight, RefreshCw, Search, Trash2 } from 'lucide-react';
+import {
+  ArchiveRestore, CalendarDays, CalendarRange, CheckSquare, ChevronLeft, ChevronRight,
+  ClipboardList, FolderGit2, Image as ImageIcon, ListVideo, Newspaper, RefreshCw,
+  Search, Trash2, Tv, Users, Video,
+} from 'lucide-react';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { QueueDateRange } from '../components/common/QueueDateRange';
 import { TrashLink } from '../components/layout/SectionTrashLink';
@@ -11,6 +15,17 @@ import { listTrash, restoreTrashItem } from '../services/trashClient';
 import type { User } from '../types';
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error && error.name !== 'TypeError' ? error.message : fallback;
+
+const sectionIcons = {
+  news: Newspaper, stories: FolderGit2, bulletins: ListVideo, diary: CalendarDays,
+  programs: Tv, episodes: Video, media: ImageIcon, guests: Users, cards: ClipboardList,
+  tasks: CheckSquare, 'personal-tasks': CheckSquare, bookings: CalendarRange,
+} satisfies Record<TrashScreen, typeof Trash2>;
+
+function SectionIcon({ screen }: { screen: TrashScreen }) {
+  const Icon = sectionIcons[screen];
+  return <Icon className="size-4 shrink-0" aria-hidden="true" />;
+}
 
 export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; user: User; onOpen: (path: string) => void }) {
   const { isClassic } = useUiStyle();
@@ -29,7 +44,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
             {[...available].map(screen => (
               <li key={screen}>
                 <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
-                  <Trash2 className="size-4 shrink-0" aria-hidden="true" /> محذوفات {TRASH_SCREEN_LABELS[screen]}
+                  <SectionIcon screen={screen} /> محذوفات {TRASH_SCREEN_LABELS[screen]}
                 </TrashLink>
               </li>
             ))}
@@ -40,7 +55,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
   }
   return (
     <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:gap-4 sm:p-6">
         <div className="flex min-w-0 items-start gap-3.5">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-200/80 bg-blue-50 text-blue-700" aria-hidden="true">
             <Trash2 className="size-5" />
@@ -50,7 +65,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
             <p className="text-xs sm:text-sm text-slate-600">استعادة السجلات المحذوفة حسب صلاحيات كل قسم قبل انتهاء مدة الاحتفاظ المحددة.</p>
           </div>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700">
+        <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 max-sm:ms-14 sm:rounded-xl sm:border sm:border-slate-200 sm:bg-slate-50 sm:px-3.5 sm:py-2">
           <span className="text-base font-extrabold tabular-nums text-blue-700">{available.size}</span>
           <span>أقسام متاحة</span>
         </div>
@@ -59,15 +74,15 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
       {available.size === 0 ? (
         <p role="status" className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center text-sm font-medium text-slate-600 shadow-2xs">لا تتوفر سلال محذوفات متاحة لصلاحيات حسابك.</p>
       ) : (
-        <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
           {[...available].map(screen => (
             <li key={screen}>
-              <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="group flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 text-sm font-bold text-slate-900 shadow-2xs transition-all hover:border-blue-300 hover:bg-blue-50/40 focus-visible:ring-2 focus-visible:ring-blue-600">
+              <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="group flex h-full min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3 py-2 text-sm font-bold text-slate-900 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/40 focus-visible:ring-2 focus-visible:ring-blue-600 sm:p-4">
                 <span className="flex min-w-0 items-center gap-3">
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 transition-colors group-hover:bg-blue-100" aria-hidden="true">
-                    <Trash2 className="size-4" />
+                    <SectionIcon screen={screen} />
                   </span>
-                  <span className="min-w-0 truncate">محذوفات {TRASH_SCREEN_LABELS[screen]}</span>
+                  <span className="min-w-0 break-words">محذوفات {TRASH_SCREEN_LABELS[screen]}</span>
                 </span>
                 <ChevronLeft className="size-4 shrink-0 text-slate-400 transition-transform group-hover:-translate-x-0.5 group-hover:text-blue-700" aria-hidden="true" />
               </TrashLink>

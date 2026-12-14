@@ -6,6 +6,7 @@
 @import "./styles/workspace.css";
 @import "./styles/table-sizing.css";
 @import "./styles/ui-style-classic.css";
+@import "./styles/ui-style-modern.css";
 
 /* A calm «live» pulse: slow and never fading below 60%, used only on small live dots/icons. */
 @theme {
@@ -334,7 +335,7 @@
 }
 
 /* Night mode: modal backdrops stay dark instead of following the remapped greys. */
-:root.dark :is(.bg-slate-900\/60, .bg-slate-900\/80, .bg-slate-900\/90, .bg-slate-950\/40, .bg-slate-950\/60, .bg-slate-950\/80, .bg-slate-950\/90):not(.theme-fixed, .theme-fixed *) {
+:root.dark :is(.bg-slate-900\/45, .bg-slate-900\/50, .bg-slate-950\/50, .bg-slate-950\/55, .bg-slate-900\/60, .bg-slate-900\/80, .bg-slate-900\/90, .bg-slate-950\/40, .bg-slate-950\/60, .bg-slate-950\/80, .bg-slate-950\/90):not(.theme-fixed, .theme-fixed *) {
   background-color: rgb(2 6 23 / 0.72);
 }
 

@@ -302,21 +302,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                       {rows.map((b) => {
                         const s = pct(Date.parse(b.start));
                         const e = pct(Date.parse(b.end));
+                        const [startTime, endTime] = timeRange(b, timezone);
                         return (
                           <button
                             key={b.id}
                             type="button"
                             onClick={() => setViewing(b)}
                             title={`${b.title} — من ${fmtTime(b.start)} إلى ${fmtTime(b.end)}${b.bookedByName ? ` — ${b.bookedByName}` : ''}`}
-                            className={`absolute top-1.5 bottom-1.5 rounded-lg border px-1.5 text-2xs font-bold text-right overflow-hidden whitespace-nowrap z-20 ${bookingStatusOf(b.status).tone} ${
+                            className={`@container absolute top-1.5 bottom-1.5 rounded-lg border px-1 text-2xs font-bold text-right overflow-hidden whitespace-nowrap z-20 ${bookingStatusOf(b.status).tone} ${
                               focusId === b.id ? 'ring-2 ring-blue-500' : ''
                             }`}
                             style={{ insetInlineStart: `${s}%`, width: `${Math.min(100 - s, Math.max(e - s, 1.5))}%` }}
                           >
                             <span className="block truncate">{b.title}</span>
-                            {/* Left-to-right so a narrow block keeps the start time and clips the end. */}
-                            <span dir="ltr" className="block truncate font-normal tabular-nums text-right">
-                              {timeRange(b, timezone).join('–')}
+                            <span dir="ltr" className="block font-normal tabular-nums text-right">
+                              <span className="@max-[2.25rem]:sr-only">{startTime}</span><span className="@max-[5rem]:sr-only">–{endTime}</span>
                             </span>
                           </button>
                         );

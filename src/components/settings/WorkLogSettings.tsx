@@ -240,16 +240,15 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   const primaryCls = isClassic ? primary : 'min-h-11 rounded-xl bg-blue-600 px-4 font-bold text-white shadow-2xs hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
 
   return <div dir="rtl" className="grid min-w-0 gap-4 text-sm">
-    <header className={isClassic ? undefined : cardCls + ' flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5'}>
+    <header className={isClassic ? undefined : 'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5'}>
       <div className="min-w-0">
         {embedded
           ? <h2 className={isClassic ? 'text-xl font-bold' : 'text-lg sm:text-xl font-extrabold tracking-tight text-slate-900'}>إعدادات سجل العمل</h2>
           : <h1 className={isClassic ? 'text-xl font-bold' : 'no-strap text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900'}>إعدادات سجل العمل</h1>}
-        {!isClassic && <p className="mt-1 text-xs sm:text-sm text-slate-600">تهيئة نماذج سجل العمل والحقول المشتركة ومهلة التسجيل والاعتماد الإداري لكل نطاق.</p>}
       </div>
       {!isClassic && presets && presets.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-          <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-slate-700">
+          <span className="inline-flex items-center gap-1.5 text-slate-700">
             <span className="tabular-nums text-blue-700">{presets.length}</span>
             <span>نطاق متاح</span>
           </span>
@@ -261,6 +260,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
           )}
         </div>
       )}
+      {!isClassic && <p className="basis-full text-xs sm:text-sm text-slate-600">تهيئة نماذج سجل العمل والحقول المشتركة ومهلة التسجيل والاعتماد الإداري لكل نطاق.</p>}
     </header>
     {loadError && <div role="alert" className={cardCls + ' flex flex-wrap items-center gap-3 p-4'}>
       <p className="text-rose-800">{loadError}</p><button type="button" className={formButton} onClick={() => { setLoadError(''); retry(attempt + 1); }}>إعادة المحاولة</button>
@@ -269,7 +269,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     {presets?.length === 0 && <p role="status" className={cardCls + ' p-4 text-slate-600'}>لا توجد أقسام متاحة لإدارة النماذج.</p>}
     {presets && presets.length > 0 && <form className="grid gap-4" onSubmit={event => { event.preventDefault(); if (editing && scopeDirty && !busy) void save(editing); }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-4">
-        <div className={cardCls + ' grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,18rem)] sm:p-5'}>
+        <div className={cardCls + ' grid items-start gap-x-4 gap-y-2 p-4 sm:p-5' + (editing ? ' sm:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]' : '')}>
           <label className={formLabel}>اختر القسم أو قالب المؤسسة
             <select className={input} value={scope} onChange={event => { setScope(event.target.value); setError(''); }}>
               <option value="">اختر</option>
@@ -287,7 +287,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
             <span><strong>اشتراط اعتماد مدير القسم لكل الإنجازات اليدوية</strong><br />
               <span className="text-slate-600">يسري على البنود الجديدة. عند إيقافه يحدد كل نموذج متى يلزم الاعتماد.</span></span>
           </label>}
-          {!editing && <p className="self-center text-slate-600">اختر النطاق لعرض نماذجه ومهلة التسجيل.</p>}
+          {!editing && <p className="text-xs text-slate-600">اختر النطاق لعرض نماذجه ومهلة التسجيل.</p>}
         </div>
         {editing && template && <div className={cardCls + ' grid min-w-0 divide-y divide-slate-200 overflow-hidden lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] lg:divide-y-0'}>
           <aside className={isClassic ? 'min-w-0 bg-slate-50 p-4 sm:p-5 lg:border-e lg:border-slate-200' : 'min-w-0 bg-slate-50/70 p-4 sm:p-5 lg:border-e lg:border-slate-200/90'} aria-labelledby="work-log-template-list">

@@ -1,4 +1,5 @@
-import { useId, useState, type ComponentProps } from 'react';
+import { Search } from 'lucide-react';
+import { useId, useRef, useState, type ComponentProps } from 'react';
 import { matchesQuery } from '../../shared/search';
 
 export type SearchableSelectOption = {
@@ -32,24 +33,37 @@ export function filterSelectOptions(options: readonly SearchableSelectOption[], 
 /** Filter only the choices supplied by the caller, keeping a native select as the form control. */
 export function SearchableSelect({ options, label, value, onChange, disabled, id, className, search, ...props }: SearchableSelectProps) {
   const [query, setQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const changeQuery = search?.onChange ?? setQuery;
   const generatedId = useId();
   const selectedId = id ?? generatedId;
   const { options: visible, hasMatchingChoice } = search ? { options, hasMatchingChoice: true } : filterSelectOptions(options, disabled ? '' : query, value);
 
   return <div className="min-w-0 space-y-1.5">
-    {!disabled && <input
-      type="search"
-      aria-label={`بحث: ${label}`}
-      aria-controls={selectedId}
-      placeholder="ابحث في الخيارات"
-      autoComplete="off"
-      value={search?.value ?? query}
-      maxLength={search?.maxLength}
-      onChange={event => changeQuery(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }}
-      className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-    />}
+    {!disabled && <div className="relative">
+      <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-600" aria-hidden />
+      <input
+        ref={searchInput}
+        type="search"
+        aria-label={`بحث: ${label}`}
+        aria-controls={selectedId}
+        placeholder="ابحث في الخيارات"
+        autoComplete="off"
+        value={search?.value ?? query}
+        maxLength={search?.maxLength}
+        onChange={event => changeQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter') event.preventDefault();
+          if (event.key === 'Escape' && event.currentTarget.value) {
+            event.preventDefault();
+            event.stopPropagation();
+            changeQuery('');
+          }
+        }}
+        className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white ps-9 pe-2 text-sm text-slate-800 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+      />
+    </div>}
     <select id={selectedId} {...props} disabled={disabled} className={`min-h-11 min-w-0 max-w-full ${className ?? ''}`}
       value={value} onChange={event => {
         changeQuery('');
@@ -57,6 +71,13 @@ export function SearchableSelect({ options, label, value, onChange, disabled, id
       }}>
       {visible.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
     </select>
-    {!disabled && !hasMatchingChoice && <p role="status" className="text-xs text-slate-600">لا توجد خيارات مطابقة.</p>}
+    {!disabled && !hasMatchingChoice && <div className="flex flex-wrap items-center gap-x-2 text-xs">
+      <p role="status" className="text-slate-600">لا توجد خيارات مطابقة.</p>
+      <button type="button" className="min-h-11 rounded-lg px-2 font-semibold text-blue-700 hover:bg-blue-50 lg:pointer-fine:min-h-9"
+        aria-label={'مسح البحث في ' + label} onClick={() => {
+          changeQuery('');
+          searchInput.current?.focus();
+        }}>مسح البحث</button>
+    </div>}
   </div>;
 }

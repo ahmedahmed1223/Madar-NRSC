@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { ChevronDown, LoaderCircle, RotateCcw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { CollectionName } from '../../shared/collections';
 import { dataStore } from '../../services/dataStore';
 
@@ -46,12 +47,21 @@ export function CollectionPager({ collection, query = '', noun, searchExternally
       setError(err instanceof Error ? err.message : 'تعذر تحميل المزيد');
     } finally { setBusy(false); }
   };
-  return <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-100 py-3">
-    {(busy || searchBusy) && <span role="status" className="text-xs text-slate-600">جارٍ تحميل {noun}…</span>}
-    {hasMore && !searchFailed && <button type="button" disabled={busy || searchBusy} onClick={() => void load()} className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-blue-700 hover:border-blue-400 hover:bg-blue-50 disabled:opacity-60">عرض المزيد من {noun}</button>}
-    {text && hasMore && !searchBusy && !searchFailed && <span role="status" className="text-xs text-slate-500">تظهر نتائج البحث تدريجيًا</span>}
-    {searchFailed && <button type="button" onClick={() => setSearchAttempt(value => value + 1)}
-      className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">إعادة البحث</button>}
-    {error && <span role="alert" className="text-xs text-red-700">{error}</span>}
+  const pending = busy || searchBusy;
+  const status = searchBusy ? 'جارٍ البحث…' : 'جارٍ تحميل ' + noun + '…';
+  return <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-slate-200 px-2 py-3">
+    {pending && <span role="status" className="sr-only">{status}</span>}
+    {(hasMore || pending || searchFailed) && (
+      <button type="button" disabled={pending} aria-busy={pending} onClick={() => {
+        if (searchFailed) setSearchAttempt(value => value + 1);
+        else void load();
+      }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-blue-700 transition-colors enabled:hover:border-blue-400 enabled:hover:bg-blue-50 disabled:cursor-wait disabled:text-slate-600 lg:pointer-fine:min-h-9">
+        {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden />
+          : searchFailed ? <RotateCcw className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
+        {pending ? status : searchFailed ? 'إعادة البحث' : 'تحميل المزيد من ' + noun}
+      </button>
+    )}
+    {text && hasMore && !pending && !error && <span className="text-xs text-slate-600">تظهر نتائج البحث تدريجيًا</span>}
+    {error && <span role="alert" className="max-w-full text-xs text-red-700 [overflow-wrap:anywhere]">{error}</span>}
   </div>;
 }

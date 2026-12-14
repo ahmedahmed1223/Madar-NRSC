@@ -5,7 +5,9 @@ import {
 	Eye,
 	Megaphone,
 	PenLine,
+	Search,
 } from "lucide-react";
+import { matchesQuery } from "../shared/search";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnnouncementBody } from "../components/announcements/AnnouncementBody";
 import { AnnouncementComposer } from "../components/announcements/AnnouncementComposer";
@@ -96,9 +98,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			rows.filter(
 				(row) =>
 					(showArchived || !row.archivedAt) &&
-					`${row.title} ${row.body}`
-						.toLocaleLowerCase()
-						.includes(query.trim().toLocaleLowerCase()),
+					matchesQuery(query, row.title, row.body),
 			),
 		[rows, showArchived, query],
 	);
@@ -202,7 +202,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 						<Megaphone aria-hidden="true" className="size-5" />
 					</div>
 					<div>
-						<h1 className="strap text-xl font-bold text-slate-900">التعاميم والإعلانات</h1>
+						<h1 className="text-xl font-bold text-slate-900">التعاميم والإعلانات</h1>
 						<p className="mt-1 text-xs text-slate-600">
 							الإعلانات الرسمية للجمهور المستهدف، وسجل وصولها واطلاع المستخدمين.
 						</p>
@@ -254,20 +254,25 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			<section aria-label="سجل التعاميم" className="space-y-3">
 				<div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
 					<h2 className="text-base font-bold text-slate-900">سجل التعاميم</h2>
-					<div className="flex w-full flex-wrap gap-2 sm:w-auto">
-						<input
-							aria-label="البحث في التعاميم"
-							placeholder="ابحث في السجل"
-							value={query}
-							onChange={(event) => setQuery(event.target.value)}
-							className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 px-3 text-sm sm:w-56 focus:bg-white"
-						/>
+					<div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+						<div className="relative min-w-0 flex-[1_1_8rem] sm:flex-none">
+							<Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+							<input
+								type="search"
+								aria-label="البحث في التعاميم"
+								placeholder="ابحث في السجل"
+								value={query}
+								onChange={(event) => setQuery(event.target.value)}
+								className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 ps-9 pe-2 text-sm sm:w-56 focus:bg-white"
+							/>
+						</div>
 						<button
 							type="button"
 							aria-pressed={showArchived}
 							onClick={() => setShowArchived((value) => !value)}
-							className={`min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors ${showArchived ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
+							className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors sm:px-3 ${showArchived ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
 						>
+							<Archive size={15} aria-hidden="true" />
 							{showArchived ? "إخفاء المؤرشف" : "عرض المؤرشف"}
 						</button>
 					</div>
@@ -287,9 +292,9 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 						key={row.id}
 						className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
 					>
-						<div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+						<div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,45%)] lg:items-start">
 							<div className="min-w-0 flex-1">
-								<h3 className="text-base font-bold leading-relaxed text-slate-900 [overflow-wrap:break-word]">
+								<h3 className="text-base font-bold leading-relaxed text-slate-900 wrap-anywhere">
 									{row.title}
 								</h3>
 								<p className="mt-1 text-xs text-slate-600">

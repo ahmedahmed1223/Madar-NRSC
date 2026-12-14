@@ -155,7 +155,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
             onClick={() => void copyLink(entry)}
             aria-label={`انسخ رابط «${entry.title}»`}
             title="انسخ رابط هذا القسم"
-            className="guide-action shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-500 opacity-70 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-slate-100 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500"
+            className="guide-action shrink-0 size-11 sm:size-9 inline-flex items-center justify-center rounded-md text-slate-500 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-slate-100 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500"
           >
             <Link2 className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -249,7 +249,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
   };
 
   return (
-    <div className="guide-screen space-y-5">
+    <div className="guide-screen space-y-3 sm:space-y-5">
       <div className={isClassic
         ? 'flex flex-col md:flex-row md:items-end justify-between gap-3'
         : 'flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
@@ -272,7 +272,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
             </div>
           </div>
         )}
-        <div className="guide-toolbar flex flex-wrap gap-2 no-print">
+        <div className="guide-toolbar grid grid-cols-2 gap-2 sm:flex sm:flex-wrap xl:shrink-0 [&>*]:justify-center [&>a]:col-span-2 [&>button]:max-sm:px-1.5 [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-blue-600 no-print">
           <a href={import.meta.env.BASE_URL + 'guides/madar-user-guide-ar.pdf'} download="دليل-استخدام-مدار.pdf"
             className={isClassic
               ? 'inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
@@ -309,9 +309,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
         </div>
       </div>
 
-      <div className={isClassic
-        ? 'guide-search no-print space-y-2'
-        : 'guide-search no-print rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs space-y-2'}>
+      <div className="guide-search no-print space-y-2">
         <form
           role="search"
           onSubmit={(e) => {
@@ -356,7 +354,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
                 searchRef.current?.focus();
               }}
               aria-label="مسح البحث"
-              className="absolute end-1 top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
+              className="absolute end-0 top-1/2 -translate-y-1/2 size-11 inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -373,8 +371,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
       </div>
 
       {/* Phones: the contents as one list of chapters. */}
-      <div className="guide-toc lg:hidden no-print">
-        <label htmlFor="guide-chapter-select" className="block text-xs font-bold text-slate-700 mb-1">
+      <div className="guide-toc grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 lg:hidden no-print">
+        <label htmlFor="guide-chapter-select" className="text-xs font-bold text-slate-700">
           الفصل
         </label>
         <select id="guide-chapter-select" value={chapter.id} onChange={(e) => go(e.target.value)} className={isClassic
@@ -418,7 +416,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
             <section aria-labelledby="guide-results-title" className={isClassic
               ? 'bg-white border border-slate-200 rounded-xl p-5 sm:p-8'
               : 'bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-8 shadow-2xs'}>
-              <h2 id="guide-results-title" className="text-lg font-bold text-slate-900">
+              <h2 id="guide-results-title" className="text-lg font-bold text-slate-900 [overflow-wrap:anywhere]">
                 نتائج البحث عن «{query.trim()}»
               </h2>
               <p className="text-sm text-slate-600 mt-1" role="status">

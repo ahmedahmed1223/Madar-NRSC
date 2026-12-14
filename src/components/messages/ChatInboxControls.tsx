@@ -17,11 +17,11 @@ export function ChatInboxFilters({ value, unread, archived, onChange }: {
     { id: 'dm', name: 'مباشرة', icon: MessageCircle }, { id: 'group', name: 'المجموعات', icon: Users },
     { id: 'channel', name: 'القنوات', icon: Hash }, { id: 'archived', name: 'المؤرشفة', icon: Archive, count: archived },
   ];
-  return <div role="group" aria-label="تصفية المحادثات" className="flex flex-wrap gap-1 pt-0.5">
+  return <div role="group" aria-label="تصفية المحادثات" className="@container/inbox grid grid-cols-3 gap-1 pt-0.5">
     {filters.map(({ icon: Icon, ...filter }) => <button key={filter.id} type="button" aria-pressed={value === filter.id}
       onClick={() => onChange(filter.id)}
-      className={'inline-flex min-h-11 sm:min-h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-600 bg-blue-600 text-white shadow-2xs' : 'border-slate-200/90 bg-slate-50/70 text-slate-700 hover:bg-slate-100')}>
-      <Icon size={14} aria-hidden="true" className="shrink-0" />
+      className={'inline-flex min-h-11 pointer-fine:min-h-8 min-w-0 items-center justify-center gap-1 rounded-lg border px-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-600 bg-blue-600 text-white shadow-2xs' : 'border-slate-200/90 bg-slate-50/70 text-slate-700 hover:bg-slate-100')}>
+      <Icon size={14} aria-hidden="true" className={filter.count ? 'hidden shrink-0 @min-[23rem]/inbox:block' : 'hidden shrink-0 @min-[17rem]/inbox:block'} />
       <span>{filter.name}{filter.count ? <span className="ms-1 text-3xs tabular-nums">({filter.count > 99 ? '99+' : filter.count})</span> : null}</span>
     </button>)}
   </div>;
@@ -61,6 +61,8 @@ export function ChatInboxActions({ pinned, archived, busy, onAction }: {
     </summary>
     <div className="absolute end-0 top-full z-20 mt-1 w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
       {actions.map(({ id, label, icon: Icon }) => <button key={id} type="button" disabled={busy}
+        // WebKit can blur the summary before dispatching the button click.
+        onMouseDown={event => event.preventDefault()}
         onClick={() => { close(); onAction(id); }}
         className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
         <Icon size={16} aria-hidden="true" />{label}

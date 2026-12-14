@@ -321,8 +321,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="@container/dashboard min-w-0 space-y-4 sm:space-y-5">
-      <header className="workspace-heading flex flex-col justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
-        <div className="min-w-0 space-y-1">
+      <header className="workspace-heading flex flex-col items-stretch justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
+        <div className="min-w-0 flex-none space-y-1 @2xl/dashboard:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold leading-relaxed sm:text-2xl">{greeting}، <bdi>{currentUser.fullName}</bdi></h1>
           {(stationName || departmentName) && <p className="text-sm font-medium text-slate-700">{[stationName, departmentName].filter(Boolean).join(' · ')}</p>}
           {todaySummary && <p className="max-w-2xl text-sm leading-relaxed text-slate-600">{todaySummary}</p>}
@@ -332,7 +332,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="min-w-0 space-y-1.5 self-start @2xl/dashboard:self-end">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="workspace-actions flex flex-wrap items-center gap-2">
             {primaryAction && <button type="button" onClick={primaryAction.run} aria-describedby={nextActionDetail ? 'dashboard-next-action' : undefined} className="min-h-11 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700">
               <primaryAction.Icon className="size-4" aria-hidden="true" />
               {primaryAction.label}

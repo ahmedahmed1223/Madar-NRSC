@@ -23,11 +23,12 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
-import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download } from 'lucide-react';
+import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
 
+const REPORT_LINK = 'inline-flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 sm:px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 motion-safe:transition-colors max-sm:last:odd:col-span-full';
 const PERIODS = [
   { id: 'today', name: 'اليوم' },
   { id: 'week', name: 'آخر 7 أيام' },
@@ -288,7 +289,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
     onBack={() => setShowFocusUsage(false)} canExport={RbacService.hasPermission(currentUser, 'reports.export')} />;
   if (showWorkLog) return <WorkLogPanel reportOnly onClose={() => setShowWorkLog(false)} />;
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
       <div className="no-print workspace-heading">
@@ -299,32 +300,33 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
               التقارير
             </h1>
             {!isClassic && report && (
-              <span className="inline-flex items-center rounded-full border border-slate-200/90 bg-white px-2.5 py-0.5 text-2xs font-semibold text-slate-600 shadow-2xs">
+              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-slate-600">
+                <Clock className="size-3.5 shrink-0" aria-hidden="true" />
                 آخر تحديث {preparedAt} · توقيت الفلاتر {basisZone() || 'توقيت الجهاز'}
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-600 mt-1">
+          <p className="max-sm:sr-only text-xs text-slate-600 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
+          <div role="group" aria-label="تقارير أخرى" className="workspace-actions mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && (
-              <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
-                onClick={() => navigateTo.emit('/workload')}>أعباء العمل والأداء</button>
+              <button type="button" className={REPORT_LINK}
+                onClick={() => navigateTo.emit('/workload')}><Scale size={16} aria-hidden="true" />أعباء العمل والأداء</button>
             )}
             {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
-              <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
-                onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
+              <button type="button" className={REPORT_LINK}
+                onClick={() => setShowWorkLog(true)}><NotebookPen size={16} aria-hidden="true" />تقارير سجل العمل</button>
             )}
-            <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
-              onClick={() => setShowFocusUsage(true)}>تقرير استخدام المحددات</button>
+            <button type="button" className={REPORT_LINK}
+              onClick={() => setShowFocusUsage(true)}><Target size={16} aria-hidden="true" />تقرير استخدام المحددات</button>
             {onOpenAiUsage && <button type="button"
-              className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
-              onClick={onOpenAiUsage}>استخدام المساعد</button>}
+              className={REPORT_LINK}
+              onClick={onOpenAiUsage}><Bot size={16} aria-hidden="true" />استخدام المساعد</button>}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:self-auto">
+        <div role="group" aria-label="تصدير وطباعة التقرير" className="workspace-actions grid w-full grid-cols-2 gap-2 sm:w-auto sm:flex sm:flex-wrap [&>button]:justify-center max-sm:[&>button]:px-2">
           <button
             type="button"
             onClick={handleExportCsv}
@@ -361,14 +363,14 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
           <span id="reports-period-label" className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" /> الفترة
           </span>
-          <div role="group" aria-labelledby="reports-period-label" className="grid grid-cols-2 sm:grid-cols-4 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1 gap-1">
+          <div role="group" aria-labelledby="reports-period-label" className="grid grid-cols-4 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1 gap-1">
             {PERIODS.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 aria-pressed={selectedPeriod === p.id}
                 onClick={() => setSelectedPeriod(p.id)}
-                className={`min-h-11 sm:min-h-9 px-2 sm:px-3 py-1 rounded-xl font-bold text-xs transition-colors ${
+                className={`min-h-11 sm:min-h-9 px-0.5 sm:px-1 py-1 rounded-lg font-bold text-xs text-balance motion-safe:transition-colors ${
                   selectedPeriod === p.id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'
                 }`}
               >

@@ -70,7 +70,20 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
             </div>
           </div>
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2 max-sm:[&>button]:px-2">
+          <button
+            type="button"
+            title="بحث في المساعدة"
+            onClick={() => {
+              const search = document.getElementById('help-search');
+              search?.focus({ preventScroll: true });
+              search?.scrollIntoView({ block: 'start' });
+            }}
+            className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            <Search className="size-4" aria-hidden="true" />
+            <span className="max-sm:sr-only">بحث في المساعدة</span>
+          </button>
           <button
             type="button"
             onClick={onOpenShortcuts}
@@ -180,7 +193,7 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
         </div>
       )}
 
-      <section aria-labelledby="help-tours-title" className="space-y-2.5">
+      <section aria-labelledby="help-tours-title" className="space-y-2.5 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-blue-600">
         <h2 id="help-tours-title" className={isClassic ? 'text-sm font-bold text-slate-900' : 'text-base font-extrabold text-slate-900'}>جولات تفاعلية</h2>
         <p className="text-xs text-slate-600">اختر مسار العمل. تنتقل الجولة بين الشاشات وتوضح خطواته دون تغيير البيانات. استخدم الأسهم للتنقل وEsc للإنهاء.</p>
         <ul className={`grid sm:grid-cols-2 xl:grid-cols-3 ${isClassic ? 'gap-2' : 'gap-3'}`}>
@@ -263,14 +276,15 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
+            id="help-search"
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="ابحث: كيف أرسل طلب مونتاج؟ كيف أجدول خبراً؟..."
             aria-label="بحث في المساعدة"
             className={isClassic
-              ? 'w-full ps-9 pe-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white'
-              : 'w-full min-h-11 ps-9 pe-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50/70 focus:bg-white'}
+              ? 'w-full min-h-11 scroll-mt-24 ps-9 pe-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white'
+              : 'w-full min-h-11 scroll-mt-24 ps-9 pe-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white'}
           />
         </div>
         <label className={isClassic
@@ -295,17 +309,21 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 items-start gap-4">
           <nav aria-label="موضوعات المساعدة" className={isClassic
-            ? 'bg-white border border-slate-200 rounded-2xl p-2 h-fit space-y-1'
-            : 'bg-white border border-slate-200/90 rounded-2xl p-2.5 h-fit space-y-1.5 shadow-2xs'}>
+            ? 'bg-white border border-slate-200 rounded-2xl p-2 max-h-[36dvh] lg:max-h-[70dvh] lg:sticky lg:top-20 overflow-y-auto space-y-1'
+            : 'bg-white border border-slate-200/90 rounded-2xl p-2.5 max-h-[36dvh] lg:max-h-[70dvh] lg:sticky lg:top-20 overflow-y-auto space-y-1.5 shadow-2xs'}>
             {articles.map((a) => (
               <button
                 key={a.id}
                 type="button"
-                onClick={() => setActiveId(a.id)}
+                onClick={() => {
+                  setActiveId(a.id);
+                  document.getElementById('help-article')?.scrollIntoView({ block: 'start' });
+                }}
+                aria-controls="help-article"
                 aria-current={active?.id === a.id ? 'page' : undefined}
-                className={`w-full text-start p-3 rounded-xl transition-colors ${active?.id === a.id
+                className={`w-full text-start p-3 rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${active?.id === a.id
                   ? isClassic
                     ? 'bg-blue-50 border border-blue-200'
                     : 'bg-blue-50/90 border border-blue-200 shadow-2xs'
@@ -319,13 +337,13 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
           </nav>
           {active && (
             <article id="help-article" className={isClassic
-              ? 'lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 space-y-5'
-              : 'lg:col-span-2 bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs'}>
+              ? 'scroll-mt-20 lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 space-y-5'
+              : 'scroll-mt-20 lg:col-span-2 bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs'}>
               <header className={isClassic
                 ? 'flex flex-wrap items-start justify-between gap-2'
                 : 'flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4'}>
                 <div className="min-w-0 flex-1">
-                  <h2 className={isClassic ? 'text-lg font-bold text-slate-900' : 'text-lg font-extrabold text-slate-900'}>{active.title}</h2>
+                  <h2 aria-live="polite" className="text-lg font-bold text-slate-900">{active.title}</h2>
                   <p className="text-xs text-slate-500 mt-1">{active.summary}</p>
                   {active.departments.length > 0 && (
                     <p className="text-2xs text-slate-500 mt-1">الأقسام: {active.departments.map((id) => departmentName(id, departments)).join('، ')}</p>

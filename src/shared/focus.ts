@@ -1,9 +1,15 @@
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [contenteditable="true"], [tabindex]';
 
 export function canFocus(element: HTMLElement | null | undefined): element is HTMLElement {
-  return !!element?.isConnected && !element.matches(':disabled') &&
-    !element.closest('[inert], [aria-hidden="true"]') && element.getClientRects().length > 0 &&
-    getComputedStyle(element).visibility === 'visible';
+  if (!element?.isConnected || element.matches(':disabled') || element.closest('[inert], [aria-hidden="true"]')) return false;
+  // Chromium can return a layout box for an input inside closed details, even
+  // though focus() is ignored. Only the first summary subtree remains reachable.
+  let closed = element.parentElement?.closest('details:not([open])');
+  while (closed) {
+    if (!closed.querySelector(':scope > summary')?.contains(element)) return false;
+    closed = closed.parentElement?.closest('details:not([open])');
+  }
+  return element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible';
 }
 
 export function tabStops(container: HTMLElement): HTMLElement[] {
