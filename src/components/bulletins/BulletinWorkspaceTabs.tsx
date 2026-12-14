@@ -41,7 +41,7 @@ export function BulletinWorkspaceTabs({ selected, onChange }: {
             <span id={'bulletin-label-' + id} className="block break-words text-xs font-bold leading-snug sm:whitespace-nowrap sm:text-sm">{label}</span>
             <span aria-hidden className={isClassic
               ? 'mt-0.5 hidden text-xs sm:block'
-              : 'hidden text-2xs font-medium text-slate-500 group-aria-selected:text-white/85 md:inline whitespace-nowrap'}>
+              : 'hidden text-2xs font-medium text-slate-600 group-aria-selected:text-white md:inline whitespace-nowrap'}>
               {isClassic ? hint : `· ${hint}`}
             </span>
           </span>

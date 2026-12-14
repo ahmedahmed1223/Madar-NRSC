@@ -460,45 +460,45 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     )}
     {!isClassic && reportOnly && !initialEntryId && data?.canReport && data.report && (
       <dl aria-label="ملخص متابعة سجل العمل" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0">
-          <div className="min-w-0 space-y-1">
-            <dt className="text-xs font-semibold text-slate-600">إجمالي الإنجازات</dt>
-            <dd className="font-mono text-2xl font-bold text-slate-900 tabular-nums">{data.report.totals.total}</dd>
-            <dd className="text-2xs text-slate-500 truncate">مُحتسب: {data.report.totals.counted}</dd>
-          </div>
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700" aria-hidden="true">
-            <ClipboardList className="h-4 w-4" />
-          </span>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">إجمالي الإنجازات</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700" aria-hidden="true">
+              <ClipboardList className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className="font-mono text-2xl font-bold text-slate-900 tabular-nums">{data.report.totals.total}</dd>
+          <dd className="text-2xs text-slate-600 truncate">مُحتسب: {data.report.totals.counted}</dd>
         </div>
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0">
-          <div className="min-w-0 space-y-1">
-            <dt className="text-xs font-semibold text-slate-600">المعتمد والمسجّل</dt>
-            <dd className="font-mono text-2xl font-bold text-emerald-700 tabular-nums">{data.report.totals.approved + data.report.totals.recorded}</dd>
-            <dd className="text-2xs text-slate-500 truncate">معتمد: {data.report.totals.approved} · مسجّل: {data.report.totals.recorded}</dd>
-          </div>
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700" aria-hidden="true">
-            <CheckCircle2 className="h-4 w-4" />
-          </span>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">المعتمد والمسجّل</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700" aria-hidden="true">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className="font-mono text-2xl font-bold text-emerald-700 tabular-nums">{data.report.totals.approved + data.report.totals.recorded}</dd>
+          <dd className="text-2xs text-slate-600 truncate">معتمد: {data.report.totals.approved} · مسجّل: {data.report.totals.recorded}</dd>
         </div>
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0">
-          <div className="min-w-0 space-y-1">
-            <dt className="text-xs font-semibold text-slate-600">بانتظار الاعتماد</dt>
-            <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.pending > 0 ? 'text-amber-700' : 'text-slate-900'}`}>{data.report.totals.pending}</dd>
-            <dd className="text-2xs text-slate-500 truncate">{data.report.departments.length} قسم في النطاق</dd>
-          </div>
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700" aria-hidden="true">
-            <Clock className="h-4 w-4" />
-          </span>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">بانتظار الاعتماد</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700" aria-hidden="true">
+              <Clock className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.pending > 0 ? 'text-amber-700' : 'text-slate-900'}`}>{data.report.totals.pending}</dd>
+          <dd className="text-2xs text-slate-600 truncate">{data.report.departments.length} قسم في النطاق</dd>
         </div>
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0">
-          <div className="min-w-0 space-y-1">
-            <dt className="text-xs font-semibold text-slate-600">المُعاد للتعديل</dt>
-            <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.returned > 0 ? 'text-rose-700' : 'text-slate-900'}`}>{data.report.totals.returned}</dd>
-            <dd className="text-2xs text-slate-500 truncate">{data.report.employees.length} موظف · {data.report.departments.length} قسم</dd>
-          </div>
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700" aria-hidden="true">
-            <RotateCcw className="h-4 w-4" />
-          </span>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">المُعاد للتعديل</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700" aria-hidden="true">
+              <RotateCcw className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.returned > 0 ? 'text-rose-700' : 'text-slate-900'}`}>{data.report.totals.returned}</dd>
+          <dd className="text-2xs text-slate-600 truncate">{data.report.employees.length} موظف · {data.report.departments.length} قسم</dd>
         </div>
       </dl>
     )}

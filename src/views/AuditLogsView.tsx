@@ -1,7 +1,7 @@
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Shield, Search, X, Download, SlidersHorizontal } from 'lucide-react';
+import { Shield, Search, X, Download } from 'lucide-react';
 import { ActivityLog, AuditLog } from '../types';
 import { useCollection } from '../hooks/useCollection';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -58,7 +58,6 @@ export const AuditLogsView: React.FC = () => {
   const [userId, setUserId] = useState('ALL');
   const [entity, setEntity] = useState('ALL');
   const [direction, setDirection] = useState<'asc' | 'desc'>('desc');
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   // The activity log (who did what in the newsroom) is read here and follows live changes.
   const [activity, setActivity] = useState<ActivityLog[]>(() => apiService.getActivityLogs());
@@ -162,7 +161,6 @@ export const AuditLogsView: React.FC = () => {
   const shownCount = tab === 'AUDIT' ? filteredLogs.length : filteredActivity.length;
   const totalCount = tab === 'AUDIT' ? categoryLogs.length : activity.length;
   const selectField = isClassic ? FIELD : FIELD_MENU;
-  const advancedOpen = isClassic || showAdvancedFilters || Boolean(fromDay || toDay || entity !== 'ALL');
 
   return (
     <div className="space-y-6">
@@ -336,20 +334,6 @@ export const AuditLogsView: React.FC = () => {
               <option value="desc">الأحدث أولًا</option><option value="asc">الأقدم أولًا</option>
             </select>
           </label>
-          {!isClassic && (
-            <button
-              type="button"
-              aria-expanded={advancedOpen}
-              aria-controls="audit-advanced-filters"
-              onClick={() => setShowAdvancedFilters(prev => !prev)}
-              className={`no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border text-xs font-bold whitespace-nowrap transition-colors ${
-                advancedOpen ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              نطاق التاريخ والعنصر
-            </button>
-          )}
           {hasActiveFilters && (
             <button
               type="button"
@@ -361,31 +345,29 @@ export const AuditLogsView: React.FC = () => {
           )}
         </div>
 
-        {advancedOpen && (
-          <div id="audit-advanced-filters" className={isClassic ? 'flex flex-wrap items-end gap-3' : 'flex flex-wrap items-end gap-3 pt-2 border-t border-slate-100'}>
-            <div>
-              <label htmlFor="audit-from-day" className="block text-2xs font-bold text-slate-600 mb-1">من تاريخ</label>
-              <input id="audit-from-day" type="date" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className={FIELD} dir="ltr" />
-            </div>
-            <div>
-              <label htmlFor="audit-to-day" className="block text-2xs font-bold text-slate-600 mb-1">إلى تاريخ</label>
-              <input id="audit-to-day" type="date" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className={FIELD} dir="ltr" />
-            </div>
-            {fromDay && toDay && fromDay > toDay && (
-              <p role="alert" className="basis-full text-xs font-bold text-amber-800">
-                تاريخ «من» بعد تاريخ «إلى»، فلا يمكن أن تطابق أي سجلات. بدّل التاريخين أو صحّح أحدهما.
-                <button type="button" onClick={() => { setFromDay(toDay); setToDay(fromDay); }} className="ms-2 underline text-blue-700">تبديل التاريخين</button>
-              </p>
-            )}
-            <label className="grid gap-1 text-2xs font-bold text-slate-600">
-              نوع السجل المرتبط
-              <select className={selectField} value={entity} onChange={e => setEntity(e.target.value)}>
-                <option value="ALL">كل الأنواع</option>
-                {entities.map(value => <option key={value} value={value}>{entityName(value)}</option>)}
-              </select>
-            </label>
+        <div id="audit-advanced-filters" className={isClassic ? 'flex flex-wrap items-end gap-3' : 'flex flex-wrap items-end gap-3 pt-2 border-t border-slate-100'}>
+          <div>
+            <label htmlFor="audit-from-day" className="block text-2xs font-bold text-slate-600 mb-1">من تاريخ</label>
+            <input id="audit-from-day" type="date" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className={FIELD} dir="ltr" />
           </div>
-        )}
+          <div>
+            <label htmlFor="audit-to-day" className="block text-2xs font-bold text-slate-600 mb-1">إلى تاريخ</label>
+            <input id="audit-to-day" type="date" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className={FIELD} dir="ltr" />
+          </div>
+          {fromDay && toDay && fromDay > toDay && (
+            <p role="alert" className="basis-full text-xs font-bold text-amber-800">
+              تاريخ «من» بعد تاريخ «إلى»، فلا يمكن أن تطابق أي سجلات. بدّل التاريخين أو صحّح أحدهما.
+              <button type="button" onClick={() => { setFromDay(toDay); setToDay(fromDay); }} className="ms-2 underline text-blue-700">تبديل التاريخين</button>
+            </p>
+          )}
+          <label className="grid gap-1 text-2xs font-bold text-slate-600">
+            نوع السجل المرتبط
+            <select className={selectField} value={entity} onChange={e => setEntity(e.target.value)}>
+              <option value="ALL">كل الأنواع</option>
+              {entities.map(value => <option key={value} value={value}>{entityName(value)}</option>)}
+            </select>
+          </label>
+        </div>
 
         {/* Action quick tags */}
         {tab === 'AUDIT' && (
