@@ -29,9 +29,12 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`ha
     await expect(page.getByLabel('عنوان التسليم')).toHaveValue(`Recover ${width} ${theme}`);
     await expect(page.getByLabel('ملاحظات القسم')).toHaveValue('Preserve unsaved fields');
     for (const name of ['حفظ المسودة', 'مراجعة النسخة الحالية', 'إضافة المرجع']) {
-      const box = await page.getByRole('button', { name, exact: true }).boundingBox();
-      expect(box!.height).toBeGreaterThanOrEqual(44);
-      expect(box!.width).toBeGreaterThanOrEqual(44);
+      const button = page.getByRole('button', { name, exact: true });
+      // The entrance transform can leave a fractional bounding box until the dialog settles.
+      await expect.poll(async () => {
+        const box = await button.boundingBox();
+        return box ? Math.min(box.height, box.width) : 0;
+      }, { message: name, timeout: 2000 }).toBeGreaterThanOrEqual(44);
     }
     await page.route('**/api/v1/shift-handovers', async route => {
       if (route.request().method() === 'POST') await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Test failure' }) }); else await route.continue();
