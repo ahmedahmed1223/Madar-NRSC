@@ -7,7 +7,7 @@ import { cgHistoryCategories, type CgHistoryItem, type CgHistoryStamp } from '..
 import type { User } from '../types';
 import type { AuthContext } from './auth';
 import { cgCommandAccess, cgModuleFor, cgUploads, isCgCaptureFile, CG_MODULES } from './cgBridgeContract';
-import { cgOrigin, cgRequest } from './cgBridgeHttp';
+import { cgOperatorLabel, cgOrigin, cgRequest } from './cgBridgeHttp';
 import { cgWorkReviewRouter } from './cgWorkReview';
 import { SyncService } from './sync';
 import { defaultCgWorkCounting, cgWorkEvidenceInput } from './cgWorkLog';
@@ -342,9 +342,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         console.warn('Graphics audit entry could not be stored');
       }
     };
-    const operatorDisplayName = command === 'air'
-      ? auth.user.fullName?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, 100)
-      : undefined;
+    const operatorDisplayName = command === 'air' ? cgOperatorLabel(auth.user.fullName) : undefined;
     if (command === 'air') pending.add(pendingKey);
     const sent = command === 'read' || command === 'capture' ? undefined :
       upload ? req.body as Buffer : Buffer.from(JSON.stringify(body));

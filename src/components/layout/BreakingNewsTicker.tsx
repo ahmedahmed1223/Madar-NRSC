@@ -19,6 +19,7 @@ interface Props {
   wires: WireItem[];
   hidden: boolean;
   onAir: boolean;
+  readingDetail: boolean;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
   onManageSources: () => void;
@@ -81,7 +82,7 @@ export function BreakingNewsTicker(props: Props) {
     close();
   };
   return <>
-    <AnnouncementAlertHost currentUser={account} onAir={props.onAir} onRecords={setAnnouncements} />
+    <AnnouncementAlertHost currentUser={account} onAir={props.onAir} readingDetail={props.readingDetail} onRecords={setAnnouncements} />
     {entries.length > 0 && <TickerStrip entries={entries} seconds={preferences.seconds}
       suspended={settingsOpen} onSettings={() => setSettingsOpen(true)}
       onOpen={path => { if (notificationInboxPath(path, can)) props.onOpen(path); }} />}

@@ -299,14 +299,14 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           </div>
         </div>
 
-        <div className={`grid grid-cols-1 items-end gap-2 @[300px]/requests:grid-cols-2 @[36rem]/requests:grid-cols-3 ${listTab === 'INBOX' && canBrowseTeams ? '@[65rem]/requests:grid-cols-7' : '@[56rem]/requests:grid-cols-6'}`}>
+        <div className={`grid grid-cols-1 items-end gap-2 @[300px]/requests:grid-cols-2 @[36rem]/requests:grid-cols-3 ${listTab === 'INBOX' && canBrowseTeams ? '@[65rem]/requests:grid-cols-7' : '@[59rem]/requests:grid-cols-6'}`}>
           <input
             type="search"
             aria-label="بحث في الطلبات"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="بحث بالعنوان أو الشخص أو الخبر…"
-            className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/50 focus:bg-white @[300px]/requests:col-span-2"
+            className={`min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/50 focus:bg-white @[300px]/requests:col-span-2 ${listTab === 'INBOX' && canBrowseTeams ? '@[36rem]/requests:col-span-1 @[65rem]/requests:col-span-2' : ''}`}
           />
           {listTab === 'INBOX' && canBrowseTeams && (
             <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="القسم" className="min-h-11 w-full min-w-0 px-1.5 sm:px-3 border border-slate-200 rounded-xl text-sm bg-white">
@@ -335,15 +335,17 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           </label>
         </div>
 
-        <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-2.5">
-          <QueueDateRange label="تاريخ إنشاء الطلب" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+        <div className={`grid grid-cols-1 items-end gap-2 border-t border-slate-100 pt-2.5 @[19rem]/requests:grid-cols-2 ${listTab === 'DELIVERY' ? '@[30rem]/requests:grid-cols-3 @[50rem]/requests:grid-cols-5' : '@[39rem]/requests:grid-cols-4 @[59rem]/requests:grid-cols-6'}`}>
+          <div className={`col-span-full min-w-0 ${listTab === 'DELIVERY' ? '@[50rem]/requests:col-span-2' : '@[59rem]/requests:col-span-2'}`}>
+            <QueueDateRange label="تاريخ إنشاء الطلب" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+          </div>
           <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"><input type="checkbox" checked={urgentOnly} onChange={event => setUrgentOnly(event.target.checked)} className="size-4 accent-red-600" />العاجلة فقط</label>
           <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"><input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-amber-600" />المتأخرة فقط</label>
           {listTab !== 'DELIVERY' && <label className="inline-flex items-center gap-2 min-h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
             <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} className="w-4 h-4 accent-blue-600" />
             عرض المنجز والمغلق
           </label>}
-          <button type="button" className="min-h-11 sm:ms-auto rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50" onClick={() => {
+          <button type="button" className={`min-h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${listTab === 'DELIVERY' ? 'col-span-full @[30rem]/requests:col-span-1' : ''}`} onClick={() => {
             setQuery(''); setTypeFilter('ALL'); setUrgentOnly(false); setOverdueOnly(false); setStatusFilter('ALL'); setStationFilter('ALL');
             setFrom(''); setTo(''); setOrder('recommended');
           }}>مسح فلاتر الطلبات</button>

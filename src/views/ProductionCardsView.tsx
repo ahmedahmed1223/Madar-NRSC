@@ -471,12 +471,13 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           ]}
         />
 
-        {(tab === 'MINE' || tab === 'ALL') && <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
-          <label htmlFor="card-work-period">فترة التكليفات</label>
-          <select id="card-work-period" value={period} onChange={event => setPeriod(event.target.value as CardWorkPeriod)} className={SELECT}>
-            {CARD_WORK_PERIODS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-          {period === 'CUSTOM' && <QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} />}
+        {(tab === 'MINE' || tab === 'ALL') && <div className="flex min-w-0 flex-wrap items-end gap-2 text-xs font-semibold text-slate-700 max-sm:w-full">
+          <label className="grid gap-1 max-sm:w-full">فترة التكليفات
+            <select id="card-work-period" value={period} onChange={event => setPeriod(event.target.value as CardWorkPeriod)} className={SELECT}>
+              {CARD_WORK_PERIODS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+          {period === 'CUSTOM' && <div className="w-full sm:w-[22rem]"><QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} /></div>}
         </div>}
       </div>
 

@@ -1,17 +1,22 @@
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Plus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useFormDraft } from "../../hooks/useFormDraft";
 import { announcementsApi } from "../../services/announcements";
 import { apiService } from "../../services/api";
 import { confirmDialog } from "../../services/dialogs";
 import { notify } from "../../services/notify";
-import type { AnnouncementAudience } from "../../shared/announcements";
-import { fromLocalInputValue } from "../../shared/dates";
+import {
+	type AnnouncementAudience,
+	type AnnouncementInteractionSpec,
+	interactionLabels,
+} from "../../shared/announcements";
+import { fromLocalInputValue, toLocalInputValue } from "../../shared/dates";
 import { departmentOptionLabel, departmentsOf } from "../../shared/departments";
 import { stationsOf } from "../../shared/stations";
 import { FormPage } from "../common/FormPage";
 import { RichTextEditor } from "../editor/RichTextEditor";
 import { AnnouncementBody } from "./AnnouncementBody";
+import { AnnouncementQuestion } from "./AnnouncementInteraction";
 
 interface DraftValue {
 	title: string;
@@ -19,6 +24,10 @@ interface DraftValue {
 	bodyHtml: string;
 	expiresAt: string;
 	audience: AnnouncementAudience;
+	presentation?: "popup" | "inbox";
+	kind?: AnnouncementInteractionSpec["kind"] | "";
+	question?: string;
+	options?: string[];
 }
 const initialDraft: DraftValue = {
 	title: "",
@@ -78,6 +87,21 @@ export function AnnouncementComposer({
 	);
 	const timezone = settings.defaultTimezone;
 	const plainBody = value.bodyHtml ? textFromHtml(value.bodyHtml) : value.body;
+	const presentation = value.presentation ?? "popup";
+	const options = value.options ?? ["", ""];
+	const interaction: AnnouncementInteractionSpec | undefined = value.kind
+		? {
+				kind: value.kind,
+				question: value.question?.trim() ?? "",
+				...(value.kind === "poll"
+					? { options: options.map((option) => option.trim()) }
+					: {}),
+			}
+		: undefined;
+	const delivery =
+		presentation === "popup"
+			? "نافذة منبثقة تتطلب تأكيد الاطلاع"
+			: "إشعار فقط مع حفظ التعميم في القائمة";
 	const staff = apiService.getUsers();
 	const departmentOptions = departments.map((department) => ({
 		id: department.id,
@@ -118,6 +142,26 @@ export function AnnouncementComposer({
 			setError("أدخل نص التعميم قبل النشر.");
 			return;
 		}
+		if (interaction && !interaction.question) {
+			setError("اكتب سؤال التفاعل أو المطلوب من المستلمين.");
+			return;
+		}
+		if (interaction?.options) {
+			const choices = interaction.options;
+			if (
+				choices.length < 2 ||
+				choices.length > 8 ||
+				choices.some((option) => !option || option.length > 100) ||
+				new Set(
+					choices.map((option) => option.normalize("NFC").toLocaleLowerCase()),
+				).size !== choices.length
+			) {
+				setError(
+					"أدخل من خيارين إلى ثمانية خيارات مختلفة، واحذف الحقول الفارغة.",
+				);
+				return;
+			}
+		}
 		if (value.audience.kind !== "all" && value.audience.ids.length === 0) {
 			setError("اختر محطة واحدة على الأقل أو قسمًا واحدًا على الأقل.");
 			return;
@@ -125,12 +169,16 @@ export function AnnouncementComposer({
 		setSaving(true);
 		setError("");
 		try {
-			const audience = value.audience.kind === "all"
-				? "جميع مستخدمي مدار"
-				: targets.filter(target => value.audience.ids.includes(target.id)).map(target => target.name).join("، ");
+			const audience =
+				value.audience.kind === "all"
+					? "جميع مستخدمي مدار"
+					: targets
+							.filter((target) => value.audience.ids.includes(target.id))
+							.map((target) => target.name)
+							.join("، ");
 			const confirmed = await confirmDialog({
 				title: "تأكيد نشر التعميم",
-				message: `سيظهر التعميم للجمهور التالي: ${audience}. يتضمن طلب تأكيد الاطلاع.`,
+				message: `سيظهر التعميم للجمهور التالي · ${audience}. ${delivery}.${interaction ? " يتضمن " + interactionLabels[interaction.kind] + " بإجابات مسمّاة." : ""}`,
 				confirmLabel: "تأكيد النشر",
 				cancelLabel: "العودة للتحرير",
 				focusCancel: true,
@@ -141,6 +189,8 @@ export function AnnouncementComposer({
 				body: plainBody,
 				...(value.bodyHtml ? { bodyHtml: value.bodyHtml } : {}),
 				audience: value.audience,
+				presentation,
+				...(interaction ? { interaction } : {}),
 				...(expiry ? { expiresAt: expiry } : {}),
 			});
 			draft.clearDraft();
@@ -175,7 +225,7 @@ export function AnnouncementComposer({
 			isOpen={open}
 			onClose={() => (saving ? false : draft.close(onClose))}
 			title="تعميم إداري جديد"
-			subtitle="يظهر للجمهور المختار فور وصوله، ويُسجل تأكيد الاطلاع باسم كل مستخدم."
+			subtitle="حدّد المستلمين وطريقة الظهور، وأضف سؤالًا إذا أردت جمع إجاباتهم."
 			draft={draft}
 		>
 			<form onSubmit={publish} className="mx-auto max-w-3xl space-y-5">
@@ -261,7 +311,8 @@ export function AnnouncementComposer({
 									body: textFromHtml(html),
 								}))
 							}
-							label="نص التعميم" inputLabel="نص التعميم"
+							label="نص التعميم"
+							inputLabel="نص التعميم"
 							sourceLabel="شيفرة HTML لنص التعميم"
 							placeholder="اكتب نص التعميم. يمكنك تنسيق الفقرات وإضافة صورة أو رابط."
 							minHeight="220px"
@@ -269,6 +320,141 @@ export function AnnouncementComposer({
 						<p className="mt-2 text-xs tabular-nums text-slate-500">
 							{plainBody.length.toLocaleString()} / 10,000 حرف
 						</p>
+					</div>
+					<fieldset className="space-y-2 border-t border-slate-200 pt-3 text-sm">
+						<legend className="pe-3 font-bold text-slate-900">
+							طريقة الظهور
+						</legend>
+						<div className="flex flex-wrap gap-x-6 gap-y-1">
+							{(["popup", "inbox"] as const).map((mode) => (
+								<label
+									key={mode}
+									className="inline-flex min-h-11 cursor-pointer items-center gap-2"
+								>
+									<input
+										type="radio"
+										name="announcement-presentation"
+										checked={presentation === mode}
+										onChange={() =>
+											setValue((current) => ({
+												...current,
+												presentation: mode,
+											}))
+										}
+										className="size-4 accent-blue-700"
+									/>
+									{mode === "popup" ? "نافذة منبثقة" : "إشعار فقط"}
+								</label>
+							))}
+						</div>
+						<p className="text-xs leading-5 text-slate-600">
+							{presentation === "popup"
+								? "تظهر النافذة حتى يؤكد المستلم الاطلاع. يؤجَّل ظهورها أثناء البث."
+								: "يصل التعميم في الإشعارات وقائمة التعاميم دون مقاطعة العمل."}
+						</p>
+					</fieldset>
+					<div className="grid gap-3 text-sm">
+						<label className="grid gap-1 font-semibold text-slate-800">
+							نوع التفاعل
+							<select
+								className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 sm:max-w-xs"
+								value={value.kind ?? ""}
+								onChange={(event) =>
+									setValue((current) => ({
+										...current,
+										kind: event.target.value as DraftValue["kind"],
+									}))
+								}
+							>
+								<option value="">بدون سؤال</option>
+								{Object.entries(interactionLabels).map(([kind, label]) => (
+									<option key={kind} value={kind}>
+										{label}
+									</option>
+								))}
+							</select>
+						</label>
+						{interaction && (
+							<>
+								<label className="grid gap-1 font-semibold text-slate-800">
+									سؤال التفاعل
+									<input
+										required
+										maxLength={240}
+										value={value.question ?? ""}
+										dir="auto"
+										onChange={(event) =>
+											setValue((current) => ({
+												...current,
+												question: event.target.value,
+											}))
+										}
+										className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-3 font-normal"
+									/>
+								</label>
+								{interaction.kind === "poll" && (
+									<fieldset className="min-w-0 space-y-2">
+										<legend className="text-slate-700">
+											خيارات الاستبيان · يختار المستلم إجابة واحدة
+										</legend>
+										{options.map((option, index) => (
+											<div key={index} className="flex items-center gap-2">
+												<input
+													aria-label={`الخيار ${index + 1}`}
+													placeholder={`الخيار ${index + 1}`}
+													required
+													maxLength={100}
+													value={option}
+													dir="auto"
+													className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3"
+													onChange={(event) =>
+														setValue((current) => ({
+															...current,
+															options: options.map((old, i) =>
+																i === index ? event.target.value : old,
+															),
+														}))
+													}
+												/>
+												{options.length > 2 && (
+													<button
+														type="button"
+														aria-label={`حذف الخيار ${index + 1}`}
+														onClick={() =>
+															setValue((current) => ({
+																...current,
+																options: options.filter((_, i) => i !== index),
+															}))
+														}
+														className="grid size-11 place-items-center rounded-lg text-slate-700 hover:bg-slate-100"
+													>
+														<X size={18} aria-hidden="true" />
+													</button>
+												)}
+											</div>
+										))}
+										{options.length < 8 && (
+											<button
+												type="button"
+												className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50"
+												onClick={() =>
+													setValue((current) => ({
+														...current,
+														options: [...options, ""],
+													}))
+												}
+											>
+												<Plus size={16} aria-hidden="true" /> إضافة خيار
+											</button>
+										)}
+									</fieldset>
+								)}
+								<p className="text-xs leading-5 text-slate-600">
+									الإجابة اختيارية. تظهر أسماء المجيبين وإجاباتهم لك ولمسؤول
+									النظام فقط.
+								</p>
+							</>
+						)}
 					</div>
 					<button
 						type="button"
@@ -290,6 +476,8 @@ export function AnnouncementComposer({
 							<AnnouncementBody
 								announcement={{ body: plainBody, bodyHtml: value.bodyHtml }}
 							/>
+							{interaction && <AnnouncementQuestion spec={interaction} />}
+							<p className="mt-3 text-xs text-slate-600">{delivery}</p>
 						</section>
 					)}
 					<label className="block text-sm font-semibold text-slate-700">
@@ -306,9 +494,36 @@ export function AnnouncementComposer({
 							className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 sm:w-auto"
 						/>
 					</label>
-					<p className="text-xs text-slate-500">
-						توقيت المحطة: {timezone || "التوقيت المعتمد"}. يبقى التعميم في السجل
-						بعد انتهاء ظهوره المنبثق.
+					<div className="flex flex-wrap gap-2">
+						{[24, 72, 168, 0].map((hours) => (
+							<button
+								type="button"
+								key={hours}
+								className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm text-slate-800 hover:bg-slate-50"
+								onClick={() =>
+									setValue((current) => ({
+										...current,
+										expiresAt: hours
+											? toLocalInputValue(
+													new Date(Date.now() + hours * 3600000),
+												)
+											: "",
+									}))
+								}
+							>
+								{hours === 24
+									? "بعد يوم"
+									: hours === 72
+										? "بعد 3 أيام"
+										: hours
+											? "بعد أسبوع"
+											: "دون انتهاء"}
+							</button>
+						))}
+					</div>
+					<p className="text-xs text-slate-600">
+						توقيت المحطة · {timezone || "التوقيت المعتمد"}. يبقى التعميم في
+						السجل بعد انتهاء صلاحيته.
 					</p>
 					{error && (
 						<p role="alert" className="text-sm text-rose-700">

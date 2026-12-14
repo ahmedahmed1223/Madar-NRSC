@@ -38,7 +38,9 @@ test('replays the selected private version against a scoped task without any sid
     const versions = panel.getByRole('combobox', { name: 'الإصدار المحفوظ' });
     await expect(versions).toHaveValue('2');
     await versions.selectOption('1');
-    await panel.getByRole('combobox', { name: 'مهمة للمحاكاة' }).selectOption({ label: taskTitle });
+    const taskPicker = panel.getByRole('combobox', { name: 'مهمة للمحاكاة' });
+    await expect(taskPicker.getByRole('option', { name: taskTitle + ' · بيروت', exact: true })).toHaveAttribute('value', taskId);
+    await taskPicker.selectOption(taskId);
     const response = page.waitForResponse(reply => reply.url().endsWith(endpoint + '/' + draft + '/preview') && reply.request().method() === 'POST');
     await panel.getByRole('button', { name: 'معاينة هذا الإصدار' }).click();
     const firstPreview = await response;

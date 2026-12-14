@@ -12,10 +12,10 @@ const db = new NewsroomDatabase(dir, schema === 'sqlite' ? undefined : { engine:
   schema === 'sqlite' ? undefined : process.env.POSTGRES_TEST_URL, identity);
 const save = db.setMeta.bind(db);
 db.setMeta = (key, value) => {
-  if (key === taskAutomationReceiptPrefix + job && JSON.parse(value).result === 'completed') {
+  if (key === taskAutomationReceiptPrefix + job && JSON.parse(value).pending?.endsWith(':' + job + ':1')) {
     const tentative = db.listCollection('notifications').filter(row => row.id.startsWith('task-rule-'));
-    // Exit in the middle of the real transaction, only once both intended effects have been written.
-    if (tentative.length === 2 && tentative.every(row => row.d.inAppOnly === true)) process.exit(86);
+    // Exit inside the first step, after its effect but before the checkpoint commits.
+    if (tentative.length === 1 && tentative[0].d.inAppOnly === true) process.exit(86);
   }
   save(key, value);
 };

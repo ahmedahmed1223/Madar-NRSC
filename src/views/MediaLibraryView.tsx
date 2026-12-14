@@ -661,13 +661,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
               <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
-                className={isClassic ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm' : 'min-h-11 sm:min-h-10 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm'}>
+                className={isClassic ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm' : 'min-h-11 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm'}>
                 <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
                 <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
               </select>
             </label>
-            <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
-              onFrom={setUploadedFrom} onTo={setUploadedTo} />
+            <div className="min-w-0 @lg:col-span-full @4xl:col-span-1">
+              <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
+                onFrom={setUploadedFrom} onTo={setUploadedTo} />
+            </div>
           </div>
           {hasDateOrOrder && <button type="button"
             className="mt-2 min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"

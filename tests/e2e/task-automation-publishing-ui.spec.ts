@@ -144,7 +144,8 @@ for (const width of [390, 1440]) {
   });
 }
 
-test('reviews only the simulated branch on one overdue task before sending the opted-in request', async ({ browser }) => {
+test('queues the simulated branch only after independent review and final approval', async ({ browser }) => {
+  test.setTimeout(120_000);
   // Give only this isolated app a test environment. The production server is never opted in.
   const instance = await createTestServer();
   const { db, app } = instance;
@@ -170,7 +171,7 @@ test('reviews only the simulated branch on one overdue task before sending the o
     db.writeRow('settings', settings.id, { ...settings.d,
       departments: [{ id: 'newsroom', name: 'قسم الاختبار', headUserId: 'usr-2' }],
     }, settings.p, null);
-    for (const id of ['usr-1', 'usr-2']) {
+    for (const id of ['usr-1', 'usr-2', 'usr-3']) {
       const user = db.getRow('users', id)!;
       db.writeRow('users', id, { ...user.d, role: 'SUPER_ADMIN', stationId: 'gaza', departmentId: 'newsroom' }, user.p, null);
     }
@@ -213,14 +214,67 @@ test('reviews only the simulated branch on one overdue task before sending the o
     await expect(confirmation).toContainText('رفع تنبيه إلى القسم');
     expect(requests).toHaveLength(0);
     expect(notices()).toHaveLength(0);
-    await confirmation.getByRole('button', { name: 'تأكيد التنبيهات الداخلية' }).click();
-    await expect(panel.getByText('اعتُمد التنفيذ لمرة واحدة. راقب النتيجة في سجل الأتمتة.')).toBeVisible();
+    await confirmation.getByRole('button', { name: 'إرسال طلب المراجعة' }).click();
+    await expect(panel.getByText('بانتظار المراجع', { exact: true })).toBeVisible();
     expect(requests).toEqual([expect.objectContaining({ action: 'run-once', draftId, revision: 1, taskId,
       confirmed: true, cursor: expect.stringMatching(/^[a-f0-9]{64}$/), branch: 'otherwise' })]);
     await expect(review).toHaveCount(0);
+    const state = async () => (await (await page.request.get(runtimeEndpoint)).json()).data;
+    const submitted = await state();
+    const publicationId = submitted.publications[0].id;
+    expect(submitted.pending).toEqual([]);
+    expect(submitted.inbox ?? []).toEqual([]);
+    expect(submitted.publications[0].reviewed.stage).toBe('review');
+    await runScheduledWrites(db, { job: 'workReminders' });
+    expect(notices()).toHaveLength(0);
+    for (const [id, stage] of [['usr-2', 'review'], ['usr-3', 'final']] as const) {
+      const session = await browser.newContext({ baseURL: server.baseUrl, viewport: { width: stage === 'review' ? 390 : 1440, height: 900 }, serviceWorkers: 'block' });
+      try {
+        const actor = await session.newPage();
+        actor.on('pageerror', error => errors.push(error.message));
+        const email = db.getRow('users', id)!.d.email;
+        const loginAs = await actor.request.post('/api/v1/auth/login', { headers, data: { email, password: DEMO_PASSWORD } });
+        expect(loginAs.ok()).toBe(true);
+        await actor.goto('/settings');
+        await enterWorkspace(actor);
+        await openSettingsSection(actor, 'قوائم الإنتاج');
+        await actor.getByText(panelName, { exact: true }).click();
+        await expect(actor.getByText('لا توجد مسودات محفوظة لهذا الحساب والمحطة.')).toBeVisible();
+        const inbox = actor.getByRole('region', { name: 'طلبات بانتظار قرارك' });
+        await expect(inbox).toContainText(title);
+        await expect(inbox).toContainText('المسار البديل');
+        await expect(inbox).toContainText('رفع تنبيه إلى القسم');
+        await expect(inbox).toContainText('تذكير المكلّف');
+        await inbox.getByRole('button', { name: 'رفض الطلب' }).click();
+        const decision = actor.getByRole('region', { name: 'مراجعة إجراء أتمتة المهام' });
+        await expect(decision.getByRole('button', { name: 'تأكيد الرفض' })).toBeVisible();
+        await decision.getByRole('button', { name: 'إلغاء المراجعة' }).click();
+        await inbox.getByRole('button', { name: stage === 'review' ? 'إحالة للاعتماد النهائي' : 'اعتماد التنفيذ' }).click();
+        await expect(decision).toContainText(title);
+        const request = actor.waitForRequest(req => req.url().endsWith(runtimeEndpoint) && req.method() === 'PUT');
+        await decision.getByRole('button', { name: stage === 'review' ? 'تأكيد الإحالة' : 'تأكيد الاعتماد النهائي' }).click();
+        expect((await request).postDataJSON()).toMatchObject({ action: 'decide', decision: 'approve', stage, publicationId, confirmed: true });
+        await expect(decision).toHaveCount(0);
+        await expect(inbox.getByText(title, { exact: true })).toHaveCount(0);
+        expect(await actor.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        const current = await state();
+        expect(current.publications[0].reviewed.reviewer.userId).toBe('usr-2');
+        await panel.getByRole('button', { name: 'تحديث حالة القواعد والطابور' }).click();
+        if (stage === 'review') {
+          await expect(panel.getByText('بانتظار الاعتماد النهائي', { exact: true })).toBeVisible();
+          expect(current.pending).toEqual([]);
+          await runScheduledWrites(db, { job: 'workReminders' });
+          expect(notices()).toHaveLength(0);
+        } else {
+          expect(current.publications[0].reviewed.finalApprover.userId).toBe('usr-3');
+          expect(current.pending).toHaveLength(1);
+        }
+      } finally { await session.close(); }
+    }
     await expect(panel.getByText('بانتظار التنفيذ لمرة واحدة', { exact: true })).toBeVisible();
     expect(notices()).toHaveLength(0);
     await runScheduledWrites(db, { job: 'workReminders' });
+    expect((await state()).pending[0]).toMatchObject({ completedSteps: 1, delivered: 1 });
     await runScheduledWrites(db, { job: 'workReminders' });
     expect(notices().map(row => row.d.userId).sort()).toEqual(['usr-1', 'usr-2']);
     expect(notices().every(row => row.d.inAppOnly)).toBe(true);
