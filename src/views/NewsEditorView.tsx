@@ -1103,6 +1103,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     t === primaryTransition ? PRIMARY_BUTTON : t === 'REJECTED' ? 'bg-white hover:bg-red-50 text-red-700 border border-red-200' : QUIET_BUTTON;
 
   const archiveTrigger = useEditorialArchiveTrigger();
+  const activeHandoff = !!(newsItem?.breakingRequest || newsItem?.deskAssignment || newsItem?.deskReceipt);
+  const handoffPanel = newsItem && <NewsDeskHandoff key={newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
+    busy={reviewBusy || saving || statusSubmitting} pending={pendingWrite} dirty={isDirty} run={runReview} />;
   if (isFieldForm) {
     const fullOnly = { ...formFields(), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
     const baseline = { ...JSON.parse(loadedSnapshotRef.current || '{}'), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
@@ -1218,8 +1221,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       )}
 
-      {newsItem && <NewsDeskHandoff key={newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
-        busy={reviewBusy || saving || statusSubmitting} pending={pendingWrite} dirty={isDirty} run={runReview} />}
+      {activeHandoff && handoffPanel}
       {newsItem?.breakingRequest && (
         <div role="status" className="bg-red-50 border border-red-200 p-3 rounded-2xl text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold flex items-center gap-2">
@@ -1508,7 +1510,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       </div>
 
-      {newsItem?.id && <details className="sm:hidden border-b border-slate-200 py-2">
+      {newsItem?.id && <details className="sm:hidden border-b border-slate-200">
         <summary className="min-h-11 flex items-center text-sm font-semibold text-slate-700 cursor-pointer">إجراءات إضافية</summary>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setIsHistoryOpen(true)} className="min-h-11 px-3 flex items-center gap-2 text-sm"><History className="w-4 h-4" />سجل النسخ</button>
@@ -1520,8 +1522,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           {!lockedByOther && transitions.filter(t => (reviewMode ? t === 'REJECTED' || t === 'DRAFT' : t !== primaryTransition) && TRANSITION_BUTTONS[t]).map(t => <button key={t} type="button" onClick={() => handleTriggerStatusChange(t)} className="min-h-11 px-3 text-sm font-semibold text-blue-700">{t === 'REJECTED' && reviewMode ? 'رفض نهائي' : newsItem?.status === 'SCHEDULED' && t === 'APPROVED' ? 'إلغاء الجدولة' : TRANSITION_BUTTONS[t]!.label}</button>)}
         </div>
       </details>}
-
-      {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
       {!newsItem && canEditContent && !saving && canRequestBreaking(can) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1614,6 +1614,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApplyProofread={(nextTitle, nextSummary) => { setTitle(nextTitle); setSummary(nextSummary); }}
             onNoteOnHeadline={noteOnHeadline}
           />
+          {!activeHandoff && handoffPanel}
+          {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
           {/* Full Rich Text Editor */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
