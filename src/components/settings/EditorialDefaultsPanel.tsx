@@ -11,11 +11,13 @@ const descriptions: Record<EditorialKey, string> = {
   defaultNewsPriority: 'القيمة الأولية عند إنشاء خبر.',
   defaultSegmentDurationSeconds: 'المدة المقترحة للفقرة الجديدة.',
   breakingDurationHours: 'مدة بقاء الخبر عاجلًا عند تشغيله.',
+  fieldBreakingLineLimit: 'اتركه فارغًا أو أدخل صفرًا لإلغاء الحد. يظهر تنبيه عند تجاوزه دون اقتطاع الكتابة أو الإملاء.',
   editorAssistantEnabled: 'يبقى استخدامه اختياريًا وضمن صلاحيات الموظف وسياسة المؤسسة.',
 };
 const ids: Record<EditorialKey, string> = {
   defaultNewsPriority: 'station-priority-select', defaultSegmentDurationSeconds: 'station-duration-input',
   editorAssistantEnabled: 'station-assistant-checkbox', breakingDurationHours: 'station-breaking-input',
+  fieldBreakingLineLimit: 'station-field-line-limit',
 };
 
 interface Props {
@@ -45,6 +47,9 @@ export function EditorialDefaultsPanel({ stations, defaults, baseline, overrides
       className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as typeof values.defaultNewsPriority)}>
       {Object.entries(priorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>;
+    if (key === 'fieldBreakingLineLimit') return <input id={id} aria-describedby={described} type="number"
+      inputMode="numeric" min={0} step={1} placeholder="بلا حد" value={values[key] || ''}
+      onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;
     const segment = key === 'defaultSegmentDurationSeconds';
     return <input id={id} aria-describedby={described} required type="number" min={segment ? 10 : 0.25} max={segment ? 3600 : 24}
       step={segment ? 1 : 0.25} inputMode={segment ? 'numeric' : 'decimal'} value={values[key] || ''}

@@ -35,7 +35,8 @@ export function moduleSubject(user: { id: string; stationId?: string | null; dep
 export const MODULE_UNAVAILABLE = 'هذه الوحدة غير متاحة لهذا الحساب';
 
 export function moduleRule(settings: ModuleAccessSettings | undefined, id: ModuleId): ModuleRule {
-  return settings?.[id] ?? { mode: id === 'aiWorkspace' ? 'disabled' : 'everyone' };
+  // Module visibility is independent of model activation, disclosure and quotas.
+  return settings?.[id] ?? { mode: 'everyone' };
 }
 
 const audienceKeys = {

@@ -3,6 +3,7 @@ import {
   availableTransitions,
   canEditNewsContent,
   canTransition,
+  contentDenial,
   isBreakingLive,
   lastSubmittedAt,
   makeNewsSlug,
@@ -16,6 +17,20 @@ const canFor = (role: any) => (p: string) => evaluatePermission({ role, isActive
 const story = (over: Partial<NewsItem> = {}) => ({ id: 'n1', authorId: 'u-j', status: 'DRAFT', ...over }) as NewsItem;
 
 describe('editorial workflow', () => {
+  it('requires a separate publishable body even after the field request is closed', () => {
+    const summary = 'سطر عاجل أطول من الحد الأدنى لعشر كلمات وهو لا يشكل خبرا جاهزا للنشر';
+    const field = story({ title: 'مادة من الميدان', status: 'UNDER_REVIEW', summary, deskAlertCount: 0 });
+    for (const content of ['', summary, `<p>غزة — ${summary}</p>`, `${summary} [عاجل من الميدان: يُستكمل النص في الديسك]`]) {
+      expect(contentDenial({ ...field, content, locationName: 'غزة' }, 'APPROVED')?.field).toBe('content');
+    }
+    expect(contentDenial({ ...field, content: 'أكمل الديسك كتابة الخبر بعد تدقيق المعلومات الواردة ومراجعة التقارير التي وصلت من الميدان.' }, 'APPROVED')).toBeNull();
+  });
+  it('distinguishes cancelling a schedule from approving a story', () => {
+    const scheduled = story({ status: 'SCHEDULED' });
+    expect(transitionDenial(p => p === 'news.approve', 'u-e', scheduled, 'APPROVED')).toContain('إلغاء الجدولة');
+    expect(transitionDenial(p => p === 'news.publish', 'u-e', scheduled, 'APPROVED')).toBeNull();
+    expect(transitionDenial(p => p === 'news.publish', 'u-e', story({ status: 'UNDER_REVIEW' }), 'APPROVED')).not.toBeNull();
+  });
   it('never publishes without passing review and approval', () => {
     expect(canTransition('DRAFT', 'PUBLISHED')).toBe(false);
     expect(canTransition('UNDER_REVIEW', 'PUBLISHED')).toBe(false);

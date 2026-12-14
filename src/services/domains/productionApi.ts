@@ -199,6 +199,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       introScript: episodeData.introScript || '',
       discussionTopics: episodeData.discussionTopics || [],
       status: episodeData.status || 'PLANNING',
+      editorialFlagId: episodeData.editorialFlagId,
       guests: episodeData.guests || [],
       questions: episodeData.questions || [],
       rundown: recalculateRundown(episodeData.rundown || []),
@@ -258,6 +259,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       episodeId,
       orderIndex: (episode.rundown?.length || 0) + 1,
       title: segment.title || 'فقرة جديدة',
+      editorialFlagId: segment.editorialFlagId,
       segmentType: segment.segmentType || 'REPORT',
       startTimeOffset: '00:00:00',
       durationSeconds: segment.durationSeconds || 180,
@@ -465,8 +467,9 @@ export function createProductionApi(deps: ApiDomainDeps) {
       approvals = [];
       if (next.status === 'APPROVED') next.status = 'READY';
     }
-    if (next.status === 'DRAFT') approvals = [];
-    if (next.status === 'APPROVED' && (before?.status !== 'APPROVED' || nextApprovalStep(bulletin, { approvals }))) {
+    if (next.status === 'DRAFT' || (before?.status === 'APPROVED' && next.status === 'READY')) approvals = [];
+    const flagChange = before?.editorialFlagId !== next.editorialFlagId;
+    if (next.status === 'APPROVED' && (before?.status !== 'APPROVED' || (!flagChange && nextApprovalStep(bulletin, { approvals })))) {
       const step = nextApprovalStep(bulletin, { approvals });
       if (step) approvals = [...approvals, { stepId: step.id, byId: me.id, byName: me.fullName, at: now }];
       // Keep the requested signoff transition: the server records the signature and
@@ -771,7 +774,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const idx = all.findIndex((t) => t.id === template.id);
     const before = idx === -1 ? null : all[idx];
     const me = deps.getCurrentUser();
-    const error = templateChangeError(before, template, mayManageTemplate(me, before || template, permission => RbacService.hasPermission(me, permission)));
+    const error = templateChangeError(before, template, mayManageTemplate(me, before || template, permission => RbacService.hasPermission(me, permission)), deps.getSettings().cardKinds);
     if (error) throw new Error(error);
     const saved = { ...template, name: template.name.trim(), updatedAt: new Date().toISOString() };
     if (idx === -1) setStored(COLLECTIONS.workflowTemplates.storageKey, [saved, ...all]);

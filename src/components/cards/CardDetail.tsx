@@ -459,7 +459,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
         <div className="min-w-0 sm:flex-1">
           <h1 className="wrap-anywhere text-xl font-bold text-slate-900 leading-8">{card.title}</h1>
           <MessageOriginLabel origin={card.messageOrigin} />
-          <p className="text-xs text-slate-500">تكليف — {cardKindName(card.kind)}{card.ownerStationId ? ` — محطة ${stationName(stations, card.ownerStationId)}` : ''}</p>
+          <p className="text-xs text-slate-500">تكليف — {cardKindName(card.kind, settings.cardKinds)}{card.ownerStationId ? ` — محطة ${stationName(stations, card.ownerStationId)}` : ''}</p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
           <button type="button" onClick={() => void copy(new URL(`/cards/${encodeURIComponent(card.id)}`, window.location.origin).toString(), 'نُسخ رابط التكليف.')} className={`${BTN} border border-slate-200 text-slate-700`}>

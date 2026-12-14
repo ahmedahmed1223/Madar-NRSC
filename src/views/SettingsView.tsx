@@ -4,6 +4,7 @@ import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
 import { SettingsFormGuardContext, type SettingsFormState } from '../hooks/useSettingsFormGuard';
 import { sourceTypeLabel, SOURCE_TYPE_SUGGESTIONS, RELIABILITY_OPTIONS, sameName } from '../shared/sourceLabels';
+import { monitoringLabel } from '../shared/socialSources';
 import { StationDateTimeSettings } from '../components/common/DateTimePrefs';
 import { RbacService } from '../services/rbacService';
 import { confirmDialog, confirmNamedChanges } from '../services/dialogs';
@@ -1510,7 +1511,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="text-2xs text-slate-500">{sourceTypeLabel(src.type)}</span>
                   {src.feedUrl && (
                     <span className={`block text-2xs font-bold ${src.feedEnabled ? 'text-emerald-700' : 'text-slate-500'}`}>
-                      {src.feedEnabled ? 'خلاصة RSS مفعّلة' : 'خلاصة RSS متوقفة'}
+                      {monitoringLabel(src)}
                     </span>
                   )}
                 </div>
@@ -1529,8 +1530,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     aria-expanded={feedEditingId === src.id}
                     onClick={() => setFeedEditingId(feedEditingId === src.id ? null : src.id)}
                     className={`min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center rounded-lg hover:bg-blue-50 ${feedEditingId === src.id ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-blue-700'}`}
-                    title="ربط خلاصة RSS للمصادر"
-                    aria-label={`خلاصة RSS للمصدر ${src.name}`}
+                    title="إعداد متابعة القنوات والصفحات وخلاصات RSS"
+                    aria-label={`إعداد متابعة المصدر ${src.name} · RSS والقنوات`}
                   >
                     <Rss className="w-4 h-4" />
                   </button>

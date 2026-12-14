@@ -1,0 +1,65 @@
+import { Hand, UserRoundPlus } from 'lucide-react';
+import { useState } from 'react';
+import { acknowledgeDesk, assignDeskEditor, deskCandidates, fieldDeskMessage } from '../../services/newsReview';
+import { canAssignDesk, canReceiveDesk, deskOpen, plainText } from '../../shared/newsWorkflow';
+import { appLocale, zoneOptions } from '../../shared/dateFormat';
+import type { NewsItem } from '../../types';
+import { SearchableSelect } from '../common/SearchableSelect';
+
+interface Props {
+  item: NewsItem;
+  actorId: string;
+  can: (permission: string) => boolean;
+  busy: boolean;
+  pending: boolean;
+  dirty: boolean;
+  run: (action: () => NewsItem, done: string) => Promise<boolean>;
+}
+
+export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run }: Props) {
+  const [assigning, setAssigning] = useState(false);
+  const [editorId, setEditorId] = useState('');
+  const mayAssign = canAssignDesk(can, item);
+  const mayReceive = canReceiveDesk(can, actorId, item);
+  const receipt = item.deskReceipt;
+  const assignment = item.deskAssignment;
+  if (!mayAssign && !mayReceive && !receipt && !assignment && !item.breakingRequest) return null;
+  const candidates = assigning && mayAssign ? deskCandidates(item).filter(user => user.id !== assignment?.userId) : [];
+  const next = !deskOpen(item) ? null : !receipt && assignment ? 'بانتظار تأكيد استلام المحرر'
+    : item.breakingRequest && !plainText(item.content) ? 'استكمل نص الخبر قبل التدقيق أو الاعتماد'
+    : item.status === 'UNDER_REVIEW' ? 'الخطوة التالية مراجعة النص واتخاذ القرار'
+    : 'استكمل نص الخبر ثم أرسله للمراجعة';
+  const blocked = busy || pending || dirty;
+  const button = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50';
+  return <section aria-label="تسليم الخبر للديسك" className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-6 text-slate-800">
+    <div className="min-w-0 flex-1 basis-56 break-words" role="status">
+      <strong>الديسك</strong>
+      {assignment && <span> · المحرر المكلّف {assignment.userName}</span>}
+      {pending ? <span className="text-amber-800"> · بانتظار تأكيد الخادم</span> : <>
+        {receipt ? <span> · أكّد الاستلام {receipt.userName} في {new Date(receipt.at).toLocaleString(appLocale(), zoneOptions())}</span>
+          : item.breakingRequest && <span> · {fieldDeskMessage(item.id)}</span>}
+        {next && <span className="block text-slate-600">{next}</span>}
+      </>}
+    </div>
+    {mayReceive && <button type="button" className={button} disabled={blocked}
+      onClick={() => void run(() => acknowledgeDesk(item.id), 'تأكّد استلامك للخبر')}>
+      <Hand size={16} aria-hidden />تأكيد الاستلام
+    </button>}
+    {mayAssign && <button type="button" className={button} aria-expanded={assigning} disabled={busy || pending}
+      onClick={() => { setEditorId(''); setAssigning(!assigning); }}>
+      <UserRoundPlus size={16} aria-hidden />{assigning ? 'إلغاء' : assignment ? 'تغيير المحرر' : 'تسليم لمحرر'}
+    </button>}
+    {mayAssign && assigning && <div className="flex basis-full flex-wrap items-end gap-2">
+      {candidates.length ? <>
+        <div className="min-w-0 flex-1 basis-60"><SearchableSelect label="المحرر المكلّف" aria-label="المحرر المكلّف" value={editorId} onChange={setEditorId}
+          disabled={busy || pending} className="w-full rounded-lg border border-slate-300 bg-white px-2"
+          options={[{ value: '', label: 'اختر المحرر', fixed: true }, ...candidates.map(user => ({ value: user.id, label: user.fullName }))]} /></div>
+        <button type="button" className={button} disabled={blocked || !candidates.some(user => user.id === editorId)}
+          onClick={async () => { if (await run(() => assignDeskEditor(item.id, editorId), 'حُفظ إسناد الخبر للمحرر')) setAssigning(false); }}>
+          تأكيد الإسناد
+        </button>
+      </> : <span>لا يوجد محرر آخر مؤهل لهذا الخبر ضمن نطاقك.</span>}
+    </div>}
+    {dirty && (assigning || mayReceive) && <span className="basis-full text-amber-800">احفظ تعديلاتك أولًا.</span>}
+  </section>;
+}

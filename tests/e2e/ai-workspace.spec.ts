@@ -9,7 +9,7 @@ test('keeps private drafts through presentation changes and navigation while lea
   const headers = { 'X-NRCS-Client': 'web' };
   const getSettings = async () => (await (await admin.page.request.get('/api/v1/data')).json()).collections.settings[0];
   const initial = await getSettings();
-  const setModule = async (value: { mode: 'everyone' } | undefined) => {
+  const setModule = async (value: { mode: 'everyone' | 'disabled' } | undefined) => {
     const row = await getSettings();
     const moduleAccess = { ...row.d.moduleAccess, aiWorkspace: value };
     const result = await admin.page.request.post('/api/v1/data/sync', {
@@ -19,11 +19,12 @@ test('keeps private drafts through presentation changes and navigation while lea
     expect((await result.json()).results[0]).toMatchObject({ ok: true });
   };
   const launcher = (account: typeof editor) => account.page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
-  let enabled = false;
+  let changed = false;
   try {
+    await setModule({ mode: 'disabled' });
+    changed = true;
     await expect(launcher(editor)).toHaveCount(0);
     await setModule({ mode: 'everyone' });
-    enabled = true;
     await expect(launcher(editor)).toBeVisible();
     await launcher(editor).focus();
     const before = await launcher(editor).boundingBox();
@@ -152,7 +153,7 @@ test('keeps private drafts through presentation changes and navigation while lea
     expect(editor.errors).toEqual([]);
     expect(producer.errors).toEqual([]);
   } finally {
-    if (enabled) await setModule(initial.d.moduleAccess?.aiWorkspace);
+    if (changed) await setModule(initial.d.moduleAccess?.aiWorkspace);
     await Promise.all([admin.close(), editor.close(), producer.close()]);
   }
 });

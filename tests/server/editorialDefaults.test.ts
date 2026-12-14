@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { editorialDefaults } from '../../src/shared/editorialDefaults';
+import { editorialDefaults, fieldBreakingLineError } from '../../src/shared/editorialDefaults';
 import { settingsAuditEntries } from '../../src/shared/auditTrail';
 import { POLICIES } from '../../src/server/policy';
 import { INITIAL_SETTINGS } from '../../src/shared/settings';
@@ -18,13 +18,26 @@ function check(editorialByStation: unknown, allowed = true) {
 
 it('inherits per key, retains false, and removes individual overrides without changing other stations', () => {
   expect(editorialDefaults(settings, 'gaza')).toEqual({ defaultSegmentDurationSeconds: 90, defaultNewsPriority: 'HIGH',
-    breakingDurationHours: 4, editorAssistantEnabled: false });
+    breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: false });
   expect(editorialDefaults(settings, 'beirut')).toEqual({ defaultSegmentDurationSeconds: 45, defaultNewsPriority: 'NORMAL',
-    breakingDurationHours: 4, editorAssistantEnabled: true });
+    breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: true });
   expect(editorialDefaults(settings, 'istanbul')).toEqual(editorialDefaults(settings));
   expect(editorialDefaults({ ...settings, editorialByStation: {} }, 'gaza')).toEqual(editorialDefaults(settings));
   expect(editorialDefaults({})).toEqual({ defaultSegmentDurationSeconds: 180, defaultNewsPriority: 'NORMAL',
-    breakingDurationHours: 4, editorAssistantEnabled: true });
+    breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: true });
+});
+it('leaves field copy unrestricted by default and supports explicit station limits, including zero', () => {
+  const configured = { ...settings, fieldBreakingLineLimit: 400,
+    editorialByStation: { gaza: { fieldBreakingLineLimit: 0 }, beirut: { fieldBreakingLineLimit: 50 } } };
+  expect(check(configured.editorialByStation)).toBeNull();
+  expect(editorialDefaults(configured, 'gaza').fieldBreakingLineLimit).toBe(0);
+  expect(editorialDefaults(configured, 'beirut').fieldBreakingLineLimit).toBe(50);
+  expect(editorialDefaults(configured, 'istanbul').fieldBreakingLineLimit).toBe(400);
+  expect(fieldBreakingLineError('غ'.repeat(950), editorialDefaults().fieldBreakingLineLimit)).toBeNull();
+  expect(fieldBreakingLineError('خبر📷', 4)).toBeNull();
+  expect(fieldBreakingLineError('غ'.repeat(401), 400)).toContain('400');
+  expect(fieldBreakingLineError('  ', 0)).toBeTruthy();
+  expect(settingsAuditEntries(settings, configured)[0].details).toContain('حد أحرف سطر العاجل الميداني');
 });
 it('preserves settings permission and records the exact station and override', () => {
   expect(check(valid)).toBeNull();
@@ -36,7 +49,20 @@ it('preserves settings permission and records the exact station and override', (
   expect(text).toContain('45');
   expect(text).not.toContain('إسطنبول');
 });
+it('enforces the effective field limit in news policy even for an outdated reporter client', () => {
+  const result = POLICIES.news({
+    auth: { can: () => true, user: { id: 'reporter', stationId: 'gaza' } } as any, collection: 'news', kind: 'create',
+    before: null, after: {
+      authorId: 'reporter', priority: 'URGENT', status: 'UNDER_REVIEW', breakingRequest: { byId: 'reporter' },
+      title: 'اختبار سقف المحطة', summary: 'س'.repeat(201),
+    },
+    list: name => name === 'settings' ? [{ ...settings, fieldBreakingLineLimit: 500,
+      editorialByStation: { gaza: { fieldBreakingLineLimit: 200 } } }] : [],
+  });
+  expect(result).toContain('200');
+});
 it.each([null, [], { removed: {} }, { gaza: null }, { gaza: [] }, { gaza: { editorAssistantEnabled: 1 } },
   { gaza: { defaultNewsPriority: 'UNKNOWN' } }, { gaza: { breakingDurationHours: 25 } },
+  { gaza: { fieldBreakingLineLimit: -1 } }, { gaza: { fieldBreakingLineLimit: 0.5 } },
   { gaza: { defaultSegmentDurationSeconds: 9 } }, { gaza: { organizationName: 'invalid' } },
 ])('rejects invalid overrides %j', input => expect(check(input)).toBeTruthy());

@@ -1,4 +1,5 @@
 import React from 'react';
+import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
 import {
   ArrowLeftRight,
   Bot,
@@ -94,6 +95,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
 
       {/* Broadcast Helper Tools */}
       <div className="flex flex-wrap items-start gap-2">
+      {canUseEditorialAi && <AssistantEntry />}
       {canUseEditorialAi && (
         <button type="button" aria-expanded={assistantOpen} onClick={onOpenAiCopilot} disabled={!canEditContent || saving}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:border-blue-400 aria-expanded:bg-blue-700 aria-expanded:text-white disabled:opacity-40"

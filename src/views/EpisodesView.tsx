@@ -4,6 +4,7 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
+import { storyFlagName } from '../shared/storyFlags';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { episodesScheduleDoc } from '../services/documents/builders';
 import { FormPage } from '../components/common/FormPage';
@@ -211,6 +212,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       directorName,
       description,
       status: 'PLANNING',
+      editorialFlagId: details.editorialFlagId,
       topics: structure.topics,
       rundown: structure.rundown,
     });
@@ -228,12 +230,13 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [searchQuery]);
+  const settings = apiService.getSettings();
   const allEpisodes = Array.from(new Map((episodes || []).map(episode => [episode.id, episode])).values());
   const filteredEpisodes = sortList(allEpisodes.filter((ep) => {
     if (selectedProgId !== 'ALL' && ep.programId !== selectedProgId) return false;
     if (selectedStatus !== 'ALL' && ep.status !== selectedStatus) return false;
     if (searchQuery.trim()) {
-      return matchesQuery(searchQuery, ep.title, ep.programName, ep.presenterName, ep.producerName, ep.studioName, String(ep.episodeNumber));
+      return matchesQuery(searchQuery, ep.title, ep.programName, ep.presenterName, ep.producerName, ep.studioName, String(ep.episodeNumber), storyFlagName(settings, ep.editorialFlagId));
     }
     return true;
   }), sort, episodeSortValue);
@@ -424,6 +427,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                         </button>
                         <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-2xs text-slate-500">
                           <span className="font-semibold text-blue-700">{ep.programName}</span>
+                          {ep.editorialFlagId && <Badge variant="purple" size="sm" className="max-w-full whitespace-normal! wrap-anywhere">{storyFlagName(settings, ep.editorialFlagId)}</Badge>}
                           <span aria-hidden>•</span>
                           <span>{ep.studioName}</span>
                           {/* Narrow screens: the folded columns. */}

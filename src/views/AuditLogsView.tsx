@@ -11,6 +11,7 @@ import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { downloadCsv } from '../services/csvExport';
+import { exportDocument } from '../services/documents/exportDoc';
 import { filterLogRows, logUsers } from '../services/logFilters';
 import { localDateString } from '../shared/dates';
 import { AUDIT_ACTION_LABELS, AUDIT_CATEGORIES, auditCategory, readableAuditDetails, type AuditCategory } from '../shared/auditTrail';
@@ -159,6 +160,33 @@ export const AuditLogsView: React.FC = () => {
   const entities = [...new Set(tab === 'AUDIT' ? categoryLogs.map(entityOf) : activity.map(item => item.entityType))]
     .filter(Boolean).sort((a, b) => entityName(a).localeCompare(entityName(b), 'ar'));
   const shownCount = tab === 'AUDIT' ? filteredLogs.length : filteredActivity.length;
+  const printLog = () => {
+    const title = tab === 'AUDIT' ? 'سجل التدقيق' : 'سجل النشاط';
+    const subtitle = [
+      'عدد السجلات ' + shownCount, fromDay && 'من ' + fromDay, toDay && 'إلى ' + toDay,
+      userOptions.find(item => item.id === userId)?.name, entity !== 'ALL' && entityName(entity),
+      tab === 'AUDIT' && category !== 'ALL' && AUDIT_CATEGORIES[category],
+      tab === 'AUDIT' && selectedAction !== 'ALL' && actionName(selectedAction),
+      searchQuery.trim() && 'بحث «' + searchQuery.trim() + '»',
+    ].filter(Boolean).join(' · ');
+    void exportDocument({
+      title, fileName: title, subtitle, orientation: 'landscape',
+      blocks: [tab === 'AUDIT' ? {
+        t: 'table', head: ['التاريخ والوقت', 'المستخدم', 'الإجراء', 'العنصر', 'التفاصيل', 'عنوان IP'],
+        widths: [14, 13, 15, 14, 32, 12],
+        rows: filteredLogs.map(log => ({ cells: [
+          fullTime(timeOf(log)), log.userName, actionName(actionOf(log)), entityName(entityOf(log)),
+          [log.severity === 'SECURITY' && 'أمني', readableAuditDetails(log.details)].filter(Boolean).join(' · '), log.ipAddress || '—',
+        ] })),
+      } : {
+        t: 'table', head: ['التاريخ والوقت', 'المستخدم', 'الإجراء', 'النوع', 'العنوان', 'الملخص'],
+        widths: [14, 13, 14, 12, 19, 28],
+        rows: filteredActivity.map(log => ({ cells: [
+          fullTime(log.timestamp), log.userName, actionName(log.action), entityName(log.entityType), log.entityTitle, log.summaryAr,
+        ] })),
+      }],
+    }, 'print');
+  };
   const totalCount = tab === 'AUDIT' ? categoryLogs.length : activity.length;
   const selectField = isClassic ? FIELD : FIELD_MENU;
 
@@ -190,7 +218,7 @@ export const AuditLogsView: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={printLog}
             disabled={shownCount === 0}
             className={isClassic
               ? 'no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50'

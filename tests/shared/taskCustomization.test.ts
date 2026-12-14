@@ -136,6 +136,9 @@ describe('taskCustomization defaults and helpers', () => {
     expect(taskChecklistError([{ id: 'c1', text: 'خطوة', done: 'yes' }])).toBeTruthy();
 
     expect(customCardKindsError([{ id: 'NEWS', name: 'مكرر' }])).toBeTruthy();
+    expect(customCardKindsError([{ id: 'ALL', name: 'محجوز' }])).toBeTruthy();
+    expect(customCardKindsError([{ id: 'extra', name: ' خبر ' }])).toBeTruthy();
+    expect(customCardKindsError([{ id: 'extra', name: 'محلي', archived: 'no' }])).toBeTruthy();
     const customKinds = [{ id: 'PODCAST', name: 'بودكاست', track: 'programmes' as const }];
     expect(customCardKindsError(customKinds)).toBeNull();
     expect(cardKindName('PODCAST', customKinds)).toBe('بودكاست');

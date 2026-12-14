@@ -43,6 +43,15 @@ describe('episode slot', () => {
 });
 
 describe('editing episode details', () => {
+  it('edits and clears the editorial flag independently of recording or air status', () => {
+    const flagged = { ...episode, editorialFlagId: 'bflag-proofread' };
+    const values = episodeDetailsOf(flagged);
+    expect(values.editorialFlagId).toBe(flagged.editorialFlagId);
+    expect(episodeDetailsPatch(episode, values)).toStrictEqual({ id: episode.id, editorialFlagId: flagged.editorialFlagId });
+    expect(episodeDetailsPatch(flagged, { ...values, editorialFlagId: undefined })).toStrictEqual({ id: episode.id, editorialFlagId: undefined });
+    expect(episodeDetailsPatch(flagged, values)).toBeNull();
+  });
+
   it('saves nothing when nothing changed', () => {
     expect(episodeDetailsPatch(episode, episodeDetailsOf(episode))).toBeNull();
   });

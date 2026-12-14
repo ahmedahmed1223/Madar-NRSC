@@ -169,6 +169,7 @@ export interface ChatMessage {
   id: string;
   channel: string;
   text: string;
+  replyToMessageId?: string;
   stickerId?: ChatSticker;
   /** Set through the dedicated endpoint. Each colleague has one reaction per message. */
   reactions?: Record<string, ChatReaction>;
@@ -230,6 +231,8 @@ export const MAX_GROUP_MEMBERS = 200;
 export function messageError(message: any): string | null {
   if (!message || typeof message !== 'object') return 'رسالة غير صالحة';
   if (!parseChannel(message.channel)) return 'قناة غير معروفة';
+  if (message.replyToMessageId !== undefined && (typeof message.replyToMessageId !== 'string' ||
+    !ENTITY_ID_PATTERN.test(message.replyToMessageId) || message.replyToMessageId === message.id)) return 'مرجع الرد غير صالح';
   if (typeof message.text !== 'string' || message.text.length > MAX_MESSAGE_CHARS) return 'نص الرسالة غير صالح';
   const attachments = message.attachments;
   if (attachments !== undefined) {

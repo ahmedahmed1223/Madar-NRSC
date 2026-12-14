@@ -61,7 +61,8 @@ test('production cards combine range, state, search and due order and have a ful
     expect((await response.json()).results.map((row: { ok: boolean }) => row.ok)).toEqual([true, true, true]);
     await page.goto('/cards');
     await page.getByRole('combobox', { name: 'التكليفات', exact: true }).selectOption('ALL');
-    await page.getByLabel('فترة التكليفات', { exact: true }).selectOption('CUSTOM');
+    const period = page.getByRole('combobox', { name: 'فترة التكليفات', exact: true });
+    await period.selectOption('CUSTOM');
     await page.getByLabel('من تاريخ', { exact: true }).fill('2036-06-16');
     await page.getByLabel('إلى تاريخ', { exact: true }).fill('2036-06-18');
     const all = page.getByRole('region', { name: 'كل التكليفات', exact: true });
@@ -76,7 +77,7 @@ test('production cards combine range, state, search and due order and have a ful
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await all.getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true }).click();
     await expect(search).toHaveValue('');
-    await expect(page.getByLabel('فترة التكليفات', { exact: true })).toHaveValue('ALL');
+    await expect(period).toHaveValue('ALL');
     await expect(items).toHaveCount(3);
     expect(errors).toEqual([]);
   } finally {

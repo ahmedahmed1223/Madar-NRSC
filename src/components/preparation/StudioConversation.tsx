@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { AssistantEntryContext } from '../aiWorkspace/AssistantEntry';
 import { ArrowUpLeft, BookmarkPlus, FileText, MessageSquareText, Search, Send, Square, X } from 'lucide-react';
 import { ApiError, apiFetch } from '../../services/http';
 import type { AiServiceFeatureStatus } from '../../shared/aiServicePreferences';
@@ -46,6 +47,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, selectedE
   onKeepIdea: (seed: IdeaSeed) => void;
 }) {
   const [draft, setDraft] = useState('');
+  const workspaceAvailable = !!useContext(AssistantEntryContext);
   const [mode, setMode] = useState<Intent>('IDEAS');
   const [status, setStatus] = useState<ProviderStatus>();
   const [chosenProvider, setProvider] = useState<AiProviderId | ''>('');
@@ -191,7 +193,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, selectedE
                 <button type="button" className={control} disabled={busy} onClick={() => { setReplyTo(item); composer.current?.focus(); }}>
                   <ArrowUpLeft size={15} aria-hidden="true" />تابع هذا الرد
                 </button>
-                <button
+                {workspaceAvailable && <button
                   type="button"
                   className={control + ' text-blue-800'}
                   onClick={() => {
@@ -201,7 +203,7 @@ export function StudioConversation({ workspace, userId, selectedTitle, selectedE
                   }}
                 >
                   متابعة في مساعد مدار الموحّد
-                </button>
+                </button>}
               </div>}
             </div>
           </article>

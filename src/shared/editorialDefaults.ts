@@ -9,11 +9,19 @@ export function editorialDefaults(settings: Partial<SystemSettings> = {}, statio
     defaultSegmentDurationSeconds: local?.defaultSegmentDurationSeconds ?? settings.defaultSegmentDurationSeconds ?? 180,
     defaultNewsPriority: local?.defaultNewsPriority ?? settings.defaultNewsPriority ?? 'NORMAL',
     breakingDurationHours: local?.breakingDurationHours ?? settings.breakingDurationHours ?? DEFAULT_BREAKING_HOURS,
+    fieldBreakingLineLimit: local?.fieldBreakingLineLimit ?? settings.fieldBreakingLineLimit ?? 0,
     editorAssistantEnabled: local?.editorAssistantEnabled ?? settings.editorAssistantEnabled ?? true,
   };
 }
 
+export function fieldBreakingLineError(line: unknown, limit: number): string | null {
+  if (typeof line !== 'string' || !line.trim()) return 'أدخل سطرًا موجزًا عن الحدث.';
+  if (limit > 0 && Array.from(line.trim()).length > limit) return `تجاوز النص الحد المسموح وهو ${limit} حرفًا. اختصره قبل الإرسال.`;
+  return null;
+}
+
 function invalidDefaults(settings: StationEditorialDefaults) {
+  if (settings.fieldBreakingLineLimit !== undefined && (!Number.isSafeInteger(settings.fieldBreakingLineLimit) || settings.fieldBreakingLineLimit < 0)) return 'أدخل حدًا صحيحًا لسطر العاجل الميداني أو صفرًا لتركه بلا حد.';
   if (settings.defaultSegmentDurationSeconds !== undefined && (!Number.isInteger(settings.defaultSegmentDurationSeconds) || settings.defaultSegmentDurationSeconds < 10 || settings.defaultSegmentDurationSeconds > 3600)) return 'مدة الفقرة بين 10 و3600 ثانية';
   if (settings.breakingDurationHours !== undefined && (!Number.isFinite(settings.breakingDurationHours) || settings.breakingDurationHours < 0.25 || settings.breakingDurationHours > 24)) return 'مدة العاجل بين ربع ساعة و24 ساعة';
   if (settings.defaultNewsPriority !== undefined && !['LOW', 'NORMAL', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL'].includes(settings.defaultNewsPriority)) return 'أولوية الخبر غير معروفة';

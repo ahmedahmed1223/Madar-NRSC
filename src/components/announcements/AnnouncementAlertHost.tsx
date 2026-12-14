@@ -23,11 +23,14 @@ function storedSoundPreference(userId: string) {
 export function AnnouncementAlertHost({
 	currentUser,
 	onAir = false,
+	onRecords,
 }: {
 	currentUser: User;
 	onAir?: boolean;
+	onRecords?: (rows: AnnouncementRecord[]) => void;
 }) {
 	const [rows, setRows] = useState<AnnouncementRecord[]>([]);
+	useEffect(() => { onRecords?.(rows); }, [rows, onRecords]);
 	const [soundEnabled, setSoundEnabled] = useState(() =>
 		storedSoundPreference(currentUser.id),
 	);

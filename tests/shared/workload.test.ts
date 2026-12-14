@@ -68,6 +68,32 @@ const withTarget = [...cards, { ...cancelled, id: 'linked', status: 'OPEN' as co
 const items = collectWork({ cards: withTarget, tasks, requests, news, users, stepTypes: DEFAULT_STEP_TYPES, now: NOW });
 
 describe('collecting work', () => {
+  it('credits approved log achievements on the station work day without repeating the employee’s completed work', () => {
+    const base = { status: 'approved' as const, workDate: '2026-11-18', employeeId: 'b2', stationId: 'gaza', templateTitle: 'تغطية ميدانية' };
+    const all = collectWork({ cards, tasks, requests, news, users, stepTypes: DEFAULT_STEP_TYPES, now: NOW,
+      workLogZone: 'Asia/Riyadh',
+      workLogEntries: [
+        { ...base, id: 'independent' },
+        { ...base, id: 'task', source: { kind: 'task', id: 't2' } },
+        { ...base, id: 'reopened', source: { kind: 'task', id: 't1' } },
+        { ...base, id: 'step', source: { kind: 'productionCard', id: 'local' } },
+        { ...base, id: 'story', employeeId: 'b1', source: { kind: 'news', id: 'n1' } },
+        { ...base, id: 'request', employeeId: 'i1', source: { kind: 'departmentRequest', id: 'r1' } },
+        { ...base, id: 'other-contributor', employeeId: 'g1', source: { kind: 'task', id: 't2' } },
+        { ...base, id: 'recorded', status: 'recorded' },
+        { ...base, id: 'pending', status: 'pending' },
+        { ...base, id: 'returned', status: 'returned' },
+        { ...base, id: 'invalid', workDate: '2026-02-31' },
+      ],
+    });
+    const achievements = all.filter(item => item.source === 'WORK_LOG');
+    expect(achievements.map(item => item.ref.id)).toEqual(['independent', 'other-contributor']);
+    expect(achievements[0]).toMatchObject({ title: 'تغطية ميدانية', stationId: 'gaza', userId: 'b2', workDate: base.workDate,
+      ref: { nav: 'work-log', id: 'independent' }, open: false, blocked: false, overdue: false, doneAt: '2026-11-18T09:00:00.000Z' });
+    expect(employeeFile(achievements, users[2], week).totals).toMatchObject({ done: 1, donePoints: 1, open: 0 });
+    expect(loadByStation(achievements, users, stations, week).find(row => row.id === 'gaza')).toMatchObject({ done: 2, open: 0 });
+  });
+
   it('uses tracked task execution in the employee file', () => {
     const file = employeeFile(items, users.find(user => user.id === 'b2')!, week);
     expect(file.done.find(item => item.key === 'task:t2')).toMatchObject({ startedAt: '2026-11-18T12:00:00Z', spentMinutes: 75 });

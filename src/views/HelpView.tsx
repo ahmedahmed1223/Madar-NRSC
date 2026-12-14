@@ -10,6 +10,7 @@ import { navigateTo, setupCommand, tourCommand } from '../services/uiEvents';
 import { RbacService } from '../services/rbacService';
 import { countLabel } from '../shared/arabicPlural';
 import { apiService } from '../services/api';
+import { exportDocument } from '../services/documents/exportDoc';
 import { useUiStyle } from '../hooks/useUiStyle';
 
 const STEP_FORMS = { one: 'خطوة واحدة', two: 'خطوتان', few: 'خطوات', many: 'خطوة' };
@@ -351,7 +352,13 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
                 </div>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => void exportDocument({
+                    title: active.title, fileName: active.title, subtitle: active.summary,
+                    blocks: active.sections.flatMap(section => [
+                      { t: 'heading' as const, text: section.heading },
+                      { t: 'list' as const, ordered: true, items: section.steps },
+                    ]),
+                  }, 'print')}
                   className={isClassic
                     ? 'no-print min-h-10 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700'
                     : 'no-print min-h-10 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs hover:bg-slate-50 text-xs font-bold text-slate-700'}

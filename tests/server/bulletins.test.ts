@@ -3,7 +3,7 @@ import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
 import { createScheduledBulletins } from '../../src/server/scheduler';
 import { addDaysIso, fromLocalInputValue } from '../../src/shared/dates';
-import { scheduledBulletinId } from '../../src/shared/bulletins';
+import { scheduledBulletinId, storyStatusOptions } from '../../src/shared/bulletins';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 const H = { 'X-NRCS-Client': 'web' };
@@ -151,6 +151,41 @@ describe('bulletins', () => {
 });
 
 describe('bulletin approval chain', () => {
+  it('keeps editorial flags independent, audits transitions and requires fresh sign-offs after reopening', async () => {
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const author = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const id = 'bst-status-check';
+    const bulletinId = 'bul-status-check';
+    const config = bulletin(bulletinId);
+    expect((await sync(admin, [put('bulletins', config)])).body.results[0].ok).toBe(true);
+    const draft = story(id, { bulletinId });
+    const actor = { id: 'usr-3', canEdit: true, canApprove: false };
+    expect(storyStatusOptions(draft, config, actor).map(s => s.id)).toEqual(['DRAFT', 'READY']);
+    expect(storyStatusOptions(draft, config, actor, true).map(s => s.id)).toEqual(['DRAFT']);
+    expect((await sync(author, [put('bulletinStories', draft)])).body.results[0].ok).toBe(true);
+    const change = async (who: request.Agent, patch: object) => {
+      const current = row('bulletinStories', id);
+      return (await sync(who, [put('bulletinStories', { ...current.d, ...patch }, current.v)])).body.results[0].ok;
+    };
+    expect(await change(author, { editorialFlagId: 'bflag-proofread', status: 'READY' })).toBe(true);
+    expect(await change(editor, { status: 'APPROVED' })).toBe(true);
+    const approved = row('bulletinStories', id).d;
+    expect(storyStatusOptions(approved, config, actor).map(s => s.id)).toEqual(['APPROVED']);
+    expect(await change(author, { status: 'READY' })).toBe(false);
+    expect(await change(author, { editorialFlagId: 'bflag-duplicate' })).toBe(true);
+    expect(row('bulletinStories', id).d).toMatchObject({ status: 'APPROVED', approvals: approved.approvals });
+    expect(await change(editor, { status: 'READY' })).toBe(true);
+    expect(row('bulletinStories', id).d.approvals).toEqual([]);
+    expect(await change(author, { status: 'APPROVED' })).toBe(false);
+    const entries = server.db.listCollection('auditLogs').map(r => r.d)
+      .filter(item => item.targetEntity === 'BULLETIN_STORY' && item.targetId === id && item.actionType === 'STATUS_CHANGE');
+    expect(entries).toHaveLength(4);
+    expect(entries).toContainEqual(expect.objectContaining({ userId: 'usr-3', details: expect.stringContaining('الحالة التحريرية') }));
+    expect(entries).toContainEqual(expect.objectContaining({ userId: 'usr-2', details: expect.stringContaining('تسجيل الاعتماد') }));
+    expect(server.db.getRow('onAir', bulletinId)).toBeNull();
+  });
+
   it('needs every sign-off in order; editing the copy restarts the chain', async () => {
     const producer = await loginAgent(server.app, 'producer@akhbar.tv'); // bulletins.manage
     const chain = [

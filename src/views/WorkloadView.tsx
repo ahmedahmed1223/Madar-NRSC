@@ -142,7 +142,7 @@ export function WorkloadView(props: WorkloadViewProps) {
       </div>
     )}
     {view === 'APPROVALS' ? <ApprovalsPanel key={currentUser.id} currentUser={currentUser} /> : leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
-      : canViewReport ? <WorkloadReport {...props} /> : null}
+      : canViewReport ? <WorkloadReport key={currentUser.id} {...props} /> : null}
   </div>;
 }
 
@@ -183,6 +183,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   };
   const deptOnly = canViewDept && !canViewStation && !canViewAll;
   const [tab, setTab] = useState<Tab>(canView ? 'LOAD' : 'FILE');
+  const [includeLog, setIncludeLog] = useState(true);
+  const hasLog = RbacService.canOpenScreen(currentUser, 'work-log') || RbacService.canOpenScreen(currentUser, 'work-log-reports');
   const [range, setRange] = useState<Range>('week');
   const [fromDay, setFromDay] = useState(() => stationDay(Date.now() - 6 * 86400_000));
   const [toDay, setToDay] = useState(() => stationDay(Date.now()));
@@ -210,7 +212,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roles', 'roster', 'rosterPlans', 'conversations'].includes(c))) setVersion((v) => v + 1);
+        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'workLogEntries', 'users', 'settings', 'roles', 'roster', 'rosterPlans', 'conversations'].includes(c))) setVersion((v) => v + 1);
       }),
     []
   );
@@ -273,7 +275,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const periodLabel = range === 'custom' ? `${formatDay(fromDay)} — ${formatDay(toDay)}` : RANGE_NAMES[range];
 
   const taskCategories = taskCategoriesOf(settings);
-  const items = projection.items;
+  const items = useMemo(() => includeLog && hasLog ? projection.items :
+    projection.items.filter(item => item.source !== 'WORK_LOG'), [includeLog, hasLog, projection.items]);
   const scopedItems = useMemo(() => (seesEverything ? items : items.filter((i) => i.stationId && scope.has(i.stationId))), [items, scope, seesEverything]);
 
   // Filters: station, department and role pick the people; their work follows them.
@@ -340,6 +343,25 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const fallbackPerson = [...peopleRows].sort((a, b) => b.donePoints - a.donePoints || b.openPoints - a.openPoints)[0]?.id || currentUser.id;
   const person = visibleUsers.find((u) => u.id === (personId || fallbackPerson)) || currentUser;
   const file = useMemo(() => employeeFile(items, person, period, stationDay), [items, person, period]);
+  const logScope = !hasLog ? '' : includeLog ? 'يشمل إنجازات سجل العمل المعتمدة' : 'دون إنجازات سجل العمل';
+  const logFilter = hasLog && (
+    <label className="col-span-full inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 sm:min-h-9">
+      <input type="checkbox" role="switch" checked={includeLog} className="peer sr-only"
+        onChange={event => {
+          if (tab === 'FILE') setPersonId(person.id);
+          setDrill(null);
+          setIncludeLog(event.target.checked);
+        }} />
+      <span aria-hidden="true" className="relative h-5 w-9 shrink-0 rounded-full bg-slate-400 after:absolute after:start-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-xs peer-checked:bg-blue-600 peer-checked:after:start-[1.125rem] peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 motion-safe:transition-colors motion-safe:after:transition-all" />
+      احتساب إنجازات سجل العمل
+    </label>
+  );
+  const completedDate = (item: WorkItem) => item.workDate ? formatDay(item.workDate) : when(item.doneAt);
+  const openItem = (item: WorkItem) => {
+    if (item.source === 'WORK_LOG' && item.userId !== currentUser.id) {
+      navigateTo.emit('/work-log-reports/' + encodeURIComponent(item.ref.id));
+    } else onOpen(item.ref);
+  };
 
   const handoverStation = handoverStationId === 'ALL' ? (seesEverything ? null : currentUser.stationId || null) : handoverStationId;
   const brief = useMemo(() => {
@@ -396,6 +418,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const filterSummary = [
     `الفترة: ${periodLabel}`,
+    logScope,
     `المحطة: ${station === 'ALL' ? (seesEverything ? 'كل المحطات' : 'محطاتي') : branch?.label || groups.find((g) => `group:${g.id}` === station)?.name || stationName(stations, station)}`,
     department !== 'ALL' ? `القسم: ${departmentName(department)}` : '',
     role !== 'ALL' ? `الدور: ${rolesInUse.find(([id]) => id === role)?.[1] || role}` : '',
@@ -437,15 +460,15 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       ...output.byStation.map((r) => [stationName(stations, r.stationId), r.cards, r.shared, r.steps, r.points, r.share]),
       [],
       ['نوع المادة', 'العدد'],
-      ...output.byKind.map((k) => [cardKindName(k.kind), k.count]),
+      ...output.byKind.map((k) => [cardKindName(k.kind, settings.cardKinds), k.count]),
     ]);
 
   const exportFile = () =>
     downloadCsv(`ملف-إنجاز-${person.fullName}.csv`, [
-      ['ملف إنجاز', person.fullName, stationName(stations, person.stationId), periodLabel],
+      ['ملف إنجاز', person.fullName, stationName(stations, person.stationId), periodLabel, logScope],
       [],
       ['الحالة', 'النوع', 'المادة', 'النقاط', 'الوقت الفعلي (د)', 'بدأ', 'أُنجز', 'التسليم المطلوب'],
-      ...file.done.map((i) => ['منجز', i.typeName, i.title, i.points, i.spentMinutes ?? '', i.startedAt ? when(i.startedAt) : '', when(i.doneAt), i.dueAt ? when(i.dueAt) : '']),
+      ...file.done.map((i) => ['منجز', i.typeName, i.title, i.points, i.spentMinutes ?? '', i.startedAt ? when(i.startedAt) : '', completedDate(i), i.dueAt ? when(i.dueAt) : '']),
       ...file.open.map((i) => [i.blocked ? 'متعطل' : i.overdue ? 'متأخر' : 'مفتوح', i.typeName, i.title, i.points, '', i.startedAt ? when(i.startedAt) : '', '', i.dueAt ? when(i.dueAt) : '']),
     ]);
 
@@ -504,7 +527,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       <td className="p-3 whitespace-nowrap text-slate-600">{date}</td>
       <td className="p-3 whitespace-nowrap">{item.typeName}</td>
       <td className="p-3">
-        <button type="button" onClick={() => onOpen(item.ref)} className="text-blue-700 hover:underline text-start font-bold">{item.title}</button>
+        <button type="button" onClick={() => openItem(item)} className="text-blue-700 hover:underline text-start font-bold">{item.title}</button>
       </td>
       <td className={TD}>{item.points}</td>
       <td className={TD}>{minutesLabel(item.open ? item.estimateMinutes || 0 : item.spentMinutes || 0)}</td>
@@ -621,6 +644,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   <option key={id} value={id}>{name}</option>
                 ))}
               </select>
+              {logFilter}
               <span className={EXPORT_TOOLS}>
                 {printButton}
                 <button type="button" onClick={exportLoad} disabled={completeness.status !== 'ready'} className={TOOL}>
@@ -668,7 +692,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 <ul className="divide-y divide-slate-100 text-xs">
                   {drill.items.map((i) => (
                     <li key={i.key} className="py-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <button type="button" onClick={() => onOpen(i.ref)} className="font-bold text-blue-700 hover:underline text-start">{i.title}</button>
+                      <button type="button" onClick={() => openItem(i)} className="font-bold text-blue-700 hover:underline text-start">{i.title}</button>
                       <span className="text-slate-500">{i.typeName}</span>
                       {i.blocked && <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold text-2xs">متعطلة</span>}
                       {i.overdue && <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-bold text-2xs">متأخرة</span>}
@@ -881,7 +905,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </div>
             {output.byKind.slice(0, 2).map((k) => (
               <div key={k.kind} className={isClassic ? 'p-4' : 'rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs min-w-0'}>
-                <dt className="text-xs font-semibold text-slate-600">{cardKindName(k.kind)}</dt>
+                <dt className="text-xs font-semibold text-slate-600">{cardKindName(k.kind, settings.cardKinds)}</dt>
                 <dd className="font-mono text-3xl font-bold tabular-nums text-slate-900">{k.count}</dd>
               </div>
             ))}
@@ -924,7 +948,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               <h2 className="text-sm font-bold text-slate-900">حسب نوع المادة</h2>
               <div className="flex flex-wrap gap-2">
                 {output.byKind.map((k) => (
-                  <span key={k.kind} className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"><b>{cardKindName(k.kind)}</b>: {k.count}</span>
+                  <span key={k.kind} className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"><b>{cardKindName(k.kind, settings.cardKinds)}</b>: {k.count}</span>
                 ))}
               </div>
             </section>
@@ -944,6 +968,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 </select>
               )}
               {periodFilter}
+              {logFilter}
               <span className={EXPORT_TOOLS}>
                 {printButton}
                 <button type="button" onClick={exportFile} disabled={completeness.status !== 'ready'} className={TOOL}>
@@ -959,7 +984,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             <h2 className="text-lg font-bold text-slate-900">ملف إنجاز: {person.fullName}</h2>
             <p className="text-xs text-slate-600">
               {person.jobTitle} — {stationName(stations, person.stationId)} — الفترة: {periodLabel}
-              <span className="hidden print-only"> — {printedAt}</span>
+              <span className="hidden print-only"> {logScope} — {printedAt}</span>
             </p>
           </div>
 
@@ -1022,7 +1047,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   {file.done.length === 0 && (
                     <tr><td colSpan={5} className="p-6 text-center text-slate-500">لا إنجاز مسجّل في هذه الفترة.</td></tr>
                   )}
-                  {file.done.map((item) => itemRow(item, when(item.doneAt)))}
+                  {file.done.map((item) => itemRow(item, completedDate(item)))}
                 </tbody>
               </table>
             </div>

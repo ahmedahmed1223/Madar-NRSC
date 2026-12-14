@@ -13,6 +13,7 @@ import { createScheduledBulletins, publishDueScheduledNews } from './scheduler';
 import { changeBus } from './sync';
 import { SYNC_RECEIPT_PREFIX } from './syncReceipts';
 import { runTaskScheduling } from './taskScheduling';
+import { drainFollowRules } from './followRules';
 import { taskAutomationReceiptPrefix } from './taskAutomationRuntimeWorker';
 import { removeUpload } from './uploads';
 import { sendDueWorkReminders } from './workReminders';
@@ -26,6 +27,9 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
     case 'bulletinMedia': approveDueBulletinMedia(db); break;
     case 'workReminders': {
       runTaskScheduling(db, db.dataDir);
+      const beforeFollow = db.currentRev();
+      drainFollowRules(db);
+      if (db.engine === 'sqlite' && db.currentRev() !== beforeFollow) changeBus.emit('rev', db.currentRev());
       sendDueWorkReminders(db);
       const beforeEscalation = db.currentRev();
       sendDueReceiptEscalations(db);

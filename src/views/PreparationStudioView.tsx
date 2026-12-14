@@ -4,6 +4,7 @@ import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
 import { StudioConversation } from '../components/preparation/StudioConversation';
+import { AssistantEntry } from '../components/aiWorkspace/AssistantEntry';
 import { StudioIdeaBank, type IdeaProgrammeOption, type IdeaSeed } from '../components/preparation/StudioIdeaBank';
 import { Modal } from '../components/common/Modal';
 import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
@@ -301,6 +302,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             onClick={() => openPanel('sources', 'prep-sources')}>
             <Search size={16} aria-hidden="true" />البحث التحريري
           </button>
+          {canStartConversation && <AssistantEntry />}
           {canStartConversation && <div className="hidden lg:block">
             <button type="button" className={buttonCls} aria-pressed={activePanel === 'assistant'}
               onClick={() => activePanel === 'assistant' ? openPanel('record', 'prep-record') : openPanel('assistant', 'studio-assistant')}>

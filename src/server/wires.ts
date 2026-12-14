@@ -12,6 +12,8 @@ import { logger } from './logger';
 import { alertForWires } from './notifications';
 import { isFlashWire } from '../shared/notifications';
 import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
+import { readXSource } from './xSource';
+import { readTelegramProfile, readTelegramSources, acknowledgeTelegramSources } from './telegramSource';
 
 export interface WireConfig {
   pollMinutes: number;
@@ -323,7 +325,10 @@ export function parseMonitoredPage(html: string, url: string): ParsedFeed {
   return { title, items: [{ guid, title, summary: text.slice(0, 700), link: url, categories: ['متابعة ويب'] }] };
 }
 
-export async function readMonitoredSource(url: string, transport: 'feed' | 'web', allowPrivate: boolean): Promise<ParsedFeed> {
+export async function readMonitoredSource(url: string, transport: NewsSource['monitorTransport'], allowPrivate: boolean): Promise<ParsedFeed> {
+  if (transport === 'x') return readXSource(url);
+  if (transport === 'telegram') return readTelegramProfile(url);
+  if (transport === 'whatsapp') throw new Error('رصد واتساب يدوي');
   const body = await fetchFeed(url, transport === 'web' ? false : allowPrivate);
   return transport === 'web' ? parseMonitoredPage(body, url) : parseFeed(body);
 }
@@ -349,23 +354,35 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
   polling = (async () => {
     const sources = db.listCollection('sources').map((r) => r.d).filter((s: any) => s?.feedEnabled && s?.feedUrl && !s.deletedAt);
     const results: FeedStatus[] = [];
+    const channels = sources.filter(source => source.monitorTransport === 'telegram').map(source => source.feedUrl);
+    let batch: Map<string, ParsedFeed> | undefined;
+    let telegramFailure: unknown;
+    if (channels.length) {
+      try { batch = await readTelegramSources(channels); }
+      catch (error) { telegramFailure = error; }
+    }
     let total = 0;
     for (const source of sources) {
       const status: FeedStatus = { sourceId: source.id, sourceName: source.name, feedUrl: source.feedUrl, ok: false, message: '', added: 0, itemCount: 0, checkedAt: new Date().toISOString() };
       try {
-        const feed = await readMonitoredSource(source.feedUrl, source.monitorTransport === 'web' ? 'web' : 'feed', cfg.allowPrivateHosts);
+        const feed = source.monitorTransport === 'telegram'
+          ? batch?.get(source.feedUrl)
+          : await readMonitoredSource(source.feedUrl, source.monitorTransport, cfg.allowPrivateHosts);
+        if (!feed) throw telegramFailure || new Error('تعذرت متابعة قناة تيليجرام');
         status.itemCount = feed.items.length;
         status.added = source.monitorTransport === 'web' ? ingestMonitoredPage(db, source, feed, cfg) : ingestFeed(db, source, feed, cfg);
         status.ok = true;
         status.message = status.added ? `أضيفت ${status.added} مادة جديدة` : 'لا جديد';
         total += status.added;
       } catch (err: any) {
+        if (source.monitorTransport === 'telegram') telegramFailure = err;
         status.message = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بمصدر الخلاصة' : String(err?.message || err);
         logger.warn('wire feed failed', { source: source.name, error: status.message });
       }
       feedStatus.set(source.id, status);
       results.push(status);
     }
+    if (batch && !telegramFailure) acknowledgeTelegramSources(batch);
     // Forget sources that were removed or disabled.
     for (const id of [...feedStatus.keys()]) if (!sources.some((s: any) => s.id === id)) feedStatus.delete(id);
     if (total) changeBus.emit('rev', db.currentRev());

@@ -1,5 +1,6 @@
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { isAssistantBlocked } from '../../shared/assistantSurfaces';
+import type { AssistantMode } from './AssistantEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -56,8 +57,8 @@ const pageStarters: Readonly<Record<string, string>> = {
   'media-archive': 'اقترح كلمات مفتاحية للعثور على مواد تخص الموضوع الذي سأذكره.',
   settings: 'ساعدني في فهم طريقة عمل أحد إعدادات مدار وتأثيره على الاستخدام.',
 };
-const newsroomContext = new Set(['news', 'news-editor', 'stories', 'wires', 'bulletins']);
-const programmeContext = new Set(['programs', 'program-detail', 'episodes', 'episode-workspace', 'rundown']);
+const newsroomContext = new Set(['news', 'news-editor', 'stories', 'wires', 'bulletins', 'news-preparation']);
+const programmeContext = new Set(['programs', 'program-detail', 'episodes', 'episode-workspace', 'rundown', 'programmes-preparation']);
 
 
 interface Props {
@@ -118,9 +119,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const [forking, setForking] = useState(false);
   const pendingFork = useRef<{ threadId: string; turnId: string; requestId: string } | null>(null);
   const forkInFlight = useRef(false);
-  const [free, setFree] = useState(false);
+  const [chatMode, setChatMode] = useState<AssistantMode>('editorial');
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const freeMode = free && !projectOpen;
+  const freeMode = chatMode === 'free' && !projectOpen;
+  const proactive = chatMode === 'proactive' && !projectOpen;
   const [temporary, setTemporary] = useState(false);
   const [memoryOptions, setMemoryOptions] = useState<{ scope: string; personal: boolean; shared: boolean }>();
   const [projectMemoryChoice, setProjectMemoryChoice] = useState<string | null>(null);
@@ -231,13 +233,37 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     };
   }, [projectId, conversationOpen]);
 
+  const selectMode = useCallback((mode: AssistantMode) => {
+    setChatMode(mode);
+    setEvidenceSelection(null);
+    setAttachedTranscripts(null);
+    setAttachActiveRecord(false);
+    setUseTools(false);
+    setAgentId(null);
+    setMemoryOptions(undefined);
+    setConsent(null);
+    setOptionsOpen(false);
+  }, []);
+
   useEffect(() => {
     if (!openRequest) return;
     onOpenHandled?.(undefined);
     if (screenBlocked) return;
     changeHidden(false);
+    if (openRequest === 'free' || openRequest === 'proactive') {
+      if (generation.sending) {
+        notify({ type: 'warning', message: 'انتظر اكتمال الرد أو أوقفه قبل تغيير وضع المحادثة.' });
+        setPresentation('panel');
+        return;
+      }
+      setProjectOpen(false);
+      setArea('chat');
+      selectMode(openRequest);
+      setPresentation('panel');
+      return;
+    }
     setPresentation('full');
-  }, [openRequest, onOpenHandled, screenBlocked, changeHidden]);
+  }, [openRequest, onOpenHandled, screenBlocked, changeHidden, selectMode, generation.sending]);
 
   useEffect(() => {
     const onBridge = (event: Event) => {
@@ -492,14 +518,6 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const storedMessages = history?.threadId === threadId ? history?.messages ?? [] : [];
   const baseMessages = isTemporary ? generation.temporaryMessages : storedMessages;
   const messages = [...baseMessages, ...generation.messages.filter(message => !baseMessages.some(existing => existing.id === message.id))];
-  const switchMode = () => {
-    setFree(!freeMode);
-    setEvidenceSelection(null);
-    setAgentId(null);
-    setMemoryOptions(undefined);
-    setConsent(null);
-    setOptionsOpen(false);
-  };
   const composerOptions = enabled ? <>{optionsOpen && <fieldset className="aiw-generation-options">
     <label>
       <span>{remoteRoutes.length ? 'المزوّد والنموذج' : 'النموذج المحلي'}</span>
@@ -603,7 +621,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   </> : undefined;
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
-  const contextStrip = <TurnContext free={freeMode} switchMode={projectOpen ? undefined : switchMode}
+  const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
     optionsOpen={optionsOpen} toggleOptions={() => setOptionsOpen(value => !value)} sending={generation.sending}
     model={enabled ? model : ''} remote={!!remote}
     personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}
@@ -631,6 +649,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
       availableAreas={availableAreas} area={activeArea} onAreaChange={changeArea}
       freeMode={freeMode} suggestionDomain={domain}
+      proactive={proactive ? { screen, sources: evidence.length + transcriptItems.length } : undefined}
       context={contextTitle && !freeMode ? { label: contextTitle, action: contextualAction, starter } : undefined}
       renderArea={current => {
         if (current === 'reviews' && canReviewEditorial) return (
@@ -652,8 +671,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         if (current === 'agents') return (
           <div className="grid gap-3 p-4">
             <AiWorkspaceAgentLibrary onUseOutput={useOutput} selectedProfileId={agentId} allowedProfileIds={allowedAgentIds} disabled={generation.sending}
-              onSelect={profile => { setFree(false); setAgentId(profile.id); }} onUseStarterPrompt={(profile, prompt) => {
-                setFree(false); setAgentId(profile.id);
+              onSelect={profile => { setChatMode('editorial'); setAgentId(profile.id); }} onUseStarterPrompt={(profile, prompt) => {
+                setChatMode('editorial'); setAgentId(profile.id);
                 void copyTextToClipboard(prompt).then(ok => {
                   if (ok) { setArea('chat'); notify({ type: 'info', message: 'نُسخ الطلب المقترح. ألصقه في محرر المحادثة وعدّله قبل الإرسال.' }); }
                   else notify({ type: 'warning', message: 'تعذّر نسخ الطلب. يمكنك كتابته في المحادثة.' });

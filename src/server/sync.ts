@@ -12,6 +12,8 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
 import { operationalReport, operationalTaskReport, type TaskOperationalFilter } from './operationalReports';
 import { collectWork } from '../shared/workload';
+import { canManageWorkLogScope } from '../shared/workLogScope';
+import { stationTimeZone } from '../shared/dates';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 
 import { changeBus } from './changeBus';
@@ -31,12 +33,14 @@ import { newId } from '../shared/ids';
 
 import type { RoleDefinition } from '../shared/rbac';
 import { statusLabel } from '../shared/labels';
+import { storyStatusName } from '../shared/bulletins';
+import { storyFlagName } from '../shared/storyFlags';
 
 import { stepTypesOf } from '../shared/productionCards';
 
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { managerScope } from '../shared/managerToday';
-import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
+import { departmentMemberStation, departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { roleAuditEntries, settingsAuditEntries, userAuditEntries, type AuditEntryDraft } from '../shared/auditTrail';
 import { mergeCardOutputs } from './cardConsolidation';
 
@@ -372,6 +376,25 @@ export class SyncService {
 
   /** Server-side audit trail for the main records: who created, changed status, deleted or restored what. */
   private auditLifecycle(collection: CollectionName, before: any, after: any, auth: AuthContext, ip?: string) {
+    if (collection === 'bulletinStories' && after && !after.deletedAt) {
+      const changes: string[] = [];
+      if ((before?.status ?? 'DRAFT') !== after.status) {
+        changes.push(`الاعتماد من ${storyStatusName(before?.status)} إلى ${storyStatusName(after.status)}`);
+      }
+      if ((after.approvals?.length || 0) > (before?.approvals?.length || 0)) {
+        changes.push(`تسجيل الاعتماد رقم ${after.approvals.length}`);
+      }
+      if (before?.editorialFlagId !== after.editorialFlagId) {
+        const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
+        const label = (id?: string) => storyFlagName(settings, id) || 'بلا حالة تحريرية';
+        changes.push(`الحالة التحريرية من ${label(before?.editorialFlagId)} إلى ${label(after.editorialFlagId)}`);
+      }
+      if (changes.length) this.writeAudit([{
+        actionType: 'STATUS_CHANGE', targetEntity: 'BULLETIN_STORY', targetId: after.id, severity: 'INFO',
+        details: after.slug + ' — ' + changes.join('، '),
+      }], auth, ip);
+      return;
+    }
     const NAMES: Partial<Record<CollectionName, string>> = {
       news: 'NEWS', stories: 'STORY', programs: 'PROGRAM', episodes: 'EPISODE', bulletins: 'BULLETIN', guests: 'GUEST',
         media: 'MEDIA', tasks: 'TASK', diary: 'DIARY', bookings: 'BOOKING', resources: 'RESOURCE', requests: 'REQUEST', productionCards: 'PRODUCTION_CARD', bulletinFormats: 'BULLETIN_FORMAT',
@@ -646,6 +669,21 @@ export class SyncService {
       .filter(row => row.d && !row.d.deletedAt && this.visible(auth, row))
       .map(row => row.d);
     const users = readable('users').filter(user => user.isActive !== false);
+    const usersById = new Map(users.map(user => [user.id, user]));
+    const departments = departmentsOf(settings);
+    const ownOnly = assignedWorkOnly(auth.can);
+    // Work logs are private to their API. Apply its personal/report scope at submission,
+    // then the workload cohort below. Never include form values, references or review notes.
+    const workLogEntries = auth.can('tasks.view') && moduleAllowed(auth, 'tasks')
+      ? this.db.listCollection('workLogEntries').flatMap(({ id, d }) => {
+        if (!d || d.id !== id || d.deletedAt || d.status !== 'approved' || !usersById.has(d.employeeId)) return [];
+        if (d.employeeId !== auth.user.id && (ownOnly || !canManageWorkLogScope(auth, d, departments, settings))) return [];
+        const department = departments.find(item => item.id === d.departmentId);
+        const stationId = department ? departmentMemberStation(d.stationId, department, departments) : d.stationId;
+        if (!moduleAllowed(auth, 'tasks', stationId) || !moduleAllowed(auth, 'reports', stationId)) return [];
+        return [{ id, employeeId: d.employeeId, stationId, workDate: d.workDate, status: d.status, source: d.source,
+          templateTitle: typeof d.templateSnapshot?.title === 'string' ? d.templateSnapshot.title : undefined }];
+      }) : [];
     const items = collectWork({
       cards: readable('productionCards'),
       tasks: readable('tasks'),
@@ -654,6 +692,8 @@ export class SyncService {
       users,
       stepTypes: stepTypesOf(settings),
       taskCategories: taskCategoriesOf(settings),
+      workLogEntries,
+      workLogZone: stationTimeZone(settings?.defaultTimezone) || 'UTC',
     });
     const canViewAll = auth.can('workload.view_all');
     const canViewStation = auth.can('workload.view');
@@ -661,10 +701,8 @@ export class SyncService {
     const allStations = stationsOf(settings);
     const allowedStations = managerScope(auth.user, allStations, canViewAll, stationGroupsOf(settings));
     if (canViewAll) return items;
-    const departments = departmentsOf(settings);
     const ledScope = departmentWorkScope(auth.user.id, departments);
     const ownDeptId = findDepartmentId(auth.user, departments);
-    const usersById = new Map(users.map(user => [user.id, user]));
     const deptOnly = canViewDept && !canViewStation;
     return items.filter(item => {
       if (item.userId === auth.user.id) return true;

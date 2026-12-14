@@ -66,6 +66,7 @@ import { notify } from '../services/notify';
 import { anchorScriptsDoc, bulletinGraphicsDoc, bulletinRundownDoc } from '../services/documents/builders';
 import { autocueDoc, bulletinPreparationDoc } from '../services/documents/productionScripts';
 import { canControlOnAir } from '../shared/onair';
+import { StoryFlagSelect } from '../components/bulletins/StoryFlagSelect';
 import {
   Bulletin,
   bulletinKindsOf,
@@ -84,7 +85,7 @@ import {
   mmss,
   rankBetween,
   storyStatusName,
-  STORY_STATUSES,
+  storyStatusOptions,
   storyStatusError,
   storyTiming,
   storyTypeOf,
@@ -343,9 +344,21 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     try {
       const base = dataStore.confirmedRow('bulletinStories', s.id);
       if (!base) throw new Error('انتظر تأكيد الحفظ السابق لهذه القصة');
+      if ((patch.status || 'editorialFlagId' in patch) && (base.d.updatedAt !== s.updatedAt || base.d.status !== s.status ||
+          base.d.editorialFlagId !== s.editorialFlagId || dataStore.hasPendingWrite('bulletinStories', s.id))) {
+        throw new Error('تغيّرت القصة. راجع النسخة المحفوظة قبل تغيير الحالة.');
+      }
+      const step = patch.status === 'APPROVED' ? nextApprovalStep(bulletin, base.d) : null;
+      if (patch.status === 'APPROVED' && !step) throw new Error('لا توجد خطوة اعتماد متاحة لهذه القصة');
       apiService.saveBulletinStory({ id: s.id, bulletinId: s.bulletinId, ...patch }, base);
       const outcome = await dataStore.awaitWrite('bulletinStories', s.id);
       if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم حفظ القصة بعد');
+      if (step) {
+        const accepted: BulletinStory | undefined = dataStore.confirmedRow('bulletinStories', s.id)?.d;
+        if (!accepted?.approvals?.some(a => a.stepId === step.id && a.byId === currentUser.id)) {
+          throw new Error('لم يؤكد الخادم اعتمادك لهذه الخطوة. راجع حالة القصة.');
+        }
+      }
       return true;
     } catch (err: any) {
       flash(false, err?.message || 'تعذر حفظ القصة');
@@ -907,15 +920,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   <td className="p-2 text-center">
                     {(() => {
                       // Change the status straight from the rundown: only moves this colleague may make.
-                      const options = STORY_STATUSES.filter(
-                        (o) => o.id === s.status || (!lock && !s.killed && !storyStatusError(s, { ...s, status: o.id }, bulletin, actor))
-                      );
+                      const options = storyStatusOptions(s, bulletin, actor, !!lock);
                       if (options.length < 2) {
                         return <span className={`text-2xs font-bold px-1.5 py-0.5 rounded ${STATUS_TONE[s.status]}`}>{storyStatusName(s.status)}</span>;
                       }
                       return (
                         <select
                           value={s.status}
+                          disabled={batchApproval.busy}
                           aria-label={`حالة «${s.slug}»`}
                           title="تغيير حالة القصة"
                           onChange={(e) => {
@@ -943,6 +955,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                         </select>
                       );
                     })()}
+                    <StoryFlagSelect value={s.editorialFlagId} label={`الحالة التحريرية «${s.slug}»`}
+                      disabled={!canEdit || !!lock || !!s.killed || batchApproval.busy}
+                      onChange={editorialFlagId => void toggle(s, { editorialFlagId }, 'حُفظت الحالة التحريرية للقصة')} />
                     {(() => {
                       const pr = approvalProgress(bulletin, s);
                       return pr.total > 1 && s.status !== 'DRAFT' ? (

@@ -4,6 +4,8 @@ import { addManualObservation, addWireToCard, deleteManualObservation, sendWireT
 import { toLocalInputValue, fromLocalInputValue, localDateString, addDaysIso } from '../shared/dates';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
+import { channelOf, monitoringLabel } from '../shared/socialSources';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Rss, RefreshCw, Search, ExternalLink, FilePlus2, CheckCircle2, AlertTriangle, Settings as SettingsIcon, Zap, Eye, BellRing, Edit2, Check, Send, ClipboardList, Tv, Plus, Trash2, Layers } from 'lucide-react';
 import { isFlashWire, watchWordHits } from '../shared/notifications';
@@ -70,8 +72,17 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   const [panelNote, setPanelNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
-  const emptyManual = () => ({ sourceName: '', medium: 'TV' as const as NonNullable<WireItem['medium']>, at: toLocalInputValue(), title: '', summary: '', link: '' });
+  const [channelId, setChannelId] = useState('');
+  const channels = useMemo(() => sources.flatMap(source => {
+    const channel = channelOf(source);
+    return channel ? [{ ...channel, source, summary: monitoringLabel(source) }] : [];
+  }), [sources]);
+  const selectedChannel = channels.find(row => row.source.id === channelId);
+  const emptyManual = () => ({ sourceName: '', observedSourceId: null as string | null, medium: 'TV' as NonNullable<WireItem['medium']>, at: toLocalInputValue(), title: '', summary: '', link: '' });
   const [manual, setManual] = useState(emptyManual);
+  const manualChannel = channels.find(row => row.source.id === manual.observedSourceId);
+  const changingObservation = !!(manual.title || manual.link || manual.summary) && (manual.observedSourceId
+    ? manual.observedSourceId !== selectedChannel?.source.id : manual.sourceName.trim() !== selectedChannel?.source.name.trim());
   const canWrite = can('news.create');
   const watchWords = useMemo(() => apiService.getMyNotificationPrefs().watchWords, []);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -178,6 +189,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
     void act(async () => {
       const wire = addManualObservation({
         sourceName: manual.sourceName,
+        observedSourceId: manual.observedSourceId,
         medium: manual.medium,
         publishedAt: fromLocalInputValue(manual.at) || new Date().toISOString(),
         title: manual.title,
@@ -311,15 +323,45 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
 
       {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-bold">{error}</div>}
 
+      {channels.length > 0 && <details className="rounded-xl border border-slate-200 bg-white px-4">
+        <summary className="cursor-pointer py-3 text-sm font-bold text-slate-800">قنوات ومنصات الرصد · {channels.length}</summary>
+        <div className="grid gap-3 pb-4 md:grid-cols-2 md:items-end">
+          <SearchableSelect label="قناة الرصد" aria-label="قناة الرصد" value={selectedChannel?.source.id || ''}
+            onChange={setChannelId} className="w-full rounded-lg border border-slate-300 bg-white px-2 text-sm"
+            options={[{ value: '', label: 'اختر قناة لفتحها أو إضافة رصد', fixed: true }, ...channels.map(({ source, summary }) =>
+              ({ value: source.id, label: source.name + ' · ' + summary, keywords: source.feedUrl }))]} />
+          {selectedChannel && <div className="flex flex-wrap items-center gap-3 text-sm">
+            <p className="basis-full text-xs text-slate-600">{selectedChannel.summary}</p>
+            <a href={selectedChannel.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-bold text-blue-700">
+              <ExternalLink size={16} /> فتح القناة
+            </a>
+            {canWrite && <button type="button" onClick={() => {
+              setManual(current => ({ ...current, medium: 'SOCIAL', sourceName: selectedChannel.source.name,
+                observedSourceId: selectedChannel.source.id }));
+              setManualOpen(true);
+              window.requestAnimationFrame(() => document.getElementById('observed-post')?.focus());
+            }} disabled={changingObservation}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-600 px-3 font-semibold text-white disabled:opacity-50">
+              <Plus size={16} /> رصد منشور
+            </button>}
+            {canWrite && changingObservation &&
+              <p className="basis-full text-xs text-amber-800">أكمل الرصد اليدوي الحالي قبل تغيير القناة.</p>}
+          </div>}
+        </div>
+      </details>}
       {manualOpen && canWrite && (
         <form onSubmit={submitManual} aria-label="رصد يدوي" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3' : 'bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs grid grid-cols-1 sm:grid-cols-2 gap-3'}>
           <p className="sm:col-span-2 text-xs text-slate-700 font-semibold flex items-center gap-1.5">
             <Tv className="w-4 h-4 text-blue-600" />
             ما رأيته على قناة أو منصة: يظهر للديسك مع مواد الوكالات.
           </p>
+          {manual.medium === 'SOCIAL' && <p role="status" className="sm:col-span-2 text-xs text-slate-700">
+            {manualChannel ? `مرتبط بقناة ${manualChannel.source.name} على ${manualChannel.label}` :
+              'هذا الرصد غير مرتبط بقناة. لربطه اختر القناة من الدليل واضغط «رصد منشور».'}
+          </p>}
           <label className="text-xs font-bold text-slate-700">
             القناة أو المنصة
-            <input required maxLength={120} list="manual-source-names" value={manual.sourceName} onChange={(e) => setManual({ ...manual, sourceName: e.target.value })} placeholder="مثال: قناة الجزيرة، حساب وزارة الصحة" className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
+            <input required maxLength={120} list="manual-source-names" value={manual.sourceName} onChange={(e) => setManual({ ...manual, sourceName: e.target.value, observedSourceId: null })} placeholder="مثال: قناة الجزيرة، حساب وزارة الصحة" className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
             <datalist id="manual-source-names">
               {manualSourceNames.map((n) => (
                 <option key={n} value={n} />
@@ -329,7 +371,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs font-bold text-slate-700">
               الوسيلة
-              <select value={manual.medium} onChange={(e) => setManual({ ...manual, medium: e.target.value as NonNullable<WireItem['medium']> })} className={isClassic ? 'mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 ps-3 pe-8 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}>
+              <select value={manual.medium} onChange={(e) => setManual({ ...manual, medium: e.target.value as NonNullable<WireItem['medium']>, observedSourceId: null })} className={isClassic ? 'mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 ps-3 pe-8 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}>
                 {MONITOR_MEDIA.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
@@ -344,7 +386,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           </div>
           <label className="sm:col-span-2 text-xs font-bold text-slate-700">
             ما رُصد (سطر واحد)
-            <input required minLength={3} maxLength={300} value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
+            <input id="observed-post" required minLength={3} maxLength={300} value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
           </label>
           <label className="sm:col-span-2 text-xs font-bold text-slate-700">
             التفاصيل والنص (اختياري)
@@ -365,7 +407,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
         </form>
       )}
 
-      {feedSources.length === 0 ? (
+      {feedSources.length === 0 && channels.length === 0 ? (
         <div className={isClassic
           ? 'bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3'
           : 'bg-white border border-slate-200/90 rounded-2xl p-8 shadow-2xs text-center space-y-3'}>

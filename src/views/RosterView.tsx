@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, ChevronLeft, ChevronRight, Copy, Crown, Plus, UserCheck, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
+import { exportDocument } from '../services/documents/exportDoc';
 import { confirmSaved } from '../services/confirmSave';
 import { RbacService } from '../services/rbacService';
 import { departmentsOf, departmentIdOf, departmentName, departmentStationIds } from '../shared/departments';
@@ -245,6 +246,27 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   };
 
   const weekLabel = `${days[0]} — ${days[6]}`;
+  const printRoster = () => {
+    const dates = period === 'week' ? days : period === 'day' ? [rosterDate] :
+      Array.from({ length: monthLength }, (_, index) => addDays(monthBegin, index));
+    const heading = [departmentName(departmentId, departments), employeeOptions.find(([id]) => id === employeeId)?.[1],
+      period === 'day' ? arabicDate(rosterDate) : arabicDate(rangeStart) + ' – ' + arabicDate(rangeEnd), zone].filter(Boolean).join(' · ');
+    void exportDocument({
+      title: 'جدول الدوام', subtitle: heading, fileName: 'جدول الدوام', orientation: 'landscape',
+      blocks: [{
+        t: 'table', head: ['التاريخ', ...SHIFTS.map(shift => shift.name + ' (' + shift.start + ' – ' + shift.end + ')')],
+        rows: dates.map(date => ({
+          cells: [dayLabel(date), ...SHIFTS.map(shift =>
+            cell(date, shift.id).map(entry => {
+              const times = getShiftTimes(entry);
+              return [entry.userName, entry.isLead && 'مسؤول الوردية', stationNameFor(entry),
+                entry.generatedFrom && (times.name + ' ' + times.start + ' – ' + times.end),
+                times.end < times.start && 'حتى اليوم التالي'].filter(Boolean).join(' · ');
+            }).join('\n') || '—')],
+        })),
+      }],
+    }, 'print');
+  };
 
   if (tab === 'handover') {
     return (
@@ -279,6 +301,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             المناوبون حسب القسم والوردية. تُوجَّه إليهم طلبات الأقسام وتنبيهات الهواء. التوقيت <bdi>{zone}</bdi>.
           </p>
         </div>
+        <button type="button" onClick={printRoster} className="no-print min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 whitespace-nowrap hover:bg-slate-50">
+          طباعة الجدول
+        </button>
         {canManage && planningStations.length > 0 && <button type="button" className={isClassic
           ? 'min-h-11 self-start rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50'
           : 'min-h-11 self-start whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50'}
@@ -301,9 +326,6 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           <div className="col-span-full flex flex-wrap items-center gap-2 [&>button]:grow [&>button]:justify-center">
             <button type="button" onClick={() => changeWeek(weekStartOf(today))} className={`min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border bg-white hover:bg-slate-50 text-xs font-bold whitespace-nowrap ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`}>
               هذا الأسبوع
-            </button>
-            <button type="button" onClick={() => window.print()} className={`no-print min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold whitespace-nowrap ${isClassic ? 'border-slate-300' : 'border-slate-200/90 shadow-2xs'}`}>
-              طباعة الجدول
             </button>
             {canManage && (
               <button

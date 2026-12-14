@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Copy, Sparkles } from 'lucide-react';
 import { NewsCopilotFrame } from './NewsCopilotFrame';
+import { CopilotTemplates } from './CopilotTemplates';
+import { copilotInstructionLimit, copilotTemplateModes, type CopilotTemplateMode } from '../../shared/aiWorkspaceMemory';
 import { apiFetch, ApiError } from '../../services/http';
 import { createCopilotCaller, createCopilotStreamCaller } from '../../services/copilot';
 import { plainText } from '../../shared/newsWorkflow';
@@ -20,13 +22,7 @@ import { AiBroadcastFormatReview } from './AiBroadcastFormatReview';
 import type { BulletinTypeSettings } from '../../shared/bulletins';
 import { changedEditorialFacts, editorialParagraphs, replaceEditorialParagraph } from './editorialParagraphReview';
 
-const TEXT_MODES = [
-  { id: 'TV_REWRITE', label: 'الصياغة التلفزيونية' },
-  { id: 'PROMPTER_POLISH', label: 'تشكيل للتلقين' },
-  { id: 'HEADLINES', label: 'توليد العناوين والشارات' },
-  { id: 'ANCHOR_LEAD', label: 'مقدمة المذيع' },
-  { id: 'PROOFREAD', label: 'التدقيق الأسلوبي' },
-] as const;
+const TEXT_MODES = (Object.keys(copilotTemplateModes) as CopilotTemplateMode[]).map(id => ({ id, label: copilotTemplateModes[id] }));
 const PLANNING_MODES = [
   { id: 'IDEAS', label: 'أفكار وزوايا' },
   { id: 'QUESTIONS', label: 'أسئلة المقابلة' },
@@ -215,11 +211,13 @@ function OpenCopilot({
   const [tone, setTone] = useState('NEUTRAL_FORMAL');
   const [briefTitle, setBriefTitle] = useState(currentTitle);
   const [brief, setBrief] = useState('');
-  const [instruction, setInstruction] = useState(initialInstruction);
+  const [instructions, setInstructions] = useState<Partial<Record<Mode, string>>>({ [initialMode]: initialInstruction });
+  const instruction = instructions[mode] ?? '';
+  const setInstruction = (value: string) => setInstructions(previous => ({ ...previous, [mode]: value }));
   const [selectedParagraph, setSelectedParagraph] = useState(initialParagraph);
   useEffect(() => {
     setMode(initialMode);
-    setInstruction(initialInstruction);
+    setInstructions({ [initialMode]: initialInstruction });
     setSelectedParagraph(initialParagraph);
   }, [initialMode, initialInstruction, initialParagraph]);
   const [paragraphGoal, setParagraphGoal] = useState('');
@@ -268,7 +266,9 @@ function OpenCopilot({
   const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH'
     ? !!plainText(currentContent) : !!(currentTitle.trim() || currentSummary.trim() || plainText(currentContent));
   const waitingForProvider = !localOnly && !!status?.providers.length && !provider;
-  const canGenerate = !invalidParagraph && validInput && (localOnly || route !== null) && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
+  const guidance = paragraph && !localOnly ? [paragraphGoal, instruction].filter(Boolean).join('؛ ') : instruction;
+  const tooLong = canSendExternally && !planning && guidance.trim().length > copilotInstructionLimit;
+  const canGenerate = !tooLong && !invalidParagraph && validInput && (localOnly || route !== null) && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
 
   const stylebook = useMemo(() => {
     try { return apiService.getSettings()?.editorialPublishing?.stylebook; }
@@ -336,7 +336,6 @@ function OpenCopilot({
     reviewBody.current = currentContent;
     reviewParagraph.current = paragraph;
     const reviewedContent = paragraph?.html ?? currentContent;
-    const guidance = paragraph && !localOnly ? [paragraphGoal, instruction].filter(Boolean).join('؛ ') : instruction;
     snapshot.current = { title: currentTitle, shortTitle: currentShortTitle, summary: currentSummary, content: reviewedContent };
     const payload = buildCopilotRequest({ mode, provider, localOnly, ...(planning
       ? { title: briefTitle, content: brief }
@@ -483,6 +482,8 @@ function OpenCopilot({
           setBroadcastReview({ title: currentTitle, summary: currentSummary, content: currentContent, revision: pinned });
         }}>قوالب الصياغة للبث</button>}
       </div>
+      {!isPlanning(mode) && !localOnly && <CopilotTemplates mode={mode} instruction={instruction} busy={busy}
+        onUse={text => { setInstruction(text); clearResult(); }} />}
       {invalidParagraph && <p role="alert" className="text-sm font-semibold text-amber-800">تغيّرت الفقرة. اختر نطاق المراجعة من جديد.</p>}
       {mode === 'PROOFREAD' && (paragraphs.length > 0 || invalidParagraph) && <div className={sidePanel ? 'grid gap-2' : 'grid gap-3 sm:grid-cols-2'}>
         <label className="grid gap-1 text-sm font-semibold">نطاق مراجعة النص
@@ -564,10 +565,12 @@ function OpenCopilot({
         </label>
         <label className="block space-y-1 text-sm font-semibold">
           <span>توجيه تحريري اختياري</span>
-          <input aria-label="توجيه تحريري اختياري" className={control + ' block w-full'} value={instruction} maxLength={800} disabled={busy || !canSendExternally}
+          <textarea aria-label="توجيه تحريري اختياري" className={control + ' block w-full py-2'} rows={2} value={instruction} maxLength={copilotInstructionLimit} disabled={busy || localOnly}
             onChange={event => { setInstruction(event.target.value); clearResult(); }} placeholder="مثلاً اختصر الجمل الطويلة" />
         </label>
       </div>}
+      {tooLong && <p role="alert" className="text-sm text-rose-800">اختصر التوجيه مع هدف الفقرة إلى {copilotInstructionLimit} حرفًا قبل التوليد.</p>}
+      {!canSendExternally && !localOnly && !planning && instruction && <p role="status" className="text-xs text-slate-700">التوليد المحلي لا يستخدم التوجيه المخصّص.</p>}
       {canSendExternally && !invalidParagraph && !externalBudgetBlocked && provider && <p className="text-xs text-slate-700">
         عند التوليد يُرسل إلى {PROVIDER_NAMES[provider]} {planning ? 'عنوان الموضوع والموجز المدخلان.' : mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH'
           ? (paragraph ? 'الفقرة المحددة والتوجيه الاختياري.' : scriptOnly ? 'نص المذيع والتوجيه الاختياري.' : 'متن الخبر كنص والتوجيه الاختياري.') : mode === 'TV_REWRITE'

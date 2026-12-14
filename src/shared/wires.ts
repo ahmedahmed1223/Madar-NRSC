@@ -1,4 +1,5 @@
-import type { WireItem } from '../types/index';
+import type { NewsSource, WireItem } from '../types/index';
+import { channelOf } from './socialSources';
 
 /**
  * Rules for what the monitoring desk adds to «المصادر» besides the agency feeds:
@@ -25,10 +26,17 @@ const isHttpUrl = (value: string) => {
 };
 
 /** Reason a manual observation is not acceptable, or null. */
-export function manualWireError(w: Partial<WireItem> | null | undefined): string | null {
+export function manualWireError(w: Partial<WireItem> | null | undefined, source?: NewsSource): string | null {
   if (!w || typeof w.id !== 'string' || !w.id.startsWith(MANUAL_WIRE_PREFIX)) return 'معرّف مادة الرصد غير صالح';
   if (w.manual !== true || w.sourceId !== MANUAL_SOURCE_ID) return 'مادة الرصد اليدوي غير صالحة';
   if (typeof w.sourceName !== 'string' || !w.sourceName.trim() || w.sourceName.length > 120) return 'اكتب اسم القناة أو المنصة (حتى 120 حرفاً)';
+  if (w.observedSourceId != null) {
+    if (w.medium !== 'SOCIAL' || typeof w.observedSourceId !== 'string' || !w.observedSourceId ||
+        !source || source.id !== w.observedSourceId || !channelOf(source) || typeof source.name !== 'string' ||
+        source.name.trim().replace(/\s+/g, ' ') !== w.sourceName.trim().replace(/\s+/g, ' ')) {
+      return 'قناة الرصد غير متاحة أو تغيّرت بياناتها. اختر القناة مجددًا من الدليل.';
+    }
+  }
   if (typeof w.title !== 'string' || w.title.trim().length < 3 || w.title.length > 300) return 'اكتب ما رصدته في سطر (3 أحرف على الأقل)';
   if (typeof w.summary !== 'string' || w.summary.length > 4000) return 'نص الرصد أطول من المسموح';
   if (w.link !== undefined && w.link !== '' && (typeof w.link !== 'string' || w.link.length > 1000 || !isHttpUrl(w.link))) return 'الرابط يبدأ بـ http أو https';

@@ -49,6 +49,8 @@ import { assistantReadRouter } from './assistantReadRouter';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
 import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
 import { taskAutomationRuntimeRouter } from './taskAutomationRuntimeRouter';
+import { followRouter } from './followRules';
+import { guestTransferRouter } from './guestTransfer';
 import { taskReportThresholdsRouter } from './taskReportThresholds';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
@@ -623,6 +625,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/task-rules', taskAutomationPreviewRouter(db, sync));
   app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
   app.use('/api/v1/task-automation', taskAutomationRuntimeRouter(db, !config.isProduction));
+  app.use('/api/v1/follow-rules', followRouter(db));
+  app.use('/api/v1/guests/transfer', guestTransferRouter(db, sync));
   app.use('/api/v1/operational-task-warnings', taskReportThresholdsRouter(db));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
@@ -1219,7 +1223,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
       if (!url) throw new HttpError(400, 'رابط الخلاصة مطلوب');
       try {
-        const feed = await readMonitoredSource(url, req.body?.mode === 'web' ? 'web' : 'feed', config.wires.allowPrivateHosts);
+        const mode = req.body?.mode ?? 'feed';
+        if (!['feed', 'web', 'x', 'telegram'].includes(mode)) throw new Error('هذا المصدر للرصد اليدوي فقط');
+        const feed = await readMonitoredSource(url, mode, config.wires.allowPrivateHosts);
         const sample = feed.items.slice(0, 3);
         res.json({ success: true, data: { title: feed.title, itemCount: feed.items.length,
           sample: sample.map(item => item.title),

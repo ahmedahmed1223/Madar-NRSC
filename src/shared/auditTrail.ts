@@ -63,6 +63,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
   INTAKE_LINK_ISSUED: 'إنشاء رابط استلام خارجي', INTAKE_UPLOAD_RECEIVED: 'استلام ملف خارجي',
   GUEST_CHECK_LINK_ISSUED: 'إنشاء رابط فحص الضيف', GUEST_CHECK_RECEIVED: 'استلام نتيجة فحص الضيف',
+  GUEST_IMPORT: 'استيراد ضيوف', GUEST_EXPORT: 'تصدير بيانات الضيوف',
   AI_STUDIO_PROMPT_DRAFT_SAVED: 'حفظ مسودة تعليمة تحريرية',
   AI_STUDIO_PROMPT_PUBLISHED: 'اعتماد ونشر تعليمة تحريرية',
   AI_STUDIO_PROMPT_REJECTED: 'رفض مسودة تعليمة تحريرية',
@@ -250,14 +251,16 @@ export function roleAuditEntries(before: RoleDefinition | null, after: RoleDefin
 const SETTING_LABELS: Record<string, string> = {
   organizationName: 'اسم المؤسسة', organizationNameEn: 'الاسم بالإنجليزية', primaryChannelName: 'القناة الرئيسية', defaultTimezone: 'المنطقة الزمنية',
   messageChangeMinutes: 'مهلة تعديل الرسائل وحذفها (دقيقة)',
+  cardKinds: 'أنواع الأخبار في التكليفات',
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
   editorAssistantEnabled: 'مساعد التحرير', editorialByStation: 'تخصيص التحرير للمحطات',
+  fieldBreakingLineLimit: 'حد أحرف سطر العاجل الميداني',
   breakingDurationHours: 'مدة العاجل', newsTemplates: 'قوالب الأخبار', cardStepTypes: 'أنواع مهام البطاقات', setup: 'الإعداد السريع',
   storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'تعديل النصوص وموجز الحلقة دون اتصال',
   moduleAccess: 'إتاحة الوحدات', colorPalette: 'ألوان الواجهة',
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };
-const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'editorAssistantEnabled', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
+const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'editorAssistantEnabled', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
 /** Sections described elsewhere (stations, departments) or not worth an entry. */
 const NOT_SETTINGS = new Set(['stations', 'stationsArchive', 'stationGroups', 'departments', 'id', 'updatedAt']);
 
@@ -276,7 +279,7 @@ export function settingsAuditEntries(before: any, after: any): AuditEntryDraft[]
         for (const [id, name] of stations) {
           const previous = before?.editorialByStation?.[id] ?? {};
           const next = after?.editorialByStation?.[id] ?? {};
-          for (const key of ['defaultNewsPriority', 'breakingDurationHours', 'defaultSegmentDurationSeconds', 'editorAssistantEnabled']) {
+          for (const key of ['defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'defaultSegmentDurationSeconds', 'editorAssistantEnabled']) {
             if (previous[key] !== next[key]) changes.push([name, SETTING_LABELS[key], describe(previous[key]), '←', describe(next[key])].join(' '));
           }
         }

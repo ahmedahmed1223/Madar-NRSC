@@ -16,7 +16,7 @@ import {
   type StoryApproval,
 } from '../shared/bulletins';
 import { localStamp } from './notifications';
-import { canReadMessage, parseChannel, splitMessageFocus, type ChatMessage, type Conversation } from '../shared/chat';
+import { canReadMessage, canonicalMessageChannel, parseChannel, splitMessageFocus, type ChatMessage, type Conversation } from '../shared/chat';
 import { presenterReading } from '../shared/presenterTiming';
 import { cardKindName } from '../shared/productionCards';
 import type { WorkContextSnapshot } from '../shared/workContext';
@@ -160,7 +160,7 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
         kind: 'CARD',
         id: targetId,
         title: String(row.title || 'تكليف'),
-        subtitle: [cardKindName(row.kind), row.ownerName].filter(Boolean).join(' · ') || undefined,
+        subtitle: [cardKindName(row.kind, db.getRow('settings', 'singleton')?.d?.cardKinds), row.ownerName].filter(Boolean).join(' · ') || undefined,
         targetAt: row.dueAt || row.airAt || undefined,
         excerpt: plainExcerpt(row.brief),
       };
@@ -352,9 +352,11 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
     approvals = [];
     if (status === 'APPROVED') status = 'READY';
   }
-  if (status === 'DRAFT') approvals = [];
+  if (status === 'DRAFT' || (before?.status === 'APPROVED' && status === 'READY')) approvals = [];
 
-  if (status === 'APPROVED' && (before?.status !== 'APPROVED' || nextApprovalStep(bulletin, { approvals }))) {
+  // Editing an editorial flag alone must never sign a newly added approval step.
+  const flagChange = before?.editorialFlagId !== after.editorialFlagId;
+  if (status === 'APPROVED' && (before?.status !== 'APPROVED' || (!flagChange && nextApprovalStep(bulletin, { approvals })))) {
     const next = nextApprovalStep(bulletin, { approvals });
     if (next && canActOnStep(next, bulletin, actor)) {
       approvals = [...approvals, { stepId: next.id, byId: auth.user.id, byName: auth.user.fullName, at: now }];
@@ -472,6 +474,14 @@ export function stamp(collection: CollectionName, data: any, auth: AuthContext, 
  */
 export function stampMessage(db: NewsroomDatabase, message: any, auth: AuthContext): ChatMessage {
   const channel = parseChannel(message.channel)!;
+  if (message.replyToMessageId !== undefined) {
+    const parent = db.getRow('messages', message.replyToMessageId)?.d;
+    if (!parent || parent.deletedAt || parent.removedAt ||
+        canonicalMessageChannel(parent.channel) !== canonicalMessageChannel(message.channel) ||
+        !canRead(auth, 'messages', parent, (collection, id) => db.getRow(collection, id)?.d)) {
+      throw new SyncReject('INVALID', 'تعذّر العثور على الرسالة الأصلية في هذه المحادثة');
+    }
+  }
   const to =
     channel.kind === 'dm'
       ? channel.userIds

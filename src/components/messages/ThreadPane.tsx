@@ -154,7 +154,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [refOpen, setRefOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [stickersOpen, setStickersOpen] = useState(false);
-  const [replyTo, setReplyTo] = useState<{ userName: string; excerpt: string } | null>(null);
+  const [replyTo, setReplyTo] = useState<{ id: string; userName: string; excerpt: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sendStatus, setSendStatus] = useState('');
   const [sending, setSending] = useState(false);
@@ -299,16 +299,18 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
       const outgoing = replyTo
         ? `> ${replyTo.userName}: ${replyTo.excerpt}\n${baseText}`.slice(0, MAX_MESSAGE_CHARS)
         : baseText;
-      const id = apiService.sendMessage(thread.channel, stickerId ? '' : outgoing, urgent,
-        stickerId ? { stickerId } : { attachments: ready, ref: ref || undefined });
+      const id = apiService.sendMessage(thread.channel, stickerId ? '' : outgoing, urgent, {
+        ...(stickerId ? { stickerId } : { attachments: ready, ref: ref || undefined }),
+        replyToMessageId: replyTo?.id,
+      });
       const result = await dataStore.awaitWrite('messages', id);
       if (!result.ok && !result.pending) throw new Error(result.message || 'لم يؤكد الخادم إرسال الرسالة.');
       if (!stickerId) {
         clearSentMessageDraft(me, thread.channel, { text, urgent });
         setPending([]);
         setRef(null);
-        setReplyTo(null);
       }
+      setReplyTo(null);
       setSendStatus(result.ok ? 'أُرسلت الرسالة' : 'الرسالة محفوظة بانتظار المزامنة');
     } catch (err: any) {
       setError(err?.message || 'تعذر إرسال الرسالة');
@@ -473,7 +475,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       className={`inline-flex size-11 items-center justify-center rounded-md text-xs font-semibold pointer-fine:size-8 hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
                       onClick={() => {
                         const excerpt = (m.text || chatStickerLabel(m.stickerId) || m.ref?.title || m.attachments?.[0]?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
-                        setReplyTo({ userName: m.userName || 'زميل', excerpt: excerpt || 'رسالة' });
+                        setReplyTo({ id: m.id, userName: m.userName || 'زميل', excerpt: excerpt || 'رسالة' });
                         requestAnimationFrame(() => textareaRef.current?.focus());
                       }}
                     >

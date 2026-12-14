@@ -1,3 +1,4 @@
+import { isSocialChannel, socialChannelUrl } from '../shared/socialSources';
 import { readsStationActivity } from './stationAudit';
 import { isProductionDuty } from '../shared/productionDuties';
 import { isProgramPresenterAccount, isProgramProducerAccount, programAssignmentsError } from '../shared/programAssignments';
@@ -34,6 +35,8 @@ import type { AuthContext } from './auth';
 import type { SystemSettings } from '../types';
 import { videosError } from '../shared/newsVideos';
 import { settingsError } from '../shared/settings';
+import { storyFlagError } from '../shared/storyFlags';
+import { validGuestEmail } from '../shared/guestTransfer';
 import { allowsModule, moduleForCollection, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { inferredStationPolicyChangeError, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { canGovernCard, cardChangeError, cardContextOf, GOVERN_DENIED, isStepOpen, type CardLogEntry } from '../shared/productionCards';
@@ -48,7 +51,8 @@ import { canReadMessage, chatReadsError, conversationChangeError, parseChannel, 
 import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
 import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
-import { canEditNewsContent, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
+import { canAssignDesk, canEditNewsContent, canReceiveDesk, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
+import { editorialDefaults, fieldBreakingLineError } from '../shared/editorialDefaults';
 import { handledChangeError, manualWireError } from '../shared/wires';
 import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/personalWorkspace';
 import { isTaskClosed, normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
@@ -114,9 +118,27 @@ function changesFieldsBesidesRestore(before: any, after: any) {
   return Object.keys({ ...before, ...after }).some(field => field !== 'deletedAt' && field !== 'updatedAt' && changed(before, after, field));
 }
 
-const newsPolicy: Policy = ({ auth, kind, before, after }) => {
+const newsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const can = (p: string) => auth.can(p);
   const me = auth.user.id;
+  const assigning = kind !== 'delete' && changed(before, after, 'deskAssignment');
+  const receiving = kind !== 'delete' && changed(before, after, 'deskReceipt');
+  if (assigning || receiving) {
+    if (!before || after?.deletedAt || before.status !== after.status || !can('news.view') ||
+      !stationBindingVisible(auth, before.stationId, list?.('settings')[0])) return DENIED;
+    if (assigning) {
+      if (!canAssignDesk(can, before) || !after.deskAssignment?.userId ||
+        after.deskAssignment.userId === before.deskAssignment?.userId || after.deskReceipt) return 'لا يمكنك تغيير محرر هذا الخبر';
+    } else if (!canReceiveDesk(can, me, before) || after.deskReceipt?.userId !== me) {
+      return 'لا يمكنك تأكيد استلام هذا الخبر';
+    }
+  }
+  if (kind !== 'delete' && (before?.deskAssignment || before?.breakingRequest || before?.deskAlertCount !== undefined) &&
+    (changed(before, after, 'authorId') || changed(before, after, 'stationId'))) {
+    return 'لا يمكن تغيير كاتب الخبر أو محطته أثناء التسليم';
+  }
+  if (kind === 'update' && before.deskAssignment?.userId === me &&
+    !stationBindingVisible(auth, before.stationId, list?.('settings')[0])) return STATION_OUT_OF_SCOPE;
   if (kind === 'delete' || isSoftDelete(before, after)) {
     return auth.can('news.delete') ? null : 'صلاحياتك لا تسمح بحذف الأخبار';
   }
@@ -124,13 +146,24 @@ const newsPolicy: Policy = ({ auth, kind, before, after }) => {
     return auth.can('news.delete') ? null : 'صلاحياتك لا تسمح باستعادة الأخبار المحذوفة';
   }
 
+  const fieldRequest = !before?.breakingRequest && after?.breakingRequest;
+  if (fieldRequest) {
+    if (after.authorId !== me || after.status !== 'UNDER_REVIEW' || after.priority !== 'URGENT' || after.isBreaking) {
+      return 'يُرسل سطر العاجل إلى الديسك للمراجعة فقط';
+    }
+    const settings = list?.('settings')[0];
+    const issue = fieldBreakingLineError(after.summary, editorialDefaults(settings, after.stationId ?? auth.user.stationId).fieldBreakingLineLimit);
+    if (issue) return issue;
+  }
   const statusChanged = kind === 'create' || before?.status !== after?.status;
   if (statusChanged) {
     const denial = transitionDenial(can, me, kind === 'create' ? null : before, after?.status);
     if (denial) return denial;
-    // Nothing empty goes to review, approval or air — whichever screen sent it.
+  }
+  // Only the initial dispatch to the desk accepts a headline + line without a story.
+  if (statusChanged || (['APPROVED', 'PUBLISHED', 'SCHEDULED'].includes(after?.status) && changed(before, after, 'content'))) {
     const empty = contentDenial(after, after?.status);
-    if (empty) return empty.message;
+    if (empty && !(fieldRequest && empty.field === 'content')) return empty.message;
   }
   if (after?.status === 'SCHEDULED') {
     if (!after.scheduledDate || !Number.isFinite(new Date(after.scheduledDate).getTime())) return 'حدد موعداً صالحاً للنشر المجدول';
@@ -163,6 +196,10 @@ const newsPolicy: Policy = ({ auth, kind, before, after }) => {
     return 'صلاحياتك لا تسمح بتعديل هذا الخبر';
   }
 
+  if (changed(before, after, 'editorialFlagId')) {
+    const error = storyFlagError(list?.('settings')[0], after?.editorialFlagId, before?.editorialFlagId);
+    if (error) return error;
+  }
   // Quality pass, review claim and breaking requests: review rights, checked on their own.
   const bookkeeping = reviewBookkeepingDenial(can, { id: me, name: auth.user.fullName }, kind === 'create' ? null : before, after);
   if (bookkeeping) return bookkeeping;
@@ -221,6 +258,9 @@ const WORKFLOW_FIELDS = new Set([
   'qualityCheck',
   'reviewClaim',
   'breakingRequest',
+  'deskAssignment',
+  'deskReceipt',
+  'deskAlertCount',
 ]);
 
 const usersPolicy: Policy = (input) => {
@@ -335,6 +375,24 @@ const episodesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (after && !after.deletedAt) {
     const err = episodePlanError(after);
     if (err) return err;
+    const settings = list?.('settings')[0];
+    const flagError = storyFlagError(settings, after.editorialFlagId, before?.editorialFlagId);
+    if (flagError) return flagError;
+    const canEditFlags = kind === 'create' || any(auth, 'episodes.edit', 'rundown.edit');
+    for (const key of ['rundown', 'rundownSegments']) {
+      if (!Array.isArray(after[key])) continue;
+      // An archived flag stays with its segment even after the rundown is reordered.
+      const previous = new Map<string, string>();
+      for (const segment of Array.isArray(before?.[key]) ? before[key] : []) {
+        if (segment?.id && segment.editorialFlagId) previous.set(segment.id, segment.editorialFlagId);
+      }
+      for (const segment of after[key]) {
+        const priorFlag = previous.get(segment?.id);
+        if (!canEditFlags && segment?.editorialFlagId !== priorFlag) return DENIED;
+        const error = storyFlagError(settings, segment?.editorialFlagId, priorFlag);
+        if (error) return `حالة الفقرة: ${error}`;
+      }
+    }
     for (const guest of after.guests || []) {
       const previous = (before?.guests || []).find((g: any) => (g.id || g.guestId) === (guest.id || guest.guestId));
       const followUpError = guestFollowUpError(guest, list?.('users') || [], previous);
@@ -347,7 +405,7 @@ const episodesPolicy: Policy = ({ auth, kind, before, after, list }) => {
         if (!segment) continue;
         const old = previous.get(segment.id);
         const priorIds = old ? segmentMediaIds(old, before.id, media) : new Set<string>();
-        const airAt = plannedMediaAirAt(after.broadcastDate, after.startTime, list?.('settings')[0]?.defaultTimezone, segment.startTimeOffset);
+        const airAt = plannedMediaAirAt(after.broadcastDate, after.startTime, settings?.defaultTimezone, segment.startTimeOffset);
         const blocker = firstMediaRightsBlocker([...segmentMediaIds(segment, after.id, media)].filter(id => !priorIds.has(id)), media, new Date(), airAt);
         if (blocker) return `لا يمكن إرفاق المادة بالرانداون: ${blocker}`;
       }
@@ -741,7 +799,12 @@ const sourcePolicy: Policy = input => {
   const denied = sourceReferences(input);
   if (denied || !input.after) return denied;
   const { monitorRule, monitorTransport } = input.after;
-  if (monitorTransport !== undefined && monitorTransport !== 'web' && monitorTransport !== 'feed') return 'نوع متابعة المصدر غير صالح';
+  if (isSocialChannel(monitorTransport)) {
+    const { feedUrl, feedEnabled } = input.after;
+    if (feedUrl && socialChannelUrl(monitorTransport, feedUrl) !== feedUrl) return 'استخدم رابط القناة الرسمي دون إضافات';
+    if (feedEnabled && (!feedUrl || monitorTransport === 'whatsapp')) return 'هذه القناة متاحة للرصد اليدوي فقط';
+  } else if (monitorTransport !== undefined && monitorTransport !== 'web' && monitorTransport !== 'feed') return 'نوع متابعة المصدر غير صالح';
+  if (input.after.channelOwner !== undefined && !['organization', 'public'].includes(input.after.channelOwner)) return 'حدد ملكية القناة';
   if (monitorRule === undefined || monitorRule === null) return null;
   if (!monitorRule || typeof monitorRule.id !== 'string' || !monitorRule.id ||
     !['user', 'department'].includes(monitorRule.recipient) ||
@@ -935,10 +998,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (kind === 'delete' || !after) return null;
     const email = after.email;
     if (email == null || email === '' || email === before?.email) return null;
-    // Use the syntax accepted by the form's HTML email input.
-    const valid = typeof email === 'string' &&
-      /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(email);
-    return valid ? null : 'البريد الإلكتروني للضيف غير صالح';
+    return validGuestEmail(email) ? null : 'البريد الإلكتروني للضيف غير صالح';
   },
   tasks: tasksPolicy,
   media: mediaPolicy,
@@ -1190,7 +1250,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return null;
   },
   // Agency items come from the feeds; the desk adds manual observations and marks what it followed up.
-  wires: ({ auth, kind, before, after }) => {
+  wires: ({ auth, kind, before, after, list }) => {
     if (!auth.can('news.view') && !auth.can('news.create')) return DENIED;
     if (kind === 'delete' || isSoftDelete(before, after)) {
       return before?.manual && (before.createdById === auth.user.id || auth.can('system.settings')) ? null : 'مواد الوكالات لا تُحذف يدوياً؛ يحذف مادة الرصد كاتبها';
@@ -1198,7 +1258,9 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (kind === 'create') {
       if (!auth.can('news.create')) return 'إضافة رصد يدوي لمن يكتب الأخبار';
       if (after?.createdById !== auth.user.id || after?.createdByName !== auth.user.fullName) return 'بيانات كاتب الرصد غير صالحة';
-      return manualWireError(after);
+      const source = after.observedSourceId && list?.('sources').find(item => item.id === after.observedSourceId &&
+        !item.deletedAt && !item.removedAt && canRead(auth, 'sources', item) && stationBindingVisible(auth, item.stationId, list?.('settings')[0]));
+      return manualWireError(after, source);
     }
     return handledChangeError(before, after, auth.user.id);
   },
@@ -1237,7 +1299,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
         ? any(auth, 'bulletins.edit', 'bulletins.approve', 'bulletins.manage')
         : target.collection === 'bulletins' ? any(auth, 'bulletins.edit', 'bulletins.manage')
         : target.collection === 'tasks' ? auth.can('tasks.create_assign') || canHoldTeamTask
-        : any(auth, 'news.create', 'news.edit_any');
+        : any(auth, 'news.create', 'news.edit_any') || !!list?.('news').some(row =>
+          row.id === target.entityId && row.deskAssignment?.userId === auth.user.id && canEditNewsContent(auth.can, auth.user.id, row));
     if (kind !== 'delete' && !canHold) return DENIED;
     return null;
   },
@@ -1404,10 +1467,10 @@ export const POLICIES: Record<CollectionName, Policy> = {
   workflowTemplates: ({ auth, kind, before, after, list }) => {
     const canManage = mayManageTemplate(auth.user, before || after, auth.can);
     if (kind === 'delete') return canManage ? null : 'قوالب سير العمل لمسؤولي التكليف في المسار';
-    const error = templateChangeError(before, after, canManage);
+    const settings = list?.('settings')[0];
+    const error = templateChangeError(before, after, canManage, settings?.cardKinds);
     if (error || !after.publishRequested) return error;
     const track = templateScope(after) === 'shared' ? cardWorkflowTrack({ kind: after.kind }) : templateScope(after);
-    const settings = list?.('settings')[0];
     const departments = departmentsOf(settings);
     const eligibleApprovers = (list?.('users') || []).filter(user => user.isActive && !user.deletedAt &&
       (track === 'operations'

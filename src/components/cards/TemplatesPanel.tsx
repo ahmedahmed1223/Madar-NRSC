@@ -5,7 +5,7 @@ import { RbacService } from '../../services/rbacService';
 import { confirmDialog } from '../../services/dialogs';
 import { confirmSaved } from '../../services/confirmSave';
 import { notify } from '../../services/notify';
-import { cardKindName, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
+import { cardKindError, cardKindName, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
 import { duplicateTemplate, RULE_KINDS, type WorkflowTemplate } from '../../shared/workflowTemplates';
 import { assignmentTemplate, mayManageTemplate, publishedWorkflow, templateScope } from '../../shared/workflowPublication';
 import { WORKFLOW_TRACK_LABEL } from '../../shared/workflowTracks';
@@ -24,7 +24,8 @@ const BTN = 'inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-lg text
 
 /** «القوالب»: the workflows assignments are created from; supervisors create, copy, edit and archive them. */
 export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards, canManage, onUse, onEdit, onNew }) => {
-  const stepTypes = stepTypesOf(apiService.getSettings());
+  const settings = apiService.getSettings();
+  const stepTypes = stepTypesOf(settings);
   const currentUser = apiService.getCurrentUser();
   const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
   const [showArchived, setShowArchived] = useState(false);
@@ -63,11 +64,12 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards
           const published = publishedWorkflow(t);
           const editable = !!currentUser && mayManageTemplate(currentUser, t, can);
           const usable = assignmentTemplate(t);
+          const kindError = usable && cardKindError(usable.kind, settings.cardKinds);
           return (
           <li key={t.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-slate-900">{t.name}</h3>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold">{cardKindName(t.kind)}</span>
+              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold">{cardKindName(t.kind, settings.cardKinds)}</span>
               <span className="text-slate-700">{scope === 'shared' ? 'مشترك' : `مسار ${WORKFLOW_TRACK_LABEL[scope]}`} · {published ? `الإصدار المنشور ${published.version}` : 'مسودة غير منشورة'}</span>
               {t.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
               {t.builtIn && <span className="px-2 py-0.5 rounded-md border border-slate-200 text-slate-600">جاهز</span>}
@@ -83,7 +85,8 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards
             <p className="text-2xs text-slate-500">{countLabel(t.steps.length, AR.task)} · {used(t.id) ? `استُخدم في ${countLabel(used(t.id), { one: 'تكليف واحد', two: 'تكليفين', few: 'تكليفات', many: 'تكليفاً' })}` : 'لم يُستخدم بعد'}</p>
             {(canManage || editable) && (
               <div className="flex flex-wrap gap-2 pt-1">
-                {canManage && usable && (
+                {canManage && kindError && <p className="w-full text-amber-800">{kindError} في النسخة المنشورة للقالب.</p>}
+                {canManage && usable && !kindError && (
                   <button type="button" onClick={() => onUse(usable)} className={`${BTN} bg-blue-600 text-white`}>
                     <Play className="w-3.5 h-3.5" />
                     إنشاء تكليف

@@ -1,4 +1,7 @@
 import React from 'react';
+import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
+import { breakingPeriod, newsTimeLabel } from '../../services/newsTime';
+import { isBreakingLive } from '../../shared/newsWorkflow';
 import {
   Flame,
   Image as ImageIcon,
@@ -66,6 +69,8 @@ export interface NewsMetadataPanelProps {
   storyId: string;
   onStoryIdChange: (id: string) => void;
   categoryOptions: { category: Category; path: string }[];
+  editorialFlagId?: string;
+  onEditorialFlagChange: (id: string | undefined) => void;
   categoryId: string;
   onCategoryIdChange: (id: string) => void;
   sources: NewsSource[];
@@ -106,6 +111,8 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
   onStoryIdChange,
   categoryOptions,
   categoryId,
+  editorialFlagId,
+  onEditorialFlagChange,
   onCategoryIdChange,
   sources,
   sourceId,
@@ -139,19 +146,23 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
           البيانات الوصفية والتصنيف
         </h3>
 
-        {/* Breaking News Toggle (goes on air once the story is published) */}
+        {/* Internal newsroom ticker, independent of the playout bridge. */}
         {canBreakingPush && (
           <div className="p-3 bg-red-50/70 border border-red-200 rounded-xl flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Flame className="w-5 h-5 text-red-600 animate-pulse" />
               <div>
-                <span className="text-xs font-bold text-red-900 block">خبر عاجل للبث</span>
-                <span className="text-2xs text-red-700 block">يظهر على شريط العاجل عند نشره ولمدة 4 ساعات</span>
+                <span className="text-xs font-bold text-red-900 block">عاجل على شريط مدار</span>
+                <span className="text-xs text-red-700 block">
+                  {isBreaking && newsItem && isBreakingLive(newsItem)
+                    ? newsItem.breakingUntil ? 'ينتهي ' + newsTimeLabel(newsItem.breakingUntil) : 'دون موعد انتهاء'
+                    : 'مدة العرض بعد النشر · ' + breakingPeriod(newsItem, currentUser.stationId)}
+                </span>
               </div>
             </div>
             <input
               type="checkbox"
-              aria-label="خبر عاجل للبث"
+              aria-label="عاجل على شريط مدار"
               disabled={ro}
               checked={isBreaking}
               onChange={(e) => onBreakingChange(e.target.checked)}
@@ -181,6 +192,11 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
           </select>
         </div>
 
+        <label className="block text-xs font-bold text-slate-700">
+          الحالة التحريرية
+          <StoryFlagSelect label="الحالة التحريرية للخبر" value={editorialFlagId}
+            disabled={ro || !canEditContent} onChange={onEditorialFlagChange} />
+        </label>
         {/* Category */}
         <div>
           <label htmlFor="news-category-select" className="block text-xs font-bold text-slate-700 mb-1">تصنيف الخبر *</label>

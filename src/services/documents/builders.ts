@@ -277,8 +277,9 @@ export function anchorScriptsDoc(b: Bulletin, stories: BulletinStory[], ctx: Doc
 /** Lower thirds and full screens in running order, for the graphics operator. */
 export function bulletinGraphicsDoc(b: Bulletin, stories: BulletinStory[], ctx: DocContext): DocSpec {
   const rows: TableRow[] = [];
+  const labels = new Map(bulletinGraphicKindsOf(ctx.bulletinTypes).map(kind => [kind.id, kind.name]));
   airStories(stories).forEach((s, i) =>
-    (s.graphics || []).forEach((g) => rows.push({ cells: [String(i + 1), s.slug, bulletinGraphicKindsOf(ctx.bulletinTypes).find((k) => k.id === g.kind)?.name || g.kind, g.lines.join('\n')] }))
+    (s.graphics || []).forEach((g) => rows.push({ cells: [String(i + 1), s.slug, labels.get(g.graphicKindId || g.kind) || labels.get(g.kind) || g.kind, g.lines.join('\n')] }))
   );
   return {
     title: `قائمة الشارات — ${b.title}`,

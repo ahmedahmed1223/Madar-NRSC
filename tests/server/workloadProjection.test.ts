@@ -2,6 +2,55 @@ import { openEstimateCoverage } from "../../src/shared/workload";
 import { expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 
+it('projects approved manual achievements only within work-log, department and station access', async () => {
+  const server = await createTestServer();
+  try {
+    const { db } = server;
+    const settings = db.getRow('settings', 'singleton')!;
+    const head = db.getRow('users', 'usr-3')!;
+    const member = db.getRow('users', 'usr-6')!;
+    const departments = [
+      { id: 'team', name: 'الفريق', headUserId: head.id, stationIds: ['gaza'] },
+      { id: 'other', name: 'قسم آخر', headUserId: 'usr-2' },
+    ];
+    const config = { ...settings.d, departments, defaultTimezone: 'Asia/Riyadh' };
+    db.writeRow('settings', 'singleton', config, settings.p, null);
+    for (const user of [head, member]) {
+      db.writeRow('users', user.id, { ...user.d, departmentId: 'team', stationId: 'gaza',
+        ...(user === member && { role: 'SUPPORT_SERVICES', customRoleId: undefined }),
+        customPermissions: ['workload.view_department', 'tasks.view'] }, user.p, null);
+    }
+    const put = (id: string, extra = {}) => db.writeRow('workLogEntries', id, {
+      id, employeeId: member.id, departmentId: 'team', stationId: 'gaza', workDate: '2026-12-04',
+      status: 'approved', reviewedAt: '2026-12-06T00:00:00Z', templateSnapshot: { title: 'تجهيز المواد' },
+      values: { summary: 'private-summary', managerMemo: 'private-memo' }, note: 'private-note',
+      referenceLabels: { news: 'private-reference' }, ...extra,
+    }, 0, null);
+    put('member-approved');
+    put('head-approved', { employeeId: head.id });
+    put('wrong-station', { stationId: 'beirut' });
+    put('wrong-department', { departmentId: 'other' });
+    put('pending', { status: 'pending' });
+    put('deleted', { deletedAt: '2026-12-08' });
+    db.writeRow('workLogCompletions', 'automatic', { id: 'automatic', employeeId: member.id, departmentId: 'team',
+      stationId: 'gaza', workDate: '2026-12-04', reviewStatus: 'approved', source: { kind: 'task', id: 'old' } }, 0, null);
+    const manager = await loginAgent(server.app, head.d.email);
+    const worker = await loginAgent(server.app, member.d.email);
+    const logs = async (agent: typeof manager) => (await agent.get('/api/v1/data/workload-summary').expect(200))
+      .body.items.filter((item: { source: string }) => item.source === 'WORK_LOG');
+    const rows = await logs(manager);
+    expect(rows.map((item: { ref: { id: string } }) => item.ref.id).sort()).toEqual(['head-approved', 'member-approved']);
+    expect(JSON.stringify(rows)).not.toContain('private-');
+    expect(rows[0]).toMatchObject({ workDate: '2026-12-04', doneAt: '2026-12-04T09:00:00.000Z', title: 'تجهيز المواد' });
+    const own = await logs(worker);
+    expect(own.some((item: { userId: string }) => item.userId !== member.id)).toBe(false);
+    expect(own.some((item: { ref: { id: string } }) => item.ref.id === 'member-approved')).toBe(true);
+    db.writeRow('settings', 'singleton', { ...config, moduleAccess: { tasks: { mode: 'disabled' } } }, settings.p, null);
+    expect(await logs(manager)).toEqual([]);
+    expect(await logs(worker)).toEqual([]);
+  } finally { server.close(); }
+});
+
 it('projects every readable work item, including archived news outside bootstrap', async () => {
   const server = await createTestServer({ NEWS_ACTIVE_DAYS: '1' });
   try {

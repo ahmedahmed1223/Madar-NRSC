@@ -8,14 +8,15 @@
 	container-type: inline-size;
 	position: fixed;
 	inset-block: 0;
-	inset-inline-start: 0;
+	/* Keep the main navigation on the RTL start edge usable during a chat. */
+	inset-inline-end: 0;
 	z-index: 70;
 	width: min(var(--aiw-width), 100vw);
 	display: flex;
 	flex-direction: column;
 	background: var(--color-white, #fff);
 	color: var(--color-slate-900, #172b3a);
-	border-inline-end: 1px solid var(--color-slate-300, #cbd5e1);
+	border-inline-start: 1px solid var(--color-slate-300, #cbd5e1);
 	box-shadow: 0 8px 32px rgb(15 23 42 / 0.18);
 }
 .aiw-full {
@@ -26,7 +27,7 @@
 .aiw-compact {
 	inset-block-start: auto;
 	inset-block-end: 16px;
-	inset-inline-start: 16px;
+	inset-inline-end: 16px;
 	width: min(420px, calc(100vw - 32px));
 	height: min(680px, calc(100dvh - 32px));
 	border: 1px solid var(--color-slate-300, #cbd5e1);
@@ -583,6 +584,23 @@
 }
 .aiw-launcher:hover {
 	background: #173b5c;
+}
+/* Keep the draggable control out of modal actions, menus and the printed page. */
+body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions) .aiw-launcher {
+	display: none;
+}
+@media print {
+	.aiw-launcher, .aiw-dock, .aiw-backdrop { display: none; }
+}
+@media (max-width: 760px) {
+	.aiw-launcher {
+		width: 46px;
+		min-height: 46px;
+		justify-content: center;
+		padding: 0;
+		border-radius: 50%;
+	}
+	.aiw-launcher > span { display: none; }
 }
 .aiw-launcher {
 	touch-action: none;
