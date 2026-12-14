@@ -19,6 +19,30 @@ type Props = {
 const percent = (part: number, total: number) =>
 	total ? Math.round((part * 100) / total) : 0;
 const date = (value?: string) => (value ? formatAnnouncementDate(value) : "");
+function secondsUntilAck(person: Recipient) {
+	if (!person.displayedAt || !person.acknowledgedAt) return null;
+	const elapsed =
+		Date.parse(person.acknowledgedAt) - Date.parse(person.displayedAt);
+	return Number.isFinite(elapsed) && elapsed >= 0
+		? Math.floor(elapsed / 1000)
+		: null;
+}
+
+function AckInterval({ person }: { person: Recipient }) {
+	const seconds = secondsUntilAck(person);
+	if (seconds === null) return null;
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor((seconds % 3600) / 60);
+	const duration = hours
+		? `${hours} س ${minutes} د`
+		: minutes
+			? `${minutes} د ${seconds % 60} ث`
+			: seconds
+				? `${seconds} ث`
+				: "أقل من ثانية";
+	return <span>من أول ظهور إلى التأكيد · {duration}</span>;
+}
+
 const control =
 	"inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800";
 
@@ -59,6 +83,7 @@ export function AnnouncementEngagement({
 				"ظهر له",
 				"فتح التعميم",
 				"أكد الاطلاع",
+				"من أول ظهور إلى التأكيد (ثانية)",
 				...(interaction ? [interaction.question, "وقت آخر رد"] : []),
 			],
 			...selection.map((person) => [
@@ -67,6 +92,7 @@ export function AnnouncementEngagement({
 				date(person.displayedAt),
 				date(person.openedAt),
 				date(person.acknowledgedAt),
+				secondsUntilAck(person) ?? "",
 				...(interaction
 					? [person.response?.answer ?? "", date(person.response?.respondedAt)]
 					: []),
@@ -207,6 +233,7 @@ export function AnnouncementEngagement({
 										? "أكد " + date(person.acknowledgedAt)
 										: "لم يؤكد"}
 								</span>
+								<AckInterval person={person} />
 							</p>
 							{person.response && (
 								<div className="border-s-2 border-blue-500 ps-3">

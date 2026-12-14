@@ -81,10 +81,12 @@ test("a named poll response can change without acknowledging and the latest answ
 		const line = report.getByRole("listitem").filter({ hasText: user.fullName });
 		await expect(line).toContainText(poll[1]);
 		await expect(line).not.toContainText(poll[0]);
+		await expect(line).toContainText("من أول ظهور إلى التأكيد");
 		await writer.page.screenshot({ path: "test-results/announcement-poll-report.png" });
 		const download = writer.page.waitForEvent("download");
 		await report.getByRole("button", { name: "تنزيل CSV" }).click();
 		const csv = await readFile(await (await download).path(), "utf8");
+		expect(csv).toContain("من أول ظهور إلى التأكيد (ثانية)");
 		const exported = csv.split(/\r?\n/).find(row => row.includes(user.fullName));
 		expect(exported).toContain(poll[1]);
 		expect(exported).not.toContain(poll[0]);
