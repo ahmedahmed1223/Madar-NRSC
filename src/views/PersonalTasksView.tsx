@@ -67,9 +67,9 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
   const search = useRef<HTMLInputElement>(null);
   const tasks = (model?.tasks ?? apiService.getPersonalTasks()).filter(task => task.ownerId === userId);
   const now = Date.now();
-  const visible = tasks.filter(task => focusId ? task.id === focusId : filter === 'ALL' || task.completed === (filter === 'DONE'))
-    .filter(task => !focusId && query ? matchesQuery(query, task.title, task.notes) : true)
-    .filter(task => !focusId && overdueOnly ? !task.completed && !!task.dueAt && Date.parse(task.dueAt) < now : true)
+  const matches = tasks.filter(task => focusId ? task.id === focusId : !query.trim() || matchesQuery(query, task.title, task.notes));
+  const visible = matches.filter(task => focusId || filter === 'ALL' || task.completed === (filter === 'DONE'))
+    .filter(task => focusId || !overdueOnly || (!task.completed && !!task.dueAt && Date.parse(task.dueAt) < now))
     .sort((a, b) => (a.dueAt || '\uffff').localeCompare(b.dueAt || '\uffff') || b.updatedAt.localeCompare(a.updatedAt));
   const editing = !!draft && tasks.some(task => task.id === draft.id);
   const pending = (id: string) => model ? !!model.pending?.(id) : dataStore.hasPendingWrite('personalTasks', id);
@@ -139,7 +139,9 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
     void write(draft.id, () => saveTask(draft.id, { title: draft.title, notes: draft.notes, completed: draft.completed, dueAt, reminderAt }), 'حُفظت المهمة الشخصية.', () => {
       setDraft(null);
       if (!editing) {
-        setFilter('OPEN');
+        setFilter(draft.completed ? 'DONE' : 'OPEN');
+        setOverdueOnly(false);
+        setQuery('');
         if (focusId) onClearFocus();
       }
     });
@@ -164,10 +166,11 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
 
   const status = feedback && <p role={feedback.error ? 'alert' : 'status'} className={`rounded-lg border px-3 py-2 text-sm ${feedback.error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>{feedback.text}</p>;
   const zone = basisZone();
-  const tabCounts: Record<Filter, number> = {
-    OPEN: tasks.filter(task => !task.completed).length,
-    DONE: tasks.filter(task => task.completed).length,
-    ALL: tasks.length,
+  const completed = matches.filter(task => task.completed).length;
+  const tabCounts = { OPEN: matches.length - completed, DONE: completed, ALL: matches.length };
+  const changeFilter = (next: Filter) => {
+    if (next === 'DONE') setOverdueOnly(false);
+    setFilter(next);
   };
 
   return (
@@ -182,18 +185,29 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
 
       {focusId
         ? <button type="button" className={secondary} onClick={onClearFocus}>عرض كل مهامي</button>
-        : <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
-          <FilterTabs<Filter> label="تصفية المهام الشخصية" tabs={filters.map(item => ({ ...item, count: tabCounts[item.id] }))} active={filter} onChange={setFilter} />
+        : <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+          <FilterTabs<Filter> label="تصفية المهام الشخصية" tabs={filters.map(item => ({ ...item, count: tabCounts[item.id] }))} active={filter} onChange={changeFilter} />
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-0 flex-1 sm:max-w-md">
-              <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-500" aria-hidden="true" />
-              <input ref={search} type="search" aria-label="بحث في المهام الشخصية" value={query} onChange={event => setQuery(event.target.value)} className={`${field} ps-9`} placeholder="ابحث بالعنوان أو الملاحظات" />
+              <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+              <input ref={search} type="search" aria-label="بحث في المهام الشخصية" value={query} onChange={event => setQuery(event.target.value)} className={`${field} mt-0! ps-9`} placeholder="بحث في مهامي" />
             </div>
             <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
-              <input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-amber-600" />
+              <input type="checkbox" checked={overdueOnly} onChange={event => {
+                if (event.target.checked && filter === 'DONE') setFilter('OPEN');
+                setOverdueOnly(event.target.checked);
+              }} className="size-4 accent-amber-600" />
               متأخرة فقط
             </label>
           </div>
+          {(query.trim() || overdueOnly) && <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+            <span role="status">النتائج المطابقة ({visible.length})</span>
+            {visible.length > 0 && <button type="button" className="min-h-11 px-2 font-bold text-blue-700 hover:underline" onClick={() => {
+              setQuery('');
+              setOverdueOnly(false);
+              search.current?.focus();
+            }}>مسح البحث والتصفية</button>}
+          </div>}
         </div>}
       {!draft && status}
       {visible.length === 0 ? (

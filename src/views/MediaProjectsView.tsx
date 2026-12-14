@@ -410,11 +410,11 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status">لا يوجد مشروع مطابق.</p>}
           </div>
         ) : (
-          <div className="min-w-0 space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs md:col-span-2">
+          <div className="min-w-0 space-y-2 md:col-span-2">
             <label htmlFor="media-projects-search" className="sr-only">البحث في المشاريع الخاصة والمشتركة</label>
             <div className="relative min-w-0">
               <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-              <input id="media-projects-search" className="w-full min-h-11 sm:min-h-10 ps-10 pe-3 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-sm text-slate-900 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors" type="search" placeholder="ابحث في المشاريع الخاصة والمشتركة..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+              <input id="media-projects-search" className="w-full min-h-11 sm:min-h-10 ps-10 pe-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors" type="search" placeholder="ابحث في المشاريع الخاصة والمشتركة..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
             </div>
             {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status" className="text-xs font-medium text-slate-600">لا يوجد مشروع مطابق.</p>}
           </div>
@@ -441,8 +441,8 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           </li>)}</ul> : isClassic ? (
             <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center py-8 text-center space-y-2.5">
-              <div className="size-11 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 grid place-items-center" aria-hidden="true">
+            <div className="flex-1 flex items-center gap-2.5 py-2 sm:flex-col sm:justify-center sm:py-8 sm:text-center">
+              <div className="size-10 shrink-0 sm:size-11 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 grid place-items-center" aria-hidden="true">
                 <Film className="w-5 h-5" />
               </div>
               <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>
@@ -453,7 +453,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           {isClassic ? (
             <h2 id="archive-projects" className="font-bold">مشاريع الأرشيف المشتركة</h2>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 md:min-h-9">
               <h2 id="archive-projects" className="font-bold text-slate-900">مشاريع الأرشيف المشتركة</h2>
               <span className="rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 px-2.5 py-0.5 text-2xs font-mono font-bold">MediaDB</span>
             </div>
@@ -491,11 +491,11 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
             isClassic ? (
               <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>
             ) : !shared.items.length && !newShared && !sharedFailure && !sharedBusy ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-8 text-center space-y-2.5">
-                <div className="size-11 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 grid place-items-center" aria-hidden="true">
+              <div className="flex-1 flex items-center gap-2.5 py-2 sm:flex-col sm:justify-center sm:py-8 sm:text-center">
+                <div className="size-10 shrink-0 sm:size-11 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 grid place-items-center" aria-hidden="true">
                   <Lock className="w-5 h-5" />
                 </div>
-                <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>
+                <p className="text-sm text-slate-600 text-pretty">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في <bdi>MediaDB</bdi>.</p>
               </div>
             ) : (
               <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>

@@ -228,21 +228,21 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ trashLink, currentUser, us
               className={isClassic
                 ? `min-w-0 rounded-xl border p-2.5 space-y-2 md:min-h-[8rem] ${isToday ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-white'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`
                 : `min-w-0 rounded-2xl border p-3 space-y-2.5 md:min-h-[10rem] ${isToday ? 'border-blue-400/90 bg-blue-50/30 ring-1 ring-blue-200/70 shadow-2xs' : 'border-slate-200/90 bg-white shadow-2xs'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`}>
-              <header className="flex items-start justify-between gap-1">
-                <p className="text-xs font-bold text-slate-900">
-                  <span className="inline-flex flex-wrap items-center gap-1.5">
+              <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1">
+                <p className="contents text-xs font-bold text-slate-900">
+                  <span className="inline-flex flex-wrap items-center gap-1.5 sm:min-h-8">
                     <span>{dayName(day)}</span>
                     {isToday && (isClassic
                       ? <span className="ms-1 text-2xs text-blue-700">(اليوم)</span>
                       : <span className="rounded-full bg-blue-600 px-2 py-0.5 text-2xs font-bold text-white">اليوم</span>)}
                   </span>
-                  <span className={`font-normal text-2xs text-slate-500 ${list.length ? 'block mt-0.5' : 'ms-1.5 md:ms-0 md:block md:mt-0.5'}`}>
+                  <span className="sm:col-span-full row-start-2 font-normal text-2xs text-slate-500">
                     {arabicDate(day)}
                     {list.length === 0 && <span className="md:hidden"> · لا أحداث</span>}
                   </span>
                 </p>
                 {canManage && (
-                  <button type="button" onClick={() => setEditing({ date: day })} aria-label={`إضافة حدث ${arabicDate(day)}`} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-600 shrink-0">
+                  <button type="button" onClick={() => setEditing({ date: day })} aria-label={`إضافة حدث ${arabicDate(day)}`} className="col-start-2 row-start-1 max-sm:row-span-2 min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-600 shrink-0">
                     <Plus className="w-4 h-4" />
                   </button>
                 )}

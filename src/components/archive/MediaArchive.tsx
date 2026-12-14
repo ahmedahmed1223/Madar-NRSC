@@ -631,7 +631,7 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
     <header className="workspace-heading">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">أرشيف الوسائط</h1>
-        <p className="text-xs text-slate-600 mt-1">الوصول إلى أرشيف الوسائط المركزي ومواده المعتمدة وفق صلاحيات الحساب.</p>
+        <p className="text-xs text-slate-600 mt-1 text-pretty">الوصول إلى أرشيف الوسائط المركزي ومواده المعتمدة وفق صلاحيات الحساب.</p>
       </div>
     </header>
     {notice ? <section role="alert" className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs">
@@ -648,7 +648,7 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
           <Archive className="w-6 h-6" />
         </div>
         <p className="text-base font-bold text-slate-900">الأرشيف غير متاح لهذا الحساب.</p>
-        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed text-balance">
           يتطلب الوصول إلى الأرشيف تفعيل صلاحية أرشيف الوسائط أو ربط مزوّد الأرشيف على مستوى المحطة من إعدادات النظام.
         </p>
       </div>

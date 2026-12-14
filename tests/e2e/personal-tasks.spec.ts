@@ -9,6 +9,10 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
   const { page } = first;
   await openNav(page, 'مهامي الشخصية');
   await expect(page).toHaveURL(/\/personal-tasks$/);
+  const search = page.getByRole('searchbox', { name: 'بحث في المهام الشخصية' });
+  const overdue = page.getByRole('checkbox', { name: 'متأخرة فقط' });
+  await search.fill('بحث غير مطابق');
+  await overdue.check();
   await page.getByRole('button', { name: 'مهمة شخصية جديدة' }).click();
   const form = page.getByRole('region', { name: 'مهمة شخصية جديدة' });
   await form.getByLabel('عنوان المهمة').fill(title);
@@ -18,6 +22,8 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
   await form.getByLabel('موعد التذكير', { exact: true }).fill('2020-06-12T09:00');
   await form.getByRole('button', { name: 'حفظ المهمة' }).click();
   await expect(page.getByText('حُفظت المهمة الشخصية.')).toBeVisible();
+  await expect(search).toHaveValue('');
+  await expect(overdue).not.toBeChecked();
   await expect(page.getByRole('button', { name: title, exact: true })).toBeVisible();
   const data = await (await page.request.get('/api/v1/data')).json();
   const task = data.collections.personalTasks.find((row: { d: { title: string } }) => row.d.title === title);
@@ -47,6 +53,11 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
     await second.page.getByRole('button', { name: 'إكمال', exact: true }).click();
     await second.page.getByRole('tab', { name: 'مكتملة' }).click();
     await expect(second.page.getByRole('button', { name: title, exact: true })).toBeVisible();
+    const overdueFilter = second.page.getByRole('checkbox', { name: 'متأخرة فقط' });
+    await overdueFilter.check();
+    await expect(second.page.getByRole('tab', { name: 'مفتوحة' })).toHaveAttribute('aria-selected', 'true');
+    await second.page.getByRole('tab', { name: 'مكتملة' }).click();
+    await expect(overdueFilter).not.toBeChecked();
     await second.page.getByRole('button', { name: 'إعادة فتح' }).click();
     await second.page.getByRole('tab', { name: 'مفتوحة' }).click();
     await expect(second.page.getByRole('button', { name: title, exact: true })).toBeVisible();

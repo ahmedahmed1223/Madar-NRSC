@@ -178,7 +178,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
             <div className="size-14 rounded-2xl bg-blue-50 text-blue-700 border border-blue-100 grid place-items-center mx-auto" aria-hidden="true">
               <FolderOpen className="w-6 h-6" />
             </div>
-            <p role="status" className="text-base font-bold text-slate-900">لا توجد وجهات تخزين مشتركة متاحة لمحطتك.</p>
+            <p role="status" className="text-base font-bold text-slate-900 text-balance">لا توجد وجهات تخزين مشتركة متاحة لمحطتك.</p>
             {onConfigure ? (
               <button type="button" className="inline-flex min-h-11 sm:min-h-10 items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-bold text-white shadow-2xs transition-colors" onClick={onConfigure}>
                 إعداد حسابات التخزين والوجهات

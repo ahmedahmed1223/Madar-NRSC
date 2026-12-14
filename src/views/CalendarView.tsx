@@ -374,15 +374,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <div>
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">جدول البث</h1>
               <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-600">
-                <span className="inline-flex items-center rounded-full bg-slate-100/90 border border-slate-200/80 px-2.5 py-0.5 text-2xs font-semibold text-slate-700">
-                  {stationTime ? <>بتوقيت المحطة <bdi dir="ltr" className="ms-1 font-mono">{stationTime}</bdi></> : 'بتوقيت الجهاز'}
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100/90 border border-slate-200/80 px-2.5 py-0.5 text-2xs font-semibold text-slate-700">
+                  {stationTime ? <>بتوقيت المحطة <bdi dir="ltr" className="font-mono">{stationTime}</bdi></> : 'بتوقيت الجهاز'}
                 </span>
                 <span>محطة الإنتاج هي محطة المنتج أو محرر النشرة.</span>
               </div>
             </div>
 
-            <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
-              <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-xl p-1 shadow-2xs">
+            <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto max-sm:w-full">
+              <div className="inline-flex items-center justify-between max-sm:w-full bg-white border border-slate-200/90 rounded-xl p-1 shadow-2xs">
                 <button type="button" onClick={() => movePeriod(-1)} className="grid min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 place-items-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100" title={periodLabel + ' السابق'} aria-label={periodLabel + ' السابق'}>
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -398,7 +398,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </button>
               </div>
 
-              <div role="group" aria-label="عرض جدول البث" className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs">
+              <div role="group" aria-label="عرض جدول البث" className="inline-flex flex-wrap gap-1 max-sm:w-full max-sm:[&>button]:grow rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs">
                 {([
                   ['DAY', 'يومي'], ['WEEK', 'أسبوعي'], ['MONTH', 'شهري'], ['STUDIO', 'الاستوديوهات'],
                 ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={viewMode === mode}

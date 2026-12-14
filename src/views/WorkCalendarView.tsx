@@ -349,7 +349,7 @@ export function WorkCalendarView({
 				</div>
 			</div>
 			<div
-				className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs"
+				className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs max-sm:[&>button]:flex-1 max-sm:[&>input]:w-full max-sm:[&>select]:min-w-0 max-sm:[&>select]:grow max-sm:[&>select]:basis-[45%]"
 				aria-label="الفترة وفلاتر التقويم"
 			>
 				<button
@@ -398,7 +398,7 @@ export function WorkCalendarView({
 							type="button"
 							aria-pressed={mode === value}
 							onClick={() => setMode(value)}
-							className={`min-h-11 sm:min-h-9 flex-1 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${mode === value ? "bg-blue-600 text-white shadow-2xs" : "text-slate-700 hover:bg-white"}`}
+							className={`min-h-11 sm:min-h-9 flex-auto rounded-xl px-2 sm:px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${mode === value ? "bg-blue-600 text-white shadow-2xs" : "text-slate-700 hover:bg-white"}`}
 						>
 							{label}
 						</button>
@@ -407,7 +407,7 @@ export function WorkCalendarView({
 				{departmentScope && (
 					<>
 						<select
-							className={field}
+							className={`${field} max-sm:min-w-full`}
 							aria-label="نطاق التقويم"
 							value={scope}
 							onChange={(e) => setScope(e.target.value as typeof scope)}
@@ -697,7 +697,7 @@ function CalendarDay({
 			}}
 			className={`min-w-0 rounded-xl border p-2 ${heat} ${day === today ? "border-blue-400" : "border-slate-200"}`}
 		>
-			<h2 className="mb-2 text-sm font-bold">
+			<h2 className="mb-2 flex items-center justify-between gap-1 text-sm font-bold xl:text-xs">
 				{canCreate ? (
 					<button
 						type="button"
@@ -710,7 +710,7 @@ function CalendarDay({
 				) : (
 					<span className="inline-flex min-h-11 items-center">{dayLabel}</span>
 				)}
-				<span className="text-xs text-slate-500"> ({events.length})</span>
+				<span className="shrink-0 text-xs text-slate-500 tabular-nums"> ({events.length})</span>
 			</h2>
 			<p className="mb-2 text-xs text-slate-500">
 				{open >= 6 ? "عبء مرتفع" : open >= 3 ? "عبء متوسط" : "عبء خفيف"} ·{" "}

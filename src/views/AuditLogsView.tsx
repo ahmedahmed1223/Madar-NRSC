@@ -163,7 +163,7 @@ export const AuditLogsView: React.FC = () => {
   const selectField = isClassic ? FIELD : FIELD_MENU;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -182,7 +182,7 @@ export const AuditLogsView: React.FC = () => {
             يكتبه الخادم ولا يُعدَّل: الدخول والنشر والاعتمادات وتغيير الحسابات والصلاحيات وعمليات رفع الملفات وتنزيلها. «سجل النشاط» يروي عمل الزملاء في المواد.
           </p>
         </div>
-        <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto lg:shrink-0">
           {isClassic && (
             <div role="status" className="text-xs text-slate-600 tabular-nums">
               <span className="font-bold text-slate-900">{shownCount}</span> من {totalCount}
@@ -240,7 +240,7 @@ export const AuditLogsView: React.FC = () => {
           )}
         </>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
           <FilterTabs<LogTab>
             label="نوع السجل"
             active={tab}
@@ -271,7 +271,7 @@ export const AuditLogsView: React.FC = () => {
       {/* Filter Bar */}
       <div className={isClassic ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-3' : 'bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3'}>
         <div className="flex flex-col sm:flex-row sm:items-end flex-wrap gap-3">
-          <div className="relative w-full sm:flex-1 sm:min-w-64 sm:max-w-md">
+          <div className="relative w-full sm:flex-1 sm:min-w-64">
             <label htmlFor="audit-search-input" className="sr-only">بحث في سجل التدقيق</label>
             <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -321,7 +321,7 @@ export const AuditLogsView: React.FC = () => {
 
           <div>
             <label htmlFor="audit-user-filter" className="block text-2xs font-bold text-slate-600 mb-1">المستخدم</label>
-            <select id="audit-user-filter" value={userId} onChange={(e) => setUserId(e.target.value)} className={`${selectField} min-w-44`}>
+            <select id="audit-user-filter" value={userId} onChange={(e) => setUserId(e.target.value)} className={`${selectField} w-full min-w-0 sm:w-auto sm:min-w-44 sm:max-w-64`}>
               <option value="ALL">كل المستخدمين</option>
               {userOptions.map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
