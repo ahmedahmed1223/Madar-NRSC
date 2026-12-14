@@ -5,6 +5,16 @@ import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinatio
 
 const maxResponseBytes = 12 * 1024 * 1024;
 
+// Cinegy uses this label verbatim on Telegram and in its air notices. The
+// linked subject is independent and must remain the stable account identifier.
+export function cgOperatorLabel(fullName?: string): string | undefined {
+  const name = fullName?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  if (!name) return undefined;
+  const suffix = ' · مدار';
+  const visible = name.slice(0, 100 - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return visible ? visible + suffix : undefined;
+}
+
 export function cgOrigin(raw: string): string | undefined {
   const origin = cgEndpointOrigin(raw);
   if (!origin) return undefined;

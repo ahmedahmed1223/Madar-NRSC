@@ -2,7 +2,7 @@ import express from 'express';
 import supertest from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { cgCommandAccess } from '../../src/server/cgBridgeContract';
-import { cgOrigin } from '../../src/server/cgBridgeHttp';
+import { cgOperatorLabel, cgOrigin } from '../../src/server/cgBridgeHttp';
 import { recordCgWork } from '../../src/server/cgWorkLog';
 import { cgBridgeRouter } from '../../src/server/cgBridgeRouter';
 import { buildAuthContext, requireAuth, SESSION_COOKIE, sessionIdFromToken, sessionMiddleware } from '../../src/server/auth';
@@ -32,6 +32,16 @@ it('classifies sensitive commands from the bridge contract and accepts only publ
   expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1/urgent')).toBeUndefined();
   expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1?token=example')).toBeUndefined();
   expect(cgOrigin('https://127.0.0.1/api/integrations/newsroom/v1')).toBeUndefined();
+});
+
+it('labels the Madar operator in Telegram notices without exceeding the bridge name limit', () => {
+  expect(cgOperatorLabel('  سلمى\n\u200fحمد  ')).toBe('سلمى حمد · مدار');
+  expect(cgOperatorLabel(' \n ')).toBeUndefined();
+  expect(cgOperatorLabel(undefined)).toBeUndefined();
+  const max = 100 - ' · مدار'.length;
+  expect(cgOperatorLabel('س'.repeat(110))).toHaveLength(100);
+  const prefix = 'س'.repeat(max - 1);
+  expect(cgOperatorLabel(prefix + '📺')).toBe(prefix + ' · مدار');
 });
 
 it('keeps tokens server-side, gates playout, audits writes and documents confirmed work once', async () => {
@@ -73,7 +83,7 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     await client.post(base + '/ticker').send({ action: 'publish', revision: 'r' }).expect(200);
     await client.post(base + '/urgent/manual').set('X-Newsroom-Operator-Name', 'forged')
       .send({ action: 'show', itemId: 'a', review: 'r' }).expect(200);
-    expect(transport.mock.calls.at(-1)?.[7]).toMatchObject({ operatorDisplayName: actor.fullName });
+    expect(transport.mock.calls.at(-1)?.[7]).toMatchObject({ operatorDisplayName: actor.fullName + ' · مدار' });
     const expiresAt = transport.mock.calls.at(-1)?.[6] ?? 0;
     expect(expiresAt - Date.now()).toBeGreaterThan(0);
     expect(expiresAt - Date.now()).toBeLessThanOrEqual(15_000);
@@ -375,7 +385,7 @@ it('rechecks linked editor and operator permissions between preview and confirma
     await client.post(path).set('Cookie', operatorCookie).send({ action: 'preview', operation: 'hide' }).expect(200);
     await client.post(path).set('Cookie', operatorCookie).send({ ...command, review: 'fresh-fixture-review' }).expect(200);
     const call = transport.mock.calls.at(-1)!;
-    expect(call[7]).toEqual({ subject: 'madar:' + operator.id, operatorDisplayName: operator.d.fullName });
+    expect(call[7]).toEqual({ subject: 'madar:' + operator.id, operatorDisplayName: operator.d.fullName + ' · مدار' });
     expect(call[6]).toBeGreaterThan(Date.now());
     expect(JSON.parse(call[4]!.toString())).toMatchObject({ review: 'fresh-fixture-review', operation: 'hide' });
     const [actor, event, , target, , , , stamp] = audit.mock.calls.at(-1)!;
