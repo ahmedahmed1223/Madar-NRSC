@@ -34,6 +34,7 @@ const baseJob = z.strictObject({
   stationId: id, occurredAt: z.iso.datetime(), event,
   taskVersion: z.int().positive().optional(), sourceEventId: z.int().positive().optional(), dueDate: z.string().max(70).optional(),
   attempts: z.int().nonnegative().max(attemptLimit), nextAttemptAt: z.iso.datetime(),
+  completedSteps: z.int().min(0).max(2).optional(), delivered: z.int().nonnegative().optional(),
 });
 const history = baseJob.extend({ completedAt: z.iso.datetime(), result: taskAutomationExecutionResult, notifications: z.int().nonnegative() });
 const historySchema = z.array(history).max(historyLength);
@@ -41,8 +42,16 @@ type Job = z.infer<typeof baseJob>;
 type JobSource = Pick<Job, 'event' | 'occurredAt' | 'taskVersion' | 'sourceEventId' | 'dueDate'>;
 const hash = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
+// Correlate retries and the eventual outcome without exposing task text, recipients or errors.
+function auditAction(job: Job) {
+  const key = job.id + ':' + ((job.completedSteps ?? 0) + 1);
+  return 'القاعدة ' + job.draftId + ' · الإصدار ' + job.ruleRevision + ' · الطلب ' + job.publicationId +
+    ' · المحطة ' + job.stationId + ' · المهمة ' + job.taskId + ' · الإجراء ' + key;
+}
+
 function pendingKey(job: Job, prefix = pendingPrefix) {
-  return prefix + job.nextAttemptAt + ':' + job.id;
+  // A stale read of the previous step cannot claim its successor, even on the same clock tick.
+  return prefix + job.nextAttemptAt + ':' + job.id + (job.completedSteps ? ':' + job.completedSteps : '');
 }
 
 const pendingForOwner = (ownerId: string) => ownerPendingPrefix + hash(ownerId) + ':';
@@ -67,6 +76,12 @@ function schedule(db: NewsroomDatabase, job: Job) {
 function removePending(db: NewsroomDatabase, job: Job) {
   db.deleteMeta(pendingKey(job));
   db.deleteMeta(pendingKey(job, pendingForOwner(job.ownerId)));
+}
+
+function reschedule(db: NewsroomDatabase, job: Job, next: Job) {
+  removePending(db, job);
+  schedule(db, next);
+  db.setMeta(taskAutomationReceiptPrefix + job.id, JSON.stringify({ pending: pendingKey(next) }));
 }
 
 export function readTaskAutomationRuns(db: NewsroomDatabase, ownerId: string) {
@@ -111,11 +126,13 @@ function enqueue(db: NewsroomDatabase, jobs: Job[]) {
 // Called in the explicit approval transaction only. Recurring scans must never enqueue these grants.
 export function enqueueReviewedTaskRun(db: NewsroomDatabase, task: EditorialTask, publication: TaskAutomationPublication) {
   const target = publication.reviewed;
-  if (!target || !reviewedTaskRunsEnabled() || !task.dueDate || target.taskId !== task.id) throw Error('Invalid reviewed task');
+  if (target?.stage !== 'approved' || !target.targetStationId || target.targetStationId !== task.stationId ||
+      !reviewedTaskRunsEnabled() || !task.dueDate || target.taskId !== task.id) throw Error('Invalid reviewed task');
   enqueue(db, [{
     id: hash([db.dbId, publication.id, target.cursor]), publicationId: publication.id,
     draftId: publication.draftId, ruleRevision: publication.revision, ownerId: publication.ownerId,
-    taskId: task.id, stationId: publication.stationId, taskVersion: target.taskVersion,
+    taskId: task.id, stationId: target.targetStationId, taskVersion: target.taskVersion,
+    completedSteps: 0, delivered: 0,
     event: 'task.deadline_passed', occurredAt: publication.publishedAt, dueDate: task.dueDate,
     attempts: 0, nextAttemptAt: publication.publishedAt,
   }]);
@@ -140,17 +157,19 @@ export function enqueueDueTaskAutomation(db: NewsroomDatabase, task: EditorialTa
 }
 
 function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly TaskAutomationPublication[], now: Date) {
-  const result = (kind: TaskAutomationExecutionResult, notifications = 0) => ({ result: kind, notifications });
+  const result = (kind: TaskAutomationExecutionResult, notifications = 0, step?: { completed: number; more: boolean }) =>
+    ({ result: kind, notifications, step });
   const publication = publications.find(item => item.id === job.publicationId && item.draftId === job.draftId &&
     item.revision === job.ruleRevision && item.ownerId === job.ownerId);
   if (!publication || !taskAutomationPublicationActive(publication, now.getTime())) return result('disabled');
-  if (publication.reviewed && !reviewedTaskRunsEnabled()) return result('disabled');
+  if (publication.reviewed && (!reviewedTaskRunsEnabled() || publication.reviewed.stage !== 'approved' ||
+      publication.reviewed.targetStationId !== job.stationId)) return result('disabled');
   const actor = taskAutomationOwner(db, publication);
   if (!actor) return result('disabled');
   const row = db.getRow('tasks', job.taskId);
   const task = row?.d as (EditorialTask & { deletedAt?: string }) | undefined;
   const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
-  if (!row || !task || row.deleted || task.deletedAt || !taskAutomationInScope(publication, task) ||
+  if (!row || !task || row.deleted || task.deletedAt || task.stationId !== job.stationId || !taskAutomationInScope(publication, task) ||
       !canRead(actor, 'tasks', task, lookup)) return result('outdated-task');
   if (job.event === 'task.blocked') {
     // Jobs are written within the source transaction. The bounded ledger can trim its copy before delivery.
@@ -166,7 +185,7 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
   if (target && (target.taskVersion !== row.v || job.taskVersion !== row.v || target.taskId !== task.id ||
     job.event !== 'task.deadline_passed' || job.id !== hash([db.dbId, publication.id, target.cursor]))) return result('outdated-task');
   const match = target
-    ? reviewedTaskPlan(db, actor, publication.draftId, publication.revision, target, now, false)?.match
+    ? reviewedTaskPlan(db, actor, publication.draftId, publication.revision, target, now, false, publication)?.match
     : simulateTaskAutomation(publication.rule, { kind: job.event, occurredAt: job.occurredAt }, task,
       { canSimulateRules: true, canReadTask: true });
   if (match?.status !== 'matched') return result('rule-not-matched');
@@ -175,7 +194,10 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
     .filter(user => user.stationId === job.stationId && user.isActive !== false && !user.deletedAt);
   const selected = new Set<string>();
   const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
-  for (const effect of match.effects) {
+  const index = job.completedSteps ?? 0;
+  const effects = target ? match.effects.slice(index, index + 1) : match.effects;
+  if (!effects.length) return result('rule-not-matched');
+  for (const effect of effects) {
     if (effect.kind === 'request_approval') return result('rule-not-matched');
     if (effect.kind === 'assignee_reminder') selected.add(effect.assigneeId);
     else {
@@ -199,21 +221,35 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
     }, { id, createdAt: now.toISOString() });
     notifications++;
   }
-  if (notifications) {
-    recordAuditEntry(db, actor.user, 'TASK_AUTOMATION_EXECUTED', 'TASK', task.id, 'INFO',
-      'تنبيه تلقائي وفق إصدار معتمد (' + publication.revision + ')، عدد التنبيهات ' + notifications + '.');
+  if (!notifications && !priorNotifications) return result('recipient-unavailable');
+  const total = (job.delivered ?? 0) + notifications;
+  const step = target ? { completed: index + 1, more: index + 1 < match.effects.length } : undefined;
+  if (step) {
+    recordAuditEntry(db, actor.user, 'TASK_AUTOMATION_STEP', 'TASK_AUTOMATION', publication.id, 'INFO',
+      auditAction(job) + ' · الخطوة ' + step.completed +
+      ' · ' + effects[0].kind + ' · إشعارات جديدة ' + notifications);
   }
-  return result(notifications ? 'completed' : priorNotifications ? 'already-delivered' : 'recipient-unavailable', notifications);
+  if (total && !step?.more) {
+    recordAuditEntry(db, actor.user, 'TASK_AUTOMATION_EXECUTED', 'TASK', task.id, 'INFO',
+      auditAction(job) + ' · completed · عدد التنبيهات ' + total);
+  }
+  return result(total ? 'completed' : 'already-delivered', notifications, step);
 }
 
-function finish(db: NewsroomDatabase, job: Job, outcome: ReturnType<typeof dispatchOutcome>, now: Date) {
+function finish(db: NewsroomDatabase, job: Job, result: TaskAutomationExecutionResult, notifications: number, now: Date, next = job) {
   removePending(db, job);
+  if (job.completedSteps !== undefined && result !== 'completed') {
+    recordAuditEntry(db, null, 'TASK_AUTOMATION_STOPPED', 'TASK_AUTOMATION', job.publicationId,
+      result === 'already-delivered' ? 'INFO' : 'WARNING',
+      auditAction(job) + ' · خطوات مكتملة ' + next.completedSteps +
+      ' · الإشعارات ' + notifications + ' · ' + result);
+  }
   // Pending counts prior failed attempts. History includes the terminal attempt itself.
-  const completed = { ...job, attempts: job.attempts + 1, ...outcome, completedAt: now.toISOString() };
+  const completed = { ...next, attempts: job.attempts + 1, result, notifications, completedAt: now.toISOString() };
   const recent = [...readHistory(db, job.ownerId, true), completed].slice(-historyLength);
   db.setMeta(historyForOwner(job.ownerId), JSON.stringify(historySchema.parse(recent)));
   db.setMeta(taskAutomationReceiptPrefix + job.id, JSON.stringify({
-    expiresAt: new Date(now.getTime() + 32 * day).toISOString(), result: outcome.result,
+    expiresAt: new Date(now.getTime() + 32 * day).toISOString(), result,
   }));
 }
 
@@ -227,20 +263,26 @@ export function drainTaskAutomation(db: NewsroomDatabase, now = new Date(), maxJ
         const receipt = db.lockMeta(taskAutomationReceiptPrefix + item.id);
         if (receipt !== JSON.stringify({ pending: pendingKey(item) })) return 0;
         const outcome = dispatchOutcome(db, item, readTaskAutomationPolicy(db, true).publications, now);
-        finish(db, item, outcome, now);
+        // Commit one reviewed effect and its cursor together. A later tick revalidates every grant.
+        const delivered = (item.delivered ?? 0) + outcome.notifications;
+        const next = outcome.step ? { ...item, completedSteps: outcome.step.completed, delivered } : item;
+        if (outcome.step?.more) reschedule(db, item, { ...next, nextAttemptAt: now.toISOString() });
+        else finish(db, item, outcome.result, delivered, now, next);
         return outcome.notifications;
       });
     } catch {
       db.transaction(() => {
         const key = taskAutomationReceiptPrefix + item.id;
         if (db.lockMeta(key) !== JSON.stringify({ pending: pendingKey(item) })) return;
-        if (item.attempts + 1 >= attemptLimit) finish(db, item, { result: 'retry-limit', notifications: 0 }, now);
+        if (item.attempts + 1 >= attemptLimit) finish(db, item, 'retry-limit', item.delivered ?? 0, now);
         else {
           const next = { ...item, attempts: item.attempts + 1,
             nextAttemptAt: new Date(now.getTime() + (item.attempts + 1) * 60_000).toISOString() };
-          removePending(db, item);
-          schedule(db, next);
-          db.setMeta(key, JSON.stringify({ pending: pendingKey(next) }));
+          reschedule(db, item, next);
+          if (item.completedSteps !== undefined) {
+            recordAuditEntry(db, null, 'TASK_AUTOMATION_RETRY', 'TASK_AUTOMATION', item.publicationId, 'WARNING',
+              auditAction(item) + ' · تعذّر حفظ المحاولة ' + next.attempts + ' · إعادة الفحص ' + next.nextAttemptAt);
+          }
         }
       });
     }

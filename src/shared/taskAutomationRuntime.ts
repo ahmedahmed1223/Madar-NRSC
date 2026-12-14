@@ -15,6 +15,27 @@ const reviewedTarget = z.strictObject({
 });
 export type ReviewedTaskTarget = z.infer<typeof reviewedTarget>;
 
+const identity = z.string().regex(ENTITY_ID_PATTERN);
+const approvalStamp = z.strictObject({ userId: identity, decidedAt: z.iso.datetime() });
+const pendingStage = z.enum(['review', 'final']);
+const reviewedPublication = reviewedTarget.extend({
+  taskVersion: z.int().positive(),
+  // Historical single confirmations remain readable, but cannot authorize a new delivery.
+  stage: z.enum(['review', 'final', 'approved', 'rejected']).optional(),
+  targetStationId: identity.optional(),
+  reviewer: approvalStamp.optional(),
+  finalApprover: approvalStamp.optional(),
+  rejectedBy: approvalStamp.optional(),
+});
+
+export const taskAutomationInboxItemSchema = z.strictObject({
+  publicationId: z.uuid(), ownerId: identity, draftId: z.uuid(), revision: z.int().positive(),
+  taskId: identity, targetStationId: identity, branch: reviewedTarget.shape.branch,
+  stage: pendingStage, actions: z.array(z.enum(['assignee_reminder', 'department_escalation'])).min(1).max(3),
+  expiresAt: z.iso.datetime(), reviewerId: identity.optional(),
+});
+export type TaskAutomationInboxItem = z.infer<typeof taskAutomationInboxItemSchema>;
+
 export const taskAutomationPublicationSchema = z.strictObject({
   id: z.uuid(),
   ownerId: z.string().regex(ENTITY_ID_PATTERN),
@@ -23,7 +44,7 @@ export const taskAutomationPublicationSchema = z.strictObject({
   draftId: z.uuid(),
   revision: z.int().min(1).max(30),
   rule: z.union([taskAutomationRuleSchema, reviewedNoticeRuleSchema]),
-  reviewed: reviewedTarget.extend({ taskVersion: z.int().positive() }).optional(),
+  reviewed: reviewedPublication.optional(),
   publishedAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
   disabledAt: z.iso.datetime().nullable(),
@@ -48,6 +69,11 @@ export const taskAutomationControlSchema = z.discriminatedUnion('action', [
     action: z.literal('run-once'), requestId: z.uuid(), expectedVersion: z.int().nonnegative(),
     scope: z.string().length(64), draftId: z.uuid(), revision: z.int().min(1).max(30),
     ...reviewedTarget.shape, confirmed: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal('decide'), publicationId: z.uuid(), expectedVersion: z.int().nonnegative(),
+    stage: pendingStage, decision: z.enum(['approve', 'reject']), confirmed: z.literal(true),
+    scope: z.string().length(64),
   }),
   z.strictObject({
     action: z.literal('disable'), publicationId: z.uuid(), expectedVersion: z.int().nonnegative(), confirmed: z.literal(true),

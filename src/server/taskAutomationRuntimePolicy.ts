@@ -6,7 +6,7 @@ import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { stationBindingVisible } from './policy';
-import { stationsOf } from '../shared/stations';
+import { stationGroupsOf, stationsOf } from '../shared/stations';
 
 export const taskAutomationPolicyKey = 'task_automation_publications:v1';
 const persisted = z.strictObject({
@@ -33,13 +33,30 @@ export function canPublishTaskAutomation(db: NewsroomDatabase, actor: AuthContex
     stationBindingVisible(actor, id, settings) && actor.moduleAllowsNewWork?.('tasks', id));
 }
 
-export function taskAutomationOwner(db: NewsroomDatabase, publication: TaskAutomationPublication) {
-  const row = db.getRow('users', publication.ownerId);
+export function taskAutomationActor(db: NewsroomDatabase, userId: string) {
+  const row = db.getRow('users', userId);
   const user = row?.d as User | undefined;
-  if (!user || user.isActive === false || user.deletedAt || user.stationId !== publication.stationId ||
-      (user.departmentId ?? null) !== publication.departmentId || db.getCredentials(user.id)?.mustChangePassword) return;
+  if (!user || user.id !== userId || user.isActive === false || user.deletedAt || db.getCredentials(user.id)?.mustChangePassword) return;
   const actor = buildAuthContext(db, user, 'task-automation-worker');
-  if (canPublishTaskAutomation(db, actor) && moduleAllowed(actor, 'tasks', publication.stationId)) return actor;
+  if (canPublishTaskAutomation(db, actor) && moduleAllowed(actor, 'tasks', user.stationId)) return actor;
+}
+
+export function taskAutomationOwner(db: NewsroomDatabase, publication: TaskAutomationPublication) {
+  const actor = taskAutomationActor(db, publication.ownerId);
+  if (actor && actor.user.stationId === publication.stationId &&
+    (actor.user.departmentId ?? null) === publication.departmentId) return actor;
+}
+
+// A cooperation link permits visibility, not delegation of notification delivery.
+export function canActAtTaskStation(db: NewsroomDatabase, actor: AuthContext, task: EditorialTask) {
+  const station = task.stationId;
+  const user = actor.user;
+  if (!station || (user.departmentId && user.departmentId !== task.departmentId) ||
+      !actor.moduleAllowsNewWork?.('tasks', station) || !moduleAllowed(actor, 'tasks', station)) return false;
+  const settings = db.getRow('settings', 'singleton')?.d;
+  if (!stationsOf(settings).some(row => row.id === station) || !stationBindingVisible(actor, station, settings)) return false;
+  return station === user.stationId || user.managedStationIds?.includes(station) === true ||
+    stationGroupsOf(settings).some(group => user.managedGroupIds?.includes(group.id) && group.stationIds.includes(station));
 }
 
 export function taskAutomationPublicationActive(publication: TaskAutomationPublication, now: number) {
@@ -47,6 +64,6 @@ export function taskAutomationPublicationActive(publication: TaskAutomationPubli
 }
 
 export function taskAutomationInScope(publication: TaskAutomationPublication, task: EditorialTask) {
-  if (task.stationId !== publication.stationId) return false;
+  if (task.stationId !== (publication.reviewed?.targetStationId ?? publication.stationId)) return false;
   return !publication.departmentId || task.departmentId === publication.departmentId;
 }

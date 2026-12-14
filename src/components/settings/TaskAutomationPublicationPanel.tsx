@@ -5,21 +5,21 @@ import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
 import { reviewedNoticeRuleSchema, taskAutomationRuleSchema, type taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
-import { taskAutomationExecutionResult, taskAutomationPublicationSchema, taskAutomationPublicationsSchema, type ReviewedTaskTarget, type TaskAutomationPublication } from '../../shared/taskAutomationRuntime';
+import { taskAutomationExecutionResult, taskAutomationInboxItemSchema, taskAutomationPublicationSchema, taskAutomationPublicationsSchema, type ReviewedTaskTarget, type TaskAutomationPublication } from '../../shared/taskAutomationRuntime';
+import { stationsOf } from '../../shared/stations';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
 
 type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
-type Job = {
-  id: string; publicationId: string; draftId: string; ruleRevision: number; taskId: string; stationId: string;
-  occurredAt: string; event: Rule['event']; taskVersion?: number; sourceEventId?: number; dueDate?: string;
-  attempts: number; nextAttemptAt: string; completedAt?: string; result?: z.infer<typeof taskAutomationExecutionResult>; notifications?: number;
-};
-type Snapshot = { reviewedRunsEnabled?: boolean; scope: string; version: number; publications: TaskAutomationPublication[]; pending: Job[]; recent: Job[] };
+type Snapshot = z.infer<typeof snapshotSchema>;
+type InboxItem = z.infer<typeof taskAutomationInboxItemSchema>;
 type SelectedRule = { draftId: string; revision: number; rule: Rule };
 type PublishReview = { action: 'publish'; expectedVersion: number; scope: string; requestId: string; draftId: string; revision: number; activeHours: number; confirmed: true; rule: Rule };
 type DisableReview = { action: 'disable'; expectedVersion: number; scope: string; publicationId: string; confirmed: true; publication: TaskAutomationPublication };
 type OnceReview = Omit<PublishReview, 'action' | 'activeHours'> & ReviewedTaskTarget & { action: 'run-once'; title: string };
-type Review = PublishReview | DisableReview | OnceReview;
+type DecisionReview = Pick<DisableReview, 'expectedVersion' | 'scope' | 'confirmed'> & {
+  action: 'decide'; item: InboxItem; decision: 'approve' | 'reject'; title: string;
+};
+type Review = PublishReview | DisableReview | OnceReview | DecisionReview;
 
 const taskAutomationBase = '/api/v1/task-automation';
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900';
@@ -37,22 +37,45 @@ const jobSchema = z.strictObject({
   event: z.enum(['task.deadline_passed', 'task.blocked']), taskVersion: z.int().positive().optional(),
   sourceEventId: z.int().positive().optional(), dueDate: z.string().max(70).optional(),
   attempts: z.int().min(0).max(3), nextAttemptAt: z.iso.datetime(),
+  completedSteps: z.int().nonnegative().optional(), delivered: z.int().nonnegative().optional(),
 });
 const snapshotSchema = z.strictObject({
   reviewedRunsEnabled: z.boolean().optional(),
+  inbox: z.array(taskAutomationInboxItemSchema).optional(),
   scope: z.string().regex(/^[a-f0-9]{64}$/), version: z.int().nonnegative(),
   publications: taskAutomationPublicationsSchema,
   pending: z.array(jobSchema),
   recent: z.array(jobSchema.extend({ completedAt: z.iso.datetime(), result: taskAutomationExecutionResult, notifications: z.int().nonnegative() })),
 });
 const resultSchema = z.strictObject({ version: z.int().nonnegative(), publication: taskAutomationPublicationSchema });
+const decisionResultSchema = z.strictObject({
+  version: z.int().nonnegative(), publicationId: z.uuid(), stage: z.enum(['final', 'approved', 'rejected']),
+});
+
+const decisionLabel = (stage: InboxItem['stage'], decision: DecisionReview['decision']) =>
+  decision === 'reject' ? 'تأكيد الرفض' : stage === 'review' ? 'تأكيد الإحالة' : 'تأكيد الاعتماد النهائي';
+
+function RequestSummary({ item, title }: { item: InboxItem; title: string }) {
+  const users = apiService.getUsers();
+  const name = (id: string) => users.find(user => user.id === id)?.fullName || id;
+  const station = stationsOf(apiService.getSettings()).find(value => value.id === item.targetStationId);
+  return <div className="grid min-w-0 gap-1 break-words text-sm text-slate-900">
+    <strong>{title}</strong>
+    <p className="text-xs text-slate-700">{station?.name ?? item.targetStationId} · الإصدار {item.revision} · {item.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
+    <ol className="list-decimal ps-5">{item.actions.map(action =>
+      <li key={action}>{action === 'assignee_reminder' ? 'تذكير المكلّف' : 'رفع تنبيه إلى القسم'}</li>)}</ol>
+    <p className="text-xs text-slate-700">طلبه {name(item.ownerId)}{item.reviewerId && ' · راجعه ' + name(item.reviewerId)} · تنتهي المهلة {timestamp.format(new Date(item.expiresAt))}</p>
+  </div>;
+}
 
 export function TaskAutomationPublicationPanel({ dbId, userId, stationId, departmentId, selected, completed, disabled = false, onReviewChange }: {
   dbId: string; userId: string; stationId: string | null; departmentId: string | null;
   selected?: SelectedRule; completed?: ReviewedTaskTarget; disabled?: boolean; onReviewChange?: (open: boolean) => void;
 }) {
-  useLiveData(['tasks']);
+  useLiveData(['tasks', 'users', 'settings']);
   const tasks = apiService.getTasks();
+  const stations = stationsOf(apiService.getSettings());
+  const stationName = (id?: string) => stations.find(value => value.id === id)?.name || id;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,9 +87,14 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
   const eligible = snapshot?.reviewedRunsEnabled && reviewedNoticeRuleSchema.safeParse(selected?.rule).success;
   const target = completed && eligible ? tasks.find(item => item.id === completed.taskId) : undefined;
   const approved = completed && snapshot?.publications.some(item => item.reviewed?.cursor === completed.cursor);
-  const changedSelection = review && review.action !== 'disable' &&
+  const inbox = snapshot?.reviewedRunsEnabled ? snapshot.inbox ?? [] : [];
+  const taskTitle = (item: InboxItem) => tasks.find(task => task.id === item.taskId)?.title;
+  const changedDecision = review?.action === 'decide' && (review.expectedVersion !== snapshot?.version ||
+    !inbox.some(item => item.publicationId === review.item.publicationId && item.stage === review.item.stage &&
+      taskTitle(item) === review.title && Date.parse(item.expiresAt) > Date.now()));
+  const changedSelection = changedDecision || (review && review.action !== 'disable' && review.action !== 'decide' &&
     (review.draftId !== selected?.draftId || review.revision !== selected.revision ||
-      (review.action === 'publish' ? simulationOnly : review.cursor !== completed?.cursor || !target || target.title !== review.title));
+      (review.action === 'publish' ? simulationOnly : review.cursor !== completed?.cursor || !target || target.title !== review.title)));
   const [activeHours, setActiveHours] = useState(24);
   const loadingRef = useRef(false);
   const currentRef = useRef<Snapshot | undefined>(undefined);
@@ -163,8 +191,29 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     requestRef.current = undefined;
     setReview(undefined);
     onReviewChange?.(false);
-    setNotice('تغيّرت المسودة أو النسخة المختارة. افتح مراجعة جديدة قبل النشر.');
-  }, [changedSelection, busy, onReviewChange]);
+    setNotice(changedDecision ? 'تغيّر الطلب أو انتهت مهلته. أُغلقت المراجعة.' : 'تغيّرت المسودة أو النسخة المختارة. افتح مراجعة جديدة قبل النشر.');
+  }, [changedSelection, changedDecision, busy, onReviewChange]);
+
+  async function beginDecision(item: InboxItem, decision: DecisionReview['decision']) {
+    const title = taskTitle(item);
+    if (!title || disabled || !identityMatches()) return;
+    setLoading(true);
+    setNotice('');
+    setError('');
+    try {
+      const fresh = await freshForReview();
+      const current = fresh.inbox?.find(next => next.publicationId === item.publicationId);
+      if (!fresh.reviewedRunsEnabled || !current || current.stage !== item.stage || Date.parse(current.expiresAt) <= Date.now()) {
+        throw new Error('تغيّرت مرحلة الطلب أو انتهت مهلته. راجع القائمة المحدّثة.');
+      }
+      const pending: DecisionReview = { action: 'decide', scope: fresh.scope, expectedVersion: fresh.version,
+        item: current, title, decision, confirmed: true };
+      requestRef.current = pending;
+      setReview(pending);
+      onReviewChange?.(true);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'تعذّر فتح الطلب.'); }
+    finally { setLoading(false); }
+  }
 
   async function beginPublish(once = false) {
     if (!selected || (once ? !target || !completed || approved : simulationOnly) || disabled || !identityMatches()) return;
@@ -228,6 +277,24 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     setNotice('');
     try {
       const base = { action: current.action, scope: current.scope, expectedVersion: current.expectedVersion, confirmed: true };
+      if (current.action === 'decide') {
+        const { item, decision } = current;
+        const reply = await apiFetch<{ data: unknown }>(taskAutomationBase, { method: 'PUT', cache: 'no-store',
+          json: { ...base, publicationId: item.publicationId, stage: item.stage, decision } });
+        const receipt = decisionResultSchema.parse(reply.data);
+        const stage = decision === 'reject' ? 'rejected' : item.stage === 'review' ? 'final' : 'approved';
+        if (receipt.publicationId !== item.publicationId || receipt.stage !== stage || receipt.version <= current.expectedVersion) {
+          throw new Error('تعذّر التحقق من قرار المراجعة.');
+        }
+        const fresh = await readSnapshot();
+        if (fresh.scope !== current.scope || fresh.version < receipt.version) throw new ApiError(409, 'تغيّرت حالة الطلب.');
+        currentRef.current = fresh;
+        setSnapshot(fresh);
+        cancelReview();
+        setNotice(stage === 'rejected' ? 'رُفض الطلب وتوقّف مسار الاعتماد.' : stage === 'final'
+          ? 'أُحيل الطلب إلى معتمد نهائي آخر.' : 'اعتُمد الطلب وأُضيف إلى طابور التنفيذ.');
+        return;
+      }
       const command = current.action === 'disable' ? { ...base, publicationId: current.publicationId }
         : { ...base, requestId: current.requestId, draftId: current.draftId, revision: current.revision,
           ...(current.action === 'publish' ? { activeHours: current.activeHours }
@@ -249,21 +316,21 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
       if (!confirmed || !matches(confirmed)) throw new Error('أُرسل الأمر لكن تعذّر تأكيد حالته في القراءة الجديدة.');
       currentRef.current = fresh;
       setSnapshot(fresh);
-      const result = current.action === 'run-once' ? 'اعتُمد التنفيذ لمرة واحدة. راقب النتيجة في سجل الأتمتة.'
+      const result = current.action === 'run-once' ? 'أُرسل طلب المراجعة. يمكنك متابعة مرحلته أدناه.'
         : current.action === 'publish'
         ? 'نُشر الإصدار ضمن نطاق حسابك حتى ' + timestamp.format(new Date(confirmed.expiresAt)) + '.'
         : 'أُوقف الإصدار المحدد.';
       cancelReview();
       setNotice(result);
     } catch (failure) {
-      if (failure instanceof ApiError && (failure.status === 409 || failure.status === 401 || failure.status === 403)) {
+      if (failure instanceof ApiError && [401, 403, 404, 409].includes(failure.status)) {
         cancelReview();
         if (failure.status === 401 || failure.status === 403) {
           currentRef.current = undefined;
           setSnapshot(undefined);
         }
-        setError(failure.status === 409 ? 'تغيّرت الحالة أو النطاق. أُغلقت المراجعة؛ أعد الفحص ثم راجع الإجراء.' : 'لم تعد صلاحية اعتماد الأتمتة متاحة لهذا الحساب أو نطاقه.');
         void refresh();
+        setError(failure.status === 409 || failure.status === 404 ? 'تغيّرت الحالة أو النطاق. أُغلقت المراجعة؛ أعد الفحص ثم راجع الإجراء.' : 'لم تعد صلاحية اعتماد الأتمتة متاحة لهذا الحساب أو نطاقه.');
       } else setNotice('النتيجة قيد التحقق. أعد المحاولة بنفس الطلب أو حدّث الحالة قبل بدء مراجعة جديدة.');
     } finally { setBusy(false); }
   }
@@ -287,6 +354,26 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
     </div>}
     {notice && <p role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">{notice}</p>}
     {snapshot && <>
+      {snapshot.reviewedRunsEnabled && <section aria-label="طلبات بانتظار قرارك" className="grid min-w-0 gap-2">
+        <h4 className="text-sm font-bold text-slate-900">طلبات بانتظار قرارك ({inbox.length})</h4>
+        {inbox.length === 0 ? <p className="text-sm text-slate-600">لا توجد طلبات متاحة لك الآن.</p> :
+          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+            {inbox.map(item => {
+              const title = taskTitle(item);
+              const blocked = disabled || busy || loading || !!review || !title || Date.parse(item.expiresAt) <= Date.now();
+              return <li key={item.publicationId} className="grid min-w-0 gap-2 p-3">
+                <p className="text-xs font-bold text-blue-800">{item.stage === 'review' ? 'مراجعة أولى' : 'اعتماد نهائي'}</p>
+                <RequestSummary item={item} title={title || 'المهمة غير ظاهرة في حسابك. حدّث الحالة للتحقق من صلاحيتك.'} />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={primary} disabled={blocked} onClick={() => void beginDecision(item, 'approve')}>
+                    {item.stage === 'review' ? 'إحالة للاعتماد النهائي' : 'اعتماد التنفيذ'}
+                  </button>
+                  <button type="button" className={secondary} disabled={blocked} onClick={() => void beginDecision(item, 'reject')}>رفض الطلب</button>
+                </div>
+              </li>;
+            })}
+          </ul>}
+      </section>}
       {eligible && !approved && <div className="grid justify-items-start gap-2 text-sm">
         {target ? <button type="button" className={primary} disabled={disabled || loading || busy || !!review}
           onClick={() => void beginPublish(true)}>مراجعة التنفيذ لمرة واحدة</button>
@@ -304,13 +391,19 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         <button type="button" className={primary} disabled={disabled || loading || busy || !!review} onClick={() => void beginPublish()}>مراجعة نشر الإصدار {selected.revision}</button>
       </div>}
       {review && !changedSelection && <section aria-label="مراجعة إجراء أتمتة المهام" className="grid min-w-0 gap-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
-        <h4 className="text-sm font-bold text-slate-900">{review.action === 'run-once' ? 'مراجعة التنبيهات الداخلية'
+        <h4 className="text-sm font-bold text-slate-900">{review.action === 'decide' ? 'مراجعة قرارك'
+          : review.action === 'run-once' ? 'مراجعة التنبيهات الداخلية'
           : review.action === 'publish' ? 'مراجعة نشر القاعدة' : 'مراجعة إيقاف القاعدة'}</h4>
-        {review.action === 'run-once' ? <>
-          <p className="break-words text-sm font-bold">{review.title} · الإصدار {review.revision} · {review.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
+        {review.action === 'decide' ? <>
+          <RequestSummary item={review.item} title={review.title} />
+          <p className="text-sm">{review.decision === 'reject' ? 'ينهي الرفض هذا الطلب دون تنفيذ التنبيهات.'
+            : review.item.stage === 'review' ? 'ينتقل الطلب إلى معتمد نهائي آخر قبل إرسال أي تنبيه.'
+            : 'سيُضاف هذا المسار إلى طابور التنفيذ لمرة واحدة.'}</p>
+        </> : review.action === 'run-once' ? <>
+          <p className="break-words text-sm font-bold">{review.title} · {stationName(target?.stationId)} · الإصدار {review.revision} · {review.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
           <ol className="list-decimal ps-5 text-sm">{(review.branch === 'then' ? review.rule.actions : review.rule.otherwiseActions!).map(action =>
             <li key={action}>{action === 'assignee_reminder' ? 'تذكير المكلّف' : 'رفع تنبيه إلى القسم'}</li>)}</ol>
-          <p className="text-sm">تُعتمد تنبيهات داخلية لهذه المهمة وحدها لمدة عشر دقائق. يتلقى كل مستلم مخوّل تنبيهًا واحدًا دون نشر قاعدة متكررة.</p>
+          <p className="text-sm">يتطلب التنفيذ لمرة واحدة موافقة مراجع ثم معتمد نهائي. يجب أن يكونا شخصين آخرين. لا تُرسل التنبيهات عند تقديم الطلب.</p>
         </> : <>
         <p className="text-sm text-slate-800">{review.action === 'publish'
           ? `سينشر الإصدار ${review.revision} لمدة ${review.activeHours} ساعة ضمن حسابك ومحطتك وقسمك الحاليين.`
@@ -322,24 +415,35 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
         </>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} disabled={busy || disabled} onClick={() => void applyReview()}>{busy ? 'جارٍ تأكيد الإجراء…'
-            : review.action === 'run-once' ? 'تأكيد التنبيهات الداخلية' : review.action === 'publish' ? 'تأكيد نشر الإصدار' : 'تأكيد إيقاف الإصدار'}</button>
+            : review.action === 'decide' ? decisionLabel(review.item.stage, review.decision)
+            : review.action === 'run-once' ? 'إرسال طلب المراجعة' : review.action === 'publish' ? 'تأكيد نشر الإصدار' : 'تأكيد إيقاف الإصدار'}</button>
           <button type="button" className={secondary} disabled={busy} onClick={cancelReview}>إلغاء المراجعة</button>
         </div>
       </section>}
       <section aria-label="الإصدارات المنشورة" className="grid min-w-0 gap-2">
-        <h4 className="text-sm font-bold text-slate-900">الإصدارات المنشورة</h4>
+        <h4 className="text-sm font-bold text-slate-900">الإصدارات المنشورة وطلباتك</h4>
         {!snapshot.publications.length ? <p className="text-sm text-slate-600">لا توجد إصدارات محفوظة ضمن نطاق حسابك الحالي.</p> : <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
           {[...snapshot.publications].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).map(publication => {
             const waiting = snapshot.pending.some(job => job.publicationId === publication.id);
-            const active = !publication.disabledAt && Date.parse(publication.expiresAt) > Date.now() && (!publication.reviewed || waiting);
+            const grant = publication.reviewed;
+            const awaiting = grant?.stage === 'review' || grant?.stage === 'final';
+            const expired = Date.parse(publication.expiresAt) <= Date.now();
+            const active = !publication.disabledAt && !expired && (!grant || awaiting || (grant.stage === 'approved' && waiting));
+            const status = grant?.stage === 'rejected' ? 'مرفوض' : publication.disabledAt ? 'موقوفة'
+              : !grant ? (active ? 'نشطة' : 'انتهى التفعيل')
+              : !grant.stage ? 'اعتماد سابق' : grant.stage === 'approved' && !waiting ? 'انتهت المعالجة'
+              : expired ? 'انتهت المهلة' : grant.stage === 'review' ? 'بانتظار المراجع'
+              : grant.stage === 'final' ? 'بانتظار الاعتماد النهائي' : 'بانتظار التنفيذ لمرة واحدة';
             return <li key={publication.id} data-publication-id={publication.id} className="flex min-w-0 flex-wrap items-start justify-between gap-3 p-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-sm"><strong>{taskAutomationEventLabel(publication.rule.event)} · الإصدار {publication.revision}</strong>
                   <span className={active ? 'rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800' : 'rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700'}>
-                    {publication.reviewed ? active ? 'بانتظار التنفيذ لمرة واحدة' : 'اعتماد لمرة واحدة' :
-                      active ? 'نشطة' : publication.disabledAt ? 'موقوفة' : 'انتهى التفعيل'}
+                    {status}
                   </span></div>
-                <p className="mt-1 text-xs text-slate-600">{publication.reviewed ? 'اعتُمدت ' : 'نُشرت '}{timestamp.format(new Date(publication.publishedAt))} · تنتهي {timestamp.format(new Date(publication.expiresAt))}</p>
+                {grant && <p className="mt-1 break-words text-sm font-bold">
+                  {tasks.find(task => task.id === grant.taskId)?.title ?? 'مهمة غير ظاهرة في حسابك'} · {stationName(grant.targetStationId ?? publication.stationId)} · {grant.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}
+                </p>}
+                <p className="mt-1 text-xs text-slate-600">{grant ? 'تاريخ الطلب ' : 'نُشرت '}{timestamp.format(new Date(publication.publishedAt))} · نهاية المهلة {timestamp.format(new Date(publication.expiresAt))}</p>
                 <div className="mt-2"><TaskAutomationRuleDisplay rule={publication.rule} /></div>
               </div>
               {active && <button type="button" className={secondary} disabled={busy || loading || disabled || !!review} onClick={() => void beginDisable(publication.id)}>مراجعة إيقاف هذا الإصدار</button>}
@@ -354,7 +458,8 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
             {snapshot.pending.map(job => {
               const task = tasks.find(item => item.id === job.taskId);
               return <li key={job.id} className="py-2 text-sm"><strong>{task?.title || 'مهمة غير ظاهرة في قائمة حسابك'}</strong>
-                <p className="mt-1 text-xs text-slate-600">{taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {job.attempts ? `إعادة المحاولة ${job.attempts + 1} من 3` : 'بانتظار المحاولة الأولى'} · الموعد {timestamp.format(new Date(job.nextAttemptAt))}</p>
+                <p className="mt-1 text-xs text-slate-600">{stationName(job.stationId)} · {taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {job.attempts ? `إعادة المحاولة ${job.attempts + 1} من 3` : job.completedSteps ? 'بانتظار الخطوة التالية' : 'بانتظار المحاولة الأولى'} · الموعد {timestamp.format(new Date(job.nextAttemptAt))}</p>
+                {job.completedSteps !== undefined && <p className="mt-1 text-xs text-slate-700">الخطوات المكتملة {job.completedSteps} · الإشعارات المرسلة {job.delivered ?? 0}</p>}
               </li>;
             })}
           </ul>}
@@ -366,7 +471,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
               const reviewed = snapshot.publications.find(item => item.id === job.publicationId)?.reviewed;
               const task = tasks.find(item => item.id === job.taskId);
               return <li key={job.id} className="py-2 text-sm"><strong>{task?.title || 'مهمة غير ظاهرة في قائمة حسابك'}</strong>
-                <p className="mt-1 text-xs text-slate-600">{taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {reviewed &&
+                <p className="mt-1 text-xs text-slate-600">{stationName(job.stationId)} · {taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {reviewed &&
                   (reviewed.branch === 'then' ? 'المسار الأساسي · ' : 'المسار البديل · ')}{job.result ? runResultLabel[job.result] : 'النتيجة غير متاحة'} · {timestamp.format(new Date(job.completedAt || job.occurredAt))} · إشعارات {job.notifications ?? 0}</p>
               </li>;
             })}

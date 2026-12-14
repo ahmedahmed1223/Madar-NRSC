@@ -32,7 +32,7 @@ beforeEach(async () => {
   db.writeRow('settings', settings.id, { ...settings.d,
     departments: [{ id: 'newsroom', name: 'قسم الاختبار', headUserId: 'usr-2' }],
   }, settings.p, null);
-  for (const id of ['usr-1', 'usr-2']) {
+  for (const id of ['usr-1', 'usr-2', 'usr-3']) {
     const user = db.getRow('users', id)!;
     db.writeRow('users', id, { ...user.d, role: 'SUPER_ADMIN', stationId: 'gaza', departmentId: 'newsroom' }, user.p, null);
   }
@@ -48,10 +48,28 @@ afterEach(() => {
   expect(external).not.toHaveBeenCalled();
 });
 
-async function rehearse(status = 'IN_PROGRESS', rule: object = branch) {
+type Agent = typeof agent;
+async function decision(who: Agent, publicationId: string, stage: 'review' | 'final', choice = 'approve') {
+  const { scope, version } = (await who.get(root).expect(200)).body.data;
+  return { action: 'decide', scope, expectedVersion: version, publicationId, stage, decision: choice, confirmed: true };
+}
+async function approve(publicationId: string) {
+  for (const [stage, email] of [['review', 'editor@akhbar.tv'], ['final', 'journalist@akhbar.tv']] as const) {
+    const who = await loginAgent(fixture.app, email);
+    const body = await decision(who, publicationId, stage);
+    await who.put(root).set(web).send(body).expect(200);
+    await who.put(root).set(web).send(body).expect(200);
+  }
+}
+async function submitAndApprove(command: { requestId: string }) {
+  await put(command).expect(200);
+  await approve(command.requestId);
+}
+
+async function rehearse(status = 'IN_PROGRESS', rule: object = branch, stationId = 'gaza') {
   const taskId = 'once-' + randomUUID();
-  db.writeRow('tasks', taskId, { id: taskId, title: 'مهمة معتمدة', status, priority: 'NORMAL', stationId: 'gaza',
-    assigneeId: 'usr-1', departmentId: 'newsroom', dueDate: new Date(Date.now() - 60_000).toISOString() }, 0, 'usr-1');
+  db.writeRow('tasks', taskId, { id: taskId, title: 'مهمة معتمدة', status, priority: 'NORMAL', stationId,
+    assigneeId: stationId === 'gaza' ? 'usr-1' : 'usr-3', departmentId: 'newsroom', dueDate: new Date(Date.now() - 60_000).toISOString() }, 0, 'usr-1');
   const draftId = randomUUID();
   const path = drafts + '/' + draftId;
   const headers = { ...web, 'X-NRCS-Rule-Draft-Scope': encodeURIComponent(JSON.stringify((await agent.get(drafts + '/scope')).body.scope)) };
@@ -68,6 +86,79 @@ async function rehearse(status = 'IN_PROGRESS', rule: object = branch) {
     ...target, branch: preview.result.branch, cursor: progress.cursor, confirmed: true };
   return { command, preview, step, taskId };
 }
+
+it.each(['review', 'final'] as const)('stops at rejection during %s, including after repeated requests', async stage => {
+  const { command } = await rehearse();
+  const id = command.requestId;
+  await put(command).expect(200);
+  expect((await snapshot()).pending).toEqual([]);
+  await put(await decision(agent, id, 'review')).expect(403);
+  const reviewer = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const approver = await loginAgent(fixture.app, 'journalist@akhbar.tv');
+  await approver.put(root).set(web).send(await decision(approver, id, 'final')).expect(409);
+  if (stage === 'final') {
+    await reviewer.put(root).set(web).send(await decision(reviewer, id, 'review')).expect(200);
+    await reviewer.put(root).set(web).send(await decision(reviewer, id, 'final')).expect(409);
+    expect((await snapshot()).pending).toEqual([]);
+  }
+  const who = stage === 'review' ? reviewer : approver;
+  const refusal = await decision(who, id, stage, 'reject');
+  for (let i = 0; i < 2; i++) await who.put(root).set(web).send(refusal).expect(200);
+  await put(command).expect(200);
+  await who.put(root).set(web).send(await decision(who, id, stage)).expect(409);
+  expect(await snapshot()).toMatchObject({ pending: [], publications: [{ reviewed: { stage: 'rejected' } }] });
+  expect(drainTaskAutomation(db)).toBe(0);
+  expect(notices()).toEqual([]);
+  expect(db.listCollection('auditLogs').filter(r => r.d.actionType === 'TASK_AUTOMATION_RUN_REJECTED')).toHaveLength(1);
+});
+
+it('requires explicit authority over the destination at every stage and displays only the approved effects', async () => {
+  const update = (id: string, patch: object) => {
+    const user = db.getRow('users', id)!;
+    db.writeRow('users', id, { ...user.d, ...patch }, user.p, null);
+  };
+  const { command, taskId } = await rehearse('TODO', branch, 'beirut');
+  await put(command).expect(409);
+  expect((await snapshot()).publications).toEqual([]);
+  update('usr-1', { managedStationIds: ['beirut'] });
+  update('usr-3', { stationId: 'beirut' });
+  await put(command).expect(200);
+  const reviewer = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const id = command.requestId;
+  expect((await reviewer.get(root)).body.data.inbox).toEqual([]);
+  await reviewer.put(root).set(web).send(await decision(reviewer, id, 'review')).expect(409);
+  update('usr-2', { managedStationIds: ['beirut'] });
+  const { inbox, publications } = (await reviewer.get(root).expect(200)).body.data;
+  expect(publications).toEqual([]);
+  expect(inbox).toMatchObject([{ publicationId: id, taskId, branch: 'then', actions: ['assignee_reminder'], targetStationId: 'beirut' }]);
+  expect(inbox[0]).not.toHaveProperty('cursor');
+  await approve(id);
+  expect(drainTaskAutomation(db)).toBe(1);
+  await put(command).expect(200);
+  expect(drainTaskAutomation(db)).toBe(0);
+  const next = await rehearse('TODO', branch, 'beirut');
+  await submitAndApprove(next.command);
+  update('usr-2', { managedStationIds: [] });
+  expect(drainTaskAutomation(db)).toBe(0);
+  expect(notices().map(r => r.d.userId)).toEqual(['usr-3']);
+});
+
+it('does not let a superseded reviewed revision reach final approval', async () => {
+  const { command } = await rehearse();
+  await put(command).expect(200);
+  const reviewer = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const final = await loginAgent(fixture.app, 'journalist@akhbar.tv');
+  await reviewer.put(root).set(web).send(await decision(reviewer, command.requestId, 'review')).expect(200);
+  const stale = await decision(final, command.requestId, 'final');
+  await agent.post(drafts + '/' + command.draftId + '/versions').set(web).send({
+    requestId: randomUUID(), expectedRevision: 1, rule: { ...branch, otherwiseActions: ['department_escalation'] },
+  }).expect(200);
+  expect((await final.get(root)).body.data.inbox).toEqual([]);
+  await final.put(root).set(web).send(stale).expect(409);
+  expect((await snapshot()).pending).toEqual([]);
+  expect(drainTaskAutomation(db)).toBe(0);
+  expect(notices()).toEqual([]);
+});
 
 it('requires opt-in, exact rehearsal, permission and explicit approval for a single task only', async () => {
   vi.stubEnv(feature, '');
@@ -101,6 +192,7 @@ it('recovers the approved branch after losing its acknowledgement, without repla
   expect(approvals[0].body).toEqual(approvals[1].body);
   expect(approvals[0].body.data.publication.reviewed).toMatchObject({ taskId, branch: 'otherwise' });
   await put({ ...command, taskId: 'other' }).expect(409);
+  await approve(command.requestId);
   const current = await snapshot();
   await put({ ...command, requestId: randomUUID(), expectedVersion: current.version }).expect(409);
   const row = db.getRow('tasks', taskId)!;
@@ -114,8 +206,11 @@ it('recovers the approved branch after losing its acknowledgement, without repla
     if (key === taskAutomationReceiptPrefix + current.pending[0].id && JSON.parse(value).result === 'completed') throw Error('synthetic acknowledgement failure');
     original(key, value);
   });
-  try { expect(drainTaskAutomation(db, now)).toBe(0); } finally { interrupted.mockRestore(); }
-  expect(notices()).toHaveLength(0);
+  try {
+    expect(drainTaskAutomation(db, now)).toBe(1);
+    expect(drainTaskAutomation(db, now)).toBe(0);
+  } finally { interrupted.mockRestore(); }
+  expect(notices().map(row => row.d.userId)).toEqual(['usr-1']);
   expect((await snapshot()).pending[0].attempts).toBe(1);
   const { database } = fixture.config;
   const postgres = db.engine === 'postgresql';
@@ -124,7 +219,7 @@ it('recovers the approved branch after losing its acknowledgement, without repla
     database.postgresUrl, undefined, database.storedSecrets);
   agent = await loginAgent(createApp(db, fixture.config).app, 'admin@akhbar.tv');
   const retryAt = new Date(now.getTime() + 61_000);
-  expect(drainTaskAutomation(db, retryAt)).toBe(2);
+  expect(drainTaskAutomation(db, retryAt)).toBe(1);
   expect(drainTaskAutomation(db, retryAt)).toBe(0);
   expect(notices().map(row => row.d.userId).sort()).toEqual(['usr-1', 'usr-2']);
   expect(notices().every(row => row.d.inAppOnly === true)).toBe(true);
@@ -135,16 +230,16 @@ it('recovers the approved branch after losing its acknowledgement, without repla
 
 it('checks the exact rehearsal generation and branch again before sending, even when the task has not changed', async () => {
   const restarted = await rehearse();
-  await put(restarted.command).expect(200);
+  await submitAndApprove(restarted.command);
   await restarted.step(restarted.command.cursor, 'restart');
   expect(drainTaskAutomation(db)).toBe(0);
   const timed = await rehearse('IN_PROGRESS', { ...branch, conditions: [{ kind: 'overdue_minutes_at_least', value: 5 }] });
   expect(timed.command.branch).toBe('otherwise');
-  await put(timed.command).expect(200);
+  await submitAndApprove(timed.command);
   expect(drainTaskAutomation(db, new Date(Date.now() + 6 * 60_000))).toBe(0);
   expect((await snapshot()).recent.map((item: { result: string }) => item.result)).toEqual(['rule-not-matched', 'rule-not-matched']);
   const revoked = await rehearse();
-  await put(revoked.command).expect(200);
+  await submitAndApprove(revoked.command);
   const owner = db.getRow('users', 'usr-1')!;
   db.writeRow('users', owner.id, { ...owner.d, departmentId: 'changed-department' }, owner.p, null);
   expect(drainTaskAutomation(db)).toBe(0);
@@ -158,6 +253,7 @@ it('serializes competing approvals and recovers a process lost inside the notifi
   const replies = await Promise.all([put(command), other.put(root).set(web).send(competitor)]);
   expect(replies.map(reply => reply.status).sort()).toEqual([200, 409]);
   const winner = replies[0].status === 200 ? command : competitor;
+  await approve(winner.requestId);
   const before = await snapshot();
   expect(before.publications).toMatchObject([{ id: winner.requestId }]);
   expect(before.pending).toMatchObject([{ taskId, publicationId: winner.requestId, attempts: 0 }]);
@@ -198,14 +294,14 @@ it('serializes competing approvals and recovers a process lost inside the notifi
 
 it('cancels a pending approval if the draft is superseded or the owner loses permission in the same department', async () => {
   const changed = await rehearse();
-  await put(changed.command).expect(200);
+  await submitAndApprove(changed.command);
   await agent.post(drafts + '/' + changed.command.draftId + '/versions').set(web).send({
     requestId: randomUUID(), expectedRevision: 1, rule: { ...branch, otherwiseActions: ['assignee_reminder'] },
   }).expect(200);
   await runScheduledWrites(db, { job: 'workReminders' });
   expect((await snapshot()).recent).toMatchObject([{ taskId: changed.taskId, result: 'rule-not-matched', notifications: 0 }]);
   const revoked = await rehearse();
-  await put(revoked.command).expect(200);
+  await submitAndApprove(revoked.command);
   const owner = db.getRow('users', 'usr-1')!;
   db.writeRow('users', owner.id, { ...owner.d, role: 'REPORTER', customPermissions: ['tasks.create_assign', '!tasks.manage_automation'] }, owner.p, null);
   await put(revoked.command).expect(403);
@@ -223,7 +319,7 @@ it('keeps the recurring publications budget separate from the reviewed approvals
     publishedAt: new Date(now).toISOString(), expiresAt: new Date(now + 3_600_000).toISOString(), disabledAt: null,
     rule: { event: 'task.deadline_passed' as const, actions: ['assignee_reminder' as const], conditions: [] },
   })) });
-  await put(command).expect(200);
+  await submitAndApprove(command);
   const state = await snapshot();
   expect(state.publications).toHaveLength(41);
   expect(state.pending).toHaveLength(1);
@@ -231,25 +327,25 @@ it('keeps the recurring publications budget separate from the reviewed approvals
 
 it('executes only the chosen primary branch and cancels stale, disabled or expired approvals', async () => {
   const first = await rehearse('TODO');
-  await put(first.command).expect(200);
+  await submitAndApprove(first.command);
   expect(drainTaskAutomation(db)).toBe(1);
   expect(notices().map(row => row.d.userId)).toEqual(['usr-1']);
   const stale = await rehearse();
-  await put(stale.command).expect(200);
+  await submitAndApprove(stale.command);
   const row = db.getRow('tasks', stale.taskId)!;
   db.writeRow('tasks', row.id, { ...row.d, status: 'TODO' }, row.p, null);
   expect(drainTaskAutomation(db)).toBe(0);
   expect((await snapshot()).recent[0].result).toBe('outdated-task');
   const halt = await rehearse();
-  await put(halt.command).expect(200);
+  await submitAndApprove(halt.command);
   const state = await snapshot();
   await put({ action: 'disable', confirmed: true, publicationId: halt.command.requestId, scope: state.scope, expectedVersion: state.version }).expect(200);
   expect(drainTaskAutomation(db)).toBe(0);
   const late = await rehearse();
-  await put(late.command).expect(200);
+  await submitAndApprove(late.command);
   expect(drainTaskAutomation(db, new Date(Date.now() + 11 * 60_000))).toBe(0);
   const off = await rehearse();
-  await put(off.command).expect(200);
+  await submitAndApprove(off.command);
   vi.stubEnv(feature, '');
   expect(drainTaskAutomation(db)).toBe(0);
   expect((await snapshot()).recent[0].result).toBe('disabled');
