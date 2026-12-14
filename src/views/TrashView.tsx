@@ -198,8 +198,8 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
       </div>
 
       <form className={isClassic
-        ? 'grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-end'
-        : 'grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-end'}
+        ? 'grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1.1fr)_minmax(19rem,1fr)_auto] md:items-end'
+        : 'grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs md:grid-cols-[minmax(0,1.1fr)_minmax(19rem,1fr)_auto] md:items-end'}
         aria-label="تصفية سلة المحذوفات" onSubmit={event => {
           event.preventDefault();
           if (rangeInvalid || restoring) return;

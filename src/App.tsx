@@ -1719,7 +1719,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               canCreateCard={RbacService.canOpenScreen(currentUser, 'cards') && apiService.cardActor(undefined, false).canManage && RbacService.acceptsNewAssignments(currentUser)} />}
             {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} initialEntryId={focusId} reportOnly />}
-            {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
+            {activeNav === 'announcements' && <AnnouncementsView key={currentUser.id} currentUser={currentUser} focusId={focusId} onClearFocus={() => setFocusId(null)} />}
             {activeNav === 'calendar' && (
               <CalendarView
                 episodes={episodes}
@@ -1975,7 +1975,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       {/* Global Newsroom Intercom & Audio Production Drawer */}
       {RbacService.canOpenScreen(currentUser, 'messages') && <NewsroomIntercomDrawer currentUser={currentUser} />}
       <CueAlertOverlay currentUser={currentUser} />
-      <AnnouncementAlertHost currentUser={currentUser} onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)} />
+      <AnnouncementAlertHost currentUser={currentUser} onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)}
+        readingDetail={activeNav === 'announcements' && !!focusId} />
     </div>
   );
 }

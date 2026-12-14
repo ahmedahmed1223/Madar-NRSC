@@ -1,7 +1,6 @@
 import {
 	Archive,
 	BellRing,
-	Download,
 	Eye,
 	Megaphone,
 	PenLine,
@@ -13,8 +12,11 @@ import { AnnouncementBody } from "../components/announcements/AnnouncementBody";
 import { AnnouncementComposer } from "../components/announcements/AnnouncementComposer";
 import { Modal } from "../components/common/Modal";
 import { announcementsApi } from "../services/announcements";
+import { confirmDialog } from "../services/dialogs";
 import { apiService } from "../services/api";
-import { downloadCsv } from "../services/csvExport";
+import { AnnouncementEngagement } from "../components/announcements/AnnouncementEngagement";
+import { AnnouncementInteraction } from "../components/announcements/AnnouncementInteraction";
+import { interactionLabels } from "../shared/announcements";
 import { dataStore } from "../services/dataStore";
 import { notify } from "../services/notify";
 import { RbacService } from "../services/rbacService";
@@ -28,7 +30,17 @@ import { departmentOptionLabel, departmentsOf } from "../shared/departments";
 import { stationsOf } from "../shared/stations";
 import type { User } from "../types";
 
-export function AnnouncementsView({ currentUser }: { currentUser: User }) {
+export function AnnouncementsView({
+	currentUser,
+	focusId,
+	onClearFocus,
+}: {
+	currentUser: User;
+	focusId?: string | null;
+	onClearFocus?: () => void;
+}) {
+	const [dirty, setDirty] = useState(false);
+	const [unanswered, setUnanswered] = useState(false);
 	const canPublish = RbacService.hasPermission(
 		currentUser,
 		"announcements.publish",
@@ -98,9 +110,20 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			rows.filter(
 				(row) =>
 					(showArchived || !row.archivedAt) &&
-					matchesQuery(query, row.title, row.body),
+					(!unanswered ||
+						(row.isRecipient &&
+							row.interaction &&
+							!row.response &&
+							!row.archivedAt &&
+							!announcementExpired(row))) &&
+					matchesQuery(
+						query,
+						row.title,
+						row.body,
+						row.interaction?.question ?? "",
+					),
 			),
-		[rows, showArchived, query],
+		[rows, showArchived, query, unanswered],
 	);
 	const audienceName = (row: AnnouncementRecord) => {
 		if (!row.audience || row.audience.kind === "all")
@@ -128,7 +151,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 		setDetail(row);
 		setDetailError("");
 		setError("");
-		if (row.isRecipient && !announcementExpired(row)) {
+		if (row.isRecipient && !row.archivedAt && !announcementExpired(row)) {
 			try {
 				await announcementsApi.open(row.id);
 			} catch (failure: any) {
@@ -136,7 +159,16 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			}
 		}
 	};
-	const showReport = async (row: AnnouncementRecord) => {
+	useEffect(() => {
+		if (!focusId || loading || detail) return;
+		const item = rows.find((row) => row.id === focusId);
+		if (item) void openRecord(item);
+		else {
+			onClearFocus?.();
+			setError("التعميم غير متاح لحسابك");
+		}
+	}, [focusId, loading, detail, rows]);
+	const showReport = async (row: Pick<AnnouncementRecord, "id">) => {
 		if (reportBusyId) return;
 		setReportBusyId(row.id);
 		setError("");
@@ -147,32 +179,6 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 		} finally {
 			setReportBusyId(null);
 		}
-	};
-	const exportReport = () => {
-		if (!report) return;
-		downloadCsv(`تقرير-التعميم-${report.id}.csv`, [
-			["المستخدم", "المحطة", "القسم", "ظهر له", "فتح التعميم", "أكد الاطلاع"],
-			...report.recipients.map((recipient) => [
-				recipient.userName,
-				qualifiedStations.find((item) => item.id === recipient.stationId)
-					?.name || "",
-				departments.find((item) => item.id === recipient.departmentId)
-					? departmentOptionLabel(
-							departments.find((item) => item.id === recipient.departmentId)!,
-							departments,
-							qualifiedStations,
-							staff,
-						)
-					: "",
-				recipient.displayedAt
-					? formatAnnouncementDate(recipient.displayedAt)
-					: "",
-				recipient.openedAt ? formatAnnouncementDate(recipient.openedAt) : "",
-				recipient.acknowledgedAt
-					? formatAnnouncementDate(recipient.acknowledgedAt)
-					: "",
-			]),
-		]);
 	};
 	const toggleArchive = async (row: AnnouncementRecord) => {
 		if (archivingId) return;
@@ -202,7 +208,9 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 						<Megaphone aria-hidden="true" className="size-5" />
 					</div>
 					<div>
-						<h1 className="text-xl font-bold text-slate-900">التعاميم والإعلانات</h1>
+						<h1 className="text-xl font-bold text-slate-900">
+							التعاميم والإعلانات
+						</h1>
 						<p className="mt-1 text-xs text-slate-600">
 							الإعلانات الرسمية للجمهور المستهدف، وسجل وصولها واطلاع المستخدمين.
 						</p>
@@ -256,7 +264,10 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 					<h2 className="text-base font-bold text-slate-900">سجل التعاميم</h2>
 					<div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
 						<div className="relative min-w-0 flex-[1_1_8rem] sm:flex-none">
-							<Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+							<Search
+								className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-500"
+								aria-hidden="true"
+							/>
 							<input
 								type="search"
 								aria-label="البحث في التعاميم"
@@ -266,6 +277,14 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 								className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 ps-9 pe-2 text-sm sm:w-56 focus:bg-white"
 							/>
 						</div>
+						<button
+							type="button"
+							aria-pressed={unanswered}
+							className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-xs font-semibold aria-pressed:border-blue-500 aria-pressed:bg-blue-50 aria-pressed:text-blue-800"
+							onClick={() => setUnanswered((value) => !value)}
+						>
+							بانتظار ردّي
+						</button>
 						<button
 							type="button"
 							aria-pressed={showArchived}
@@ -318,6 +337,19 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 										أكدت الاطلاع · {formatAnnouncementDate(row.acknowledgedAt)}
 									</span>
 								)}
+								{row.interaction && (
+									<span className="rounded-lg bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-900">
+										{interactionLabels[row.interaction.kind]}{" "}
+										{row.isRecipient &&
+											(row.response
+												? "· تم الرد"
+												: !row.archivedAt && !announcementExpired(row)
+													? "· بانتظار ردك"
+													: "")}
+										{row.respondedCount !== undefined &&
+											` · شارك ${row.respondedCount} من ${row.recipientCount}`}
+									</span>
+								)}
 								{row.recipientCount !== undefined && (
 									<span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-800">
 										ظهر {row.displayedCount || 0} من {row.recipientCount}
@@ -347,7 +379,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 							>
 								<Eye size={16} aria-hidden="true" /> فتح التعميم
 							</button>
-							{canPublish && (
+							{canPublish && row.recipientCount !== undefined && (
 								<>
 									<button
 										type="button"
@@ -356,7 +388,9 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 										className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
 									>
 										<BellRing size={16} aria-hidden="true" />
-										{reportBusyId === row.id ? "جارٍ تحميل التقرير…" : "تقرير الاطلاع"}
+										{reportBusyId === row.id
+											? "جارٍ تحميل التقرير…"
+											: "تقرير الاطلاع"}
 									</button>
 									<button
 										type="button"
@@ -380,7 +414,20 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			</section>
 			<Modal
 				isOpen={!!detail}
-				onClose={() => {
+				onClose={async () => {
+					if (
+						dirty &&
+						!(await confirmDialog({
+							title: "إغلاق التعميم؟",
+							message: "لم ترسل الرد بعد. سيُفقد النص إذا أغلقت التعميم.",
+							confirmLabel: "تجاهل الرد",
+							cancelLabel: "العودة للرد",
+							focusCancel: true,
+						}))
+					)
+						return;
+					onClearFocus?.();
+					setDirty(false);
 					setDetail(null);
 					setDetailError("");
 				}}
@@ -395,7 +442,10 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 				{detail && (
 					<div className="space-y-5">
 						{detailError && (
-							<p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+							<p
+								role="alert"
+								className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"
+							>
 								{detailError}
 							</p>
 						)}
@@ -406,30 +456,51 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 							announcement={detail}
 							className="text-sm leading-7 text-slate-900"
 						/>
-						{detail.isRecipient && !detail.acknowledgedAt && (
-							<button
-								type="button"
-								disabled={ackBusy}
-								onClick={() => {
-									if (ackBusy) return;
-									setAckBusy(true);
-									setDetailError("");
-									void announcementsApi
-										.acknowledge(detail.id)
-										.then(async () => {
-											await refresh();
-											setDetail(null);
-										})
-										.catch((failure: any) =>
-											setDetailError(failure?.message || "تعذر تسجيل الاطلاع"),
-										)
-										.finally(() => setAckBusy(false));
-								}}
-								className="min-h-11 rounded-lg bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-							>
-								تم الاطلاع
-							</button>
-						)}
+						<AnnouncementInteraction
+							key={detail.id}
+							announcement={detail}
+							onDirtyChange={setDirty}
+							onSaved={(response) => {
+								setDetail((value) =>
+									value?.id === detail.id ? { ...value, response } : value,
+								);
+								setRows((list) =>
+									list.map((row) =>
+										row.id === detail.id ? { ...row, response } : row,
+									),
+								);
+							}}
+						/>
+						{detail.isRecipient &&
+							!detail.acknowledgedAt &&
+							!detail.archivedAt &&
+							!announcementExpired(detail) && (
+								<button
+									type="button"
+									disabled={ackBusy || dirty}
+									onClick={() => {
+										if (ackBusy) return;
+										setAckBusy(true);
+										setDetailError("");
+										void announcementsApi
+											.acknowledge(detail.id)
+											.then(async () => {
+												await refresh();
+												onClearFocus?.();
+												setDetail(null);
+											})
+											.catch((failure: any) =>
+												setDetailError(
+													failure?.message || "تعذر تسجيل الاطلاع",
+												),
+											)
+											.finally(() => setAckBusy(false));
+									}}
+									className="min-h-11 rounded-lg bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+								>
+									تم الاطلاع
+								</button>
+							)}
 					</div>
 				)}
 			</Modal>
@@ -440,71 +511,32 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 				maxWidth="6xl"
 			>
 				{report && (
-					<div className="space-y-4">
-						<div className="flex flex-wrap items-center justify-between gap-3">
-							<p className="text-sm text-slate-700">
-								ظهر {report.displayed} · فتح {report.opened} · أكد الاطلاع{" "}
-								{report.acknowledged} من {report.total}
-							</p>
-							<button
-								type="button"
-								onClick={exportReport}
-								className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700"
-							>
-								<Download size={16} /> تنزيل CSV
-							</button>
-						</div>
-						<div className="max-h-[60vh] overflow-auto rounded-lg border border-slate-200">
-							<table className="w-full min-w-[760px] text-right text-sm">
-								<thead className="sticky top-0 bg-slate-100 text-xs text-slate-600">
-									<tr>
-										<th className="p-3">المستخدم</th>
-										<th className="p-3">المحطة</th>
-										<th className="p-3">القسم</th>
-										<th className="p-3">ظهر له</th>
-										<th className="p-3">فتح</th>
-										<th className="p-3">أكد الاطلاع</th>
-									</tr>
-								</thead>
-								<tbody>
-									{report.recipients.map((person) => (
-										<tr
-											key={person.userId}
-											className="border-t border-slate-100"
-										>
-											<td className="p-3 font-semibold text-slate-800">
-												{person.userName}
-											</td>
-											<td className="p-3">
-												{stations.find((item) => item.id === person.stationId)
-													?.name || "—"}
-											</td>
-											<td className="p-3">
-												{departments.find(
-													(item) => item.id === person.departmentId,
-												)?.name || "—"}
-											</td>
-											<td className="p-3">
-												{person.displayedAt
-													? formatAnnouncementDate(person.displayedAt)
-													: "لم يظهر"}
-											</td>
-											<td className="p-3">
-												{person.openedAt
-													? formatAnnouncementDate(person.openedAt)
-													: "لم يفتح"}
-											</td>
-											<td className="p-3">
-												{person.acknowledgedAt
-													? formatAnnouncementDate(person.acknowledgedAt)
-													: "لم يؤكد"}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
-					</div>
+					<>
+						{error && <p role="alert">{error}</p>}
+						<AnnouncementEngagement
+							key={report.id}
+							report={report}
+							busy={!!reportBusyId}
+							refresh={() => void showReport(report)}
+							location={(person) => {
+								const department = departments.find(
+									(item) => item.id === person.departmentId,
+								);
+								return [
+									qualifiedStations.find((item) => item.id === person.stationId)
+										?.name || "",
+									department
+										? departmentOptionLabel(
+												department,
+												departments,
+												qualifiedStations,
+												staff,
+											)
+										: "",
+								];
+							}}
+						/>
+					</>
 				)}
 			</Modal>
 		</section>

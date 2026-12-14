@@ -10,6 +10,7 @@ import type { RehearsalDecision, RehearsalProgress, TaskAutomationPreview, taskA
 
 import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
 import { TaskAutomationPublicationPanel } from './TaskAutomationPublicationPanel';
+import { stationsOf } from '../../shared/stations';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
 
 type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
@@ -61,6 +62,7 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
 }) {
   useLiveData(['tasks']);
   const tasks = apiService.getTasks();
+  const stations = stationsOf(apiService.getSettings());
   const [items, setItems] = useState<DraftSummary[]>();
   const [listReload, setListReload] = useState(0);
   const [draftId, setDraftId] = useState('');
@@ -329,7 +331,9 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
             setTaskId(event.target.value); setPreview(undefined); setError('');
           }}>
             <option value="">اختر من المهام المتاحة لك</option>
-            {tasks.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
+            {tasks.map(task => <option key={task.id} value={task.id}>{task.title}
+              {task.stationId && task.stationId !== stationId && ' · ' + (stations.find(value => value.id === task.stationId)?.name ?? task.stationId)}
+            </option>)}
           </select>
         </label> : <p className="text-sm text-slate-700">لا توجد مهمة متاحة لك للاختبار الآن.</p>)}
         {!compareOpen && <div>

@@ -1,4 +1,6 @@
 import type {
+	AnnouncementInteractionSpec,
+	AnnouncementResponse,
 	AnnouncementRecord,
 	AnnouncementReport,
 } from "../shared/announcements";
@@ -12,6 +14,8 @@ export const announcementsApi = {
 		return result.rows || [];
 	},
 	async publish(input: {
+		presentation?: "popup" | "inbox";
+		interaction?: AnnouncementInteractionSpec;
 		title: string;
 		body: string;
 		bodyHtml?: string;
@@ -19,6 +23,13 @@ export const announcementsApi = {
 		expiresAt?: string;
 	}) {
 		return apiFetch("/api/v1/announcements", { method: "POST", json: input });
+	},
+	async respond(id: string, answer: string): Promise<AnnouncementResponse> {
+		const { response } = await apiFetch<{ response: AnnouncementResponse }>(
+			`/api/v1/announcements/${encodeURIComponent(id)}/respond`,
+			{ method: "POST", json: { answer } },
+		);
+		return response;
 	},
 	async view(id: string) {
 		return apiFetch(`/api/v1/announcements/${encodeURIComponent(id)}/view`, {
