@@ -75,7 +75,7 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
         cancelLabel: 'متابعة التحرير',
       })) return;
       if (savedId && !await confirmDialog({
-        title: 'إرسال خبر جديد؟', message: 'حُفظت النسخة السابقة لدى الديسك. سيصل التعديل كخبر مستقل.',
+        title: 'إرسال خبر جديد؟', message: 'حفظ الخادم النسخة السابقة. سيُرسل التعديل كخبر مستقل.',
         confirmLabel: 'إرسال خبر جديد', cancelLabel: 'متابعة التحرير',
       })) return;
       setSending(true);

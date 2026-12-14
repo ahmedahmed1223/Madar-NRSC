@@ -136,11 +136,34 @@ describe('bulletins', () => {
     expect((await move(first.id)).body.results[0].ok).toBe(true);
   });
 
+  it.each([
+    { zone: 'Asia/Riyadh (GMT+3)', instant: '2029-12-31T21:00:00Z', days: [0, 1, 2, 3, 4, 5, 6], expected: ['2030-01-01', '2030-01-02'] },
+    // New York's 23-hour Sunday starts after this Saturday. Adding 24h skips Sunday.
+    { zone: 'America/New_York', instant: '2030-03-10T04:30:00Z', days: [0], expected: ['2030-03-10'] },
+    // Adding 24h during a 25-hour Sunday gives the same date twice.
+    { zone: 'America/New_York', instant: '2030-11-03T04:30:00Z', days: [1], expected: ['2030-11-04'] },
+    { zone: 'America/Los_Angeles', instant: '2030-01-08T07:59:59Z', days: [1], expected: ['2030-01-07'] },
+  ])('schedules station calendar days in $zone at $instant regardless of the device clock', ({ zone, instant, days, expected }) => {
+    const settings = row('settings', 'singleton');
+    const f = row('bulletinFormats', 'fmt-main');
+    try {
+      server.db.writeRow('settings', settings.id, { ...settings.d, defaultTimezone: zone, dateTime: { ...settings.d.dateTime, timeBasis: 'device' } }, settings.p, null);
+      server.db.writeRow('bulletinFormats', f.id, { ...f.d, days, autoCreate: true }, f.p, null);
+      const created = createScheduledBulletins(server.db, new Date(instant));
+      expect(created).toEqual(expected.map(date => scheduledBulletinId(f.id, date)));
+      expect(created.map(bulletinId => row('bulletins', bulletinId).d.date)).toEqual(expected);
+      expect(createScheduledBulletins(server.db, new Date(instant))).toEqual([]);
+    } finally {
+      server.db.writeRow('settings', settings.id, settings.d, settings.p, null);
+      server.db.writeRow('bulletinFormats', f.id, f.d, f.p, null);
+    }
+  });
+
   it('creates scheduled bulletins once, only for formats set to auto-create', () => {
     const f = server.db.getRow('bulletinFormats', 'fmt-main')!;
     // Pin the scheduler to the date that already has the seeded bulletin.
     const today = row('bulletins', 'bul-demo-main').d.date;
-    const schedulerTime = new Date(fromLocalInputValue(`${today}T12:00`));
+    const schedulerTime = new Date(fromLocalInputValue(`${today}T12:00`, row('settings', 'singleton').d.defaultTimezone));
     const tomorrowId = scheduledBulletinId(f.id, addDaysIso(today, 1));
     expect(createScheduledBulletins(server.db, schedulerTime)).toEqual([]); // autoCreate is off
     server.db.writeRow('bulletinFormats', f.id, { ...f.d, autoCreate: true }, f.p, null);

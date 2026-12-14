@@ -1,4 +1,5 @@
 import { assignmentScope } from '../shared/assignmentScope';
+import { canRequestBreaking } from '../shared/newsWorkflow';
 import { departmentsOf } from '../shared/departments';
 import { newId } from '../shared/ids';
 import { evaluatePermission } from '../shared/rbac';
@@ -8,6 +9,22 @@ import type { NewsroomDatabase } from './db';
 import { writeNotification } from './notifications';
 import { canRead, stationBindingVisible } from './policy';
 import { SyncReject } from './syncStampers';
+
+/** A lost response retries the same create without a base version. Only return
+ * the original field submission, never update it or notify the desk twice.
+ * The server stamps the request clock, workflow and audience on first commit. */
+export function sameFieldDispatch(actor: AuthContext, saved: NewsItem, incoming: NewsItem): boolean {
+  const id = actor.user.id;
+  if (!actor.can('news.create') || !canRequestBreaking(actor.can) || saved.deletedAt ||
+    saved.authorId !== id || incoming.authorId !== id ||
+    saved.breakingRequest?.byId !== id || incoming.breakingRequest?.byId !== id ||
+    saved.stationId !== actor.user.stationId || saved.deskAlertCount == null ||
+    incoming.status !== 'UNDER_REVIEW' || saved.status !== 'UNDER_REVIEW' ||
+    saved.content || incoming.content || saved.isBreaking || incoming.isBreaking) return false;
+  const fields = ['id', 'title', 'shortTitle', 'summary', 'locationName', 'eventDate', 'categoryId',
+    'sourceId', 'priority', 'mediaIds', 'internalNotes', 'keywords'] as const;
+  return fields.every(key => JSON.stringify(saved[key]) === JSON.stringify(incoming[key]));
+}
 
 /** Called inside the story transaction. A receipt records a deliberate action,
  * never a notification delivery, opening the story or starting a review. */

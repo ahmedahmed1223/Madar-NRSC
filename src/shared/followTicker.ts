@@ -86,7 +86,7 @@ export function tickerItems({ items, wires, notices, userId, preferences, announ
       const recipient = row.isRecipient ?? (row.authorId !== userId && (!row.audience || row.audience.kind === 'all'));
       const at = Date.parse(row.createdAt);
       if (!recipient || row.acknowledgedAt || !active(row, now) || !(at <= now)) continue;
-      alerts.push({ at, item: { key: 'announcement:' + row.id, kind: 'notice', label: 'تعميم', text: row.title, link: '/announcements' } });
+      alerts.push({ at, item: { key: 'announcement:' + row.id, kind: 'notice', label: 'تعميم', text: row.title, link: '/announcements/' + encodeURIComponent(row.id) } });
     }
   }
   for (const row of notices) {

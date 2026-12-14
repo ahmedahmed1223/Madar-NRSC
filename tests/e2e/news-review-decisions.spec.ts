@@ -90,6 +90,10 @@ test('the assigned journalist acknowledges one desk story and keeps production n
       deskReceipt: { userId: 'usr-3' }, internalNotes: note, content: expect.stringContaining(complete),
     });
     expect((await story(page, id))?.content).not.toContain(note);
+    // The API can see the row before this tab processes its save receipt.
+    await expect(page.getByText('تم الحفظ على الخادم', { exact: true })).toBeVisible();
+    await page.getByTitle('العودة لقائمة الأخبار', { exact: true }).click();
+    await expect(page.locator('#news-headline-input')).toHaveCount(0);
     await page.goto('/news/' + id + '-other');
     await expect(page.locator('#news-headline-input')).toHaveAttribute('readonly', '');
   } finally { await close(); }

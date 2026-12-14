@@ -75,7 +75,7 @@ describe('internal follow ticker', () => {
       { ...announcement, id: 'expired', expiresAt: ago(0) }, { ...announcement, id: 'retired', archivedAt: ago(1) },
       { ...announcement, id: 'outside', isRecipient: false }, { ...announcement, id: 'own', authorId: 'me', isRecipient: undefined }];
     const result = tickerItems({ ...input, notices, announcements });
-    expect(result).toMatchObject([{ kind: 'notice', link: '/announcements', text: announcement.title }]);
+    expect(result).toMatchObject([{ kind: 'notice', link: '/announcements/' + announcement.id, text: announcement.title }]);
     expect(JSON.stringify(result)).not.toContain(announcement.body);
     expect(tickerItems({ ...input, notices, announcements: [] })).toEqual([]);
   });

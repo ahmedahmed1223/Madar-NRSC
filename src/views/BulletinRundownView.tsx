@@ -52,6 +52,8 @@ import {
 } from 'lucide-react';
 import type { NewsItem, RundownSegment, User } from '../types';
 import { apiService } from '../services/api';
+import { saveConfirmedBulletinFormat } from '../services/bulletinFormatSave';
+import { newId } from '../shared/ids';
 import { navigateTo } from '../services/uiEvents';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
@@ -204,6 +206,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   const [savingMeta, setSavingMeta] = useState(false);
   const [metaError, setMetaError] = useState('');
   const [savingFormat, setSavingFormat] = useState(false);
+  const formatAttempt = useRef<{ bulletinId: string; id: string; name: string } | null>(null);
   const [addingSources, setAddingSources] = useState(false);
   const [generatingHeadlines, setGeneratingHeadlines] = useState(false);
   const [sourceError, setSourceError] = useState('');
@@ -518,11 +521,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
 
   const saveAsFormat = async () => {
     if (savingFormat) return;
-    const name = (await promptDialog({ title: 'حفظ النشرة قالباً', label: 'اسم القالب', defaultValue: bulletin.title.split(' — ')[0], required: true }))?.trim();
+    const previous = formatAttempt.current?.bulletinId === bulletin.id ? formatAttempt.current : null;
+    const name = (await promptDialog({ title: 'حفظ النشرة قالباً', label: 'اسم القالب', defaultValue: previous?.name ?? bulletin.title.split(' — ')[0], required: true }))?.trim();
     if (!name) return;
+    formatAttempt.current = { bulletinId: bulletin.id, id: previous?.id ?? newId('fmt'), name };
     setSavingFormat(true);
     try {
-      const saved = apiService.saveBulletinFormat({
+      await saveConfirmedBulletinFormat({
+        id: formatAttempt.current.id,
         name,
         kind: bulletin.kind,
         startTime: bulletin.startTime,
@@ -530,11 +536,12 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         editorId: bulletin.editorId,
         anchors: bulletin.anchors,
         studioName: bulletin.studioName,
+        approvalSteps: bulletin.approvalSteps,
         days: [],
         autoCreate: false,
-        stories: air.sort(byRank).map((s) => ({ slug: s.slug, type: s.type, storyKindId: s.storyKindId, manualSeconds: storyTypeOf(s.type).manual ? s.manualSeconds : undefined })),
+        stories: [...air].sort(byRank).map((s) => ({ slug: s.slug, type: s.type, storyKindId: s.storyKindId, manualSeconds: storyTypeOf(s.type).manual ? s.manualSeconds : undefined })),
       });
-      await confirmedWrite('bulletinFormats', saved.id);
+      formatAttempt.current = null;
       flash(true, 'حُفظت بنية النشرة كقالب؛ حدد أيام جدولته من «القوالب والجدولة»');
     } catch (err: any) { flash(false, err?.message || 'لم يؤكد الخادم حفظ قالب النشرة'); }
     finally { setSavingFormat(false); }

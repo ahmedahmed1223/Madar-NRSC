@@ -23,7 +23,8 @@ import {
 import { INITIAL_SETTINGS } from '../shared/settings';
 import { demoBulletin, INITIAL_BULLETIN_FORMATS } from './seeds/demoBulletins';
 import { demoBookings, demoDiary, INITIAL_RESOURCES } from './seeds/demoPlanning';
-import { localDateString } from '../shared/dates';
+import { localDateString, stationTimeZone } from '../shared/dates';
+import { stationClock } from '../shared/bulletinReadiness';
 import { validZone } from '../shared/dateFormat';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
@@ -220,7 +221,8 @@ function seedDemoBulletins(db: NewsroomDatabase) {
   db.transaction(() => {
     seedList(db, 'bulletinFormats', INITIAL_BULLETIN_FORMATS);
     if (db.countCollection('bulletins') === 0) {
-      const { bulletin, stories } = demoBulletin(localDateString());
+      const zone = stationTimeZone(db.getRow('settings', SINGLETON_ID)?.d?.defaultTimezone) ?? 'UTC';
+      const { bulletin, stories } = demoBulletin(stationClock(zone).date);
       db.writeRow('bulletins', bulletin.id, bulletin, 0, null);
       stories.forEach((st, i) => db.writeRow('bulletinStories', st.id, st, i, null));
     }

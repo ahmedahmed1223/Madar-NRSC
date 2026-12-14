@@ -61,9 +61,11 @@ test('a field report stays editable after server refusal and clears only after s
   try {
     const { line, quick, send } = await openField(page, title, body);
     const data = await (await page.request.get('/api/v1/data')).json();
+    let rejectedId = '';
     await page.route('**/api/v1/data/sync', async route => {
       const { ops } = route.request().postDataJSON();
       if (!ops.some((op: any) => op.c === 'news')) return route.continue();
+      rejectedId = ops.find((op: { c: string }) => op.c === 'news').id;
       await route.fulfill({ json: { rev: data.rev, dbId: data.dbId, results: ops.map((op: any) => ({
         c: op.c, id: op.id, ok: false, code: 'INVALID', message: 'تعذّر قبول البلاغ التجريبي',
       })) } });
@@ -77,6 +79,8 @@ test('a field report stays editable after server refusal and clears only after s
     await send.click();
     await expect(quick).toHaveCount(0);
     await expect.poll(stored).toBe(false);
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    expect(collections.news.filter((row: any) => row.d.title === title).map((row: any) => row.id)).toEqual([rejectedId]);
   } finally { await close(); }
 });
 

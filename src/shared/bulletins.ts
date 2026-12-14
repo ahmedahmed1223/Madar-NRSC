@@ -616,7 +616,7 @@ export function formatError(f: any, settings?: BulletinCatalog): string | null {
 /** Stable id so a scheduled bulletin is created once per day, whoever creates it. */
 export const scheduledBulletinId = (formatId: string, date: string) => `bul-${formatId}-${date}`;
 
-export const weekdayOf = (date: string) => new Date(`${date}T12:00:00`).getDay();
+export const weekdayOf = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
 
 export const isScheduledOn = (f: Pick<BulletinFormat, 'days' | 'deletedAt'>, date: string) => !f.deletedAt && f.days.includes(weekdayOf(date));
 

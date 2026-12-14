@@ -6,7 +6,7 @@ import { createTestServer } from '../helpers';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); });
-afterEach(() => server.close());
+afterEach(() => server?.close());
 
 const event = { key: 'wire:123', at: Date.parse('2026-12-14T11:10:00Z'), title: 'تغطية المؤتمر', link: '/wires/123' };
 const now = event.at + 10_000;

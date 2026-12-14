@@ -131,7 +131,11 @@ describe('breaking from the field', () => {
     expect(row.d.deskReceipt).toBeUndefined();
     expect(row.d.breakingRequest.at).not.toBe(d.breakingRequest.at);
     expect(alerts(d.id).map(item => item.d.userId)).toContain(e.id);
-    await sync(reporter, [create]);
+    const receipt = (await sync(reporter, [create])).body.results[0];
+    expect(receipt).toMatchObject({ ok: true, row: { id: d.id, v: row.v, d: { deskAlertCount: row.d.deskAlertCount } } });
+    const changed = { ...create, d: { ...d, summary: 'تصحيح مختلف بعد الإرسال' } };
+    expect((await sync(reporter, [changed])).body.results[0]).toMatchObject({ ok: false, code: 'CONFLICT' });
+    expect((await sync(editor, [create])).body.results[0].ok).toBe(false);
     expect(alerts(d.id)).toHaveLength(row.d.deskAlertCount);
     const change = (who: any, patch: object) => sync(who, [{ ...create, baseV: row.v, d: { ...row.d, ...patch } }]);
     expect((await change(editor, { status: 'APPROVED' })).body.results[0].ok).toBe(false);

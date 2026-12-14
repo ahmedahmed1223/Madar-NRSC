@@ -31,7 +31,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.useRealTimers();
-  server.close();
+  server?.close();
 });
 
 const desk = async (agent: Agent, scope: FollowScope): Promise<FollowDesk> =>

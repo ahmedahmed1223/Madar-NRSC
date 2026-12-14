@@ -95,6 +95,9 @@ for (const collection of ['bulletinFormats', 'bulletinStories']) {
       await page.getByRole('dialog').getByRole('button', { name: 'موافق', exact: true }).click();
       await expect(page.getByRole('status').filter({ hasText: 'رفض الحفظ للاختبار' }).first()).toBeVisible();
       await expect(page.getByText(/حُفظت بنية النشرة كقالب/)).not.toBeVisible();
+      await page.getByRole('button', { name: 'حفظ كقالب', exact: true }).click();
+      await expect(page.getByLabel('اسم القالب', { exact: true })).toHaveValue('قالب رفض اختباري');
+      await page.keyboard.press('Escape');
     } else {
       await page.getByRole('button', { name: 'من غرفة الأخبار', exact: true }).click();
       const form = page.locator('#form-page-root');

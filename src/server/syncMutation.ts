@@ -32,7 +32,7 @@ import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
-import { applyDeskHandoff } from './newsDesk';
+import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
@@ -293,6 +293,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           } as SyncOpResult;
         }
         if (current && op.baseV === undefined && !APPEND_ONLY_COLLECTIONS.has(collection)) {
+          if (collection === 'news' && !restore && !current.deleted && before &&
+            context.visible(auth, current) && sameFieldDispatch(auth, before, incoming)) {
+            return { ok: true, row: context.readableRow(auth, current) };
+          }
           // Client thought this was new but the id already exists (created elsewhere).
           return { ok: false, code: 'CONFLICT', message: 'السجل موجود مسبقاً', current } as SyncOpResult;
         }

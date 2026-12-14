@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { dataStore, type WriteOutcome } from '../../services/dataStore';
 import { fieldDeskMessage, sendFieldBreaking, type FieldBreakingInput } from '../../services/newsReview';
 import { notify } from '../../services/notify';
+import { newId } from '../../shared/ids';
 
 interface FieldDraft {
   draftKey: string;
@@ -28,6 +29,9 @@ export function useFieldSubmission(userId: string, input: FieldBreakingInput, dr
   const key = 'madar-field-receipt:' + draft.draftKey;
   const activeKey = useRef('');
   const attempt = useRef<Attempt | undefined>(undefined);
+  // A timeout can hide a committed transaction. Reuse the story ID even if the
+  // browser reopens before a sync receipt is available.
+  const retryId = useRef('');
   const confirmed = savedId && dataStore.confirmedRow('news', savedId)?.d;
   const alreadySent = Boolean(confirmed && confirmed.authorId === userId && confirmed.title === input.title.trim() &&
     confirmed.summary === input.line.trim() && (confirmed.locationName || '') === input.locationName.trim() &&
@@ -43,9 +47,16 @@ export function useFieldSubmission(userId: string, input: FieldBreakingInput, dr
     }
     attempt.current = undefined;
     setPending('');
-    if (!result.ok) {
-      trackSend(key);
+    const serverCopy = dataStore.confirmedRow('news', id)?.d;
+    if (!result.ok && serverCopy?.authorId !== userId) {
       setError(result.message || 'رفض الخادم الإرسال. بقي النص في النموذج.');
+      return;
+    }
+    if (!result.ok) {
+      // A conflict may be a replay of our own write. Never discard edits on
+      // conflict, even if this ID is now visible on the server.
+      setSavedId(id);
+      setError('توجد نسخة محفوظة لهذا البلاغ. راجعها قبل إرسال خبر جديد.');
       return;
     }
     notify({ type: 'success', title: 'حُفظ الخبر', message: fieldDeskMessage(id) });
@@ -58,6 +69,7 @@ export function useFieldSubmission(userId: string, input: FieldBreakingInput, dr
     activeKey.current = key;
     let id: string | null = null;
     try { id = sessionStorage.getItem(key); } catch { /* No storage. */ }
+    retryId.current = id ?? '';
     setSavedId('');
     setPending('');
     setError(null);
@@ -80,7 +92,18 @@ export function useFieldSubmission(userId: string, input: FieldBreakingInput, dr
   const send = async () => {
     if (activeKey.current !== key || attempt.current || alreadySent) return;
     draft.persistDraft();
-    const item = sendFieldBreaking(input);
+    const id = savedId || !retryId.current ? newId('nws') : retryId.current;
+    if (dataStore.hasPendingWrite('news', id)) {
+      attempt.current = { id };
+      setPending('بانتظار تأكيد الحفظ من الخادم.');
+      return;
+    }
+    if (dataStore.confirmedRow('news', id)?.d?.authorId === userId) {
+      setSavedId(id);
+      return;
+    }
+    const item = sendFieldBreaking({ ...input, id });
+    retryId.current = item.id;
     attempt.current = { id: item.id, snapshot: draft.hasFullOnlyChanges ? undefined : draft.draftSnapshot };
     trackSend(key, item.id);
     setSavedId('');

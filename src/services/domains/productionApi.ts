@@ -518,9 +518,10 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const idx = data.id ? all.findIndex((f) => f.id === data.id) : -1;
     const editor = data.editorId ? deps.getUsers().find((u) => u.id === data.editorId) : undefined;
     const next = {
-      ...(idx >= 0 ? all[idx] : { id: newId('fmt'), days: [], autoCreate: false, stories: [], anchors: [], createdAt: now }),
+      ...(idx >= 0 ? all[idx] : { days: [], autoCreate: false, stories: [], anchors: [], createdAt: now }),
       ...data,
-      ...(data.editorId !== undefined ? { editorName: editor?.fullName } : {}),
+      id: data.id || newId('fmt'),
+      ...(Object.hasOwn(data, 'editorId') ? { editorName: editor?.fullName } : {}),
       updatedAt: now,
     } as BulletinFormat;
     const err = formatError(next, deps.getSettings());
