@@ -524,7 +524,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             </span>
           </div>
         )}
-        <div role="group" aria-label="إجراءات مكتبة الوسائط" className="flex min-w-0 flex-wrap items-center gap-2">
+        <div role="group" aria-label="إجراءات مكتبة الوسائط" className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">
         {!isClassic && trashLink}
         {canUpload && (
           <button type="button" onClick={() => handleOpenUpload()}

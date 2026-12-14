@@ -215,7 +215,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
           <p className="text-xs sm:text-sm text-slate-600 mt-1">الأحداث الكبرى وتطوراتها، مع الأخبار والمواد المرتبطة بكل تغطية.</p>
         </div>
         {(canManageStories || trashLink) && (
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
             {trashLink}
             {canManageStories && (
               <button

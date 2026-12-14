@@ -365,7 +365,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
           </div>
         </div>
 
-        {activeTab !== 'SESSIONS' && <div className="flex items-center gap-2.5 flex-wrap">
+        {activeTab !== 'SESSIONS' && <div className="workspace-actions flex items-center gap-2.5 flex-wrap">
           {canManageRoles && can('system.settings') && (
             <button type="button" className={isClassic
               ? 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'

@@ -74,11 +74,25 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
   React.useEffect(() => {
     const list = listRef.current;
     const active = list?.querySelector('[aria-current="page"]');
-    if (searching || !list || !active || list.clientHeight === 0) return;
-    const row = active.getBoundingClientRect();
-    const viewport = list.getBoundingClientRect();
-    if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom + 4;
-    else if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top + 4;
+    if (!list) return;
+    if (searching) {
+      list.scrollTop = 0;
+      return;
+    }
+    if (!active) return;
+    const revealSection = () => {
+      if (!list.clientHeight) return;
+      const row = active.getBoundingClientRect();
+      const viewport = list.getBoundingClientRect();
+      if (row.bottom > viewport.bottom || row.top < viewport.top) {
+        list.scrollTop += row.top - viewport.top - (viewport.height - row.height) / 2;
+      }
+    };
+    revealSection();
+    // The mobile picker becomes a scrollable rail as the workspace widens.
+    const observer = new ResizeObserver(revealSection);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [section, searching]);
   const clear = () => { onQuery(''); inputRef.current?.focus(); };
   const resultButtons = () => Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
@@ -107,7 +121,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
   return (
     <div className={(isClassic
       ? 'grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-2 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 '
-      : 'grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3.5 ') +
+      : 'grid min-w-0 gap-2.5 rounded-2xl border border-slate-200 bg-white p-2.5 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 ') +
       (searching ? '' : '@md/settings:grid-cols-2 @3xl/settings:grid-cols-1')}>
       <div role="search" className="min-w-0">
         <label htmlFor="settings-search" className="sr-only">البحث في الإعدادات</label>
@@ -129,7 +143,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
             }}
             className={isClassic
               ? 'min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden'
-              : 'min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden'}
+              : 'min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-lg border border-slate-300 bg-slate-50 ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden'}
             placeholder="البحث في الإعدادات" />
           {searching && <button type="button" onClick={clear} aria-label="مسح البحث" title="مسح البحث"
             className="absolute end-0 top-0 inline-flex size-11 @3xl/settings:pointer-fine:size-9 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">
@@ -140,7 +154,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
       <nav aria-label="أقسام الإعدادات" className="min-w-0 space-y-2">
         {!searching && <div className="@3xl/settings:hidden">
           <label htmlFor="settings-section" className="sr-only">قسم الإعدادات</label>
-          <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value, true); }} className={(isClassic ? GENERAL_INPUT : 'min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-900 focus:bg-white focus-visible:outline-2 focus-visible:outline-blue-600') + " font-semibold"}>
+          <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value, true); }} className={(isClassic ? GENERAL_INPUT : 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:bg-white focus-visible:outline-2 focus-visible:outline-blue-600') + " font-semibold"}>
             {groups.map(({ id, label, items }) => <optgroup key={id} label={label}>{items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
           </select>
         </div>}
@@ -149,14 +163,14 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
         </p>}
         <div ref={listRef} onKeyDown={navigateResults} className={`space-y-3 max-h-[max(12rem,45dvh)] overflow-y-auto overscroll-contain p-0.5 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] ${searching ? '' : 'hidden @3xl/settings:block'}`}>
           {groups.map((group) => <div key={group.id}>
-            <h2 className={isClassic ? 'text-2xs font-bold text-slate-500 px-1 mb-1' : 'text-2xs font-extrabold text-slate-500 px-2 mb-1.5'}>{group.label}</h2>
+            <h2 className={isClassic ? 'text-2xs font-bold text-slate-500 px-1 mb-1' : 'text-xs font-bold text-slate-600 px-2 mb-1'}>{group.label}</h2>
             <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === section;
                 const btnClass = isClassic
                   ? `text-start min-h-11 px-2.5 py-1.5 @3xl/settings:pointer-fine:min-h-9 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 @3xl/settings:border-transparent @3xl/settings:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`
-                  : `text-start min-h-11 px-3 py-2 @3xl/settings:pointer-fine:min-h-9 rounded-xl border transition-all flex items-center gap-2.5 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50/90 border-blue-200 text-blue-900 font-bold shadow-2xs' : 'bg-white border-slate-200/80 @3xl/settings:border-transparent @3xl/settings:bg-transparent text-slate-700 hover:bg-slate-50 hover:text-slate-900'}`;
+                  : `text-start min-h-11 px-2.5 py-1.5 @3xl/settings:pointer-fine:min-h-9 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-500 text-blue-900 font-bold' : 'bg-white border-slate-200 @3xl/settings:border-transparent text-slate-700 hover:bg-slate-50 hover:text-slate-900'}`;
                 return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id, searching)} className={btnClass}>
                   <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-500'}`} aria-hidden={true} />
                   <span className="min-w-0 flex-1 leading-snug">

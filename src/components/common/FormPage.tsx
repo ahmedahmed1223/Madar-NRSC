@@ -203,17 +203,17 @@ export const FormPage: React.FC<FormPageProps> = ({
           type="button"
           onClick={requestClose}
           disabled={closeDisabled}
-          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition-colors shrink-0 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition-colors shrink-0 max-w-[46%] wrap-anywhere disabled:opacity-50"
         >
-          <CloseIcon className="w-4 h-4" aria-hidden="true" />
+          <CloseIcon className="size-4 shrink-0" aria-hidden="true" />
           {closeLabel ?? 'رجوع'}
         </button>
-        <div className="min-w-0 pt-0.5">
-          <h1 className="strap form-page-title">{title}</h1>
+        <div className="min-w-0 pt-0.5 wrap-anywhere">
+          <h1 className="strap form-page-title inline-block! max-w-full wrap-anywhere">{title}</h1>
           {subtitle && <p className="max-w-prose text-sm leading-relaxed text-slate-600 mt-1">{subtitle}</p>}
         </div>
       </div>
-      <div ref={bodyRef} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-5">
+      <div ref={bodyRef} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
         {draft && <DraftStatus draft={draft} />}
         {children}
       </div>

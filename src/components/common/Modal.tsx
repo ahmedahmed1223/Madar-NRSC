@@ -1,5 +1,6 @@
 import React, { useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { DialogText } from './DialogText';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { tabStops } from '../../shared/focus';
 
@@ -53,22 +54,21 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
-    <div
-      ref={dialogRef}
-      role="dialog"
-      tabIndex={-1}
-      aria-labelledby={titleId}
-      aria-describedby={subtitle ? subtitleId : undefined}
-      aria-modal="true"
-      className={`relative w-full ${widthClass} p-0 bg-white rounded-lg shadow-2xl border border-slate-200 overflow-hidden max-h-[calc(100dvh-2rem)]`}
-    >
-      <div className="flex flex-col max-h-[calc(100dvh-2rem)]">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        tabIndex={-1}
+        aria-labelledby={titleId}
+        aria-describedby={subtitle ? subtitleId : undefined}
+        aria-modal="true"
+        className={`workspace-dialog relative w-full ${widthClass} flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden max-h-[calc(100dvh-2rem)]`}
+      >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 px-3 sm:px-6 py-2 sm:py-3 border-b border-slate-100 bg-slate-50/80">
-          <div className="min-w-0 break-words">
-            <h3 id={titleId} className="text-lg font-bold text-slate-800">{title}</h3>
-            {subtitle && <p id={subtitleId} className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
-          </div>
+        <div className="flex shrink-0 items-center justify-between gap-3 px-4 sm:px-6 py-2 sm:py-3 border-b border-slate-200 bg-slate-50/80">
+          <DialogText titleId={titleId} className="max-h-[35dvh]">
+            <h3 id={titleId} className="text-base sm:text-lg font-bold text-slate-900">{title}</h3>
+            {subtitle && <p id={subtitleId} className="text-xs leading-relaxed text-slate-600 mt-0.5">{subtitle}</p>}
+          </DialogText>
           <button
             type="button"
             onClick={onClose}
@@ -83,7 +83,6 @@ export const Modal: React.FC<ModalProps> = ({
         {/* Content */}
         <div ref={contentRef} className="p-4 sm:p-6 overflow-y-auto overscroll-contain min-h-0 flex-1">{children}</div>
       </div>
-    </div>
     </div>
   );
 };

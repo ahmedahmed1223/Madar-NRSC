@@ -7,7 +7,7 @@ export const DidYouMean: React.FC<{ suggestion: string | null | undefined; onPic
   return (
     <p className={`text-sm text-slate-600 ${className}`}>
       هل تقصد:{' '}
-      <button type="button" onClick={() => onPick(suggestion)} className="min-h-11 sm:min-h-8 px-1 font-bold text-blue-700 underline underline-offset-4 hover:text-blue-800">
+      <button type="button" onClick={() => onPick(suggestion)} className="min-h-11 lg:pointer-fine:min-h-9 max-w-full [overflow-wrap:anywhere] px-1 font-bold text-blue-700 underline underline-offset-4 hover:text-blue-800">
         {suggestion}
       </button>
       ؟
@@ -70,8 +70,9 @@ export const SearchHints: React.FC<SearchHintsProps> = ({ hints, onPick, onClear
       key={`${h.kind}:${h.query}`}
       type="button"
       data-hint
+      title={h.label || h.query}
       onClick={() => onPick(h.query)}
-      className="min-h-11 sm:min-h-8 max-w-full inline-flex items-center gap-1.5 px-3 rounded-full border border-slate-200 bg-white text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-500"
+      className="min-h-11 lg:pointer-fine:min-h-9 max-w-full inline-flex items-center gap-1.5 px-3 rounded-full border border-slate-200 bg-white text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
     >
       {h.kind === 'recent' ? <History className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden /> : <Search className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />}
       <span className="truncate">{h.label || h.query}</span>
@@ -88,10 +89,12 @@ export const SearchHints: React.FC<SearchHintsProps> = ({ hints, onPick, onClear
       )}
       {recent.length > 0 && (
         <div role="group" aria-label="عمليات بحث سابقة" className="flex flex-wrap items-center gap-1.5">
-          <span className="text-2xs font-bold text-slate-500" aria-hidden>عمليات بحث سابقة</span>
-          {recent.map(chip)}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="text-2xs font-bold text-slate-500" aria-hidden>عمليات بحث سابقة</span>
+            {recent.map(chip)}
+          </div>
           {onClearRecent && (
-            <button type="button" onClick={onClearRecent} aria-label="حذف عمليات البحث السابقة" title="حذف عمليات البحث السابقة" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100">
+            <button type="button" onClick={onClearRecent} aria-label="حذف عمليات البحث السابقة" title="حذف عمليات البحث السابقة" className="shrink-0 self-start min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 inline-flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100">
               <X className="w-3.5 h-3.5" aria-hidden />
             </button>
           )}

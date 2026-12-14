@@ -114,7 +114,7 @@ function NotesDock({ model, toolbarSlot }: DockSlots & { model: DockModel }) {
   const panelPosition = !activeSlot ? 'w-full'
     : 'absolute end-0 top-full z-10 mt-2 w-[min(34rem,calc(100vw-1.5rem))]';
   const dock = (
-    <aside aria-label="ملصقاتي"
+    <aside aria-label="ملصقاتي" data-mobile-auto={mobileNavVisible && corner === 'auto' && !drag.position ? true : undefined}
       onKeyDown={event => { if (event.key === 'Escape' && expanded) { event.stopPropagation(); dismiss(); } }}
       className={'pinned-notes-dock ' + dockClass}>
       <button type="button" ref={trigger} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}

@@ -1405,13 +1405,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-end gap-2 pb-2.5">
-                  <span role="status" className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-1 text-2xs font-semibold text-slate-600 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-2.5 sm:justify-end">
+                  <span role="status" className="min-w-0 flex-[1_1_8rem] text-2xs leading-snug text-slate-600 sm:flex-initial">
                     {offlineReadinessLabel[offlineReadiness]}
                   </span>
                   <button type="button" onClick={() => onOpenOfflineWorkLog(
                     activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
-                  )} className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50">
+                  )} className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50">
                     <CloudDownload size={15} aria-hidden="true" className="text-blue-700" /> مساحة العمل دون اتصال
                   </button>
                 </div>

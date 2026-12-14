@@ -293,7 +293,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
           </p>
         </div>
 
-        <div className={isClassic ? 'self-start sm:self-auto' : 'flex flex-wrap items-center gap-2 self-start sm:self-auto'}>
+        <div className={isClassic ? 'self-start sm:self-auto' : 'workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto'}>
           {!isClassic && trashLink}
           {!isClassic && RbacService.hasPermission(currentUser, 'system.settings') && (
             <button

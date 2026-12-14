@@ -247,8 +247,8 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
         <span>طلبات الفقرة: {requests.find(r => r.link?.kind === 'segment' && r.link.segmentId === focusSegmentId)?.link?.title || 'الفقرة المحددة'}</span>
         <button type="button" onClick={onClearFocus} className="min-h-11 px-3 flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض جميع الطلبات</button>
       </div>}
-      <div className="workspace-heading flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <div>
+      <div className="workspace-heading flex flex-col items-stretch md:flex-row md:items-end justify-between gap-3">
+        <div className="flex-none md:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <ArrowLeftRight className="w-5 h-5 text-blue-600" />
             طلبات الأقسام

@@ -405,8 +405,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
 
   return (
     <div className="space-y-5">
-      <div className="workspace-heading flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <div>
+      <div className="workspace-heading flex flex-col items-stretch md:flex-row md:items-end justify-between gap-3">
+        <div className="flex-none md:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-blue-600" />
             التكليفات
@@ -414,7 +414,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           <p className="text-xs text-slate-600 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
         </div>
         {canManage && (
-          <div className="flex flex-wrap gap-2 self-start">
+          <div className="workspace-actions flex flex-wrap gap-2 self-start">
             {canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-50">
               <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف

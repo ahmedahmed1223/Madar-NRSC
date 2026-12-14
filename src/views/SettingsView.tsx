@@ -705,9 +705,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className={`@container/settings min-w-0 pb-4 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
-      <header className={isClassic
-        ? 'workspace-heading items-center'
-        : 'workspace-heading items-center rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5'}>
+      <header className="workspace-heading items-center">
         {isClassic ? (
           <div className="min-w-0">
             <h1 className="text-xl font-bold text-slate-900">
@@ -740,9 +738,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onChange={async (next, focusContent) => {
           if (!await chooseSection(next)) return;
           if (settingsSearch.trim()) setSettingsSearch('');
-          if (focusContent) requestAnimationFrame(() => {
-            settingsContent.current?.scrollIntoView({ block: 'start' });
-            settingsContent.current?.focus({ preventScroll: true });
+          requestAnimationFrame(() => {
+            const content = settingsContent.current;
+            if (!content) return;
+            // Switching sections from the sticky rail must not drop readers into the middle of a form.
+            const toolbar = content.closest('.app-scroll')?.querySelector('.workspace-topbar');
+            if (focusContent || content.getBoundingClientRect().top < (toolbar?.getBoundingClientRect().bottom ?? 0)) {
+              content.scrollIntoView({ block: 'start' });
+            }
+            if (focusContent) content.focus({ preventScroll: true });
           });
         }}
         canManageWorkLog={canManageWorkLog}
@@ -753,7 +757,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onQuery={setSettingsSearch}
       />
       <SettingsFormGuardContext.Provider value={stagedForms}>
-      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className={`min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className={`min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -776,7 +780,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>
           <p className="text-xs text-slate-600 mt-0.5">تُطبّق هذه التفضيلات فورًا وتُحفظ في هذا المتصفح فقط.</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-3 max-w-3xl">
+        <div className="grid gap-4 @4xl/settings:grid-cols-3 max-w-3xl">
           <div><label htmlFor="settings-appearance" className="block text-sm font-bold text-slate-700 mb-1">المظهر</label><select id="settings-appearance" value={appearance} onChange={e => { const value = e.target.value as typeof appearance; setAppearance(value); setThemePreference(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}><option value="system">حسب الجهاز</option><option value="light">نهاري</option><option value="dark">ليلي</option></select></div>
           <div>
             <label htmlFor="settings-ui-style" className="block text-sm font-bold text-slate-700 mb-1">نمط الواجهة</label>
@@ -810,7 +814,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 id="settings-system-title" className="text-base font-bold text-slate-900">حالة الأمان والخادم</h2>
           <p className="text-xs text-slate-600 mt-0.5">يعرض هذا القسم القيم التي يضبطها الخادم عند التشغيل.</p>
         </div>
-        {runtimeError ? <p role="alert" className="text-sm font-bold text-rose-700">{runtimeError}</p> : !runtime ? <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة...</p> : <dl className={isClassic ? 'grid grid-cols-1 @4xl/settings:grid-cols-2 gap-x-6 text-sm' : 'grid grid-cols-1 sm:grid-cols-2 @5xl/settings:grid-cols-3 gap-2.5 text-sm'}>
+        {runtimeError ? <p role="alert" className="text-sm font-bold text-rose-700">{runtimeError}</p> : !runtime ? <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة...</p> : <dl className={isClassic ? 'grid grid-cols-1 @4xl/settings:grid-cols-2 gap-x-6 text-sm' : 'grid grid-cols-1 @xl/settings:grid-cols-2 @6xl/settings:grid-cols-3 gap-x-6 text-sm'}>
           {([
             ['الإصدار', runtime.version, false],
             ['قاعدة البيانات', runtime.databaseHealthy ? 'سليمة' : 'تحتاج مراجعة', !runtime.databaseHealthy],
@@ -824,7 +828,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ] as [string, unknown, boolean][]).map(([key, value, attention]) => (
             <div key={key} className={isClassic
               ? 'flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5'
-              : 'flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5'}>
+              : 'flex min-w-0 items-center justify-between gap-2 border-t border-slate-200 py-2.5'}>
               <dt className={isClassic ? 'text-slate-600' : 'text-xs font-medium text-slate-600'}>{key}</dt>
               <dd className={isClassic
                 ? 'font-semibold break-words tabular-nums text-end'

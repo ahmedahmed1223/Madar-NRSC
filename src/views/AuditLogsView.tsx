@@ -182,7 +182,7 @@ export const AuditLogsView: React.FC = () => {
             يكتبه الخادم ولا يُعدَّل: الدخول والنشر والاعتمادات وتغيير الحسابات والصلاحيات وعمليات رفع الملفات وتنزيلها. «سجل النشاط» يروي عمل الزملاء في المواد.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {isClassic && (
             <div role="status" className="text-xs text-slate-600 tabular-nums">
               <span className="font-bold text-slate-900">{shownCount}</span> من {totalCount}

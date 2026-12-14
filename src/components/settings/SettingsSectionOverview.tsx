@@ -72,11 +72,11 @@ export function SettingsSectionOverview({ section, omit = [], actions }: { secti
       </nav>}
     </div>;
   }
-  return <div className="grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5">
+  return <div className="grid min-w-0 gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="min-w-0 flex-[1_1_17rem] space-y-1">
         {scope[section] && (
-          <p className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-2xs font-bold text-slate-700">
+          <p className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs font-medium text-slate-600">
             <span>نطاق الإعداد:</span>
             <span className="font-semibold text-slate-900">{scope[section]}</span>
           </p>
@@ -86,13 +86,13 @@ export function SettingsSectionOverview({ section, omit = [], actions }: { secti
       {actions && <div className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
     {targets && targets.length > 1 && (
-      <nav aria-label="الانتقال داخل القسم" className="workspace-actions flex min-w-0 flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+      <nav aria-label="الانتقال داخل القسم" className="workspace-actions flex min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-2.5">
         {targets.map(([id, label]) => (
           <button
             type="button"
             key={id}
             onClick={() => jump(id)}
-            className="inline-flex min-h-11 flex-auto sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 text-xs font-bold text-blue-800 transition-colors hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+            className="inline-flex min-h-11 flex-auto sm:flex-initial items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold text-blue-800 transition-colors hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <span>{label}</span>
             <ArrowDown size={14} aria-hidden="true" className="shrink-0" />

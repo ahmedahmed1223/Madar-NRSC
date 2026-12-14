@@ -381,7 +381,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
               <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-xl p-1 shadow-2xs">
                 <button type="button" onClick={() => movePeriod(-1)} className="grid min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 place-items-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100" title={periodLabel + ' السابق'} aria-label={periodLabel + ' السابق'}>
                   <ChevronRight className="w-4 h-4" />

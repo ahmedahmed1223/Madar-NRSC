@@ -77,7 +77,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     <nav
       aria-label="التنقل السفلي السريع"
       inert={inert || undefined}
-      className="relative md:hidden shrink-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] no-print"
+      className="workspace-mobile-nav relative md:hidden shrink-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] no-print"
     >
       <div className="grid grid-flow-col auto-cols-fr items-stretch">
         {items.map(({ id, label, Icon, match }) => {

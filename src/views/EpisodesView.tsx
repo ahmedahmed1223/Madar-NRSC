@@ -263,7 +263,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
         {!isClassic && trashLink}
         {RbacService.canOpenScreen(currentUser, 'programmes-preparation') && (
           <button type="button" onClick={() => navigateTo.emit('/programmes-preparation')} className={isClassic

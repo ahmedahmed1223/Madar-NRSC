@@ -40,6 +40,9 @@
       opacity: 0.14;
       transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
     }
+    .table-size-grip[data-size-column] {
+      opacity: 0.52;
+    }
     th:hover .table-size-grip,
     td:hover .table-size-grip,
     .table-size-grip:hover,

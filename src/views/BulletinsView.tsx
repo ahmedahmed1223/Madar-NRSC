@@ -10,7 +10,7 @@ import { notify } from '../services/notify';
 import React, { useEffect, useState } from 'react';
 import { CollectionPager } from '../components/common/CollectionPager';
 import { dataStore } from '../services/dataStore';
-import { CalendarClock, ChevronLeft, ChevronRight, Plus, Search, Trash2, Edit2, X } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Search, Trash2, Edit2, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { ProductionNameField } from '../components/common/ProductionNameField';
@@ -265,7 +265,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-600">خطّط للنشرات من الجدول والقوالب، ورتّب القصص في الرانداون وتابع اعتمادها قبل البث.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {!isClassic && trashLink}
           {(canManage || canImport) && tab === 'DAY' && (
             <>
@@ -273,7 +273,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 className={isClassic
                   ? 'min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold'
                   : 'min-h-11 sm:min-h-10 rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 whitespace-nowrap'}>
-                استيراد من Excel
+                <FileSpreadsheet className="me-1.5 inline-block size-4" aria-hidden="true" />استيراد من Excel
               </button>}
               {canManage && <button type="button" onClick={openNew}
                 className={isClassic

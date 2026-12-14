@@ -326,7 +326,7 @@ export function WorkCalendarView({
 						مواعيد العمل المسموح لك بعرضها · توقيت المحطة {timezone}
 					</p>
 				</div>
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="workspace-actions flex flex-wrap items-center gap-2">
 					{(canOpen("personal-tasks") || canCreateTask) && (
 						<button
 							type="button"
