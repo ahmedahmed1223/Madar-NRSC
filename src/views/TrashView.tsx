@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArchiveRestore, ChevronLeft, ChevronRight, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { QueueDateRange } from '../components/common/QueueDateRange';
 import { TrashLink } from '../components/layout/SectionTrashLink';
 import { formatDay } from '../shared/dateFormat';
@@ -12,21 +13,63 @@ import type { User } from '../types';
 const messageOf = (error: unknown, fallback: string) => error instanceof Error && error.name !== 'TypeError' ? error.message : fallback;
 
 export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; user: User; onOpen: (path: string) => void }) {
+  const { isClassic } = useUiStyle();
   const available = new Set(RbacService.availableTrashCollections(user).map(key => TRASH_SECTIONS[key].screen));
   const section = isTrashScreen(focusId) ? focusId : isTrashCollection(focusId) ? TRASH_SECTIONS[focusId].screen : null;
   if (section && available.has(section)) return <SectionTrashView key={section} section={section} onOpen={onOpen} />;
+  if (isClassic) {
+    return (
+      <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
+        <h1 id="trash-title" className="text-2xl font-bold text-slate-900">سلة المحذوفات</h1>
+        {focusId && <p role="alert" className="text-sm text-slate-700">سلة هذا القسم غير متاحة لحسابك.</p>}
+        {available.size === 0 ? (
+          <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">لا تتوفر سلال محذوفات متاحة لصلاحيات حسابك.</p>
+        ) : (
+          <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {[...available].map(screen => (
+              <li key={screen}>
+                <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+                  <Trash2 className="size-4 shrink-0" aria-hidden="true" /> محذوفات {TRASH_SCREEN_LABELS[screen]}
+                </TrashLink>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  }
   return (
     <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
-      <h1 id="trash-title" className="text-2xl font-bold text-slate-900">سلة المحذوفات</h1>
-      {focusId && <p role="alert" className="text-sm text-slate-700">سلة هذا القسم غير متاحة لحسابك.</p>}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6">
+        <div className="flex min-w-0 items-start gap-3.5">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-200/80 bg-blue-50 text-blue-700" aria-hidden="true">
+            <Trash2 className="size-5" />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <h1 id="trash-title" className="no-strap text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">سلة المحذوفات</h1>
+            <p className="text-xs sm:text-sm text-slate-600">استعادة السجلات المحذوفة حسب صلاحيات كل قسم قبل انتهاء مدة الاحتفاظ المحددة.</p>
+          </div>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700">
+          <span className="text-base font-extrabold tabular-nums text-blue-700">{available.size}</span>
+          <span>أقسام متاحة</span>
+        </div>
+      </div>
+      {focusId && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">سلة هذا القسم غير متاحة لحسابك.</p>}
       {available.size === 0 ? (
-        <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">لا تتوفر سلال محذوفات متاحة لصلاحيات حسابك.</p>
+        <p role="status" className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center text-sm font-medium text-slate-600 shadow-2xs">لا تتوفر سلال محذوفات متاحة لصلاحيات حسابك.</p>
       ) : (
-        <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[...available].map(screen => (
             <li key={screen}>
-              <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
-                <Trash2 className="size-4 shrink-0" aria-hidden="true" /> محذوفات {TRASH_SCREEN_LABELS[screen]}
+              <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="group flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 text-sm font-bold text-slate-900 shadow-2xs transition-all hover:border-blue-300 hover:bg-blue-50/40 focus-visible:ring-2 focus-visible:ring-blue-600">
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 transition-colors group-hover:bg-blue-100" aria-hidden="true">
+                    <Trash2 className="size-4" />
+                  </span>
+                  <span className="min-w-0 truncate">محذوفات {TRASH_SCREEN_LABELS[screen]}</span>
+                </span>
+                <ChevronLeft className="size-4 shrink-0 text-slate-400 transition-transform group-hover:-translate-x-0.5 group-hover:text-blue-700" aria-hidden="true" />
               </TrashLink>
             </li>
           ))}
@@ -41,6 +84,7 @@ const filterInput = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 
 const filterButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 
 function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (path: string) => void }) {
+  const { isClassic } = useUiStyle();
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const cursor = cursors[cursors.length - 1];
   const [draft, setDraft] = useState<TrashFilters>(initialFilters);
@@ -94,26 +138,53 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
     }
   };
 
+  const inputCls = isClassic ? filterInput : 'min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-900 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-600';
+  const btnCls = isClassic ? filterButton : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 disabled:opacity-50';
+
   return (
     <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 id="trash-title" className="text-2xl font-bold text-slate-900">محذوفات {TRASH_SCREEN_LABELS[section]}</h1>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <TrashLink path={'/' + section} onOpen={onOpen} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+      <div className={isClassic
+        ? 'flex flex-wrap items-center justify-between gap-3'
+        : 'flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6'}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!isClassic && (
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-blue-50 text-blue-700" aria-hidden="true">
+                <Trash2 className="size-4" />
+              </span>
+            )}
+            <h1 id="trash-title" className={isClassic ? 'text-2xl font-bold text-slate-900' : 'no-strap text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900'}>
+              محذوفات {TRASH_SCREEN_LABELS[section]}
+            </h1>
+            {!isClassic && !loading && page && (
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-2xs font-bold tabular-nums text-slate-700">
+                {page.items.length} سجلًا
+              </span>
+            )}
+          </div>
+          <div className={isClassic ? 'mt-2 flex flex-wrap items-center gap-2' : 'mt-3 flex flex-wrap items-center gap-2'}>
+            <TrashLink path={'/' + section} onOpen={onOpen} className={isClassic
+              ? 'inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600'
+              : 'inline-flex min-h-11 items-center rounded-xl border border-blue-200 bg-blue-50/70 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100/80 focus-visible:ring-2 focus-visible:ring-blue-600'}>
               العودة إلى {TRASH_SCREEN_LABELS[section]}
             </TrashLink>
-            <TrashLink path="/trash" onOpen={onOpen} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-600">
+            <TrashLink path="/trash" onOpen={onOpen} className={isClassic
+              ? 'inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-600'
+              : 'inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-600'}>
               كل سلال المحذوفات
             </TrashLink>
           </div>
         </div>
-        <button type="button" disabled={loading || !!restoring} onClick={() => refresh()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60">
+        <button type="button" disabled={loading || !!restoring} onClick={() => refresh()} className={isClassic
+          ? 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60'
+          : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs sm:text-sm font-bold text-slate-800 shadow-2xs hover:bg-slate-50 disabled:opacity-60'}>
           <RefreshCw className="size-4" aria-hidden="true" /> تحديث السلة
         </button>
       </div>
 
-      <form className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-end"
+      <form className={isClassic
+        ? 'grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-end'
+        : 'grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-end'}
         aria-label="تصفية سلة المحذوفات" onSubmit={event => {
           event.preventDefault();
           if (rangeInvalid || restoring) return;
@@ -123,14 +194,14 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
         <label className="grid gap-1 text-xs font-semibold">بحث في المحذوفات
           <span className="relative">
             <Search size={16} className="pointer-events-none absolute start-2.5 top-3.5 text-slate-500" aria-hidden="true" />
-            <input type="search" maxLength={120} className={filterInput + ' ps-8'} value={draft.q ?? ''}
+            <input type="search" maxLength={120} className={inputCls + ' ps-8'} value={draft.q ?? ''}
               onChange={event => setDraft(previous => ({ ...previous, q: event.target.value }))} placeholder="عنوان السجل" />
           </span>
         </label>
         <QueueDateRange label="تاريخ الحذف" from={draft.from ?? ''} to={draft.to ?? ''}
           onFrom={from => setDraft(previous => ({ ...previous, from }))} onTo={to => setDraft(previous => ({ ...previous, to }))} />
         <label className="grid gap-1 text-xs font-semibold">الترتيب
-          <select className={filterInput} value={draft.order} onChange={event => {
+          <select className={inputCls} value={draft.order} onChange={event => {
             const order = event.target.value === 'oldest' ? 'oldest' : 'newest';
             setDraft(previous => ({ ...previous, order }));
           }}>
@@ -139,43 +210,47 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
           </select>
         </label>
         <div className="flex flex-wrap gap-2 md:col-span-3">
-          <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={rangeInvalid || !!restoring}>تطبيق التصفية</button>
-          <button type="button" className={filterButton} disabled={!!restoring} onClick={() => {
+          <button type="submit" className={isClassic
+            ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50'
+            : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-2xs hover:bg-blue-700 disabled:opacity-50'} disabled={rangeInvalid || !!restoring}>تطبيق التصفية</button>
+          <button type="button" className={btnCls} disabled={!!restoring} onClick={() => {
             setDraft(initialFilters);
             setFilters(initialFilters);
             refresh();
           }}>مسح الفلاتر</button>
         </div>
       </form>
-      <div className="rounded-2xl border border-slate-200 bg-white" aria-busy={loading}>
+      <div className={isClassic ? 'rounded-2xl border border-slate-200 bg-white' : 'rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden'} aria-busy={loading}>
         {feedback && <p role={feedback.ok ? 'status' : 'alert'} className={`mx-4 mt-3 rounded-lg px-3 py-2 text-sm ${feedback.ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-800'}`}>{feedback.message}</p>}
         {listError && (
           <div role="alert" className="m-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
             <span>{listError}</span>
-            <button type="button" className={filterButton} onClick={() => refresh()}>إعادة المحاولة</button>
+            <button type="button" className={btnCls} onClick={() => refresh()}>إعادة المحاولة</button>
           </div>
         )}
         {loading && <p role="status" className="px-4 py-5 text-sm text-slate-600">جارٍ تحميل السجلات المحذوفة…</p>}
-        {!loading && !listError && page?.items.length === 0 && <p className="px-4 py-8 text-sm font-semibold text-slate-700">{filtered ? 'لا توجد سجلات تطابق البحث والفترة المحددين.' : 'لا توجد سجلات في هذا القسم من السلة.'}</p>}
+        {!loading && !listError && page?.items.length === 0 && <p className={isClassic ? 'px-4 py-8 text-sm font-semibold text-slate-700' : 'px-4 py-10 text-center text-sm font-semibold text-slate-600'}>{filtered ? 'لا توجد سجلات تطابق البحث والفترة المحددين.' : 'لا توجد سجلات في هذا القسم من السلة.'}</p>}
 
         {!!page?.items.length && (
           <ul aria-label="السجلات المحذوفة" className="divide-y divide-slate-200">
             {page.items.map(item => {
               const key = `${item.collection}:${item.id}`;
               return (
-                <li key={key} className="grid min-w-0 gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:px-5">
+                <li key={key} className={`grid min-w-0 gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:px-5 ${isClassic ? '' : 'transition-colors hover:bg-slate-50/70'}`}>
                   <div className="min-w-0">
                     <h2 className="break-words text-sm font-bold text-slate-900">{item.title}</h2>
-                    {page.collections.length > 1 && <p className="mt-1 text-xs text-slate-600">{TRASH_SECTIONS[item.collection].label}</p>}
+                    {page.collections.length > 1 && <p className={isClassic ? 'mt-1 text-xs text-slate-600' : 'mt-1.5 inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-700'}>{TRASH_SECTIONS[item.collection].label}</p>}
                   </div>
-                  <div className="text-xs text-slate-600">
+                  <div className="text-xs text-slate-600 tabular-nums">
                     <p>نُقل إلى السلة في <time dateTime={item.deletedAt}>{formatDay(new Date(item.deletedAt))}</time></p>
                     {item.retentionDays > 0
                       ? <p className="mt-1">مؤهل للحذف في {formatDay(new Date(Date.parse(item.deletedAt) + item.retentionDays * 86_400_000))}</p>
                       : <p className="mt-1">احتفاظ دون مدة محددة</p>}
                   </div>
                   <button type="button" disabled={loading || !!restoring} onClick={() => void restore(item)} aria-label={`استعادة ${item.title}`}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 justify-self-start rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60">
+                    className={isClassic
+                      ? 'inline-flex min-h-11 items-center justify-center gap-2 justify-self-start rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60'
+                      : 'inline-flex min-h-11 items-center justify-center gap-2 justify-self-start rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 text-sm font-bold text-blue-800 transition-colors hover:bg-blue-100/80 disabled:opacity-60'}>
                     <ArchiveRestore className="size-4" aria-hidden="true" /> {restoring === key ? 'جارٍ الاستعادة…' : 'استعادة'}
                   </button>
                 </li>

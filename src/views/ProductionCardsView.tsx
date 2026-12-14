@@ -405,25 +405,25 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+      <div className="workspace-heading flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-blue-600" />
             التكليفات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
+          <p className="text-xs text-slate-600 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
         </div>
         {canManage && (
           <div className="flex flex-wrap gap-2 self-start">
             {canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50">
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-50">
               <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف
             </button>}
             <button
               type="button"
               data-tour="card-create"
               onClick={() => setAssignForm({ open: true, templateId: null })}
-              className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+              className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
             >
               <LayoutTemplate className="w-4 h-4" />
               تكليف من قالب
@@ -434,7 +434,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
                 setEditing(null);
                 setFormOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold"
+              className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors"
             >
               <Plus className="w-4 h-4" />
               تكليف حر
@@ -454,50 +454,52 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           }
         }} />
 
-      <FilterTabs<Tab>
-        label="التكليفات"
-        active={tab}
-        onChange={value => { onClearQueue?.(); setTab(value); }}
-        tabs={[
-          // The count matches the rows shown: my steps and the ones offered to me.
-          { id: 'MINE', label: 'مهامي', count: mySteps.length, tone: 'blue' },
-          ...(!assignedOnly ? [{ id: 'TODAY' as const, label: 'متابعة اليوم', count: board.needDecision.length, tone: 'amber' as const }] : []),
-          { id: 'ALL', label: assignedOnly ? 'تكليفاتي' : 'كل التكليفات', count: openCards.length, tone: 'slate' },
-          ...(!assignedOnly ? [{ id: 'TEMPLATES' as const, label: 'القوالب', count: templates.filter((t) => !t.archived).length, tone: 'violet' as const, secondary: true }] : []),
-          ...(canManage ? [{ id: 'REPORTS' as Tab, label: 'التقارير', tone: 'slate' as const, secondary: true }] : []),
-        ]}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <FilterTabs<Tab>
+          label="التكليفات"
+          active={tab}
+          onChange={value => { onClearQueue?.(); setTab(value); }}
+          tabs={[
+            // The count matches the rows shown: my steps and the ones offered to me.
+            { id: 'MINE', label: 'مهامي', count: mySteps.length, tone: 'blue' },
+            ...(!assignedOnly ? [{ id: 'TODAY' as const, label: 'متابعة اليوم', count: board.needDecision.length, tone: 'amber' as const }] : []),
+            { id: 'ALL', label: assignedOnly ? 'تكليفاتي' : 'كل التكليفات', count: openCards.length, tone: 'slate' },
+            ...(!assignedOnly ? [{ id: 'TEMPLATES' as const, label: 'القوالب', count: templates.filter((t) => !t.archived).length, tone: 'violet' as const, secondary: true }] : []),
+            ...(canManage ? [{ id: 'REPORTS' as Tab, label: 'التقارير', tone: 'slate' as const, secondary: true }] : []),
+          ]}
+        />
 
-      {(tab === 'MINE' || tab === 'ALL') && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-700">
-        <label htmlFor="card-work-period">فترة التكليفات</label>
-        <select id="card-work-period" value={period} onChange={event => setPeriod(event.target.value as CardWorkPeriod)} className={SELECT}>
-          {CARD_WORK_PERIODS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-        {period === 'CUSTOM' && <QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} />}
-      </div>}
+        {(tab === 'MINE' || tab === 'ALL') && <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
+          <label htmlFor="card-work-period">فترة التكليفات</label>
+          <select id="card-work-period" value={period} onChange={event => setPeriod(event.target.value as CardWorkPeriod)} className={SELECT}>
+            {CARD_WORK_PERIODS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          {period === 'CUSTOM' && <QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} />}
+        </div>}
+      </div>
 
       {tab === 'MINE' && (
-        <section className="space-y-2" aria-label="مهامي">
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3">
+        <section className="space-y-2.5" aria-label="مهامي">
+          <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
             <div className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_auto_auto] sm:items-center">
               <input type="search" aria-label="بحث في مهامي بالتكليفات" value={mineQuery} onChange={event => setMineQuery(event.target.value)} placeholder="بحث في مهامي…" className={`${SELECT} w-full`} />
-              <label className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700">
+              <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
                 <input type="checkbox" checked={mineUrgentOnly} onChange={event => setMineUrgentOnly(event.target.checked)} className="size-4 accent-red-600" />
                 عاجل فقط
               </label>
-              <button type="button" onClick={() => { setMineQuery(''); setMineUrgentOnly(false); setPeriod('ALL'); setPeriodFrom(''); setPeriodTo(''); }} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              <button type="button" onClick={() => { setMineQuery(''); setMineUrgentOnly(false); setPeriod('ALL'); setPeriodFrom(''); setPeriodTo(''); }} className="min-h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                 إعادة ضبط الفلاتر
               </button>
             </div>
-            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
               {[
                 { label: 'المعروضة', value: mineFilteredSteps.length },
                 { label: 'المفتوحة', value: myStepCounts.open },
                 { label: 'متأخرة', value: myStepCounts.late },
                 { label: 'متعطلة', value: myStepCounts.blocked },
                 { label: 'عاجلة', value: myStepCounts.urgent },
-              ].map(item => <div key={item.label} className="rounded-lg bg-slate-50 px-3 py-2">
-                <dt className="text-xs text-slate-600">{item.label}</dt>
+              ].map(item => <div key={item.label} className="rounded-xl border border-slate-200/70 bg-slate-50/80 px-3 py-2.5">
+                <dt className="text-2xs font-semibold text-slate-600">{item.label}</dt>
                 <dd className="font-mono text-lg font-bold tabular-nums text-slate-900">{item.value}</dd>
               </div>)}
             </dl>

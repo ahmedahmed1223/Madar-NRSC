@@ -15,8 +15,10 @@ import { CoverageHub } from '../components/stories/CoverageHub';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { stationGroupsOf, stationName, stationsArchiveOf, stationsOf, stationScope } from '../shared/stations';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 interface StoriesViewProps {
+  trashLink?: React.ReactNode;
   stories: Story[];
   newsList: NewsItem[];
   categories?: Category[];
@@ -45,6 +47,7 @@ const LOCATION_PRESETS = [
 ];
 
 export const StoriesView: React.FC<StoriesViewProps> = ({
+  trashLink,
   stories = [],
   newsList = [],
   categories = [],
@@ -58,6 +61,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   onCreateNewsForStory,
   onSelectEpisode,
 }) => {
+  const { isClassic } = useUiStyle();
   const canCreateNews = RbacService.hasPermission(currentUser, 'news.create');
   const canManageStories = canCreateNews || RbacService.hasPermission(currentUser, 'news.edit_any');
   const settings = apiService.getSettings();
@@ -196,27 +200,43 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">التغطيات</h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">الأحداث الكبرى وتطوراتها، مع الأخبار والمواد المرتبطة بكل تغطية.</p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">التغطيات</h1>
+            {!isClassic && (
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-700 shadow-2xs">
+                {stories.length}
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">الأحداث الكبرى وتطوراتها، مع الأخبار والمواد المرتبطة بكل تغطية.</p>
         </div>
-        {canManageStories && (
-        <button
-          type="button"
-          onClick={handleOpenAddModal}
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          تغطية جديدة
-        </button>
+        {(canManageStories || trashLink) && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {trashLink}
+            {canManageStories && (
+              <button
+                type="button"
+                onClick={handleOpenAddModal}
+                className={isClassic
+                  ? 'flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs'
+                  : 'inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs whitespace-nowrap'}
+              >
+                <Plus className="w-4 h-4" />
+                تغطية جديدة
+              </button>
+            )}
+          </div>
         )}
       </div>
 
       {/* Tabs & Search Filter */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+      <div className={isClassic
+        ? 'flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4'
+        : 'flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
         <FilterTabs<"ARCHIVED" | "ACTIVE" | "RESOLVED">
           label="تصفية التغطيات"
           className="w-full sm:w-auto"
@@ -235,7 +255,9 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
               aria-label="تصنيف التغطية"
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
-              className="min-h-11 min-w-0 flex-[1_1_9rem] px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white font-semibold focus:ring-2 focus:ring-blue-500 sm:grow-0"
+              className={isClassic
+                ? 'min-h-11 min-w-0 flex-[1_1_9rem] px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white font-semibold focus:ring-2 focus:ring-blue-500 sm:grow-0'
+                : 'min-h-11 sm:min-h-9 min-w-0 flex-[1_1_9rem] ps-3 pe-8 py-1.5 border border-slate-200 bg-slate-50/70 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 sm:grow-0'}
             >
               <option value="ALL">جميع التصنيفات</option>
               {categories.map((c) => (
@@ -247,7 +269,9 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
           )}
 
           <select aria-label="محطة التغطية" value={stationFilter} onChange={event => setStationFilter(event.target.value)}
-            className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs">
+            className={isClassic
+              ? 'min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs'
+              : 'min-h-11 sm:min-h-9 max-w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-xs font-semibold text-slate-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}>
             <option value="">كل المحطات المتاحة</option>
             {stationChoices.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
             <option value="unassigned:">محطة غير محددة</option>
@@ -261,7 +285,9 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="بحث في عنوان التغطية، الوصف، أو المدينة..."
               aria-label="بحث في التغطيات"
-              className="min-h-11 w-full rounded-lg border border-slate-300 py-2 ps-9 pe-11 text-xs focus:ring-2 focus:ring-blue-500"
+              className={isClassic
+                ? 'min-h-11 w-full rounded-lg border border-slate-300 py-2 ps-9 pe-11 text-xs focus:ring-2 focus:ring-blue-500'
+                : 'min-h-11 sm:min-h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 py-1.5 ps-9 pe-11 text-xs text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}
             />
             {searchQuery && (
               <button
@@ -285,9 +311,11 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
           return (
             <div
               key={story.id}
-              className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs hover:shadow-md transition-shadow group flex flex-col"
+              className={isClassic
+                ? 'bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs hover:shadow-md transition-shadow group flex flex-col'
+                : 'bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:border-blue-300/80 hover:shadow-sm transition-all group flex flex-col'}
             >
-              <div className="flex justify-between items-start mb-3">
+              <div className="flex justify-between items-start gap-2 mb-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant={
@@ -307,26 +335,28 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
                   </Badge>
 
                   {story.categoryName && (
-                    <span className="text-2xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                    <span className={isClassic
+                      ? 'text-2xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md'
+                      : 'text-2xs font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full'}>
                       {story.categoryName}
                     </span>
                   )}
 
                   {story.locationName && (
-                    <span className="text-2xs text-slate-500 flex items-center gap-0.5">
+                    <span className="text-2xs text-slate-600 flex items-center gap-1 rounded-full bg-slate-50 px-2 py-0.5 border border-slate-200/70">
                       <MapPin className="w-3 h-3 text-slate-500" />
                       {story.locationName}
                     </span>
                   )}
-                  {story.stationId && <span className="text-2xs font-semibold text-slate-700">{stationName(stations, story.stationId, stationArchive)}</span>}
+                  {story.stationId && <span className="text-2xs font-semibold text-slate-700 rounded-full bg-slate-50 px-2 py-0.5 border border-slate-200/70">{stationName(stations, story.stationId, stationArchive)}</span>}
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
                   {canManageStories && (
                   <button
                     type="button"
                     onClick={() => handleOpenEditModal(story)}
-                    className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                    className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-xl transition-colors"
                     title="تعديل بيانات التغطية"
                     aria-label={`تعديل التغطية: ${story.title}`}
                   >
@@ -340,7 +370,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
                     onClick={() => void handleDeleteStory(story)}
                     aria-label={`حذف التغطية: ${story.title}`}
                     title="حذف التغطية"
-                    className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                    className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-xl transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -349,7 +379,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openCoverage(story.id)}
-                    className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                    className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-xl transition-colors"
                     title="فتح ملف التغطية"
                     aria-label={`فتح ملف التغطية: ${story.title}`}
                   >
@@ -358,7 +388,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
                 </div>
               </div>
 
-              <h3 className="text-base font-bold text-slate-800 mb-2">
+              <h3 className="text-base font-bold text-slate-900 mb-2">
                 <button type="button" onClick={() => openCoverage(story.id)} className="text-right hover:text-blue-700 transition-colors">
                   {story.title}
                 </button>
@@ -367,17 +397,19 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
               <p className="text-xs text-slate-600 line-clamp-2 mb-4 leading-relaxed">{story.description}</p>
 
               {story.keywords && story.keywords.length > 0 && (
-                <div className="flex flex-wrap gap-1 mb-4">
+                <div className="flex flex-wrap gap-1.5 mb-4">
                   {story.keywords.map((kw, i) => (
-                    <span key={i} className="text-2xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                    <span key={i} className={isClassic
+                      ? 'text-2xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded'
+                      : 'text-2xs font-medium text-slate-600 bg-slate-50 border border-slate-200/80 px-2.5 py-0.5 rounded-full'}>
                       #{kw}
                     </span>
                   ))}
                 </div>
               )}
 
-              <div className="mt-auto pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-2xs text-slate-500">
-                <span className="flex items-center gap-1">
+              <div className="mt-auto pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-2xs text-slate-500">
+                <span className="flex items-center gap-1.5">
                   <CalendarIcon className="w-3.5 h-3.5 text-slate-500" />
                   بدأت: {new Date(story.startedAt).toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'long', year: 'numeric' })}
                 </span>
@@ -385,7 +417,9 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openCoverage(story.id)}
-                  className="flex items-center gap-1 min-h-9 text-blue-700 font-bold bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg transition-colors"
+                  className={isClassic
+                    ? 'flex items-center gap-1 min-h-9 text-blue-700 font-bold bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg transition-colors'
+                    : 'inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 text-blue-700 font-bold border border-blue-200/70 bg-blue-50/80 hover:bg-blue-100 px-3 py-1 rounded-full transition-colors'}
                 >
                   <LinkIcon className="w-3 h-3" />
                   {linkedArticles.length ? `${countLabel(linkedArticles.length, AR.news)} في التغطية` : 'لا أخبار بعد'}
@@ -396,7 +430,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
         })}
 
         {filteredStories.length === 0 && (
-          <div className="col-span-full py-12 flex flex-col items-center justify-center text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+          <div className="col-span-full py-12 flex flex-col items-center justify-center text-slate-500 bg-white rounded-2xl border border-dashed border-slate-200 shadow-2xs">
             <FolderGit2 className="w-12 h-12 mb-3 text-slate-300" />
             <p className="font-semibold text-sm">{searchQuery.trim() || selectedCategory !== 'ALL' ? 'لا تغطيات مطابقة للبحث أو التصنيف' : activeTab === 'ACTIVE' ? 'لا تغطيات نشطة' : activeTab === 'RESOLVED' ? 'لا تغطيات منتهية' : 'الأرشيف فارغ'}</p>
             {canManageStories && activeTab === 'ACTIVE' && <p className="text-xs text-slate-500 mt-1">افتح ملفاً لحدث كبير بزر «تغطية جديدة» واربط به أخباره ومواده.</p>}

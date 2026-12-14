@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { CheckCircle2, Download, Smartphone, WifiOff } from 'lucide-react';
 import { Modal } from './Modal';
 
@@ -7,6 +8,7 @@ const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-l
 
 export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 'card' | 'intro' }) {
   const { isInstallable, isInstalled, isIOS, isOfflineReady, install } = usePWAInstall();
+  const { isClassic } = useUiStyle();
   const [showGuide, setShowGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
 
@@ -33,11 +35,13 @@ export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 
 
   const trigger = !isInstalled && <button id={variant === 'topbar' ? 'pwa-install-button' : undefined}
     type="button" onClick={event => { event.currentTarget.focus(); void openInstall(); }} disabled={installing}
-    className={action + (variant === 'topbar' ? ' min-w-11 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : ' bg-blue-600 text-white hover:bg-blue-700')}
+    className={action + (variant === 'topbar'
+      ? (isClassic ? ' min-w-11 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : ' min-w-11 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 rounded-xl shadow-2xs')
+      : ' bg-blue-600 text-white hover:bg-blue-700')}
     title={isInstallable ? 'تثبيت تطبيق مدار' : 'طريقة تثبيت تطبيق مدار'}
     aria-label={installing ? 'جارٍ فتح التثبيت' : isInstallable ? (variant === 'intro' ? 'تثبيت مدار' : 'تثبيت تطبيق مدار') : 'طريقة تثبيت تطبيق مدار'}>
     <Download size={16} aria-hidden="true" className="shrink-0" />
-    <span className={variant === 'topbar' ? 'hidden md:inline' : undefined}>
+    <span className={variant === 'topbar' ? (isClassic ? 'hidden md:inline' : 'hidden 2xl:inline') : undefined}>
       {installing ? 'جارٍ فتح التثبيت…' : isInstallable ? 'تثبيت التطبيق' : 'طريقة التثبيت'}
     </span>
   </button>;

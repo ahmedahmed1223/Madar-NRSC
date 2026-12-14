@@ -7,6 +7,7 @@ import { unreadByChannel } from '../../shared/chat';
 import { RbacService } from '../../services/rbacService';
 import { dataStore } from '../../services/dataStore';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { SimpleMenuEditor } from './SimpleMenuEditor';
@@ -147,6 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   badgeCounts,
 }) => {
   useLiveData([...SIDEBAR_BADGE_COLLECTIONS]);
+  const { isClassic } = useUiStyle();
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const toggleCollapse = controlledToggle || (() => setInternalCollapsed(!internalCollapsed));
 
@@ -405,19 +407,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         type="button"
         onClick={() => handleNavigate(item.id)}
         aria-current={isActive ? 'page' : undefined}
-        className={`nav-item w-full flex items-center gap-2.5 px-2.5 min-h-11 rounded-md text-xs lg:pointer-fine:min-h-9 font-semibold transition-colors relative ${
-          isActive ? 'nav-item-active text-white' : 'text-slate-300 hover:text-white hover:bg-white/5'
+        className={`nav-item w-full flex items-center gap-2.5 px-2.5 min-h-11 ${isClassic ? 'rounded-md' : 'rounded-xl'} text-xs lg:pointer-fine:min-h-9 font-semibold transition-colors relative ${
+          isActive
+            ? (isClassic ? 'nav-item-active text-white' : 'nav-item-active bg-blue-600 text-white shadow-xs')
+            : 'text-slate-300 hover:text-white hover:bg-white/5'
         }`}
         title={isCollapsed ? item.label : undefined}
         aria-label={isCollapsed ? (item.badge ? `${item.label} (${item.badge})` : item.label) : undefined}
       >
-        <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-300' : 'text-slate-400'}`} aria-hidden="true" />
+        <Icon className={`w-4 h-4 shrink-0 ${isActive ? (isClassic ? 'text-blue-300' : 'text-white') : 'text-slate-400'}`} aria-hidden="true" />
         {!isCollapsed && (
           <>
             {/* The count sits right after its label, so the two read as one. */}
             <span className="min-w-0 text-start leading-snug [overflow-wrap:anywhere]">{item.label}</span>
             {item.badge && (
-              <span className={`-ms-1 text-2xs px-1.5 min-w-5 text-center leading-5 rounded-full font-bold shrink-0 tabular-nums ${item.badgeColor || 'bg-slate-800 text-slate-300'}`}>{item.badge}</span>
+              <span className={`-ms-1 text-2xs px-1.5 min-w-5 text-center leading-5 rounded-full font-bold shrink-0 tabular-nums ${item.badgeColor || (!isClassic && isActive ? 'bg-black/20 text-white' : 'bg-slate-800 text-slate-300')}`}>{item.badge}</span>
             )}
           </>
         )}
@@ -514,7 +518,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {shortcutNoticeKey === shortcutKey && <p role="status">تُطبَّق التغييرات الآن، لكن حفظها على هذا الجهاز غير متاح.</p>}
       </div>}
       {/* Navigation List */}
-      <nav className="flex-1 overflow-y-auto overscroll-contain py-2 px-2 space-y-0.5" aria-label="التنقل">
+      <nav className="flex-1 overflow-y-auto overscroll-contain pt-2 pb-4 px-2 space-y-0.5" aria-label="التنقل">
         {editingShortcuts ? <SimpleMenuEditor key={shortcutKey} options={available} defaults={defaultShortcuts}
           initial={shortcutIds} save={saveShortcuts} cancel={closeShortcuts} /> : <>
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
@@ -532,6 +536,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           const open = simpleNavigation || isCollapsed || !folded.has(group.id) || activeSection === group.id;
           const waiting = items.reduce((sum, item) => sum + (item.count || 0), 0);
           const listId = `nav-section-${group.id}`;
+          const workSubgroups = [
+            { label: 'المتابعة والتخطيط', ids: new Set(['work-log', 'work-focus', 'work-calendar', 'my-roster']) },
+            { label: 'التنفيذ والتنسيق', ids: new Set(['tasks', 'personal-tasks', 'cards', 'requests', 'messages']) },
+            { label: 'الملاحظات والتواصل', ids: new Set(['personal-notes', 'announcements']) },
+          ];
+          const categorizedIds = new Set(workSubgroups.flatMap((s) => [...s.ids]));
+          const uncategorized = group.id === 'work' ? items.filter((i) => !categorizedIds.has(i.id)) : [];
           return (
             <div key={group.id} className="pt-2" role="group" aria-label={group.label}>
               {isCollapsed ? (
@@ -544,7 +555,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => toggleSection(group.id)}
                   aria-expanded={open}
                   aria-controls={listId}
-                  className="w-full flex items-center gap-2 px-3 min-h-8 rounded-lg text-2xs font-bold text-slate-400 hover:text-slate-100 hover:bg-white/5"
+                  className="w-full flex items-center gap-2 px-3 min-h-8 rounded-lg text-2xs font-bold tracking-normal text-slate-400 hover:text-slate-100 hover:bg-white/5"
                 >
                   <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-90'}`} aria-hidden="true" />
                   <span className="flex-1 text-start">{group.label}</span>
@@ -555,7 +566,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
               {open && (
                 <div id={listId} className="space-y-0.5 mt-0.5">
-                  {items.map(navButton)}
+                  {group.id === 'work' && !isCollapsed && !simpleNavigation && !isClassic ? (
+                    <>
+                      {workSubgroups.map((sub) => {
+                        const subItems = items.filter((item) => sub.ids.has(item.id));
+                        if (!subItems.length) return null;
+                        return (
+                          <div key={sub.label} className="space-y-0.5">
+                            <p className="px-3 pt-2 pb-0.5 text-3xs font-bold tracking-normal text-slate-400/90">{sub.label}</p>
+                            {subItems.map(navButton)}
+                          </div>
+                        );
+                      })}
+                      {uncategorized.map(navButton)}
+                    </>
+                  ) : items.map(navButton)}
                 </div>
               )}
             </div>
@@ -566,7 +591,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Footer: organisation, build version and live connection state */}
       {!isCollapsed && (
-        <div className="p-3 border-t border-white/5 text-2xs text-slate-400">
+        <div className={`p-3 border-t ${isClassic ? 'border-white/5' : 'border-white/10'} text-2xs tracking-normal text-slate-400`}>
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span>الإصدار: v{__APP_VERSION__}</span>
             <span className={`flex items-center gap-1 ${isOnline ? 'text-emerald-400' : 'text-red-400'}`}>

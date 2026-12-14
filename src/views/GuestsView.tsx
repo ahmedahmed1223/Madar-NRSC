@@ -7,6 +7,9 @@ import { ListEmptyState } from '../components/common/ListEmptyState';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { Avatar } from '../components/common/Avatar';
 import { RbacService } from '../services/rbacService';
+import { useUiStyle } from '../hooks/useUiStyle';
+import { countLabel } from '../shared/arabicPlural';
+import { EP_NOUNS } from '../shared/episodeNouns';
 import React, { useEffect, useState } from 'react';
 import { Plus, Search, Phone, Mail, Edit2, Trash2 } from 'lucide-react';
 import { Guest, User } from '../types';
@@ -26,6 +29,7 @@ interface GuestsViewProps {
   currentUser: User;
   onSaveGuest: (guest: Partial<Guest>) => boolean | Promise<boolean>;
   onDeleteGuest?: (guestId: string) => void;
+  trashLink?: React.ReactNode;
 }
 
 export const GuestsView: React.FC<GuestsViewProps> = ({
@@ -33,7 +37,9 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   currentUser,
   onSaveGuest,
   onDeleteGuest,
+  trashLink,
 }) => {
+  const { isClassic } = useUiStyle();
   const canManage = RbacService.hasPermission(currentUser, 'guests.manage');
   const canSeeEpisode = RbacService.canOpenScreen(currentUser, 'episode-workspace');
   const canSeeBulletins = RbacService.canOpenScreen(currentUser, 'bulletins');
@@ -183,30 +189,48 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className={isClassic ? 'flex flex-col sm:flex-row sm:items-center justify-between gap-4' : 'workspace-heading'}>
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
-            الضيوف
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            دليل الضيوف وسجل الظهور والحجوزات المقبلة المتاحة لك.{zone && <> المواعيد بتوقيت <bdi>{zone}</bdi>.</>}
+          {isClassic ? (
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
+              الضيوف
+            </h1>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                الضيوف
+              </h1>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
+                {countLabel(filteredGuests.length, EP_NOUNS.guest)}
+              </span>
+            </div>
+          )}
+          <p className={isClassic ? 'text-xs sm:text-sm text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>
+            دليل الضيوف وسجل الظهور والحجوزات المقبلة المتاحة لك.{zone && <> المواعيد بتوقيت <bdi dir="ltr" className={isClassic ? '' : 'font-mono font-semibold text-slate-700'}>{zone}</bdi>.</>}
           </p>
         </div>
 
-        {canManage && (
-        <button
-          type="button"
-          onClick={handleOpenAdd}
-          className="flex items-center gap-2 min-h-11 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          إضافة ضيف جديد
-        </button>
-        )}
+        <div className={isClassic ? 'self-start sm:self-auto' : 'flex flex-wrap items-center gap-2 self-start sm:self-auto'}>
+          {!isClassic && trashLink}
+          {canManage && (
+          <button
+            type="button"
+            onClick={handleOpenAdd}
+            className={isClassic
+              ? 'flex items-center gap-2 min-h-11 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold self-start sm:self-auto'
+              : 'inline-flex items-center gap-2 min-h-11 sm:min-h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors'}
+          >
+            <Plus className="w-4 h-4" />
+            إضافة ضيف جديد
+          </button>
+          )}
+        </div>
       </div>
 
       {/* Filter Bar */}
-      <div role="group" aria-label="تصفية دليل الضيوف" className="bg-white p-3 rounded-xl border border-slate-200 grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-end gap-3">
+      <div role="group" aria-label="تصفية دليل الضيوف" className={isClassic
+        ? 'bg-white p-3 rounded-xl border border-slate-200 grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-end gap-3'
+        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-center gap-3'}>
         <div className="relative min-w-0">
           <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -218,17 +242,21 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             placeholder="بحث بالاسم، المؤسسة، أو التخصص..."
             autoComplete="off"
             spellCheck="false"
-            className="w-full min-h-11 pr-10 pl-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500"
+            className={isClassic
+              ? 'w-full min-h-11 pr-10 pl-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500'
+              : 'w-full min-h-11 sm:min-h-10 pr-10 pl-3 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors'}
           />
         </div>
 
-        <div className="grid gap-1 min-w-0">
-          <label htmlFor="guests-specialty-filter" className="text-xs text-slate-700 font-semibold">مجال التخصص</label>
+        <div className={isClassic ? 'grid gap-1 min-w-0' : 'min-w-0'}>
+          <label htmlFor="guests-specialty-filter" className={isClassic ? 'text-xs text-slate-700 font-semibold' : 'sr-only'}>مجال التخصص</label>
           <select
             id="guests-specialty-filter"
             value={selectedSpecialty}
             onChange={(e) => setSelectedSpecialty(e.target.value)}
-            className="w-full min-w-0 min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500"
+            className={isClassic
+              ? 'w-full min-w-0 min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500'
+              : 'w-full min-w-0 min-h-11 sm:min-h-10 ps-3 pe-8 bg-slate-50/60 hover:bg-white focus:bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors'}
           >
             <option value="ALL">جميع المجالات</option>
             {specialties.map((s) => (
@@ -262,9 +290,11 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           return (
           <article
             key={guest.id}
-            className="min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 flex flex-col"
+            className={isClassic
+              ? 'min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 flex flex-col'
+              : 'min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-200/80 hover:shadow-sm transition-all p-4 sm:p-5 flex flex-col'}
           >
-            <div className="space-y-3 flex-1">
+            <div className="space-y-3 flex-1 min-w-0">
               <div className="flex items-start gap-3 min-w-0">
                 <Avatar src={guest.avatarUrl} name={guest.fullName} className="w-14 h-14 shrink-0 rounded-xl ring-2 ring-slate-100" />
                 <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -291,27 +321,36 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                 showPaths={showPaths}
               />}
 
-              {followUp && <div className="space-y-1 pt-2 border-t border-slate-200 text-xs text-slate-700" aria-label="متابعة الظهور">
-                <p className="font-bold">{bookingStatusName(bookingStatusOf(followUp.booking))}{followUp.booking.connectionType ? ` · ${connectionName(followUp.booking.connectionType)}` : ''}</p>
-                <p>مسؤول التواصل {ownerNames.get(followUp.booking.contactOwnerId || '') || 'غير مسند'}</p>
-                <p>{arabicDate(followUp.episode.broadcastDate)} · {followUp.episode.startTime}{zone ? ` · ${zone}` : ''}</p>
-                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(followUp.episode.id)}`)} className="min-h-11 font-semibold text-blue-700 hover:underline break-words">{followUp.episode.title}</button>
+              {followUp && <div className={isClassic
+                ? 'space-y-1 pt-2 border-t border-slate-200 text-xs text-slate-700'
+                : 'rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 space-y-1 text-xs text-slate-700 min-w-0'} aria-label="متابعة الظهور">
+                <p className="font-bold text-slate-900">
+                  {!isClassic && <span className="inline-block size-2 rounded-full bg-emerald-500 me-1.5" aria-hidden="true" />}
+                  {bookingStatusName(bookingStatusOf(followUp.booking))}{followUp.booking.connectionType ? ` · ${connectionName(followUp.booking.connectionType)}` : ''}
+                </p>
+                <p className="text-slate-600">مسؤول التواصل {ownerNames.get(followUp.booking.contactOwnerId || '') || 'غير مسند'}</p>
+                <p className="text-slate-700">
+                  {arabicDate(followUp.episode.broadcastDate)} · <span dir="ltr" className={isClassic ? '' : 'font-mono tabular-nums'}>{followUp.episode.startTime}</span>{zone ? <> · <bdi dir="ltr">{zone}</bdi></> : ''}
+                </p>
+                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(followUp.episode.id)}`)} className={isClassic ? 'min-h-11 font-semibold text-blue-700 hover:underline break-words' : 'min-h-11 sm:min-h-0 text-start font-semibold text-blue-700 hover:underline break-words'}>{followUp.episode.title}</button>
               </div>}
               {/* Contact Info */}
               {canManage && (guest.phone || guest.email || guest.notes) && (
-              <div className="text-xs text-slate-700 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
+              <div className={isClassic
+                ? 'text-xs text-slate-700 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200'
+                : 'text-xs text-slate-700 bg-slate-50/70 px-3 py-2 rounded-xl border border-slate-200/80 space-y-0.5 min-w-0'}>
                 {guest.phone && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
                     <a href={`tel:${guest.phone.replace(/[^\d+]/g, '')}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline min-w-0" aria-label={`اتصال بـ ${guest.fullName}: ${guest.phone}`}>
                       <Phone className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />
-                      <span dir="ltr" className="min-w-0 tabular-nums [overflow-wrap:anywhere]">{guest.phone}</span>
+                      <span dir="ltr" className={isClassic ? 'min-w-0 tabular-nums [overflow-wrap:anywhere]' : 'min-w-0 font-mono tabular-nums [overflow-wrap:anywhere]'}>{guest.phone}</span>
                     </a>
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard?.writeText(guest.phone).catch(() => {});
                       }}
-                      className="shrink-0 px-2 py-1 rounded-md text-2xs font-bold text-blue-700 hover:bg-blue-50"
+                      className="shrink-0 min-h-11 sm:min-h-0 px-2 py-1 rounded-md text-2xs font-bold text-blue-700 hover:bg-blue-50"
                       aria-label={`نسخ رقم هاتف ${guest.fullName}`}
                     >
                       نسخ
@@ -319,9 +358,9 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                   </div>
                 )}
                 {guest.email && (
-                  <a href={`mailto:${guest.email}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline" title={guest.email}>
+                  <a href={`mailto:${guest.email}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline min-w-0" title={guest.email}>
                     <Mail className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />
-                    <span dir="ltr" className="min-w-0 [overflow-wrap:anywhere]">{guest.email}</span>
+                    <span dir="ltr" className={isClassic ? 'min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 font-mono [overflow-wrap:anywhere]'}>{guest.email}</span>
                   </a>
                 )}
                 {guest.notes && (
@@ -333,44 +372,92 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
               )}
             </div>
 
-            <div className="pt-4 border-t border-slate-100 mt-4 space-y-1.5 text-xs text-slate-500">
-              <span>عدد مرات الظهور: <strong className="text-slate-800 font-mono">{guestSummary?.totalAppearances ?? '—'}</strong></span>
-              {!guestSummary && (
-                <p role="status" className="text-2xs text-slate-500">
-                  {episodeSummaryState.status === 'loading'
-                    ? 'جارٍ تحميل العدد الدقيق...'
-                    : episodeSummaryState.status === 'error'
-                      ? 'تعذر تحميل العدد الدقيق.'
-                      : 'عدد الظهور غير متاح لحسابك.'}
-                </p>
-              )}
-            </div>
-            {canManage && (
-              <div className="flex items-center gap-1 border-t border-slate-100 mt-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenEdit(guest)}
-                  className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-                  aria-label={`تعديل بيانات الضيف: ${guest.fullName}`}
-                  title="تعديل بيانات الضيف"
-                >
-                  <Edit2 className="w-4 h-4" aria-hidden />
-                </button>
+            {isClassic ? (
+              <>
+                <div className="pt-4 border-t border-slate-100 mt-4 space-y-1.5 text-xs text-slate-500">
+                  <span>عدد مرات الظهور: <strong className="text-slate-800 font-mono">{guestSummary?.totalAppearances ?? '—'}</strong></span>
+                  {!guestSummary && (
+                    <p role="status" className="text-2xs text-slate-500">
+                      {episodeSummaryState.status === 'loading'
+                        ? 'جارٍ تحميل العدد الدقيق...'
+                        : episodeSummaryState.status === 'error'
+                          ? 'تعذر تحميل العدد الدقيق.'
+                          : 'عدد الظهور غير متاح لحسابك.'}
+                    </p>
+                  )}
+                </div>
+                {canManage && (
+                  <div className="flex items-center gap-1 border-t border-slate-100 mt-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEdit(guest)}
+                      className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                      aria-label={`تعديل بيانات الضيف: ${guest.fullName}`}
+                      title="تعديل بيانات الضيف"
+                    >
+                      <Edit2 className="w-4 h-4" aria-hidden />
+                    </button>
 
-                {onDeleteGuest && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if ((await confirmDialog(`هل أنت متأكد من حذف الضيف: "${guest.fullName}"؟`))) {
-                        onDeleteGuest(guest.id);
-                      }
-                    }}
-                    className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
-                    aria-label={`حذف الضيف: ${guest.fullName}`}
-                    title="حذف الضيف من الأرشيف"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden />
-                  </button>
+                    {onDeleteGuest && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if ((await confirmDialog(`هل أنت متأكد من حذف الضيف: "${guest.fullName}"؟`))) {
+                            onDeleteGuest(guest.id);
+                          }
+                        }}
+                        className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                        aria-label={`حذف الضيف: ${guest.fullName}`}
+                        title="حذف الضيف من الأرشيف"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="pt-3 mt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 min-w-0">
+                <div className="space-y-0.5 min-w-0">
+                  <span>عدد مرات الظهور: <strong className="text-slate-900 font-mono tabular-nums">{guestSummary?.totalAppearances ?? '—'}</strong></span>
+                  {!guestSummary && (
+                    <p role="status" className="text-2xs text-slate-500">
+                      {episodeSummaryState.status === 'loading'
+                        ? 'جارٍ تحميل العدد الدقيق...'
+                        : episodeSummaryState.status === 'error'
+                          ? 'تعذر تحميل العدد الدقيق.'
+                          : 'عدد الظهور غير متاح لحسابك.'}
+                    </p>
+                  )}
+                </div>
+                {canManage && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEdit(guest)}
+                      className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                      aria-label={`تعديل بيانات الضيف: ${guest.fullName}`}
+                      title="تعديل بيانات الضيف"
+                    >
+                      <Edit2 className="w-4 h-4" aria-hidden />
+                    </button>
+
+                    {onDeleteGuest && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if ((await confirmDialog(`هل أنت متأكد من حذف الضيف: "${guest.fullName}"؟`))) {
+                            onDeleteGuest(guest.id);
+                          }
+                        }}
+                        className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                        aria-label={`حذف الضيف: ${guest.fullName}`}
+                        title="حذف الضيف من الأرشيف"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}

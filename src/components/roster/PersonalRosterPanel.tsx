@@ -50,11 +50,13 @@ export function PersonalRosterPanel({ calendar, zone, result, retry, embedded }:
     .format(new Date(result.fetchedAt));
   const Title = embedded ? 'h2' : 'h1';
   return <section className="grid min-w-0 gap-4" aria-labelledby={titleId}>
-    <header>
-      <Title id={titleId} className="text-xl font-bold">جدول دوامي</Title>
-      <p className="mt-2 text-sm text-slate-600">وردياتي ومواعيدها حسب توقيت المحطة</p>
+    <header className="workspace-heading">
+      <div>
+        <Title id={titleId} className="text-xl font-bold text-slate-900">جدول دوامي</Title>
+        <p className="mt-1 text-xs text-slate-600">وردياتي ومواعيدها حسب توقيت المحطة</p>
+      </div>
     </header>
-    <div className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white">
+    <div className="grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
       <div className="grid gap-3 p-4 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
         <FilterTabs<Period> tabs={tabs} label="فترة جدول دوامي" active={period} onChange={setPeriod} />
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="التنقل بين فترات الدوام">
@@ -63,9 +65,9 @@ export function PersonalRosterPanel({ calendar, zone, result, retry, embedded }:
           <button type="button" className={button} aria-label="الفترة التالية" onClick={() => move(1)}><ChevronLeft size={17} aria-hidden="true" /></button>
         </div>
       </div>
-      <p className="px-4 text-sm font-bold" aria-live="polite"><CalendarRange {...range} /></p>
+      <p className="px-4 text-sm font-bold text-slate-800" aria-live="polite"><CalendarRange {...range} /></p>
       {result?.cached && savedAt && <p role="status" className="flex items-start gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-        <CloudDownload size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <CloudDownload size={16} className="mt-0.5 shrink-0 text-blue-700" aria-hidden="true" />
         <span>نسخة على الجهاز · آخر تحديث للجدول <time dateTime={result.fetchedAt}>{savedAt}</time></span>
       </p>}
       {missing.length > 0 && <div role="status" className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
@@ -77,24 +79,24 @@ export function PersonalRosterPanel({ calendar, zone, result, retry, embedded }:
         : result.error ? <div className="grid justify-items-start gap-2 border-t border-slate-200 px-4 py-5">
           <p role="alert" className="text-sm text-rose-700">{result.error}</p>
           {retry && <button type="button" className={button} onClick={retry}>إعادة المحاولة</button>}
-        </div> : shifts.length ? <ul aria-label="وردياتي" className="divide-y divide-slate-200 border-t border-slate-200">
-        {shifts.map(shift => <li key={shift.id} className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+        </div> : shifts.length ? <ul aria-label="وردياتي" className="divide-y divide-slate-200/80 border-t border-slate-200/80">
+        {shifts.map(shift => <li key={shift.id} className={`grid min-w-0 gap-2 px-4 py-3.5 transition-colors sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center ${shift.date === today ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}`}>
           <div className="min-w-0">
-            <p className="flex flex-wrap items-center gap-2 break-words font-bold">
+            <p className="flex flex-wrap items-center gap-2 break-words font-bold text-slate-900">
               <span>{shift.label}{shift.isLead && ' · مسؤول الوردية'}</span>
-              {shift.date === today && <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700">اليوم</span>}
+              {shift.date === today && <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-2xs font-bold text-blue-800">اليوم</span>}
             </p>
-            <p className="break-words text-xs text-slate-600">{[shift.departmentLabel, shift.stationLabel].filter(Boolean).join(' · ')}</p>
+            <p className="mt-0.5 break-words text-xs text-slate-600">{[shift.departmentLabel, shift.stationLabel].filter(Boolean).join(' · ')}</p>
           </div>
-          <div className="flex flex-wrap items-baseline gap-2 text-sm">
-            <time dateTime={shift.date}>{arabicDate(shift.date)}</time>
+          <div className="flex flex-wrap items-baseline gap-2.5 text-sm text-slate-700">
+            <time dateTime={shift.date} className="font-semibold">{arabicDate(shift.date)}</time>
             {shift.start && shift.end && <>
-              <bdi className="font-mono tabular-nums">{shift.start} – {shift.end}</bdi>
+              <bdi dir="ltr" className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-slate-800">{shift.start} – {shift.end}</bdi>
               {shift.end < shift.start && <span className="text-xs text-slate-600">حتى اليوم التالي</span>}
             </>}
           </div>
         </li>)}
-      </ul> : !missing.length && <p role="status" className="border-t border-slate-200 px-4 py-5 text-sm text-slate-700">
+      </ul> : !missing.length && <p role="status" className="border-t border-slate-200 px-4 py-6 text-center text-sm font-semibold text-slate-600">
         لا توجد ورديات مجدولة لك في هذه الفترة.
       </p>}
     </div>

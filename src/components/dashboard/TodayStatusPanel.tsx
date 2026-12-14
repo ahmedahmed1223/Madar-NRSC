@@ -170,22 +170,22 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
 
       <div className="grid min-w-0 items-start gap-3 @3xl/today:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         {/* Tonight on air */}
-        <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-          <h3 id="today-air" tabIndex={-1} className="scroll-mt-20 text-sm font-bold text-slate-900 mb-1">نشرات وحلقات اليوم</h3>
+        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs">
+          <h3 id="today-air" tabIndex={-1} className="scroll-mt-20 text-sm font-bold text-slate-900 mb-1.5">نشرات وحلقات اليوم</h3>
           {air.length === 0 ? (
             <p className="text-xs text-slate-600 py-2">لا نشرات ولا حلقات مجدولة لبقية اليوم.</p>
           ) : (
             <ul className="divide-y divide-slate-100">
               {airShown.map((row) => (
                 <li key={`${row.kind}:${row.id}`}>
-                  <button type="button" onClick={row.open} className="print-text flex min-h-11 w-full flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md px-1 py-2 text-start hover:bg-slate-50">
+                  <button type="button" onClick={row.open} className="print-text flex min-h-11 w-full flex-wrap items-baseline gap-x-2 gap-y-1 rounded-xl px-1.5 py-2 text-start hover:bg-slate-50">
                     <span className="font-mono text-xs font-bold text-slate-900 tabular-nums w-11 shrink-0" dir="ltr">{row.time || '—'}</span>
                     <span className="min-w-0 flex-[1_1_10rem] text-xs font-semibold text-slate-800 [overflow-wrap:anywhere]">
                       <span className="text-2xs text-slate-500 font-normal">{row.kind === 'bulletin' ? 'نشرة' : 'حلقة'} · </span>
                       {row.title}
                     </span>
                     {row.chips.map((c) => (
-                      <span key={c.text} className={`text-2xs font-bold rounded px-1.5 py-0.5 ${CHIP[c.tone]}`}>{c.text}</span>
+                      <span key={c.text} className={`text-2xs font-bold rounded-full px-2 py-0.5 ${CHIP[c.tone]}`}>{c.text}</span>
                     ))}
                   </button>
                 </li>
@@ -200,8 +200,8 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
         </div>
 
         {/* Cards waiting on my decision */}
-        <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
             <h3 id="today-decide" tabIndex={-1} className="scroll-mt-20 text-sm font-bold text-slate-900">يحتاج قراري</h3>
             <button type="button" onClick={() => onNavigate('cards')} className="no-print min-h-11 text-2xs font-bold text-blue-700 hover:underline">التكليفات</button>
           </div>
@@ -219,7 +219,7 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
       </div>
 
       {strip.length > 0 && (
-        <div className="@container/stations rounded-xl border border-slate-200 bg-white">
+        <div className="@container/stations rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
           <div className="px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
             <h3 id="today-stations" tabIndex={-1} className="scroll-mt-20 text-sm font-bold text-slate-900">{strip.length > 1 ? 'المحطات' : `محطة ${stationName(stations, strip[0].stationId)}`}</h3>
             <span className="text-2xs text-slate-500">مفتوحة ومتأخرة ومتعطلة: الآن · المنجز: مهام اليوم</span>

@@ -8,11 +8,13 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
+import { useUiStyle } from '../../hooks/useUiStyle';
 
 const checkStatus = () => apiFetch<{ data: AppUpdateStatus }>('/api/v1/updates', { cache: 'no-store' });
 const button = 'min-h-11 inline-flex items-center gap-2 px-3 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-800 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-blue-600';
 
 export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
+  const { isClassic } = useUiStyle();
   const localVersion = __APP_VERSION__;
   const [status, setStatus] = useState<AppUpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,14 +70,33 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
     setStatus((current) => current ? { ...current, requestedVersion: newer.version } : current);
   });
 
+  const btnCls = isClassic
+    ? button
+    : 'min-h-11 inline-flex items-center gap-2 px-3.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-800 shadow-2xs hover:bg-slate-50 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-blue-600';
+
   return (
-    <section aria-label="تحديثات مدار" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+    <section aria-label="تحديثات مدار" className={isClassic
+      ? 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3'
+      : 'rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs space-y-3'}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-bold text-slate-900">تحديثات مدار</h2>
-          <p className="text-sm text-slate-600">إصدار الواجهة <b dir="ltr">v{localVersion}</b>{status && <> · إصدار الخادم <b dir="ltr">v{status.deployedVersion}</b></>}</p>
+          <p className="text-sm text-slate-600 mt-1">
+            إصدار الواجهة{' '}
+            <b dir="ltr" className={isClassic ? undefined : 'ms-1 inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-bold text-slate-900 tabular-nums'}>
+              v{localVersion}
+            </b>
+            {status && (
+              <>
+                {' '}· إصدار الخادم{' '}
+                <b dir="ltr" className={isClassic ? undefined : 'ms-1 inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-bold text-slate-900 tabular-nums'}>
+                  v{status.deployedVersion}
+                </b>
+              </>
+            )}
+          </p>
         </div>
-        <button type="button" className={button} disabled={busy} onClick={() => void run(async () => { await verifiedStatus(); })}>
+        <button type="button" className={btnCls} disabled={busy} onClick={() => void run(async () => { await verifiedStatus(); })}>
           <RefreshCw size={16} aria-hidden="true" /> {busy ? 'جارٍ التحقق…' : 'فحص الإصدارات'}
         </button>
       </div>
@@ -96,13 +117,13 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
       </div>}
       {canManage && status?.backupRequired && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
         <p>يتطلب النشر نسخة كاملة تحقّق الخادم من تسليمها إلى الوجهة الخارجية خلال آخر 24 ساعة.</p>
-        {backupAccess && <button type="button" className={button} onClick={() => navigateTo.emit('/database')}>فتح النسخ والاستعادة</button>}
+        {backupAccess && <button type="button" className={btnCls} onClick={() => navigateTo.emit('/database')}>فتح النسخ والاستعادة</button>}
       </div>}
       <div className="flex flex-wrap items-center gap-2">
-        {canReload && <button type="button" className={button} disabled={busy || status?.broadcastActive} onClick={() => void applyBrowser()}>
+        {canReload && <button type="button" className={btnCls} disabled={busy || status?.broadcastActive} onClick={() => void applyBrowser()}>
           <Download size={16} aria-hidden="true" /> تحميل الواجهة الجديدة
         </button>}
-        {canManage && newer && status?.deployment && <button type="button" className={button} disabled={busy || status.broadcastActive || !!requested || status.backupRequired} onClick={() => void deploy()}>طلب نشر الإصدار على الخادم</button>}
+        {canManage && newer && status?.deployment && <button type="button" className={btnCls} disabled={busy || status.broadcastActive || !!requested || status.backupRequired} onClick={() => void deploy()}>طلب نشر الإصدار على الخادم</button>}
         {newer && <a href={newer.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center px-2 text-sm font-bold text-blue-700 hover:underline">ملاحظات الإصدار على GitHub</a>}
       </div>
     </section>

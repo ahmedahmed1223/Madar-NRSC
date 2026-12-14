@@ -10,12 +10,13 @@ import { notify } from '../services/notify';
 import React, { useEffect, useState } from 'react';
 import { CollectionPager } from '../components/common/CollectionPager';
 import { dataStore } from '../services/dataStore';
-import { CalendarClock, ChevronLeft, ChevronRight, Plus, Trash2, Edit2, X } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, Plus, Search, Trash2, Edit2, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { FormPage } from '../components/common/FormPage';
 import { moveInArray, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
 import { addDaysIso, localDateString } from '../shared/dates';
@@ -41,6 +42,7 @@ import {
 } from '../shared/bulletins';
 
 interface Props {
+  trashLink?: React.ReactNode;
   currentUser: User;
   onOpenBulletin: (id: string, edit?: boolean) => void;
 }
@@ -79,7 +81,8 @@ const STATUS_TONE: Record<string, string> = {
   DONE: 'bg-emerald-50 text-emerald-700',
 };
 
-export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) => {
+export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenBulletin }) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['bulletins', 'bulletinStories', 'bulletinFormats', 'onAir', 'settings', 'roles', 'users']);
   const settings = apiService.getSettings();
   const canManage = RbacService.hasPermission(currentUser, 'bulletins.manage');
@@ -257,32 +260,46 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
     <div className="space-y-5" data-testid="bulletins-view">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 flex items-center gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
             النشرات
           </h1>
-          <p className="mt-1 text-sm text-slate-700">خطّط للنشرات من الجدول والقوالب، ورتّب القصص في الرانداون وتابع اعتمادها قبل البث.</p>
+          <p className="mt-1 text-xs sm:text-sm text-slate-600">خطّط للنشرات من الجدول والقوالب، ورتّب القصص في الرانداون وتابع اعتمادها قبل البث.</p>
         </div>
-        {(canManage || canImport) && tab === 'DAY' && (
-          <div className="flex flex-wrap gap-2">
-            {canImport && <button type="button" onClick={() => setImporting(true)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold">
-              استيراد من Excel
-            </button>}
-            {canManage && <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
-              <Plus className="w-4 h-4" /> نشرة جديدة
-            </button>}
-          </div>
-        )}
-        {tab === 'FORMATS' && (
-          <div className="flex flex-wrap gap-2">
-            {RbacService.hasPermission(currentUser, 'system.settings') && <button type="button" onClick={() => navigateTo.emit('/settings/bulletins')}
-              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
-              إدارة أنواع النشرات
-            </button>}
-          {canManage && <button type="button" onClick={() => editFormat()} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
-            <Plus className="w-4 h-4" /> قالب جديد
-          </button>}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {!isClassic && trashLink}
+          {(canManage || canImport) && tab === 'DAY' && (
+            <>
+              {canImport && <button type="button" onClick={() => setImporting(true)}
+                className={isClassic
+                  ? 'min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold'
+                  : 'min-h-11 sm:min-h-10 rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 whitespace-nowrap'}>
+                استيراد من Excel
+              </button>}
+              {canManage && <button type="button" onClick={openNew}
+                className={isClassic
+                  ? 'flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto'
+                  : 'inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors whitespace-nowrap'}>
+                <Plus className="w-4 h-4" /> نشرة جديدة
+              </button>}
+            </>
+          )}
+          {tab === 'FORMATS' && (
+            <>
+              {RbacService.hasPermission(currentUser, 'system.settings') && <button type="button" onClick={() => navigateTo.emit('/settings/bulletins')}
+                className={isClassic
+                  ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50'
+                  : 'min-h-11 sm:min-h-10 rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 whitespace-nowrap'}>
+                إدارة أنواع النشرات
+              </button>}
+              {canManage && <button type="button" onClick={() => editFormat()}
+                className={isClassic
+                  ? 'flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto'
+                  : 'inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors whitespace-nowrap'}>
+                <Plus className="w-4 h-4" /> قالب جديد
+              </button>}
+            </>
+          )}
+        </div>
       </div>
 
       <BulletinWorkspaceTabs selected={tab} onChange={setTab} />
@@ -299,43 +316,88 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
         onShowSchedule={() => setTab('DAY')} onCreate={canManage ? openNew : undefined} />}
       {tab === 'DAY' && (
         <>
-          <div role="group" aria-label="تاريخ عرض النشرات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
-            <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50">
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <span aria-live="polite" className="text-sm font-bold text-slate-800 text-center sm:min-w-32">{dayLabel(date)}</span>
-            <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50">
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="col-span-full flex flex-wrap items-center gap-2">
-              <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="flex-1 min-w-0 min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
-              {date !== localDateString() && (
-                <button type="button" onClick={() => setDate(localDateString())} className="min-h-11 sm:min-h-9 px-2 text-sm font-semibold text-blue-700 hover:underline">
-                  العودة لليوم
+          {isClassic ? (
+            <>
+              <div role="group" aria-label="تاريخ عرض النشرات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
+                <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50">
+                  <ChevronRight className="w-4 h-4" />
                 </button>
-              )}
-            </div>
-          </div>
+                <span aria-live="polite" className="text-sm font-bold text-slate-800 text-center sm:min-w-32">{dayLabel(date)}</span>
+                <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50">
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <div className="col-span-full flex flex-wrap items-center gap-2">
+                  <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="flex-1 min-w-0 min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
+                  {date !== localDateString() && (
+                    <button type="button" onClick={() => setDate(localDateString())} className="min-h-11 sm:min-h-9 px-2 text-sm font-semibold text-blue-700 hover:underline">
+                      العودة لليوم
+                    </button>
+                  )}
+                </div>
+              </div>
 
-          <div role="group" aria-label="تصفية نشرات اليوم" className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,0.5fr)_auto] sm:items-end">
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
-              البحث في النشرات
-              <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="اسم النشرة أو المحرر أو المقدم"
-                className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-600" />
-            </label>
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
-              حالة النشرة
-              <select value={status} onChange={event => setStatus(event.target.value as BulletinStatus | '')}
-                className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900">
-                <option value="">كل الحالات</option>
-                {BULLETIN_STATUSES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            {dayFiltered && <button type="button" onClick={() => { setQuery(''); setStatus(''); }}
-              className="min-h-11 justify-self-start rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">مسح التصفية</button>}
-          </div>
+              <div role="group" aria-label="تصفية نشرات اليوم" className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,0.5fr)_auto] sm:items-end">
+                <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+                  البحث في النشرات
+                  <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="اسم النشرة أو المحرر أو المقدم"
+                    className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-600" />
+                </label>
+                <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+                  حالة النشرة
+                  <select value={status} onChange={event => setStatus(event.target.value as BulletinStatus | '')}
+                    className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900">
+                    <option value="">كل الحالات</option>
+                    {BULLETIN_STATUSES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+                {dayFiltered && <button type="button" onClick={() => { setQuery(''); setStatus(''); }}
+                  className="min-h-11 justify-self-start rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">مسح التصفية</button>}
+              </div>
+            </>
+          ) : (
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs flex min-w-0 max-w-full flex-wrap items-center gap-3">
+              <div role="group" aria-label="تاريخ عرض النشرات" className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                <div className="inline-flex max-w-full items-center gap-1 rounded-xl border border-slate-200 bg-slate-50/70 p-1">
+                  <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <span aria-live="polite" className="text-xs sm:text-sm font-bold text-slate-900 text-center px-2 whitespace-nowrap">{dayLabel(date)}</span>
+                  <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+                <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)}
+                  className="min-h-11 sm:min-h-10 min-w-0 max-w-full px-3 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold bg-slate-50/70 text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
+                {date !== localDateString() && (
+                  <button type="button" onClick={() => setDate(localDateString())}
+                    className="min-h-11 sm:min-h-10 px-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs font-bold text-blue-700 hover:bg-blue-100 whitespace-nowrap">
+                    العودة لليوم
+                  </button>
+                )}
+              </div>
+
+              <div role="group" aria-label="تصفية نشرات اليوم" className="flex min-w-0 max-w-full flex-[1_1_14rem] flex-wrap items-center gap-2">
+                <label className="relative min-w-0 max-w-full flex-[1_1_11rem]">
+                  <span className="sr-only">البحث في النشرات</span>
+                  <Search size={15} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                  <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="ابحث باسم النشرة أو المحرر أو المقدم..."
+                    className="min-h-11 sm:min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 ps-9 pe-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
+                </label>
+                <label className="min-w-0 max-w-full">
+                  <span className="sr-only">حالة النشرة</span>
+                  <select value={status} onChange={event => setStatus(event.target.value as BulletinStatus | '')}
+                    className="min-h-11 sm:min-h-10 min-w-36 max-w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-xs sm:text-sm font-semibold text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500">
+                    <option value="">كل الحالات</option>
+                    {BULLETIN_STATUSES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+                {dayFiltered && <button type="button" onClick={() => { setQuery(''); setStatus(''); }}
+                  className="min-h-11 sm:min-h-10 rounded-xl px-3 text-xs font-bold text-blue-700 hover:bg-blue-50 whitespace-nowrap">مسح التصفية</button>}
+              </div>
+            </div>
+          )}
           {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات {dayLabel(date)}…</p>}
-          {dayFailed && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3">
+          {dayFailed && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3">
             <p role="status" className="text-sm text-amber-900">تعذّر تحديث نشرات التاريخ المحدد. تظهر البيانات المتاحة على الجهاز.</p>
             <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-white"
               onClick={() => setAttempt(value => value + 1)}>إعادة المحاولة</button>
@@ -345,14 +407,14 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           </p>}
 
           {canManage && !dayFiltered && !dayLoading && !dayFailed && missing.length > 0 && (
-            <section aria-label="نشرات مجدولة" className="p-3 rounded-2xl border border-amber-200 bg-amber-50/60 space-y-2">
+            <section aria-label="نشرات مجدولة" className="p-3.5 rounded-2xl border border-amber-200/90 bg-amber-50/60 shadow-2xs space-y-2">
               <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
                 <CalendarClock className="w-4 h-4" /> نشرات مجدولة لهذا اليوم لم تُنشأ بعد ({missing.length})
               </p>
               <div className="flex flex-wrap gap-2">
                 {missing.map((f) => (
-                  <button key={f.id} type="button" onClick={() => createScheduled(f)} className="min-h-11 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100">
-                    + {f.name} ({f.startTime})
+                  <button key={f.id} type="button" onClick={() => createScheduled(f)} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100">
+                    + {f.name} (<bdi dir="ltr" className="font-mono tabular-nums">{f.startTime}</bdi>)
                   </button>
                 ))}
               </div>
@@ -360,7 +422,9 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           )}
 
           {visibleBulletins.length === 0 ? (!dayLoading && !dayFailed && (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-700">
+            <div className={isClassic
+              ? 'rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-700'
+              : 'rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600 shadow-2xs'}>
               {dayFiltered
                 ? (hasMoreForDate ? 'لا نتائج مطابقة ضمن النشرات المحمّلة. حمّل المزيد أو عدّل التصفية.' : 'لا نشرات تطابق البحث والحالة المحددة.')
                 : `لا نشرات في ${dayLabel(date)}.${canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}`}
@@ -376,32 +440,52 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                 const isLive = onAirIds.has(b.id);
                 const status = statusOf(b);
                 const delta = timingDelta(timing.overUnder);
+                const pct = live.length ? (approved / live.length) * 100 : 0;
                 return (
-                  <article key={b.id} className="min-w-0 rounded-xl border border-slate-200 bg-white">
+                  <article key={b.id} className={isClassic
+                    ? 'min-w-0 rounded-xl border border-slate-200 bg-white'
+                    : `min-w-0 flex flex-col rounded-2xl border bg-white shadow-2xs transition-all hover:shadow-sm ${status === 'ON_AIR' ? 'border-red-300/90 ring-1 ring-red-200/60' : 'border-slate-200/90 hover:border-blue-300/80'}`}>
                   <button
                     type="button"
                     onClick={() => openRundown(b.id)}
                     aria-label={`فتح ${b.title}`}
-                    className="print-text w-full rounded-xl p-4 text-start hover:bg-slate-50 space-y-3"
+                    className={isClassic
+                      ? 'print-text w-full rounded-xl p-4 text-start hover:bg-slate-50 space-y-3'
+                      : 'print-text w-full rounded-2xl p-4 sm:p-5 text-start hover:bg-slate-50/60 transition-colors space-y-3.5'}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-lg font-bold tabular-nums text-slate-800" dir="ltr">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <bdi className={isClassic ? 'text-lg font-bold tabular-nums text-slate-800' : 'font-mono text-xl font-bold tabular-nums text-slate-900'} dir="ltr">
                             {b.startTime}
-                          </span>
-                          <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{bulletinKindName(b.kind, settings)}</span>
+                          </bdi>
+                          <span className={isClassic
+                            ? 'text-2xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700'
+                            : 'text-2xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60'}>{bulletinKindName(b.kind, settings)}</span>
                         </div>
-                        <h3 className="mt-1 text-sm font-bold leading-snug text-slate-900 [overflow-wrap:anywhere]" title={b.title}>{b.title}</h3>
+                        <h3 className={isClassic
+                          ? 'mt-1 text-sm font-bold leading-snug text-slate-900 [overflow-wrap:anywhere]'
+                          : 'mt-1.5 text-base font-bold leading-snug text-slate-900 [overflow-wrap:anywhere]'} title={b.title}>{b.title}</h3>
                       </div>
-                      <span className={`text-2xs font-bold px-2 py-0.5 rounded-full shrink-0 ${STATUS_TONE[status]}`}>
+                      <span className={`text-2xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${STATUS_TONE[status]}`}>
                         {status === 'ON_AIR' ? 'على الهواء' : status === 'DONE' ? 'أُذيعت' : 'قيد الإعداد'}
                       </span>
                     </div>
-                    <div className="text-2xs text-slate-500 space-y-0.5">
-                      <p>المحرر: <strong className="text-slate-700">{b.editorName || '—'}</strong></p>
-                      <p>التقديم: <strong className="text-slate-700">{b.anchors.join('، ') || '—'}</strong></p>
-                    </div>
+                    {isClassic ? (
+                      <div className="text-2xs text-slate-500 space-y-0.5">
+                        <p>المحرر: <strong className="text-slate-700">{b.editorName || '—'}</strong></p>
+                        <p>التقديم: <strong className="text-slate-700">{b.anchors.join('، ') || '—'}</strong></p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5 text-2xs text-slate-600">
+                        <span className="rounded-lg border border-slate-200/70 bg-slate-50/80 px-2.5 py-1">
+                          المحرر: <strong className="text-slate-800">{b.editorName || '—'}</strong>
+                        </span>
+                        <span className="rounded-lg border border-slate-200/70 bg-slate-50/80 px-2.5 py-1">
+                          التقديم: <strong className="text-slate-800">{b.anchors.join('، ') || '—'}</strong>
+                        </span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2 text-2xs">
                       <span className="font-bold text-slate-700">{countLabel(live.length, { ...AR.story, zero: 'لا قصص' })}</span>
                       <span className="text-emerald-700 font-bold">{approved} معتمدة</span>
@@ -410,18 +494,20 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                         className={`font-bold ms-auto ${delta.state === 'OVER' ? 'text-rose-700' : delta.state === 'SHORT' ? 'text-amber-700' : 'text-emerald-700'}`}
                         title={`مجموع زمن القصص مقارنة بمدة النشرة المخططة (${mmss(timing.planned)})`}
                       >
-                        {delta.text}
+                        <bdi>{delta.text}</bdi>
                       </span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
-                      <div className="h-full bg-emerald-500" style={{ width: `${live.length ? (approved / live.length) * 100 : 0}%` }} />
+                    <div className={isClassic ? 'h-1.5 rounded-full bg-slate-100 overflow-hidden' : 'h-2 rounded-full bg-slate-100 overflow-hidden'} aria-hidden>
+                      <div className={`h-full transition-all ${isClassic ? 'bg-emerald-500' : approved === live.length && live.length > 0 ? 'bg-emerald-600' : 'bg-blue-600'}`} style={{ width: `${pct}%` }} />
                     </div>
                   </button>
-                  {!isLive && (canManage || b.editorId === currentUser.id) && <div className="flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2">
-                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+                  {!isLive && (canManage || b.editorId === currentUser.id) && <div className={isClassic
+                    ? 'flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2'
+                    : 'mt-auto flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/40 px-4 py-2 rounded-b-2xl'}>
+                    <button type="button" className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm font-semibold text-blue-700 hover:bg-blue-50"
                       onClick={() => openRundown(b.id, true)}><Edit2 size={15} aria-hidden="true" /> تعديل النشرة</button>
                     {canManage && <button type="button" disabled={deleting !== null}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                       onClick={async () => {
                         if (!(await confirmDialog(`نقل «${b.title}» إلى السلة؟`))) return;
                         setDeleting(b.id);
@@ -446,23 +532,25 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
 
       {tab === 'FORMATS' && (
         <div className="space-y-3">
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             القالب يحدد بنية النشرة (القصص الثابتة ومددها). حدد أيام البث ليظهر كنشرة مجدولة يُنشئها الديسك بضغطة، أو فعّل «الإنشاء التلقائي» ليُنشئها النظام كل يوم.
           </p>
           {formats.length === 0 && <div className="bg-white p-10 text-center rounded-2xl border border-dashed border-slate-300 text-xs text-slate-500">لا قوالب بعد.</div>}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
             {formats.map((f) => (
-              <article key={f.id} className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2">
+              <article key={f.id} className={isClassic
+                ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-2'
+                : 'bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5'}>
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-800">{f.name}</h3>
-                    <p className="text-2xs text-slate-500">
-                      {bulletinKindName(f.kind, settings)} · <span dir="ltr">{f.startTime}</span> · {countLabel(Math.round(f.plannedSeconds / 60), AR.minute)} · {countLabel(f.stories.length, { ...AR.story, zero: 'لا قصص' })}
+                    <h3 className="text-sm font-bold text-slate-900">{f.name}</h3>
+                    <p className="text-2xs text-slate-600 mt-0.5">
+                      {bulletinKindName(f.kind, settings)} · <bdi dir="ltr" className="font-mono tabular-nums">{f.startTime}</bdi> · {countLabel(Math.round(f.plannedSeconds / 60), AR.minute)} · {countLabel(f.stories.length, { ...AR.story, zero: 'لا قصص' })}
                     </p>
                   </div>
                   {canManage && (
                     <div className="flex gap-1">
-                      <button type="button" onClick={() => editFormat(f)} aria-label={`تعديل ${f.name}`} className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg">
+                      <button type="button" onClick={() => editFormat(f)} aria-label={`تعديل ${f.name}`} className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-xl">
                         <Edit2 className="w-4 h-4" />
                       </button>
                       <button
@@ -477,25 +565,25 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                           }
                         }}
                         aria-label={`حذف ${f.name}`}
-                        className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
+                        className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {f.days.length === 0 ? (
-                    <span className="text-2xs px-2 py-0.5 rounded bg-slate-100 text-slate-500">قالب فقط (غير مجدول)</span>
+                    <span className="text-2xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">قالب فقط (غير مجدول)</span>
                   ) : (
                     // Only the days it airs, in words (never colour alone); seven days read as one word.
                     (f.days.length === 7 ? ['يومياً'] : DAY_NAMES.filter((_, i) => f.days.includes(i))).map((d) => (
-                      <span key={d} className="text-2xs font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-800">
+                      <span key={d} className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800">
                         {d}
                       </span>
                     ))
                   )}
-                  {f.autoCreate && <span className="text-2xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">إنشاء تلقائي</span>}
+                  {f.autoCreate && <span className="text-2xs px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">إنشاء تلقائي</span>}
                 </div>
               </article>
             ))}

@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T18:15:00Z",
+  "title": "Design System: Madar NRCS (مدار)",
+  "extensions": {
+    "colorMeta": {
+      "signal-petrol": {
+        "role": "primary",
+        "displayName": "Signal Petrol",
+        "canonical": "oklch(50.5% 0.106 213)",
+        "description": "Primary action buttons, links, active indicators, focus rings, and waiting-count pills.",
+        "tonalRamp": ["#002430", "#003a49", "#004c5e", "#005f73", "#007388", "#0093a7", "#79d3de", "#d4f4f8", "#ebfbfc"]
+      },
+      "signal-editorial": {
+        "role": "primary",
+        "displayName": "Signal Editorial",
+        "canonical": "oklch(50.5% 0.106 257)",
+        "description": "Optional institutional editorial-blue palette (hue offset +44).",
+        "tonalRamp": ["#131e37", "#213254", "#29426d", "#315286", "#3b65a0", "#4e84c5", "#96c8fa", "#dcf0ff", "#eff8ff"]
+      },
+      "signal-olive": {
+        "role": "primary",
+        "displayName": "Signal Olive",
+        "canonical": "oklch(50.5% 0.106 128)",
+        "description": "Optional institutional olive-green palette (hue offset -85).",
+        "tonalRamp": ["#14240b", "#243a15", "#324b1a", "#415c1f", "#537026", "#728d3a", "#bbcb8a", "#eaf1d8", "#f5f9ed"]
+      },
+      "signal-violet": {
+        "role": "primary",
+        "displayName": "Signal Violet",
+        "canonical": "oklch(50.5% 0.106 295)",
+        "description": "Optional institutional ink-violet palette (hue offset +82).",
+        "tonalRamp": ["#241933", "#392a4f", "#483867", "#584680", "#69579a", "#8474c1", "#bebaf9", "#ebeaff", "#f6f6ff"]
+      },
+      "broadcast-red": {
+        "role": "semantic",
+        "displayName": "Broadcast Red",
+        "canonical": "oklch(57.7% 0.245 27.325)",
+        "description": "Reserved strictly for on-air live states, breaking news, urgent unread notices, and irreversible deletions.",
+        "tonalRamp": ["#460809", "#82181a", "#9f0712", "#c10007", "#e7000b", "#fb2c36", "#ffa2a2", "#ffe2e2", "#fef2f2"]
+      },
+      "warm-paper": {
+        "role": "neutral",
+        "displayName": "Warm Paper",
+        "canonical": "oklch(98.3% 0.0045 85)",
+        "description": "Low-glare warm day working ground tuned for eight-hour newsroom shifts.",
+        "tonalRamp": ["#060c1d", "#0f192e", "#1d2840", "#303d54", "#435066", "#576478", "#d4cfc7", "#f4f2ee", "#fbf9f6"]
+      },
+      "deep-ink": {
+        "role": "neutral",
+        "displayName": "Deep Ink",
+        "canonical": "oklch(21.5% 0.044 265)",
+        "description": "Primary body text, .strap background, and theme-fixed navigation rail shell.",
+        "tonalRamp": ["#060c1d", "#0f192e", "#1d2840", "#303d54", "#435066", "#576478", "#d4cfc7", "#f4f2ee", "#fbf9f6"]
+      },
+      "night-surface": {
+        "role": "neutral",
+        "displayName": "Night Surface",
+        "canonical": "oklch(20.5% 0.034 264)",
+        "description": "Night-mode card and input surface paired with Night Ground (#080e1b) and Night Text (#f1eee9).",
+        "tonalRamp": ["#080e1b", "#171f30", "#252f41", "#3a475b", "#7f8da1", "#a7b2c2", "#e5e1da", "#faf8f5"]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Screen Headline",
+        "purpose": "Standard #app-main h1 titles and lower-third .strap page headers."
+      },
+      "title": {
+        "displayName": "Section Title",
+        "purpose": "Modal headers, panel headings, and card titles."
+      },
+      "body": {
+        "displayName": "Editorial Body",
+        "purpose": "Working copy, story text, and form controls (16px minimum on phones)."
+      },
+      "label": {
+        "displayName": "Control Label",
+        "purpose": "Buttons, dense list rows, table headers, and form labels."
+      },
+      "micro": {
+        "displayName": "Micro & Badges",
+        "purpose": "Filter chips, table metadata, and waiting-count pills."
+      },
+      "mono": {
+        "displayName": "Broadcast Mono",
+        "purpose": "Station wall clocks, bulletin rundown timecodes, and tabular durations."
+      }
+    },
+    "shadows": [
+      {
+        "name": "popover-float",
+        "value": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+        "purpose": "Floating topbar menus, notification inbox, and modal surfaces (.workspace-popover)."
+      },
+      {
+        "name": "ai-dock-elevation",
+        "value": "0 8px 32px rgb(15 23 42 / 0.18)",
+        "purpose": "Floating AI Workspace drawer and compact dock panel (.aiw-dock)."
+      },
+      {
+        "name": "signal-focus-ring",
+        "value": "0 0 0 2px color-mix(in oklch, #0093a7 28%, transparent)",
+        "purpose": "Focused form inputs, selects, and contenteditable story fields."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state-transition",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Hover, border, and state changes across buttons and inputs."
+      },
+      {
+        "name": "theme-border-transition",
+        "value": "border-color 160ms ease",
+        "purpose": "Theme switch transition without interpolating background/text pairs in WebKit."
+      },
+      {
+        "name": "live-pulse",
+        "value": "2.6s ease-in-out infinite",
+        "purpose": "Calm 100% -> 60% opacity pulse reserved strictly for live air indicators."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" },
+      { "name": "2xl", "value": "1600px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary action CTA; one per header or form bar in institutional signal fill.",
+      "html": "<div dir=\"rtl\"><button type=\"button\" class=\"ds-btn-primary\">حفظ ونشر</button></div>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 16px; border: 0; border-radius: 6px; background: var(--color-blue-600, #007388); color: #ffffff; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; font-size: 13px; font-weight: 700; cursor: pointer; transition: background-color 150ms ease-out; } .ds-btn-primary:hover { background: var(--color-blue-700, #005f73); } .ds-btn-primary:focus-visible { outline: 2px solid var(--color-blue-600, #007388); outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Secondary outline action on pure card surface with warm strong border.",
+      "html": "<div dir=\"rtl\"><button type=\"button\" class=\"ds-btn-secondary\">معاينة النشرة</button></div>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 16px; border: 1px solid var(--color-slate-300, #d4cfc7); border-radius: 6px; background: var(--color-white, #ffffff); color: var(--color-slate-700, #303d54); font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease-out; } .ds-btn-secondary:hover { background: var(--color-slate-50, #fbf9f6); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--color-blue-600, #007388); outline-offset: 2px; }"
+    },
+    {
+      "name": "Page Title (Accented)",
+      "kind": "custom",
+      "description": "Default 7.13.0 working screen title with 4px start-edge signal bar.",
+      "html": "<div dir=\"rtl\"><h1 class=\"ds-page-title\">الأخبار والتحرير</h1></div>",
+      "css": ".ds-page-title { margin: 0; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; font-size: 20px; line-height: 1.45; font-weight: 700; color: var(--color-slate-900, #0f192e); padding-inline-start: 12px; box-shadow: inset -4px 0 0 var(--color-blue-600, #007388); }"
+    },
+    {
+      "name": "Lower-Third Strap",
+      "kind": "custom",
+      "refersTo": "strap-banner",
+      "description": "On-air lower-third strap reserved for form pages, setup wizard, tours, and announcements.",
+      "html": "<div dir=\"rtl\"><span class=\"ds-strap\">خبر صحفي جديد</span></div>",
+      "css": ".ds-strap { display: inline-block; background: var(--color-slate-900, #0f192e); color: var(--color-slate-50, #fbf9f6); padding: 4px 16px 5px 12px; border-radius: 2px; box-shadow: inset -6px 0 0 var(--color-blue-500, #0093a7); font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; font-size: 20px; line-height: 1.65; font-weight: 700; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Standard RTL input field with rounded-xl corners and single cyan-teal focus halo.",
+      "html": "<div dir=\"rtl\"><input class=\"ds-input\" type=\"text\" value=\"تغطية ميدانية مباشرة\" aria-label=\"عنوان الخبر\" /></div>",
+      "css": ".ds-input { width: 240px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--color-slate-300, #d4cfc7); border-radius: 12px; background: var(--color-white, #ffffff); color: var(--color-slate-900, #0f192e); font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; font-size: 15px; transition: border-color 150ms ease-out, box-shadow 150ms ease-out; } .ds-input:focus { outline: none; border-color: var(--color-blue-500, #0093a7); box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-blue-500, #0093a7) 28%, transparent); }"
+    },
+    {
+      "name": "Active Rail Navigation Item",
+      "kind": "nav",
+      "refersTo": "nav-rail",
+      "description": "Active navigation row inside the fixed deep petrol-slate sidebar rail.",
+      "html": "<div dir=\"rtl\" class=\"ds-rail-bg\"><button type=\"button\" class=\"ds-nav-active\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2\"/></svg><span>الأخبار</span><span class=\"ds-badge\">4</span></button></div>",
+      "css": ".ds-rail-bg { background: oklch(16.5% 0.024 215); padding: 8px; border-radius: 12px; width: 224px; } .ds-nav-active { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 0; border-radius: 12px; background: var(--color-blue-600, #007388); box-shadow: inset -4px 0 0 var(--color-blue-300, #79d3de); color: #ffffff; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; font-size: 13px; font-weight: 600; text-align: start; cursor: pointer; } .ds-badge { margin-inline-start: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / 0.2); color: #ffffff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Channel's On-Air Graphics Package",
+    "overview": "«مدار» places the newsroom inside the same visual identity the channel puts on air: a fixed deep petrol-slate navigation rail like the studio's control chrome, a low-glare studio ground tuned for eight-hour day shifts and dimmed night shifts, one signal colour for active pills, action and selection, and broadcast red held back exclusively for on-air and urgent states. Mode is strictly Operate across Arabic RTL desktop workstations and field reporters' phones. Unified in Madar 7.13.0, standard screen headings (#app-main h1) use dark ink with a 4px start-edge signal bar, primary cards and filter bars sit on rounded-2xl white surfaces with 1px crisp dividers and whisper-quiet shadow-2xs separation, while the full ink-band .strap banner is reserved for explicit lower-third headings.",
+    "keyCharacteristics": [
+      "Arabic RTL throughout (dir=\"rtl\", logical CSS margin-inline/padding-inline/inset-inline) with automatic LTR switching for clocks, timecodes, emails, and URLs.",
+      "Cool studio off-white ground (oklch(98% 0.0035 220)) by day and deep navy ink (#080e1b) by night, while the navigation rail and studio/on-air surfaces stay dark ink (theme-fixed) in both modes.",
+      "Single institutional signal accent (petrol #007388 by default, with three contrast-matched institutional alternatives) and broadcast red (#e7000b) reserved strictly for live air, breaking news, urgent notices, and irreversible deletion.",
+      "Harmonized broadcast corners (2px straps, 8px–18px controls and containers) paired with crisp 1px rules and subtle shadow-2xs card lift.",
+      "Zero external font or CDN requests: IBM Plex Sans Arabic and IBM Plex Mono are self-hosted via @fontsource."
+    ],
+    "rules": [
+      {
+        "name": "The One Signal Rule.",
+        "body": "A single signal hue owns every primary action, active link, selected tab, focus ring, and waiting-count badge so colleagues never hesitate about which element acts.",
+        "section": "colors"
+      },
+      {
+        "name": "The Reserved Broadcast Red Rule.",
+        "body": "Red never decorates normal UI chrome; it appears only for live air, breaking news, urgent alerts, or confirmed deletion.",
+        "section": "colors"
+      },
+      {
+        "name": "The Words-With-Color Rule.",
+        "body": "No status colour ever stands alone; every semantic chip, dot, or alert pairs its colour with a clear Arabic status word.",
+        "section": "colors"
+      },
+      {
+        "name": "The Weight Ceiling Rule.",
+        "body": "Working screens stop at weight 700 (Bold) for titles and primary CTAs; weights 800 and 900 are never used in operational UI.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-By-Default Rule.",
+        "body": "Resting cards, list rows, and dashboard panels never carry drop shadows; shadows exist solely for floating menus, dialogs, drawers, and toasts.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use Tailwind's slate-* and blue-* semantic scale tokens backed by scripts/palette.mjs so day mode, night mode, and all four institutional palettes work seamlessly.",
+      "Do preserve 44px x 44px (min-h-11 min-w-11) hit targets on all touch/mobile controls, topbar icon buttons, and modal actions.",
+      "Do use logical CSS properties (ps-*, pe-*, ms-*, me-*, inset-inline-*, text-start) and tabular-nums on every timecode, clock, table cell, and count pill.",
+      "Do keep screen titles calm (#app-main h1 with start-edge accent bar) and reserve .strap for form pages, setup wizard, tours, and announcements.",
+      "Do verify every visual change across day mode, night mode, mobile (390px), and axe-core WCAG 2.2 AA accessibility checks."
+    ],
+    "donts": [
+      "Don't add external Google Fonts, CDN scripts, or external icon libraries — all fonts and Lucide icons must stay bundled locally for closed newsroom networks.",
+      "Don't use broadcast red (red-*) for ordinary buttons, badges, or decoration; reserve it for live air, breaking news, urgent alerts, and confirmed deletions.",
+      "Don't place drop shadows on static cards, list rows, or table containers; rely on #e7e3dd hairline rules and paper-vs-white contrast.",
+      "Don't use font weights 800 or 900 in working screens, or place dark ink (bg-slate-900) buttons on light paper surfaces.",
+      "Don't hand-edit src/styles/theme-light.css or src/styles/theme-dark.css directly — edit scripts/palette.mjs and regenerate via node scripts/generate-dark-theme.mjs."
+    ]
+  }
+}

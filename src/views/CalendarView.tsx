@@ -9,8 +9,9 @@ import { stationName, stationsOf } from '../shared/stations';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { apiService } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUiStyle } from '../hooks/useUiStyle';
 import React, { useState, useMemo } from 'react';
-import { ChevronRight, ChevronLeft, Tv, AlertTriangle, Search, X, Newspaper } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Tv, AlertTriangle, Search, X, Newspaper, Printer } from 'lucide-react';
 import { Episode, Program } from '../types';
 import { Badge } from '../components/common/Badge';
 
@@ -83,6 +84,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onOpenBulletin,
   onOpenBulletins,
 }) => {
+  const { isClassic } = useUiStyle();
+  const renderTimeRange = (start?: string, end?: string) => (
+    <span dir="ltr" style={{ direction: 'ltr' }} className="inline-flex items-center gap-0.5 font-mono tabular-nums whitespace-nowrap">
+      <span>{start || '—'}</span>
+      {end && <><span>–</span><span>{end}</span></>}
+    </span>
+  );
   useLiveData(['bulletins', 'bulletinFormats', 'settings', 'users'], 60_000);
   const [selectedProgram, setSelectedProgram] = useState('ALL');
   const [selectedStudio, setSelectedStudio] = useState('ALL');
@@ -183,7 +191,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           slot={slot}
           {...linkProps}
           title={[kindLabel(slot), slot.title, slot.programName, slot.studioName, slot.presenterName].filter(Boolean).join(' · ')}
-          className={`block w-full text-right p-2 rounded-xl border transition-all space-y-1.5 group ${
+          className={`block w-full text-right ${isClassic ? 'p-2 rounded-xl' : 'p-2.5 rounded-xl'} border transition-all space-y-1.5 group ${
             isConflict
               ? 'bg-rose-50/80 border-rose-400 border-2 hover:border-rose-600'
               : isLive
@@ -192,13 +200,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ? 'bg-white border-dashed border-indigo-300 hover:border-indigo-500'
               : isBulletin
               ? 'bg-sky-50/60 border-sky-200 hover:border-sky-500'
-              : 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-md'
+              : isClassic
+              ? 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-md'
+              : 'bg-white border-slate-200/90 shadow-2xs hover:border-blue-400 hover:shadow-sm'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-1 text-2xs">
-            <span className={`font-bold px-1.5 py-0.5 rounded tabular-nums ${isLive ? 'bg-red-600 text-white' : isBulletin ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-50 text-blue-700'}`}>
-              {slot.startTime || '—'}
-              {slot.endTime ? `–${slot.endTime}` : ''}
+            <span className={`font-bold px-1.5 py-0.5 rounded-md tabular-nums ${isLive ? 'bg-red-600 text-white' : isBulletin ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-50 text-blue-700'}`}>
+              {isClassic ? (
+                <>
+                  {slot.startTime || '—'}
+                  {slot.endTime ? `–${slot.endTime}` : ''}
+                </>
+              ) : renderTimeRange(slot.startTime, slot.endTime)}
             </span>
             <span className="text-2xs text-slate-600 font-bold whitespace-nowrap">{slot.durationMinutes || 0} د</span>
           </div>
@@ -209,7 +223,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </span>
           )}
           <h4 className={`${compact ? 'text-2xs' : 'text-xs'} font-bold text-slate-800 leading-snug line-clamp-3 group-hover:text-blue-700 transition-colors`}>{slot.title}</h4>
-          <div className="text-2xs text-slate-600 space-y-0.5 pt-1 border-t border-slate-100">
+          <div className={`text-2xs text-slate-600 space-y-0.5 pt-1 border-t ${isClassic ? 'border-slate-100' : 'border-slate-100/90'}`}>
             {slot.kind === 'episode' && <div className="font-semibold text-blue-700 truncate">{slot.programName}</div>}
             <div className="truncate">{slot.studioName || 'بلا استوديو'}</div>
             <p className="break-words">{station ? stationName(stations, station) : 'محطة الإنتاج غير محددة'}{provisional && ' · موعد مبدئي'}</p>
@@ -237,6 +251,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Header */}
+      {isClassic ? (
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">جدول البث</h1>
@@ -353,6 +368,136 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
       </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="workspace-heading">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">جدول البث</h1>
+              <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-600">
+                <span className="inline-flex items-center rounded-full bg-slate-100/90 border border-slate-200/80 px-2.5 py-0.5 text-2xs font-semibold text-slate-700">
+                  {stationTime ? <>بتوقيت المحطة <bdi dir="ltr" className="ms-1 font-mono">{stationTime}</bdi></> : 'بتوقيت الجهاز'}
+                </span>
+                <span>محطة الإنتاج هي محطة المنتج أو محرر النشرة.</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-xl p-1 shadow-2xs">
+                <button type="button" onClick={() => movePeriod(-1)} className="grid min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 place-items-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100" title={periodLabel + ' السابق'} aria-label={periodLabel + ' السابق'}>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnchor(todayStr)}
+                  className={`min-h-11 sm:min-h-9 px-3 text-xs font-bold rounded-lg transition-colors ${anchor === todayStr ? 'text-blue-700 bg-blue-50' : 'text-slate-700 hover:bg-slate-50'}`}
+                >
+                  {periodLabel} الحالي
+                </button>
+                <button type="button" onClick={() => movePeriod(1)} className="grid min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 place-items-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100" title={periodLabel + ' القادم'} aria-label={periodLabel + ' القادم'}>
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div role="group" aria-label="عرض جدول البث" className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs">
+                {([
+                  ['DAY', 'يومي'], ['WEEK', 'أسبوعي'], ['MONTH', 'شهري'], ['STUDIO', 'الاستوديوهات'],
+                ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={viewMode === mode}
+                  onClick={() => setViewMode(mode)}
+                  className={'min-h-11 sm:min-h-9 rounded-lg px-3 font-bold transition-colors ' + (viewMode === mode ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}>
+                  {label}
+                </button>)}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="no-print inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                طباعة الجدول
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2.5">
+            <div className="relative min-w-0">
+              <label htmlFor="calendar-search-input" className="sr-only">بحث في جدول البث</label>
+              <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="calendar-search-input"
+                type="text"
+                inputMode="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="بحث عن حلقة، نشرة، برنامج، مذيع..."
+                autoComplete="off"
+                spellCheck="false"
+                className="w-full min-h-11 sm:min-h-10 pr-10 pl-8 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              />
+              {searchQuery && (
+                <button type="button" onClick={() => setSearchQuery('')} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 p-0.5" title="مسح البحث" aria-label="مسح البحث">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="calendar-program-filter" className="sr-only">تصفية حسب البرنامج</label>
+              <select
+                id="calendar-program-filter"
+                value={selectedProgram}
+                onChange={(e) => setSelectedProgram(e.target.value)}
+                className="w-full min-w-0 min-h-11 sm:min-h-10 ps-3 pe-8 bg-slate-50/60 hover:bg-white focus:bg-white border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              >
+                <option value="ALL">جميع البرامج والنشرات</option>
+                <option value="BULLETINS">النشرات الإخبارية فقط</option>
+                {programs.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="calendar-station-filter" className="sr-only">تصفية حسب محطة الإنتاج</label>
+              <select id="calendar-station-filter" value={selectedStation} onChange={event => setSelectedStation(event.target.value)} className="w-full min-w-0 min-h-11 sm:min-h-10 ps-3 pe-8 bg-slate-50/60 hover:bg-white focus:bg-white border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all">
+                <option value="">جميع محطات الإنتاج</option>
+                {stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+                <option value="unassigned:">محطة غير محددة</option>
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="calendar-studio-filter" className="sr-only">تصفية حسب الاستوديو</label>
+              <select
+                id="calendar-studio-filter"
+                value={selectedStudio}
+                onChange={(e) => setSelectedStudio(e.target.value)}
+                className="w-full min-w-0 min-h-11 sm:min-h-10 ps-3 pe-8 bg-slate-50/60 hover:bg-white focus:bg-white border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              >
+                <option value="ALL">جميع الاستوديوهات</option>
+                {studios.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="min-h-11 sm:min-h-10 px-3 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors whitespace-nowrap"
+                title="إعادة تعيين جميع الفلاتر والبحث"
+              >
+                إعادة تعيين
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Studio clashes this week, each with links to both bookings */}
       {(periodClashes.length > 0 || otherClashes > 0) && (
@@ -371,11 +516,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <span>{arabicDate(c.b.broadcastDate || '')}</span>
                   <span>·</span>
                   <SlotLink slot={c.a} {...linkProps} className="font-bold text-blue-800 underline hover:text-blue-950">
-                    {kindLabel(c.a)} «{c.a.title}» <span className="tabular-nums">{c.a.startTime}–{c.a.endTime}</span>
+                    {kindLabel(c.a)} «{c.a.title}» {isClassic ? <span className="tabular-nums">{c.a.startTime}–{c.a.endTime}</span> : renderTimeRange(c.a.startTime, c.a.endTime)}
                   </SlotLink>
                   <span>مع</span>
                   <SlotLink slot={c.b} {...linkProps} className="font-bold text-blue-800 underline hover:text-blue-950">
-                    {kindLabel(c.b)} «{c.b.title}» <span className="tabular-nums">{c.b.startTime}–{c.b.endTime}</span>
+                    {kindLabel(c.b)} «{c.b.title}» {isClassic ? <span className="tabular-nums">{c.b.startTime}–{c.b.endTime}</span> : renderTimeRange(c.b.startTime, c.b.endTime)}
                   </SlotLink>
                   <span className="text-rose-800">(تداخل {c.overlapMinutes} د)</span>
                   {!isLiveSlot(c.b) && alternatives.get(c.b.id) && <span className="w-full text-xs text-slate-700">موعد بديل مقترح للقيد الثاني · {arabicDate(alternatives.get(c.b.id)!.date)} {alternatives.get(c.b.id)!.startTime}</span>}
@@ -422,10 +567,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div
                 key={day.date}
                 className={`rounded-2xl border flex flex-col md:min-h-[520px] transition-all ${
-                  day.isToday ? 'bg-blue-50/40 border-blue-300 ring-2 ring-blue-500/20 shadow-xs' : 'bg-white border-slate-200 shadow-2xs'
+                  day.isToday
+                    ? 'bg-blue-50/40 border-blue-300 ring-2 ring-blue-500/20 shadow-xs'
+                    : isClassic
+                    ? 'bg-white border-slate-200 shadow-2xs'
+                    : 'bg-white border-slate-200/90 shadow-2xs'
                 }`}
               >
-                <div className={`p-3 text-center border-b rounded-t-2xl ${day.isToday ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                <div className={`p-3 text-center border-b rounded-t-2xl ${day.isToday ? 'bg-blue-600 text-white border-blue-600' : isClassic ? 'bg-slate-50 border-slate-200 text-slate-700' : 'bg-slate-50/70 border-slate-200/80 text-slate-700'}`}>
                   <div className="text-xs font-bold">{day.name}</div>
                   <div className="text-2xs tabular-nums mt-0.5 opacity-90">{day.displayDate}</div>
                 </div>

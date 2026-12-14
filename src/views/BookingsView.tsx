@@ -9,6 +9,7 @@ import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { tryAction } from '../services/notify';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { BookingForm } from '../components/planning/BookingForm';
 import { FormPage } from '../components/common/FormPage';
 import { Modal } from '../components/common/Modal';
@@ -32,10 +33,12 @@ interface BookingsViewProps {
   users: User[];
   /** Booking opened from a notification. */
   focusId?: string | null;
+  trashLink?: React.ReactNode;
 }
 
 /** Studios, cameras, live units, edit suites and crews on one day timeline; overlapping bookings are refused. */
-export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, focusId }) => {
+export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, focusId, trashLink }) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['resources', 'bookings', 'settings'], 60_000);
   const timezone = basisZone();
   const canBook = RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage');
@@ -109,40 +112,77 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
     <div className="space-y-5">
       <div className="workspace-heading">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <CalendarRange className="w-5 h-5 text-blue-600" />
-            حجز الموارد
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>التوقيت <bdi>{timezone}</bdi>.</> : 'المواعيد بتوقيت الجهاز.'}</p>
+          {isClassic ? (
+            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <CalendarRange className="w-5 h-5 text-blue-600" />
+              حجز الموارد
+            </h1>
+          ) : (
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
+              <span className="size-9 rounded-xl bg-blue-50 text-blue-700 border border-blue-100 inline-flex items-center justify-center shrink-0" aria-hidden="true">
+                <CalendarRange className="w-5 h-5" />
+              </span>
+              حجز الموارد
+            </h1>
+          )}
+          <p className={isClassic ? 'text-xs text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>التوقيت <bdi dir="ltr" className={isClassic ? '' : 'font-mono font-semibold text-slate-700'}>{timezone}</bdi>.</> : 'المواعيد بتوقيت الجهاز.'}</p>
         </div>
-        <div role="group" aria-label="تاريخ الحجوزات وإجراءاتها" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 xl:flex xl:flex-wrap">
-          <button type="button" onClick={() => setDay(shiftDay(day, -1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم السابق">
-            <ChevronRight className="w-4 h-4" />
-          </button>
-          <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 w-full sm:w-auto min-h-11 sm:min-h-9 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs" />
-          <button type="button" onClick={() => setDay(shiftDay(day, 1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم التالي">
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <div className="col-span-full flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setDay(localDateString())} className="min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
-              اليوم
+        {isClassic ? (
+          <div role="group" aria-label="تاريخ الحجوزات وإجراءاتها" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 xl:flex xl:flex-wrap">
+            <button type="button" onClick={() => setDay(shiftDay(day, -1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم السابق">
+              <ChevronRight className="w-4 h-4" />
             </button>
+            <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 w-full sm:w-auto min-h-11 sm:min-h-9 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs" />
+            <button type="button" onClick={() => setDay(shiftDay(day, 1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم التالي">
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="col-span-full flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setDay(localDateString())} className="min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
+                اليوم
+              </button>
+              {canManage && (
+                <button type="button" onClick={() => setManaging(true)} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
+                  <Settings2 className="w-3.5 h-3.5" /> الموارد
+                </button>
+              )}
+              {canBook && (
+                <button type="button" onClick={() => openNewBooking()} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+                  <Plus className="w-3.5 h-3.5" /> حجز جديد
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div role="group" aria-label="تاريخ الحجوزات وإجراءاتها" className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <div className="inline-flex max-w-full items-center gap-1 rounded-xl border border-slate-200/90 bg-white p-1 shadow-2xs">
+              <button type="button" onClick={() => setDay(shiftDay(day, -1))} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 transition-colors" aria-label="اليوم السابق">
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={() => setDay(localDateString())} className={`min-h-11 sm:min-h-8 px-2.5 rounded-lg text-xs font-bold transition-colors ${day === localDateString() ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-100'}`}>
+                اليوم
+              </button>
+              <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 min-h-11 sm:min-h-8 px-2 rounded-lg border border-transparent hover:border-slate-200 bg-transparent text-xs font-mono font-semibold text-slate-800" />
+              <button type="button" onClick={() => setDay(shiftDay(day, 1))} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 transition-colors" aria-label="اليوم التالي">
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
+            {trashLink}
             {canManage && (
-              <button type="button" onClick={() => setManaging(true)} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
-                <Settings2 className="w-3.5 h-3.5" /> الموارد
+              <button type="button" onClick={() => setManaging(true)} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-2xs transition-colors">
+                <Settings2 className="w-3.5 h-3.5 text-slate-500" /> الموارد
               </button>
             )}
             {canBook && (
-              <button type="button" onClick={() => openNewBooking()} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+              <button type="button" onClick={() => openNewBooking()} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-2xs transition-colors">
                 <Plus className="w-3.5 h-3.5" /> حجز جديد
               </button>
             )}
           </div>
-        </div>
+        )}
       </div>
 
       {mine.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-4" aria-label="حجوزاتي القادمة">
+        <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs'} aria-label="حجوزاتي القادمة">
           <h2 className="text-sm font-bold text-slate-800 mb-2">حجوزاتي القادمة</h2>
           <ul className="grid sm:grid-cols-2 gap-2">
             {mine.map((b) => (
@@ -159,28 +199,43 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
         </section>
       )}
 
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="نوع المورد">
+      <div className={isClassic ? 'flex flex-wrap gap-1.5' : 'rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs flex flex-wrap items-center gap-1.5'} role="group" aria-label="نوع المورد">
         {[{ id: 'ALL', name: 'الكل' }, ...RESOURCE_KINDS.filter((k) => resources.some((r) => r.kind === k.id))].map((k) => (
           <button
             key={k.id}
             type="button"
             aria-pressed={kind === k.id}
             onClick={() => setKind(k.id)}
-            className={`min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl text-xs font-bold border ${kind === k.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}
+            className={isClassic
+              ? `min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl text-xs font-bold border ${kind === k.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`
+              : `min-h-11 sm:min-h-9 px-3.5 rounded-full text-xs font-bold border transition-colors ${kind === k.id ? 'bg-blue-600 text-white border-blue-600 shadow-2xs' : 'bg-slate-50/70 text-slate-700 border-slate-200 hover:bg-slate-100'}`}
           >
             {k.name}
           </button>
         ))}
       </div>
 
-      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden" aria-label={`جدول ${arabicDate(day)}`}>
-        <div className="p-3 border-b border-slate-100 text-sm font-bold text-slate-800">{arabicDate(day)}</div>
+      <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden'} aria-label={`جدول ${arabicDate(day)}`}>
+        {isClassic ? (
+          <div className="p-3 border-b border-slate-100 text-sm font-bold text-slate-800">{arabicDate(day)}</div>
+        ) : (
+          <div className="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-slate-900">{arabicDate(day)}</span>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80 tabular-nums">{visible.length} موارد</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-2xs font-semibold text-slate-600">
+              <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-emerald-500" aria-hidden="true" />مؤكد</span>
+              <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />مبدئي</span>
+            </div>
+          </div>
+        )}
         {visible.length === 0 ? (
           <p className="p-8 text-center text-xs text-slate-500">{resources.length ? 'لا موارد من هذا النوع.' : canManage ? 'أضف الموارد القابلة للحجز من زر «الموارد».' : 'لم يضف مسؤول الحجوزات أي موارد بعد.'}</p>
         ) : (
           <div role="region" aria-label="جدول الموارد" tabIndex={0} className="lg:isolate lg:overflow-x-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600">
             <div className="lg:min-w-[900px]">
-              <div className="hidden lg:flex border-b border-slate-200 text-2xs text-slate-600">
+              <div className={isClassic ? 'hidden lg:flex border-b border-slate-200 text-2xs text-slate-600' : 'hidden lg:flex border-b border-slate-200 bg-slate-50/70 text-2xs text-slate-600'}>
                 <div className="sticky start-0 z-30 w-44 xl:w-48 shrink-0 px-2 py-1 border-e border-slate-200 bg-slate-50 font-semibold">المورد</div>
                 <div className="flex-1 grid" style={{ gridTemplateColumns: columns }}>
                   {slots.map(slot => (
@@ -203,7 +258,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                         </p>
                       </div>
                       {canBook && (
-                        <button type="button" aria-label={`حجز ${r.name}`} title={`حجز ${r.name}`} onClick={() => openNewBooking(r.id)} className="min-h-11 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 lg:min-h-9 lg:min-w-9 lg:px-0 rounded-lg border border-slate-300 text-blue-700 font-bold hover:bg-blue-50">
+                        <button type="button" aria-label={`حجز ${r.name}`} title={`حجز ${r.name}`} onClick={() => openNewBooking(r.id)} className={isClassic
+                          ? 'min-h-11 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 lg:min-h-9 lg:min-w-9 lg:px-0 rounded-lg border border-slate-300 text-blue-700 font-bold hover:bg-blue-50'
+                          : 'min-h-11 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 lg:min-h-9 lg:min-w-9 lg:px-0 rounded-xl border border-slate-200 text-blue-700 font-bold hover:border-blue-300 hover:bg-blue-50 transition-colors'}>
                           <Plus className="w-4 h-4" aria-hidden="true" />
                           <span className="lg:sr-only">حجز</span>
                         </button>

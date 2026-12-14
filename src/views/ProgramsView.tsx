@@ -9,8 +9,11 @@ import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { RbacService } from '../services/rbacService';
+import { useUiStyle } from '../hooks/useUiStyle';
+import { countLabel } from '../shared/arabicPlural';
+import { EP_NOUNS } from '../shared/episodeNouns';
 import React, { useState , useEffect} from 'react';
-import { Plus, Video, Edit2, Trash2, Search, Eye, X } from 'lucide-react';
+import { Plus, Video, Edit2, Trash2, Search, Eye, X, Tv } from 'lucide-react';
 import { Episode, Program, ProgramType, User } from '../types';
 import { Badge } from '../components/common/Badge';
 import { ProgramTeamField } from '../components/programs/ProgramTeamField';
@@ -34,6 +37,7 @@ interface ProgramsViewProps {
   onInitialEditHandled?: () => void;
   openNewRequest?: boolean;
   onOpenNewHandled?: () => void;
+  trashLink?: React.ReactNode;
 }
 
 
@@ -53,7 +57,9 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   onInitialEditHandled,
   openNewRequest,
   onOpenNewHandled,
+  trashLink,
 }) => {
+  const { isClassic } = useUiStyle();
   const canManage = RbacService.hasPermission(currentUser, 'programs.manage');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
@@ -268,29 +274,56 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       {/* Header */}
       <div className="workspace-heading">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
-            البرامج
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+          {isClassic ? (
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              البرامج
+            </h1>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                البرامج
+              </h1>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
+                {countLabel(programs.length, EP_NOUNS.program)}
+              </span>
+            </div>
+          )}
+          <p className="text-xs text-slate-600 mt-1">
             البرامج وطواقمها ومواعيد بثها واستوديوهاتها.
           </p>
         </div>
 
-        {canManage && (
-        <button
-          type="button"
-          onClick={handleOpenAddModal}
-          className="min-h-11 flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          إضافة برنامج جديد
-        </button>
-        )}
+        <div className={isClassic ? 'self-start sm:self-auto' : 'flex flex-wrap items-center gap-2 self-start sm:self-auto'}>
+          {!isClassic && trashLink}
+          {!isClassic && RbacService.hasPermission(currentUser, 'system.settings') && (
+            <button
+              type="button"
+              onClick={() => navigateTo.emit('/settings/programme-types')}
+              className="inline-flex min-h-11 sm:min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50 shadow-2xs transition-colors"
+            >
+              إدارة أنواع البرامج
+            </button>
+          )}
+          {canManage && (
+          <button
+            type="button"
+            onClick={handleOpenAddModal}
+            className={isClassic
+              ? 'min-h-11 flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors self-start sm:self-auto'
+              : 'inline-flex min-h-11 sm:min-h-10 items-center gap-2 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors'}
+          >
+            <Plus className="w-4 h-4" />
+            إضافة برنامج جديد
+          </button>
+          )}
+        </div>
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
-        <div className="relative w-full sm:w-80">
+      <div className={isClassic
+        ? 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-end gap-2.5'
+        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-2.5'}>
+        <div className={isClassic ? 'relative w-full sm:w-56 xl:w-64' : 'relative w-full min-w-0 lg:flex-1'}>
           <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="programs-search-input"
@@ -301,7 +334,9 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             placeholder="بحث بالاسم، مقدم البرنامج، أو المنتج..."
             autoComplete="off"
             spellCheck="false"
-            className="w-full pr-10 pl-8 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+            className={isClassic
+              ? 'w-full pr-10 pl-8 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all'
+              : 'w-full min-h-11 sm:min-h-10 pr-10 pl-10 bg-slate-50/70 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:hidden'}
           />
           {searchQuery && (
             <button
@@ -315,13 +350,15 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <label htmlFor="programs-type-filter" className="text-xs text-slate-600 shrink-0 font-medium">نوع البرنامج:</label>
+        <div className={isClassic ? 'flex items-center gap-2 w-full sm:w-auto' : 'min-w-0 lg:w-44'}>
+          <label htmlFor="programs-type-filter" className={isClassic ? 'text-xs text-slate-600 shrink-0 font-semibold' : 'sr-only'}>نوع البرنامج:</label>
           <select
             id="programs-type-filter"
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
-            className="px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs bg-white text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 w-full sm:w-auto transition-all"
+            className={isClassic
+              ? 'px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs bg-white text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 w-full sm:w-auto transition-all'
+              : 'min-h-11 sm:min-h-10 w-full ps-3 pe-8 border border-slate-200 rounded-xl text-xs bg-slate-50/60 hover:bg-white focus:bg-white text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all'}
           >
             <option value="ALL">جميع الأنواع ({programTypes.length})</option>
             {programTypes.map((t) => (
@@ -330,34 +367,58 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               </option>
             ))}
           </select>
-          {RbacService.hasPermission(currentUser, 'system.settings') && <button type="button"
+          {isClassic && RbacService.hasPermission(currentUser, 'system.settings') && <button type="button"
             onClick={() => navigateTo.emit('/settings/programme-types')}
             className="min-h-11 px-2 text-xs font-semibold text-blue-700 underline sm:min-h-8">
             إدارة أنواع البرامج
           </button>}
         </div>
-        <label className="grid min-w-24 gap-1 text-xs font-semibold text-slate-700">حالة البرنامج
-          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" value={statusFilter} onChange={event => {
-            setStatusFilter(event.target.value as Program['status'] | 'ALL');
-          }}>
-            <option value="ALL">كل الحالات</option><option value="ACTIVE">نشط</option>
-            <option value="HIATUS">متوقف مؤقتًا</option><option value="ARCHIVED">مؤرشف</option>
-          </select>
-        </label>
-        <label className="grid min-w-24 gap-1 text-xs font-semibold text-slate-700">ترتيب البرامج
-          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" value={order === 'next' && !canSeeEpisodes ? 'default' : order}
-            onChange={event => setOrder(event.target.value as typeof order)}>
-            <option value="default">ترتيب الدليل</option><option value="title">الاسم</option><option value="newest">الأحدث</option>
-            {canSeeEpisodes && <option value="next">موعد الحلقة التالية</option>}
-          </select>
-        </label>
-        <div role="group" aria-label="عرض البرامج" className="flex gap-1 sm:ms-auto">
-          <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${layout === 'list' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>القائمة</button>
-          <button type="button" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${layout === 'cards' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>البطاقات</button>
+        {isClassic ? (
+          <>
+            <label className="grid min-w-24 gap-1 text-2xs font-semibold text-slate-600">حالة البرنامج
+              <select className="min-h-11 rounded-xl border border-slate-200 bg-white px-2.5 text-sm" value={statusFilter} onChange={event => {
+                setStatusFilter(event.target.value as Program['status'] | 'ALL');
+              }}>
+                <option value="ALL">كل الحالات</option><option value="ACTIVE">نشط</option>
+                <option value="HIATUS">متوقف مؤقتًا</option><option value="ARCHIVED">مؤرشف</option>
+              </select>
+            </label>
+            <label className="grid min-w-24 gap-1 text-2xs font-semibold text-slate-600">ترتيب البرامج
+              <select className="min-h-11 rounded-xl border border-slate-200 bg-white px-2.5 text-sm" value={order === 'next' && !canSeeEpisodes ? 'default' : order}
+                onChange={event => setOrder(event.target.value as typeof order)}>
+                <option value="default">ترتيب الدليل</option><option value="title">الاسم</option><option value="newest">الأحدث</option>
+                {canSeeEpisodes && <option value="next">موعد الحلقة التالية</option>}
+              </select>
+            </label>
+          </>
+        ) : (
+          <div className="grid grid-cols-2 lg:flex lg:items-center gap-2.5 shrink-0">
+            <label className="min-w-0 lg:w-36">
+              <span className="sr-only">حالة البرنامج</span>
+              <select className="min-h-11 sm:min-h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white focus:bg-white ps-3 pe-8 text-xs font-semibold text-slate-800 transition-all" value={statusFilter} onChange={event => {
+                setStatusFilter(event.target.value as Program['status'] | 'ALL');
+              }}>
+                <option value="ALL">كل الحالات</option><option value="ACTIVE">نشط</option>
+                <option value="HIATUS">متوقف مؤقتًا</option><option value="ARCHIVED">مؤرشف</option>
+              </select>
+            </label>
+            <label className="min-w-0 lg:w-40">
+              <span className="sr-only">ترتيب البرامج</span>
+              <select className="min-h-11 sm:min-h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white focus:bg-white ps-3 pe-8 text-xs font-semibold text-slate-800 transition-all" value={order === 'next' && !canSeeEpisodes ? 'default' : order}
+                onChange={event => setOrder(event.target.value as typeof order)}>
+                <option value="default">ترتيب الدليل</option><option value="title">الاسم</option><option value="newest">الأحدث</option>
+                {canSeeEpisodes && <option value="next">موعد الحلقة التالية</option>}
+              </select>
+            </label>
+          </div>
+        )}
+        <div role="group" aria-label="عرض البرامج" className={isClassic ? 'inline-flex gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1 sm:ms-auto' : 'inline-flex gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1 lg:ms-auto shrink-0 self-start sm:self-auto'}>
+          <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`min-h-11 sm:min-h-9 rounded-lg px-3.5 text-xs font-bold transition-colors ${layout === 'list' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white'}`}>القائمة</button>
+          <button type="button" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')} className={`min-h-11 sm:min-h-9 rounded-lg px-3.5 text-xs font-bold transition-colors ${layout === 'cards' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white'}`}>البطاقات</button>
         </div>
       </div>
 
-      <p className="text-sm text-slate-700" role="status">{filteredPrograms.length} من {programs.length} برنامجًا</p>
+      <p className={isClassic ? 'text-sm text-slate-700' : 'text-xs font-medium text-slate-500 tabular-nums'} role="status">{filteredPrograms.length} من {programs.length} برنامجًا</p>
       {!filteredPrograms.length && <ListEmptyState
         message={programs.length ? 'لا توجد برامج مطابقة للبحث.' : 'لا توجد برامج في الدليل بعد.'}
         action={searchQuery || selectedType !== 'ALL' || statusFilter !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
@@ -367,28 +428,63 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
           document.getElementById('programs-search-input')?.focus();
         } } : undefined}
       />}
-      {layout === 'list' && filteredPrograms.length > 0 && <ul aria-label="قائمة البرامج" className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white px-3">
+      {layout === 'list' && filteredPrograms.length > 0 && <ul aria-label="قائمة البرامج" className={isClassic
+        ? 'divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white px-3'
+        : 'divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden'}>
         {filteredPrograms.map(program => {
           const episode = upcoming.get(program.id);
-          return <li key={program.id} className="grid gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_minmax(0,1fr)]">
-            <div className="min-w-0">
-              <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 text-right text-base font-bold text-blue-700 hover:underline break-words">{program.name}</button></h2>
-              <p className="text-xs text-slate-700">{program.typeName}{program.studioName ? ` · ${program.studioName}` : ''}</p>
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-700">الحلقة القادمة</p>
-              {episode ? <>
-                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)} className="min-h-11 text-start text-sm font-semibold text-blue-700 hover:underline break-words">{episode.title}</button>
-                <p className="text-xs text-slate-700 tabular-nums">{arabicDate(episode.broadcastDate)} · {episode.startTime}</p>
-              </> : <p className="text-sm text-slate-700 mt-1">لا توجد حلقة قادمة مجدولة</p>}
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-700">المنتج</p>
-              <p className="text-sm text-slate-900 mt-1 break-words">{episode?.producerName || program.producerName || 'غير مسند'}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="min-h-11 text-xs font-semibold text-blue-700 hover:underline" aria-label={`تعديل بيانات البرنامج: ${program.name}`}>تعديل</button>}
-                {canManage && onDeleteProgram && <button type="button" onClick={async () => { if (await confirmDialog(`هل أنت متأكد من حذف البرنامج: "${program.name}"؟`)) onDeleteProgram(program.id); }} className="min-h-11 text-xs font-semibold text-rose-700 hover:underline" aria-label={`حذف البرنامج: ${program.name}`}>حذف</button>}
+          if (isClassic) {
+            return <li key={program.id} className="grid gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_minmax(0,1fr)]">
+              <div className="min-w-0">
+                <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 text-right text-base font-bold text-blue-700 hover:underline break-words">{program.name}</button></h2>
+                <p className="text-xs text-slate-700">{program.typeName}{program.studioName ? ` · ${program.studioName}` : ''}</p>
               </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-700">الحلقة القادمة</p>
+                {episode ? <>
+                  <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)} className="min-h-11 text-start text-sm font-semibold text-blue-700 hover:underline break-words">{episode.title}</button>
+                  <p className="text-xs text-slate-700 tabular-nums">{arabicDate(episode.broadcastDate)} · {episode.startTime}</p>
+                </> : <p className="text-sm text-slate-700 mt-1">لا توجد حلقة قادمة مجدولة</p>}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-700">المنتج</p>
+                <p className="text-sm text-slate-900 mt-1 break-words">{episode?.producerName || program.producerName || 'غير مسند'}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="min-h-11 text-xs font-semibold text-blue-700 hover:underline" aria-label={`تعديل بيانات البرنامج: ${program.name}`}>تعديل</button>}
+                  {canManage && onDeleteProgram && <button type="button" onClick={async () => { if (await confirmDialog(`هل أنت متأكد من حذف البرنامج: "${program.name}"؟`)) onDeleteProgram(program.id); }} className="min-h-11 text-xs font-semibold text-rose-700 hover:underline" aria-label={`حذف البرنامج: ${program.name}`}>حذف</button>}
+                </div>
+              </div>
+            </li>;
+          }
+          return <li key={program.id} className="grid gap-x-5 gap-y-2.5 px-4 sm:px-5 py-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,0.8fr)_auto] sm:items-center hover:bg-slate-50/60 transition-colors">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="size-10 rounded-xl bg-blue-50 text-blue-700 border border-blue-100 grid place-items-center shrink-0" aria-hidden="true">
+                <Tv className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 sm:min-h-0 text-right text-base font-bold text-slate-900 hover:text-blue-700 transition-colors break-words">{program.name}</button></h2>
+                <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">{program.typeName}</span>
+                  {program.studioName && <span className="inline-flex items-center px-2 py-0.5 rounded-full font-semibold bg-blue-50/70 text-blue-700 border border-blue-200/70">{program.studioName}</span>}
+                </div>
+              </div>
+            </div>
+            <div className="min-w-0">
+              <p className="text-2xs font-semibold text-slate-500 mb-0.5">الحلقة القادمة</p>
+              {episode ? <>
+                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)} className="min-h-11 sm:min-h-0 text-start text-sm font-semibold text-blue-700 hover:underline break-words">{episode.title}</button>
+                <p className="text-2xs text-slate-600 tabular-nums mt-0.5">
+                  {arabicDate(episode.broadcastDate)} · <span dir="ltr" className="font-mono">{episode.startTime}</span>
+                </p>
+              </> : <p className="text-xs text-slate-500">لا توجد حلقة قادمة مجدولة</p>}
+            </div>
+            <div className="min-w-0">
+              <p className="text-2xs font-semibold text-slate-500 mb-0.5">المنتج</p>
+              <p className="text-xs font-bold text-slate-800 break-words">{episode?.producerName || program.producerName || 'غير مسند'}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+              {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 px-3 text-xs font-bold text-slate-700 transition-colors" aria-label={`تعديل بيانات البرنامج: ${program.name}`}>تعديل</button>}
+              {canManage && onDeleteProgram && <button type="button" onClick={async () => { if (await confirmDialog(`هل أنت متأكد من حذف البرنامج: "${program.name}"؟`)) onDeleteProgram(program.id); }} className="min-h-11 sm:min-h-9 rounded-xl border border-rose-200/80 bg-rose-50/60 hover:bg-rose-100/80 px-3 text-xs font-bold text-rose-700 transition-colors" aria-label={`حذف البرنامج: ${program.name}`}>حذف</button>}
             </div>
           </li>;
         })}

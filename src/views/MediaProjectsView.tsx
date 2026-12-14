@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Film, Pause, Play, Plus, Scissors, Square, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Film, Lock, Pause, Play, Plus, RefreshCw, Scissors, Search, Square, Trash2, X } from 'lucide-react';
 import { useLayoutEffect, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiFetch } from '../services/http';
 import { confirmDialog } from '../services/dialogs';
@@ -12,6 +12,7 @@ import { clipLength, locateMontageFrame, montageSegments, montageTimecode } from
 import type { MediaAsset } from '../types';
 import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { FormSaveBar } from '../components/common/FormSaveBar';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 import { loadPrivateMediaProjects, savePrivateMediaProject } from '../components/media/mediaProjectApi';
 import { ArchiveProjectMediaPicker } from '../components/archive/MediaArchive';
@@ -49,6 +50,7 @@ export interface MediaProjectDraftSession { ownerId: string; draft?: Draft; base
 export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session }: {
   assets: readonly MediaAsset[]; archiveClipAddress?: string; ownerId: string; session: { current: MediaProjectDraftSession | undefined };
 }) {
+  const { isClassic } = useUiStyle();
   const [projectQuery, setProjectQuery] = useState('');
   const [items, setItems] = useState<MediaProject[]>([]);
   const [draft, setDraft] = useState<Draft | undefined>(() => session.current?.ownerId === ownerId ? session.current.draft : undefined);
@@ -365,13 +367,27 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     finally { setSharedBusy(false); }
   }
 
+  const cardPanel = isClassic ? panel : 'min-w-0 space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs flex flex-col';
+
   return <div className="min-w-0 space-y-4">
-    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
-      <h1 className="flex items-center gap-2 text-xl font-bold"><Film size={21} aria-hidden="true" />مشاريع المونتاج</h1>
-      <button ref={privateCreate} type="button" className={primary} disabled={busy || sharedBusy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
-        <Plus size={16} aria-hidden="true" />مشروع خاص جديد
-      </button>
-    </header>
+    {isClassic ? (
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+        <h1 className="flex items-center gap-2 text-xl font-bold"><Film size={21} aria-hidden="true" />مشاريع المونتاج</h1>
+        <button ref={privateCreate} type="button" className={primary} disabled={busy || sharedBusy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
+          <Plus size={16} aria-hidden="true" />مشروع خاص جديد
+        </button>
+      </header>
+    ) : (
+      <header className="workspace-heading">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl sm:text-2xl font-bold text-slate-900 tracking-tight"><Film size={22} className="text-blue-600" aria-hidden="true" />مشاريع المونتاج</h1>
+          <p className="text-xs text-slate-600 mt-1">إدارة مشاريع القص والمونتاج الخاصة بك ومشاريع الأرشيف المشتركة.</p>
+        </div>
+        <button ref={privateCreate} type="button" className="inline-flex min-h-11 sm:min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-bold text-white shadow-2xs transition-colors disabled:opacity-50" disabled={busy || sharedBusy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
+          <Plus size={16} aria-hidden="true" />مشروع خاص جديد
+        </button>
+      </header>
+    )}
     {failure && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{failure}</p>}
     {notice && <p role="status" className="text-sm text-green-800">{notice}</p>}
     {incomingError && <p role="alert" className="text-sm text-rose-700">{incomingError}</p>}
@@ -387,15 +403,34 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       </div>
     </div>}
     <div className={'grid items-start gap-4 ' + (draft ? 'xl:grid-cols-[minmax(13rem,19rem)_minmax(0,1fr)]' : '')}>
-      <div className={'min-w-0 space-y-3 ' + (draft ? '' : 'md:grid md:grid-cols-2 md:items-start md:gap-4 md:space-y-0')}>
-        <div className="min-w-0 space-y-2 md:col-span-2">
-        <label className={label}>البحث في المشاريع الخاصة والمشتركة<input className={field} type="search" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
-        {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status">لا يوجد مشروع مطابق.</p>}
-        </div>
-        <section aria-labelledby="private-projects" className={panel}>
+      <div className={'min-w-0 space-y-3 ' + (draft ? '' : isClassic ? 'md:grid md:grid-cols-2 md:items-start md:gap-4 md:space-y-0' : 'md:grid md:grid-cols-2 md:items-stretch md:gap-4 md:space-y-0')}>
+        {isClassic ? (
+          <div className="min-w-0 space-y-2 md:col-span-2">
+          <label className={label}>البحث في المشاريع الخاصة والمشتركة<input className={field} type="search" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
+          {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status">لا يوجد مشروع مطابق.</p>}
+          </div>
+        ) : (
+          <div className="min-w-0 space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs md:col-span-2">
+            <label htmlFor="media-projects-search" className="sr-only">البحث في المشاريع الخاصة والمشتركة</label>
+            <div className="relative min-w-0">
+              <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+              <input id="media-projects-search" className="w-full min-h-11 sm:min-h-10 ps-10 pe-3 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-sm text-slate-900 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors" type="search" placeholder="ابحث في المشاريع الخاصة والمشتركة..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+            </div>
+            {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status" className="text-xs font-medium text-slate-600">لا يوجد مشروع مطابق.</p>}
+          </div>
+        )}
+        <section aria-labelledby="private-projects" className={cardPanel}>
           <header className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="private-projects" className="font-bold">مشاريعي الخاصة</h2>
-            <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50" onClick={() => void loadLocal()}>تحديث القائمة</button>
+            <div className="flex items-center gap-2">
+              <h2 id="private-projects" className="font-bold text-slate-900">مشاريعي الخاصة</h2>
+              {!isClassic && <span className="inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80 font-mono tabular-nums">{items.length}</span>}
+            </div>
+            <button type="button" className={isClassic
+              ? 'min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50'
+              : 'inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 text-xs font-bold text-blue-700 shadow-2xs transition-colors'} onClick={() => void loadLocal()}>
+              {!isClassic && <RefreshCw size={14} aria-hidden="true" />}
+              تحديث القائمة
+            </button>
           </header>
           {items.length ? <ul className="space-y-2">{items.filter(item => matchesQuery(projectQuery, item.title)).map(item => <li key={item.id}>
             <button type="button" className={button + ' w-full justify-start text-start wrap-anywhere'} aria-pressed={draft?.id === item.id}
@@ -403,10 +438,26 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
               <span className="min-w-0 flex-1 wrap-anywhere">{item.title}</span>
               <span id={`private-clip-count-${item.id}`} className="shrink-0 text-xs text-slate-600"><bdi>{item.clips.length}</bdi> مقطع</span>
             </button>
-          </li>)}</ul> : <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>}
+          </li>)}</ul> : isClassic ? (
+            <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center py-8 text-center space-y-2.5">
+              <div className="size-11 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 grid place-items-center" aria-hidden="true">
+                <Film className="w-5 h-5" />
+              </div>
+              <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>
+            </div>
+          )}
         </section>
-        <section aria-labelledby="archive-projects" className={panel}>
-          <h2 id="archive-projects" className="font-bold">مشاريع الأرشيف المشتركة</h2>
+        <section aria-labelledby="archive-projects" className={cardPanel}>
+          {isClassic ? (
+            <h2 id="archive-projects" className="font-bold">مشاريع الأرشيف المشتركة</h2>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="archive-projects" className="font-bold text-slate-900">مشاريع الأرشيف المشتركة</h2>
+              <span className="rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 px-2.5 py-0.5 text-2xs font-mono font-bold">MediaDB</span>
+            </div>
+          )}
           {shared?.projectCreate && shared.projectTimeline && !newShared && <button ref={sharedCreate} type="button" className={button}
             onClick={() => setNewShared({ id: crypto.randomUUID(), title: '', description: '' })}>مشروع مشترك جديد</button>}
           {newShared && <form className="space-y-2" onSubmit={createShared} aria-busy={sharedBusy}>
@@ -436,7 +487,20 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           </li>)}</ul>}
           {sharedBusy && <p role="status" className="text-sm">جارٍ فتح المشروع المشترك…</p>}
           {shared?.projects && !shared.projectTimeline && <p className="text-sm">يلزم تحديث ربط MediaDB لفتح محرّر المشاريع المشتركة داخل مدار.</p>}
-          {shared && !shared.projectCreate && <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>}
+          {shared && !shared.projectCreate && (
+            isClassic ? (
+              <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>
+            ) : !shared.items.length && !newShared && !sharedFailure && !sharedBusy ? (
+              <div className="flex-1 flex flex-col items-center justify-center py-8 text-center space-y-2.5">
+                <div className="size-11 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 grid place-items-center" aria-hidden="true">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>
+            )
+          )}
         </section>
       </div>
       {draft && <form className={panel + ' @container/montage-editor'} aria-label="محرر الخط الزمني" aria-busy={busy} onSubmit={save}

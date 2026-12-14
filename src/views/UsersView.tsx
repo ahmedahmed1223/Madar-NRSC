@@ -8,6 +8,7 @@ type UserSortKey = (typeof USER_SORT_KEYS)[number];
 const VIEW_KEY = 'nrcs-users-view';
 const ICON_BTN = 'min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center bg-white rounded-lg border border-slate-200 transition-colors';
 import { Avatar } from '../components/common/Avatar';
+import { useUiStyle } from '../hooks/useUiStyle';
 import React, { useState, useEffect, useRef } from 'react';
 import { User } from '../types';
 import { DEPARTMENTS, allDepartments, departmentIdOf, departmentName, departmentOptionLabel } from '../shared/departments';
@@ -59,6 +60,7 @@ interface UsersViewProps {
 }
 
 export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelected, onSessionsChange, onUserSwitch, onPermissionDirtyChange }) => {
+  const { isClassic } = useUiStyle();
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<RoleDefinition[]>([]);
   const [accountsTab, setAccountsTab] = useState<Exclude<UsersTab, 'SESSIONS'>>('DIRECTORY');
@@ -346,11 +348,18 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       )}
 
       {/* Header & Main Actions */}
-      <div className="workspace-heading">
-        <div>
-          <div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">المستخدمون والصلاحيات</h1>
+      <div className={isClassic
+        ? 'workspace-heading'
+        : 'workspace-heading items-center rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5'}>
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            {!isClassic && (
+              <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-blue-50 text-blue-700" aria-hidden="true">
+                <UsersIcon className="size-5" />
+              </span>
+            )}
+            <div className="min-w-0">
+              <h1 className={isClassic ? 'text-xl sm:text-2xl font-bold text-slate-900 tracking-tight' : 'no-strap text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight'}>المستخدمون والصلاحيات</h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">الحسابات والأدوار والأقسام وأمان الدخول.</p>
             </div>
           </div>
@@ -358,7 +367,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
 
         {activeTab !== 'SESSIONS' && <div className="flex items-center gap-2.5 flex-wrap">
           {canManageRoles && can('system.settings') && (
-            <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50"
+            <button type="button" className={isClassic
+              ? 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'
+              : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70'}
               onClick={() => setSecurityPolicyOpen(true)}>
               <KeyRound className="size-4" aria-hidden="true" /> سياسة الدخول وكلمات المرور
             </button>
@@ -366,7 +377,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
           <button
             type="button"
             onClick={handleExportRoster}
-            className="min-h-11 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5"
+            className={isClassic
+              ? 'min-h-11 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5'
+              : 'min-h-11 px-3.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center gap-1.5'}
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             <span>تصدير القائمة (CSV)</span>
@@ -379,7 +392,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
               setUserToEdit(null);
               setIsUserModalOpen(true);
             }}
-            className="min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2"
+            className={isClassic
+              ? 'min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2'
+              : 'min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center gap-2'}
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             <span>إضافة مستخدم جديد</span>
@@ -389,7 +404,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       </div>
 
       {/* Account summary: each count filters the directory. */}
-      {activeTab !== 'SESSIONS' && <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="ملخص الحسابات" role="group">
+      {activeTab !== 'SESSIONS' && <div className={isClassic
+        ? 'flex flex-wrap items-center gap-2 text-xs'
+        : 'flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-2.5 text-xs shadow-2xs'} aria-label="ملخص الحسابات" role="group">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
         {([
           { label: 'نشطة', count: activeCount, apply: () => { clearFilters(); setSelectedStatusFilter('ACTIVE'); }, on: selectedStatusFilter === 'ACTIVE', warn: false },
           { label: 'مجمّدة', count: suspendedCount, apply: () => { clearFilters(); setSelectedStatusFilter('INACTIVE'); }, on: selectedStatusFilter === 'INACTIVE', warn: false },
@@ -400,17 +418,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             type="button"
             aria-pressed={item.on}
             onClick={() => { void changeActiveTab('DIRECTORY').then(() => { if (activeTab !== 'WORKSPACE' || !permissionDirtyRef.current) { if (item.on) clearFilters(); else item.apply(); } }); }}
-            className={`min-h-11 sm:min-h-9 px-3 rounded-lg border inline-flex items-center gap-2 font-bold transition-colors ${item.on ? 'bg-blue-50 border-blue-600 text-blue-900' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`}
+            className={isClassic
+              ? `min-h-11 sm:min-h-9 px-3 rounded-lg border inline-flex items-center gap-2 font-bold transition-colors ${item.on ? 'bg-blue-50 border-blue-600 text-blue-900' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'}`
+              : `min-h-11 sm:min-h-9 flex-auto sm:flex-initial px-3.5 rounded-xl border inline-flex items-center justify-center gap-2 font-bold transition-all ${item.on ? 'bg-blue-50/90 border-blue-300 text-blue-900 shadow-2xs' : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-white hover:border-slate-300'}`}
           >
-            <span className={`tabular-nums text-sm ${item.warn ? 'text-amber-800' : 'text-slate-900'}`}>{item.count}</span>
-            {item.label}
+            <span className={`tabular-nums text-sm font-extrabold ${item.warn ? 'text-amber-800' : item.on ? 'text-blue-700' : 'text-slate-900'}`}>{item.count}</span>
+            <span>{item.label}</span>
           </button>
         ))}
-        <span className="text-slate-500">{countLabel(users.length, { one: 'حساب واحد', two: 'حسابان', few: 'حسابات', many: 'حساباً' })}، {countLabel(roles.length, { one: 'دور واحد', two: 'دوران', few: 'أدوار', many: 'دوراً' })}</span>
+        </div>
+        <span className={isClassic ? 'text-slate-500' : 'inline-flex items-center rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-1.5 font-semibold text-slate-600 tabular-nums'}>{countLabel(users.length, { one: 'حساب واحد', two: 'حسابان', few: 'حسابات', many: 'حساباً' })}، {countLabel(roles.length, { one: 'دور واحد', two: 'دوران', few: 'أدوار', many: 'دوراً' })}</span>
       </div>}
 
       {/* Tabs Navigation */}
-      <div role="tablist" aria-label="المستخدمون والأدوار" className="flex flex-wrap items-center gap-1 border-b border-slate-200">
+      <div role="tablist" aria-label="المستخدمون والأدوار" className={isClassic
+        ? 'flex flex-wrap items-center gap-1 border-b border-slate-200'
+        : 'inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs'}>
         {([
           { id: 'DIRECTORY', label: `الحسابات (${users.length})`, icon: UsersIcon },
           { id: 'WORKSPACE', label: 'مساحة الصلاحيات', icon: KeyRound },
@@ -435,11 +458,15 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
               void changeActiveTab(next);
               document.getElementById(`users-tab-${next}`)?.focus();
             }}
-            className={`-mb-px min-h-11 px-4 border-b-2 text-sm font-bold transition-colors flex items-center gap-2 ${
-              activeTab === t.id ? 'border-blue-600 text-slate-900' : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
+            className={isClassic
+              ? `-mb-px min-h-11 px-4 border-b-2 text-sm font-bold transition-colors flex items-center gap-2 ${
+                activeTab === t.id ? 'border-blue-600 text-slate-900' : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`
+              : `min-h-11 flex-auto sm:flex-initial px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold leading-tight sm:whitespace-nowrap transition-all flex items-center justify-center gap-2 ${
+                activeTab === t.id ? 'bg-blue-600 text-white shadow-xs' : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
           >
-            <t.icon className="w-4 h-4" aria-hidden="true" />
+            <t.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{t.label}</span>
           </button>
         ))}
@@ -449,130 +476,168 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       {activeTab === 'DIRECTORY' && (
         <div id="users-panel-DIRECTORY" role="tabpanel" aria-labelledby="users-tab-DIRECTORY" className="space-y-4">
           {/* Filters Bar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
-              <div className="relative col-span-2 sm:flex-1 sm:min-w-[12rem]">
-                <Search className="w-4 h-4 text-slate-500 absolute right-3 top-2.5" />
-                <input
-                  type="search"
-                  aria-label="بحث في الحسابات"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث بالاسم، البريد، الرقم الوظيفي، أو المسمى..."
-                  className="w-full min-h-11 sm:min-h-9 text-xs pr-9 pl-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <select
-                aria-label="الدور"
-                value={selectedRoleFilter}
-                onChange={(e) => setSelectedRoleFilter(e.target.value)}
-                className="w-full sm:w-auto min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium"
-              >
-                <option value="ALL">كل الأدوار</option>
-                {roles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.nameAr}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="المحطة"
-                value={stationFilter}
-                onChange={(e) => setStationFilter(e.target.value)}
-                className="w-full sm:w-auto min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium"
-              >
-                <option value="ALL">كل المحطات</option>
-                {stations.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name}
-                  </option>
-                ))}
-                {stationGroups.map((g) => (
-                  <option key={g.id} value={`group:${g.id}`}>
-                    مجموعة {g.name}
-                  </option>
-                ))}
-                <option value="NONE">بلا محطة</option>
-              </select>
-
-              <select
-                aria-label="القسم"
-                value={selectedDepartmentFilter}
-                onChange={(e) => setSelectedDepartmentFilter(e.target.value)}
-                className="w-full sm:w-auto min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium"
-              >
-                <option value="ALL">كل الأقسام</option>
-                {DEPARTMENTS.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {departmentOptionLabel(dept, allDepartments(), stations, users)}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="حالة الحساب"
-                value={selectedStatusFilter}
-                onChange={(e) => setSelectedStatusFilter(e.target.value as any)}
-                className="w-full sm:w-auto min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium"
-              >
-                <option value="ALL">كل الحالات</option>
-                <option value="ACTIVE">النشطة فقط</option>
-                <option value="INACTIVE">المجمّدة فقط</option>
-              </select>
-
-              <select
-                aria-label="التحقق بخطوتين"
-                value={twoFactorFilter}
-                onChange={(e) => setTwoFactorFilter(e.target.value as any)}
-                className="w-full sm:w-auto min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium"
-              >
-                <option value="ALL">التحقق بخطوتين: الكل</option>
-                <option value="ON">مفعّل</option>
-                <option value="OFF">غير مفعّل</option>
-              </select>
-
-              <select
-                aria-label="ترتيب المستخدمين"
-                value={`${sort.key}:${sort.dir}`}
-                onChange={(e) => {
-                  const [key, dir] = e.target.value.split(':') as [UserSortKey, 'asc' | 'desc'];
-                  if (key !== sort.key) toggleSort(key, dir);
-                  else if (dir !== sort.dir) toggleSort(key);
-                }}
-                className="w-full sm:w-auto min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium"
-              >
-                <option value="name:asc">الاسم (أ-ي)</option>
-                <option value="name:desc">الاسم (ي-أ)</option>
-                <option value="department:asc">القسم</option>
-                <option value="role:asc">الدور</option>
-                <option value="status:asc">النشطون أولاً</option>
-                <option value="lastLogin:desc">آخر دخول (الأحدث)</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg" role="group" aria-label="طريقة العرض">
-              {([['GRID', 'عرض بطاقات', Grid], ['TABLE', 'عرض جدول', List]] as const).map(([mode, label, Icon]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setViewMode(mode)}
-                  aria-pressed={viewMode === mode}
-                  aria-label={label}
-                  title={label}
-                  className={`min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-md transition-colors ${
-                    viewMode === mode ? 'bg-white shadow-xs text-blue-700' : 'text-slate-500 hover:text-slate-800'
-                  }`}
+          {(() => {
+            const inputCls = isClassic
+              ? 'w-full min-h-11 sm:min-h-0 text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 font-medium'
+              : 'w-full min-h-11 sm:min-h-9 text-xs px-3 py-2 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-500 font-medium';
+            const selects = (
+              <>
+                <select
+                  aria-label="الدور"
+                  value={selectedRoleFilter}
+                  onChange={(e) => setSelectedRoleFilter(e.target.value)}
+                  className={isClassic ? inputCls + ' sm:w-auto' : inputCls}
                 >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
-                </button>
-              ))}
-            </div>
-          </div>
+                  <option value="ALL">كل الأدوار</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.nameAr}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="المحطة"
+                  value={stationFilter}
+                  onChange={(e) => setStationFilter(e.target.value)}
+                  className={isClassic ? inputCls + ' sm:w-auto' : inputCls}
+                >
+                  <option value="ALL">كل المحطات</option>
+                  {stations.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                  {stationGroups.map((g) => (
+                    <option key={g.id} value={`group:${g.id}`}>
+                      مجموعة {g.name}
+                    </option>
+                  ))}
+                  <option value="NONE">بلا محطة</option>
+                </select>
+
+                <select
+                  aria-label="القسم"
+                  value={selectedDepartmentFilter}
+                  onChange={(e) => setSelectedDepartmentFilter(e.target.value)}
+                  className={isClassic ? inputCls + ' sm:w-auto' : inputCls}
+                >
+                  <option value="ALL">كل الأقسام</option>
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {departmentOptionLabel(dept, allDepartments(), stations, users)}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="حالة الحساب"
+                  value={selectedStatusFilter}
+                  onChange={(e) => setSelectedStatusFilter(e.target.value as any)}
+                  className={isClassic ? inputCls + ' sm:w-auto' : inputCls}
+                >
+                  <option value="ALL">كل الحالات</option>
+                  <option value="ACTIVE">النشطة فقط</option>
+                  <option value="INACTIVE">المجمّدة فقط</option>
+                </select>
+
+                <select
+                  aria-label="التحقق بخطوتين"
+                  value={twoFactorFilter}
+                  onChange={(e) => setTwoFactorFilter(e.target.value as any)}
+                  className={isClassic ? inputCls + ' sm:w-auto' : inputCls}
+                >
+                  <option value="ALL">التحقق بخطوتين: الكل</option>
+                  <option value="ON">مفعّل</option>
+                  <option value="OFF">غير مفعّل</option>
+                </select>
+
+                <select
+                  aria-label="ترتيب المستخدمين"
+                  value={`${sort.key}:${sort.dir}`}
+                  onChange={(e) => {
+                    const [key, dir] = e.target.value.split(':') as [UserSortKey, 'asc' | 'desc'];
+                    if (key !== sort.key) toggleSort(key, dir);
+                    else if (dir !== sort.dir) toggleSort(key);
+                  }}
+                  className={isClassic ? inputCls + ' sm:w-auto' : inputCls}
+                >
+                  <option value="name:asc">الاسم (أ-ي)</option>
+                  <option value="name:desc">الاسم (ي-أ)</option>
+                  <option value="department:asc">القسم</option>
+                  <option value="role:asc">الدور</option>
+                  <option value="status:asc">النشطون أولاً</option>
+                  <option value="lastLogin:desc">آخر دخول (الأحدث)</option>
+                </select>
+              </>
+            );
+            const toggle = (
+              <div className={isClassic
+                ? 'flex items-center gap-1 bg-slate-100 p-1 rounded-lg'
+                : 'flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1'} role="group" aria-label="طريقة العرض">
+                {([['GRID', 'عرض بطاقات', Grid], ['TABLE', 'عرض جدول', List]] as const).map(([mode, label, Icon]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setViewMode(mode)}
+                    aria-pressed={viewMode === mode}
+                    aria-label={label}
+                    title={label}
+                    className={`min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors ${
+                      viewMode === mode ? 'bg-white shadow-xs text-blue-700' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            );
+            if (isClassic) {
+              return (
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
+                    <div className="relative col-span-2 sm:flex-1 sm:min-w-[12rem]">
+                      <Search className="w-4 h-4 text-slate-500 absolute right-3 top-2.5" />
+                      <input
+                        type="search"
+                        aria-label="بحث في الحسابات"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="ابحث بالاسم، البريد، الرقم الوظيفي، أو المسمى..."
+                        className="w-full min-h-11 sm:min-h-9 text-xs pr-9 pl-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    {selects}
+                  </div>
+                  {toggle}
+                </div>
+              );
+            }
+            return (
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="relative min-w-0 flex-1 basis-56">
+                    <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                    <input
+                      type="search"
+                      aria-label="بحث في الحسابات"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ابحث بالاسم، البريد، الرقم الوظيفي، أو المسمى..."
+                      className="w-full min-h-11 sm:min-h-9 text-xs ps-9 pe-3 py-2 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  {toggle}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 min-w-0">
+                  {selects}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Results Info */}
-          <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
             <span>
               <strong className="text-slate-800 tabular-nums">{filteredUsers.length}</strong> من {users.length}
             </span>
@@ -580,7 +645,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
               <button
                 type="button"
                 onClick={clearFilters}
-                className="text-blue-600 hover:underline font-bold"
+                className={isClassic
+                  ? 'text-blue-600 hover:underline font-bold'
+                  : 'inline-flex min-h-9 items-center rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 text-xs font-bold text-blue-700 hover:bg-blue-100/80'}
               >
                 إعادة ضبط الفلاتر
               </button>
@@ -597,12 +664,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                 return (
                   <div
                     key={user.id}
-                    className={`bg-white rounded-xl border transition-colors flex flex-col justify-between overflow-hidden ${
+                    className={`${isClassic
+                      ? 'bg-white rounded-xl border transition-colors flex flex-col justify-between overflow-hidden'
+                      : 'bg-white rounded-2xl border transition-all shadow-2xs hover:shadow-xs flex flex-col justify-between overflow-hidden'} ${
                       isCurrentActive
                         ? 'border-blue-500 ring-2 ring-blue-400/50'
                         : !user.isActive
                         ? 'border-rose-200 bg-rose-50/20'
-                        : 'border-slate-200/80'
+                        : 'border-slate-200/90'
                     }`}
                   >
                     <div className="p-4 space-y-3.5">
@@ -747,11 +816,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             </div>
           ) : (
             /* TABLE VIEW */
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className={isClassic ? 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden' : 'bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden'}>
               <div className="overflow-x-auto">
                 <table className="w-full text-right border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 text-2xs font-bold text-slate-500 border-b border-slate-200">
+                    <tr className={isClassic ? 'bg-slate-50 text-2xs font-bold text-slate-500 border-b border-slate-200' : 'bg-slate-50/80 text-2xs font-extrabold text-slate-600 border-b border-slate-200/90'}>
                       <SortTh className="p-3.5" label="المستخدم والبيانات" sortKey="name" sort={sort} onSort={toggleSort} />
                       <SortTh className="p-3.5" label="الدور والصلاحية" sortKey="role" sort={sort} onSort={toggleSort} />
                       <SortTh className="p-3.5" label="القسم" sortKey="department" sort={sort} onSort={toggleSort} />

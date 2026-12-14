@@ -1,6 +1,7 @@
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Copy, File, Download, FolderInput, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { Bell, Copy, File, Download, FolderInput, FolderOpen, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { Modal } from '../common/Modal';
 import { apiFetch } from '../../services/http';
 import { ACCEPTED_UPLOAD_TYPES, discardMediaUpload, uploadDestinationFile, type UploadedFile } from '../../services/mediaUpload';
@@ -37,6 +38,7 @@ const query = (folder: string) => new URLSearchParams({ folder }).toString();
 const explain = (error: unknown) => error instanceof Error ? error.message : 'تعذر إتمام الإجراء';
 
 export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, userId, onImport, initial, inline = false }: { onClose: () => void; onConfigure?: () => void; canManage: boolean; isAdmin: boolean; userId: string; inline?: boolean; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile, provider: Destination['provider']) => void }) {
+  const { isClassic } = useUiStyle();
   const [destinations, setDestinations] = useState<Destination[]>();
   const [id, setId] = useState('');
   const [folder, setFolder] = useState('');
@@ -165,11 +167,27 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
       {notice && <p role="status" className="text-sm font-medium text-slate-700">{notice}</p>}
       {!destinations && !error && <p role="status" className="text-sm">جارٍ قراءة الوجهات…</p>}
       {destinations?.length === 0 && (
-        <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-          <p role="status">لا توجد وجهات تخزين مشتركة متاحة لمحطتك.</p>
-          {onConfigure ? <button type="button" className={button} onClick={onConfigure}>إعداد حسابات التخزين والوجهات</button>
-            : <p>يمكن لمدير النظام إتاحة مجلد تخزين لمحطتك.</p>}
-        </div>
+        isClassic ? (
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+            <p role="status">لا توجد وجهات تخزين مشتركة متاحة لمحطتك.</p>
+            {onConfigure ? <button type="button" className={button} onClick={onConfigure}>إعداد حسابات التخزين والوجهات</button>
+              : <p>يمكن لمدير النظام إتاحة مجلد تخزين لمحطتك.</p>}
+          </div>
+        ) : (
+          <div className="py-10 px-4 text-center space-y-3">
+            <div className="size-14 rounded-2xl bg-blue-50 text-blue-700 border border-blue-100 grid place-items-center mx-auto" aria-hidden="true">
+              <FolderOpen className="w-6 h-6" />
+            </div>
+            <p role="status" className="text-base font-bold text-slate-900">لا توجد وجهات تخزين مشتركة متاحة لمحطتك.</p>
+            {onConfigure ? (
+              <button type="button" className="inline-flex min-h-11 sm:min-h-10 items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-bold text-white shadow-2xs transition-colors" onClick={onConfigure}>
+                إعداد حسابات التخزين والوجهات
+              </button>
+            ) : (
+              <p className="text-xs text-slate-600 max-w-md mx-auto">يمكن لمدير النظام إتاحة مجلد تخزين لمحطتك.</p>
+            )}
+          </div>
+        )
       )}
       {destination && <>
         <div className="flex flex-wrap items-end gap-2">

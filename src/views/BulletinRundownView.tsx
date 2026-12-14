@@ -623,7 +623,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           إظهار أعمدة القراءة واللقطة والتوقيت العكسي
         </label>
         {/* Timing strip */}
-        <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 bg-white border border-slate-200 text-slate-900 rounded-xl p-3 font-mono text-center" aria-label="توقيت النشرة">
+        <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 bg-white border border-slate-200/90 text-slate-900 rounded-2xl p-3.5 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
           {[
             { label: 'البداية', value: clockOf(timing.start) },
             { label: 'النهاية المحددة', value: clockOf(timing.hardOut) },
@@ -639,6 +639,19 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               </div>
             </div>
           ))}
+          {timing.planned > 0 && (
+            <div className="col-span-full mt-1 pt-2 border-t border-slate-100 flex items-center gap-3 font-sans">
+              <div className="flex-1 h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                <div
+                  className={`h-full rounded-full transition-all ${delta.state === 'ON_TIME' ? 'bg-emerald-500' : delta.state === 'OVER' ? 'bg-rose-500' : 'bg-blue-600'}`}
+                  style={{ width: `${Math.min(100, Math.round((timing.total / timing.planned) * 100))}%` }}
+                />
+              </div>
+              <span className="text-2xs font-bold tabular-nums text-slate-600">
+                {Math.round((timing.total / timing.planned) * 100)}% من المخطط
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-2xs">
@@ -653,9 +666,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
             value={rowQuery}
             onChange={(e) => setRowQuery(e.target.value)}
             placeholder="بحث في القصص…"
-            className="min-h-11 sm:min-h-0 px-2.5 py-1 border border-slate-200 rounded-lg text-2xs bg-white w-40"
+            className="min-h-11 sm:min-h-8 px-2.5 py-1 border border-slate-200 rounded-xl text-2xs bg-white w-40"
           />
-          <div role="group" aria-label="تصفية حسب الحالة" className="flex flex-wrap gap-1">
+          <div role="group" aria-label="تصفية حسب الحالة" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
             {([
               ['ALL', 'الكل'],
               ['READY', 'بانتظار الاعتماد'],
@@ -667,7 +680,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                 type="button"
                 aria-pressed={statusFilter === id}
                 onClick={() => { setStatusFilter(id); setApprovalStepFilter(null); }}
-                className={`min-h-11 sm:min-h-0 px-2 py-1 rounded-lg text-2xs font-bold border ${statusFilter === id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-600'}`}
+                className={`min-h-11 sm:min-h-7 px-2.5 py-1 rounded-xl text-2xs font-bold transition-colors ${statusFilter === id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}
               >
                 {name}
               </button>

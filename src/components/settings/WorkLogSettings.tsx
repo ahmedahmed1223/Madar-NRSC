@@ -1,6 +1,7 @@
 import { FormSaveBar } from '../common/FormSaveBar';
 import { useEffect, useState } from 'react';
 import { CopyPlus, Plus, Trash2 } from 'lucide-react';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
@@ -100,6 +101,7 @@ function configValue({ departmentId, graceDays, templates, requireApproval, fiel
 }
 
 export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?: boolean; onDirtyChange?: (dirty: boolean) => void } = {}) {
+  const { isClassic } = useUiStyle();
   const [presets, setPresets] = useState<WorkLogConfigScope[] | null>(null);
   const [scope, setScope] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -234,16 +236,40 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     }
   }
 
+  const cardCls = isClassic ? shell : 'min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-2xs';
+  const primaryCls = isClassic ? primary : 'min-h-11 rounded-xl bg-blue-600 px-4 font-bold text-white shadow-2xs hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
+
   return <div dir="rtl" className="grid min-w-0 gap-4 text-sm">
-    <header>{embedded ? <h2 className="text-xl font-bold">إعدادات سجل العمل</h2> : <h1 className="text-xl font-bold">إعدادات سجل العمل</h1>}</header>
-    {loadError && <div role="alert" className={shell + ' flex flex-wrap items-center gap-3 p-4'}>
+    <header className={isClassic ? undefined : cardCls + ' flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5'}>
+      <div className="min-w-0">
+        {embedded
+          ? <h2 className={isClassic ? 'text-xl font-bold' : 'text-lg sm:text-xl font-extrabold tracking-tight text-slate-900'}>إعدادات سجل العمل</h2>
+          : <h1 className={isClassic ? 'text-xl font-bold' : 'no-strap text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900'}>إعدادات سجل العمل</h1>}
+        {!isClassic && <p className="mt-1 text-xs sm:text-sm text-slate-600">تهيئة نماذج سجل العمل والحقول المشتركة ومهلة التسجيل والاعتماد الإداري لكل نطاق.</p>}
+      </div>
+      {!isClassic && presets && presets.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-slate-700">
+            <span className="tabular-nums text-blue-700">{presets.length}</span>
+            <span>نطاق متاح</span>
+          </span>
+          {editing && (
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-blue-900">
+              <span className="tabular-nums">{editing.templates.length}</span>
+              <span>نماذج مفعّلة</span>
+            </span>
+          )}
+        </div>
+      )}
+    </header>
+    {loadError && <div role="alert" className={cardCls + ' flex flex-wrap items-center gap-3 p-4'}>
       <p className="text-rose-800">{loadError}</p><button type="button" className={formButton} onClick={() => { setLoadError(''); retry(attempt + 1); }}>إعادة المحاولة</button>
     </div>}
-    {!presets && !loadError && <p role="status" className={shell + ' p-4 text-slate-600'}>جارٍ تحميل الأقسام والنماذج…</p>}
-    {presets?.length === 0 && <p role="status" className={shell + ' p-4 text-slate-600'}>لا توجد أقسام متاحة لإدارة النماذج.</p>}
+    {!presets && !loadError && <p role="status" className={cardCls + ' p-4 text-slate-600'}>جارٍ تحميل الأقسام والنماذج…</p>}
+    {presets?.length === 0 && <p role="status" className={cardCls + ' p-4 text-slate-600'}>لا توجد أقسام متاحة لإدارة النماذج.</p>}
     {presets && presets.length > 0 && <form className="grid gap-4" onSubmit={event => { event.preventDefault(); if (editing && scopeDirty && !busy) void save(editing); }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-4">
-        <div className={shell + ' grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,18rem)] sm:p-5'}>
+        <div className={cardCls + ' grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,18rem)] sm:p-5'}>
           <label className={formLabel}>اختر القسم أو قالب المؤسسة
             <select className={input} value={scope} onChange={event => { setScope(event.target.value); setError(''); }}>
               <option value="">اختر</option>
@@ -263,10 +289,10 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
           </label>}
           {!editing && <p className="self-center text-slate-600">اختر النطاق لعرض نماذجه ومهلة التسجيل.</p>}
         </div>
-        {editing && template && <div className={shell + ' grid min-w-0 divide-y divide-slate-200 overflow-hidden lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] lg:divide-y-0'}>
-          <aside className="min-w-0 bg-slate-50 p-4 sm:p-5 lg:border-e lg:border-slate-200" aria-labelledby="work-log-template-list">
+        {editing && template && <div className={cardCls + ' grid min-w-0 divide-y divide-slate-200 overflow-hidden lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] lg:divide-y-0'}>
+          <aside className={isClassic ? 'min-w-0 bg-slate-50 p-4 sm:p-5 lg:border-e lg:border-slate-200' : 'min-w-0 bg-slate-50/70 p-4 sm:p-5 lg:border-e lg:border-slate-200/90'} aria-labelledby="work-log-template-list">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 id="work-log-template-list" className="font-bold">النماذج</h2>
+              <h2 id="work-log-template-list" className={isClassic ? 'font-bold' : 'text-base font-extrabold text-slate-900'}>النماذج</h2>
               <button type="button" className={formButton} disabled={editing.templates.length >= workLogLimit} onClick={() => {
                 const id = crypto.randomUUID();
                 patch({ ...editing, templates: [...editing.templates, { id, title: '', reviewRequired: false,
@@ -289,12 +315,19 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
                 <Plus size={16} aria-hidden="true" />إضافة النموذج الجاهز
               </button>
             </div>
-            <ol className="divide-y divide-slate-200" aria-label="النماذج بالترتيب">
+            <ol className={isClassic ? 'divide-y divide-slate-200' : 'space-y-1.5 pt-2'} aria-label="النماذج بالترتيب">
               {editing.templates.map((item, index) => {
                 const title = editCaption(item.title, 'نموذج جديد');
-                return <li key={item.id} className="flex min-w-0 flex-wrap items-center gap-1 py-2">
-                  <button type="button" aria-current={item.id === template.id ? 'true' : undefined} className={'min-h-11 min-w-0 flex-1 rounded-lg px-2 text-start font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (item.id === template.id ? 'bg-blue-50 text-blue-900' : 'hover:bg-white')}
-                    onClick={() => patch(editing, item.id)}><span className="me-2 tabular-nums">{index + 1}</span><span className="break-words">{title}</span></button>
+                const active = item.id === template.id;
+                const itemBtnCls = isClassic
+                  ? 'min-h-11 min-w-0 flex-1 rounded-lg px-2 text-start font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (active ? 'bg-blue-50 text-blue-900' : 'hover:bg-white')
+                  : 'min-h-11 min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-start font-semibold transition-all focus-visible:outline-2 focus-visible:outline-blue-600 ' + (active ? 'border-blue-200 bg-blue-50/90 text-blue-900 shadow-2xs' : 'border-transparent bg-transparent text-slate-700 hover:border-slate-200 hover:bg-white');
+                return <li key={item.id} className={`flex min-w-0 flex-wrap items-center gap-1 ${isClassic ? 'py-2' : 'py-0.5'}`}>
+                  <button type="button" aria-current={active ? 'true' : undefined} className={itemBtnCls}
+                    onClick={() => patch(editing, item.id)}>
+                    <span className={isClassic ? 'me-2 tabular-nums' : 'me-2 inline-flex size-5 items-center justify-center rounded-md bg-white/80 text-xs font-bold tabular-nums text-slate-600'}>{index + 1}</span>
+                    <span className="break-words">{title}</span>
+                  </button>
                   <OrderButtons label={title} position={index} total={editing.templates.length} onMove={position => {
                     patch({ ...editing, templates: moveInArray(editing.templates, index, position) });
                     setAnnouncement('انتقل نموذج «' + title + '» إلى الموضع ' + (position + 1));
@@ -315,7 +348,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
       </fieldset>
       {error && <p role="alert" className="text-rose-800">{error}</p>}
       {editing && <FormSaveBar saving={busy} status={scopeDirty ? 'لديك تعديلات غير محفوظة في هذا النطاق.' : 'الإعدادات مطابقة للنسخة المحفوظة.'}>
-        <button type="submit" className={primary} disabled={busy || !scopeDirty}>حفظ الإعدادات</button>
+        <button type="submit" className={primaryCls} disabled={busy || !scopeDirty}>حفظ الإعدادات</button>
         <button type="button" className={formButton} disabled={busy || !scopeDirty} onClick={discardScope}>إلغاء التغييرات</button>
       </FormSaveBar>}
       <p role="status" className="sr-only">{announcement}</p>

@@ -1,9 +1,10 @@
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Shield, Search, X, Download } from 'lucide-react';
+import { Shield, Search, X, Download, SlidersHorizontal } from 'lucide-react';
 import { ActivityLog, AuditLog } from '../types';
 import { useCollection } from '../hooks/useCollection';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
@@ -36,10 +37,17 @@ const fullTime = (iso: string) =>
   iso ? new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
 const SEVERITY_LABELS: Record<string, string> = { INFO: 'معلومة', WARNING: 'تحذير', SECURITY: 'أمني' };
 const FIELD = 'min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500';
+const FIELD_MENU = 'min-h-11 ps-3 pe-8 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500';
+const userInitials = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '؟';
+  return parts.length === 1 ? parts[0].slice(0, 2) : `${parts[0][0]}${parts[1][0]}`;
+};
 
 type LogTab = 'AUDIT' | 'ACTIVITY';
 
 export const AuditLogsView: React.FC = () => {
+  const { isClassic } = useUiStyle();
   const logs = useCollection(['auditLogs'], () => apiService.getAuditLogs());
   const [tab, setTab] = useState<LogTab>('AUDIT');
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,6 +58,7 @@ export const AuditLogsView: React.FC = () => {
   const [userId, setUserId] = useState('ALL');
   const [entity, setEntity] = useState('ALL');
   const [direction, setDirection] = useState<'asc' | 'desc'>('desc');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   // The activity log (who did what in the newsroom) is read here and follows live changes.
   const [activity, setActivity] = useState<ActivityLog[]>(() => apiService.getActivityLogs());
@@ -152,29 +161,42 @@ export const AuditLogsView: React.FC = () => {
     .filter(Boolean).sort((a, b) => entityName(a).localeCompare(entityName(b), 'ar'));
   const shownCount = tab === 'AUDIT' ? filteredLogs.length : filteredActivity.length;
   const totalCount = tab === 'AUDIT' ? categoryLogs.length : activity.length;
+  const selectField = isClassic ? FIELD : FIELD_MENU;
+  const advancedOpen = isClassic || showAdvancedFilters || Boolean(fromDay || toDay || entity !== 'ALL');
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">
-            <Shield className="w-5 h-5" aria-hidden="true" />
-            سجل التدقيق
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className={isClassic ? 'text-xl font-bold text-slate-900' : 'text-xl font-bold text-slate-900 flex items-center gap-2'}>
+              <Shield className={isClassic ? 'w-5 h-5' : 'w-5 h-5 text-blue-600'} aria-hidden="true" />
+              سجل التدقيق
+            </h1>
+            {!isClassic && (
+              <div role="status" className="inline-flex items-center rounded-full border border-slate-200/90 bg-white px-2.5 py-0.5 text-xs text-slate-600 tabular-nums shadow-2xs">
+                <span className="font-bold text-slate-900 me-1">{shownCount}</span> من {totalCount}
+              </div>
+            )}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             يكتبه الخادم ولا يُعدَّل: الدخول والنشر والاعتمادات وتغيير الحسابات والصلاحيات وعمليات رفع الملفات وتنزيلها. «سجل النشاط» يروي عمل الزملاء في المواد.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <div role="status" className="text-xs text-slate-600 tabular-nums">
-            <span className="font-bold text-slate-900">{shownCount}</span> من {totalCount}
-          </div>
+          {isClassic && (
+            <div role="status" className="text-xs text-slate-600 tabular-nums">
+              <span className="font-bold text-slate-900">{shownCount}</span> من {totalCount}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
             disabled={shownCount === 0}
-            className="no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className={isClassic
+              ? 'no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+              : 'no-print inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl border border-slate-200/90 bg-white text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50'}
           >
             طباعة السجل
           </button>
@@ -182,7 +204,9 @@ export const AuditLogsView: React.FC = () => {
             type="button"
             onClick={exportCsv}
             disabled={shownCount === 0}
-            className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className={isClassic
+              ? 'inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+              : 'inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-xs font-bold text-white shadow-2xs disabled:opacity-50'}
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             تصدير CSV
@@ -190,34 +214,64 @@ export const AuditLogsView: React.FC = () => {
         </div>
       </div>
 
-      <FilterTabs<LogTab>
-        label="نوع السجل"
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'AUDIT', label: 'سجل التدقيق', count: filteredLogs.length, tone: 'blue' },
-          { id: 'ACTIVITY', label: 'سجل النشاط', count: filteredActivity.length, tone: 'slate' },
-        ]}
-      />
-
-      {tab === 'AUDIT' && (
-        <FilterTabs<AuditCategory | 'ALL'>
-          label="فئة التدقيق"
-          active={category}
-          onChange={(value) => {
-            setCategory(value);
-            setSelectedAction('ALL');
-            setEntity('ALL');
-          }}
-          tabs={[
-            { id: 'ALL', label: 'جميع الفئات' },
-            ...(Object.keys(AUDIT_CATEGORIES) as AuditCategory[]).map(id => ({ id, label: AUDIT_CATEGORIES[id] })),
-          ]}
-        />
+      {isClassic ? (
+        <>
+          <FilterTabs<LogTab>
+            label="نوع السجل"
+            active={tab}
+            onChange={setTab}
+            tabs={[
+              { id: 'AUDIT', label: 'سجل التدقيق', count: filteredLogs.length, tone: 'blue' },
+              { id: 'ACTIVITY', label: 'سجل النشاط', count: filteredActivity.length, tone: 'slate' },
+            ]}
+          />
+          {tab === 'AUDIT' && (
+            <FilterTabs<AuditCategory | 'ALL'>
+              label="فئة التدقيق"
+              active={category}
+              onChange={(value) => {
+                setCategory(value);
+                setSelectedAction('ALL');
+                setEntity('ALL');
+              }}
+              tabs={[
+                { id: 'ALL', label: 'جميع الفئات' },
+                ...(Object.keys(AUDIT_CATEGORIES) as AuditCategory[]).map(id => ({ id, label: AUDIT_CATEGORIES[id] })),
+              ]}
+            />
+          )}
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <FilterTabs<LogTab>
+            label="نوع السجل"
+            active={tab}
+            onChange={setTab}
+            tabs={[
+              { id: 'AUDIT', label: 'سجل التدقيق', count: filteredLogs.length, tone: 'blue' },
+              { id: 'ACTIVITY', label: 'سجل النشاط', count: filteredActivity.length, tone: 'slate' },
+            ]}
+          />
+          {tab === 'AUDIT' && (
+            <FilterTabs<AuditCategory | 'ALL'>
+              label="فئة التدقيق"
+              active={category}
+              onChange={(value) => {
+                setCategory(value);
+                setSelectedAction('ALL');
+                setEntity('ALL');
+              }}
+              tabs={[
+                { id: 'ALL', label: 'جميع الفئات' },
+                ...(Object.keys(AUDIT_CATEGORIES) as AuditCategory[]).map(id => ({ id, label: AUDIT_CATEGORIES[id] })),
+              ]}
+            />
+          )}
+        </div>
       )}
 
       {/* Filter Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+      <div className={isClassic ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-3' : 'bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3'}>
         <div className="flex flex-col sm:flex-row sm:items-end flex-wrap gap-3">
           <div className="relative w-full sm:flex-1 sm:min-w-64 sm:max-w-md">
             <label htmlFor="audit-search-input" className="sr-only">بحث في سجل التدقيق</label>
@@ -252,7 +306,7 @@ export const AuditLogsView: React.FC = () => {
               id="audit-action-filter"
               value={selectedAction}
               onChange={(e) => setSelectedAction(e.target.value)}
-              className={`${FIELD} w-full sm:w-auto`}
+              className={`${selectField} w-full sm:w-auto`}
             >
               <option value="ALL">جميع الإجراءات</option>
               {[...new Set(categoryLogs.map(actionOf))]
@@ -268,22 +322,8 @@ export const AuditLogsView: React.FC = () => {
           )}
 
           <div>
-            <label htmlFor="audit-from-day" className="block text-2xs font-bold text-slate-600 mb-1">من تاريخ</label>
-            <input id="audit-from-day" type="date" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className={FIELD} dir="ltr" />
-          </div>
-          <div>
-            <label htmlFor="audit-to-day" className="block text-2xs font-bold text-slate-600 mb-1">إلى تاريخ</label>
-            <input id="audit-to-day" type="date" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className={FIELD} dir="ltr" />
-          </div>
-          {fromDay && toDay && fromDay > toDay && (
-            <p role="alert" className="basis-full text-xs font-bold text-amber-800">
-              تاريخ «من» بعد تاريخ «إلى»، فلا يمكن أن تطابق أي سجلات. بدّل التاريخين أو صحّح أحدهما.
-              <button type="button" onClick={() => { setFromDay(toDay); setToDay(fromDay); }} className="ms-2 underline text-blue-700">تبديل التاريخين</button>
-            </p>
-          )}
-          <div>
             <label htmlFor="audit-user-filter" className="block text-2xs font-bold text-slate-600 mb-1">المستخدم</label>
-            <select id="audit-user-filter" value={userId} onChange={(e) => setUserId(e.target.value)} className={`${FIELD} min-w-48`}>
+            <select id="audit-user-filter" value={userId} onChange={(e) => setUserId(e.target.value)} className={`${selectField} min-w-44`}>
               <option value="ALL">كل المستخدمين</option>
               {userOptions.map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
@@ -291,18 +331,25 @@ export const AuditLogsView: React.FC = () => {
             </select>
           </div>
           <label className="grid gap-1 text-2xs font-bold text-slate-600">
-            نوع السجل المرتبط
-            <select className={FIELD} value={entity} onChange={e => setEntity(e.target.value)}>
-              <option value="ALL">كل الأنواع</option>
-              {entities.map(value => <option key={value} value={value}>{entityName(value)}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-2xs font-bold text-slate-600">
             ترتيب السجلات
-            <select className={FIELD} value={direction} onChange={e => setDirection(e.target.value === 'asc' ? 'asc' : 'desc')}>
+            <select className={selectField} value={direction} onChange={e => setDirection(e.target.value === 'asc' ? 'asc' : 'desc')}>
               <option value="desc">الأحدث أولًا</option><option value="asc">الأقدم أولًا</option>
             </select>
           </label>
+          {!isClassic && (
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              aria-controls="audit-advanced-filters"
+              onClick={() => setShowAdvancedFilters(prev => !prev)}
+              className={`no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border text-xs font-bold whitespace-nowrap transition-colors ${
+                advancedOpen ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              نطاق التاريخ والعنصر
+            </button>
+          )}
           {hasActiveFilters && (
             <button
               type="button"
@@ -314,9 +361,35 @@ export const AuditLogsView: React.FC = () => {
           )}
         </div>
 
+        {advancedOpen && (
+          <div id="audit-advanced-filters" className={isClassic ? 'flex flex-wrap items-end gap-3' : 'flex flex-wrap items-end gap-3 pt-2 border-t border-slate-100'}>
+            <div>
+              <label htmlFor="audit-from-day" className="block text-2xs font-bold text-slate-600 mb-1">من تاريخ</label>
+              <input id="audit-from-day" type="date" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className={FIELD} dir="ltr" />
+            </div>
+            <div>
+              <label htmlFor="audit-to-day" className="block text-2xs font-bold text-slate-600 mb-1">إلى تاريخ</label>
+              <input id="audit-to-day" type="date" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className={FIELD} dir="ltr" />
+            </div>
+            {fromDay && toDay && fromDay > toDay && (
+              <p role="alert" className="basis-full text-xs font-bold text-amber-800">
+                تاريخ «من» بعد تاريخ «إلى»، فلا يمكن أن تطابق أي سجلات. بدّل التاريخين أو صحّح أحدهما.
+                <button type="button" onClick={() => { setFromDay(toDay); setToDay(fromDay); }} className="ms-2 underline text-blue-700">تبديل التاريخين</button>
+              </p>
+            )}
+            <label className="grid gap-1 text-2xs font-bold text-slate-600">
+              نوع السجل المرتبط
+              <select className={selectField} value={entity} onChange={e => setEntity(e.target.value)}>
+                <option value="ALL">كل الأنواع</option>
+                {entities.map(value => <option key={value} value={value}>{entityName(value)}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+
         {/* Action quick tags */}
         {tab === 'AUDIT' && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-xs">
           <span className="text-2xs font-bold text-slate-600 me-1">تصفية سريعة:</span>
           {[
             { id: 'ALL', label: 'الكل' },
@@ -351,7 +424,7 @@ export const AuditLogsView: React.FC = () => {
 
       {/* Audit Log Table */}
       {tab === 'AUDIT' ? (
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+      <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden'}>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="جدول سجل التدقيق (يمكن تمريره أفقياً)">
           <table className="w-full text-right text-xs">
             <thead>
@@ -387,20 +460,41 @@ export const AuditLogsView: React.FC = () => {
                       {fullTime(timeOf(log))}
                     </td>
                     <td className="py-3 px-3">
-                      <div className="font-bold text-slate-800 whitespace-nowrap" title={log.userId}>{log.userName}</div>
+                      {isClassic ? (
+                        <div className="font-bold text-slate-800 whitespace-nowrap" title={log.userId}>{log.userName}</div>
+                      ) : (
+                        <div className="inline-flex items-center gap-2 font-bold text-slate-800 whitespace-nowrap" title={log.userId}>
+                          <span aria-hidden="true" className="w-7 h-7 rounded-full bg-slate-100 text-slate-700 text-2xs font-bold inline-flex items-center justify-center shrink-0">
+                            {userInitials(log.userName)}
+                          </span>
+                          <span>{log.userName}</span>
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3">{getActionBadge(actionOf(log))}</td>
                     <td className="py-3 px-3 font-semibold text-slate-700">
-                      <span className="bg-slate-100 px-2 py-0.5 rounded text-2xs">
+                      <span className={isClassic ? 'bg-slate-100 px-2 py-0.5 rounded text-2xs' : 'bg-slate-100 px-2 py-0.5 rounded-md text-2xs whitespace-nowrap'}>
                         {entityName(entityOf(log))}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-slate-700 leading-relaxed max-w-md">
-                      {log.severity === 'SECURITY' && <span className="inline-block me-1.5 text-2xs font-bold px-1.5 rounded bg-rose-100 text-rose-800">أمني</span>}
+                      {log.severity === 'SECURITY' && (
+                        <span className={isClassic
+                          ? 'inline-block me-1.5 text-2xs font-bold px-1.5 rounded bg-rose-100 text-rose-800'
+                          : 'inline-flex items-center me-1.5 text-2xs font-bold px-2 py-0.5 rounded-md border border-rose-200 bg-rose-50 text-rose-800'}>
+                          أمني
+                        </span>
+                      )}
                       {readableAuditDetails(log.details)}
                     </td>
                     <td className="py-3 px-3 font-mono text-slate-500 text-2xs" dir="ltr">
-                      {log.ipAddress || '—'}
+                      {isClassic ? (
+                        log.ipAddress || '—'
+                      ) : (
+                        <code dir="ltr" className="inline-block rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600 text-2xs">
+                          {log.ipAddress || '—'}
+                        </code>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -411,7 +505,7 @@ export const AuditLogsView: React.FC = () => {
         <ShowMore remaining={auditPage.remaining} onMore={auditPage.showMore} onAll={auditPage.showAll} noun="سجل" className="border-t border-slate-100" />
       </div>
       ) : (
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+      <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="جدول سجل النشاط (يمكن تمريره أفقياً)">
           <table className="w-full text-right text-xs">
             <thead>
@@ -439,10 +533,19 @@ export const AuditLogsView: React.FC = () => {
                 activityPage.visible.map((a) => (
                   <tr key={a.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3 px-4 tabular-nums text-slate-500 whitespace-nowrap">{fullTime(a.timestamp)}</td>
-                    <td className="py-3 px-3 font-bold text-slate-800">{a.userName}</td>
+                    <td className="py-3 px-3 font-bold text-slate-800">
+                      {isClassic ? a.userName : (
+                        <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                          <span aria-hidden="true" className="w-7 h-7 rounded-full bg-slate-100 text-slate-700 text-2xs font-bold inline-flex items-center justify-center shrink-0">
+                            {userInitials(a.userName)}
+                          </span>
+                          <span>{a.userName}</span>
+                        </div>
+                      )}
+                    </td>
                     <td className="py-3 px-3">{getActionBadge(a.action)}</td>
                     <td className="py-3 px-3 font-semibold text-slate-700">
-                      <span className="bg-slate-100 px-2 py-0.5 rounded text-2xs">{entityName(a.entityType)}</span>
+                      <span className="bg-slate-100 px-2 py-0.5 rounded-md text-2xs whitespace-nowrap">{entityName(a.entityType)}</span>
                     </td>
                     <td className="py-3 px-4 text-slate-700 leading-relaxed max-w-md">
                       {a.summaryAr}

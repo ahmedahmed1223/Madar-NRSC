@@ -16,6 +16,8 @@ import { AddMediaToProject } from '../components/media/AddMediaToProject';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
+import { useUiStyle } from '../hooks/useUiStyle';
+import { AR, countLabel } from '../shared/arabicPlural';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
@@ -61,6 +63,7 @@ interface MediaLibraryViewProps {
   /** Library item to open (from an address such as /media/<id>, e.g. a file attached to an assignment). */
   focusId?: string | null;
   onClearFocus?: () => void;
+  trashLink?: React.ReactNode;
 }
 
 const MEDIA_TYPE_NAMES: Record<MediaType, string> = { IMAGE: 'صورة', VIDEO: 'فيديو', AUDIO: 'صوت', DOCUMENT: 'وثيقة', PDF: 'وثيقة PDF' };
@@ -121,7 +124,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   onDeleteMedia,
   focusId,
   onClearFocus,
+  trashLink,
 }) => {
+  const { isClassic } = useUiStyle();
   const storageFocus = useMemo(() => {
     if (!focusId?.startsWith('storage/')) return undefined;
     const [, id, folder = ''] = focusId.split('/');
@@ -509,78 +514,154 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   return (
     <div className="space-y-4">
       <header className="workspace-heading">
-        <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
+        {isClassic ? (
+          <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">مكتبة الوسائط</h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
+              {countLabel(mediaAssets.length, AR.item)}
+            </span>
+          </div>
+        )}
         <div role="group" aria-label="إجراءات مكتبة الوسائط" className="flex min-w-0 flex-wrap items-center gap-2">
+        {!isClassic && trashLink}
         {canUpload && (
           <button type="button" onClick={() => handleOpenUpload()}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700">
+            className={isClassic
+              ? 'inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700'
+              : 'inline-flex min-h-11 sm:min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white shadow-2xs hover:bg-blue-700 transition-colors'}>
             <UploadCloud className="size-4 shrink-0" aria-hidden="true" />
             رفع مادة وسائط جديدة
           </button>
         )}
-        <button type="button" onClick={() => setDestinationsOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
-          <HardDrive className="size-4 shrink-0" aria-hidden="true" /> مجلدات التخزين
+        <button type="button" onClick={() => setDestinationsOpen(true)} className={isClassic
+          ? 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50'
+          : 'inline-flex min-h-11 sm:min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors'}>
+          <HardDrive className="size-4 shrink-0 text-slate-500" aria-hidden="true" /> مجلدات التخزين
         </button>
-        {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">تصفّح Dropbox</button>}
+        {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className={isClassic
+          ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50'
+          : 'min-h-11 sm:min-h-10 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors'}>تصفّح Dropbox</button>}
         {canUpload && <ExternalLinkPanel kind="upload" className="min-w-0" />}
         </div>
       </header>
 
-      <div role="group" aria-label="تصفية مكتبة الوسائط" className="@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-        <div className="grid min-w-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-center">
-          <div className="relative min-w-0">
-            <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              id="media-search-input"
-              type="search"
-              aria-label="البحث في مكتبة الوسائط"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث في الملفات والوسوم…"
-              autoComplete="off"
-              spellCheck="false"
-              className="w-full min-h-11 ps-10 pe-12 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute end-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900"
-                aria-label="مسح البحث"
-              >
-                <X className="w-3.5 h-3.5" />
+      <div role="group" aria-label="تصفية مكتبة الوسائط" className={isClassic
+        ? '@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4'
+        : '@container grid min-w-0 gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
+        {isClassic ? (
+          <>
+            <div className="grid min-w-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-center">
+              <div className="relative min-w-0">
+                <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="media-search-input"
+                  type="search"
+                  aria-label="البحث في مكتبة الوسائط"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ابحث في الملفات والوسوم…"
+                  autoComplete="off"
+                  spellCheck="false"
+                  className="w-full min-h-11 ps-10 pe-12 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute end-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900"
+                    aria-label="مسح البحث"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <FilterTabs<MediaFilter>
+                label="نوع الوسائط"
+                active={selectedType}
+                onChange={setSelectedType}
+                className="min-w-0 [&_[role=tab]]:min-h-11"
+                tabs={MEDIA_FILTERS.map((tab) => ({ ...tab, count: typeCounts[tab.id] }))}
+              />
+            </div>
+
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <button type="button" aria-expanded={showAdvancedFilters} aria-controls={advancedFiltersId}
+                onClick={() => setShowAdvancedFilters(open => !open)}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50">
+                <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
+                الفلاتر والترتيب
+                {advancedFilterCount > 0 && <span className="rounded bg-blue-100 px-1.5 text-blue-900 tabular-nums">{advancedFilterCount}</span>}
+                <ChevronDown className={'size-4 shrink-0' + (showAdvancedFilters ? ' rotate-180' : '')} aria-hidden="true" />
               </button>
+              {!!searchQuery.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-700">
+                <input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات
+              </label>}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col xl:flex-row xl:items-center gap-2.5 min-w-0">
+              <div className="relative min-w-0 xl:flex-1">
+                <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="media-search-input"
+                  type="search"
+                  aria-label="البحث في مكتبة الوسائط"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ابحث في الملفات والوسوم…"
+                  autoComplete="off"
+                  spellCheck="false"
+                  className="w-full min-h-11 sm:min-h-10 ps-10 pe-11 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute end-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-900"
+                    aria-label="مسح البحث"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <FilterTabs<MediaFilter>
+                label="نوع الوسائط"
+                active={selectedType}
+                onChange={setSelectedType}
+                className="min-w-0 shrink-0 [&_[role=tab]]:min-h-11 sm:[&_[role=tab]]:min-h-9"
+                tabs={MEDIA_FILTERS.map((tab) => ({ ...tab, count: typeCounts[tab.id] }))}
+              />
+
+              <button type="button" aria-expanded={showAdvancedFilters} aria-controls={advancedFiltersId}
+                onClick={() => setShowAdvancedFilters(open => !open)}
+                className="inline-flex min-h-11 sm:min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 px-3 text-xs font-bold text-slate-700 transition-colors self-start xl:self-auto">
+                <SlidersHorizontal className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                الفلاتر والترتيب
+                {advancedFilterCount > 0 && <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-2xs text-blue-900 tabular-nums">{advancedFilterCount}</span>}
+                <ChevronDown className={'size-4 shrink-0 text-slate-500' + (showAdvancedFilters ? ' rotate-180' : '')} aria-hidden="true" />
+              </button>
+            </div>
+
+            {!!searchQuery.trim() && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <label className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 text-xs font-semibold text-slate-700">
+                  <input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات
+                </label>
+              </div>
             )}
-          </div>
-
-          <FilterTabs<MediaFilter>
-            label="نوع الوسائط"
-            active={selectedType}
-            onChange={setSelectedType}
-            className="min-w-0 [&_[role=tab]]:min-h-11"
-            tabs={MEDIA_FILTERS.map((tab) => ({ ...tab, count: typeCounts[tab.id] }))}
-          />
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <button type="button" aria-expanded={showAdvancedFilters} aria-controls={advancedFiltersId}
-            onClick={() => setShowAdvancedFilters(open => !open)}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50">
-            <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
-            الفلاتر والترتيب
-            {advancedFilterCount > 0 && <span className="rounded bg-blue-100 px-1.5 text-blue-900 tabular-nums">{advancedFilterCount}</span>}
-            <ChevronDown className={'size-4 shrink-0' + (showAdvancedFilters ? ' rotate-180' : '')} aria-hidden="true" />
-          </button>
-          {!!searchQuery.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-700">
-            <input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات
-          </label>}
-        </div>
+          </>
+        )}
         <div id={advancedFiltersId} hidden={!showAdvancedFilters}>
           <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-3 @lg:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] @4xl:items-end">
             <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
               <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
-                className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                className={isClassic ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm' : 'min-h-11 sm:min-h-10 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm'}>
                 <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
                 <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
               </select>
@@ -601,21 +682,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
       <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection} />
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+      <div className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3'}>
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h2 className="text-lg font-bold text-slate-900">المواد</h2>
-          {filteredAssets.length > 0 && <p className="text-sm text-slate-600">
+          {filteredAssets.length > 0 && <p className={isClassic ? 'text-sm text-slate-600' : 'text-xs font-medium text-slate-500 tabular-nums'}>
           {assetPage.remaining > 0
             ? 'عرض ' + assetPage.visible.length + ' من ' + filteredAssets.length
             : 'المواد المطابقة' + (hasMoreMedia ? ' المحمّلة' : '') + ': ' + filteredAssets.length}
           </p>}
         </div>
-        <div role="group" aria-label="طريقة عرض المواد" className="flex rounded-lg border border-slate-200 bg-white p-0.5">
+        <div role="group" aria-label="طريقة عرض المواد" className={isClassic ? 'flex rounded-lg border border-slate-200 bg-white p-0.5' : 'inline-flex gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1'}>
           {([
             ['grid', 'عرض الصور المصغّرة', LayoutGrid], ['list', 'عرض القائمة', List],
           ] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-label={label} title={label}
             aria-pressed={presentation === id} onClick={() => setPresentation(id)}
-            className="grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-100 aria-pressed:text-blue-900">
+            className={isClassic
+              ? 'grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-100 aria-pressed:text-blue-900'
+              : 'grid size-11 sm:size-9 place-items-center rounded-lg text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white aria-pressed:shadow-2xs transition-colors'}>
             <Icon size={18} aria-hidden="true" />
           </button>)}
         </div>
@@ -634,7 +717,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {folders.selected.size > selectedForTrash.length && <p className="text-xs text-slate-700">يتاح الحذف الجماعي للمواد المطابقة للفلاتر وغير المرتبطة بسجلات إنتاج.</p>}
       </div>}
       <div aria-label="مواد مكتبة الوسائط" role="region" data-media-view={presentation}
-        className={listView ? 'divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white' : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))] min-[100rem]:[grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]'}>
+        className={listView
+          ? (isClassic ? 'divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white' : 'divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs')
+          : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))] min-[100rem]:[grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]'}>
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
@@ -646,7 +731,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               event.dataTransfer.effectAllowed = 'move';
             }}
             className={listView ? 'grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 px-2 py-2 sm:grid-cols-[6rem_minmax(0,1fr)] sm:items-center sm:px-3'
-              : 'flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-blue-300'}
+              : isClassic
+                ? 'flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-blue-300'
+                : 'flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs hover:border-blue-300 hover:shadow-sm transition-all'}
           >
                {folders.selecting && folders.mayMove(asset) && <div className="col-span-full flex items-center gap-1 border-b border-slate-200 px-2 text-xs font-semibold">
               <SelectionCheckbox label={'تحديد ' + (asset.title || asset.fileName)} checked={folders.selected.has(asset.id)}

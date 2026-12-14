@@ -16,6 +16,7 @@ import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel'
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice, type CompleteCollectionsState } from '../hooks/useCompleteCollections';
 import { stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { formatDay } from '../shared/dateFormat';
@@ -62,6 +63,7 @@ type Show = 'ALL' | 'FREE' | 'ISSUES';
 type DrillKind = 'open' | 'late' | 'blocked';
 
 const SELECT = 'min-w-0 max-w-full min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
+const SELECT_MENU = 'min-w-0 max-w-full min-h-11 sm:min-h-9 ps-3 pe-8 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
 const TOOL = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50';
 const FILTER_BAR = 'grid grid-cols-2 items-center gap-2 no-print sm:flex sm:flex-wrap';
 const EXPORT_TOOLS = 'col-span-full flex flex-wrap items-center gap-2 sm:ms-auto';
@@ -102,23 +104,44 @@ const Count: React.FC<{ value: number; tone?: string; label: string; onOpen: () 
 export function WorkloadView(props: WorkloadViewProps) {
   const { currentUser, onOpen } = props;
   useLiveData(['settings', 'roles']);
+  const { isClassic } = useUiStyle();
   const leadsDepartment = RbacService.leadsDepartment(currentUser);
   const canViewReport = RbacService.canOpenScreen(currentUser, 'workload', false);
   const [view, setView] = useState<'DEPARTMENT' | 'REPORT' | 'APPROVALS'>('DEPARTMENT');
+  const pill = (active: boolean) =>
+    `inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3.5 rounded-xl text-xs font-bold transition-colors ${
+      active ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white'
+    }`;
   return <div className="space-y-4">
-    {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
-      <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
-    <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
-    {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
-      <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
-      <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
-    </div>}
+    {isClassic ? <>
+      {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
+        <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
+      <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
+      {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
+        <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
+        <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
+      </div>}
+    </> : (
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-200/90 bg-slate-100/80 p-1">
+          {leadsDepartment && canViewReport && <div className="contents" role="group" aria-label="نطاق المتابعة">
+            <button type="button" className={pill(view === 'DEPARTMENT')} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
+            <button type="button" className={pill(view === 'REPORT')} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
+          </div>}
+          <button type="button" className={pill(view === 'APPROVALS')} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
+        </div>
+        {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
+          <button type="button" className={TOOL + ' rounded-xl border-slate-200/90 shadow-2xs'} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>
+        )}
+      </div>
+    )}
     {view === 'APPROVALS' ? <ApprovalsPanel key={currentUser.id} currentUser={currentUser} /> : leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
       : canViewReport ? <WorkloadReport {...props} /> : null}
   </div>;
 }
 
 const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpen }) => {
+  const { isClassic } = useUiStyle();
   const canViewStation = RbacService.hasPermission(currentUser, 'workload.view');
   const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
   const canView = canViewStation || canViewDept;
@@ -421,7 +444,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     ]);
 
   const stationSelect = (value: string, onChange: (v: string) => void, allLabel: string, withGroups = false) => (
-    <select aria-label="المحطة" value={value} onChange={(e) => onChange(e.target.value)} className={SELECT}>
+    <select aria-label="المحطة" value={value} onChange={(e) => onChange(e.target.value)} className={isClassic ? SELECT : SELECT_MENU}>
       {(seesEverything || visibleStations.length > 1) && <option value="ALL">{allLabel}</option>}
       {withGroups && branches.length > 0 && (
         <optgroup label="المحطات وتوابعها">
@@ -443,7 +466,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const periodFilter = (
     <>
-      <select aria-label="الفترة" value={range} onChange={(e) => setRange(e.target.value as Range)} className={`${SELECT} ${range === 'custom' ? 'col-span-full' : ''}`}>
+      <select aria-label="الفترة" value={range} onChange={(e) => setRange(e.target.value as Range)} className={`${isClassic ? SELECT : SELECT_MENU} ${range === 'custom' ? 'col-span-full' : ''}`}>
         {(Object.keys(RANGE_NAMES) as Range[]).map((r) => (
           <option key={r} value={r}>{RANGE_NAMES[r]}</option>
         ))}
@@ -491,6 +514,53 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
         ? 'مثل الفترة السابقة'
         : `${comparison.change > 0 ? 'أكثر' : 'أقل'} بـ${Math.abs(comparison.change)}% من الفترة السابقة (${points(comparison.previousPoints)})`;
 
+  const trendSection = (
+    <section className="min-w-0 space-y-2 print-keep" aria-labelledby="trend-title">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="trend-title" className="text-sm font-bold text-slate-900">الإنجاز يوماً بيوم <span className="font-normal text-slate-500">({periodLabel})</span></h2>
+        <p className="text-2xs text-slate-600">
+          {points(comparison.donePoints)} · {changeText}
+        </p>
+      </div>
+      <div className={isClassic ? 'bg-white border border-slate-200 rounded-xl p-4' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs'}>
+        {trend.length <= 1 ? (
+          <p className="text-xs text-slate-600">
+            اليوم: {countLabel(trend[0]?.done || 0, { ...AR.task, zero: 'لا مهام منجزة' })}{trend[0]?.done ? ' منجزة' : ''}. اختر «آخر 7 أيام» أو «آخر 30 يوماً» لرؤية الاتجاه.
+          </p>
+        ) : (
+          <>
+            <div className="flex items-end gap-0.5 h-28" aria-hidden="true">
+              {trend.map((d) => (
+                <div key={d.date} className="flex-1 min-w-0 h-full flex flex-col justify-end group relative" title={`${formatDay(d.date)}: ${countLabel(d.done, { ...AR.task, zero: 'لا مهام' })} (${points(d.donePoints)})`}>
+                  {d.done > 0 && trend.length <= 14 && <span className="text-3xs font-bold text-slate-700 text-center tabular-nums leading-4">{d.done}</span>}
+                  <div className={`w-full rounded-t ${d.done ? 'bg-blue-600 group-hover:bg-blue-700' : 'bg-slate-200'}`} style={{ height: d.done ? `${Math.max(4, (d.done / maxDay) * 85)}%` : '2px' }} />
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-0.5 mt-1 text-3xs text-slate-500" aria-hidden="true">
+              {trend.map((d, i) => (
+                <span key={d.date} className="flex-1 min-w-0 text-center truncate">
+                  {trend.length <= 14 || i % 5 === 0 || i === trend.length - 1 ? d.date.slice(8) : ''}
+                </span>
+              ))}
+            </div>
+            <table className="sr-only">
+              <caption>الإنجاز يوماً بيوم</caption>
+              <thead>
+                <tr><th scope="col">اليوم</th><th scope="col">مهام منجزة</th><th scope="col">نقاط</th></tr>
+              </thead>
+              <tbody>
+                {trend.map((d) => (
+                  <tr key={d.date}><th scope="row">{formatDay(d.date)}</th><td>{d.done}</td><td>{d.donePoints}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <div className="space-y-5">
       <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
@@ -522,47 +592,53 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       {tab === 'LOAD' && canView && (
         <div className="space-y-5">
           <PrintHeading title="متابعة الفرق والتكليفات" />
-          <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
-            {periodFilter}
-            {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
-            <select
-              aria-label="القسم"
-              value={deptOnly ? (userDeptId || '') : department}
-              onChange={(e) => { if (!deptOnly) setDepartment(e.target.value); }}
-              disabled={deptOnly}
-              className={SELECT}
-            >
-              {!deptOnly && <option value="ALL">كل الأقسام</option>}
-              {deptOnly && !departmentsInUse.length && <option value="">لا يوجد قسم محدد</option>}
-              {departmentsInUse.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-            <select aria-label="الدور" value={role} onChange={(e) => setRole(e.target.value)} className={SELECT}>
-              <option value="ALL">كل الأدوار</option>
-              {rolesInUse.map(([id, name]) => (
-                <option key={id} value={id}>{name}</option>
-              ))}
-            </select>
-            <span className={EXPORT_TOOLS}>
-              {printButton}
-              <button type="button" onClick={exportLoad} disabled={completeness.status !== 'ready'} className={TOOL}>
-                <Download className="w-4 h-4" />
-                CSV
-              </button>
-            </span>
+          <div className={isClassic ? 'no-print' : 'no-print rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
+            <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
+              {periodFilter}
+              {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
+              <select
+                aria-label="القسم"
+                value={deptOnly ? (userDeptId || '') : department}
+                onChange={(e) => { if (!deptOnly) setDepartment(e.target.value); }}
+                disabled={deptOnly}
+                className={isClassic ? SELECT : SELECT_MENU}
+              >
+                {!deptOnly && <option value="ALL">كل الأقسام</option>}
+                {deptOnly && !departmentsInUse.length && <option value="">لا يوجد قسم محدد</option>}
+                {departmentsInUse.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+              <select aria-label="الدور" value={role} onChange={(e) => setRole(e.target.value)} className={isClassic ? SELECT : SELECT_MENU}>
+                <option value="ALL">كل الأدوار</option>
+                {rolesInUse.map(([id, name]) => (
+                  <option key={id} value={id}>{name}</option>
+                ))}
+              </select>
+              <span className={EXPORT_TOOLS}>
+                {printButton}
+                <button type="button" onClick={exportLoad} disabled={completeness.status !== 'ready'} className={TOOL}>
+                  <Download className="w-4 h-4" />
+                  CSV
+                </button>
+              </span>
+            </div>
           </div>
 
           {/* Now, in five numbers: each opens the items behind it. */}
-          <dl className="grid grid-cols-2 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden">
+          <dl className={isClassic
+            ? 'grid grid-cols-2 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden'
+            : 'grid grid-cols-2 lg:grid-cols-5 gap-3'}>
             {[
-              { label: 'مهام مفتوحة', period: 'الآن', value: openNow.length, open: () => drillTo('كل المهام المفتوحة', openNow), tone: 'text-slate-900' },
-              { label: 'متأخرة', period: 'الآن', value: openNow.filter((i) => i.overdue).length, open: () => drillTo('المتأخرة', pick(filteredItems, 'late')), tone: 'text-amber-700' },
-              { label: 'متعطلة', period: 'الآن', value: openNow.filter((i) => i.blocked).length, open: () => drillTo('المتعطلة', pick(filteredItems, 'blocked')), tone: 'text-rose-700' },
-              { label: 'متفرغون', period: 'الآن', value: freeNow.length, open: () => setShow('FREE'), tone: 'text-sky-800', note: countLabel(peopleRows.length, { ...AR.person, zero: 'لا أفراد' }) },
-              { label: 'أُنجز', period: periodLabel, value: comparison.done, open: () => drillTo('المنجز في الفترة', filteredItems.filter(item => !item.open && inPeriod(item.doneAt, period))), tone: 'text-slate-900', note: points(comparison.donePoints) },
+              { label: 'مهام مفتوحة', period: 'الآن', value: openNow.length, open: () => drillTo('كل المهام المفتوحة', openNow), tone: 'text-slate-900', accent: '' },
+              { label: 'متأخرة', period: 'الآن', value: openNow.filter((i) => i.overdue).length, open: () => drillTo('المتأخرة', pick(filteredItems, 'late')), tone: 'text-amber-700', accent: 'border-amber-200' },
+              { label: 'متعطلة', period: 'الآن', value: openNow.filter((i) => i.blocked).length, open: () => drillTo('المتعطلة', pick(filteredItems, 'blocked')), tone: 'text-rose-700', accent: 'border-rose-200' },
+              { label: 'متفرغون', period: 'الآن', value: freeNow.length, open: () => setShow('FREE'), tone: 'text-sky-800', note: countLabel(peopleRows.length, { ...AR.person, zero: 'لا أفراد' }), accent: '' },
+              { label: 'أُنجز', period: periodLabel, value: comparison.done, open: () => drillTo('المنجز في الفترة', filteredItems.filter(item => !item.open && inPeriod(item.doneAt, period))), tone: 'text-slate-900', note: points(comparison.donePoints), accent: '' },
             ].map((m) => (
-              <div key={m.label} className="p-4 min-w-0">
+              <div key={m.label} className={isClassic
+                ? 'p-4 min-w-0'
+                : `rounded-2xl border bg-white p-4 shadow-2xs min-w-0 ${m.value && m.accent ? m.accent : 'border-slate-200/90'}`}>
                 <dt className="text-xs font-semibold text-slate-600">{m.label} <span className="font-normal text-slate-500">({m.period})</span></dt>
                 <dd className={`font-mono text-3xl font-bold leading-tight mt-1 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 max-sm:[&_button]:text-start ${m.value ? m.tone : 'text-slate-900'}`}>
                   {m.open ? <Count value={m.value} label={m.label} onOpen={m.open} /> : <span className="tabular-nums">{m.value}</span>}
@@ -572,13 +648,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             ))}
           </dl>
 
-          {receivedAt && (
-            <OpenEstimateCoverage totals={openEstimateCoverage(openNow)} receivedAt={receivedAt}
-              receivedAtLabel={when(receivedAt)} periodLabel={periodLabel} />
-          )}
-
           {drill && (
-            <section id="workload-drill" aria-label={drill.title} className="bg-white border border-blue-200 rounded-xl p-4 space-y-2 scroll-mt-20">
+            <section id="workload-drill" aria-label={drill.title} className={isClassic ? 'bg-white border border-blue-200 rounded-xl p-4 space-y-2 scroll-mt-20' : 'bg-white border border-blue-200 rounded-2xl p-4 shadow-2xs space-y-2 scroll-mt-20'}>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900">{drill.title} <span className="font-normal text-slate-500">({drill.items.length})</span></h2>
                 <button type="button" onClick={() => setDrill(null)} aria-label="إغلاق القائمة" className="inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 rounded-lg text-slate-500 hover:bg-slate-100">
@@ -606,51 +677,26 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </section>
           )}
 
-          {/* Day by day across the period, against the period before it. */}
-          <section className="space-y-2 print-keep" aria-labelledby="trend-title">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id="trend-title" className="text-sm font-bold text-slate-900">الإنجاز يوماً بيوم <span className="font-normal text-slate-500">({periodLabel})</span></h2>
-              <p className="text-2xs text-slate-600">
-                {points(comparison.donePoints)} · {changeText}
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              {trend.length <= 1 ? (
-                <p className="text-xs text-slate-600">
-                  اليوم: {countLabel(trend[0]?.done || 0, { ...AR.task, zero: 'لا مهام منجزة' })}{trend[0]?.done ? ' منجزة' : ''}. اختر «آخر 7 أيام» أو «آخر 30 يوماً» لرؤية الاتجاه.
-                </p>
-              ) : (
-                <>
-                  <div className="flex items-end gap-0.5 h-28" aria-hidden="true">
-                    {trend.map((d) => (
-                      <div key={d.date} className="flex-1 min-w-0 h-full flex flex-col justify-end group relative" title={`${formatDay(d.date)}: ${countLabel(d.done, { ...AR.task, zero: 'لا مهام' })} (${points(d.donePoints)})`}>
-                        {d.done > 0 && trend.length <= 14 && <span className="text-3xs font-bold text-slate-700 text-center tabular-nums leading-4">{d.done}</span>}
-                        <div className={`w-full rounded-t ${d.done ? 'bg-blue-600 group-hover:bg-blue-700' : 'bg-slate-200'}`} style={{ height: d.done ? `${Math.max(4, (d.done / maxDay) * 85)}%` : '2px' }} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex gap-0.5 mt-1 text-3xs text-slate-500" aria-hidden="true">
-                    {trend.map((d, i) => (
-                      <span key={d.date} className="flex-1 min-w-0 text-center truncate">
-                        {trend.length <= 14 || i % 5 === 0 || i === trend.length - 1 ? d.date.slice(8) : ''}
-                      </span>
-                    ))}
-                  </div>
-                  <table className="sr-only">
-                    <caption>الإنجاز يوماً بيوم</caption>
-                    <thead>
-                      <tr><th scope="col">اليوم</th><th scope="col">مهام منجزة</th><th scope="col">نقاط</th></tr>
-                    </thead>
-                    <tbody>
-                      {trend.map((d) => (
-                        <tr key={d.date}><th scope="row">{formatDay(d.date)}</th><td>{d.done}</td><td>{d.donePoints}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </>
+          {/* Day by day across the period & estimate coverage side by side on desktop in Modern mode. */}
+          {isClassic ? (
+            <>
+              {receivedAt && (
+                <OpenEstimateCoverage totals={openEstimateCoverage(openNow)} receivedAt={receivedAt}
+                  receivedAtLabel={when(receivedAt)} periodLabel={periodLabel} />
+              )}
+              {trendSection}
+            </>
+          ) : (
+            <div className={receivedAt ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-4 items-start' : undefined}>
+              {trendSection}
+              {receivedAt && (
+                <div className="min-w-0">
+                  <OpenEstimateCoverage totals={openEstimateCoverage(openNow)} receivedAt={receivedAt}
+                    receivedAtLabel={when(receivedAt)} periodLabel={periodLabel} />
+                </div>
               )}
             </div>
-          </section>
+          )}
 
           {(station === 'ALL' || groupedStations) && stationRows.length > 1 && (
             <section className="space-y-2">
@@ -661,12 +707,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               {completeness.status === 'ready' && stationChartRows.length > 1 && (
                 <ReportBarChart title="المهام المفتوحة حسب المحطة" rows={stationChartRows} />
               )}
-              <div role="region" tabIndex={0} aria-label="جدول مقارنة المحطات (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+              <div role="region" tabIndex={0} aria-label="جدول مقارنة المحطات (يمكن تمريره أفقياً)" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-x-auto' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto'}>
                 <table className="w-full min-w-[46rem] text-xs">
                   <thead>
-                    <tr className="text-slate-600 border-b border-slate-200">
+                    <tr className={isClassic ? 'text-slate-600 border-b border-slate-200' : 'bg-slate-50/80 text-slate-600 border-b border-slate-200'}>
                       {['المحطة', 'التقييم', 'متأخرة', 'متعطلة', 'الأفراد', 'مهام مفتوحة', 'نقاط الحمل', 'الحمل للفرد', 'لم تُستلم', 'أُنجز في الفترة'].map((h, i) => (
-                        <th key={h} scope="col" className={`${TH} ${i === 0 ? STICKY : ''}`}>{h}</th>
+                        <th key={h} scope="col" className={`${TH} ${i === 0 ? `${STICKY} ${isClassic ? '' : '!bg-slate-50'}` : ''}`}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -702,12 +748,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               <input type="search" aria-label="بحث في الفرق والأفراد" placeholder="اسم الموظف أو القسم" value={peopleQuery} onChange={event => setPeopleQuery(event.target.value)} className={`${SELECT} no-print`} />
               <span className="flex flex-wrap items-center gap-2 no-print">
                 <label className="text-2xs text-slate-600" htmlFor="workload-group">تجميع حسب</label>
-                <select id="workload-group" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} className={SELECT}>
+                <select id="workload-group" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} className={isClassic ? SELECT : SELECT_MENU}>
                   {(Object.keys(GROUP_NAMES) as GroupBy[]).map((g) => (
                     <option key={g} value={g}>{GROUP_NAMES[g]}</option>
                   ))}
                 </select>
-                <select aria-label="عرض" value={show} onChange={(e) => setShow(e.target.value as Show)} className={SELECT}>
+                <select aria-label="عرض" value={show} onChange={(e) => setShow(e.target.value as Show)} className={isClassic ? SELECT : SELECT_MENU}>
                   <option value="ALL">كل الأفراد</option>
                   <option value="FREE">المتفرغون الآن</option>
                   <option value="ISSUES">من لديه متأخر أو متعطل</option>
@@ -724,12 +770,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 rows={teamChartRows.slice(0, 8)}
               />
             )}
-            <div role="region" tabIndex={0} aria-label="جدول الفرق والأفراد (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+            <div role="region" tabIndex={0} aria-label="جدول الفرق والأفراد (يمكن تمريره أفقياً)" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-x-auto' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto'}>
               <table className="w-full min-w-[46rem] text-xs">
                 <thead>
-                  <tr className="text-slate-600 border-b border-slate-200">
+                  <tr className={isClassic ? 'text-slate-600 border-b border-slate-200' : 'bg-slate-50/80 text-slate-600 border-b border-slate-200'}>
                     {['الاسم', 'الحالة', 'متأخرة', 'متعطلة', 'مفتوحة', 'نقاط الحمل', 'أُنجز', 'نقاط منجزة', 'المحطة', 'القسم', 'الدور'].map((h, i) => (
-                      <th key={h} scope="col" className={`${TH} ${i === 0 ? STICKY : ''}`}>{h}</th>
+                      <th key={h} scope="col" className={`${TH} ${i === 0 ? `${STICKY} ${isClassic ? '' : '!bg-slate-50'}` : ''}`}>{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -803,28 +849,32 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           <PrintHeading title="الإنتاج" detail={`الفترة: ${periodLabel}`} />
           <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt, period) &&
             (seesEverything || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId)} />
-          <div role="group" aria-label="تصفية الإنتاج وتصديره" className={FILTER_BAR}>
-            {periodFilter}
-            <span className={EXPORT_TOOLS}>
-              {printButton}
-              <button type="button" onClick={exportOutput} disabled={completeness.status !== 'ready'} className={TOOL}>
-                <Download className="w-4 h-4" />
-                CSV
-              </button>
-            </span>
+          <div className={isClassic ? 'no-print' : 'no-print rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
+            <div role="group" aria-label="تصفية الإنتاج وتصديره" className={FILTER_BAR}>
+              {periodFilter}
+              <span className={EXPORT_TOOLS}>
+                {printButton}
+                <button type="button" onClick={exportOutput} disabled={completeness.status !== 'ready'} className={TOOL}>
+                  <Download className="w-4 h-4" />
+                  CSV
+                </button>
+              </span>
+            </div>
           </div>
-          <dl className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden">
-            <div className="p-4">
+          <dl className={isClassic
+            ? 'grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden'
+            : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
+            <div className={isClassic ? 'p-4' : 'rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs min-w-0'}>
               <dt className="text-xs font-semibold text-slate-600">مواد أُنجزت <span className="font-normal text-slate-500">({periodLabel})</span></dt>
               <dd className="font-mono text-3xl font-bold tabular-nums text-slate-900">{output.total}</dd>
               <dd className="text-2xs text-slate-500 mt-1">بطاقات اكتملت كل مهامها؛ «أُنجز» في الفرق يعدّ المهام لا البطاقات.</dd>
             </div>
-            <div className="p-4">
+            <div className={isClassic ? 'p-4' : 'rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs min-w-0'}>
               <dt className="text-xs font-semibold text-slate-600">منها مشتركة بين محطات</dt>
               <dd className="font-mono text-3xl font-bold tabular-nums text-slate-900">{output.shared}</dd>
             </div>
             {output.byKind.slice(0, 2).map((k) => (
-              <div key={k.kind} className="p-4">
+              <div key={k.kind} className={isClassic ? 'p-4' : 'rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs min-w-0'}>
                 <dt className="text-xs font-semibold text-slate-600">{cardKindName(k.kind)}</dt>
                 <dd className="font-mono text-3xl font-bold tabular-nums text-slate-900">{k.count}</dd>
               </div>
@@ -836,12 +886,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             {completeness.status === 'ready' && productionChartRows.length > 0 && (
               <ReportBarChart title="المهام المنجزة حسب المحطة" rows={productionChartRows} />
             )}
-            <div role="region" tabIndex={0} aria-label="جدول إسهام كل محطة (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+            <div role="region" tabIndex={0} aria-label="جدول إسهام كل محطة (يمكن تمريره أفقياً)" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-x-auto' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto'}>
               <table className="w-full min-w-[36rem] text-xs">
                 <thead>
-                  <tr className="text-slate-600 border-b border-slate-200">
+                  <tr className={isClassic ? 'text-slate-600 border-b border-slate-200' : 'bg-slate-50/80 text-slate-600 border-b border-slate-200'}>
                     {['المحطة', 'مواد شاركت فيها', 'منها مشتركة', 'مهام أنجزتها', 'النقاط', 'حصتها من العمل'].map((h, i) => (
-                      <th key={h} scope="col" className={`${TH} ${i === 0 ? STICKY : ''}`}>{h}</th>
+                      <th key={h} scope="col" className={`${TH} ${i === 0 ? `${STICKY} ${isClassic ? '' : '!bg-slate-50'}` : ''}`}>{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -878,22 +928,24 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
       {tab === 'FILE' && (
         <div className="space-y-5">
-          <div role="group" aria-label="تصفية ملف الإنجاز وتصديره" className={FILTER_BAR}>
-            {canView && (
-              <select aria-label="الموظف" value={person.id} onChange={(e) => setPersonId(e.target.value)} className={`${SELECT} col-span-full`}>
-                {visibleUsers.map((u) => (
-                  <option key={u.id} value={u.id}>{u.fullName} — {stationName(stations, u.stationId)}</option>
-                ))}
-              </select>
-            )}
-            {periodFilter}
-            <span className={EXPORT_TOOLS}>
-              {printButton}
-              <button type="button" onClick={exportFile} disabled={completeness.status !== 'ready'} className={TOOL}>
-                <Download className="w-4 h-4" />
-                CSV
-              </button>
-            </span>
+          <div className={isClassic ? 'no-print' : 'no-print rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
+            <div role="group" aria-label="تصفية ملف الإنجاز وتصديره" className={FILTER_BAR}>
+              {canView && (
+                <select aria-label="الموظف" value={person.id} onChange={(e) => setPersonId(e.target.value)} className={`${isClassic ? SELECT : SELECT_MENU} col-span-full`}>
+                  {visibleUsers.map((u) => (
+                    <option key={u.id} value={u.id}>{u.fullName} — {stationName(stations, u.stationId)}</option>
+                  ))}
+                </select>
+              )}
+              {periodFilter}
+              <span className={EXPORT_TOOLS}>
+                {printButton}
+                <button type="button" onClick={exportFile} disabled={completeness.status !== 'ready'} className={TOOL}>
+                  <Download className="w-4 h-4" />
+                  CSV
+                </button>
+              </span>
+            </div>
           </div>
 
           <div>
@@ -905,7 +957,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </p>
           </div>
 
-          <dl className="grid grid-cols-2 lg:grid-cols-5 gap-2">
+          <dl className={isClassic ? 'grid grid-cols-2 lg:grid-cols-5 gap-2' : 'grid grid-cols-2 lg:grid-cols-5 gap-3'}>
             {[
               { label: `مواد أنجزها (${periodLabel})`, value: file.totals.done },
               { label: 'نقاط الإنجاز', value: file.totals.donePoints },
@@ -913,9 +965,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               { label: 'أيام عمل فيها', value: file.days.length },
               { label: 'على مكتبه الآن', value: file.totals.open },
             ].map((stat) => (
-              <div key={stat.label} className="bg-white border border-slate-200 rounded-2xl p-3">
+              <div key={stat.label} className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-3' : 'bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs min-w-0'}>
                 <dt className="text-2xs text-slate-600">{stat.label}</dt>
-                <dd className="text-xl font-bold tabular-nums text-slate-900">{stat.value}</dd>
+                <dd className="font-mono text-xl font-bold tabular-nums text-slate-900 mt-1">{stat.value}</dd>
               </div>
             ))}
           </dl>
@@ -1031,7 +1083,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           </div>
 
           {/* The outgoing manager's own notes: written here, sent and printed at the top of the brief. */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+          <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4 space-y-2' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-2'}>
             <label htmlFor="handover-notes" className="text-sm font-bold text-slate-900 block">ملاحظات مسؤول المناوبة</label>
             <textarea
               id="handover-notes"
@@ -1044,7 +1096,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             <p className="hidden print-only text-sm whitespace-pre-wrap">{notes || 'لا ملاحظات.'}</p>
             <div className="flex flex-wrap items-center gap-2 no-print">
               <label htmlFor="handover-to" className="text-xs text-slate-600">إرسال إلى</label>
-              <select id="handover-to" value={sendTo} onChange={(e) => setSendTo(e.target.value)} className={`${SELECT} max-w-full`}>
+              <select id="handover-to" value={sendTo} onChange={(e) => setSendTo(e.target.value)} className={`${isClassic ? SELECT : SELECT_MENU} max-w-full`}>
                 <option value="">اختر زميلاً أو مجموعة…</option>
                 {recipients.groups.length > 0 && (
                   <optgroup label="مجموعاتي">
@@ -1083,7 +1135,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           {sections.map((section) => {
             const rows = brief[section.key];
             return (
-              <section key={section.key} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+              <section key={section.key} className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4 space-y-2' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-2'}>
                 <h3 className="text-sm font-bold text-slate-900">{section.title} <span className="font-normal text-slate-500 tabular-nums">({rows.length})</span></h3>
                 {rows.length === 0 ? (
                   <p className="text-xs text-slate-500">{section.empty}</p>

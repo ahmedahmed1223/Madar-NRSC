@@ -93,8 +93,11 @@ type ViewProps = { focusId?: string | null; onNavigate: Navigate; canCreateTask?
 export function WorkFocusView({ focusId, onNavigate, canCreateTask, canCreateCard }: ViewProps) {
   const catalog = useFocusRead<WorkFocusList>(endpoint);
   return <section dir="rtl" aria-labelledby="work-focus-title" className="mx-auto min-w-0 max-w-6xl space-y-4">
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <h1 id="work-focus-title" className="text-2xl font-bold text-slate-900">المحددات</h1>
+    <header className="workspace-heading flex flex-wrap items-start justify-between gap-3">
+      <div className="space-y-1">
+        <h1 id="work-focus-title" className="text-2xl font-bold text-slate-900">المحددات</h1>
+        {!focusId && <p className="text-xs text-slate-600">توجيهات التحرير والإنتاج اليومية والمرحلية المعتمدة للأقسام.</p>}
+      </div>
       {focusId && <InternalLink path={location()} navigate={onNavigate} className={button}><ArrowRight size={16} aria-hidden="true" />كل المحددات</InternalLink>}
     </header>
     {catalog.error && <div className="flex flex-wrap items-center gap-3"><p role="alert">{catalog.error}</p>
@@ -133,11 +136,11 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
     }} />
   </section>;
   return <>
-    <div className={panel + ' space-y-3'}>
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="حالة المحددات" className="flex flex-wrap gap-2">
+        <div role="group" aria-label="حالة المحددات" className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
           {(Object.keys(buckets) as Bucket[]).map(key => <button key={key} type="button" aria-pressed={bucket === key}
-            className={button + (bucket === key ? ' border-blue-600 bg-blue-50 text-blue-900' : '')} onClick={() => setBucket(key)}>{buckets[key]}</button>)}
+            className={`min-h-11 sm:min-h-9 rounded-xl px-3.5 text-xs font-bold transition-colors ${bucket === key ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`} onClick={() => setBucket(key)}>{buckets[key]}</button>)}
         </div>
         <div className="flex flex-wrap gap-2">
           {catalog.canManageCategories && <InternalLink path={location('categories')} navigate={navigate} className={button}>إدارة التصنيفات</InternalLink>}
@@ -145,7 +148,7 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
         </div>
       </div>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="space-y-1 text-sm"><span>البحث في المحددات</span><input type="search" className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label className="space-y-1 text-xs font-semibold text-slate-700"><span>البحث في المحددات</span><input type="search" className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
         <SelectScope label="المحطة" choices={catalog.stations} value={station} onChange={setStation} />
         <SelectScope label="القسم" choices={catalog.departments} value={department} onChange={setDepartment} />
         <SelectScope label="التصنيف" choices={[
@@ -154,26 +157,26 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
         ]} value={category} onChange={setCategory} />
       </div>
     </div>
-    {(query || station || department || category) && <div className="flex items-center justify-between gap-2">
+    {(query || station || department || category) && <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
       <span role="status">{visible.length} نتائج</span>
       <button className={button} onClick={() => { setQuery(''); setStation(''); setDepartment(''); setCategory(''); }}>مسح عوامل التصفية</button>
     </div>}
-    {visible.length ? <ul className="space-y-2" aria-label={buckets[bucket]}>
-      {visible.map(item => <li key={item.id} className={panel}>
+    {visible.length ? <ul className="space-y-2.5" aria-label={buckets[bucket]}>
+      {visible.map(item => <li key={item.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-colors hover:border-slate-300">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <InternalLink path={location(item.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center gap-1.5 font-bold text-blue-800 hover:underline">
-            <span className="break-words">{item.title}</span><ChevronLeft size={16} className="shrink-0" aria-hidden="true" />
+          <InternalLink path={location(item.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-base font-bold text-slate-900 hover:text-blue-700">
+            <span className="break-words">{item.title}</span><ChevronLeft size={16} className="shrink-0 text-blue-600" aria-hidden="true" />
           </InternalLink>
-          <span className="rounded-lg bg-slate-100 px-2 py-1 text-sm text-slate-700">{stateNames[item.state]}</span>
+          <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{stateNames[item.state]}</span>
         </div>
-        {item.expectedOutcome && <p className="mb-2 break-words text-sm text-slate-800">{item.expectedOutcome}</p>}
+        {item.expectedOutcome && <p className="mb-2 break-words text-sm leading-relaxed text-slate-700">{item.expectedOutcome}</p>}
         <FocusMetadata item={item} catalog={catalog} />
-        {item.parentId && byId.has(item.parentId) && <InternalLink path={location(item.parentId)} navigate={navigate} className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm text-blue-800 hover:underline">
+        {item.parentId && byId.has(item.parentId) && <InternalLink path={location(item.parentId)} navigate={navigate} className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-blue-800 hover:underline">
           الموضوع الرئيسي · {byId.get(item.parentId)?.title}
         </InternalLink>}
-        {parentIds.has(item.id) && <p className="mt-2 text-sm font-semibold text-slate-700">موضوع رئيسي</p>}
+        {parentIds.has(item.id) && <p className="mt-2 text-xs font-bold text-slate-600">موضوع رئيسي</p>}
       </li>)}
-    </ul> : <p className={panel + ' text-slate-600'}>لا توجد محددات مطابقة.</p>}
+    </ul> : <p className="rounded-2xl border border-dashed border-slate-300/80 bg-white p-8 text-center text-sm font-semibold text-slate-600 shadow-2xs">لا توجد محددات مطابقة.</p>}
   </>;
 }
 

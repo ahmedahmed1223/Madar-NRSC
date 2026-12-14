@@ -17,6 +17,7 @@ import { ShiftGapPanel } from '../components/roster/ShiftGapPanel';
 import { stationWall } from '../shared/stationTime';
 import { rosterScope } from '../shared/rosterScope';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 
 interface RosterViewProps {
@@ -50,6 +51,7 @@ const weekStartOf = (date: string) => {
 
 /** Who is on duty in each department, per day and shift. */
 export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNavigate, focusId }) => {
+  const { isClassic } = useUiStyle();
   const exactId = focusId?.startsWith('handover/') ? focusId.slice('handover/'.length) : undefined;
   const handoverId = exactId && ENTITY_ID_PATTERN.test(exactId) ? exactId : undefined;
   const focusHandover = focusId === 'handover' || !!handoverId;
@@ -86,6 +88,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   };
   const canManage = !!departmentId && scope.canManageDepartment(departmentId);
   const [adding, setAdding] = useState<string | null>(null);
+  const [showEmptyDepts, setShowEmptyDepts] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -157,7 +160,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       <div className="flex flex-col gap-1">
         {list.map((e) => e.generatedFrom ? <div key={e.id} className="min-w-0 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-blue-950">
           <span className="block break-words font-semibold">{e.userName}</span>
-          <span className="block break-words text-xs">{getShiftTimes(e).name} · <bdi className="tabular-nums">{getShiftTimes(e).start} – {getShiftTimes(e).end}</bdi></span>
+          <span className="block break-words text-xs">{getShiftTimes(e).name} · <bdi dir="ltr" className="tabular-nums">{getShiftTimes(e).start} – {getShiftTimes(e).end}</bdi></span>
           <span className="text-2xs font-semibold">{['خطة متكررة', stationNameFor(e), getShiftTimes(e).end < getShiftTimes(e).start && 'حتى اليوم التالي'].filter(Boolean).join(' · ')}</span>
         </div> : (
           <span
@@ -256,6 +259,13 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
     );
   }
 
+  const deptStatus = visibleDepartments.map(dept => ({ dept, people: onDutyNow.filter(entry => entry.departmentId === dept.id) }));
+  const activeDepts = deptStatus.filter(item => item.people.length > 0);
+  const emptyDepts = deptStatus.filter(item => item.people.length === 0);
+  const selectCls = isClassic
+    ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3'
+    : 'min-h-11 rounded-lg border border-slate-300 bg-white ps-3 pe-8';
+
   return (
     <div className="space-y-5">
       <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
@@ -269,12 +279,14 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             المناوبون حسب القسم والوردية. تُوجَّه إليهم طلبات الأقسام وتنبيهات الهواء. التوقيت <bdi>{zone}</bdi>.
           </p>
         </div>
-        {canManage && planningStations.length > 0 && <button type="button" className="min-h-11 self-start rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50"
+        {canManage && planningStations.length > 0 && <button type="button" className={isClassic
+          ? 'min-h-11 self-start rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50'
+          : 'min-h-11 self-start whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50'}
           aria-expanded={planning} aria-controls={planning ? 'roster-planning' : undefined} onClick={() => setPlanning(!planning)}>
           {planning ? 'إغلاق إعداد الدوام' : 'إعداد الدوام المتكرر'}
         </button>}
         {period === 'week' && <div role="group" aria-label="أسبوع المناوبات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
-          <button type="button" onClick={() => changeWeek(addDays(weekStart, -7))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع السابق">
+          <button type="button" onClick={() => changeWeek(addDays(weekStart, -7))} className={`w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border bg-white hover:bg-slate-50 ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`} aria-label="الأسبوع السابق">
             <ChevronRight className="w-4 h-4" />
           </button>
           <span className="grid justify-items-center sm:flex sm:items-center sm:gap-1.5 text-xs font-bold text-slate-700 tabular-nums" aria-live="polite">
@@ -283,14 +295,14 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             <span className="hidden sm:inline" aria-hidden="true">–</span>
             <time dateTime={days[6]}>{arabicDate(days[6])}</time>
           </span>
-          <button type="button" onClick={() => changeWeek(addDays(weekStart, 7))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع التالي">
+          <button type="button" onClick={() => changeWeek(addDays(weekStart, 7))} className={`w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border bg-white hover:bg-slate-50 ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`} aria-label="الأسبوع التالي">
             <ChevronLeft className="w-4 h-4" />
           </button>
           <div className="col-span-full flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => changeWeek(weekStartOf(today))} className="min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
+            <button type="button" onClick={() => changeWeek(weekStartOf(today))} className={`min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border bg-white hover:bg-slate-50 text-xs font-bold whitespace-nowrap ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`}>
               هذا الأسبوع
             </button>
-            <button type="button" onClick={() => window.print()} className="no-print min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+            <button type="button" onClick={() => window.print()} className={`no-print min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold whitespace-nowrap ${isClassic ? 'border-slate-300' : 'border-slate-200/90 shadow-2xs'}`}>
               طباعة الجدول
             </button>
             {canManage && (
@@ -303,7 +315,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
                     setMessage({ ok: true, text: count ? 'أُضيفت المناوبات للنسخ والمزامنة.' : 'لا توجد مناوبات جديدة للنسخ' });
                   });
                 }}
-                className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold whitespace-nowrap"
               >
                 <Copy className="w-3.5 h-3.5" />
                 نسخ للأسبوع التالي
@@ -324,20 +336,22 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
       <ShiftGapPanel currentUser={currentUser} users={users} roster={liveEntries} canManage={canManage} canManageDepartment={scope.canManageDepartment} />
 
-      <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className={isClassic
+        ? 'grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3'
+        : 'grid gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-3'}>
         <label className="grid gap-1 text-sm font-semibold">القسم
-          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" value={departmentId ?? ''} disabled={planning} onChange={event => setDepartmentId(event.target.value)}>
+          <select className={selectCls} value={departmentId ?? ''} disabled={planning} onChange={event => setDepartmentId(event.target.value)}>
             {visibleDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
           </select>
         </label>
         <label className="grid gap-1 text-sm font-semibold">الموظف
-          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
+          <select className={selectCls} value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
             <option value="">جميع موظفي القسم</option>
             {employeeOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
         <label className="grid gap-1 text-sm font-semibold">الفترة
-          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" value={period} onChange={event => {
+          <select className={selectCls} value={period} onChange={event => {
             const next = event.target.value;
             if (next === 'day' || next === 'week' || next === 'month') setPeriod(next);
             setAdding(null);
@@ -365,24 +379,24 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             <select value={selectedDay} onChange={event => {
               setDayIndex(days.indexOf(event.target.value));
               setAdding(null);
-            }} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3">
+            }} className={selectCls}>
               {days.map(date => <option key={date} value={date}>{dayLabel(date)}</option>)}
             </select>
           </label>
         )}
-        <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-200">
+        <div className={isClassic ? 'rounded-xl border border-slate-200 bg-white divide-y divide-slate-200' : 'rounded-2xl border border-slate-200/90 bg-white shadow-2xs divide-y divide-slate-200'}>
           {SHIFTS.map((s) => (
             <section key={s.id} aria-label={s.name} className="space-y-2 p-3">
               <h2 className="flex flex-wrap items-baseline justify-between gap-1 text-sm font-semibold text-slate-900">
                 {s.name}
-                <span dir="ltr" className="text-xs font-normal tabular-nums text-slate-600">{s.start} – {s.end}</span>
+                <bdi dir="ltr" className="text-xs font-normal tabular-nums text-slate-600">{s.start} – {s.end}</bdi>
               </h2>
               {renderShiftEntries(period === 'day' ? rosterDate : selectedDay, s, 'day')}
             </section>
           ))}
         </div>
       </section>}
-      {period === 'month' && <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4" aria-label="مناوبات الشهر">
+      {period === 'month' && <section className={isClassic ? 'grid gap-4 rounded-xl border border-slate-200 bg-white p-4' : 'grid gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs'} aria-label="مناوبات الشهر">
         <label className="grid max-w-xs gap-1 text-sm font-semibold">الشهر
           <input className="min-h-11 rounded-lg border border-slate-300 px-3" type="month" value={month}
             onChange={event => { if (event.target.value) setMonth(event.target.value); }} />
@@ -391,7 +405,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         <ul className="divide-y divide-slate-200">
           {monthEntries.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
             <span className="min-w-0 break-words">{entry.userName} · {getShiftTimes(entry).name}
-              {' · '}<bdi className="tabular-nums">{getShiftTimes(entry).start} – {getShiftTimes(entry).end}</bdi>
+              {' · '}<bdi dir="ltr" className="tabular-nums">{getShiftTimes(entry).start} – {getShiftTimes(entry).end}</bdi>
               {entry.generatedFrom && ' · خطة متكررة'}{stationNameFor(entry) && ' · ' + stationNameFor(entry)}
               {getShiftTimes(entry).end < getShiftTimes(entry).start && ' · حتى اليوم التالي'}</span>
             <button type="button" className="min-h-11 rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50"
@@ -401,48 +415,121 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       </section>}
 
       {/* On duty right now */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="المناوبون الآن">
-        <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-          <UserCheck className="w-4 h-4 text-emerald-700" />
-          المناوبون الآن
-        </h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2">
-          {visibleDepartments.map((d) => {
-            const people = onDutyNow.filter((e) => e.departmentId === d.id);
-            const chosen = d.id === departmentId;
-            return (
+      {isClassic ? (
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="المناوبون الآن">
+          <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <UserCheck className="w-4 h-4 text-emerald-700" />
+            المناوبون الآن
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2">
+            {visibleDepartments.map((d) => {
+              const people = onDutyNow.filter((e) => e.departmentId === d.id);
+              const chosen = d.id === departmentId;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  aria-pressed={chosen}
+                  disabled={planning}
+                  title={`عرض مناوبات ${labelDepartment(d)}`}
+                  onClick={() => setDepartmentId(d.id)}
+                  className={`text-right p-2.5 rounded-xl border text-xs transition-colors ${
+                    chosen ? 'border-blue-500 ring-1 ring-blue-500' : people.length ? 'border-emerald-200' : 'border-slate-200'
+                  } ${people.length ? 'bg-emerald-50/60 hover:bg-emerald-50' : 'bg-white hover:bg-slate-50'}`}
+                >
+                  <span className="font-bold text-slate-800 block">{labelDepartment(d)}</span>
+                  <span className={`block mt-0.5 truncate ${people.length ? 'text-emerald-800' : 'text-amber-800'}`}>
+                    {people.length ? people.map((p) => p.userName).join('، ') : 'لا يوجد مناوب'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+        <section className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 shadow-2xs space-y-3" aria-label="المناوبون الآن">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-emerald-700" />
+              المناوبون الآن
+            </h2>
+            {emptyDepts.length > 0 && (
               <button
-                key={d.id}
                 type="button"
-                aria-pressed={chosen}
-                disabled={planning}
-                title={`عرض مناوبات ${labelDepartment(d)}`}
-                onClick={() => setDepartmentId(d.id)}
-                className={`text-right p-2.5 rounded-xl border text-xs transition-colors ${
-                  chosen ? 'border-blue-500 ring-1 ring-blue-500' : people.length ? 'border-emerald-200' : 'border-slate-200'
-                } ${people.length ? 'bg-emerald-50/60 hover:bg-emerald-50' : 'bg-white hover:bg-slate-50'}`}
+                aria-expanded={showEmptyDepts}
+                onClick={() => setShowEmptyDepts(previous => !previous)}
+                className="min-h-11 sm:min-h-8 rounded-lg px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
               >
-                <span className="font-bold text-slate-800 block">{labelDepartment(d)}</span>
-                <span className={`block mt-0.5 truncate ${people.length ? 'text-emerald-800' : 'text-amber-800'}`}>
-                  {people.length ? people.map((p) => p.userName).join('، ') : 'لا يوجد مناوب'}
-                </span>
+                {showEmptyDepts ? `إخفاء الأقسام دون مناوبين (${emptyDepts.length})` : `عرض الأقسام دون مناوبين (${emptyDepts.length})`}
               </button>
-            );
-          })}
-        </div>
-      </section>
+            )}
+          </div>
+          {activeDepts.length === 0 ? (
+            <p className="text-xs text-slate-600">لا يوجد مناوبون نشطون الآن في النطاق المحدد.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {activeDepts.map(({ dept: d, people }) => {
+                const chosen = d.id === departmentId;
+                const firstShift = getShiftTimes(people[0]);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    aria-pressed={chosen}
+                    disabled={planning}
+                    title={`عرض مناوبات ${labelDepartment(d)}`}
+                    onClick={() => setDepartmentId(d.id)}
+                    className={`min-h-11 sm:min-h-9 text-right px-3 py-1.5 rounded-xl border text-xs transition-colors inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 ${
+                      chosen ? 'border-blue-500 ring-1 ring-blue-500 bg-blue-50/40' : 'border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <span className="font-bold text-slate-900">{labelDepartment(d)}:</span>
+                    <span className="text-emerald-900 font-medium">{people.map((p) => p.userName).join('، ')}</span>
+                    {firstShift.start && firstShift.end && (
+                      <bdi dir="ltr" className="font-mono text-2xs text-slate-500 tabular-nums">{firstShift.start} – {firstShift.end}</bdi>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {showEmptyDepts && emptyDepts.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2 pt-2 border-t border-slate-100">
+              {emptyDepts.map(({ dept: d }) => {
+                const chosen = d.id === departmentId;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    aria-pressed={chosen}
+                    disabled={planning}
+                    title={`عرض مناوبات ${labelDepartment(d)}`}
+                    onClick={() => setDepartmentId(d.id)}
+                    className={`text-right p-2.5 rounded-xl border text-xs transition-colors ${
+                      chosen ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200'
+                    } bg-slate-50/70 hover:bg-slate-100`}
+                  >
+                    <span className="font-bold text-slate-800 block">{labelDepartment(d)}</span>
+                    <span className="block mt-0.5 truncate text-amber-800">لا يوجد مناوب</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Week grid for the department */}
-      {period === 'week' && <div role="region" aria-label="جدول الدوام الأسبوعي" tabIndex={0} className="hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-        <table className="w-full min-w-[860px] text-xs">
+      {period === 'week' && <div role="region" aria-label="جدول الدوام الأسبوعي" tabIndex={0} className={isClassic ? 'hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto' : 'hidden lg:block bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto'}>
+        <table className={isClassic ? 'w-full min-w-[860px] text-xs' : 'w-full table-fixed min-w-[760px] text-xs'}>
           <caption className="sr-only">مناوبات {departmentName(departmentId, departments)} للأسبوع {weekLabel}</caption>
           <thead>
             <tr className="bg-slate-50 text-slate-600">
-              <th scope="col" className="p-3 text-right min-w-32 sticky start-0 z-10 bg-slate-50">الوردية</th>
+              <th scope="col" className={isClassic ? 'p-3 text-right min-w-32 sticky start-0 z-10 bg-slate-50' : 'w-32 p-2.5 text-right sticky start-0 z-10 bg-slate-50'}>الوردية</th>
               {days.map((d) => {
                 const [y, m, dd] = d.split('-').map(Number);
                 return (
-                  <th key={d} scope="col" aria-current={d === today ? 'date' : undefined} className={`p-3 text-center ${d === today ? 'bg-blue-50 text-blue-800' : ''}`}>
+                  <th key={d} scope="col" aria-current={d === today ? 'date' : undefined} className={`${isClassic ? 'p-3' : 'p-2.5'} text-center ${d === today ? 'bg-blue-50 text-blue-800' : ''}`}>
                     <span className="block font-bold">{DAY_NAMES[new Date(y, m - 1, dd).getDay()]}</span>
                     <span className="block tabular-nums text-2xs text-slate-500">{`${Number(d.slice(8))}/${Number(d.slice(5, 7))}`}</span>
                   </th>
@@ -453,14 +540,14 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           <tbody>
             {SHIFTS.map((s) => (
               <tr key={s.id} className="border-t border-slate-100 align-top">
-                <th scope="row" className="p-3 text-right sticky start-0 z-[1] bg-white">
+                <th scope="row" className={`${isClassic ? 'p-3' : 'p-2.5'} text-right sticky start-0 z-[1] bg-white`}>
                   <span className="block font-bold text-slate-800">{s.name}</span>
-                  <span className="block font-mono text-2xs text-slate-500" dir="ltr">
+                  <bdi dir="ltr" className="block font-mono text-2xs text-slate-500 whitespace-nowrap">
                     {s.start} – {s.end}
-                  </span>
+                  </bdi>
                 </th>
                 {days.map((date) => (
-                  <td key={date} className={`p-2 ${date === today ? 'bg-blue-50/40' : ''}`}>
+                  <td key={date} className={`${isClassic ? 'p-2' : 'p-1.5'} ${date === today ? 'bg-blue-50/40' : ''}`}>
                     {renderShiftEntries(date, s, 'week')}
                   </td>
                 ))}

@@ -7,6 +7,7 @@ import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
 import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
+import { navigateTo } from '../services/uiEvents';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { stationName, stationsOf } from '../shared/stations';
@@ -19,6 +20,7 @@ import { when } from '../components/cards/cardUi';
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { apiFetch } from '../services/http';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
 import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download } from 'lucide-react';
@@ -42,17 +44,24 @@ const STATION_COLUMNS = [
   { key: 'cardSteps', label: 'خطوات تكليفات أنجزتها' },
 ] as const;
 const REPORT_FILTER = 'w-full min-w-0 min-h-11 sm:min-h-9 px-3 bg-white border border-slate-300 rounded-lg text-sm sm:text-xs text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500';
+const REPORT_FILTER_MENU = 'w-full min-w-0 min-h-11 sm:min-h-9 ps-3 pe-8 bg-white border border-slate-300 rounded-lg text-sm sm:text-xs text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500';
 
 /** A headline figure: what it measures (and over which period), the figure, and how it was counted. */
-const Metric: React.FC<{ label: string; scope: string; icon: React.ElementType; value: React.ReactNode; note: React.ReactNode }> = ({ label, scope, icon: Icon, value, note }) => (
-  <div className="min-w-0 bg-white p-3 sm:p-5 rounded-xl border border-slate-200 space-y-2">
+const Metric: React.FC<{ label: string; scope: string; icon: React.ElementType; value: React.ReactNode; note: React.ReactNode; modern?: boolean }> = ({ label, scope, icon: Icon, value, note, modern = false }) => (
+  <div className={modern ? 'min-w-0 bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2' : 'min-w-0 bg-white p-3 sm:p-5 rounded-xl border border-slate-200 space-y-2'}>
     <div className="flex items-start justify-between gap-2">
       <h2 className="text-xs font-bold text-slate-700">
         {label} <span className="font-normal text-slate-500">({scope})</span>
       </h2>
-      <Icon className="hidden sm:block w-5 h-5 shrink-0 text-slate-400" aria-hidden="true" />
+      {modern ? (
+        <span className="hidden sm:inline-flex w-8 h-8 rounded-xl bg-blue-50 text-blue-700 items-center justify-center shrink-0" aria-hidden="true">
+          <Icon className="w-4 h-4" />
+        </span>
+      ) : (
+        <Icon className="hidden sm:block w-5 h-5 shrink-0 text-slate-400" aria-hidden="true" />
+      )}
     </div>
-    <p className="text-2xl font-bold text-slate-900 tabular-nums">{value}</p>
+    <p className={modern ? 'font-mono text-2xl font-bold text-slate-900 tabular-nums' : 'text-2xl font-bold text-slate-900 tabular-nums'}>{value}</p>
     <p className="text-2xs text-slate-600">{note}</p>
   </div>
 );
@@ -110,6 +119,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
   onOpenNews,
   onOpenAiUsage,
 }) => {
+  const { isClassic } = useUiStyle();
   const [showWorkLog, setShowWorkLog] = useState(false);
   const [showFocusUsage, setShowFocusUsage] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState<'today' | 'week' | 'month' | 'all'>('all');
@@ -283,22 +293,35 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
       <div className="no-print workspace-heading">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-blue-600" />
-            التقارير
-          </h1>
-          {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
-            <button type="button" className="mt-2 min-h-11 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 text-xs font-bold text-slate-700"
-              onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
-          )}
-          <button type="button" className="mt-2 ms-2 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            onClick={() => setShowFocusUsage(true)}>تقرير استخدام المحددات</button>
-          {onOpenAiUsage && <button type="button"
-            className="mt-2 ms-2 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            onClick={onOpenAiUsage}>استخدام المساعد</button>}
-          <p className="text-xs text-slate-500 mt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-blue-600" />
+              التقارير
+            </h1>
+            {!isClassic && report && (
+              <span className="inline-flex items-center rounded-full border border-slate-200/90 bg-white px-2.5 py-0.5 text-2xs font-semibold text-slate-600 shadow-2xs">
+                آخر تحديث {preparedAt} · توقيت الفلاتر {basisZone() || 'توقيت الجهاز'}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-600 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && (
+              <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
+                onClick={() => navigateTo.emit('/workload')}>أعباء العمل والأداء</button>
+            )}
+            {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
+              <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
+                onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
+            )}
+            <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
+              onClick={() => setShowFocusUsage(true)}>تقرير استخدام المحددات</button>
+            {onOpenAiUsage && <button type="button"
+              className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
+              onClick={onOpenAiUsage}>استخدام المساعد</button>}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:self-auto">
@@ -306,7 +329,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
             type="button"
             onClick={handleExportCsv}
             disabled={!report || completeness.status !== 'ready'}
-            className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold"
+            className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors"
           >
             <Download className="w-4 h-4" />
             <span>تصدير تقرير CSV</span>
@@ -315,7 +338,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
             type="button"
             onClick={handlePrint}
             disabled={!report || completeness.status !== 'ready'}
-            className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+            className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
           >
             <Printer className="w-4 h-4" />
             <span>طباعة التقرير</span>
@@ -323,7 +346,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
         </div>
       </div>
 
-      {report && <p className="no-print text-xs text-slate-600">آخر تحديث لنتائج الأخبار {preparedAt} · توقيت الفلاتر {basisZone() || 'توقيت الجهاز'}</p>}
+      {isClassic && report && <p className="no-print text-xs text-slate-600">آخر تحديث لنتائج الأخبار {preparedAt} · توقيت الفلاتر {basisZone() || 'توقيت الجهاز'}</p>}
 
       {/* On paper: who, what period and which filters, and when it was prepared. */}
       <div className="hidden print-only print-keep text-xs">
@@ -333,20 +356,20 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
       </div>
 
       {/* Filter & Period Toolbar */}
-      <div role="group" aria-label="تصفية التقارير" className="no-print bg-white p-3 sm:p-4 rounded-xl border border-slate-200 grid grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
+      <div role="group" aria-label="تصفية التقارير" className="no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
         <div className="col-span-full lg:col-span-2 grid gap-1 min-w-0">
           <span id="reports-period-label" className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" /> الفترة
           </span>
-          <div role="group" aria-labelledby="reports-period-label" className="grid grid-cols-2 sm:grid-cols-4 rounded-lg bg-slate-100 p-1 gap-1">
+          <div role="group" aria-labelledby="reports-period-label" className="grid grid-cols-2 sm:grid-cols-4 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1 gap-1">
             {PERIODS.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 aria-pressed={selectedPeriod === p.id}
                 onClick={() => setSelectedPeriod(p.id)}
-                className={`min-h-11 sm:min-h-9 px-2 sm:px-3 py-1 rounded-md font-bold text-xs ${
-                  selectedPeriod === p.id ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                className={`min-h-11 sm:min-h-9 px-2 sm:px-3 py-1 rounded-xl font-bold text-xs transition-colors ${
+                  selectedPeriod === p.id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'
                 }`}
               >
                 {p.name}
@@ -362,7 +385,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
               id="reports-station-filter"
               value={selectedStation}
               onChange={(e) => setSelectedStation(e.target.value)}
-              className={REPORT_FILTER}
+              className={isClassic ? REPORT_FILTER : REPORT_FILTER_MENU}
             >
               <option value="ALL">{seesAll ? 'كل المحطات' : 'كل محطاتي'}</option>
               {branches.length > 0 && (
@@ -386,7 +409,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
             id="reports-category-filter"
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className={REPORT_FILTER}
+            className={isClassic ? REPORT_FILTER : REPORT_FILTER_MENU}
           >
             <option value="ALL">كل التصنيفات</option>
             {categories.map((c) => (
@@ -396,12 +419,21 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
             ))}
           </select>
         </div>
+
+        {!isClassic && (
+          <p className="col-span-full border-t border-slate-100 pt-2.5 text-xs text-slate-600" aria-label="نطاق التقرير">
+            <strong className="me-2 text-slate-800">نطاق تقرير الأخبار</strong>
+            {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
+          </p>
+        )}
       </div>
 
-      <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" aria-label="نطاق التقرير">
-        <strong className="me-2">نطاق تقرير الأخبار</strong>
-        {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
-      </p>
+      {isClassic && (
+        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" aria-label="نطاق التقرير">
+          <strong className="me-2">نطاق تقرير الأخبار</strong>
+          {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
+        </p>
+      )}
 
       {currentReport?.error && (
         <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
@@ -412,10 +444,107 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
         </div>
       )}
       {!report && !currentReport?.error && <p role="status" className="text-sm text-slate-600">جارٍ تحميل أرقام التقرير من الخادم…</p>}
-      {report && <>
+      {report && (() => {
+        const recordsSection = records && (
+          <section className={isClassic
+            ? 'no-print scroll-mt-24 space-y-3 rounded-xl border border-slate-200 bg-white p-4 focus-visible:outline-2 focus-visible:outline-blue-600'
+            : 'no-print scroll-mt-24 space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs focus-visible:outline-2 focus-visible:outline-blue-600'}
+            aria-label="سجلات تقرير الأخبار" tabIndex={-1} ref={element => {
+              if (!element || !focusReportRecords.current) return;
+              focusReportRecords.current = false;
+              element.scrollIntoView({ block: 'start' });
+              element.focus({ preventScroll: true });
+            }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900">سجلات تقرير الأخبار</h2>
+              <div className="flex flex-wrap gap-1 text-xs">
+                <button type="button" aria-pressed={records.status === 'ALL'} onClick={() => setRecords({ status: 'ALL', page: 1 })} className="min-h-11 px-2 font-semibold">كل أخبار الفترة</button>
+                <button type="button" aria-pressed={records.status === 'PUBLISHED'} onClick={() => setRecords({ status: 'PUBLISHED', page: 1 })} className="min-h-11 px-2 font-semibold">المنشورة</button>
+                <button type="button" onClick={() => setRecords(null)} className="min-h-11 px-2 text-blue-700">إغلاق</button>
+              </div>
+            </div>
+            {sourcePage?.error ? <p role="alert" className="text-sm text-rose-800">{sourcePage.error}</p> : !sourcePage?.value ? <p role="status" className="text-sm text-slate-600">جارٍ تحميل السجلات…</p> : <>
+              {sourcePage.value.rows.length ? <ul className="divide-y divide-slate-200">
+                {sourcePage.value.rows.map(row => <li key={row.id} className="py-2 text-sm">
+                  {apiService.getNews().some(news => news.id === row.id)
+                    ? <button type="button" onClick={() => onOpenNews(row.id)} className="min-h-9 text-start font-semibold text-blue-700 hover:underline">{row.title || row.id}</button>
+                    : <p className="font-semibold text-slate-900">{row.title || row.id}</p>}
+                  {row.summary && <p className="mt-1 break-words text-xs text-slate-600">{row.summary}</p>}
+                </li>)}
+              </ul> : <p className="text-sm text-slate-600">لا سجلات تطابق الفلاتر الحالية.</p>}
+              <div className="flex items-center gap-2 text-xs text-slate-700">
+                <button type="button" disabled={records.page === 1} className="min-h-11 px-3 disabled:opacity-50" onClick={() => setRecords({ ...records, page: records.page - 1 })}>السابق</button>
+                <span>صفحة {records.page}</span>
+                <button type="button" disabled={!sourcePage.value.hasMore || records.page >= 1000} className="min-h-11 px-3 disabled:opacity-50" onClick={() => setRecords({ ...records, page: records.page + 1 })}>التالي</button>
+              </div>
+            </>}
+          </section>
+        );
+        const categoryWorkflowCharts = (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Category Breakdown */}
+            <div className={isClassic ? 'bg-white p-5 rounded-2xl border border-slate-200 space-y-4' : 'bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4'}>
+              <h2 className="text-sm font-bold text-slate-800">
+                الأخبار حسب التصنيف <span className="text-2xs font-normal text-slate-500">({periodLabel})</span>
+              </h2>
+              <div className="space-y-3">
+                {categories.map((cat) => {
+                  const count = Object.hasOwn(report.byCategory, cat.id) ? report.byCategory[cat.id] : 0;
+                  const pct = report.categoryTotal > 0 ? Math.round((count / report.categoryTotal) * 100) : 0;
+
+                  return (
+                    <div key={cat.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-700">{cat.nameAr}</span>
+                        <span className="tabular-nums text-slate-600">
+                          {countLabel(count, { zero: 'لا أخبار', one: 'خبر واحد', two: 'خبران', few: 'أخبار', many: 'خبراً' })} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
+                        <div
+                          className="h-full bg-blue-600 rounded-full"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Workflow Breakdown */}
+            <div className={isClassic ? 'bg-white p-5 rounded-2xl border border-slate-200 space-y-4' : 'bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4'}>
+              <ReportBarChart title={`الأخبار حسب مرحلة التحرير (${periodLabel})`} rows={[
+                { id: 'draft', label: 'مسودات', value: draftCount },
+                { id: 'review', label: 'قيد المراجعة', value: reviewCount },
+                { id: 'approved', label: 'معتمدة', value: approvedCount },
+                { id: 'published', label: 'منشورة', value: publishedCount },
+              ]} />
+
+              <p className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed">
+                <strong className="text-slate-900">سرعة الاعتماد:</strong>{' '}
+                {avgApprovalMinutes === null
+                  ? 'لا توجد أخبار معتمدة في الفترة المحددة لحساب متوسط زمن الاعتماد.'
+                  : <>متوسط الوقت من إنشاء الخبر حتى اعتماده <strong>{avgApprovalMinutes >= 120 ? countOf(Math.round(avgApprovalMinutes / 60), AR.hour) : countOf(avgApprovalMinutes, { ...AR.minute, zero: 'أقل من دقيقة' })}</strong>.</>}
+              </p>
+            </div>
+          </div>
+        );
+        const operationalSection = (
+          <div className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
+            <OperationalReports key={currentUser.id} />
+          </div>
+        );
+        const airingSection = (
+          <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
+            (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
+            (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />
+        );
+        return <>
       {/* Top Metric Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
+      <div className={isClassic ? 'grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
         <Metric
+          modern={!isClassic}
           label="معدل نشر الأخبار"
           scope={periodLabel}
           icon={FileText}
@@ -426,6 +555,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
           </> : 'لا أخبار في هذه الفترة'}
         />
         <Metric
+          modern={!isClassic}
           label="جاهزية الحلقات للبث"
           scope={`${periodLabel}، كل المحطات`}
           icon={Tv}
@@ -433,6 +563,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
           note={<>{notAired > 0 ? 'جاهزة من الحلقات التي لم تُبث بعد' : `لا حلقات تنتظر البث ${inPeriodWords}`} · {countOf(completedEpisodes, { ...AR.episode, zero: 'لا حلقات' })} بُثّت</>}
         />
         <Metric
+          modern={!isClassic}
           label="دقة توقيت الرانداون"
           scope={periodLabel}
           icon={Clock}
@@ -443,96 +574,20 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
               : 'لا حلقات بفقرات رانداون بعد'
           }
         />
-        <Metric label="الضيوف في الدليل" scope="العدد الكلي" icon={Users} value={guests.length} note="لا يتأثر بالفترة ولا بالمحطة." />
-      </div>
-      <div className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
-        <OperationalReports key={currentUser.id} />
+        <Metric modern={!isClassic} label="الضيوف في الدليل" scope="العدد الكلي" icon={Users} value={guests.length} note="لا يتأثر بالفترة ولا بالمحطة." />
       </div>
 
-      <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
-        (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
-        (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />
-      {records && <section className="no-print scroll-mt-24 space-y-3 rounded-xl border border-slate-200 bg-white p-4 focus-visible:outline-2 focus-visible:outline-blue-600"
-        aria-label="سجلات تقرير الأخبار" tabIndex={-1} ref={element => {
-          if (!element || !focusReportRecords.current) return;
-          focusReportRecords.current = false;
-          element.scrollIntoView({ block: 'start' });
-          element.focus({ preventScroll: true });
-        }}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-slate-900">سجلات تقرير الأخبار</h2>
-          <div className="flex flex-wrap gap-1 text-xs">
-            <button type="button" aria-pressed={records.status === 'ALL'} onClick={() => setRecords({ status: 'ALL', page: 1 })} className="min-h-11 px-2 font-semibold">كل أخبار الفترة</button>
-            <button type="button" aria-pressed={records.status === 'PUBLISHED'} onClick={() => setRecords({ status: 'PUBLISHED', page: 1 })} className="min-h-11 px-2 font-semibold">المنشورة</button>
-            <button type="button" onClick={() => setRecords(null)} className="min-h-11 px-2 text-blue-700">إغلاق</button>
-          </div>
-        </div>
-        {sourcePage?.error ? <p role="alert" className="text-sm text-rose-800">{sourcePage.error}</p> : !sourcePage?.value ? <p role="status" className="text-sm text-slate-600">جارٍ تحميل السجلات…</p> : <>
-          {sourcePage.value.rows.length ? <ul className="divide-y divide-slate-200">
-            {sourcePage.value.rows.map(row => <li key={row.id} className="py-2 text-sm">
-              {apiService.getNews().some(news => news.id === row.id)
-                ? <button type="button" onClick={() => onOpenNews(row.id)} className="min-h-9 text-start font-semibold text-blue-700 hover:underline">{row.title || row.id}</button>
-                : <p className="font-semibold text-slate-900">{row.title || row.id}</p>}
-              {row.summary && <p className="mt-1 break-words text-xs text-slate-600">{row.summary}</p>}
-            </li>)}
-          </ul> : <p className="text-sm text-slate-600">لا سجلات تطابق الفلاتر الحالية.</p>}
-          <div className="flex items-center gap-2 text-xs text-slate-700">
-            <button type="button" disabled={records.page === 1} className="min-h-11 px-3 disabled:opacity-50" onClick={() => setRecords({ ...records, page: records.page - 1 })}>السابق</button>
-            <span>صفحة {records.page}</span>
-            <button type="button" disabled={!sourcePage.value.hasMore || records.page >= 1000} className="min-h-11 px-3 disabled:opacity-50" onClick={() => setRecords({ ...records, page: records.page + 1 })}>التالي</button>
-          </div>
-        </>}
-      </section>}
-
-      {/* Production by Category & Workflow Velocity */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Category Breakdown */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <h2 className="text-sm font-bold text-slate-800">
-            الأخبار حسب التصنيف <span className="text-2xs font-normal text-slate-500">({periodLabel})</span>
-          </h2>
-          <div className="space-y-3">
-            {categories.map((cat) => {
-              const count = Object.hasOwn(report.byCategory, cat.id) ? report.byCategory[cat.id] : 0;
-              const pct = report.categoryTotal > 0 ? Math.round((count / report.categoryTotal) * 100) : 0;
-
-              return (
-                <div key={cat.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-700">{cat.nameAr}</span>
-                    <span className="tabular-nums text-slate-600">
-                      {countLabel(count, { zero: 'لا أخبار', one: 'خبر واحد', two: 'خبران', few: 'أخبار', many: 'خبراً' })} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
-                    <div
-                      className="h-full bg-blue-600 rounded-full"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Workflow Breakdown */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <ReportBarChart title={`الأخبار حسب مرحلة التحرير (${periodLabel})`} rows={[
-            { id: 'draft', label: 'مسودات', value: draftCount },
-            { id: 'review', label: 'قيد المراجعة', value: reviewCount },
-            { id: 'approved', label: 'معتمدة', value: approvedCount },
-            { id: 'published', label: 'منشورة', value: publishedCount },
-          ]} />
-
-          <p className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed">
-            <strong className="text-slate-900">سرعة الاعتماد:</strong>{' '}
-            {avgApprovalMinutes === null
-              ? 'لا توجد أخبار معتمدة في الفترة المحددة لحساب متوسط زمن الاعتماد.'
-              : <>متوسط الوقت من إنشاء الخبر حتى اعتماده <strong>{avgApprovalMinutes >= 120 ? countOf(Math.round(avgApprovalMinutes / 60), AR.hour) : countOf(avgApprovalMinutes, { ...AR.minute, zero: 'أقل من دقيقة' })}</strong>.</>}
-          </p>
-        </div>
-      </div>
+      {isClassic ? <>
+        {operationalSection}
+        {airingSection}
+        {recordsSection}
+        {categoryWorkflowCharts}
+      </> : <>
+        {recordsSection}
+        {categoryWorkflowCharts}
+        {airingSection}
+        {operationalSection}
+      </>}
 
       {/* Per station: a story counts for its writer's station; cards for each station that finished a step on them. */}
       {stationBreakdown.length > 0 && (
@@ -545,11 +600,11 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
             }} rows={stationBreakdown
             .map(station => ({ id: station.id, label: station.name, value: station.total }))
             .sort((a, b) => b.value - a.value)} />
-          <div role="region" tabIndex={0} aria-label="جدول المحطات" className="bg-white border border-slate-200 rounded-xl sm:overflow-x-auto print:overflow-visible">
+          <div role="region" tabIndex={0} aria-label="جدول المحطات" className={isClassic ? 'bg-white border border-slate-200 rounded-xl sm:overflow-x-auto print:overflow-visible' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs sm:overflow-x-auto print:overflow-visible'}>
             <table role="table" className="workspace-dense-table max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
               <thead role="rowgroup" className="max-sm:sr-only">
-                <tr role="row" className="text-slate-600 border-b border-slate-200">
-                  <th role="columnheader" scope="col" className="sticky right-0 bg-white p-3 text-start font-bold">المحطة</th>
+                <tr role="row" className={isClassic ? 'text-slate-600 border-b border-slate-200' : 'bg-slate-50/80 text-slate-600 border-b border-slate-200'}>
+                  <th role="columnheader" scope="col" className={`sticky right-0 p-3 text-start font-bold ${isClassic ? 'bg-white' : 'bg-slate-50'}`}>المحطة</th>
                   {STATION_COLUMNS.map(({ key, label }) => (
                     <th role="columnheader" key={key} scope="col" className="p-3 font-bold text-start whitespace-nowrap print:whitespace-normal">{label}</th>
                   ))}
@@ -573,7 +628,8 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
           <p className="text-2xs text-slate-500">يُنسب الخبر إلى محطة كاتبه. الحلقات لا تُنسب إلى محطة، فأرقامها تخص كل المحطات.</p>
         </section>
       )}
-      </>}
+      </>;
+      })()}
     </div>
   );
 };

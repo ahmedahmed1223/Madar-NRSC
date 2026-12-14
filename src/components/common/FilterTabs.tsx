@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { useUiStyle } from '../../hooks/useUiStyle';
 
 export type TabTone = 'blue' | 'amber' | 'red' | 'emerald' | 'violet' | 'sky' | 'slate' | 'rose';
 
@@ -21,7 +22,17 @@ const DOT: Record<TabTone, string> = {
   slate: 'bg-slate-400',
   rose: 'bg-rose-500',
 };
-const ACTIVE_COUNT: Record<TabTone, string> = {
+const ACTIVE_COUNT_MODERN: Record<TabTone, string> = {
+  blue: 'bg-black/20 text-white',
+  amber: 'bg-black/20 text-white',
+  red: 'bg-black/20 text-white',
+  emerald: 'bg-black/20 text-white',
+  violet: 'bg-black/20 text-white',
+  sky: 'bg-black/20 text-white',
+  slate: 'bg-black/20 text-white',
+  rose: 'bg-black/20 text-white',
+};
+const ACTIVE_COUNT_CLASSIC: Record<TabTone, string> = {
   blue: 'bg-blue-100 text-blue-800',
   amber: 'bg-amber-100 text-amber-800',
   red: 'bg-red-100 text-red-700',
@@ -52,6 +63,7 @@ export function FilterTabs<K extends string>({
   className?: string;
   visibleOnMobile?: boolean;
 }) {
+  const { isClassic } = useUiStyle();
   const listRef = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const buttons = Array.from(listRef.current!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -85,7 +97,9 @@ export function FilterTabs<K extends string>({
         ref={listRef}
         role="tablist"
         aria-label={label}
-        className={(visibleOnMobile ? 'flex' : 'hidden sm:flex') + ' flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold'}
+        className={(visibleOnMobile ? 'flex' : 'hidden sm:flex') + (isClassic
+          ? ' flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold'
+          : ' flex-wrap items-center gap-1 max-w-full w-fit p-1 bg-white border border-slate-200/90 shadow-2xs rounded-2xl text-xs font-semibold')}
       >
         {(() => {
           const renderTab = (t: FilterTab<K>) => {
@@ -102,16 +116,22 @@ export function FilterTabs<K extends string>({
                 tabIndex={on ? 0 : -1}
                 onClick={() => onChange(t.id)}
                 onKeyDown={onKeyDown}
-                className={`${visibleOnMobile ? 'min-h-11 sm:min-h-9' : 'min-h-9'} max-w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-start transition-colors ${
-                  on ? 'bg-blue-50 text-blue-900 ring-1 ring-inset ring-blue-400' : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                className={`${visibleOnMobile ? 'min-h-11 sm:min-h-9' : 'min-h-9'} max-w-full inline-flex items-center gap-1.5 ${isClassic ? 'px-2.5' : 'px-3'} py-1.5 rounded-xl text-start transition-colors ${
+                  on
+                    ? (isClassic ? 'bg-blue-50 text-blue-900 ring-1 ring-inset ring-blue-400' : 'bg-blue-600 text-white shadow-2xs')
+                    : (isClassic ? 'text-slate-600 hover:text-slate-900 hover:bg-white/70' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80')
                 }`}
               >
-                {t.tone && <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${DOT[tone]}`} />}
+                {t.tone && <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${on && !isClassic ? 'bg-white' : DOT[tone]}`} />}
                 <span className="min-w-0 [overflow-wrap:anywhere]">{t.label}</span>
                 {t.count !== undefined && (
                   <span
                     className={`min-w-5 px-1.5 py-px rounded-full text-2xs font-bold text-center tabular-nums ${
-                      on ? ACTIVE_COUNT[tone] : empty ? 'text-slate-500' : 'bg-slate-200/80 text-slate-700'
+                      on
+                        ? (isClassic ? ACTIVE_COUNT_CLASSIC[tone] : ACTIVE_COUNT_MODERN[tone])
+                        : empty
+                          ? 'text-slate-500'
+                          : (isClassic ? 'bg-slate-200/80 text-slate-700' : 'bg-slate-100 text-slate-700')
                     }`}
                   >
                     {t.count}

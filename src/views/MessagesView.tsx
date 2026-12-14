@@ -207,19 +207,20 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
 
   return (
     <div className="@container space-y-3">
-      <div className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-wrap items-start justify-between gap-3`}>
+      <div className={`${active ? 'hidden @3xl:flex' : 'flex'} workspace-heading flex-wrap items-start justify-between gap-3`}>
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <MessagesSquare className="w-5 h-5 text-blue-600" />
             المراسلات
           </h1>
+          <p className="mt-1 text-xs text-slate-600">محادثات مباشرة، مجموعات عمل، وقنوات المحطات والأقسام.</p>
         </div>
-        <button type="button" onClick={() => intercomCommand.emit('open')} className="min-h-11 inline-flex items-center gap-2 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700 hover:bg-slate-50">
+        <button type="button" onClick={() => intercomCommand.emit('open')} className="min-h-11 inline-flex items-center gap-2 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50">
           <Hash className="size-4" aria-hidden="true" /> محادثة الأقسام
         </button>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200 rounded-2xl overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
         <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-e border-slate-200`}>
           <div className="space-y-1 border-b border-slate-200 p-2">
             <div className="flex min-w-0 items-center gap-1">

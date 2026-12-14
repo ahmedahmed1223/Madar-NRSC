@@ -172,29 +172,29 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="workspace-heading flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1>مهامي الشخصية</h1>
-          <p className="mt-1 text-sm text-slate-600">قائمة خاصة بحسابك لمتابعة المواعيد والتذكيرات.</p>
+          <p className="mt-1 text-xs text-slate-600">قائمة خاصة بحسابك لمتابعة المواعيد والتذكيرات.</p>
         </div>
         <button type="button" onClick={() => start()} className={primary}><Plus className="size-4" aria-hidden="true" /> مهمة شخصية جديدة</button>
       </header>
 
       {focusId
         ? <button type="button" className={secondary} onClick={onClearFocus}>عرض كل مهامي</button>
-        : <>
+        : <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
           <FilterTabs<Filter> label="تصفية المهام الشخصية" tabs={filters.map(item => ({ ...item, count: tabCounts[item.id] }))} active={filter} onChange={setFilter} />
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-0 flex-1 sm:max-w-md">
               <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-500" aria-hidden="true" />
               <input ref={search} type="search" aria-label="بحث في المهام الشخصية" value={query} onChange={event => setQuery(event.target.value)} className={`${field} ps-9`} placeholder="ابحث بالعنوان أو الملاحظات" />
             </div>
-            <label className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700">
+            <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
               <input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-amber-600" />
               متأخرة فقط
             </label>
           </div>
-        </>}
+        </div>}
       {!draft && status}
       {visible.length === 0 ? (
         <ListEmptyState
@@ -207,11 +207,11 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
           } } : undefined}
         />
       ) : (
-        <ul aria-label="قائمة المهام الشخصية" className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+        <ul aria-label="قائمة المهام الشخصية" className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
           {visible.map(task => (
-            <li key={task.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-start">
+            <li key={task.id} className="flex flex-col gap-2 p-3.5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
-                <button type="button" disabled={busy || pending(task.id)} onClick={() => start(task)} className="min-h-11 max-w-full text-start text-sm font-bold text-blue-700 [overflow-wrap:anywhere] hover:underline disabled:opacity-50">{task.title}</button>
+                <button type="button" disabled={busy || pending(task.id)} onClick={() => start(task)} className="min-h-11 max-w-full text-start text-sm font-bold text-slate-900 hover:text-blue-700 [overflow-wrap:anywhere] disabled:opacity-50">{task.title}</button>
                 {task.notes && <p className="whitespace-pre-wrap text-sm text-slate-700 [overflow-wrap:anywhere]">{task.notes}</p>}
                 <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                   <span className={task.completed ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-700'}>{task.completed ? 'مكتملة' : 'مفتوحة'}</span>

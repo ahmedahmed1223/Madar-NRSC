@@ -15,6 +15,7 @@ import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
 import { STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 interface StudioScreenViewProps {
   currentUser: User;
@@ -26,6 +27,7 @@ const lowerThirdsFromStory = (seg: any): string[] => (seg?.graphics || []).flatM
 
 /** Big, glanceable display for the studio floor and presenters. */
 export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser, selectedShowId, onSelectShow }) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'settings']);
   const connected = useAirConnection();
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -86,11 +88,138 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   const nextSegment = timing?.next ?? (!live && state?.status !== 'ENDED' ? episode?.rundown?.[0] : undefined);
   const fullTitle = episode ? `${episode.programName} — ${episode.title}` : '';
 
+  if (isClassic) {
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2 sm:items-center">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
+            <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
+              {shows
+                .filter((e) => !e.deletedAt && (e.status !== 'BROADCASTED' || liveStates.some((l) => l.episodeId === e.id)))
+                .map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {liveStates.some((l) => l.episodeId === e.id) ? '● ' : ''}
+                    {e.programName} — {e.title}{e.broadcastDate ? ` (${arabicDate(e.broadcastDate)}${e.startTime ? ` ${e.startTime}` : ''})` : ''}
+                  </option>
+                ))}
+            </select>
+            {anotherShowLive && (
+              <button
+                type="button"
+                onClick={() => onSelectShow('')}
+                className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              >
+                <Radio className="w-4 h-4" aria-hidden="true" />
+                متابعة البث المباشر
+              </button>
+            )}
+          </div>
+          <label className="grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm">
+            ملف عرض هذه النافذة
+            <select value={profile.id} disabled={!profile.available} onChange={event => profile.select(event.target.value)}
+              className="min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm">
+              <option value="">بلا ملف · عرض مؤقت</option>
+              {STUDIO_DISPLAY_PROFILES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-blue-700 text-xs font-bold">
+            {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
+            {isFullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
+          </button>
+        </div>
+
+        {profile.warning && <p role="status" className="text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
+        <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-black text-white rounded-2xl min-h-[70vh] p-6 sm:p-10 flex flex-col gap-6 overflow-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <AirSourceStatus connected={connected} />
+              <AirDisplayControls mode={displayMode} onChange={mode => {
+                if (profile.id) profile.update({ mode });
+                else setDisplayOverride({ scope: profile.presentationKey, mode });
+              }} />
+              {profile.id && (profile.preferences.mode ? (
+                <button type="button" onClick={() => profile.update({ mode: undefined })}
+                  className="min-h-11 rounded-lg border border-slate-600 px-3 text-sm font-semibold text-white hover:bg-slate-800">
+                  اتباع وضع العرض الافتراضي
+                </button>
+              ) : <span className="text-sm text-slate-300">يتبع وضع العرض الافتراضي</span>)}
+              <PresenterInstructionSound user={currentUser} />
+            </div>
+            {isFullscreen && (
+              <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-600 bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+                <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                خروج من ملء الشاشة
+              </button>
+            )}
+          </div>
+          <PresenterInstruction user={currentUser} showId={effectiveId} studio />
+          <StudioCueBanner cues={cues} />
+
+          {/* Top line: what is on, whether it is on air, and the station's wall clock. */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <span className={`shrink-0 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-slate-700 text-white'}`}>{live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}</span>
+              <span className="min-w-0 text-xl sm:text-2xl xl:text-3xl font-bold text-slate-100 break-words">{fullTitle || 'لا يوجد بث'}</span>
+            </div>
+            <StudioClock zone={stationZone} />
+          </div>
+
+          <div className="flex-1 grid grid-cols-1 xl:grid-cols-3 gap-6 items-stretch">
+            {/* The current segment and its time left */}
+            <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex min-w-0 flex-col items-center justify-center text-center gap-4 rounded-3xl border-2 border-slate-700 p-4 sm:p-6">
+              <h1 dir="auto" className="no-strap w-full wrap-anywhere text-3xl sm:text-6xl xl:text-7xl font-bold leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
+              <StudioSegmentTimer episode={episode} state={state} zone={stationZone} />
+              {live && state?.segmentStartedAt && <p className="text-sm text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
+                {new Date(state.segmentStartedAt).toLocaleTimeString(appLocale(), { timeZone: stationZone, timeStyle: 'medium' })}
+              </time></p>}
+              {guests.length > 0 && (
+                <p className="text-2xl xl:text-3xl text-slate-100">
+                  {guests.map((g) => `${g.guestName}${g.role === 'MAIN' ? '' : ` (${guestRoleName(g.role)})`}`).join('، ')}
+                </p>
+              )}
+              {lowerThirds.length > 0 && (
+                <div className="space-y-1">
+                  {lowerThirds.map((l, i) => (
+                    <p key={i} className="text-xl xl:text-2xl text-sky-300 font-bold">▸ {l}</p>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <StudioProgrammeTimers episode={episode} state={state} />
+          </div>
+
+          {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel key={profile.presentationKey} segmentId={seg?.id || episode?.rundown?.[0]?.id} script={seg ? seg.scriptText : episode?.rundown?.[0]?.scriptText} live={state?.status === 'LIVE'}
+            {...(profile.id ? { fontSize: profile.preferences.fontSize ?? DEFAULT_AIR_TEXT_SIZE,
+              onFontSizeChange: fontSize => profile.update({ fontSize }) } : {})} />}
+          {questions.length > 0 && (
+            <div className="border-t-2 border-slate-700 pt-4 space-y-2" aria-label="أسئلة الفقرة">
+              {questions.map((q: any) => (
+                <p key={q.id} className="text-xl sm:text-2xl xl:text-3xl text-slate-100 leading-relaxed">
+                  <span className={`text-base xl:text-xl font-bold ml-2 ${q.kind === 'BACKUP' ? 'text-slate-300' : 'text-amber-300'}`}>{questionKindName(q.kind)}</span>
+                  {q.questionText}
+                </p>
+              ))}
+            </div>
+          )}
+          {nextSegment && (
+            <div className="border-t-2 border-slate-700 pt-4 text-2xl xl:text-4xl text-slate-200 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span className="font-bold">{timing ? 'الفقرة التالية:' : 'الفقرة الأولى:'}</span>
+              <strong className="min-w-0 break-words text-white font-bold">{nextSegment.title}</strong>
+              <span className="tabular-nums text-slate-300" dir="ltr">{formatClock(nextSegment.durationSeconds || 0)}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-2 sm:items-center">
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs flex flex-wrap items-end justify-between gap-3 sm:items-center">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
-          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-white">
             {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
             {shows
               .filter((e) => !e.deletedAt && (e.status !== 'BROADCASTED' || liveStates.some((l) => l.episodeId === e.id)))
@@ -105,50 +234,52 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
             <button
               type="button"
               onClick={() => onSelectShow('')}
-              className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-2xs"
             >
               <Radio className="w-4 h-4" aria-hidden="true" />
               متابعة البث المباشر
             </button>
           )}
         </div>
-        <label className="grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm">
+        <label className="grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold text-slate-700 sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm">
           ملف عرض هذه النافذة
           <select value={profile.id} disabled={!profile.available} onChange={event => profile.select(event.target.value)}
-            className="min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm">
+            className="min-h-11 w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm">
             <option value="">بلا ملف · عرض مؤقت</option>
             {STUDIO_DISPLAY_PROFILES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-blue-700 text-xs font-bold">
+        <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-blue-700 text-xs font-bold transition-colors">
           {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
           {isFullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
         </button>
       </div>
 
-      {profile.warning && <p role="status" className="text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
-      <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-black text-white rounded-2xl min-h-[70vh] p-6 sm:p-10 flex flex-col gap-6 overflow-auto">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {profile.warning && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
+      <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-[#060E11] text-white rounded-2xl border border-slate-800/90 min-h-[70vh] p-5 sm:p-8 flex flex-col gap-6 overflow-auto shadow-md">
+        <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <AirSourceStatus connected={connected} tone="dark" />
+            <PresenterInstructionSound user={currentUser} />
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <AirSourceStatus connected={connected} />
             <AirDisplayControls mode={displayMode} onChange={mode => {
               if (profile.id) profile.update({ mode });
               else setDisplayOverride({ scope: profile.presentationKey, mode });
             }} />
             {profile.id && (profile.preferences.mode ? (
               <button type="button" onClick={() => profile.update({ mode: undefined })}
-                className="min-h-11 rounded-lg border border-slate-600 px-3 text-sm font-semibold text-white hover:bg-slate-800">
+                className="min-h-11 rounded-xl border border-slate-600 px-3 text-sm font-semibold text-white hover:bg-slate-800">
                 اتباع وضع العرض الافتراضي
               </button>
-            ) : <span className="text-sm text-slate-300">يتبع وضع العرض الافتراضي</span>)}
-            <PresenterInstructionSound user={currentUser} />
+            ) : <span className="text-xs text-slate-300 px-2">يتبع وضع العرض الافتراضي</span>)}
+            {isFullscreen && (
+              <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-600 bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+                <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                خروج من ملء الشاشة
+              </button>
+            )}
           </div>
-          {isFullscreen && (
-            <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-600 bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
-              <Minimize2 className="w-4 h-4" aria-hidden="true" />
-              خروج من ملء الشاشة
-            </button>
-          )}
         </div>
         <PresenterInstruction user={currentUser} showId={effectiveId} studio />
         <StudioCueBanner cues={cues} />
@@ -156,7 +287,10 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
         {/* Top line: what is on, whether it is on air, and the station's wall clock. */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <span className={`shrink-0 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-slate-700 text-white'}`}>{live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}</span>
+            <span className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-[#102026] border border-slate-700 text-slate-100'}`}>
+              {live && <span className="inline-block h-2.5 w-2.5 rounded-full bg-white animate-pulse" aria-hidden="true" />}
+              {live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}
+            </span>
             <span className="min-w-0 text-xl sm:text-2xl xl:text-3xl font-bold text-slate-100 break-words">{fullTitle || 'لا يوجد بث'}</span>
           </div>
           <StudioClock zone={stationZone} />
@@ -164,7 +298,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
         <div className="flex-1 grid grid-cols-1 xl:grid-cols-3 gap-6 items-stretch">
           {/* The current segment and its time left */}
-          <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex min-w-0 flex-col items-center justify-center text-center gap-4 rounded-3xl border-2 border-slate-700 p-4 sm:p-6">
+          <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex min-w-0 flex-col items-center justify-center text-center gap-4 rounded-3xl border border-slate-800 bg-[#0C181C] p-6 sm:p-10">
             <h1 dir="auto" className="no-strap w-full wrap-anywhere text-3xl sm:text-6xl xl:text-7xl font-bold leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
             <StudioSegmentTimer episode={episode} state={state} zone={stationZone} />
             {live && state?.segmentStartedAt && <p className="text-sm text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
@@ -191,7 +325,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           {...(profile.id ? { fontSize: profile.preferences.fontSize ?? DEFAULT_AIR_TEXT_SIZE,
             onFontSizeChange: fontSize => profile.update({ fontSize }) } : {})} />}
         {questions.length > 0 && (
-          <div className="border-t-2 border-slate-700 pt-4 space-y-2" aria-label="أسئلة الفقرة">
+          <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-5 py-4 space-y-2" aria-label="أسئلة الفقرة">
             {questions.map((q: any) => (
               <p key={q.id} className="text-xl sm:text-2xl xl:text-3xl text-slate-100 leading-relaxed">
                 <span className={`text-base xl:text-xl font-bold ml-2 ${q.kind === 'BACKUP' ? 'text-slate-300' : 'text-amber-300'}`}>{questionKindName(q.kind)}</span>
@@ -201,10 +335,10 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           </div>
         )}
         {nextSegment && (
-          <div className="border-t-2 border-slate-700 pt-4 text-2xl xl:text-4xl text-slate-200 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-5 py-4 text-2xl xl:text-4xl text-slate-200 flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <span className="font-bold">{timing ? 'الفقرة التالية:' : 'الفقرة الأولى:'}</span>
             <strong className="min-w-0 break-words text-white font-bold">{nextSegment.title}</strong>
-            <span className="tabular-nums text-slate-300" dir="ltr">{formatClock(nextSegment.durationSeconds || 0)}</span>
+            <span className="font-mono tabular-nums text-slate-300" dir="ltr">{formatClock(nextSegment.durationSeconds || 0)}</span>
           </div>
         )}
       </div>

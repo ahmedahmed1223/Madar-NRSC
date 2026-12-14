@@ -910,12 +910,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
       />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {taskSections}
-        <div role="group" aria-label="طريقة العرض" className="workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
+        <div role="group" aria-label="طريقة العرض" className="workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs sm:inline-grid">
           {TASK_VIEWS.map(view => {
             const { label, accessible, icon: Icon } = viewLabels[view];
             return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => { onClearQueue?.(); setActiveTab(view); }}
-              className={'flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm ' +
-                (activeTab === view ? 'bg-white text-blue-800' : 'text-slate-700 hover:bg-slate-50')}>
+              className={'flex min-h-11 sm:min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 text-center text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 ' +
+                (activeTab === view ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900')}>
               <Icon size={15} aria-hidden="true" className="hidden shrink-0 min-[390px]:block" />{label}
             </button>;
           })}

@@ -1,6 +1,7 @@
 import { Archive, Captions, Film, Folder, LockKeyhole, Play, RefreshCcw, X } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { AddMediaToProject } from '../media/AddMediaToProject';
 import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
@@ -598,6 +599,7 @@ export function ArchiveEditorialBrowser(editorial: EditorialPreview) {
 
 export function ArchivePage({ address, onClose }: { address?: string | null; onClose: () => void }) {
   const { caps, notice, retry } = useArchive();
+  const { isClassic } = useUiStyle();
   if (caps?.enabled && address) {
     const cue = parseTranscriptCue(address);
     if (!cue || cue.binding !== caps.binding || !caps.play || !caps.transcript) {
@@ -615,13 +617,42 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
       renderPreview={caps.play && caps.binding ? (row, onClose) => <BoundPreview key={row.materialId}
         id={row.materialId} binding={caps.binding!} onClose={onClose} /> : undefined} />
   } />;
-  return <div className="space-y-3">
-    <h1 className="text-xl font-bold text-slate-900">أرشيف الوسائط</h1>
-    {notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
+  if (isClassic) {
+    return <div className="space-y-3">
+      <h1 className="text-xl font-bold text-slate-900">أرشيف الوسائط</h1>
+      {notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
+        <p className="text-sm text-slate-700">{notice}</p>
+        <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
+      </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : <p>الأرشيف غير متاح لهذا الحساب.</p>}
+    </div>;
+  }
+  return <div className="space-y-5">
+    <header className="workspace-heading">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">أرشيف الوسائط</h1>
+        <p className="text-xs text-slate-600 mt-1">الوصول إلى أرشيف الوسائط المركزي ومواده المعتمدة وفق صلاحيات الحساب.</p>
+      </div>
+    </header>
+    {notice ? <section role="alert" className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs">
+      <h2 className="font-bold text-slate-900">تعذّر الاتصال بالأرشيف</h2>
       <p className="text-sm text-slate-700">{notice}</p>
-      <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
-    </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : <p>الأرشيف غير متاح لهذا الحساب.</p>}
+      <button type="button" className={button + ' rounded-xl'} onClick={retry}>إعادة الاتصال</button>
+    </section> : !caps ? (
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-10 text-center shadow-2xs">
+        <p role="status" className="text-sm font-medium text-slate-600">جارٍ الاتصال بالأرشيف…</p>
+      </div>
+    ) : (
+      <div className="rounded-2xl border border-slate-200/90 bg-white px-6 py-12 text-center shadow-2xs max-w-xl mx-auto space-y-3">
+        <div className="size-14 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200/70 grid place-items-center mx-auto" aria-hidden="true">
+          <Archive className="w-6 h-6" />
+        </div>
+        <p className="text-base font-bold text-slate-900">الأرشيف غير متاح لهذا الحساب.</p>
+        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+          يتطلب الوصول إلى الأرشيف تفعيل صلاحية أرشيف الوسائط أو ربط مزوّد الأرشيف على مستوى المحطة من إعدادات النظام.
+        </p>
+      </div>
+    )}
   </div>;
 }
 

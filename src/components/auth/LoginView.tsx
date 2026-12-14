@@ -4,7 +4,7 @@ import { APP_ICON_URL, APP_NAME, APP_TAGLINE } from '../../shared/brand';
 import { APP_VERSION } from '../../shared/releaseVersion';
 import type { LoginSetupMode } from '../../shared/setup';
 import { ApiError, apiFetch } from '../../services/http';
-import { applyColorPalette } from '../../services/theme';
+import { applyColorPalette, applyOrganizationUiStyle } from '../../services/theme';
 import { ThemeToggle } from '../common/ThemeToggle';
 import { FirstAdministratorForm } from './FirstAdministratorForm';
 import { LoginSetupPanel } from './LoginSetupPanel';
@@ -88,6 +88,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
         if (controller.signal.aborted || !j?.data) return;
         configureDateFormat(j.data);
         applyColorPalette(j.data.colorPalette);
+        applyOrganizationUiStyle(j.data.uiStyle);
       })
       .catch(() => undefined);
     return () => controller.abort();

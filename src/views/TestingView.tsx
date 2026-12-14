@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, XCircle, Play, Loader2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, XCircle, Play, Loader2, AlertTriangle, ShieldCheck, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../services/http';
 import { authClient } from '../services/authClient';
 import { dataStore } from '../services/dataStore';
 import { recalculateRundown, parseTimeToSeconds } from '../shared/rundown';
 import { evaluatePermission, DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
 import { RbacService } from '../services/rbacService';
+import { useUiStyle } from '../hooks/useUiStyle';
 import type { RundownSegment } from '../types';
 
 type CheckStatus = 'PENDING' | 'RUNNING' | 'PASSED' | 'WARNING' | 'FAILED';
@@ -147,29 +148,34 @@ const STATUS_LABEL: Record<CheckStatus, string> = {
 };
 
 export const TestingView: React.FC = () => {
+  const { isClassic } = useUiStyle();
   const [results, setResults] = useState<Record<string, CheckState>>(() =>
     Object.fromEntries(CHECKS.map((c) => [c.id, { status: 'PENDING' as CheckStatus }]))
   );
   const [isRunning, setIsRunning] = useState(false);
 
+  const runCheck = useCallback(async (check: LiveCheck) => {
+    setResults((prev) => ({ ...prev, [check.id]: { status: 'RUNNING' } }));
+    const started = performance.now();
+    let outcome: { status: 'PASSED' | 'WARNING' | 'FAILED'; message: string };
+    try {
+      outcome = await check.run();
+    } catch (err: any) {
+      outcome = fail(err?.message || 'خطأ غير متوقع');
+    }
+    setResults((prev) => ({
+      ...prev,
+      [check.id]: { ...outcome, durationMs: Math.round(performance.now() - started) },
+    }));
+  }, []);
+
   const runAll = useCallback(async () => {
     setIsRunning(true);
     for (const check of CHECKS) {
-      setResults((prev) => ({ ...prev, [check.id]: { status: 'RUNNING' } }));
-      const started = performance.now();
-      let outcome: { status: 'PASSED' | 'WARNING' | 'FAILED'; message: string };
-      try {
-        outcome = await check.run();
-      } catch (err: any) {
-        outcome = fail(err?.message || 'خطأ غير متوقع');
-      }
-      setResults((prev) => ({
-        ...prev,
-        [check.id]: { ...outcome, durationMs: Math.round(performance.now() - started) },
-      }));
+      await runCheck(check);
     }
     setIsRunning(false);
-  }, []);
+  }, [runCheck]);
 
   useEffect(() => {
     void runAll();
@@ -194,15 +200,92 @@ export const TestingView: React.FC = () => {
     } catch { /* ignore */ }
   };
   const visibleChecks = statusFilter === 'ALL' ? CHECKS : CHECKS.filter((c) => results[c.id].status === statusFilter);
+  const passedCount = counts.PASSED || 0;
+  const warningCount = counts.WARNING || 0;
+  const failedCount = counts.FAILED || 0;
+  const pendingOrRunning = (counts.RUNNING || 0) + (counts.PENDING || 0);
+  const overallHealth = isRunning || pendingOrRunning > 0
+    ? { label: 'جارٍ الفحص…', cls: 'border-blue-200 bg-blue-50 text-blue-700' }
+    : failedCount > 0
+      ? { label: `${failedCount} فشل`, cls: 'border-rose-200 bg-rose-50 text-rose-800' }
+      : warningCount > 0
+        ? { label: `${warningCount} تنبيه`, cls: 'border-amber-200 bg-amber-50 text-amber-800' }
+        : { label: 'جميع الفحوصات ناجحة', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800' };
+
+  const infraAll = CHECKS.filter((c) => c.category === 'البنية التحتية' || c.category === 'الأمان');
+  const syncAll = CHECKS.filter((c) => c.category !== 'البنية التحتية' && c.category !== 'الأمان');
+  const infraVisible = visibleChecks.filter((c) => c.category === 'البنية التحتية' || c.category === 'الأمان');
+  const syncVisible = visibleChecks.filter((c) => c.category !== 'البنية التحتية' && c.category !== 'الأمان');
+
+  const renderGroupCard = (title: string, allItems: LiveCheck[], shownItems: LiveCheck[]) => {
+    const groupPassed = allItems.filter((c) => results[c.id].status === 'PASSED').length;
+    return (
+      <section className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900">{title}</h2>
+          <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-2xs font-bold text-emerald-800 tabular-nums">
+            {groupPassed} / {allItems.length} ناجح
+          </span>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {shownItems.length === 0 ? (
+            <p className="p-4 text-xs text-slate-500">لا توجد فحوصات بهذه الحالة ضمن هذا القسم.</p>
+          ) : shownItems.map((check) => {
+            const r = results[check.id];
+            return (
+              <div key={check.id} className="p-4 flex items-start gap-3">
+                <div className="mt-0.5 shrink-0">
+                  {r.status === 'PASSED' && <CheckCircle2 className="w-5 h-5 text-emerald-700" />}
+                  {r.status === 'WARNING' && <AlertTriangle className="w-5 h-5 text-amber-700" />}
+                  {r.status === 'FAILED' && <XCircle className="w-5 h-5 text-red-600" />}
+                  {(r.status === 'RUNNING' || r.status === 'PENDING') && <Loader2 className="w-5 h-5 text-slate-500 animate-spin" />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-800">{check.name}</span>
+                    <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-2xs font-semibold text-slate-600">{check.category}</span>
+                  </div>
+                  {r.message && <p className="text-xs text-slate-600 mt-1 break-words">{r.message}</p>}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {r.durationMs !== undefined && (
+                    <bdi dir="ltr" className="font-mono text-2xs text-slate-500 tabular-nums">{r.durationMs} ms</bdi>
+                  )}
+                  <span className={`text-2xs font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATUS_STYLE[r.status]}`}>{STATUS_LABEL[r.status]}</span>
+                  <button
+                    type="button"
+                    disabled={isRunning || r.status === 'RUNNING'}
+                    onClick={() => void runCheck(check)}
+                    aria-label={`إعادة فحص ${check.name}`}
+                    title={`إعادة فحص ${check.name}`}
+                    className="inline-flex items-center justify-center min-h-9 min-w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${r.status === 'RUNNING' ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
 
   return (
     <div className="space-y-5 text-right" dir="rtl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-emerald-700" />
-            حالة النظام
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="w-6 h-6 text-emerald-700" />
+              حالة النظام
+            </h1>
+            {!isClassic && (
+              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-2xs font-bold ${overallHealth.cls}`}>
+                {overallHealth.label}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-1">
             فحوصات فورية لاتصال الخادم وقاعدة البيانات والمزامنة، للقراءة فقط وآمنة في أي وقت.
           </p>
@@ -211,7 +294,9 @@ export const TestingView: React.FC = () => {
           <button
             type="button"
             onClick={() => void copyReport()}
-            className="min-h-11 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+            className={isClassic
+              ? 'min-h-11 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold'
+              : 'min-h-11 px-3.5 py-2 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs'}
           >
             {copiedReport ? 'تم نسخ التقرير' : 'نسخ التقرير'}
           </button>
@@ -219,7 +304,7 @@ export const TestingView: React.FC = () => {
             type="button"
             onClick={() => void runAll()}
             disabled={isRunning}
-            className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-60"
+            className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-2xs disabled:opacity-60"
           >
             {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
             <span>{isRunning ? 'جارٍ فحص النظام…' : 'إعادة تشغيل الفحوصات'}</span>
@@ -227,53 +312,99 @@ export const TestingView: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
-        {(['PASSED', 'WARNING', 'FAILED'] as CheckStatus[]).map((s) => (
-          <button
-            type="button"
-            key={s}
-            aria-pressed={statusFilter === s}
-            onClick={() => setStatusFilter((cur) => (cur === s ? 'ALL' : s))}
-            className={`p-3 rounded-xl text-right transition-all ${STATUS_STYLE[s]} ${statusFilter === s ? 'ring-2 ring-blue-600' : 'hover:opacity-90'}`}
-          >
-            <div className="text-2xl font-bold font-mono">{counts[s] || 0}</div>
-            <div className="text-xs font-bold">{STATUS_LABEL[s]}</div>
-          </button>
-        ))}
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-        {visibleChecks.length === 0 && (
-          <div className="p-6 text-center text-xs text-slate-500">
-            لا توجد فحوصات بهذه الحالة.{' '}
-            <button type="button" onClick={() => setStatusFilter('ALL')} className="font-bold text-blue-700 hover:underline">عرض الكل</button>
+      {isClassic ? (
+        <>
+          <div className="grid grid-cols-3 gap-3">
+            {(['PASSED', 'WARNING', 'FAILED'] as CheckStatus[]).map((s) => (
+              <button
+                type="button"
+                key={s}
+                aria-pressed={statusFilter === s}
+                onClick={() => setStatusFilter((cur) => (cur === s ? 'ALL' : s))}
+                className={`p-3 rounded-xl text-right transition-all ${STATUS_STYLE[s]} ${statusFilter === s ? 'ring-2 ring-blue-600' : 'hover:opacity-90'}`}
+              >
+                <div className="text-2xl font-bold font-mono">{counts[s] || 0}</div>
+                <div className="text-xs font-bold">{STATUS_LABEL[s]}</div>
+              </button>
+            ))}
           </div>
-        )}
-        {visibleChecks.map((check) => {
-          const r = results[check.id];
-          return (
-            <div key={check.id} className="p-4 flex items-start gap-3">
-              <div className="mt-0.5">
-                {r.status === 'PASSED' && <CheckCircle2 className="w-5 h-5 text-emerald-700" />}
-                {r.status === 'WARNING' && <AlertTriangle className="w-5 h-5 text-amber-700" />}
-                {r.status === 'FAILED' && <XCircle className="w-5 h-5 text-red-600" />}
-                {(r.status === 'RUNNING' || r.status === 'PENDING') && <Loader2 className="w-5 h-5 text-slate-500 animate-spin" />}
+
+          <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
+            {visibleChecks.length === 0 && (
+              <div className="p-6 text-center text-xs text-slate-500">
+                لا توجد فحوصات بهذه الحالة.{' '}
+                <button type="button" onClick={() => setStatusFilter('ALL')} className="font-bold text-blue-700 hover:underline">عرض الكل</button>
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold text-slate-800">{check.name}</span>
-                  <span className="text-2xs font-semibold text-slate-500">{check.category}</span>
+            )}
+            {visibleChecks.map((check) => {
+              const r = results[check.id];
+              return (
+                <div key={check.id} className="p-4 flex items-start gap-3">
+                  <div className="mt-0.5">
+                    {r.status === 'PASSED' && <CheckCircle2 className="w-5 h-5 text-emerald-700" />}
+                    {r.status === 'WARNING' && <AlertTriangle className="w-5 h-5 text-amber-700" />}
+                    {r.status === 'FAILED' && <XCircle className="w-5 h-5 text-red-600" />}
+                    {(r.status === 'RUNNING' || r.status === 'PENDING') && <Loader2 className="w-5 h-5 text-slate-500 animate-spin" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-800">{check.name}</span>
+                      <span className="text-2xs font-semibold text-slate-500">{check.category}</span>
+                    </div>
+                    {r.message && <p className="text-xs text-slate-600 mt-1">{r.message}</p>}
+                  </div>
+                  <div className="text-left shrink-0">
+                    <span className={`text-2xs font-bold px-2 py-0.5 rounded-full ${STATUS_STYLE[r.status]}`}>{STATUS_LABEL[r.status]}</span>
+                    {r.durationMs !== undefined && <div className="text-2xs text-slate-500 mt-1 font-mono">{r.durationMs}ms</div>}
+                  </div>
                 </div>
-                {r.message && <p className="text-xs text-slate-600 mt-1">{r.message}</p>}
-              </div>
-              <div className="text-left shrink-0">
-                <span className={`text-2xs font-bold px-2 py-0.5 rounded-full ${STATUS_STYLE[r.status]}`}>{STATUS_LABEL[r.status]}</span>
-                {r.durationMs !== undefined && <div className="text-2xs text-slate-500 mt-1 font-mono">{r.durationMs}ms</div>}
-              </div>
+              );
+            })}
+          </div>
+        </>
+      ) : (
+        <>
+          <div role="group" aria-label="تصفية الفحوصات حسب الحالة" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {([
+              { id: 'ALL' as const, label: 'إجمالي الفحوصات', count: CHECKS.length, dot: 'bg-blue-600', tone: 'text-slate-900', border: 'border-slate-200/90' },
+              { id: 'PASSED' as const, label: STATUS_LABEL.PASSED, count: passedCount, dot: 'bg-emerald-600', tone: 'text-emerald-700', border: 'border-slate-200/90' },
+              { id: 'WARNING' as const, label: STATUS_LABEL.WARNING, count: warningCount, dot: 'bg-amber-500', tone: warningCount > 0 ? 'text-amber-700' : 'text-slate-900', border: warningCount > 0 ? 'border-amber-200' : 'border-slate-200/90' },
+              { id: 'FAILED' as const, label: STATUS_LABEL.FAILED, count: failedCount, dot: 'bg-red-600', tone: failedCount > 0 ? 'text-red-700' : 'text-slate-900', border: failedCount > 0 ? 'border-red-200' : 'border-slate-200/90' },
+            ]).map((card) => {
+              const active = statusFilter === card.id;
+              return (
+                <button
+                  type="button"
+                  key={card.id}
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter((cur) => (cur === card.id ? 'ALL' : card.id))}
+                  className={`min-h-11 rounded-2xl border bg-white p-4 text-right shadow-2xs transition-all ${
+                    active ? 'ring-2 ring-blue-500/25 border-blue-500' : `${card.border} hover:border-slate-300`
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                    <span className={`h-2 w-2 rounded-full ${card.dot}`} aria-hidden="true" />
+                    <span>{card.label}</span>
+                  </div>
+                  <div className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${card.tone}`}>{card.count}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {visibleChecks.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-6 text-center text-xs text-slate-500">
+              لا توجد فحوصات بهذه الحالة.{' '}
+              <button type="button" onClick={() => setStatusFilter('ALL')} className="font-bold text-blue-700 hover:underline">عرض الكل</button>
             </div>
-          );
-        })}
-      </div>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+              {renderGroupCard('البنية التحتية والأمان', infraAll, infraVisible)}
+              {renderGroupCard('المزامنة والبث والتكاملات', syncAll, syncVisible)}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

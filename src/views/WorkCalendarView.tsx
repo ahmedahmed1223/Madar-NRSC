@@ -319,10 +319,10 @@ export function WorkCalendarView({
 				state={completeness}
 				label="بيانات التقويم"
 			/>
-			<div className="flex flex-wrap items-center justify-between gap-3">
+			<div className="workspace-heading flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h1 className="text-xl font-bold text-slate-900">تقويم العمل</h1>
-					<p className="text-sm text-slate-500">
+					<p className="mt-1 text-xs text-slate-600">
 						مواعيد العمل المسموح لك بعرضها · توقيت المحطة {timezone}
 					</p>
 				</div>
@@ -330,7 +330,7 @@ export function WorkCalendarView({
 					{(canOpen("personal-tasks") || canCreateTask) && (
 						<button
 							type="button"
-							className="min-h-11 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700"
+							className="min-h-11 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700"
 							aria-expanded={quickCreateOpen}
 							aria-controls="calendar-quick-create"
 							onClick={() => setQuickCreateOpen((open) => !open)}
@@ -349,7 +349,7 @@ export function WorkCalendarView({
 				</div>
 			</div>
 			<div
-				className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3"
+				className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs"
 				aria-label="الفترة وفلاتر التقويم"
 			>
 				<button
@@ -383,7 +383,7 @@ export function WorkCalendarView({
 				<div
 					role="group"
 					aria-label="مدة العرض"
-					className="flex w-full flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 sm:w-auto"
+					className="flex w-full flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1 sm:w-auto"
 				>
 					{(
 						[
@@ -398,7 +398,7 @@ export function WorkCalendarView({
 							type="button"
 							aria-pressed={mode === value}
 							onClick={() => setMode(value)}
-							className={`min-h-11 flex-1 rounded-md px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${mode === value ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-white"}`}
+							className={`min-h-11 sm:min-h-9 flex-1 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${mode === value ? "bg-blue-600 text-white shadow-2xs" : "text-slate-700 hover:bg-white"}`}
 						>
 							{label}
 						</button>
