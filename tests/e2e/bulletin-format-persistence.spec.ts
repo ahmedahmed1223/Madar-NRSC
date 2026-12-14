@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+// Intercept the sync response in Playwright before the PWA worker can handle it.
+
 test('new and updated bulletin formats survive a refusal, retry and reload', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
     await page.goto('/bulletins');
     const formats = page.getByRole('tab', { name: 'القوالب والجدولة' });
