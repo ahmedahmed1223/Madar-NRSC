@@ -71,8 +71,11 @@ test('personal task copy and combined open/overdue/search filters in a restricte
   const pasted = await pastedText(page);
   await expect(pasted).toHaveValue(new RegExp(`^${prefix} متأخرة\\nنص عربي متعدد\\nالأسطر ١٢٣\\nالموعد: .+`));
   await selectPersonalStatus(app, 'DONE', 'مكتملة');
-  await expect(list).toHaveCount(0);
-  await app.getByRole('checkbox', { name: 'متأخرة فقط' }).uncheck();
+  // Completed tasks cannot be overdue. Changing status clears only that conflict.
+  await expect(app.getByRole('checkbox', { name: 'متأخرة فقط' })).not.toBeChecked();
+  await expect(app.getByRole('searchbox', { name: 'بحث في المهام الشخصية' })).toHaveValue(prefix);
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await expect(list.getByRole('button', { name: `${prefix} متأخرة`, exact: true })).toHaveCount(0);
   await expect(app.getByRole('button', { name: `${prefix} مكتملة`, exact: true })).toBeVisible();
   await selectPersonalStatus(app, 'ALL', 'الكل');
   await expect(list.getByRole('listitem')).toHaveCount(3);
