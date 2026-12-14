@@ -44,8 +44,8 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   # still have the same package version.
   pinned_tag=""
   pinned_sha=""
-  if [[ "$RELEASE_VERSION" == 8.0.* || "$RELEASE_VERSION" == 8.1.* ]]; then
-    # Latest published release with container archive (v7.11.0 built from 8215aa1a; v7.11.1, v7.12.0 and v8.0.0 have no container asset).
+  if [[ "$RELEASE_VERSION" == 8.0.* || "$RELEASE_VERSION" == 8.1.* || "$RELEASE_VERSION" == 8.2.* ]]; then
+    # v8.1.0 and v8.0.0 have no container asset. Keep the last published, checksum-pinned rollback image.
     pinned_tag="v7.11.0"
     pinned_sha="c3adc2db138ce700ed0249d99ea94e523f3719f93165206f667ed5155d190f23"
   elif [[ "$RELEASE_VERSION" == 7.12.* ]]; then

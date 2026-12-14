@@ -713,9 +713,9 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions) .aiw-lau
 	.aiw-composer {
 		padding: 10px 12px;
 	}
-	.aiw-launcher {
+	.aiw-launcher:not(.aiw-launcher-positioned) {
 		inset-inline-start: 12px;
-		inset-block-end: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+		inset-block-end: max(calc(4.5rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));
 	}
 	.aiw-resize {
 		display: none;

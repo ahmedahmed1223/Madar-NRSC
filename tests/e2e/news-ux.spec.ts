@@ -101,6 +101,13 @@ test('capture newsroom list and editor on desktop and mobile', async ({ browser 
     await page.locator('[data-news-id="nws-5"]').getByRole('button', { name: 'تحرير الخبر' }).click();
     await expect(page.locator('#news-headline-input')).toBeVisible();
     expect((await page.locator('#news-headline-input').boundingBox())!.y).toBeLessThan(600);
+    const assistant = page.locator('.aiw-launcher:not(.aiw-launcher-positioned)');
+    await expect(assistant).toBeVisible();
+    await expect.poll(async () => {
+      const button = await assistant.boundingBox();
+      const bar = await page.getByRole('toolbar', { name: 'إجراءات تحرير الخبر' }).boundingBox();
+      return button && bar ? bar.y - button.y - button.height : -1;
+    }).toBeGreaterThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const tools = page.locator('details', { hasText: 'أدوات الخبر' });
     await expect(tools).not.toHaveAttribute('open');
