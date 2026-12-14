@@ -150,7 +150,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
     <>
       {/* Slide-out Drawer */}
       {isOpen && (
-        <div ref={drawerRef} tabIndex={-1} role="dialog" aria-modal="false" aria-label="المحادثة الداخلية بين الأقسام" className="fixed inset-y-0 left-0 z-50 flex w-full max-w-md flex-col bg-slate-50 text-slate-900 shadow-xl outline-none" dir="rtl">
+        <div ref={drawerRef} data-intercom-drawer="" tabIndex={-1} role="dialog" aria-modal="false" aria-label="المحادثة الداخلية بين الأقسام" className="fixed inset-y-0 left-0 z-50 flex w-full max-w-md flex-col bg-slate-50 text-slate-900 shadow-xl outline-none" dir="rtl">
           {/* Drawer Header */}
           <div className="theme-fixed min-h-16 px-3 py-2 bg-slate-900 border-b border-slate-800 flex items-center gap-2 justify-between shrink-0">
             <div className="flex items-center gap-2 min-w-0">

@@ -470,6 +470,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		);
 	};
 	const handleDockKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+		if (event.defaultPrevented) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			onHide();
@@ -479,6 +480,25 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			trapTab(event.nativeEvent, dockRef.current);
 		}
 	};
+	useEffect(() => {
+		if (!isModalDialog || isHidden || isBroadcastScreen) return;
+		// Changing the evidence scope removes the focused ranking control.
+		// Restore keyboard access if the browser returned focus to the body.
+		const recoverFocus = (event: KeyboardEvent) => {
+			const dock = dockRef.current;
+			if (!dock || event.defaultPrevented || event.target !== document.body) return;
+			if (document.querySelector('[aria-modal="true"]:not(.aiw-dock):not([hidden])')) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onHide();
+			} else if (event.key === "Tab") {
+				event.preventDefault();
+				closeButtonRef.current?.focus({ preventScroll: true });
+			}
+		};
+		document.addEventListener("keydown", recoverFocus);
+		return () => document.removeEventListener("keydown", recoverFocus);
+	}, [isModalDialog, isHidden, isBroadcastScreen, onHide]);
 	useEffect(() => {
 		if (temporary) return;
 		void list.loadDraft(selectedThreadId || null);

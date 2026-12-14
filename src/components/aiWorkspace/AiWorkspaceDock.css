@@ -586,7 +586,7 @@
 	background: #173b5c;
 }
 /* Keep the draggable control out of modal actions, menus and the printed page. */
-body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions) .aiw-launcher {
+body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer]) .aiw-launcher {
 	display: none;
 }
 @media print {

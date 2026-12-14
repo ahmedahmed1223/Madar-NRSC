@@ -556,11 +556,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   const delta = timingDelta(timing.overUnder, 10);
 
   return (
-    <div className="space-y-3" data-testid="bulletin-rundown">
+    <div className="space-y-3 lg:space-y-2" data-testid="bulletin-rundown">
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 lg:p-3 lg:space-y-2">
+        <div className="flex flex-wrap items-start gap-3 lg:items-center">
+          <div className="flex items-start gap-3 min-w-0 basis-full lg:flex-1 [overflow-wrap:anywhere]">
             <button type="button" onClick={onBack} aria-label="العودة للنشرات" className="min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-xl">
               <ArrowRight className="w-5 h-5" />
             </button>
@@ -577,24 +577,26 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               </p>
             </div>
           </div>
+          <button type="button" onClick={openReadiness} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue-700 hover:underline">
+            <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
+            <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
+          </button>
+          <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-links rundown-tools"
+            onClick={() => setToolsOpen(!toolsOpen)}
+            className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
+            <SlidersHorizontal className="size-4" aria-hidden /> أدوات النشرة والبحث
+            {filtersActive && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
+          </button>
+          <div id="rundown-links" className={`w-full lg:w-56 lg:has-[[aria-expanded=true]]:w-full ${toolsOpen ? '' : 'hidden lg:block'}`}>
+            <WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} />
+          </div>
         </div>
-        <button type="button" onClick={openReadiness} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue-700 hover:underline">
-          <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
-          <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
-        </button>
         <WorkspaceAssistant key={currentUser.id + ':' + bulletin.id} bulletinId={bulletin.id}
           showTaskSuggestion={false} onNavigate={(path) => {
             if (path === `/bulletins/${encodeURIComponent(bulletin.id)}#bulletin-readiness`) openReadiness();
             else navigateTo.emit(path);
           }} />
-        <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-tools"
-          onClick={() => setToolsOpen(!toolsOpen)}
-          className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
-          <SlidersHorizontal className="size-4" aria-hidden /> أدوات النشرة والبحث
-          {filtersActive && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
-        </button>
-        <div id="rundown-tools" className={toolsOpen ? 'space-y-3' : 'hidden space-y-3 lg:block'}>
-          <div className="max-w-lg"><WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} /></div>
+        <div id="rundown-tools" className={`space-y-3 lg:space-y-2 ${toolsOpen ? '' : 'hidden lg:block'}`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {canManage && onAir?.status !== 'LIVE' && (
               <button
@@ -643,7 +645,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           إظهار أعمدة القراءة واللقطة والتوقيت العكسي
         </label>
         {/* Timing strip */}
-        <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 bg-white border border-slate-200/90 text-slate-900 rounded-2xl p-3.5 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
+        <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 lg:gap-y-1 bg-white border border-slate-200/90 text-slate-900 rounded-2xl p-3.5 lg:py-2 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
           {[
             { label: 'البداية', value: clockOf(timing.start) },
             { label: 'النهاية المحددة', value: clockOf(timing.hardOut) },
@@ -660,7 +662,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
             </div>
           ))}
           {timing.planned > 0 && (
-            <div className="col-span-full mt-1 pt-2 border-t border-slate-100 flex items-center gap-3 font-sans">
+            <div className="col-span-full mt-1 pt-2 lg:mt-0 lg:pt-1 border-t border-slate-100 flex items-center gap-3 font-sans">
               <div className="flex-1 h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
                 <div
                   className={`h-full rounded-full transition-all ${delta.state === 'ON_TIME' ? 'bg-emerald-500' : delta.state === 'OVER' ? 'bg-rose-500' : 'bg-blue-600'}`}
@@ -674,7 +676,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-2xs">
+        <div className="flex flex-wrap items-center gap-3 lg:gap-1.5 text-2xs">
           <span className="font-bold text-slate-700">{countLabel(air.length, { ...AR.story, zero: 'لا قصص' })} في ترتيب البث</span>
           <span className="text-emerald-700 font-bold">{approvedCount} معتمدة</span>
           {readyCount > 0 && <span className="text-amber-700 font-bold">{readyCount} بانتظار الاعتماد{myApprovals > 0 ? ` (${myApprovals} بانتظارك)` : ''}</span>}
@@ -816,7 +818,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       {/* Rundown */}
       <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto px-px">
         <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="workspace-dense-table w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
           <thead className="bg-slate-50 text-slate-500 text-2xs">
             <tr>

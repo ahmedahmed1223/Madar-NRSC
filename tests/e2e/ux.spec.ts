@@ -45,6 +45,7 @@ test('the mobile messages screen opens the department drawer and sends to its ch
     await sender.page.getByRole('button', { name: 'محادثة الأقسام', exact: true }).click();
     const drawer = sender.page.getByRole('dialog', { name: 'المحادثة الداخلية بين الأقسام' });
     await expect(drawer).toBeVisible();
+    await expect(sender.page.locator('.aiw-launcher')).toBeHidden();
     const senderChannel = drawer.getByLabel('قناة المحادثة');
     await senderChannel.selectOption('general');
     await drawer.getByRole('textbox', { name: 'نص الرسالة' }).fill(text);
