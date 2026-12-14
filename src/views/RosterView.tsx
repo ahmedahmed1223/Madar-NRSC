@@ -285,11 +285,11 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           aria-expanded={planning} aria-controls={planning ? 'roster-planning' : undefined} onClick={() => setPlanning(!planning)}>
           {planning ? 'إغلاق إعداد الدوام' : 'إعداد الدوام المتكرر'}
         </button>}
-        {period === 'week' && <div role="group" aria-label="أسبوع المناوبات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
+        {period === 'week' && <div role="group" aria-label="أسبوع المناوبات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:w-fit">
           <button type="button" onClick={() => changeWeek(addDays(weekStart, -7))} className={`w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border bg-white hover:bg-slate-50 ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`} aria-label="الأسبوع السابق">
             <ChevronRight className="w-4 h-4" />
           </button>
-          <span className="grid justify-items-center sm:flex sm:items-center sm:gap-1.5 text-xs font-bold text-slate-700 tabular-nums" aria-live="polite">
+          <span className="grid justify-items-center sm:flex sm:flex-wrap sm:justify-center sm:items-center sm:gap-1.5 text-xs font-bold text-slate-700 tabular-nums" aria-live="polite" aria-atomic="true">
             <time dateTime={days[0]}>{arabicDate(days[0])}</time>
             <span className="sr-only">إلى</span>
             <span className="hidden sm:inline" aria-hidden="true">–</span>
@@ -298,7 +298,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           <button type="button" onClick={() => changeWeek(addDays(weekStart, 7))} className={`w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border bg-white hover:bg-slate-50 ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`} aria-label="الأسبوع التالي">
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <div className="col-span-full flex flex-wrap items-center gap-2">
+          <div className="col-span-full flex flex-wrap items-center gap-2 [&>button]:grow [&>button]:justify-center">
             <button type="button" onClick={() => changeWeek(weekStartOf(today))} className={`min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border bg-white hover:bg-slate-50 text-xs font-bold whitespace-nowrap ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`}>
               هذا الأسبوع
             </button>

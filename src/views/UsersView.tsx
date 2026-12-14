@@ -338,7 +338,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const withoutTwoFactor = users.filter((u) => !u.twoFactorEnabled).length;
 
   return (
-    <div className="space-y-6 text-right font-sans max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-3 sm:space-y-4 text-right font-sans max-w-7xl mx-auto" dir="rtl">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="theme-fixed fixed bottom-6 end-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 border border-slate-700">
@@ -365,11 +365,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
           </div>
         </div>
 
-        {activeTab !== 'SESSIONS' && <div className="workspace-actions flex items-center gap-2.5 flex-wrap">
+        {activeTab !== 'SESSIONS' && <div className="workspace-actions flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:justify-center max-sm:[&>button]:px-1">
           {canManageRoles && can('system.settings') && (
             <button type="button" className={isClassic
-              ? 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'
-              : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70'}
+              ? 'inline-flex max-sm:min-w-full min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'
+              : 'inline-flex max-sm:min-w-full min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70'}
               onClick={() => setSecurityPolicyOpen(true)}>
               <KeyRound className="size-4" aria-hidden="true" /> سياسة الدخول وكلمات المرور
             </button>
@@ -432,8 +432,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
 
       {/* Tabs Navigation */}
       <div role="tablist" aria-label="المستخدمون والأدوار" className={isClassic
-        ? 'flex flex-wrap items-center gap-1 border-b border-slate-200'
-        : 'inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs'}>
+        ? 'flex flex-wrap items-center gap-1 border-b border-slate-200 max-sm:[&>button]:flex-auto max-sm:[&>button]:justify-center max-sm:[&>button]:px-1 max-sm:[&>button]:text-xs'
+        : 'inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs max-sm:[&>button]:px-1'}>
         {([
           { id: 'DIRECTORY', label: `الحسابات (${users.length})`, icon: UsersIcon },
           { id: 'WORKSPACE', label: 'مساحة الصلاحيات', icon: KeyRound },
@@ -466,7 +466,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                 activeTab === t.id ? 'bg-blue-600 text-white shadow-xs' : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
           >
-            <t.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <t.icon className="hidden sm:block w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{t.label}</span>
           </button>
         ))}
@@ -638,7 +638,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
 
           {/* Results Info */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
-            <span>
+            <span role="status" aria-atomic="true">
               <strong className="text-slate-800 tabular-nums">{filteredUsers.length}</strong> من {users.length}
             </span>
             {filtersActive && (

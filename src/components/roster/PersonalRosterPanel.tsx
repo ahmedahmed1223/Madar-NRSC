@@ -57,15 +57,15 @@ export function PersonalRosterPanel({ calendar, zone, result, retry, embedded }:
       </div>
     </header>
     <div className="grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
-      <div className="grid gap-3 p-4 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="grid gap-3 px-4 pt-4 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
         <FilterTabs<Period> tabs={tabs} label="فترة جدول دوامي" active={period} onChange={setPeriod} />
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="التنقل بين فترات الدوام">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 sm:flex sm:flex-wrap" role="group" aria-label="التنقل بين فترات الدوام">
           <button type="button" className={button} aria-label="الفترة السابقة" onClick={() => move(-1)}><ChevronRight size={17} aria-hidden="true" /></button>
           <button type="button" className={button} onClick={reset}>الفترة الحالية</button>
           <button type="button" className={button} aria-label="الفترة التالية" onClick={() => move(1)}><ChevronLeft size={17} aria-hidden="true" /></button>
         </div>
       </div>
-      <p className="px-4 text-sm font-bold text-slate-800" aria-live="polite"><CalendarRange {...range} /></p>
+      <p className="px-4 text-sm font-bold tabular-nums text-slate-800 max-sm:text-center" aria-live="polite" aria-atomic="true"><CalendarRange {...range} /></p>
       {result?.cached && savedAt && <p role="status" className="flex items-start gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
         <CloudDownload size={16} className="mt-0.5 shrink-0 text-blue-700" aria-hidden="true" />
         <span>نسخة على الجهاز · آخر تحديث للجدول <time dateTime={result.fetchedAt}>{savedAt}</time></span>

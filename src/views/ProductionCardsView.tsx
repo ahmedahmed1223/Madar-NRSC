@@ -401,7 +401,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
     );
   }
 
-  const empty = (text: string) => <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">{text}</p>;
+  const empty = (text: string) => <p className="px-4 py-4 text-center text-sm leading-relaxed text-slate-600 bg-white border border-dashed border-slate-300 rounded-2xl">{text}</p>;
 
   return (
     <div className="space-y-5">
@@ -414,16 +414,16 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           <p className="text-xs text-slate-600 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
         </div>
         {canManage && (
-          <div className="workspace-actions flex flex-wrap gap-2 self-start">
+          <div className="workspace-actions grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:self-center">
             {canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-50">
+              className="col-span-full inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-50">
               <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف
             </button>}
             <button
               type="button"
               data-tour="card-create"
               onClick={() => setAssignForm({ open: true, templateId: null })}
-              className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 min-h-11 px-2 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
             >
               <LayoutTemplate className="w-4 h-4" />
               تكليف من قالب
@@ -434,7 +434,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
                 setEditing(null);
                 setFormOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 min-h-11 px-2 sm:px-4 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors"
             >
               <Plus className="w-4 h-4" />
               تكليف حر
@@ -455,7 +455,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
         }} />
 
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <FilterTabs<Tab>
+        <FilterTabs<Tab> className="max-sm:w-full"
           label="التكليفات"
           active={tab}
           onChange={value => { onClearQueue?.(); setTab(value); }}
@@ -547,23 +547,23 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
 
       {tab === 'TODAY' && !assignedOnly && (
         <div className="space-y-5">
-          <dl className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <dl className="grid grid-cols-2 min-[360px]:grid-cols-4 gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200">
             {[
               { label: 'متعطلة', value: board.blocked, tone: 'text-rose-700' },
               { label: 'متأخرة', value: board.late, tone: 'text-amber-700' },
               { label: 'جاهزة', value: board.ready, tone: 'text-emerald-700' },
               { label: 'قيد العمل', value: board.working, tone: 'text-slate-900' },
             ].map((stat) => (
-              <div key={stat.label} className="bg-white border border-slate-200 rounded-2xl p-3">
-                <dt className="text-2xs text-slate-600">{stat.label}</dt>
-                <dd className={`text-2xl font-bold tabular-nums ${stat.value ? stat.tone : 'text-slate-900'}`}>{stat.value}</dd>
+              <div key={stat.label} className="min-w-0 bg-white px-2 py-2.5 sm:px-4 sm:py-3">
+                <dt className="text-2xs font-semibold text-slate-700">{stat.label}</dt>
+                <dd className={`mt-1 font-mono text-xl sm:text-2xl font-bold tabular-nums ${stat.value ? stat.tone : 'text-slate-900'}`}>{stat.value}</dd>
               </div>
             ))}
           </dl>
 
           <section className="space-y-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              <AlertTriangle className={board.needDecision.length ? "size-4 text-amber-600" : "size-4 text-slate-500"} aria-hidden />
               تحتاج قراراً
             </h2>
             {board.needDecision.length === 0 ? empty('لا شيء متعطل أو متأخر.') : (

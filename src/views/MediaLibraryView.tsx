@@ -603,8 +603,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </>
         ) : (
           <>
-            <div className="flex flex-col xl:flex-row xl:items-center gap-2.5 min-w-0">
-              <div className="relative min-w-0 xl:flex-1">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
+              <div className="relative col-span-full min-w-0 sm:flex-[1_1_15rem]">
                 <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="media-search-input"
@@ -633,13 +633,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 label="نوع الوسائط"
                 active={selectedType}
                 onChange={setSelectedType}
-                className="min-w-0 shrink-0 [&_[role=tab]]:min-h-11 sm:[&_[role=tab]]:min-h-9"
+                className="min-w-0 max-w-full max-sm:[&_label>span]:sr-only sm:flex-initial"
                 tabs={MEDIA_FILTERS.map((tab) => ({ ...tab, count: typeCounts[tab.id] }))}
               />
 
               <button type="button" aria-expanded={showAdvancedFilters} aria-controls={advancedFiltersId}
                 onClick={() => setShowAdvancedFilters(open => !open)}
-                className="inline-flex min-h-11 sm:min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 px-3 text-xs font-bold text-slate-700 transition-colors self-start xl:self-auto">
+                className="inline-flex min-h-11 lg:pointer-fine:min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 px-2 text-xs font-bold text-slate-700 transition-colors aria-expanded:border-blue-600 aria-expanded:text-blue-800">
                 <SlidersHorizontal className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
                 الفلاتر والترتيب
                 {advancedFilterCount > 0 && <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-2xs text-blue-900 tabular-nums">{advancedFilterCount}</span>}
@@ -682,7 +682,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
       <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection} />
 
-      <div className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3'}>
+      <div className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h2 className="text-lg font-bold text-slate-900">المواد</h2>
           {filteredAssets.length > 0 && <p className={isClassic ? 'text-sm text-slate-600' : 'text-xs font-medium text-slate-500 tabular-nums'}>

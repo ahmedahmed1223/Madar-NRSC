@@ -187,7 +187,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   const ownerNames = new Map(followUps.size ? apiService.getUsers().map(user => [user.id, user.fullName]) : []);
 
   return (
-    <div className="space-y-6">
+    <div className={isClassic ? 'space-y-6' : 'space-y-4'}>
       {/* Header */}
       <div className={isClassic ? 'flex flex-col sm:flex-row sm:items-center justify-between gap-4' : 'workspace-heading'}>
         <div>
@@ -292,11 +292,11 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             key={guest.id}
             className={isClassic
               ? 'min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 flex flex-col'
-              : 'min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-200/80 hover:shadow-sm transition-all p-4 sm:p-5 flex flex-col'}
+              : 'min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-200 transition-colors p-3.5 sm:p-4 flex flex-col wrap-anywhere'}
           >
             <div className="space-y-3 flex-1 min-w-0">
               <div className="flex items-start gap-3 min-w-0">
-                <Avatar src={guest.avatarUrl} name={guest.fullName} className="w-14 h-14 shrink-0 rounded-xl ring-2 ring-slate-100" />
+                <Avatar src={guest.avatarUrl} name={guest.fullName} className={isClassic ? 'size-14 shrink-0 rounded-xl ring-2 ring-slate-100' : 'size-11 shrink-0 rounded-xl'} />
                 <div className="min-w-0 [overflow-wrap:anywhere]">
                   <h2 className="font-bold text-slate-900 text-base leading-snug">{guest.fullName}</h2>
                   <p className="text-xs text-slate-500">{guest.jobTitle}</p>
@@ -323,25 +323,24 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
 
               {followUp && <div className={isClassic
                 ? 'space-y-1 pt-2 border-t border-slate-200 text-xs text-slate-700'
-                : 'rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 space-y-1 text-xs text-slate-700 min-w-0'} aria-label="متابعة الظهور">
+                : 'border-t border-slate-200 pt-2 space-y-1 text-xs text-slate-700 min-w-0'} aria-label="متابعة الظهور">
                 <p className="font-bold text-slate-900">
-                  {!isClassic && <span className="inline-block size-2 rounded-full bg-emerald-500 me-1.5" aria-hidden="true" />}
                   {bookingStatusName(bookingStatusOf(followUp.booking))}{followUp.booking.connectionType ? ` · ${connectionName(followUp.booking.connectionType)}` : ''}
                 </p>
                 <p className="text-slate-600">مسؤول التواصل {ownerNames.get(followUp.booking.contactOwnerId || '') || 'غير مسند'}</p>
                 <p className="text-slate-700">
                   {arabicDate(followUp.episode.broadcastDate)} · <span dir="ltr" className={isClassic ? '' : 'font-mono tabular-nums'}>{followUp.episode.startTime}</span>{zone ? <> · <bdi dir="ltr">{zone}</bdi></> : ''}
                 </p>
-                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(followUp.episode.id)}`)} className={isClassic ? 'min-h-11 font-semibold text-blue-700 hover:underline break-words' : 'min-h-11 sm:min-h-0 text-start font-semibold text-blue-700 hover:underline break-words'}>{followUp.episode.title}</button>
+                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(followUp.episode.id)}`)} className={isClassic ? 'min-h-11 font-semibold text-blue-700 hover:underline break-words' : 'min-h-11 lg:pointer-fine:min-h-9 max-w-full text-start font-semibold text-blue-700 hover:underline wrap-anywhere'}>{followUp.episode.title}</button>
               </div>}
               {/* Contact Info */}
               {canManage && (guest.phone || guest.email || guest.notes) && (
               <div className={isClassic
                 ? 'text-xs text-slate-700 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200'
-                : 'text-xs text-slate-700 bg-slate-50/70 px-3 py-2 rounded-xl border border-slate-200/80 space-y-0.5 min-w-0'}>
+                : 'text-xs text-slate-700 border-t border-slate-200 pt-1 space-y-0.5 min-w-0'}>
                 {guest.phone && (
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <a href={`tel:${guest.phone.replace(/[^\d+]/g, '')}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline min-w-0" aria-label={`اتصال بـ ${guest.fullName}: ${guest.phone}`}>
+                    <a href={`tel:${guest.phone.replace(/[^\d+]/g, '')}`} className="flex items-center gap-2 min-h-11 lg:pointer-fine:min-h-9 hover:text-blue-700 hover:underline min-w-0" aria-label={`اتصال بـ ${guest.fullName}: ${guest.phone}`}>
                       <Phone className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />
                       <span dir="ltr" className={isClassic ? 'min-w-0 tabular-nums [overflow-wrap:anywhere]' : 'min-w-0 font-mono tabular-nums [overflow-wrap:anywhere]'}>{guest.phone}</span>
                     </a>
@@ -350,7 +349,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                       onClick={() => {
                         void navigator.clipboard?.writeText(guest.phone).catch(() => {});
                       }}
-                      className="shrink-0 min-h-11 sm:min-h-0 px-2 py-1 rounded-md text-2xs font-bold text-blue-700 hover:bg-blue-50"
+                      className="shrink-0 min-h-11 min-w-11 lg:pointer-fine:min-h-9 px-2 py-1 rounded-md text-2xs font-bold text-blue-700 hover:bg-blue-50"
                       aria-label={`نسخ رقم هاتف ${guest.fullName}`}
                     >
                       نسخ
@@ -358,7 +357,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                   </div>
                 )}
                 {guest.email && (
-                  <a href={`mailto:${guest.email}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline min-w-0" title={guest.email}>
+                  <a href={`mailto:${guest.email}`} className="flex items-center gap-2 min-h-11 lg:pointer-fine:min-h-9 hover:text-blue-700 hover:underline min-w-0" title={guest.email}>
                     <Mail className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />
                     <span dir="ltr" className={isClassic ? 'min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 font-mono [overflow-wrap:anywhere]'}>{guest.email}</span>
                   </a>
@@ -417,7 +416,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                 )}
               </>
             ) : (
-              <div className="pt-3 mt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 min-w-0">
+              <div className="pt-2 mt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 min-w-0">
                 <div className="space-y-0.5 min-w-0">
                   <span>عدد مرات الظهور: <strong className="text-slate-900 font-mono tabular-nums">{guestSummary?.totalAppearances ?? '—'}</strong></span>
                   {!guestSummary && (

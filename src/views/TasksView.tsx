@@ -854,7 +854,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </p>
         </div>
 
-        <div className="workspace-actions flex flex-wrap items-center gap-2">
+        <div className="workspace-actions flex flex-wrap items-center gap-2 max-sm:w-full max-sm:gap-1.5">
           {resumeRef && <button type="button"
             aria-busy={resumeAttempt?.key === contextKey && resumeAttempt.checking}
             onClick={() => void restoreTaskContext(resumeRef)}
@@ -879,7 +879,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </button>}
           {canAssign && (
             <button type="button" onClick={() => handleOpenAdd(true)}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700">
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700 max-sm:flex-1 sm:px-3 sm:text-sm">
               <ListChecks size={17} aria-hidden="true" /> معالج التكليف
             </button>
           )}
@@ -887,7 +887,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <button
             type="button"
             onClick={() => handleOpenAdd()}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-2 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs max-sm:flex-1 sm:px-4"
           >
             <Plus className="w-4 h-4" />
             {canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}

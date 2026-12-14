@@ -2,7 +2,7 @@ import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
 import { canonicalMessageChannel, chatStickerLabel, messageEntryPath, splitChatEntryFocus } from '../shared/chat';
-import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Users } from 'lucide-react';
+import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Users, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -52,6 +52,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   const me = currentUser.id;
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState('');
+  const searchInput = React.useRef<HTMLInputElement>(null);
+  const clearSearch = () => {
+    setQuery('');
+    searchInput.current?.focus();
+  };
   const [picking, setPicking] = useState(false);
   const [groupForm, setGroupForm] = useState<Conversation | 'new' | null>(null);
   const [showAllChannels, setShowAllChannels] = useState(false);
@@ -207,15 +212,15 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
 
   return (
     <div className="@container space-y-3">
-      <div className={`${active ? 'hidden @3xl:flex' : 'flex'} workspace-heading flex-wrap items-start justify-between gap-3`}>
-        <div>
+      <div className={`${active ? 'hidden @3xl:flex' : 'flex'} workspace-heading flex-wrap items-center justify-between gap-2`}>
+        <div className="flex-auto">
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <MessagesSquare className="w-5 h-5 text-blue-600" />
             المراسلات
           </h1>
-          <p className="mt-1 text-xs text-slate-600">محادثات مباشرة، مجموعات عمل، وقنوات المحطات والأقسام.</p>
+          <p className="sr-only @3xl:not-sr-only @3xl:mt-1 text-xs text-slate-600">محادثات مباشرة، مجموعات عمل، وقنوات المحطات والأقسام.</p>
         </div>
-        <button type="button" onClick={() => intercomCommand.emit('open')} className="min-h-11 inline-flex items-center gap-2 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50">
+        <button type="button" onClick={() => intercomCommand.emit('open')} className="min-h-11 inline-flex items-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50">
           <Hash className="size-4" aria-hidden="true" /> محادثة الأقسام
         </button>
       </div>
@@ -224,14 +229,23 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
         <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-e border-slate-200`}>
           <div className="space-y-1 border-b border-slate-200 p-2">
             <div className="flex min-w-0 items-center gap-1">
-              <input type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
-                placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 min-w-0 flex-1'} />
+              <div className="relative min-w-0 flex-1">
+                <input ref={searchInput} type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
+                  placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 [&::-webkit-search-cancel-button]:hidden' + (query ? ' pe-11' : '')} />
+                {query && <button type="button" onClick={clearSearch} aria-label="مسح البحث" title="مسح البحث"
+                  className="absolute inset-y-0 end-0 grid w-11 place-items-center rounded-xl text-slate-600 hover:bg-slate-100">
+                  <X size={16} aria-hidden="true" />
+                </button>}
+              </div>
               <button type="button" data-tour="message-new" onClick={() => setPicking(true)} aria-label="رسالة جديدة" title="رسالة جديدة"
                 className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-600 text-white hover:bg-blue-700">
                 <Plus size={19} aria-hidden="true" />
               </button>
             </div>
-            <div className="flex min-w-0 items-center gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button]:size-9">
+              <span role="status" className="me-auto px-1 text-xs font-semibold tabular-nums text-slate-600">
+                {query.trim() ? 'النتائج' : 'المحادثات'} ({shown.length})
+              </span>
               <button type="button" onClick={() => setSavedOpen(true)} title="الرسائل المحفوظة" aria-label="الرسائل المحفوظة"
                 className="relative grid size-11 shrink-0 place-items-center rounded-lg text-blue-800 hover:bg-blue-50">
                 <Bookmark aria-hidden="true" size={17} />
@@ -249,7 +263,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                 onClick={() => shown.forEach(t => {
                   if (unread.get(t.channel) && t.last?.timestamp) apiService.markChannelRead(t.channel, t.last.timestamp);
                 })}
-                className="ms-auto grid size-11 shrink-0 place-items-center rounded-lg text-blue-700 hover:bg-blue-50">
+                className="grid size-11 shrink-0 place-items-center rounded-lg text-blue-700 hover:bg-blue-50">
                 <CheckCheck size={17} aria-hidden="true" />
               </button>}
             </div>
@@ -266,10 +280,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                 </button>
               )}
             {inboxFilter === 'all' && !query && !threads.priv.some(t => accepts(t)) &&
-              <p className="px-3 py-2 text-xs text-slate-600">لا محادثات بعد. ابدأ من «رسالة جديدة».</p>}
-            {!shown.length && (inboxFilter !== 'all' || query) && <p role="status" className="px-3 py-4 text-xs text-slate-600">
-              {inboxFilter === 'archived' && !query ? 'لا توجد محادثات مؤرشفة.' : 'لا توجد محادثات تطابق هذا العرض.'}
-            </p>}
+              <p className="px-3 py-2 text-xs text-slate-600">لا محادثات بعد مع الزملاء. ابدأ من «رسالة جديدة».</p>}
+            {!shown.length && (inboxFilter !== 'all' || query) && <div className="px-3 py-4 text-center text-xs text-slate-600">
+              <p role="status">{inboxFilter === 'archived' && !query ? 'لا توجد محادثات مؤرشفة.' : 'لا توجد محادثات تطابق هذا العرض.'}</p>
+              <button type="button" onClick={() => { setInboxFilter('all'); clearSearch(); }} className="min-h-11 font-bold text-blue-700 hover:underline">
+                عرض كل المحادثات
+              </button>
+            </div>}
           </div>
         </nav>
 
@@ -298,6 +315,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             <MessagesSquare className="w-10 h-10 text-slate-300" />
             <p className="text-sm font-bold text-slate-700">{channel ? 'هذه المحادثة غير متاحة لك.' : 'اختر محادثة أو ابدأ رسالة جديدة.'}</p>
             <p className="text-xs text-slate-500 max-w-sm">الرسائل المباشرة يقرؤها طرفاها فقط، ورسائل المجموعة أعضاؤها. القنوات مفتوحة لكل الزملاء.</p>
+            <button type="button" onClick={() => setPicking(true)}
+              className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-700">
+              <Plus size={17} aria-hidden="true" /> بدء محادثة مباشرة
+            </button>
           </div>
         )}
       </div>

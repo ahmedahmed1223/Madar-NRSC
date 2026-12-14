@@ -1,24 +1,30 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, signIn } from './helpers';
 import { dmChannel } from '../../src/shared/chat';
 
 test('mobile messaging organizes a conversation privately and searches its shared content', async ({ browser }, testInfo) => {
-  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close, errors } = await signIn(browser, 'editor@akhbar.tv', {
+    viewport: { width: 390, height: 844 },
+    beforeNavigate: async page => {
+      await page.addInitScript(() => {
+        if (!navigator.mediaDevices) return;
+        const contexts: AudioContext[] = [];
+        Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+          const context = new AudioContext();
+          contexts.push(context);
+          const oscillator = context.createOscillator();
+          const output = context.createMediaStreamDestination();
+          oscillator.connect(output);
+          oscillator.start();
+          await context.resume();
+          return output.stream;
+        } });
+      });
+    },
+  });
   try {
-    await page.addInitScript(() => {
-      const contexts: AudioContext[] = [];
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
-        const context = new AudioContext();
-        contexts.push(context);
-        const oscillator = context.createOscillator();
-        const output = context.createMediaStreamDestination();
-        oscillator.connect(output);
-        oscillator.start();
-        await context.resume();
-        return output.stream;
-      } });
-    });
-    await page.goto('/messages/general');
+    await openNav(page, 'المراسلات');
+    await page.getByRole('navigation', { name: 'المحادثات' }).getByRole('button', { name: /^عام/ }).click();
     const thread = page.getByRole('region', { name: 'محادثة عام', exact: true });
     const list = page.getByRole('navigation', { name: 'المحادثات' });
     const organize = thread.getByLabel('تنظيم المحادثة', { exact: true });
@@ -48,9 +54,17 @@ test('mobile messaging organizes a conversation privately and searches its share
     await thread.getByLabel('مرفقات الرسالة', { exact: true }).click();
     await thread.getByRole('button', { name: 'ملاحظة صوتية', exact: true }).click();
     const voice = page.getByRole('dialog', { name: 'ملاحظة صوتية', exact: true });
-    await voice.getByRole('button', { name: 'تسجيل ملاحظة صوتية', exact: true }).click();
-    await expect(voice.getByRole('status')).toContainText('1 ثانية', { timeout: 7_000 });
-    await voice.getByRole('button', { name: 'إيقاف التسجيل', exact: true }).click();
+    const hasRecorder = await page.evaluate(() => typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
+    if (browser.browserType().name() === 'webkit' && !hasRecorder) {
+      await expect(voice).toContainText('يمكنك إرفاق ملف صوتي');
+      // PCM, 8 kHz mono, 100 ms of silence for WebKit builds without capture.
+      const wav = Buffer.concat([Buffer.from('524946466406000057415645666d74201000000001000100401f0000803e0000020010006461746140060000', 'hex'), Buffer.alloc(1600)]);
+      await voice.getByLabel('اختيار ملف صوتي').setInputFiles({ name: 'voice.wav', mimeType: 'audio/wav', buffer: wav });
+    } else {
+      await voice.getByRole('button', { name: 'تسجيل ملاحظة صوتية', exact: true }).click();
+      await expect(voice.getByRole('status')).toContainText('1 ثانية', { timeout: 7_000 });
+      await voice.getByRole('button', { name: 'إيقاف التسجيل', exact: true }).click();
+    }
     await expect(voice.getByLabel('معاينة الملاحظة الصوتية')).toBeVisible();
     await voice.getByRole('button', { name: 'إرفاق التسجيل', exact: true }).click();
     await expect(thread.getByText('جاهز', { exact: true })).toBeVisible();

@@ -1,6 +1,6 @@
 import { stationTimeZone } from '../shared/dates';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Copy, Download, Printer, Scale, Send, X } from 'lucide-react';
+import { ChevronDown, Copy, Download, Printer, Scale, Send, X, NotebookPen, ClipboardCheck } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -64,9 +64,9 @@ type DrillKind = 'open' | 'late' | 'blocked';
 
 const SELECT = 'min-w-0 max-w-full min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
 const SELECT_MENU = 'min-w-0 max-w-full min-h-11 sm:min-h-9 ps-3 pe-8 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
-const TOOL = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50';
+const TOOL = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed motion-safe:transition-colors';
 const FILTER_BAR = 'grid grid-cols-2 items-center gap-2 no-print sm:flex sm:flex-wrap';
-const EXPORT_TOOLS = 'col-span-full flex flex-wrap items-center gap-2 sm:ms-auto';
+const EXPORT_TOOLS = 'workspace-actions col-span-full grid grid-cols-[3fr_2fr] gap-2 sm:flex sm:flex-wrap sm:ms-auto';
 const TH = 'p-3 font-bold text-start whitespace-nowrap';
 const TD = 'p-3 tabular-nums';
 /** The name column stays in view while a wide table scrolls sideways on a phone (RTL: the inline-start edge). */
@@ -122,16 +122,22 @@ export function WorkloadView(props: WorkloadViewProps) {
         <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
       </div>}
     </> : (
-      <div className="no-print flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-200/90 bg-slate-100/80 p-1">
+      <div className="workspace-actions no-print flex flex-wrap items-stretch justify-between gap-2 sm:items-center">
+        <div className={leadsDepartment && canViewReport
+          ? 'workspace-actions grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200/90 bg-slate-100/80 p-1 sm:w-auto sm:flex sm:flex-wrap max-sm:[&>button]:col-span-full'
+          : 'workspace-actions flex flex-1 sm:flex-none'}>
           {leadsDepartment && canViewReport && <div className="contents" role="group" aria-label="نطاق المتابعة">
             <button type="button" className={pill(view === 'DEPARTMENT')} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
             <button type="button" className={pill(view === 'REPORT')} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
           </div>}
-          <button type="button" className={pill(view === 'APPROVALS')} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
+          <button type="button" className={pill(view === 'APPROVALS') + ' flex-1 sm:flex-none max-sm:px-2 ' + (view !== 'APPROVALS' && !(leadsDepartment && canViewReport) ? 'border border-slate-200 bg-white hover:bg-slate-50' : '')} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>
+            <ClipboardCheck size={16} className="shrink-0" aria-hidden="true" />الاعتمادات بانتظار قراري
+          </button>
         </div>
         {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
-          <button type="button" className={TOOL + ' rounded-xl border-slate-200/90 shadow-2xs'} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>
+          <button type="button" className={TOOL + ' max-sm:flex-1 max-sm:px-2 rounded-xl border-slate-200/90'} onClick={() => navigateTo.emit('/work-log-reports')}>
+            <NotebookPen size={16} className="shrink-0" aria-hidden="true" />متابعة سجل العمل وتقاريره
+          </button>
         )}
       </div>
     )}
@@ -565,7 +571,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     <div className="space-y-5">
       <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
       {/* On paper each tab prints its own heading (organisation, sheet, filters), so the screen title stays off the sheet. */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 no-print">
+      <div className="workspace-heading no-print">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Scale className="w-5 h-5 text-blue-600" />

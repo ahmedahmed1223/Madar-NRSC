@@ -1,6 +1,6 @@
 import { NoteText } from '../components/notes/NoteText';
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, Copy, ListChecks, Pin, PinOff, Plus, Search, Trash2, Undo2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Copy, ListChecks, Pin, PinOff, Plus, Search, StickyNote, Trash2, Undo2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
 import { PersonalNoteEditor, noteAction, noteInput, notePrimary, noteSecondary } from '../components/notes/PersonalNoteEditor';
@@ -231,14 +231,19 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
     </button>}
   </div>;
 
+  const firstNote = records.length === 0 && !recoverableDraft && !undo && !query && !labelFilter && !pinnedOnly && section === 'active';
+  const createNote = <button type="button" onClick={() => void begin()} disabled={!draftReady || busy} className={notePrimary}>
+    <Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة
+  </button>;
+
   return (
     <div className="min-w-0 space-y-4">
-      <header className="workspace-heading flex flex-wrap items-end justify-between gap-3">
+      <header className="workspace-heading flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h1>ملاحظاتي</h1>
-          <p className="mt-1 text-xs text-slate-600">مساحتك الخاصة للملاحظات وقوائم التحقق. افتح المثبّتة من زر «ملاحظاتي» أثناء التنقّل.</p>
+          {!firstNote && <p className="mt-1 hidden text-xs text-slate-600 sm:block">افتح الملاحظات المثبّتة من زر «ملاحظاتي» أثناء التنقّل.</p>}
         </div>
-        <button type="button" onClick={() => void begin()} disabled={!draftReady || busy} className={notePrimary}><Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة</button>
+        {!firstNote && createNote}
       </header>
 
       {!draft && recoverableDraft && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-2xs">
@@ -251,29 +256,29 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
         </div>
       </div>}
 
-      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
-        <div role="group" aria-label="عرض حالة الملاحظات" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
+      {!firstNote && <div className="flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="عرض حالة الملاحظات" className="inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto">
           {([
             { id: 'active', label: 'الحالية', count: active },
             { id: 'archived', label: 'الأرشيف', count: records.length - active },
           ] as const).map(tab => (
             <button key={tab.id} type="button" aria-pressed={section === tab.id} onClick={() => setSection(tab.id)}
-              className={`inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors ${section === tab.id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}>
+              className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors sm:flex-auto pointer-fine:min-h-9 ${section === tab.id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}>
               {tab.label} <span className={`min-w-5 px-1.5 py-px rounded-full text-2xs tabular-nums text-center ${section === tab.id ? 'bg-black/20 text-white' : 'bg-slate-200/80 text-slate-700'}`}>{tab.count}</span>
             </button>
           ))}
         </div>
-        {records.length > 0 && <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[12rem] flex-1 sm:max-w-md">
+        {records.length > 0 && <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2">
+          <div className="relative min-w-0 basis-full sm:flex-1 sm:min-w-52">
             <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-500" aria-hidden="true" />
             <input ref={search} type="search" aria-label="بحث في ملاحظاتي" value={query} onChange={event => setQuery(event.target.value)}
               className={`${noteInput} min-h-11 ps-9`} placeholder="ابحث بالعنوان أو النص أو الوسم" />
           </div>
-          {labels.length > 0 && <label className="text-xs font-semibold text-slate-700">الوسم
+          {labels.length > 0 && <label className="min-w-0 flex-auto basis-32 sm:max-w-40"><span className="sr-only">الوسم</span>
             <select className={noteInput} value={labelFilter} onChange={event => setLabelFilter(event.target.value)}>
               <option value="">كل الوسوم</option>{labels.map(tag => <option key={tag}>{tag}</option>)}
             </select></label>}
-          <label className="text-xs font-semibold text-slate-700">ترتيب الملاحظات
+          <label className="min-w-0 flex-auto basis-32 sm:max-w-40"><span className="sr-only">ترتيب الملاحظات</span>
             <select className={noteInput} value={sort} onChange={event => setSort(event.target.value)}>
               <option value="recent">آخر تعديل</option><option value="oldest">الأقدم تعديلًا</option><option value="title">العنوان</option>
             </select></label>
@@ -282,7 +287,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
             المثبتة فقط
           </label>}
         </div>}
-      </div>
+      </div>}
 
       {!draft && status}
       {!draft && draftStorage === 'error' && <p role="alert" className="text-sm text-rose-800">تعذّر الوصول إلى المسودة المحلية على هذا الجهاز.</p>}
@@ -308,7 +313,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
                 {waiting && <span className="text-amber-800">بانتظار المزامنة</span>}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 max-sm:justify-end sm:max-w-[45%]">
               {!note.archived && <button type="button" disabled={controls} onClick={() => void run(note.id,
                 () => model.save({ ...content(note), id: note.id, pinned: !note.pinned }), note.pinned ? 'أُلغي تثبيت الملاحظة.' : 'ثُبّتت الملاحظة.')} className={noteSecondary}>
                 {note.pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
@@ -325,7 +330,12 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
             </div>
           </li>;
         })}
-      </ul> : <ListEmptyState
+      </ul> : firstNote ? <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center sm:py-14">
+        <StickyNote className="size-9 text-blue-700" strokeWidth={1.5} aria-hidden="true" />
+        <h2 className="text-base font-bold text-slate-900">دوّن ملاحظتك الأولى</h2>
+        <p className="max-w-sm text-sm leading-6 text-slate-600">اكتب فكرة أو أنشئ قائمة تحقق لمناوبتك. ثبّت الملاحظة لتفتحها من زر «ملاحظاتي» في أي صفحة.</p>
+        {createNote}
+      </section> : <ListEmptyState
         message={query || labelFilter || (section === 'active' && pinnedOnly) ? 'لا توجد ملاحظات مطابقة.' : section === 'archived' ? 'لا توجد ملاحظات مؤرشفة.' : 'لا توجد ملاحظات محفوظة.'}
         action={query || labelFilter || (section === 'active' && pinnedOnly) ? { label: 'مسح الفلاتر', run: () => {
           setQuery('');

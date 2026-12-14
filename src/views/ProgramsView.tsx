@@ -270,7 +270,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   }
 
   return (
-    <div className="space-y-6">
+    <div className={isClassic ? 'space-y-6' : 'space-y-4'}>
       {/* Header */}
       <div className="workspace-heading">
         <div>
@@ -283,8 +283,10 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
                 البرامج
               </h1>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
-                {countLabel(programs.length, EP_NOUNS.program)}
+              <span role="status" className="inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
+                {filteredPrograms.length === programs.length
+                  ? countLabel(programs.length, EP_NOUNS.program)
+                  : `${filteredPrograms.length} من ${programs.length} برنامجًا`}
               </span>
             </div>
           )}
@@ -322,8 +324,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       {/* Filter Bar */}
       <div className={isClassic
         ? 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-end gap-2.5'
-        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-2.5'}>
-        <div className={isClassic ? 'relative w-full sm:w-56 xl:w-64' : 'relative w-full min-w-0 lg:flex-1'}>
+        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5'}>
+        <div className={isClassic ? 'relative w-full sm:w-56 xl:w-64' : 'relative w-full min-w-0 lg:flex-[1_1_14rem]'}>
           <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="programs-search-input"
@@ -418,7 +420,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
         </div>
       </div>
 
-      <p className={isClassic ? 'text-sm text-slate-700' : 'text-xs font-medium text-slate-500 tabular-nums'} role="status">{filteredPrograms.length} من {programs.length} برنامجًا</p>
+      {isClassic && <p className="text-sm text-slate-700" role="status">{filteredPrograms.length} من {programs.length} برنامجًا</p>}
       {!filteredPrograms.length && <ListEmptyState
         message={programs.length ? 'لا توجد برامج مطابقة للبحث.' : 'لا توجد برامج في الدليل بعد.'}
         action={searchQuery || selectedType !== 'ALL' || statusFilter !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
@@ -456,13 +458,13 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               </div>
             </li>;
           }
-          return <li key={program.id} className="grid gap-x-5 gap-y-2.5 px-4 sm:px-5 py-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,0.8fr)_auto] sm:items-center hover:bg-slate-50/60 transition-colors">
+          return <li key={program.id} className="grid gap-x-4 gap-y-2.5 px-4 py-3 wrap-anywhere md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,0.8fr)_auto] sm:items-center hover:bg-slate-50/60 transition-colors">
             <div className="flex items-start gap-3 min-w-0">
               <div className="size-10 rounded-xl bg-blue-50 text-blue-700 border border-blue-100 grid place-items-center shrink-0" aria-hidden="true">
                 <Tv className="w-5 h-5" />
               </div>
               <div className="min-w-0 space-y-1">
-                <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 sm:min-h-0 text-right text-base font-bold text-slate-900 hover:text-blue-700 transition-colors break-words">{program.name}</button></h2>
+                <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 lg:pointer-fine:min-h-9 max-w-full text-start text-base font-bold text-slate-900 hover:text-blue-700 hover:underline transition-colors wrap-anywhere">{program.name}</button></h2>
                 <div className="flex flex-wrap items-center gap-1.5 text-2xs">
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">{program.typeName}</span>
                   {program.studioName && <span className="inline-flex items-center px-2 py-0.5 rounded-full font-semibold bg-blue-50/70 text-blue-700 border border-blue-200/70">{program.studioName}</span>}
@@ -472,7 +474,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             <div className="min-w-0">
               <p className="text-2xs font-semibold text-slate-500 mb-0.5">الحلقة القادمة</p>
               {episode ? <>
-                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)} className="min-h-11 sm:min-h-0 text-start text-sm font-semibold text-blue-700 hover:underline break-words">{episode.title}</button>
+                <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)} className="min-h-11 lg:pointer-fine:min-h-9 max-w-full text-start text-sm font-semibold text-blue-700 hover:underline wrap-anywhere">{episode.title}</button>
                 <p className="text-2xs text-slate-600 tabular-nums mt-0.5">
                   {arabicDate(episode.broadcastDate)} · <span dir="ltr" className="font-mono">{episode.startTime}</span>
                 </p>
@@ -483,8 +485,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               <p className="text-xs font-bold text-slate-800 break-words">{episode?.producerName || program.producerName || 'غير مسند'}</p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-              {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 px-3 text-xs font-bold text-slate-700 transition-colors" aria-label={`تعديل بيانات البرنامج: ${program.name}`}>تعديل</button>}
-              {canManage && onDeleteProgram && <button type="button" onClick={async () => { if (await confirmDialog(`هل أنت متأكد من حذف البرنامج: "${program.name}"؟`)) onDeleteProgram(program.id); }} className="min-h-11 sm:min-h-9 rounded-xl border border-rose-200/80 bg-rose-50/60 hover:bg-rose-100/80 px-3 text-xs font-bold text-rose-700 transition-colors" aria-label={`حذف البرنامج: ${program.name}`}>حذف</button>}
+              {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="inline-flex min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 items-center justify-center rounded-lg text-slate-600 hover:text-blue-700 hover:bg-blue-50 transition-colors" title="تعديل بيانات البرنامج" aria-label={`تعديل بيانات البرنامج: ${program.name}`}><Edit2 size={16} aria-hidden /></button>}
+              {canManage && onDeleteProgram && <button type="button" onClick={async () => { if (await confirmDialog(`هل أنت متأكد من حذف البرنامج: "${program.name}"؟`)) onDeleteProgram(program.id); }} className="inline-flex min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 items-center justify-center rounded-lg text-red-600 hover:text-red-700 hover:bg-red-50 transition-colors" title="حذف البرنامج" aria-label={`حذف البرنامج: ${program.name}`}><Trash2 size={16} aria-hidden /></button>}
             </div>
           </li>;
         })}

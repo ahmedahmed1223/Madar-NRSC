@@ -654,7 +654,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
       </form>
 
       {voiceOpen && createPortal(<Modal isOpen title="ملاحظة صوتية" onClose={() => setVoiceOpen(false)} maxWidth="md">
-        <VoiceNoteRecorder disabled={pending.length >= MAX_ATTACHMENTS || sending} onRecorded={file => {
+        <VoiceNoteRecorder attachmentTypes={Object.keys(CHAT_UPLOAD_TYPES).filter(type => type.startsWith('audio/'))}
+          disabled={pending.length >= MAX_ATTACHMENTS || sending} onRecorded={file => {
           addFiles([file]);
           setVoiceOpen(false);
         }} />

@@ -14,7 +14,7 @@ import { REQUEST_TYPES } from '../shared/production';
 import { isMediaDeliveryRequest, mediaDeliveryQueue } from '../shared/productionWorkQueues';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueueFilter } from '../hooks/useQueueFilter';
-import { ArrowLeftRight, CheckCircle2, Edit2, Link2, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Copy, Edit2, Link2, Plus, Trash2, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -256,7 +256,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           <p className="text-xs text-slate-600 mt-1">مونتاج، جرافيك، تجهيز استديو، صوت، إضاءة، أرشيف… كل طلب يصل للقسم المعني ويُتابَع حتى الإنجاز.</p>
         </div>
         {canCreate && (
-          <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors self-start">
+          <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors self-start md:self-center lg:pointer-fine:min-h-9 lg:pointer-fine:py-1.5">
             <Plus className="w-4 h-4" />
             طلب جديد
           </button>
@@ -272,9 +272,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
         </div>
       )}
 
-      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+      <div className="@container/requests space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <FilterTabs<RequestTab>
+          <FilterTabs<RequestTab> className="max-sm:w-full"
             label="الطلبات"
             active={listTab}
             onChange={next => {
@@ -289,27 +289,27 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               ...(canBrowseTeams ? [{ id: 'ALL' as const, label: 'كل الطلبات', tone: 'slate' as const }] : []),
             ]}
           />
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 max-sm:w-full">
             <span role="status" className="text-xs font-semibold text-slate-600">{list.length} طلب مطابق</span>
-            <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100" onClick={async () => {
+            <button type="button" className="inline-flex min-h-11 lg:pointer-fine:min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100" onClick={async () => {
               const text = list.map(request => [request.title, requestStatusName(request.status), request.priority === 'URGENT' ? 'عاجل' : '', request.assigneeName || '', request.details || '', request.dueAt || ''].filter(Boolean).join(' · ')).join('\n');
               const copied = await copyTextToClipboard(text || 'لا توجد طلبات تطابق التصفية.');
               setMessage({ ok: copied, text: copied ? 'نُسخ ملخص الطلبات المعروضة.' : 'تعذّر نسخ الملخص.' });
-            }}>نسخ الملخص ({list.length})</button>
+            }}><Copy className="size-4" aria-hidden />نسخ الملخص ({list.length})</button>
           </div>
         </div>
 
-        <div className={`grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:items-end ${listTab === 'INBOX' && canBrowseTeams ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
+        <div className={`grid grid-cols-1 items-end gap-2 @[300px]/requests:grid-cols-2 @[36rem]/requests:grid-cols-3 ${listTab === 'INBOX' && canBrowseTeams ? '@[65rem]/requests:grid-cols-7' : '@[56rem]/requests:grid-cols-6'}`}>
           <input
             type="search"
             aria-label="بحث في الطلبات"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="بحث بالعنوان أو الشخص أو الخبر…"
-            className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/50 focus:bg-white sm:col-span-2"
+            className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/50 focus:bg-white @[300px]/requests:col-span-2"
           />
           {listTab === 'INBOX' && canBrowseTeams && (
-            <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="القسم" className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-white">
+            <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="القسم" className="min-h-11 w-full min-w-0 px-1.5 sm:px-3 border border-slate-200 rounded-xl text-sm bg-white">
               {departments.filter(d => canManage || departmentHead(d.id, departments) === currentUser.id).map((d) => (
                 <option key={d.id} value={d.id}>
                   {labelDepartment(d)}
@@ -317,7 +317,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               ))}
             </select>
           )}
-          <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-white">
+          <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="min-h-11 w-full min-w-0 px-1.5 sm:px-3 border border-slate-200 rounded-xl text-sm bg-white">
             <option value="ALL">كل الأنواع</option>
             {REQUEST_TYPES.filter(type => listTab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map((t) => (
               <option key={t.id} value={t.id}>
@@ -325,17 +325,17 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               </option>
             ))}
           </select>
-          <select aria-label="محطة الطلبات" value={stationFilter} onChange={event => setStationFilter(event.target.value)} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ALL">كل المحطات المتاحة</option>{stations.filter(station => stationScope.has(station.id)).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select>
-          <select aria-label="حالة الطلبات" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); if (['DONE', 'REJECTED', 'CANCELLED'].includes(event.target.value)) setShowClosed(true); }} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ALL">كل الحالات</option>{['OPEN', 'ACCEPTED', 'DONE', 'REJECTED', 'CANCELLED'].map(status => <option key={status} value={status}>{requestStatusName(status)}</option>)}</select>
-          <label className="grid gap-1 text-2xs font-semibold text-slate-600">ترتيب الطلبات
-            <select value={order} onChange={event => setOrder(event.target.value as RequestOrder)} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm">
+          <select aria-label="محطة الطلبات" value={stationFilter} onChange={event => setStationFilter(event.target.value)} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-1.5 sm:px-3 text-sm"><option value="ALL">كل المحطات المتاحة</option>{stations.filter(station => stationScope.has(station.id)).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select>
+          <select aria-label="حالة الطلبات" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); if (['DONE', 'REJECTED', 'CANCELLED'].includes(event.target.value)) setShowClosed(true); }} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-1.5 sm:px-3 text-sm"><option value="ALL">كل الحالات</option>{['OPEN', 'ACCEPTED', 'DONE', 'REJECTED', 'CANCELLED'].map(status => <option key={status} value={status}>{requestStatusName(status)}</option>)}</select>
+          <label className="grid min-w-0 gap-1 text-2xs font-semibold text-slate-600 @[300px]/requests:even:col-span-full @[36rem]/requests:even:col-span-1">ترتيب الطلبات
+            <select value={order} onChange={event => setOrder(event.target.value as RequestOrder)} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-1.5 sm:px-3 text-sm">
               <option value="recommended">الترتيب المقترح</option><option value="newest">الأحدث طلبًا</option>
               <option value="oldest">الأقدم طلبًا</option><option value="due">أقرب موعد تسليم</option>
             </select>
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2.5">
+        <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-2.5">
           <QueueDateRange label="تاريخ إنشاء الطلب" from={from} to={to} onFrom={setFrom} onTo={setTo} />
           <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"><input type="checkbox" checked={urgentOnly} onChange={event => setUrgentOnly(event.target.checked)} className="size-4 accent-red-600" />العاجلة فقط</label>
           <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"><input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-amber-600" />المتأخرة فقط</label>
@@ -355,7 +355,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
 
       <div className="space-y-2.5">
         {list.length === 0 && (
-          <p className="text-center text-xs font-semibold text-slate-600 py-10 bg-white border border-dashed border-slate-300/80 rounded-2xl shadow-2xs">
+          <p className="text-center text-sm leading-relaxed text-slate-600 px-4 py-5 bg-white border border-dashed border-slate-300/80 rounded-2xl shadow-2xs">
             {listTab === 'DELIVERY' ? 'لا توجد طلبات وسائط مطابقة بانتظار التسليم.' : listTab === 'INBOX' ? `لا توجد طلبات مفتوحة لقسم ${departmentName(canManage ? dept : myDept, departments)}.` : showClosed ? 'لا توجد طلبات.' : 'لا توجد طلبات مفتوحة. فعّل «عرض المنجز والمغلق» لرؤية ما سبق.'}
           </p>
         )}

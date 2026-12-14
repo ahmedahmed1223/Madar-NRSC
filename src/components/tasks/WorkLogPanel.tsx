@@ -1,7 +1,7 @@
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { FormSaveBar } from '../common/FormSaveBar';
-import { CheckCircle2, ClipboardList, Clock, Plus, RotateCcw } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Clock, Plus, RotateCcw, UserRound, UsersRound, WifiOff } from 'lucide-react';
 import { AR, countLabel } from '../../shared/arabicPlural';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
@@ -402,7 +402,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <Plus size={16} aria-hidden="true" />إضافة مهمة
       </button> : undefined} />;
 
-  const addAchievement = <button ref={addEntryButton} type="button" className={(entries.length ? button : 'rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
+  const addAchievement = <button ref={addEntryButton} type="button" className={(entries.length ? button : 'w-full rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50 sm:w-auto') + ' inline-flex min-h-11 items-center justify-center gap-2'}
           disabled={busy || switching || entries.length >= 50 || !templates.length}
           onClick={() => {
             const key = ++entryKey.current;
@@ -429,7 +429,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
         canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
         canReturn={can('workLog.return_child')} online={isOnline} />}
-      {!reportOnly && onOpenOffline && <button type="button" className={button + ' min-h-11'} onClick={onOpenOffline}>سجل العمل دون اتصال</button>}
+      {!reportOnly && onOpenOffline && <button type="button" className={button + ' inline-flex min-h-11 items-center gap-2 text-xs text-slate-700 hover:bg-slate-50 sm:text-sm'} onClick={onOpenOffline}><WifiOff size={16} aria-hidden="true" />سجل العمل دون اتصال</button>}
       {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
@@ -522,16 +522,16 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     )}
     {(canDelegate || configuration) && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid min-w-0 gap-3">
       <h2 id="record-achievement" className={entries.length ? 'text-base font-bold' : 'sr-only'}>تسجيل إنجاز جديد</h2>
-      <div className="workspace-actions flex min-w-0 flex-wrap items-end gap-x-6 gap-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
-        {canDelegate && <section aria-label="صاحب الإنجاز" className="grid min-w-0 gap-1">
+      <div className="workspace-actions flex min-w-0 flex-wrap items-end gap-x-4 gap-y-3 rounded-xl border border-slate-200/90 bg-white p-3 sm:p-4">
+        {canDelegate && <section aria-label="صاحب الإنجاز" className="grid w-full min-w-0 gap-1 sm:w-auto">
           <h3 className="text-xs font-bold text-slate-700">صاحب الإنجاز</h3>
-          <div role="group" aria-label="صاحب الإنجاز" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
+          <div role="group" aria-label="صاحب الإنجاز" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100">
             <button type="button" aria-pressed={!delegated} disabled={busy || switching}
-              className={'min-h-11 sm:min-h-9 rounded-xl px-3.5 text-xs font-bold transition-colors ' + (!delegated ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}
-              onClick={() => { if (delegated) void changeBeneficiary(); }}>إنجاز لي</button>
+              className={'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-bold motion-safe:transition-colors sm:px-3 ' + (!delegated ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}
+              onClick={() => { if (delegated) void changeBeneficiary(); }}><UserRound size={16} aria-hidden="true" />إنجاز لي</button>
             <button type="button" aria-pressed={delegated} disabled={busy || switching}
-              className={'min-h-11 sm:min-h-9 rounded-xl px-3.5 text-xs font-bold transition-colors ' + (delegated ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}
-              onClick={() => { if (!delegated) void changeBeneficiary(); }}>إنجاز لموظف</button>
+              className={'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-bold motion-safe:transition-colors sm:px-3 ' + (delegated ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}
+              onClick={() => { if (!delegated) void changeBeneficiary(); }}><UsersRound size={16} aria-hidden="true" />إنجاز لموظف</button>
           </div>
         </section>}
         {delegated && <div className="min-w-0 basis-full lg:basis-[26rem] lg:grow">
@@ -540,7 +540,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </div>}
         {configuration && <>
           <label className="grid min-w-0 flex-1 basis-44 gap-1 text-xs font-bold text-slate-700 sm:max-w-[17rem]">تاريخ العمل
-            <input type="date" className={input + ' min-h-11 min-w-0 lg:pointer-fine:min-h-9'} disabled={busy || switching}
+            <input type="date" className={input + ' min-h-11 min-w-0'} disabled={busy || switching}
               required value={date} onChange={event => setDate(event.target.value)} />
           </label>
           {!entries.length && addAchievement}

@@ -834,19 +834,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
-              {filteredNews.length === 0 ? (
-                <tr>
-                  <td colSpan={4 + listPreferences.columns.length} className="py-12 text-center text-slate-500">
-                    {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على الهواء الآن. يُطلق العاجل من خبر منشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
-                    <DidYouMean suggestion={correction} onPick={applySearch} className="mt-2" />
-                    {anyFilter && (
-                      <button type="button" onClick={() => { resetFilters(); document.getElementById('news-list-search-input')?.focus(); }} className="block mx-auto mt-3 min-h-11 px-4 text-blue-600 font-semibold">
-                        مسح البحث والفلاتر
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
+              {filteredNews.length > 0 && (
                 pagedNews.map((item) => {
                   const lock = lockByNewsId.get(item.id);
                   const deadline = deadlineById.get(item.id)!;
@@ -900,7 +888,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               onClick={event => showPreview(item, event.currentTarget)}
                               aria-expanded={previewId === item.id}
                               data-testid="news-preview-title"
-                              className="block min-h-11 text-right text-base leading-snug font-bold wrap-anywhere text-slate-800 hover:text-blue-600 sm:min-h-0 sm:text-xs"
+                              className="block min-h-11 w-full rounded text-right text-base leading-snug font-bold wrap-anywhere text-slate-800 hover:text-blue-700 hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 aria-expanded:text-blue-700 sm:min-h-0 sm:text-xs"
                             >
                               <Highlight text={item.title} query={searchQuery} />
                             </button>
@@ -908,7 +896,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               <Highlight text={item.summary} query={searchQuery} />
                             </span>
                             {/* Below 1280px (tablets, laptops with the sidebar) the category, priority, author and time columns fold in here. */}
-                            <Badge variant={sInfo.variant} size="sm" className="mt-1 sm:hidden">{sInfo.label}</Badge>
+                            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 sm:hidden">
+                              <Badge variant={sInfo.variant} size="sm">{sInfo.label}</Badge>
+                              {!isClassic && !splitPreview && showColumn('updatedAt') && item.updatedAt && (
+                                <time dateTime={item.updatedAt} className="text-2xs tabular-nums text-slate-600">
+                                  {new Date(item.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                </time>
+                              )}
+                            </span>
                             <span className={splitPreview ? "mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700" : "mt-1 hidden flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-slate-700 sm:flex xl:hidden"}>
                               {showColumn('category') && <span className="font-semibold text-slate-600">{item.categoryName}</span>}
                               {showColumn('priority') && <Badge variant={pInfo.variant} size="sm">
@@ -1101,6 +1096,18 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               )}
             </tbody>
           </SizedTable>
+          {/* A mobile colspan for hidden columns would squeeze the title under the sticky actions. */}
+          {filteredNews.length === 0 && (
+            <div role="status" className="break-words px-4 py-10 text-center text-xs leading-6 text-slate-600">
+              {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على الهواء الآن. يُطلق العاجل من خبر منشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
+              <DidYouMean suggestion={correction} onPick={applySearch} className="mt-2" />
+              {anyFilter && (
+                <button type="button" onClick={() => { resetFilters(); document.getElementById('news-list-search-input')?.focus(); }} className="block mx-auto mt-3 min-h-11 px-4 text-blue-600 font-semibold">
+                  مسح البحث والفلاتر
+                </button>
+              )}
+            </div>
+          )}
         </div>
         )}
         {pageCount > 1 && (

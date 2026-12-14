@@ -24,7 +24,7 @@ async function violations(page: Page) {
   });
 }
 
-async function audit(browser: Browser, opts: { colorScheme: 'light' | 'dark'; width: number; height: number }) {
+async function audit(browser: Browser, opts: { colorScheme: 'light' | 'dark'; width: number; height: number }, screens?: string[]) {
   const context = await browser.newContext({ viewport: { width: opts.width, height: opts.height }, colorScheme: opts.colorScheme, bypassCSP: true });
   const page = await context.newPage();
   const found: string[] = [];
@@ -37,7 +37,7 @@ async function audit(browser: Browser, opts: { colorScheme: 'light' | 'dark'; wi
   const data = await page.evaluate(async () => (await (await fetch('/api/v1/data', { headers: { 'X-NRCS-Client': 'web' } })).json()));
   const first = (c: string) => data.collections?.[c]?.[0]?.id;
   const deep = [`news/${first('news')}`, `episodes/${first('episodes')}`, `bulletins/${first('bulletins')}`, `programs/${first('programs')}`];
-  for (const screen of [...SCREENS, ...deep]) {
+  for (const screen of screens ?? [...SCREENS, ...deep]) {
     await page.goto(`/${screen}`);
     await expect(page.locator('main')).toBeVisible();
     await page.waitForTimeout(400);
@@ -62,3 +62,18 @@ test('no WCAG A/AA violations by night', async ({ browser }) => {
 test('no WCAG A/AA violations on a phone', async ({ browser }) => {
   expect(await audit(browser, { colorScheme: 'light', width: 390, height: 844 })).toEqual([]);
 });
+
+const sectionScreens = [
+  'messages', 'personal-notes', 'personal-tasks', 'news-preparation', 'programmes-preparation',
+  'media-storage', 'work-log-settings', 'guide', 'trash',
+];
+
+for (const { colorScheme, width, height } of [
+  { colorScheme: 'light', width: 1366, height: 768 },
+  { colorScheme: 'dark', width: 1366, height: 768 },
+  { colorScheme: 'dark', width: 360, height: 800 },
+] as const) {
+  test(`section tools meet WCAG A/AA checks in ${colorScheme} mode at ${width}px`, async ({ browser }) => {
+    expect(await audit(browser, { colorScheme, width, height }, sectionScreens)).toEqual([]);
+  });
+}

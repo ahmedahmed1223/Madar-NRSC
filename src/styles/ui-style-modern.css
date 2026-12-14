@@ -66,8 +66,15 @@
 
     .workspace-mobile-nav button > span:last-child {
       white-space: normal;
-      overflow-wrap: anywhere;
+      overflow-wrap: normal;
       line-height: 1.2;
+    }
+
+    @media (width < 24rem) {
+      .workspace-mobile-nav button {
+        padding-inline: 0;
+        font-size: 0.6875rem;
+      }
     }
 
     .app-shell:has(.workspace-mobile-nav) .pinned-notes-dock[data-mobile-auto] {

@@ -344,7 +344,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
       ) : (
         <section aria-label="ملخص العمل">
           <h2 className="sr-only">ملخص العمل</h2>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {shortcuts.map((item, idx) => {
               const Icon = idx === 0 ? FileText : idx === 1 ? CheckCircle2 : AlertCircle;
               const iconTone = idx === 0
@@ -356,12 +356,12 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               return (
                 <button key={item.id} type="button" aria-pressed={shortcut === item.id}
                   onClick={() => { setShortcut(shortcut === item.id ? '' : item.id); setQuery(''); setStatus(''); setTodayOnly(false); setPage(0); openPanel('queue'); }}
-                  className="flex min-h-20 min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 text-start shadow-2xs transition-all hover:border-blue-300 aria-pressed:border-blue-600 aria-pressed:bg-blue-50/60 aria-pressed:ring-1 aria-pressed:ring-blue-600/30">
-                  <span className="min-w-0 space-y-1">
-                    <span className="block truncate text-xs font-semibold text-slate-600">{item.label}</span>
-                    <span className={`block font-mono text-2xl font-bold tabular-nums ${countTone}`}>{atStation.filter(item.test).length}</span>
+                  className="flex min-h-16 min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-2 text-start shadow-2xs transition-colors hover:border-blue-300 aria-pressed:border-blue-600 aria-pressed:bg-blue-50/60 aria-pressed:ring-1 aria-pressed:ring-blue-600/30 sm:min-h-20 sm:p-4">
+                  <span className="flex min-w-0 flex-1 flex-col gap-1 self-stretch">
+                    <span className="block wrap-anywhere text-xs font-semibold text-slate-600">{item.label}</span>
+                    <span className={`mt-auto block font-mono text-lg font-bold tabular-nums sm:text-2xl ${countTone}`}>{atStation.filter(item.test).length}</span>
                   </span>
-                  <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${iconTone}`} aria-hidden="true">
+                  <span className={`hidden size-10 shrink-0 items-center justify-center rounded-xl sm:flex ${iconTone}`} aria-hidden="true">
                     <Icon size={18} />
                   </span>
                 </button>

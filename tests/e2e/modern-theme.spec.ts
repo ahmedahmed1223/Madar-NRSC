@@ -77,6 +77,22 @@ test('mobile actions follow the heading and the notes shortcut clears the list',
           [...nav.querySelectorAll('button')].every(item => item.getBoundingClientRect().left >= box.right);
       })).toBe(true);
     }
+
+    await page.setViewportSize({ width: 320, height: 720 });
+    const mobileNav = page.getByRole('navigation', { name: 'التنقل السفلي السريع' });
+    await expect(mobileNav.getByRole('button', { name: /المراسلات/ })).toBeVisible();
+    await expect(mobileNav.getByText('رسائل', { exact: true })).toBeVisible();
+    await page.locator('#news-list-search-input').fill('نتيجةغيرموجودةللتحقق');
+    const clear = page.getByRole('button', { name: 'مسح البحث والفلاتر', exact: true });
+    await expect(clear).toBeVisible();
+    const header = page.locator('[data-news-list] thead tr');
+    await expect.poll(() => header.evaluate(row => {
+      const title = row.querySelector('th[aria-label="عنوان الخبر والموضوع"]')!.getBoundingClientRect();
+      const actions = row.querySelector('th[aria-label="إجراءات"]')!.getBoundingClientRect();
+      return title.left >= actions.right - 1 && title.width >= 160;
+    })).toBe(true);
+    await clear.click();
+    await expect(page.locator('#news-list-search-input')).toHaveValue('');
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

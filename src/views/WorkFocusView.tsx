@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, apiFetch } from '../services/http';
 import { arabicDate, localDateString } from '../shared/dates';
@@ -121,11 +121,13 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
   const parentIds = new Set(catalog.items.map(item => item.parentId).filter(Boolean));
   const [isCreating, setIsCreating] = useState(false);
   const today = localDateString();
-  const visible = catalog.items.filter(item => bucketOf(item, today) === bucket
-    && (!station || item.stationIds.includes(station))
+  const matches = catalog.items.filter(item => (!station || item.stationIds.includes(station))
     && (!department || item.departmentIds.includes(department))
     && (!category || (category === 'uncategorized' ? !item.categoryId : item.categoryId === category))
-    && matchesQuery(query, item.title, item.description, item.expectedOutcome, item.category?.name, byId.get(item.parentId ?? '')?.title))
+    && matchesQuery(query, item.title, item.description, item.expectedOutcome, item.category?.name, byId.get(item.parentId ?? '')?.title));
+  const groups: Record<Bucket, WorkFocus[]> = { daily: [], ongoing: [], archive: [] };
+  for (const item of matches) groups[bucketOf(item, today)].push(item);
+  const visible = groups[bucket]
     .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || a.endsOn.localeCompare(b.endsOn) || a.title.localeCompare(b.title, 'ar'));
   if (isCreating && catalog.canManage) return <section aria-label="محدد جديد" className={panel}>
     <h2 className="mb-4 text-lg font-bold">محدد جديد</h2>
@@ -138,17 +140,25 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
   return <>
     <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="حالة المحددات" className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
+        <div role="group" aria-label="حالة المحددات" className="flex w-full flex-wrap items-center gap-1 rounded-2xl sm:w-auto border border-slate-200/80 bg-slate-100/80 p-1">
           {(Object.keys(buckets) as Bucket[]).map(key => <button key={key} type="button" aria-pressed={bucket === key}
-            className={`min-h-11 sm:min-h-9 rounded-xl px-3.5 text-xs font-bold transition-colors ${bucket === key ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`} onClick={() => setBucket(key)}>{buckets[key]}</button>)}
+            className={`inline-flex flex-1 items-center justify-center gap-1 min-h-11 lg:pointer-fine:min-h-9 rounded-xl px-1 sm:px-3 text-xs font-bold transition-colors ${bucket === key ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`} onClick={() => setBucket(key)}>
+            {buckets[key]}<span aria-hidden="true" className="text-2xs tabular-nums">({groups[key].length})</span>
+          </button>)}
         </div>
         <div className="flex flex-wrap gap-2">
-          {catalog.canManageCategories && <InternalLink path={location('categories')} navigate={navigate} className={button}>إدارة التصنيفات</InternalLink>}
+          {catalog.canManageCategories && <InternalLink path={location('categories')} navigate={navigate} className={button}><Tags size={16} aria-hidden="true" />إدارة التصنيفات</InternalLink>}
           {catalog.canManage && <button type="button" className={primary} onClick={() => setIsCreating(true)}><Plus size={18} aria-hidden="true" />محدد جديد</button>}
         </div>
       </div>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="space-y-1 text-xs font-semibold text-slate-700"><span>البحث في المحددات</span><input type="search" className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <div className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))]">
+        <label className="col-span-2 grid min-w-0 gap-1 text-xs font-semibold text-slate-700 sm:col-span-1">
+          <span>البحث في المحددات</span>
+          <span className="relative">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <input type="search" className={field + ' ps-9'} value={query} placeholder="العنوان أو الوصف أو التصنيف" onChange={event => setQuery(event.target.value)} />
+          </span>
+        </label>
         <SelectScope label="المحطة" choices={catalog.stations} value={station} onChange={setStation} />
         <SelectScope label="القسم" choices={catalog.departments} value={department} onChange={setDepartment} />
         <SelectScope label="التصنيف" choices={[
@@ -165,7 +175,7 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
       {visible.map(item => <li key={item.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-colors hover:border-slate-300">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <InternalLink path={location(item.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-base font-bold text-slate-900 hover:text-blue-700">
-            <span className="break-words">{item.title}</span><ChevronLeft size={16} className="shrink-0 text-blue-600" aria-hidden="true" />
+            <span className="wrap-anywhere">{item.title}</span><ChevronLeft size={16} className="shrink-0 text-blue-600" aria-hidden="true" />
           </InternalLink>
           <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{stateNames[item.state]}</span>
         </div>
@@ -181,7 +191,7 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
 }
 
 function SelectScope({ label, choices, value, onChange }: { label: string; choices: WorkFocusList['stations']; value: string; onChange: (value: string) => void }) {
-  return <label className="space-y-1 text-sm"><span>{label}</span><select className={field} value={value} onChange={event => onChange(event.target.value)}>
+  return <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700 max-sm:last:col-span-2"><span>{label}</span><select className={field} value={value} onChange={event => onChange(event.target.value)}>
     <option value="">الكل</option>
     {choices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
   </select></label>;

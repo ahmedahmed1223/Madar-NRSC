@@ -104,7 +104,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   </span>
                 )}
               </span>
-              <span className="max-w-full truncate">{label}</span>
+              {id === 'messages' ? (
+                <>
+                  <span className="max-w-full truncate max-[384px]:sr-only">{label}</span>
+                  <span aria-hidden="true" className="hidden max-[384px]:block">رسائل</span>
+                </>
+              ) : <span className="max-w-full truncate">{label}</span>}
             </button>
           );
         })}

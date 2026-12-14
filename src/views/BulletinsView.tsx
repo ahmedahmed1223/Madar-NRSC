@@ -257,7 +257,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   );
 
   return (
-    <div className="space-y-5" data-testid="bulletins-view">
+    <div className={isClassic ? 'space-y-5' : 'space-y-3 sm:space-y-4'} data-testid="bulletins-view">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
@@ -355,19 +355,19 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               </div>
             </>
           ) : (
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs flex min-w-0 max-w-full flex-wrap items-center gap-3">
-              <div role="group" aria-label="تاريخ عرض النشرات" className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                <div className="inline-flex max-w-full items-center gap-1 rounded-xl border border-slate-200 bg-slate-50/70 p-1">
-                  <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3 shadow-2xs flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-3">
+              <div role="group" aria-label="تاريخ عرض النشرات" className="flex min-w-0 max-w-full max-sm:w-full flex-wrap items-center gap-2">
+                <div className="inline-flex min-w-0 max-w-full max-sm:grow items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 lg:pointer-fine:p-0.5">
+                  <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
                     <ChevronRight className="w-4 h-4" />
                   </button>
-                  <span aria-live="polite" className="text-xs sm:text-sm font-bold text-slate-900 text-center px-2 whitespace-nowrap">{dayLabel(date)}</span>
-                  <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
+                  <span aria-live="polite" className="min-w-0 text-xs sm:text-sm font-bold text-slate-900 text-center px-1 wrap-anywhere">{dayLabel(date)}</span>
+                  <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                 </div>
                 <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)}
-                  className="min-h-11 sm:min-h-10 min-w-0 max-w-full px-3 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold bg-slate-50/70 text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
+                  className="min-h-11 lg:pointer-fine:min-h-10 min-w-0 max-w-full max-sm:grow px-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold bg-slate-50/70 text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
                 {date !== localDateString() && (
                   <button type="button" onClick={() => setDate(localDateString())}
                     className="min-h-11 sm:min-h-10 px-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs font-bold text-blue-700 hover:bg-blue-100 whitespace-nowrap">
@@ -377,16 +377,16 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               </div>
 
               <div role="group" aria-label="تصفية نشرات اليوم" className="flex min-w-0 max-w-full flex-[1_1_14rem] flex-wrap items-center gap-2">
-                <label className="relative min-w-0 max-w-full flex-[1_1_11rem]">
+                <label className="relative min-w-0 max-w-full flex-[1_1_12rem] max-sm:basis-full">
                   <span className="sr-only">البحث في النشرات</span>
                   <Search size={15} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" />
-                  <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="ابحث باسم النشرة أو المحرر أو المقدم..."
+                  <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="النشرة أو المحرر أو المقدم"
                     className="min-h-11 sm:min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 ps-9 pe-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
                 </label>
-                <label className="min-w-0 max-w-full">
+                <label className="min-w-0 max-w-full max-sm:flex-1">
                   <span className="sr-only">حالة النشرة</span>
                   <select value={status} onChange={event => setStatus(event.target.value as BulletinStatus | '')}
-                    className="min-h-11 sm:min-h-10 min-w-36 max-w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-xs sm:text-sm font-semibold text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500">
+                    className="min-h-11 lg:pointer-fine:min-h-10 w-full min-w-0 sm:min-w-36 max-w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-xs sm:text-sm font-semibold text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500">
                     <option value="">كل الحالات</option>
                     {BULLETIN_STATUSES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
@@ -444,14 +444,14 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 return (
                   <article key={b.id} className={isClassic
                     ? 'min-w-0 rounded-xl border border-slate-200 bg-white'
-                    : `min-w-0 flex flex-col rounded-2xl border bg-white shadow-2xs transition-all hover:shadow-sm ${status === 'ON_AIR' ? 'border-red-300/90 ring-1 ring-red-200/60' : 'border-slate-200/90 hover:border-blue-300/80'}`}>
+                    : `min-w-0 flex flex-col rounded-2xl border bg-white shadow-2xs transition-colors ${status === 'ON_AIR' ? 'border-red-300/90 ring-1 ring-red-200/60' : 'border-slate-200/90 hover:border-blue-300/80'}`}>
                   <button
                     type="button"
                     onClick={() => openRundown(b.id)}
                     aria-label={`فتح ${b.title}`}
                     className={isClassic
                       ? 'print-text w-full rounded-xl p-4 text-start hover:bg-slate-50 space-y-3'
-                      : 'print-text w-full rounded-2xl p-4 sm:p-5 text-start hover:bg-slate-50/60 transition-colors space-y-3.5'}
+                      : 'print-text w-full flex-1 rounded-2xl p-3.5 sm:p-4 text-start hover:bg-slate-50/60 transition-colors space-y-3 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-600'}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -477,11 +477,11 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                         <p>التقديم: <strong className="text-slate-700">{b.anchors.join('، ') || '—'}</strong></p>
                       </div>
                     ) : (
-                      <div className="flex flex-wrap gap-1.5 text-2xs text-slate-600">
-                        <span className="rounded-lg border border-slate-200/70 bg-slate-50/80 px-2.5 py-1">
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 wrap-anywhere text-xs text-slate-600">
+                        <span className="min-w-0">
                           المحرر: <strong className="text-slate-800">{b.editorName || '—'}</strong>
                         </span>
-                        <span className="rounded-lg border border-slate-200/70 bg-slate-50/80 px-2.5 py-1">
+                        <span className="min-w-0">
                           التقديم: <strong className="text-slate-800">{b.anchors.join('، ') || '—'}</strong>
                         </span>
                       </div>
@@ -498,8 +498,11 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                       </span>
                     </div>
                     <div className={isClassic ? 'h-1.5 rounded-full bg-slate-100 overflow-hidden' : 'h-2 rounded-full bg-slate-100 overflow-hidden'} aria-hidden>
-                      <div className={`h-full transition-all ${isClassic ? 'bg-emerald-500' : approved === live.length && live.length > 0 ? 'bg-emerald-600' : 'bg-blue-600'}`} style={{ width: `${pct}%` }} />
+                      <div className={`h-full transition-[width,background-color] ${isClassic ? 'bg-emerald-500' : approved === live.length && live.length > 0 ? 'bg-emerald-600' : 'bg-blue-600'}`} style={{ width: `${pct}%` }} />
                     </div>
+                    {!isClassic && <span aria-hidden="true" className="flex items-center justify-end gap-1 text-xs font-bold text-blue-700">
+                      فتح الرانداون <ChevronLeft size={15} />
+                    </span>}
                   </button>
                   {!isLive && (canManage || b.editorId === currentUser.id) && <div className={isClassic
                     ? 'flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2'
