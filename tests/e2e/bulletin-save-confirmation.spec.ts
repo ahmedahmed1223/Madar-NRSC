@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
 test('rejected story save keeps script open', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
   const data = await (await page.request.get('/api/v1/data')).json();
   const row = data.collections.bulletins[0];
   const story = data.collections.bulletinStories.find((r: any) => r.d.bulletinId === row.id);
@@ -28,7 +28,7 @@ test('rejected story save keeps script open', async ({ browser }) => {
 });
 
 test('rejected bulletin metadata keeps fields open and retry saves on the server', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
   const data = await (await page.request.get('/api/v1/data')).json();
   const row = data.collections.bulletins.find((r: any) => r.d.title.startsWith('نشرة الثامنة'));
   await openNav(page, 'النشرات');
@@ -59,7 +59,7 @@ test('rejected bulletin metadata keeps fields open and retry saves on the server
 
 for (const collection of ['bulletinFormats', 'bulletinStories']) {
   test(`rejected ${collection} write does not announce success`, async ({ browser }) => {
-    const { page, close } = await signIn(browser, 'producer@akhbar.tv');
+    const { page, close } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
     let data = await (await page.request.get('/api/v1/data')).json();
     const news = data.collections.news.find((item: { id: string }) => item.id === 'nws-1')?.d;
     let row = data.collections.bulletins[0];
@@ -95,6 +95,9 @@ for (const collection of ['bulletinFormats', 'bulletinStories']) {
       await page.getByRole('dialog').getByRole('button', { name: 'موافق', exact: true }).click();
       await expect(page.getByRole('status').filter({ hasText: 'رفض الحفظ للاختبار' }).first()).toBeVisible();
       await expect(page.getByText(/حُفظت بنية النشرة كقالب/)).not.toBeVisible();
+      await page.getByRole('button', { name: 'حفظ كقالب', exact: true }).click();
+      await expect(page.getByLabel('اسم القالب', { exact: true })).toHaveValue('قالب رفض اختباري');
+      await page.keyboard.press('Escape');
     } else {
       await page.getByRole('button', { name: 'من غرفة الأخبار', exact: true }).click();
       const form = page.locator('#form-page-root');

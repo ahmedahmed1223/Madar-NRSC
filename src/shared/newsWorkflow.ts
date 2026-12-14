@@ -44,11 +44,27 @@ export function canTransition(from: NewsStatus | undefined, to: NewsStatus): boo
 
 const isOwn = (item: Pick<NewsItem, 'authorId'> | null | undefined, userId: string) => !!item && item.authorId === userId;
 
+export const deskOpen = (item: Partial<NewsItem>) => !item.deletedAt &&
+  ['DRAFT', 'IN_PROGRESS', 'NEEDS_REVISION', 'UNDER_REVIEW'].includes(item.status ?? '');
+
+export function canAssignDesk(can: Can, item: Partial<NewsItem>): boolean {
+  return deskOpen(item) && (can('news.edit_any') || can('news.approve'));
+}
+
+export function canReceiveDesk(can: Can, userId: string, item: Partial<NewsItem>): boolean {
+  if (!deskOpen(item) || item.deskReceipt || !can('news.view')) return false;
+  return item.deskAssignment ? item.deskAssignment.userId === userId && (can('news.edit_own') || can('news.edit_any'))
+    : !!item.breakingRequest && item.authorId !== userId && (can('news.breaking_push') || can('news.approve'));
+}
+
+const assignedToDesk = (can: Can, userId: string, item: Partial<NewsItem>) =>
+  item.deskAssignment?.userId === userId && deskOpen(item) && can('news.view') && can('news.edit_own');
+
 /** May the user change the text/metadata of this story (not its status)? */
 export function canEditNewsContent(can: Can, userId: string, item: Partial<NewsItem> | null | undefined): boolean {
   if (!item || !item.id) return can('news.create');
   if (item.deletedAt) return false;
-  if (!can('news.edit_any') && !(isOwn(item as NewsItem, userId) && can('news.edit_own'))) return false;
+  if (!can('news.edit_any') && !(isOwn(item as NewsItem, userId) && can('news.edit_own')) && !assignedToDesk(can, userId, item)) return false;
   // Live (or cleared-for-air) copy must not change without the matching sign-off.
   if (item.status === 'PUBLISHED' || item.status === 'SCHEDULED') return can('news.publish');
   if (item.status === 'APPROVED') return can('news.approve') || can('news.publish');
@@ -67,7 +83,7 @@ export const embargoLabel = (iso?: string) => {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const date = d.toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'long', year: 'numeric' });
-  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const time = d.toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset' });
   return `${date} الساعة ${time}`;
 };
 
@@ -111,7 +127,14 @@ export function contentDenial(item: Partial<NewsItem> | null | undefined, to: Ne
   if (!title || title === UNTITLED_NEWS || title.length < 5) {
     return { field: 'title', message: 'اكتب عنواناً فعلياً للخبر (5 أحرف على الأقل) قبل إرساله للمراجعة أو اعتماده أو نشره' };
   }
-  const words = plainText(item?.content).split(' ').filter(Boolean).length;
+  const text = plainText(item?.content);
+  if (item?.breakingRequest || item?.deskAlertCount !== undefined || text.includes('[عاجل من الميدان: يُستكمل النص في الديسك]')) {
+    const line = plainText(item?.summary);
+    if (!text || text === line || text === `${item?.locationName} — ${line}` || text.includes('[عاجل من الميدان: يُستكمل النص في الديسك]')) {
+      return { field: 'content', message: 'أكمل نص الخبر قبل التدقيق أو الاعتماد. سطر العاجل مخصص للديسك فقط.' };
+    }
+  }
+  const words = text.split(' ').filter(Boolean).length;
   if (words < MIN_BODY_WORDS) {
     return {
       field: 'content',
@@ -137,6 +160,7 @@ export function transitionDenial(can: Can, userId: string, item: Partial<NewsIte
   }
   switch (to) {
     case 'APPROVED':
+      if (from === 'SCHEDULED') return can('news.publish') ? null : 'إلغاء الجدولة يتطلب صلاحية النشر';
       return can('news.approve') ? null : 'صلاحياتك لا تسمح باعتماد الأخبار';
     case 'PUBLISHED':
     case 'SCHEDULED':
@@ -152,7 +176,7 @@ export function transitionDenial(can: Can, userId: string, item: Partial<NewsIte
       // DRAFT / IN_PROGRESS / UNDER_REVIEW: the author, or anyone who may edit any story.
       if (!from) return can('news.create') ? null : 'صلاحياتك لا تسمح بإنشاء الأخبار';
       if (from === 'UNDER_REVIEW' && to === 'DRAFT' && (can('news.review') || can('news.approve'))) return null;
-      return can('news.edit_any') || (isOwn(item as NewsItem, userId) && can('news.edit_own'))
+      return can('news.edit_any') || (isOwn(item as NewsItem, userId) && can('news.edit_own')) || (item && assignedToDesk(can, userId, item))
         ? null
         : 'صلاحياتك لا تسمح بتغيير حالة هذا الخبر';
   }
@@ -245,6 +269,10 @@ const isNewsCreation = (log: NewsWorkflowLog, index: number) =>
 export function newsWorkflowLogLabel(log: NewsWorkflowLog, index: number): string {
   const destination = NEWS_STATUS_LABELS[log.toStatus] || log.toStatus;
   if (isNewsCreation(log, index)) return `أُنشئ الخبر بحالة «${destination}»`;
+  if (log.action === 'DESK_ASSIGNED') return 'تسليم الخبر للتحرير';
+  if (log.action === 'DESK_RECEIVED') return 'تأكيد الاستلام';
+  if (log.action === 'BREAKING_REQUESTED') return 'طلب عاجل من الميدان';
+  if (log.fromStatus === 'SCHEDULED' && log.toStatus === 'APPROVED') return 'أُلغيت الجدولة · الخبر معتمد';
   if (!log.fromStatus || log.fromStatus === log.toStatus) return `الحالة «${destination}»`;
   return `من «${NEWS_STATUS_LABELS[log.fromStatus] || log.fromStatus}» إلى «${destination}»`;
 }
@@ -298,6 +326,10 @@ export function qualityPassDenial(can: Can, userId: string, item: Partial<NewsIt
   if (!item?.id || item.status !== 'UNDER_REVIEW' || item.deletedAt) return 'يُجاز في التدقيق الخبر الذي ينتظر المراجعة فقط';
   if (!can('news.review')) return 'تسجيل اجتياز التدقيق لمن يملك صلاحية المراجعة';
   if (item.authorId === userId) return 'لا يُجيز الكاتب خبره بنفسه';
+  if (item.breakingRequest || item.deskAlertCount !== undefined) {
+    const error = contentDenial(item, 'UNDER_REVIEW');
+    if (error) return error.message;
+  }
   const other = reviewClaimedByOther(item, userId, now);
   if (other) return `يراجع ${other.userName} هذا الخبر الآن`;
   if (isQualityPassed(item)) return 'اجتاز هذا النص التدقيق من قبل';

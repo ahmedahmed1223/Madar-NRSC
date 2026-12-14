@@ -13,8 +13,10 @@ import type { Station } from './stations';
 import { taskAssigneeId } from './assignedWork';
 import { isTaskClosed, normalizeTaskStatus, taskTiming } from './taskWorkflow';
 import { taskCategoryById, type TaskCategoryDef } from './taskCustomization';
+import { stationWallTime } from './stationWallTime';
+import type { WorkLogReportEntry } from './workLogReport';
 
-export type WorkSource = 'CARD_STEP' | 'TASK' | 'REQUEST' | 'NEWS' | 'REVIEW';
+export type WorkSource = 'CARD_STEP' | 'TASK' | 'REQUEST' | 'NEWS' | 'REVIEW' | 'WORK_LOG';
 
 export const WORK_SOURCE_NAMES: Record<WorkSource, string> = {
   CARD_STEP: 'خطوة في تكليف',
@@ -22,10 +24,11 @@ export const WORK_SOURCE_NAMES: Record<WorkSource, string> = {
   REQUEST: 'طلب قسم',
   NEWS: 'خبر',
   REVIEW: 'مراجعة خبر',
+  WORK_LOG: 'إنجاز معتمد',
 };
 
 /** Weights of work recorded outside production cards (card steps use the configured step types). */
-export const SOURCE_WEIGHTS: Record<Exclude<WorkSource, 'CARD_STEP'>, number> = { TASK: 2, REQUEST: 2, NEWS: 2, REVIEW: 1 };
+export const SOURCE_WEIGHTS: Record<Exclude<WorkSource, 'CARD_STEP'>, number> = { TASK: 2, REQUEST: 2, NEWS: 2, REVIEW: 1, WORK_LOG: 1 };
 
 /** Review decisions that end a review round and are credited to the reviewer. */
 const REVIEW_OUTCOMES = new Set(['APPROVED', 'NEEDS_REVISION', 'REJECTED', 'PUBLISHED', 'SCHEDULED']);
@@ -47,8 +50,10 @@ export interface WorkItem {
   dueAt?: string;
   startedAt?: string;
   doneAt?: string;
+  /** Date-only achievement. Show this day instead of the timestamp used for period aggregation. */
+  workDate?: string;
   /** Screen and record to open. */
-  ref: { nav: 'cards' | 'tasks' | 'requests' | 'news-editor'; id: string };
+  ref: { nav: 'cards' | 'tasks' | 'requests' | 'news-editor' | 'work-log'; id: string };
 }
 
 interface UserLike {
@@ -60,6 +65,11 @@ interface UserLike {
   jobTitle?: string;
 }
 
+type WorkLogAchievement = Pick<WorkLogReportEntry, 'employeeId' | 'stationId' | 'workDate' | 'status' | 'source'> & {
+  id: string;
+  templateTitle?: string;
+};
+
 export interface WorkInputs {
   cards: ProductionCard[];
   tasks: any[];
@@ -68,6 +78,8 @@ export interface WorkInputs {
   users: UserLike[];
   stepTypes: StepType[];
   taskCategories?: TaskCategoryDef[];
+  workLogEntries?: readonly WorkLogAchievement[];
+  workLogZone?: string;
   now?: number;
 }
 
@@ -200,6 +212,33 @@ export function collectWork(input: WorkInputs): WorkItem[] {
       doneAt: done ? story.approvedAt || story.publishDate || story.updatedAt : undefined,
       ref: { nav: 'news-editor', id: story.id },
     });
+  }
+  if (input.workLogEntries?.length) {
+    // Index open work too: reopening a linked task must also remove its prior completion.
+    const represented = new Set<string>();
+    const targetNews = new Map(input.cards.flatMap(card => card.target?.kind === 'news' ? [[card.id, card.target.id] as const] : []));
+    const sourceKind = { cards: 'productionCard', tasks: 'task', requests: 'departmentRequest', 'news-editor': 'news' };
+    for (const { userId, ref } of items) {
+      if (!userId || ref.nav === 'work-log') continue;
+      represented.add(JSON.stringify([userId, sourceKind[ref.nav], ref.id]));
+      const storyId = ref.nav === 'cards' && targetNews.get(ref.id);
+      if (storyId) represented.add(JSON.stringify([userId, 'news', storyId]));
+    }
+    for (const entry of input.workLogEntries) {
+      const { id, employeeId, workDate, source } = entry;
+      if (entry.status !== 'approved' || !id || !employeeId) continue;
+      if (source && represented.has(JSON.stringify([employeeId, source.kind, source.id]))) continue;
+      // The log records a day, not an instant. Noon avoids midnight daylight-saving gaps.
+      const noon = stationWallTime(workDate, '12:00', input.workLogZone || 'UTC');
+      if (noon === null) continue;
+      items.push({
+        key: `work-log:${id}`, source: 'WORK_LOG', userId: employeeId, stationId: entry.stationId,
+        title: entry.templateTitle?.trim() || WORK_SOURCE_NAMES.WORK_LOG,
+        typeName: WORK_SOURCE_NAMES.WORK_LOG, points: SOURCE_WEIGHTS.WORK_LOG,
+        open: false, blocked: false, overdue: false, workDate, doneAt: new Date(noon).toISOString(),
+        ref: { nav: 'work-log', id },
+      });
+    }
   }
   return items;
 }

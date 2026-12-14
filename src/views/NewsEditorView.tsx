@@ -3,6 +3,7 @@ import { notify } from '../services/notify';
 import { authClient } from '../services/authClient';
 import { ReviewThreads, type ReviewSeed } from '../components/editor/ReviewThreads';
 import { FieldBreakingForm } from '../components/news/FieldBreakingForm';
+import { NewsDeskHandoff } from '../components/news/NewsDeskHandoff';
 import { spokenReadTime } from '../shared/readTime';
 import { dataStore, QUEUED_MESSAGE } from '../services/dataStore';
 import { claimReview, passQuality, releaseReview, closeBreakingRequest } from '../services/newsReview';
@@ -16,7 +17,11 @@ import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { NewsCorrectionsPanel } from '../components/editor/NewsCorrectionsPanel';
 import { matchingPronunciations } from '../shared/pronunciation';
 import { confirmDialog, promptDialog } from '../services/dialogs';
-import { contentDenial, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
+import { contentDenial, isBreakingLive, isUnderEmbargo } from '../shared/newsWorkflow';
+import { reviewRoute, sameReviewTarget, type ReviewStage } from '../shared/newsReviewQueue';
+import { NewsTimeHint } from '../components/news/NewsTimeHint';
+import { newsTimeLabel } from '../services/newsTime';
+import { newsWallInstant } from '../shared/newsTime';
 import { toLocalInputValue, fromLocalInputValue } from '../shared/dates';
 import { RequestFormPage, RequestDraft } from '../components/requests/RequestFormPage';
 import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
@@ -99,9 +104,9 @@ interface NewsEditorViewProps {
   defaultStoryId?: string;
   /** Returns the saved story, or null if the save was refused. */
   onSave: (newsData: NewsEditorPayload, opts?: { stay?: boolean }) => Promise<NewsItem | null>;
-  onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string) => Promise<boolean>;
+  onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string) => Promise<boolean | 'queued'>;
   onCancel: () => void;
-  nextReviewId?: string;
+  reviewStage?: ReviewStage;
   onNextReview?: (id: string) => void;
   reviewing?: boolean;
   /** The filtered review queue this story was opened from (for «3 من 18»). */
@@ -125,7 +130,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   onSave,
   onUpdateStatus,
   onCancel,
-  nextReviewId,
+  reviewStage = 'ALL',
   onNextReview,
   reviewing = false,
   reviewQueue = [],
@@ -166,6 +171,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [digitalDraft, setDigitalDraft] = useState(() => digitalCopyOf(newsItem?.digitalPackage));
   const categoryOptions = useMemo(() => categoryTree(categories), [categories]);
   const [categoryId, setCategoryId] = useState('');
+  const [editorialFlagId, setEditorialFlagId] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [priority, setPriority] = useState<NewsPriority>(defaults.defaultNewsPriority);
   const [locationName, setLocationName] = useState(initialLocation);
@@ -184,7 +190,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
 
   const [statusComment, setStatusComment] = useState('');
-  const [showCommentModal, setShowCommentModal] = useState(false);
+  const [decisionItem, setDecisionItem] = useState<NewsItem>();
+  const showCommentModal = !!decisionItem;
   const [pendingStatus, setPendingStatus] = useState<NewsStatus | null>(null);
 
   // Broadcast Production State
@@ -255,6 +262,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     content,
     digitalDraft,
     categoryId,
+    editorialFlagId,
     sourceId,
     priority,
     locationName,
@@ -339,6 +347,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (parsed.content !== undefined) setContent(parsed.content);
     if (parsed.digitalDraft !== undefined) setDigitalDraft(digitalCopyOf(parsed.digitalDraft));
     if (parsed.categoryId !== undefined) setCategoryId(parsed.categoryId);
+    if (typeof parsed.editorialFlagId === 'string') setEditorialFlagId(parsed.editorialFlagId);
     if (parsed.sourceId !== undefined) setSourceId(parsed.sourceId);
     if (parsed.priority) setPriority(parsed.priority);
     if (parsed.locationName !== undefined) setLocationName(parsed.locationName);
@@ -356,7 +365,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (parsed.tagInput !== undefined) setTagInput(parsed.tagInput);
     if (!newsItem && canRequestBreaking(can)) {
       if (typeof parsed.fieldBreaking === 'boolean' && (editableStory || parsed.fieldBreaking)) setFieldBreaking(parsed.fieldBreaking);
-      if (typeof parsed.fieldLine === 'string') setFieldLine(parsed.fieldLine.slice(0, 400));
+      if (typeof parsed.fieldLine === 'string') setFieldLine(parsed.fieldLine);
     }
   };
 
@@ -408,6 +417,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       content: item.content || '',
       digitalDraft: digitalCopyOf(item.digitalPackage),
       categoryId: item.categoryId || '',
+      editorialFlagId: item.editorialFlagId || '',
       sourceId: item.sourceId || '',
       priority: item.priority || 'NORMAL',
       locationName: item.locationName || '',
@@ -432,6 +442,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setContent(fields.content);
     setDigitalDraft(fields.digitalDraft);
     setCategoryId(fields.categoryId);
+    setEditorialFlagId(fields.editorialFlagId);
     setSourceId(fields.sourceId);
     setPriority(fields.priority);
     setLocationName(fields.locationName);
@@ -464,6 +475,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         content: '',
         digitalDraft: digitalCopyOf(),
         categoryId: categories[0]?.id || '',
+        editorialFlagId: '',
         sourceId: sources[0]?.id || '',
         priority: defaults.defaultNewsPriority,
         locationName: initialLocation,
@@ -484,6 +496,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       setEmbargoUntil('');
       setEmbargoNote('');
       setCategoryId(fields.categoryId);
+      setEditorialFlagId(fields.editorialFlagId);
       setSourceId(fields.sourceId);
       setStoryId(fields.storyId);
       setPriority(fields.priority);
@@ -596,8 +609,27 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     returnToWriting(true);
   };
   const canPostReview = !!newsItem?.id && (canEditContent || can('news.review') || can('news.edit_any'));
-  const queueIndex = newsItem?.id ? reviewQueue.indexOf(newsItem.id) : -1;
-  const queuePosition = queueIndex >= 0 && reviewQueue.length > 1 ? `${queueIndex + 1} من ${reviewQueue.length}` : null;
+  const liveRoute = (): { next?: string; position?: string } => {
+    if (!reviewing || !newsItem || !reviewQueue.length) return {};
+    const actor = authClient.getSession()?.user;
+    if (!actor || actor.id !== currentUser.id || actor.stationId !== currentUser.stationId) return {};
+    return reviewRoute(reviewQueue, newsItem.id, reviewStage, actor.id,
+      permission => RbacService.hasPermission(actor, permission), apiService.getNews(),
+      id => dataStore.hasPendingWrite('news', id));
+  };
+  const { next: nextReviewId, position: queuePosition } = liveRoute();
+  const advanceReview = () => {
+    const next = liveRoute().next;
+    if (next && onNextReview) onNextReview(next);
+    else if (reviewing) onCancel();
+  };
+  const pendingWrite = React.useSyncExternalStore(
+    listener => dataStore.subscribe(event => {
+      // The final sync-status is emitted after in-flight rows leave the write queue.
+      if (event.type === 'sync-status' || event.type === 'data-changed') listener();
+    }),
+    () => !!newsItem && dataStore.hasPendingWrite('news', newsItem.id),
+  );
   const [reviewSeed, setReviewSeed] = useState<ReviewSeed | null>(null);
   const [selectedQuote, setSelectedQuote] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -619,6 +651,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setKeywords(keywords.filter((t) => t !== tagToRemove));
   };
 
+  const embargoInstant = !embargoUntil ? undefined :
+    newsItem?.embargoUntil && toLocalInputValue(newsItem.embargoUntil) === embargoUntil
+      ? newsItem.embargoUntil : newsWallInstant(embargoUntil);
   const buildPayload = () => {
     const selectedCat = categories.find((c) => c.id === categoryId);
     const selectedSrc = sources.find((src) => src.id === sourceId);
@@ -631,6 +666,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       digitalPackage: hasDigitalCopy(digitalDraft) || newsItem?.digitalPackage ? digitalDraft : undefined,
       categoryId,
       categoryName: selectedCat?.nameAr || '',
+      editorialFlagId: editorialFlagId || undefined,
       sourceId,
       sourceName: selectedSrc?.name || '',
       priority,
@@ -646,7 +682,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       mediaIds,
       wireId: newsItem?.wireId ?? seed?.wireId,
       diaryId: newsItem?.diaryId ?? seed?.diaryId,
-      embargoUntil: embargoUntil ? fromLocalInputValue(embargoUntil) : undefined,
+      embargoUntil: embargoInstant,
       embargoNote: embargoUntil ? embargoNote.trim() || undefined : undefined,
       expectedUpdatedAt: newsItem?.id ? baseUpdatedAt : undefined,
     };
@@ -654,8 +690,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   /** Saves the text (never the status). Returns the stored story or null. */
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'failed' | 'queued'>('idle');
-  // A decision in the review queue opens the next story («اعتماد والتالي»).
-  const continueReview = true;
   const actionBarRef = useRef<HTMLDivElement>(null);
   const editorWorkspace = useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
@@ -687,6 +721,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const savingRef = useRef(false);
   const saveContent = async (stay: boolean, extra: Partial<NewsItem> = {}, quiet = false): Promise<NewsItem | null> => {
     if (savingRef.current) return null;
+    if (embargoUntil && !embargoInstant) {
+      notify({ type: 'warning', message: 'وقت حظر النشر غير صالح في المنطقة الزمنية المحددة. اختر وقتًا آخر.' });
+      document.getElementById('news-embargo')?.focus();
+      return null;
+    }
     if (!newsItem && fieldLine.trim() && !await confirmDialog({
       title: 'حفظ الخبر في المحرر الكامل',
       message: 'سطر العاجل خاص بالنموذج الميداني ولن يُحفظ مع هذا الخبر. يمكنك الرجوع إلى النموذج قبل المتابعة.',
@@ -776,14 +815,27 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     return !!problem;
   };
 
+  const resetDecision = () => {
+    setDecisionItem(undefined);
+    setPendingStatus(null);
+    setStatusComment('');
+    setScheduleAt('');
+  };
   const handleTriggerStatusChange = (status: NewsStatus) => {
+    if (statusSubmittingRef.current || savingRef.current || reviewBusy) return;
+    if (pendingWrite) {
+      notify({ type: 'warning', message: 'انتظر تأكيد الخادم للتغيير السابق أولًا.' });
+      return;
+    }
     if (blockedByContent(status)) return;
     if (!newsItem?.id) {
       saveContent(false, { status });
       return;
     }
+    setStatusComment('');
+    setScheduleAt('');
     setPendingStatus(status);
-    setShowCommentModal(true);
+    setDecisionItem(newsItem);
   };
 
   // Keyboard: Ctrl+S saves and stays in the editor; Ctrl+Enter sends a draft for review, or approves a story under review.
@@ -823,7 +875,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const needsComment = pendingStatus === 'NEEDS_REVISION' || pendingStatus === 'REJECTED';
   const writerName = newsItem?.authorName || 'الكاتب';
   const dialogCopy =
-    pendingStatus === 'NEEDS_REVISION'
+    pendingStatus === 'APPROVED' && decisionItem?.status === 'SCHEDULED'
+      ? {
+          title: 'إلغاء جدولة النشر',
+          explain: `موعد النشر الحالي ${decisionItem.scheduledDate ? newsTimeLabel(decisionItem.scheduledDate) : 'غير متاح'}. سيُلغى النشر التلقائي ويعود الخبر إلى «معتمد».`,
+          label: 'سبب إلغاء الجدولة (اختياري)',
+          placeholder: 'مثال: تغيير موعد النشرة',
+          reasons: [],
+          confirm: 'تأكيد إلغاء الجدولة',
+        }
+      : pendingStatus === 'NEEDS_REVISION'
       ? {
           title: 'إعادة الخبر للكاتب',
           explain: `يعود الخبر إلى ${writerName} بحالة «مُعاد للتعديل» ليعدّله ثم يرسله للمراجعة من جديد. يصله سببك في تنبيه وفي سجل سير العمل.`,
@@ -852,7 +913,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           reasons: [] as string[],
           confirm: 'تأكيد ونقل الحالة',
         };
-  const scheduleInvalid = pendingStatus === 'SCHEDULED' && (!scheduleAt || Date.parse(fromLocalInputValue(scheduleAt)) < Date.now());
+  const scheduleInvalid = pendingStatus === 'SCHEDULED' && (!newsWallInstant(scheduleAt) || Date.parse(newsWallInstant(scheduleAt)) < Date.now());
 
   const [statusSubmitting, setStatusSubmitting] = useState(false);
   const statusSubmittingRef = useRef(false);
@@ -914,51 +975,51 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     onCancel();
   }
   const handleConfirmStatus = async () => {
-    if (!newsItem?.id || !pendingStatus || statusSubmittingRef.current) return;
+    if (!newsItem?.id || !pendingStatus || !decisionItem || statusSubmittingRef.current) return;
     if (needsComment && !statusComment.trim()) return;
     if (scheduleInvalid) return;
+    if (!sameReviewTarget(decisionItem, apiService.getNewsById(newsItem.id))) {
+      resetDecision();
+      notify({ type: 'warning', message: 'تغيّر الخبر أو موعده. راجع النسخة الحالية قبل تأكيد القرار.' });
+      return;
+    }
     statusSubmittingRef.current = true;
     setStatusSubmitting(true);
-    let nextConfirmedReview: string | undefined;
+    let advance = false;
     try {
       // Confirm the text save before changing its editorial status.
-      let queued = false;
       if (isDirty && canEditContent) {
+        const snapshot = JSON.stringify(formFields());
         const saved = await saveContent(true, {}, true);
         if (!saved) {
-          // Offline the text is kept on this device and sent later; the status change can wait with it.
-          if (!waitingForConnection()) return;
-          queued = true;
+          if (dataStore.hasPendingWrite('news', newsItem.id)) {
+            notify({ type: 'warning', message: 'النص بانتظار المزامنة. أعد تأكيد القرار بعد حفظ النص على الخادم.' });
+          }
+          return;
         }
+        if (snapshot !== JSON.stringify(formFieldsRef.current()) || !sameReviewTarget(saved, apiService.getNewsById(newsItem.id)) ||
+          saved.status !== decisionItem.status || saved.scheduledDate !== decisionItem.scheduledDate) {
+          resetDecision();
+          notify({ type: 'warning', message: 'تغيّر الخبر أثناء الحفظ. راجعه قبل تأكيد القرار.' });
+          return;
+        }
+        setDecisionItem(saved);
       }
       // datetime-local is local time; send an absolute instant.
-      const accepted = await onUpdateStatus(newsItem.id, pendingStatus, statusComment, pendingStatus === 'SCHEDULED' ? fromLocalInputValue(scheduleAt) : undefined);
-      if (!accepted) {
-        const stored = apiService.getNewsById(newsItem.id)?.status === pendingStatus;
-        if (!(stored && waitingForConnection())) return;
-        queued = true;
-      }
-      if (queued) {
-        // Say it once, plainly, and close: nothing is lost and nothing more to press.
-        notify({ type: 'warning', title: 'غير متصل: سيُرسل عند عودة الاتصال', message: QUEUED_MESSAGE });
-        setShowCommentModal(false);
-        setStatusComment('');
-        if (['NEEDS_REVISION', 'UNDER_REVIEW', 'REJECTED'].includes(pendingStatus)) onCancel();
-        return;
-      }
+      const accepted = await onUpdateStatus(newsItem.id, pendingStatus, statusComment, pendingStatus === 'SCHEDULED' ? newsWallInstant(scheduleAt) : undefined);
+      if (!accepted) return;
+      resetDecision();
+      if (accepted === 'queued') return;
       const fresh = apiService.getNewsById(newsItem.id);
       if (fresh) setBaseUpdatedAt(fresh.updatedAt);
-      setShowCommentModal(false);
-      setStatusComment('');
       // Leave the editor to release its lock for the next colleague.
-      if (continueReview && nextReviewId && onNextReview && ['APPROVED', 'NEEDS_REVISION', 'REJECTED'].includes(pendingStatus)) nextConfirmedReview = nextReviewId;
-      else if (reviewing && continueReview && ['APPROVED', 'NEEDS_REVISION', 'REJECTED'].includes(pendingStatus)) onCancel();
+      if (reviewing && ['APPROVED', 'NEEDS_REVISION', 'REJECTED'].includes(pendingStatus)) advance = true;
       else if (['NEEDS_REVISION', 'UNDER_REVIEW', 'REJECTED'].includes(pendingStatus)) onCancel();
     } finally {
       statusSubmittingRef.current = false;
       setStatusSubmitting(false);
     }
-    if (nextConfirmedReview) onNextReview?.(nextConfirmedReview);
+    if (advance) advanceReview();
   };
 
   /** Review bookkeeping (claim, release, quality pass, breaking request): written, then confirmed. */
@@ -970,10 +1031,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       // Our own bookkeeping write is the new base: the text in the form stays valid on top of it.
       setBaseUpdatedAt(updated.updatedAt);
       const outcome = await dataStore.awaitWrite('news', newsItem.id);
-      if (outcome.ok) notify({ type: 'success', message: done });
+      if (outcome.ok) {
+        const fresh = apiService.getNewsById(newsItem.id);
+        if (fresh) setBaseUpdatedAt(fresh.updatedAt);
+        notify({ type: 'success', message: done });
+      }
       else if (outcome.queued) notify({ type: 'warning', title: 'غير متصل: سيُرسل عند عودة الاتصال', message: QUEUED_MESSAGE });
       else if (outcome.pending) notify({ type: 'warning', title: 'لم يؤكد الخادم بعد', message: outcome.message || '' });
-      return outcome.ok || !!outcome.pending;
+      else notify({ type: 'error', title: 'لم يُسجَّل الإجراء', message: outcome.message || 'تعذر الحفظ' });
+      return outcome.ok;
     } catch (err: any) {
       notify({ type: 'error', title: 'لم يُسجَّل الإجراء', message: err?.message || 'تعذر الحفظ' });
       return false;
@@ -993,8 +1059,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     });
     if (note === null) return;
     const ok = await runReview(() => passQuality(newsItem.id, note), `اجتازت التدقيق: «${newsItem.title.slice(0, 40)}»`);
-    if (ok && nextReviewId && onNextReview) onNextReview(nextReviewId);
-    else if (ok && reviewing) onCancel();
+    if (ok && reviewing) advanceReview();
   };
 
   /** A note on the headline or lead (review threads anchor in the body): goes to the team discussion. */
@@ -1038,6 +1103,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     t === primaryTransition ? PRIMARY_BUTTON : t === 'REJECTED' ? 'bg-white hover:bg-red-50 text-red-700 border border-red-200' : QUIET_BUTTON;
 
   const archiveTrigger = useEditorialArchiveTrigger();
+  const activeHandoff = !!(newsItem?.breakingRequest || newsItem?.deskAssignment || newsItem?.deskReceipt);
+  const handoffPanel = newsItem && <NewsDeskHandoff key={newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
+    busy={reviewBusy || saving || statusSubmitting} pending={pendingWrite} dirty={isDirty} run={runReview} />;
   if (isFieldForm) {
     const fullOnly = { ...formFields(), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
     const baseline = { ...JSON.parse(loadedSnapshotRef.current || '{}'), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
@@ -1054,6 +1122,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         onLineChange={setFieldLine}
         mediaIds={mediaIds}
         onMediaChange={setMediaIds}
+        draftKey={draftKey}
+        draftSnapshot={JSON.stringify(formFields())}
+        persistDraft={persistDraft}
+        lineLimit={defaults.fieldBreakingLineLimit}
+        onConfirmed={snapshot => {
+          if (JSON.stringify(formFieldsRef.current()) !== snapshot || !clearDraft(snapshot)) return false;
+          onCancel();
+          return true;
+        }}
         dirty={isDirty}
         draftStored={(!supportsLocalDraft || draftStorageFailed) ? 'failed' : draftSavedMinute !== null && isDirty ? 'saved' : undefined}
         hasFullOnlyChanges={!!loadedSnapshotRef.current && JSON.stringify(fullOnly) !== JSON.stringify(baseline)}
@@ -1144,17 +1221,18 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       )}
 
+      {activeHandoff && handoffPanel}
       {newsItem?.breakingRequest && (
         <div role="status" className="bg-red-50 border border-red-200 p-3 rounded-2xl text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold flex items-center gap-2">
             <Flame className="w-4 h-4 text-red-600 shrink-0" />
             عاجل من الميدان: أرسله {newsItem.breakingRequest.byName} {new Date(newsItem.breakingRequest.at).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}.{' '}
-            {can('news.breaking_push') ? 'قرار بثه لك: فعّل «خبر عاجل للبث» ثم اعتمد الخبر وانشره.' : 'قرار بثه لرئيس التحرير.'}
+            تفعيل شريط مدار مستقل عن قرار البث.
           </span>
           <span className="flex flex-wrap gap-2">
             {can('news.breaking_push') && canEditContent && !isBreaking && (
               <button type="button" onClick={() => setIsBreaking(true)} className="min-h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">
-                تفعيل العاجل للبث
+                تفعيل العاجل لشريط مدار
               </button>
             )}
             {(can('news.breaking_push') || can('news.approve')) && (
@@ -1167,17 +1245,17 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {isUnderEmbargo(newsItem) && (
-        <div role="status" className="bg-rose-50 border border-rose-200 p-3 rounded-2xl text-xs text-rose-900 font-semibold flex items-center gap-2">
+        <div role="status" className="bg-rose-50 border border-rose-200 p-3 rounded-2xl text-xs text-rose-900 font-semibold flex flex-wrap items-center gap-2">
           <Lock className="w-4 h-4 text-rose-600" />
-          تحت الحظر حتى {embargoLabel(newsItem!.embargoUntil)} — يمكن تحريره واعتماده، لكن لا يُنشر ولا يُذاع قبل ذلك.
+          تحت الحظر حتى <NewsTimeHint value={newsItem!.embargoUntil!} /> — يمكن تحريره واعتماده، لكن لا يُنشر ولا يُذاع قبل ذلك.
           {newsItem!.embargoNote ? ` (${newsItem!.embargoNote})` : ''}
         </div>
       )}
 
       {newsItem?.status === 'SCHEDULED' && newsItem.scheduledDate && (
-        <div className="bg-sky-50 border border-sky-200 p-3 rounded-2xl text-xs text-sky-900 font-semibold flex items-center gap-2">
+        <div className="bg-sky-50 border border-sky-200 p-3 rounded-2xl text-xs text-sky-900 font-semibold flex flex-wrap items-center gap-2">
           <Clock className="w-4 h-4 text-sky-600" />
-          مجدول للنشر تلقائياً في {new Date(newsItem.scheduledDate).toLocaleString(appLocale(), zoneOptions())}
+          مجدول للنشر تلقائياً في <NewsTimeHint value={newsItem.scheduledDate} />
         </div>
       )}
 
@@ -1232,8 +1310,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             <MessageOriginLabel origin={newsItem?.messageOrigin} />
             <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
               <Badge variant={newsItem?.status === 'PUBLISHED' ? 'success' : newsItem?.status === 'APPROVED' ? 'primary' : newsItem?.status === 'UNDER_REVIEW' ? 'warning' : 'default'} size="sm">
-                الحالة: {newsItem?.status ? NEWS_STATUS_LABELS[newsItem.status] : 'مسودة جديدة'}
+                {pendingWrite ? 'محليًا' : 'الحالة'}: {newsItem?.status ? NEWS_STATUS_LABELS[newsItem.status] : 'مسودة جديدة'}
               </Badge>
+              {pendingWrite && <span role="status" className="text-xs font-bold text-amber-800">بانتظار تأكيد الخادم</span>}
               {queuePosition && (
                 <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-xs font-bold tabular-nums" aria-label={`الخبر ${queuePosition} في طابور المراجعة`} title="الموضع في طابور المراجعة">
                   {queuePosition}
@@ -1244,7 +1323,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   خبر عاجل
                 </Badge>
               )}
-              {qualityPassed && newsItem?.qualityCheck && (
+              {newsItem && isBreakingLive(newsItem) && newsItem.breakingUntil && (
+                <span className="text-xs text-rose-800">ينتهي على شريط مدار في <NewsTimeHint value={newsItem.breakingUntil} /></span>
+              )}
+              {qualityPassed && !pendingWrite && newsItem?.qualityCheck && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold" title={newsItem.qualityCheck.note || undefined}>
                   <ShieldCheck className="w-3.5 h-3.5" />
                   اجتازت التدقيق — {newsItem.qualityCheck.byName}، {new Date(newsItem.qualityCheck.at).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}
@@ -1335,15 +1417,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 </button>
               )}
               {nextReviewId && onNextReview && (
-                <button type="button" onClick={() => onNextReview(nextReviewId)} title="الانتقال إلى الخبر التالي في الطابور دون قرار" className="hidden sm:flex min-h-11 items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold">
+                <button type="button" disabled={reviewBusy || pendingWrite} onClick={advanceReview} title="الانتقال إلى الخبر التالي في الطابور دون قرار" className="hidden sm:flex min-h-11 items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold disabled:opacity-50">
                   <SkipForward className="w-4 h-4 rtl:-scale-x-100" />
                   تخطٍّ
                 </button>
               )}
               {canEditContent && (
-                <button type="button" onClick={handleSaveDraft} disabled={saving || lock.status === 'acquiring'} title="حفظ (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S" className="hidden sm:flex min-h-11 items-center gap-1.5 px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold disabled:opacity-50">
-                  <Save className="w-4 h-4" />
-                  {saving ? 'جارٍ الحفظ...' : saveState === 'failed' ? 'إعادة محاولة الحفظ' : 'حفظ التغييرات'}
+                <button type="button" onClick={handleSaveDraft} disabled={saving || lock.status === 'acquiring'} title="حفظ (Ctrl+S)" aria-keyshortcuts="Control+S Meta+S" className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold disabled:opacity-50">
+                  <Save className="w-4 h-4" aria-hidden />
+                  <span className={saveState === 'failed' ? '' : 'sr-only sm:not-sr-only'}>{saving ? 'جارٍ الحفظ...' : saveState === 'failed' ? 'إعادة محاولة الحفظ' : 'حفظ التغييرات'}</span>
                 </button>
               )}
               {transitions.includes('REJECTED') && (
@@ -1428,21 +1510,18 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       </div>
 
-      {newsItem?.id && <details className="sm:hidden border-b border-slate-200 py-2">
+      {newsItem?.id && <details className="sm:hidden border-b border-slate-200">
         <summary className="min-h-11 flex items-center text-sm font-semibold text-slate-700 cursor-pointer">إجراءات إضافية</summary>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setIsHistoryOpen(true)} className="min-h-11 px-3 flex items-center gap-2 text-sm"><History className="w-4 h-4" />سجل النسخ</button>
-          {reviewMode && canEditContent && <button type="button" disabled={saving || lock.status === 'acquiring'} onClick={handleSaveDraft} className="min-h-11 px-3 flex items-center gap-2 text-sm disabled:opacity-50"><Save className="w-4 h-4" />{saving ? 'جارٍ الحفظ...' : saveState === 'failed' ? 'إعادة محاولة الحفظ' : 'حفظ التغييرات'}</button>}
           {canEditContent && <button type="button" disabled={saving || lock.status === 'acquiring'} onClick={() => void saveContent(false)} className="min-h-11 px-3 flex items-center gap-2 text-sm disabled:opacity-50"><Save className="w-4 h-4" />حفظ وإغلاق</button>}
           {reviewMode && !reviewClaim && mayClaim && <button type="button" disabled={reviewBusy} onClick={() => void runReview(() => claimReview(newsItem.id), 'الخبر محجوز لمراجعتك (30 دقيقة)')} className="min-h-11 px-3 text-sm font-semibold text-sky-700">أراجعها الآن</button>}
           {reviewMode && reviewClaim?.userId === currentUser.id && <button type="button" disabled={reviewBusy} onClick={() => void runReview(() => releaseReview(newsItem.id), 'عاد الخبر إلى طابور المراجعة')} className="min-h-11 px-3 text-sm font-semibold text-slate-700">إنهاء استلامي</button>}
           {reviewMode && reviewClaim && reviewClaim.userId !== currentUser.id && mayClaim && <button type="button" disabled={reviewBusy} onClick={() => void takeOverReview()} className="min-h-11 px-3 text-sm font-semibold text-sky-700">تولّي المراجعة</button>}
-          {reviewMode && nextReviewId && onNextReview && <button type="button" onClick={() => onNextReview(nextReviewId)} className="min-h-11 px-3 text-sm font-semibold text-slate-700">تخطٍّ</button>}
+          {reviewMode && nextReviewId && onNextReview && <button type="button" disabled={reviewBusy || pendingWrite} onClick={advanceReview} className="min-h-11 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50">تخطٍّ</button>}
           {!lockedByOther && transitions.filter(t => (reviewMode ? t === 'REJECTED' || t === 'DRAFT' : t !== primaryTransition) && TRANSITION_BUTTONS[t]).map(t => <button key={t} type="button" onClick={() => handleTriggerStatusChange(t)} className="min-h-11 px-3 text-sm font-semibold text-blue-700">{t === 'REJECTED' && reviewMode ? 'رفض نهائي' : newsItem?.status === 'SCHEDULED' && t === 'APPROVED' ? 'إلغاء الجدولة' : TRANSITION_BUTTONS[t]!.label}</button>)}
         </div>
       </details>}
-
-      {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
       {!newsItem && canEditContent && !saving && canRequestBreaking(can) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1535,6 +1614,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApplyProofread={(nextTitle, nextSummary) => { setTitle(nextTitle); setSummary(nextSummary); }}
             onNoteOnHeadline={noteOnHeadline}
           />
+          {!activeHandoff && handoffPanel}
+          {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
           {/* Full Rich Text Editor */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
@@ -1655,6 +1736,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 onChange={(e) => setEmbargoUntil(e.target.value)}
                 className="px-3 py-2 border border-slate-300 rounded-xl text-xs"
               />
+              {embargoUntil && <NewsTimeHint value={embargoUntil} />}
               <input
                 aria-label="مصدر الحظر أو ملاحظته"
                 value={embargoNote}
@@ -1677,7 +1759,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             <div className="flex items-center justify-between">
               <label htmlFor="news-editor-view-field-1" className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
                 <Info className="w-4 h-4 text-blue-500" />
-                ملاحظات داخلية لغرفة الأخبار وهيئة التحرير والمخرج
+                ملاحظات الديسك الداخلية · لا تُنشر مع الخبر
               </label>
               {internalNotes && !ro && (
                 <button
@@ -1730,6 +1812,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           onStoryIdChange={setStoryId}
           categoryOptions={categoryOptions}
           categoryId={categoryId}
+          editorialFlagId={editorialFlagId}
+          onEditorialFlagChange={id => setEditorialFlagId(id ?? '')}
           onCategoryIdChange={setCategoryId}
           sources={sources}
           sourceId={sourceId}
@@ -1792,7 +1876,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       {/* Status Transition Comment Modal: returning and rejecting say plainly what each does */}
       <NewsStatusTransitionModal
         isOpen={showCommentModal}
-        onClose={() => setShowCommentModal(false)}
+        onClose={resetDecision}
         statusSubmitting={statusSubmitting}
         dialogCopy={dialogCopy}
         isDirty={isDirty}

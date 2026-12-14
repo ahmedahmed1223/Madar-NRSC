@@ -1,6 +1,6 @@
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { useState, type FormEvent } from 'react';
-import { Archive, ArchiveRestore, FileText, FolderKanban, Plus, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, FileText, FolderKanban, Newspaper, Plus, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
 import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
@@ -12,6 +12,11 @@ import { departmentsOf } from '../../shared/departments';
 import { newId } from '../../shared/ids';
 import { TASK_RECURRENCE_LABELS, type TaskRecurrenceFrequency } from '../../shared/taskScheduling';
 import {
+  CARD_KINDS,
+  customCardKindsError,
+  customCardKindsOf,
+  MAX_CUSTOM_CARD_KINDS,
+  type CustomCardKindDef,
   DEFAULT_TASK_TEMPLATES,
   MAX_TASK_CATEGORIES,
   MAX_TASK_CUSTOM_FIELDS,
@@ -32,7 +37,7 @@ import {
   type TaskTemplatePriority,
 } from '../../shared/taskCustomization';
 
-type PanelTab = 'categories' | 'templates' | 'fields';
+type PanelTab = 'categories' | 'templates' | 'fields' | 'cardKinds';
 
 const COLOR_LABELS: Record<TaskCategoryColor, string> = {
   blue: 'أزرق',
@@ -70,6 +75,7 @@ export function TaskCustomizationPanel() {
   const labelDepartment = createDepartmentLabeler();
   const departments = departmentsOf(settings).filter((d) => !d.archived);
   const savedCategories = taskCategoriesOf(settings);
+  const savedKinds = customCardKindsOf(settings);
   const savedTemplates = taskTemplatesOf(settings);
   const savedFields = taskCustomFieldsOf(settings);
 
@@ -80,20 +86,30 @@ export function TaskCustomizationPanel() {
 
   // Draft overrides (null = clean, synced with settings)
   const [categoriesDraft, setCategoriesDraft] = useState<TaskCategoryDef[] | null>(null);
+  const [kindsDraft, setKindsDraft] = useState<CustomCardKindDef[] | null>(null);
+  const [newKindName, setNewKindName] = useState('');
   const [templatesDraft, setTemplatesDraft] = useState<TaskTemplateDef[] | null>(null);
   const [fieldsDraft, setFieldsDraft] = useState<TaskCustomFieldDef[] | null>(null);
 
   const categories = categoriesDraft ?? savedCategories;
+  const kinds = kindsDraft ?? savedKinds;
+  const updateKinds = (next: CustomCardKindDef[] | null) => {
+    setKindsDraft(next);
+    setStatusMessage('');
+    setErrorMessage('');
+  };
   const templates = templatesDraft ?? savedTemplates;
   const fields = fieldsDraft ?? savedFields;
   const discardDrafts = () => {
     setCategoriesDraft(null);
+    setKindsDraft(null);
+    setNewKindName('');
     setTemplatesDraft(null);
     setFieldsDraft(null);
     setErrorMessage('');
     setStatusMessage('');
   };
-  const dirty = !!(categoriesDraft || templatesDraft || fieldsDraft);
+  const dirty = !!(categoriesDraft || templatesDraft || fieldsDraft || kindsDraft || newKindName);
   useSettingsFormGuard(dirty, saving, discardDrafts);
   useUnsavedChangesGuard(dirty);
 
@@ -135,6 +151,7 @@ export function TaskCustomizationPanel() {
   const persistPatch = async (
     patch: Partial<{
       taskCategories: TaskCategoryDef[];
+      cardKinds: CustomCardKindDef[];
       taskTemplates: TaskTemplateDef[];
       taskCustomFields: TaskCustomFieldDef[];
     }>,
@@ -153,6 +170,7 @@ export function TaskCustomizationPanel() {
     try {
       const reviews = [
         patch.taskCategories && describeNamedRows(savedCategories, patch.taskCategories, 'تصنيف مهمة'),
+        patch.cardKinds && describeNamedRows(savedKinds, patch.cardKinds, 'نوع مادة'),
         patch.taskTemplates && describeNamedRows(savedTemplates, patch.taskTemplates, 'قالب مهمة'),
         patch.taskCustomFields && describeNamedRows(
           savedFields.map(field => ({ ...field, name: field.label })),
@@ -163,6 +181,7 @@ export function TaskCustomizationPanel() {
       const latest = apiService.getSettings();
       const unchanged = (current: typeof latest) =>
         (!patch.taskCategories || JSON.stringify(taskCategoriesOf(current)) === JSON.stringify(taskCategoriesOf(latest))) &&
+        (!patch.cardKinds || JSON.stringify(customCardKindsOf(current)) === JSON.stringify(customCardKindsOf(latest))) &&
         (!patch.taskTemplates || JSON.stringify(taskTemplatesOf(current)) === JSON.stringify(taskTemplatesOf(latest))) &&
         (!patch.taskCustomFields || JSON.stringify(taskCustomFieldsOf(current)) === JSON.stringify(taskCustomFieldsOf(latest)));
       if (!await confirmNamedChanges(reviews.flatMap(review => review?.changes ?? []), reviews.some(review => review?.destructive))) return;
@@ -318,6 +337,7 @@ export function TaskCustomizationPanel() {
         <div role="tablist" aria-label="أقسام تخصيص المهام" className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold">
           {([
             { id: 'categories', label: `التصنيفات (${categories.length})`, icon: FolderKanban },
+            { id: 'cardKinds', label: 'أنواع الأخبار في التكليفات', icon: Newspaper },
             { id: 'templates', label: `القوالب (${templates.length})`, icon: FileText },
             { id: 'fields', label: `الحقول المخصصة (${fields.length})`, icon: SlidersHorizontal },
           ] as const).map((item, index, list) => (
@@ -350,6 +370,65 @@ export function TaskCustomizationPanel() {
 
       {statusMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{statusMessage}</p>}
       {errorMessage && <p role="alert" className="text-xs font-bold text-rose-800">{errorMessage}</p>}
+
+      {tab === 'cardKinds' && (
+        <fieldset disabled={saving} className="min-w-0 space-y-3 text-xs">
+          <legend className="text-sm font-bold text-slate-900">نوع المادة في التكليفات والقوالب</legend>
+          <p className="text-slate-600">تُضاف الأنواع المخصصة إلى خيارات مسار الأخبار. تحفظ الأرشفة أسماء الأنواع في التكليفات السابقة وفلاتر البحث.</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-slate-600">الأنواع الأساسية</span>
+            {CARD_KINDS.map(kind => <span key={kind.id} className="rounded-lg bg-slate-100 px-2 py-1 text-slate-700">{kind.name}</span>)}
+          </div>
+          <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+            event.preventDefault();
+            if (!newKindName.trim()) return;
+            const next = [...kinds, { id: newId('ck'), name: newKindName.trim(), track: 'news' as const }];
+            const error = customCardKindsError(next);
+            if (error) { setErrorMessage(error); return; }
+            updateKinds(next);
+            setNewKindName('');
+          }}>
+            <label className="min-w-36 flex-1 space-y-1 font-semibold text-slate-700">اسم نوع الخبر الجديد
+              <input maxLength={60} value={newKindName} onChange={event => setNewKindName(event.target.value)}
+                disabled={kinds.length >= MAX_CUSTOM_CARD_KINDS} placeholder="مثلًا، متابعة ميدانية"
+                className="block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3" />
+            </label>
+            <button type="submit" disabled={!newKindName.trim() || kinds.length >= MAX_CUSTOM_CARD_KINDS}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 font-bold text-slate-700 disabled:opacity-50">
+              <Plus aria-hidden className="size-4" /> إضافة نوع
+            </button>
+          </form>
+          <p className="font-semibold text-slate-600">الأنواع المخصصة ({kinds.length} من {MAX_CUSTOM_CARD_KINDS})</p>
+          {kinds.map(kind => {
+            const saved = savedKinds.some(item => item.id === kind.id);
+            const action = !saved ? 'إزالة' : kind.archived ? 'استعادة' : 'أرشفة';
+            const Icon = !saved ? Trash2 : kind.archived ? ArchiveRestore : Archive;
+            return <div key={kind.id} className="flex flex-wrap items-center gap-2">
+              <input aria-label={'اسم نوع المادة ' + kind.name} maxLength={60} value={kind.name}
+                className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-slate-800"
+                onChange={event => updateKinds(kinds.map(item => item.id === kind.id ? { ...item, name: event.target.value } : item))} />
+              {kind.archived && <span className="text-slate-600">مؤرشف</span>}
+              <button type="button" aria-label={action + ' ' + kind.name}
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-bold text-slate-700 hover:bg-slate-100"
+                onClick={() => updateKinds(saved
+                  ? kinds.map(item => item.id === kind.id ? { ...item, archived: !item.archived } : item)
+                  : kinds.filter(item => item.id !== kind.id))}>
+                <Icon className="size-4" aria-hidden /> {action}
+              </button>
+            </div>;
+          })}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!kindsDraft || !!newKindName.trim()}
+              onClick={() => void persistPatch({ cardKinds: kinds.map(kind => ({ ...kind, name: kind.name.trim() })) },
+                customCardKindsError(kinds), () => setKindsDraft(null), 'حُفظت أنواع الأخبار في التكليفات')}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3.5 font-bold text-white disabled:opacity-50">
+              <Save aria-hidden className="size-4" /> حفظ الأنواع
+            </button>
+            <SettingsDiscardButton disabled={saving || !(kindsDraft || newKindName)} label="إلغاء تغييرات الأنواع"
+              onDiscard={() => { updateKinds(null); setNewKindName(''); }} />
+          </div>
+        </fieldset>
+      )}
 
       {tab === 'categories' && (
         <div className="space-y-3">

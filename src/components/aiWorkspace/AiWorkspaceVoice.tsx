@@ -247,7 +247,8 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 				setStatus("تعذّر ضمان المعالجة على الجهاز؛ لم يبدأ استخدام الميكروفون.");
 				return;
 			}
-			recognition.interimResults = true;
+			// A field dispatch must never append both an interim hypothesis and its final text.
+			recognition.interimResults = !onDraftFieldBreaking;
 			recognition.continuous = false;
 			recognition.onresult = (event) => {
 				let next = "";
@@ -256,6 +257,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 					index < event.results.length;
 					index += 1
 				) {
+					if (onDraftFieldBreaking && event.results[index]?.isFinal === false) continue;
 					next += event.results[index]?.[0]?.transcript ?? "";
 				}
 				if (next)

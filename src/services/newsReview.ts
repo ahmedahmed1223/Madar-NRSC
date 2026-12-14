@@ -4,12 +4,16 @@ import { newId } from '../shared/ids';
 import { dmChannel } from '../shared/chat';
 import {
   claimDenial,
-  contentDenial,
+  canAssignDesk,
+  canReceiveDesk,
+  deskOpen,
   contentSignature,
   qualityPassDenial,
   canRequestBreaking,
-  type NewsBreakingRequest,
 } from '../shared/newsWorkflow';
+import { assignmentScope } from '../shared/assignmentScope';
+import { assignedWorkOnly } from '../shared/assignedWork';
+import { editorialDefaults, fieldBreakingLineError } from '../shared/editorialDefaults';
 import { MANUAL_SOURCE_ID, MANUAL_WIRE_PREFIX, manualWireError, toggleHandled } from '../shared/wires';
 import { dataStore } from './dataStore';
 import { apiService } from './api';
@@ -93,6 +97,7 @@ export function passQuality(newsId: string, note = '', user: User = apiService.g
 }
 
 export interface FieldBreakingInput {
+  id?: string;
   title: string;
   locationName: string;
   line: string;
@@ -110,17 +115,24 @@ export function sendFieldBreaking(input: FieldBreakingInput, user: User = apiSer
   const title = input.title.trim();
   const line = input.line.trim();
   if (title.length < 5) throw new Error('اكتب عنواناً للعاجل (5 أحرف على الأقل)');
-  if (!line) throw new Error('اكتب سطراً واحداً عمّا يحدث');
+  const issue = fieldBreakingLineError(line, editorialDefaults(apiService.getSettings(), user.stationId).fieldBreakingLineLimit);
+  if (issue) throw new Error(issue);
   const location = input.locationName.trim();
-  const content = `<p>${escapeHtml(location ? `${location} — ${line}` : line)}</p>`;
-  // The review gate needs a real body; a breaking line is short, so the editors complete it.
-  const body = contentDenial({ title, content }, 'UNDER_REVIEW') ? `${content}<p>${escapeHtml('[عاجل من الميدان: يُستكمل النص في الديسك]')}</p><p>${escapeHtml(`أرسله ${user.fullName} من ${location || 'الميدان'}.`)}</p>` : content;
-  const created = apiService.saveNews(
+  const previous = input.id && apiService.getNewsById(input.id);
+  if (previous) {
+    if (previous.breakingRequest?.byId === user.id && previous.title === title && previous.summary === line &&
+      previous.locationName === location && JSON.stringify(previous.mediaIds ?? []) === JSON.stringify(input.mediaIds)) return previous;
+    throw new Error('توجد نسخة مختلفة لهذه المحاولة. راجع الخبر المحفوظ قبل الإرسال مجددًا.');
+  }
+  const at = new Date().toISOString();
+  return apiService.saveNews(
     {
+      id: input.id,
       title,
       shortTitle: title.slice(0, 120),
       summary: line,
-      content: body,
+      content: '',
+      breakingRequest: { byId: user.id, byName: user.fullName, at },
       locationName: location,
       mediaIds: input.mediaIds,
       categoryId: input.categoryId,
@@ -128,31 +140,52 @@ export function sendFieldBreaking(input: FieldBreakingInput, user: User = apiSer
       priority: 'URGENT',
       status: 'UNDER_REVIEW',
       keywords: ['عاجل'],
-      eventDate: new Date().toISOString(),
+      eventDate: at,
     },
     user
   );
-  const at = new Date().toISOString();
-  const request: NewsBreakingRequest = { byId: user.id, byName: user.fullName, at };
-  const item = updateNews(created.id, (n) => ({
-    ...n,
-    breakingRequest: request,
-    workflowLogs: [...(n.workflowLogs || []), logEntry(n, user, 'BREAKING_REQUESTED', `عاجل من الميدان${location ? ` (${location})` : ''}`, at)],
-  }));
-  // Everyone who may put it on air hears at once.
-  for (const colleague of apiService.getUsers()) {
-    if (colleague.id === user.id || colleague.isActive === false) continue;
-    if (!RbacService.hasPermission(colleague, 'news.breaking_push')) continue;
-    apiService.addNotification({
-      userId: colleague.id,
-      title: `عاجل من الميدان: ${title.slice(0, 80)}`,
-      message: `${user.fullName}${location ? ` — ${location}` : ''}: ${line.slice(0, 160)}`,
-      type: 'SYSTEM',
-      category: 'news',
-      linkUrl: `/news/${item.id}`,
-    } as any);
-  }
-  return item;
+}
+
+export function fieldDeskMessage(newsId: string): string {
+  if (dataStore.hasPendingWrite('news', newsId)) return 'بانتظار تأكيد الخادم.';
+  const item = dataStore.confirmedRow('news', newsId)?.d as NewsItem | undefined;
+  if (item?.deskReceipt) return `أكّد المناوب الاستلام · ${item.deskReceipt.userName}`;
+  if (item?.deskAlertCount === 0) return 'لم يُرسل تنبيه للديسك لعدم وجود مستلم مؤهّل.';
+  if (item?.deskAlertCount) return deskOpen(item) ? 'أُرسل تنبيه للديسك. بانتظار تأكيد الاستلام.' : 'أُرسل تنبيه للديسك.';
+  return 'لم يتأكد إرسال تنبيه للديسك.';
+}
+
+export function deskCandidates(news: NewsItem): User[] {
+  const actor = apiService.getCurrentUser();
+  if (!canAssignDesk(can(actor), news)) return [];
+  const settings = apiService.getSettings();
+  const scope = assignmentScope(actor, settings);
+  return apiService.getUsers().filter(user => !scope.errorFor(user) && !assignedWorkOnly(can(user)) &&
+    can(user)('news.view') && (can(user)('news.edit_own') || can(user)('news.edit_any')) &&
+    (!news.stationId || can(user)('system.settings') || assignmentScope(user, settings).stations.has(news.stationId)) &&
+    RbacService.canOpenScreen(user, 'news'));
+}
+
+export function assignDeskEditor(newsId: string, editorId: string): NewsItem {
+  const actor = apiService.getCurrentUser();
+  return updateNews(newsId, item => {
+    const editor = deskCandidates(item).find(user => user.id === editorId);
+    if (!editor) throw new Error('المحرر غير متاح لهذا الخبر.');
+    if (editorId === item.deskAssignment?.userId) return item;
+    const at = new Date().toISOString();
+    return { ...item, deskAssignment: { userId: editor.id, userName: editor.fullName, at }, deskReceipt: undefined,
+      updatedAt: at, workflowLogs: [...(item.workflowLogs || []), logEntry(item, actor, 'DESK_ASSIGNED', `أُسند التحرير إلى ${editor.fullName}`, at)] };
+  });
+}
+
+export function acknowledgeDesk(newsId: string): NewsItem {
+  const actor = apiService.getCurrentUser();
+  return updateNews(newsId, item => {
+    if (!canReceiveDesk(can(actor), actor.id, item)) throw new Error('لم يعد هذا الخبر متاحًا للاستلام.');
+    const at = new Date().toISOString();
+    return { ...item, deskReceipt: { userId: actor.id, userName: actor.fullName, at }, updatedAt: at,
+      workflowLogs: [...(item.workflowLogs || []), logEntry(item, actor, 'DESK_RECEIVED', 'تأكيد استلام الخبر للتحرير', at)] };
+  });
 }
 
 /** Closes a breaking request (the editor decided: on air, or not). */
@@ -161,10 +194,6 @@ export function closeBreakingRequest(newsId: string): NewsItem {
     const { breakingRequest: _r, ...rest } = item;
     return { ...rest, updatedAt: new Date().toISOString() } as NewsItem;
   });
-}
-
-function escapeHtml(s: string) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // --- «المصادر»: the monitoring desk -------------------------------------------------------------
@@ -186,6 +215,7 @@ export function toggleWireHandled(wireId: string, user: User = apiService.getCur
 
 export interface ManualObservation {
   sourceName: string;
+  observedSourceId?: string | null;
   medium: NonNullable<WireItem['medium']>;
   publishedAt: string;
   title: string;
@@ -200,6 +230,7 @@ export function addManualObservation(input: ManualObservation, user: User = apiS
   const wire: WireItem = {
     id: `${MANUAL_WIRE_PREFIX}${newId('m').replace(/[^A-Za-z0-9_-]/g, '')}`,
     sourceId: MANUAL_SOURCE_ID,
+    observedSourceId: input.observedSourceId ?? null,
     sourceName: input.sourceName.trim().replace(/\s+/g, ' '),
     title: input.title.trim(),
     summary: input.summary.trim(),
@@ -212,7 +243,8 @@ export function addManualObservation(input: ManualObservation, user: User = apiS
     createdById: user.id,
     createdByName: user.fullName,
   };
-  const error = manualWireError(wire);
+  const source = wire.observedSourceId ? apiService.getSources().find(item => item.id === wire.observedSourceId) : undefined;
+  const error = manualWireError(wire, source);
   if (error) throw new Error(error);
   dataStore.set(WIRES_KEY, [wire, ...dataStore.get<WireItem[]>(WIRES_KEY, [])]);
   return wire;

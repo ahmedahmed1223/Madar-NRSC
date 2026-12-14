@@ -2,6 +2,7 @@ import React from 'react';
 import type { NewsStatus } from '../../types';
 import { toLocalInputValue } from '../../shared/dates';
 import { Modal } from '../common/Modal';
+import { NewsTimeHint } from '../news/NewsTimeHint';
 
 export interface StatusDialogCopy {
   title: string;
@@ -61,9 +62,11 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
         </p>
         {pendingStatus === 'SCHEDULED' && (
           <div>
-            <label htmlFor="schedule-at-input" className="block text-xs font-bold text-slate-700 mb-1">موعد النشر (بتوقيت جهازك)</label>
+            <label htmlFor="schedule-at-input" className="block text-xs font-bold text-slate-700 mb-1">موعد النشر</label>
             <input
               id="schedule-at-input"
+              aria-describedby="schedule-clock"
+              disabled={statusSubmitting}
               type="datetime-local"
               value={scheduleAt}
               min={toLocalInputValue()}
@@ -71,7 +74,8 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono"
               dir="ltr"
             />
-            <p className="text-2xs text-slate-500 mt-1">ينشر الخادم الخبر تلقائياً في هذا الموعد حتى لو لم يكن أحد متصلاً.</p>
+            <div id="schedule-clock"><NewsTimeHint value={scheduleAt} /></div>
+            <p className="text-xs text-slate-600 mt-1">بعد تأكيد الجدولة ينشر الخادم الخبر في هذا الموعد.</p>
           </div>
         )}
         <label htmlFor="status-transition-comment" className="block text-sm font-semibold text-slate-700">

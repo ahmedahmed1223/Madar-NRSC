@@ -20,6 +20,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../services/clipboard";
 import { notify } from "../../services/notify";
 import { QuickSuggestions } from "./QuickSuggestions";
+import { NextStep } from "./NextStep";
 import { ClaimReview } from "./ClaimReview";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
@@ -84,6 +85,7 @@ export interface AiWorkspaceDockProps {
 	onRetryHistory?: () => void;
 	freeMode?: boolean;
 	suggestionDomain?: "news" | "programmes";
+	proactive?: { screen: string; sources: number };
 	contextStrip?: React.ReactNode;
 	startPanel?: React.ReactNode;
 	composerOptions?: React.ReactNode;
@@ -162,6 +164,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		composerOptions,
 		freeMode,
 		suggestionDomain,
+		proactive,
 		contextStrip,
 		startPanel,
 		localVoice,
@@ -467,6 +470,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		);
 	};
 	const handleDockKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+		if (event.defaultPrevented) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			onHide();
@@ -476,6 +480,25 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			trapTab(event.nativeEvent, dockRef.current);
 		}
 	};
+	useEffect(() => {
+		if (!isModalDialog || isHidden || isBroadcastScreen) return;
+		// Changing the evidence scope removes the focused ranking control.
+		// Restore keyboard access if the browser returned focus to the body.
+		const recoverFocus = (event: KeyboardEvent) => {
+			const dock = dockRef.current;
+			if (!dock || event.defaultPrevented || event.target !== document.body) return;
+			if (document.querySelector('[aria-modal="true"]:not(.aiw-dock):not([hidden])')) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onHide();
+			} else if (event.key === "Tab") {
+				event.preventDefault();
+				closeButtonRef.current?.focus({ preventScroll: true });
+			}
+		};
+		document.addEventListener("keydown", recoverFocus);
+		return () => document.removeEventListener("keydown", recoverFocus);
+	}, [isModalDialog, isHidden, isBroadcastScreen, onHide]);
 	useEffect(() => {
 		if (temporary) return;
 		void list.loadDraft(selectedThreadId || null);
@@ -596,7 +619,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	};
 	const orderedMessages = useMemo(() => messages, [messages]);
 	const submit = () => {
-		if (!canDraft || !onSend || !composerDraft.trim() || sending) return;
+		if (!canDraft || !onSend || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
 		void onSend(composerDraft);
 	};
 	const copyOutput = async (text: string, trigger: HTMLButtonElement) => {
@@ -1119,7 +1142,16 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									مؤقتة · لن تُحفظ في سجل المحادثة
 								</span>
 							)}
-							{!composerDraft.trim() && !sending && (canDraft || !selectedThreadId) && (
+							{proactive && !sending && (canDraft || !selectedThreadId) && (
+                                <NextStep key={selectedThreadId ?? 'new'} disabled={list.loading}
+                                  context={{ ...proactive, domain: suggestionDomain, draft: composerDraft, answer: lastReply?.text }}
+                                  insert={text => {
+                                    if (!composerDraft.trim()) { void start(text); return; }
+                                    changeComposerDraft(composerDraft + "\n" + text);
+                                    dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft")?.focus();
+                                  }} />
+                            )}
+							{!proactive && !composerDraft.trim() && !sending && (canDraft || !selectedThreadId) && (
                                 <QuickSuggestions disabled={list.loading}
                                     starter={!freeMode && !lastReply ? context?.starter : undefined}
                                     area={freeMode ? "free" : lastReply ? "followUp" : suggestionDomain ?? "general"}
@@ -1141,7 +1173,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								id="aiw-draft"
 								value={composerDraft}
 								onChange={(event) => changeComposerDraft(event.target.value)}
-								placeholder="ما الذي تريد العمل عليه؟"
+								placeholder={freeMode ? "اسأل عن أي موضوع…" : "ما الذي تريد العمل عليه؟"}
+								onKeyDown={event => {
+									if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.repeat) return;
+									if (!event.ctrlKey && !event.metaKey && window.matchMedia('(pointer: coarse)').matches) return;
+									if (!freeMode && !proactive && !event.ctrlKey && !event.metaKey) return;
+									event.preventDefault();
+									event.currentTarget.form?.requestSubmit();
+								}}
 								rows={3}
 								maxLength={12_000}
 								disabled={!canDraft}

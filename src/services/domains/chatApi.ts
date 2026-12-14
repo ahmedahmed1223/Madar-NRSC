@@ -39,7 +39,7 @@ export function createChatApi(deps: ChatDeps) {
 		channel: ChatMessage["channel"],
 		text: string,
 		isUrgent = false,
-		extra: { attachments?: ChatAttachment[]; ref?: ChatRef; stickerId?: ChatSticker } = {},
+		extra: { attachments?: ChatAttachment[]; ref?: ChatRef; stickerId?: ChatSticker; replyToMessageId?: string } = {},
 	): string {
 		const me = deps.getCurrentUser();
 		const message = {
@@ -50,6 +50,7 @@ export function createChatApi(deps: ChatDeps) {
 			...(extra.attachments?.length ? { attachments: extra.attachments } : {}),
 			...(extra.ref ? { ref: extra.ref } : {}),
 			...(extra.stickerId ? { stickerId: extra.stickerId } : {}),
+			...(extra.replyToMessageId ? { replyToMessageId: extra.replyToMessageId } : {}),
 		};
 		const error = messageError(message);
 		if (error) throw new Error(error);

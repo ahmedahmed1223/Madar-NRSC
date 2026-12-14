@@ -53,6 +53,8 @@ test('knowledge keeps lexical search by default, scopes local ranking to its wor
     await dock.locator('select').filter({ has: page.locator('option[value="programmes"]') }).selectOption('programmes');
     await expect(panel.getByLabel('ابحث في الأدلة')).toHaveValue('');
     await expect(order).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dock).toBeHidden();
   } finally {
     try { await configure(original.d.moduleAccess); } finally { await close(); }
   }

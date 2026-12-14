@@ -1,11 +1,13 @@
 import { BulletinImportWizard } from '../components/bulletins/BulletinImportWizard';
-import { appLocale, zoneOptions } from '../shared/dateFormat';
+import { appLocale } from '../shared/dateFormat';
 import { ManagerWorkQueue, type WorkspaceDestination } from '../components/bulletins/ManagerWorkQueue';
 import { confirmDialog } from '../services/dialogs';
 import { BulletinWorkspaceTabs } from '../components/bulletins/BulletinWorkspaceTabs';
 import { navigateTo } from '../services/uiEvents';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { confirmSaved } from '../services/confirmSave';
+import { saveConfirmedBulletinFormat } from '../services/bulletinFormatSave';
+import { newId } from '../shared/ids';
 import { notify } from '../services/notify';
 import React, { useEffect, useState } from 'react';
 import { CollectionPager } from '../components/common/CollectionPager';
@@ -19,10 +21,10 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { FormPage } from '../components/common/FormPage';
 import { moveInArray, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
-import { addDaysIso, localDateString } from '../shared/dates';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { matchesQuery } from '../shared/search';
 import { assignedWorkOnly } from '../shared/assignedWork';
-import { timingDelta } from '../shared/bulletinReadiness';
+import { stationClock, timingDelta } from '../shared/bulletinReadiness';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { departmentIdOf } from '../shared/departments';
 import {
@@ -51,13 +53,32 @@ const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأر
 
 const addDays = addDaysIso;
 
-const dayLabel = (date: string) => {
-  const today = localDateString();
+function useBroadcastDay(zone: string) {
+  const [today, setToday] = useState(() => stationClock(zone).date);
+  useEffect(() => {
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setToday(stationClock(zone, now).date);
+      timer = window.setTimeout(refresh, 60_000 - now.getTime() % 60_000);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [zone]);
+  return today;
+}
+
+const dayLabel = (date: string, today: string) => {
   if (date === today) return 'اليوم';
   if (date === addDays(today, 1)) return 'غداً';
   if (date === addDays(today, -1)) return 'أمس';
   const [y, m, d] = date.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(appLocale(), { ...zoneOptions(), weekday: 'long', day: 'numeric', month: 'long' });
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(appLocale(), { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
 };
 
 interface NewForm {
@@ -89,9 +110,16 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const canImport = RbacService.hasPermission(currentUser, 'bulletins.import_excel') &&
     !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
   const [tab, setTab] = useState<'DAY' | 'FORMATS' | 'WORK'>('DAY');
-  const [date, setDate] = useState(localDateString());
+  const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
+  const today = useBroadcastDay(zone);
+  const [selectedDate, setSelectedDate] = useState<string>();
+  const date = selectedDate ?? today;
+  const setDate = (value: string) => setSelectedDate(value === today ? undefined : value);
   const [form, setForm] = useState<NewForm | null>(null);
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
+  const formatAttempt = React.useRef({ id: '', version: 0 });
+  const [savingFormat, setSavingFormat] = useState(false);
+  const [formatIssue, setFormatIssue] = useState('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<BulletinStatus | ''>('');
@@ -190,10 +218,10 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
     }
   };
 
-  const createScheduled = (f: BulletinFormat) => {
+  const createScheduled = async (f: BulletinFormat) => {
     try {
-      apiService.createBulletinFromFormat(f.id, date, { scheduled: true });
-      flash(true, `أُنشئت «${f.name}» (${f.startTime})`);
+      const b = apiService.createBulletinFromFormat(f.id, date, { scheduled: true });
+      await confirmSaved('bulletins', b.id, `أُنشئت «${f.name}» (${f.startTime})`);
     } catch (err: any) {
       flash(false, err?.message || 'تعذر إنشاء النشرة');
     }
@@ -216,29 +244,39 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   };
 
   // --- Formats ---------------------------------------------------------------
-  const editFormat = (f?: BulletinFormat) =>
+  const editFormat = (f?: BulletinFormat) => {
+    setFormatIssue('');
+    formatAttempt.current = f
+      ? { id: f.id, version: dataStore.confirmedRow('bulletinFormats', f.id)?.v ?? -1 }
+      : { id: newId('fmt'), version: 0 };
     setFormatDraft(
       f
         ? { ...f, minutes: String(Math.round(f.plannedSeconds / 60)), anchorsText: (f.anchors || []).join('، ') }
         : { id: '', name: '', kind: 'MAIN', startTime: '20:00', minutes: '30', days: [], autoCreate: false, anchorsText: '', stories: [{ slug: 'العناوين', type: 'HEADLINES' }] }
     );
 
-  const saveFormat = (e: React.FormEvent) => {
+  };
+
+  const saveFormat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formatDraft) return;
+    if (!formatDraft || savingFormat) return;
+    setSavingFormat(true);
+    setFormatIssue('');
     const { minutes, anchorsText, ...rest } = formatDraft;
     try {
-      apiService.saveBulletinFormat({
+      await saveConfirmedBulletinFormat({
         ...rest,
-        id: rest.id || undefined,
+        id: formatAttempt.current.id,
         plannedSeconds: Math.round(Number(minutes) * 60),
         anchors: anchorsText.split(/[،,]/).map((x) => x.trim()).filter(Boolean),
         stories: rest.stories.filter((s) => s.slug.trim()),
-      });
+      }, formatAttempt.current.version);
       setFormatDraft(null);
       flash(true, 'حُفظ القالب');
     } catch (err: any) {
-      flash(false, err?.message || 'تعذر حفظ القالب');
+      setFormatIssue(err?.message || 'تعذر حفظ القالب');
+    } finally {
+      setSavingFormat(false);
     }
   };
 
@@ -322,14 +360,14 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50">
                   <ChevronRight className="w-4 h-4" />
                 </button>
-                <span aria-live="polite" className="text-sm font-bold text-slate-800 text-center sm:min-w-32">{dayLabel(date)}</span>
+                <span aria-live="polite" className="text-sm font-bold text-slate-800 text-center sm:min-w-32">{dayLabel(date, today)}</span>
                 <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50">
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <div className="col-span-full flex flex-wrap items-center gap-2">
                   <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="flex-1 min-w-0 min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
-                  {date !== localDateString() && (
-                    <button type="button" onClick={() => setDate(localDateString())} className="min-h-11 sm:min-h-9 px-2 text-sm font-semibold text-blue-700 hover:underline">
+                  {date !== today && (
+                    <button type="button" onClick={() => setDate(today)} className="min-h-11 sm:min-h-9 px-2 text-sm font-semibold text-blue-700 hover:underline">
                       العودة لليوم
                     </button>
                   )}
@@ -361,15 +399,15 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                   <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
                     <ChevronRight className="w-4 h-4" />
                   </button>
-                  <span aria-live="polite" className="min-w-0 text-xs sm:text-sm font-bold text-slate-900 text-center px-1 wrap-anywhere">{dayLabel(date)}</span>
+                  <span aria-live="polite" className="min-w-0 text-xs sm:text-sm font-bold text-slate-900 text-center px-1 wrap-anywhere">{dayLabel(date, today)}</span>
                   <button type="button" onClick={() => setDate(addDays(date, 1))} aria-label="اليوم التالي" className="min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                 </div>
                 <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)}
                   className="min-h-11 lg:pointer-fine:min-h-10 min-w-0 max-w-full max-sm:grow px-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold bg-slate-50/70 text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
-                {date !== localDateString() && (
-                  <button type="button" onClick={() => setDate(localDateString())}
+                {date !== today && (
+                  <button type="button" onClick={() => setDate(today)}
                     className="min-h-11 sm:min-h-10 px-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs font-bold text-blue-700 hover:bg-blue-100 whitespace-nowrap">
                     العودة لليوم
                   </button>
@@ -396,7 +434,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               </div>
             </div>
           )}
-          {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات {dayLabel(date)}…</p>}
+          {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات {dayLabel(date, today)}…</p>}
           {dayFailed && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3">
             <p role="status" className="text-sm text-amber-900">تعذّر تحديث نشرات التاريخ المحدد. تظهر البيانات المتاحة على الجهاز.</p>
             <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-white"
@@ -427,7 +465,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               : 'rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600 shadow-2xs'}>
               {dayFiltered
                 ? (hasMoreForDate ? 'لا نتائج مطابقة ضمن النشرات المحمّلة. حمّل المزيد أو عدّل التصفية.' : 'لا نشرات تطابق البحث والحالة المحددة.')
-                : `لا نشرات في ${dayLabel(date)}.${canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}`}
+                : `لا نشرات في ${dayLabel(date, today)}.${canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}`}
             </div>
           )) : (
             <div aria-label="نتائج النشرات" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -714,9 +752,10 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
       </FormPage>
 
       {/* Format editor */}
-      <FormPage isOpen={!!formatDraft} onClose={() => setFormatDraft(null)} title={formatDraft?.id ? 'تعديل القالب' : 'قالب نشرة جديد'} maxWidth="3xl">
+      <FormPage isOpen={!!formatDraft} closeDisabled={savingFormat} onClose={() => setFormatDraft(null)} title={formatDraft?.id ? 'تعديل القالب' : 'قالب نشرة جديد'} maxWidth="3xl">
         {formatDraft && (
-          <form onSubmit={saveFormat} className="space-y-4">
+          <form onSubmit={saveFormat} aria-busy={savingFormat}>
+            <fieldset disabled={savingFormat} className="min-w-0 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <label className="sm:col-span-2 block text-xs font-bold text-slate-700">
                 اسم القالب *
@@ -762,6 +801,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
             <ApprovalChainEditor value={formatDraft.approvalSteps} onChange={(approvalSteps) => setFormatDraft({ ...formatDraft, approvalSteps })} editorName={formatDraft.editorName} />
             <fieldset className="p-3 rounded-xl border border-slate-200 space-y-2">
               <legend className="px-1 text-xs font-bold text-slate-700">الجدولة (اختيارية)</legend>
+              <p className="mb-2 text-xs text-slate-600">أيام البث ومواعيده بتوقيت المحطة <bdi>{zone}</bdi></p>
               <div className="flex flex-wrap gap-1.5">
                 {DAY_NAMES.map((d, i) => {
                   const on = formatDraft.days.includes(i);
@@ -833,14 +873,16 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 + قصة
               </button>
             </fieldset>
+            {formatIssue && <p role="alert" className="text-sm font-bold text-rose-700 dark:text-rose-300">{formatIssue}</p>}
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button type="button" onClick={() => setFormatDraft(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
                 إلغاء
               </button>
               <button type="submit" className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl">
-                حفظ القالب
+                {savingFormat ? 'بانتظار تأكيد الحفظ…' : 'حفظ القالب'}
               </button>
             </div>
+            </fieldset>
           </form>
         )}
       </FormPage>

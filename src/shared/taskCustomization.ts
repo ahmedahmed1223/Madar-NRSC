@@ -121,6 +121,7 @@ export interface CustomCardKindDef {
   id: string;
   name: string;
   track?: WorkflowTrack;
+  archived?: boolean;
 }
 
 export const MAX_TASK_CATEGORIES = 40;
@@ -133,16 +134,16 @@ const SAFE_ID = /^[a-zA-Z0-9_-]{1,40}$/;
 const ITEM_ID = /^[a-zA-Z0-9_.:-]{1,128}$/;
 const HTTP_URL = /^https?:\/\/\S+$/i;
 
-const BUILTIN_CARD_KIND_IDS = new Set([
-  'NEWS',
-  'BRIEF',
-  'REPORT',
-  'BULLETIN',
-  'PROGRAM',
-  'INTERVIEW',
-  'OPERATIONS',
-  'OTHER',
-]);
+export const CARD_KINDS = [
+  { id: 'NEWS', name: 'خبر' },
+  { id: 'BRIEF', name: 'موجز' },
+  { id: 'REPORT', name: 'تقرير' },
+  { id: 'BULLETIN', name: 'نشرة' },
+  { id: 'PROGRAM', name: 'برنامج' },
+  { id: 'INTERVIEW', name: 'مقابلة' },
+  { id: 'OPERATIONS', name: 'عمل تشغيلي / إداري' },
+  { id: 'OTHER', name: 'مادة أخرى' },
+] as const;
 
 export function taskCategoriesOf(
   settings: { taskCategories?: TaskCategoryDef[] } | null | undefined,
@@ -317,11 +318,11 @@ export function customCardKindsError(value: unknown): string | null {
     return `الحد الأقصى لأنواع المواد المخصصة ${MAX_CUSTOM_CARD_KINDS}`;
   }
   const ids = new Set<string>();
-  const names = new Set<string>();
+  const names = new Set<string>(CARD_KINDS.map(kind => kind.name));
   for (const item of value) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return 'نوع المادة المخصص غير صالح';
     const kind = item as Partial<CustomCardKindDef>;
-    if (typeof kind.id !== 'string' || !SAFE_ID.test(kind.id) || BUILTIN_CARD_KIND_IDS.has(kind.id)) {
+    if (typeof kind.id !== 'string' || !SAFE_ID.test(kind.id) || kind.id === 'ALL' || CARD_KINDS.some(k => k.id === kind.id)) {
       return 'معرّف نوع المادة المخصص غير صالح أو محجوز';
     }
     if (typeof kind.name !== 'string' || !kind.name.trim() || kind.name.length > 60) {
@@ -330,6 +331,7 @@ export function customCardKindsError(value: unknown): string | null {
     if (kind.track !== undefined && !(WORKFLOW_TRACKS as readonly string[]).includes(kind.track)) {
       return 'مسار نوع المادة المخصص غير صالح';
     }
+    if (kind.archived !== undefined && typeof kind.archived !== 'boolean') return 'حالة أرشفة نوع المادة غير صالحة';
     const normalizedName = kind.name.trim().toLocaleLowerCase();
     if (ids.has(kind.id) || names.has(normalizedName)) return 'اسم نوع المادة المخصص أو معرّفه مكرر';
     ids.add(kind.id);

@@ -1,11 +1,10 @@
 import { isAssistantBlocked } from './shared/assistantSurfaces';
-import { editorialDefaults } from './shared/editorialDefaults';
+import { breakingPeriod, newsTimeLabel } from './services/newsTime';
 import { rememberRecent } from './services/recentItems';
 import { currentRecentTitle } from './services/recentRecordAccess';
 import { recentRefForScreen } from './shared/commandPalette';
 import { useLiveData } from './hooks/useLiveData';
 import { useChatPresenceHeartbeat } from './hooks/useChatPresence';
-import { AnnouncementAlertHost } from './components/announcements/AnnouncementAlertHost';
 import { useCollection } from './hooks/useCollection';
 import { appLocale, zoneOptions } from './shared/dateFormat';
 import { confirmSaved } from './services/confirmSave';
@@ -85,6 +84,7 @@ import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import type { MediaProjectDraftSession } from './views/MediaProjectsView';
+import { AssistantEntryContext } from './components/aiWorkspace/AssistantEntry';
 const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceHost'));
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
@@ -164,6 +164,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [workspaceOpenRequest, requestAssistant] = useState<string>();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [tickerSettings, setTickerSettings] = useState(false);
   // Shared across all workstations and enforced by the server.
   const [isLiveLockActive, setIsLiveLockActive] = useState(() => apiService.getBroadcastState().liveLock);
 
@@ -217,6 +218,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const stories = useCollection(['stories', 'categories'], () => apiService.getStories());
   const newsList = useCollection(['news', 'categories', 'sources'], () => apiService.getNews());
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
+  const [reviewStage, setReviewStage] = useState<'ALL' | 'MINE' | 'QUALITY' | 'DECISION'>('ALL');
   const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires' | 'monitor-room'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
   const [workspaceDraftId, setWorkspaceDraftId] = useState<string>();
@@ -363,7 +365,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
 
   // Breaking news ticker items
-  // Only published, non-expired breaking stories go on air.
+  // This is Madar's internal strip. It does not confirm playout by the CG bridge.
   const breakingNewsItems = newsList
     .filter((n) => isBreakingLive(n))
     .map((n) => ({
@@ -428,11 +430,22 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string): Promise<boolean> => {
+  const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string): Promise<boolean | 'queued'> => {
     try {
+      const session = authClient.getSession();
       apiService.updateNewsStatus(newsId, toStatus, currentUser, comment, { scheduledDate });
-      if (await queuedOffline(newsId)) return false;
-      return await confirmSaved('news', newsId, `أصبحت حالة الخبر: ${NEWS_STATUS_LABELS[toStatus] || toStatus}`);
+      const outcome = await dataStore.awaitWrite('news', newsId);
+      if (!session || session !== authClient.getSession()) return false;
+      if (outcome.ok) {
+        addToast({ type: 'success', title: 'أكّد الخادم القرار', message: NEWS_STATUS_LABELS[toStatus] || toStatus });
+        return true;
+      }
+      if (outcome.pending || outcome.queued) {
+        addToast({ type: 'warning', title: 'القرار بانتظار تأكيد الخادم', message: outcome.queued
+          ? 'حُفظ على هذا الجهاز وسيُرسل عند عودة الاتصال.' : 'لا حاجة إلى إعادة إرسال القرار.' });
+        return 'queued';
+      }
+      return false;
     } catch (err: any) {
       addToast({
         type: 'error',
@@ -477,6 +490,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           if (!session || authClient.getSession() !== session) throw new Error('انتهت الجلسة قبل نقل الخبر.');
           await apiService.deleteNews(id, currentUser);
         } else {
+          if (action === 'APPROVE' && apiService.getNewsById(id)?.status !== 'UNDER_REVIEW') {
+            throw new Error('الاعتماد الجماعي للأخبار قيد المراجعة فقط.');
+          }
           apiService.updateNewsStatus(id, target[action], currentUser, comment[action]);
           const outcome = await dataStore.awaitWrite('news', id);
           if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم تنفيذ الإجراء');
@@ -699,14 +715,20 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setActiveNav('news-editor');
   };
 
-  const handleToggleBreaking = (item: NewsItem) => {
+  const handleToggleBreaking = async (item: NewsItem) => {
     try {
+      if (dataStore.hasPendingWrite('news', item.id)) {
+        addToast({ type: 'warning', title: 'شريط العاجل', message: 'انتظر تأكيد التعديل السابق على الخبر.' });
+        return;
+      }
+      const session = authClient.getSession();
       const on = !isBreakingLive(item);
-      apiService.setBreaking(item.id, on);
+      const updated = apiService.setBreaking(item.id, on);
+      if (!await confirmSaved('news', item.id) || session !== authClient.getSession()) return;
       addToast(
         on
-          ? { type: 'warning', title: 'خبر عاجل على الهواء', message: `«${item.title.slice(0, 40)}» على شريط العاجل لمدة ${editorialDefaults(apiService.getSettings(), item.stationId ?? currentUser.stationId).breakingDurationHours} ساعات` }
-          : { type: 'info', title: 'أُوقف الخبر العاجل', message: 'أُزيل الخبر من شريط العاجل' }
+          ? { type: 'success', title: 'أُضيف العاجل إلى شريط مدار', message: `${breakingPeriod(updated, currentUser.stationId)} · ينتهي ${newsTimeLabel(updated.breakingUntil)}` }
+          : { type: 'info', title: 'شريط مدار', message: 'أُزيل الخبر من شريط العاجل' }
       );
     } catch (err: any) {
       addToast({ type: 'error', title: 'شريط العاجل', message: err.message });
@@ -917,8 +939,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const editorNewsItem = selectedNewsItem && workspaceScope && selectedNewsScope.current === workspaceScope
     ? apiService.getNewsById(selectedNewsItem.id) ?? null : null;
   const editorRecordAllowed = !selectedNewsItem || !!editorNewsItem;
-  const reviewIndex = reviewQueueIds.indexOf(editorNewsItem?.id || '');
-  const nextReviewId = [...reviewQueueIds.slice(reviewIndex + 1), ...reviewQueueIds.slice(0, Math.max(0, reviewIndex))].find(id => id !== editorNewsItem?.id && newsList.some(n => n.id === id && n.status === 'UNDER_REVIEW'));
 
   // Resolve current active episode and active program
   // Never fall back to another record: if the open one was deleted, say so instead of editing a different one.
@@ -1258,7 +1278,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       onDeleteNews={handleDeleteNews}
       onUpdateStatus={handleUpdateNewsStatus}
       onBulkAction={handleBulkAction}
-      onReviewNews={(id, queue) => { setReviewQueueIds(queue); handleEditNewsClick(id, true); }}
+      onReviewNews={(id, queue, stage) => { setReviewStage(stage); setReviewQueueIds(queue); handleEditNewsClick(id, true); }}
       onToggleBreaking={handleToggleBreaking}
       initialTab={initialTab}
       key={initialTab}
@@ -1281,11 +1301,16 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       {/* Network Connectivity & Offline Resilience Banner */}
       <NetworkStatusBanner />
 
-      {/* Breaking News Ticker (Topmost) */}
-      {/* Shown only when there is real breaking news */}
-      {breakingNewsItems.length > 0 && (
-        <BreakingNewsTicker items={breakingNewsItems} onOpenNews={(newsId) => newsId && handleEditNewsClick(newsId)} />
-      )}
+      <BreakingNewsTicker key={workspaceScope || currentUser.id} account={currentUser}
+        database={draftDatabase} items={breakingNewsItems} wires={wires} sources={sources}
+        hidden={isAssistantBlocked(activeNav) || activeNav === 'breaking' || isLiveLockActive}
+        onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)}
+        readingDetail={activeNav === 'announcements' && !!focusId}
+        onOpen={openLink} settingsOpen={tickerSettings} setSettingsOpen={setTickerSettings}
+        onManageSources={() => {
+          openLink('/settings');
+          setSettingsTarget({ section: 'sources' });
+        }} />
 
       <div className="app-body flex flex-1 overflow-hidden relative">
         {/* Main Application Sidebar */}
@@ -1309,6 +1334,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           {/* Topbar */}
           <Topbar
             currentUser={currentUser}
+            onTickerSettings={() => setTickerSettings(true)}
             activeScreen={activeNav}
             onLogout={onLogout}
             onChangePassword={onChangePassword}
@@ -1347,6 +1373,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               تحذير تخزين: {storageWarning}
             </div>
           )}
+          <AssistantEntryContext.Provider value={assistantAvailable && !isAssistantBlocked(activeNav) ? requestAssistant : null}>
           <main id="app-main" tabIndex={-1} data-layout={workspaceLayoutFor(activeNav, Boolean(activeBulletinId))}
             style={workspaceStyle}
             className="workspace-content flex-1 w-full mx-auto pb-12">
@@ -1579,7 +1606,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   if (workspaceDraftId) forgetWorkspaceDraft(workspaceDraftId);
                   if (editorOwnerRef.current === editorOwner) setActiveNav(newsReturnDesk);
                 }}
-                nextReviewId={nextReviewId}
+                reviewStage={reviewStage}
                 reviewing={reviewQueueIds.includes(editorNewsItem?.id || '')}
                 onNextReview={id => handleEditNewsClick(id, true)}
                 reviewQueue={reviewQueueIds}
@@ -1885,6 +1912,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             </Suspense>
             </ViewErrorBoundary>
           </main>
+          </AssistantEntryContext.Provider>
           <div id="form-page-root"
             style={workspaceStyle}
             className="workspace-content mx-auto flex-1 pb-12 w-full empty:hidden" />
@@ -1904,6 +1932,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
       <TourHost currentUser={currentUser} />
       {workspaceScope && draftDatabase && assistantAvailable && (
+        <div hidden={isMobileSidebarOpen} inert={isMobileSidebarOpen || undefined} className={isMobileSidebarOpen ? 'hidden' : 'contents'}>
         <Suspense fallback={null}>
           <AiWorkspaceHost openRequest={workspaceOpenRequest} onOpenHandled={requestAssistant} key={workspaceScope} userId={currentUser.id} entryScope={workspaceScope} databaseId={draftDatabase}
             screen={activeNav} onNavigate={openLink}
@@ -1931,6 +1960,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               (RbacService.canOpenScreen(currentUser, 'programmes-preparation') && RbacService.hasPermission(currentUser, 'programs.manage'))}
             canOpenArchive={RbacService.canOpenScreen(currentUser, 'media-archive')} />
         </Suspense>
+        </div>
       )}
       {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} toolbarSlot={notesToolbarSlot} />}
       {setupOpen && RbacService.hasPermission(currentUser, 'system.settings') && (
@@ -1975,8 +2005,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       {/* Global Newsroom Intercom & Audio Production Drawer */}
       {RbacService.canOpenScreen(currentUser, 'messages') && <NewsroomIntercomDrawer currentUser={currentUser} />}
       <CueAlertOverlay currentUser={currentUser} />
-      <AnnouncementAlertHost currentUser={currentUser} onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)}
-        readingDetail={activeNav === 'announcements' && !!focusId} />
     </div>
   );
 }

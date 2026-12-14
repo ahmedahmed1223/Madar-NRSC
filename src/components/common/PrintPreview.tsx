@@ -24,7 +24,8 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
     printAttempt.current?.abort();
     printAttempt.current = null;
   }, [preview]);
-  const [ready, setReady] = useState(false);
+  const [loaded, setLoaded] = useState<PrintablePreview | null>(null);
+  const ready = loaded?.html === preview.html;
   const [error, setError] = useState('');
   const [enlarged, setEnlarged] = useState(false);
   const [available, setAvailable] = useState(0);
@@ -49,6 +50,7 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
     }
     try {
       setError('');
+      target.focus();
       target.print();
     } catch {
       setError('تعذّر فتح نافذة الطباعة في هذا المتصفح. أعد المحاولة.');
@@ -68,7 +70,7 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
   useEffect(() => {
     const doc = frame.current?.contentDocument;
     const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.code === 'KeyP') {
+      if ((event.ctrlKey || event.metaKey) && (event.code === 'KeyP' || event.key.toLowerCase() === 'p')) {
         event.preventDefault();
         void print();
       }
@@ -97,6 +99,7 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
         </button>}
         <span className="ms-auto text-xs text-slate-600">A4 · {preview.landscape ? 'أفقي' : 'عمودي'}</span>
       </div>
+      {!ready && !error && <p role="status" className="mb-2 text-sm text-slate-700">جارٍ إعداد المستند للطباعة…</p>}
       {error && <p role="alert" className="mb-2 text-sm text-rose-700">{error}</p>}
       <p className="mb-2 text-xs text-slate-600">{preview.pdf ? 'اختر «حفظ بتنسيق PDF» في نافذة الطباعة لمراجعة الصفحات وحفظ الملف.' : 'يمكنك مراجعة فواصل الصفحات وتحديد الطابعة في الخطوة التالية.'}</p>
       <div ref={viewport} className="h-[min(55dvh,42rem)] overflow-auto rounded-lg border border-slate-300 bg-slate-100" aria-label="ورقة المعاينة">
@@ -104,9 +107,15 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
           <iframe ref={frame} tabIndex={0} title={`معاينة المستند — ${preview.title}`} sandbox="allow-same-origin allow-modals" srcDoc={preview.html}
             onLoad={async event => {
               const doc = event.currentTarget.contentDocument;
-              if (!doc) return;
-              await doc.fonts.ready;
-              if (doc === frame.current?.contentDocument) setReady(true);
+              if (!doc?.body.childElementCount) {
+                setError('تعذّر تحميل مستند الطباعة. أغلق المعاينة وافتحها مجددًا.');
+                return;
+              }
+              await doc.fonts?.ready;
+              if (doc === frame.current?.contentDocument) {
+                setError('');
+                setLoaded(preview);
+              }
             }}
             className="absolute start-0 top-0 origin-top-right border-0"
             style={{ width: paperWidth, height: `${100 / scale}%`, transform: `scale(${scale})` }} />

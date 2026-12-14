@@ -15,6 +15,8 @@ import { ENTITY_ID_PATTERN, type EntityRow } from '../../shared/collections';
 import { BulletinGuestFields } from './BulletinGuestFields';
 import { StoryMediaReview } from './StoryMediaReview';
 import { StoryHistory } from './StoryHistory';
+import { StoryFlagSelect } from './StoryFlagSelect';
+import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
 import { mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
 import { dataStore } from '../../services/dataStore';
 import { ReviewThreads } from '../editor/ReviewThreads';
@@ -27,6 +29,7 @@ import { ProductionNameField } from '../common/ProductionNameField';
 import { RbacService } from '../../services/rbacService';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { FormPage } from '../common/FormPage';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { MediaPicker } from '../media/MediaPicker';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import {
@@ -37,7 +40,6 @@ import {
   bulletinStoryChoices,
   bulletinStoryOptionLabel,
   bulletinStoryPresentation,
-  GraphicKind,
   isApprover,
   mmss,
   nextApprovalStep,
@@ -45,6 +47,7 @@ import {
   rankBetween,
   StoryGraphic,
   storyStatusName,
+  storyStatusOptions,
   storyTiming,
   StoryType,
   approvalProgress,
@@ -120,6 +123,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [slug, setSlug] = useState('');
   const [type, setType] = useState<StoryType>('READER');
   const [storyKindId, setStoryKindId] = useState<string>();
+  const [editorialFlagId, setEditorialFlagId] = useState<string>();
   const [customFieldValues, setCustomFieldValues] = useState<StoryFieldValues>({});
   const [remoteGuest, setRemoteGuest] = useState<BulletinRemoteGuest>();
   const [anchorName, setAnchorName] = useState('');
@@ -161,6 +165,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setSlug(value.slug || '');
     setType(value.type || 'READER');
     setStoryKindId(value.storyKindId);
+    setEditorialFlagId(value.editorialFlagId);
     setCustomFieldValues(value.customFieldValues ?? {});
     setRemoteGuest(value.remoteGuest);
     setAnchorName(value.anchorName || '');
@@ -187,6 +192,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   }, [story?.id, isOpen]);
 
   const editorialSettings = apiService.getSettings();
+  const graphicKinds = bulletinGraphicKindsOf(editorialSettings);
   const fieldType = storyKindId || type;
   const customFields = editorialSettings.bulletinStoryFields?.[fieldType] ?? [];
   const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
@@ -196,6 +202,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
   const newsChanged = !!news && !!newsStamp && news.updatedAt > newsStamp;
   const status = savedStory?.status || 'DRAFT';
+  const statusOptions = storyStatusOptions(savedStory || {}, bulletin, actor, !canEdit);
+  const canSend = status === 'DRAFT' && statusOptions.some(option => option.id === 'READY');
+  const canReturn = status !== 'DRAFT' && statusOptions.some(option => option.id === 'DRAFT');
 
   const payload = (id?: string): Partial<BulletinStory> & { bulletinId: string } => ({
     id,
@@ -206,6 +215,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     slug: slug.trim(),
     type,
     storyKindId,
+    editorialFlagId,
     ...(Object.keys(customFieldValues).length ? { customFieldValues } : {}),
     remoteGuest: type === 'LIVE' || type === 'PHONE' ? remoteGuest : undefined,
     anchorName: anchorName.trim() || undefined,
@@ -218,9 +228,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, storyKindId, customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
+      if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
       if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
@@ -330,6 +341,23 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setComparison({ script: anchorCopyFromNews(news), stamp: news.updatedAt });
   };
 
+  const changeStatus = async (next: BulletinStory['status']) => {
+    if (saving || next === status || !statusOptions.some(item => item.id === next)) return;
+    if (next === 'DRAFT' && approver) {
+      const note = await promptDialog({ title: 'إعادة القصة للتعديل', message: 'ستعود «' + slug + '» إلى المسودة مع تغييراتك الحالية.',
+        label: 'ملاحظة للكاتب (اختيارية)', multiline: true, defaultValue: returnNote, confirmLabel: 'تأكيد الإعادة' });
+      if (note === null) return;
+      setReturnNote(note);
+      await save('DRAFT', { returnNote: note.trim() || undefined });
+      return;
+    }
+    const label = next === 'APPROVED' && progress && progress.total - progress.done > 1
+      ? 'تسجيل اعتمادي لخطوة ' + progress.nextName : 'تغيير الحالة إلى «' + storyStatusName(next) + '»';
+    if (await confirmDialog({ title: label, message: 'ستُحفظ تعديلاتك الحالية على القصة مع تغيير الحالة.', confirmLabel: 'حفظ وتأكيد' })) {
+      await save(next);
+    }
+  };
+
   const setGraphic = (i: number, patch: Partial<StoryGraphic>) => setGraphics(graphics.map((g, j) => (j === i ? { ...g, ...patch } : g)));
 
   const sendGraphics = async () => {
@@ -415,7 +443,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               save();
             } else if (e.key === 'Enter') {
               e.preventDefault();
-              save(canEdit && status === 'DRAFT' && script.trim() ? 'READY' : undefined);
+              save(canSend && script.trim() ? 'READY' : undefined);
             }
           }}
           aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter"
@@ -431,15 +459,20 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               <Lock className="w-4 h-4" /> القصة قيد التحرير الآن لدى {lock.holder.userName}؛ يمكنك القراءة فقط.
             </p>
           )}
-          {!isNew && (
             <div className="flex flex-wrap items-center gap-2 text-2xs">
-              <span className={`font-bold px-2 py-0.5 rounded-full ${STATUS_TONE[status]}`}>{storyStatusName(status)}</span>
+              <label className="inline-flex min-w-0 items-center gap-2 text-xs font-semibold">حالة القصة
+                <select value={status} disabled={statusOptions.length < 2}
+                  onChange={event => void changeStatus(event.target.value as BulletinStory['status'])}
+                  className={`min-h-11 min-w-0 rounded-lg px-2 font-bold ${STATUS_TONE[status]}`}>
+                  {statusOptions.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                </select>
+              </label>
+              <StoryFlagSelect value={editorialFlagId} onChange={setEditorialFlagId} disabled={!canEdit || !!savedStory?.killed} label="الحالة التحريرية" />
               {savedStory?.writerName && <span className="text-slate-500">كتبها: {savedStory.writerName}</span>}
               {savedStory?.approvedByName && <span className="text-emerald-700">اعتمدها: {savedStory.approvedByName}</span>}
               {status === 'APPROVED' && !approver && canEdit && <span className="text-amber-700 font-bold">أي تعديل على النص سيعيدها للاعتماد</span>}
-              <button type="button" onClick={() => setHistoryOpen(true)} className="rounded-lg border border-slate-300 px-2 text-sm font-semibold">سجل النسخ</button>
+              {!isNew && <button type="button" onClick={() => setHistoryOpen(true)} className="rounded-lg border border-slate-300 px-2 text-sm font-semibold">سجل النسخ</button>}
             </div>
-          )}
 
           {latest?.d && <section aria-label="أحدث نسخة محفوظة" className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
             <p className="font-semibold">النسخة المحفوظة الآن ({latest.v}) · {latest.d.slug}</p>
@@ -535,6 +568,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
           {meta.read && (
             <div className="space-y-1">
+            {canAssist && <AssistantEntry />}
             {canAssist && <button type="button" className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-bold text-blue-800 hover:border-blue-500"
               aria-expanded={showAssistant} onClick={() => setAssistantOpen(open => !open)}>
               <Sparkles aria-hidden size={16} />{showAssistant ? 'إغلاق مساعد النص' : 'مساعد نص المذيع'}
@@ -610,19 +644,21 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             <legend className="px-1 text-xs font-bold text-slate-700">الشارات والجرافيك ({graphics.length})</legend>
             {graphics.map((g, i) => (
               <div key={i} className="flex flex-wrap items-start gap-2">
-                <select
-                  aria-label={`نوع الشارة ${i + 1}`}
-                  disabled={!canEdit}
-                  value={g.kind}
-                  onChange={(e) => setGraphic(i, { kind: e.target.value as GraphicKind })}
-                  className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
-                >
-                  {bulletinGraphicKindsOf(editorialSettings).map((k) => (
-                    <option key={k.id} value={k.id}>
-                      {k.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-full min-w-0 sm:w-48">
+                  <SearchableSelect
+                    label={`نوع الشارة ${i + 1}`} aria-label={`نوع الشارة ${i + 1}`}
+                    disabled={!canEdit}
+                    value={g.graphicKindId || g.kind}
+                    options={graphicKinds.filter(k => !k.archived || k.id === g.graphicKindId).map(k => ({
+                      value: k.id, label: k.archived ? k.name + ' (مؤرشفة)' : k.name, keywords: k.base, disabled: k.archived,
+                    }))}
+                    onChange={id => {
+                      const choice = graphicKinds.find(k => k.id === id && !k.archived);
+                      if (choice) setGraphic(i, { kind: choice.base, graphicKindId: choice.id === choice.base ? undefined : choice.id });
+                    }}
+                    className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+                  />
+                </div>
                 <textarea
                   aria-label={`نص الشارة ${i + 1}`}
                   rows={2}
@@ -630,10 +666,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                   value={g.lines.join('\n')}
                   onChange={(e) => setGraphic(i, { lines: e.target.value.split('\n') })}
                   placeholder="سطر لكل سطر في الشارة"
-                  className="flex-1 min-w-[12rem] px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
+                  className="flex-1 min-h-24 min-w-0 basis-40 px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm"
                 />
                 {canEdit && (
-                  <button type="button" onClick={() => setGraphics(graphics.filter((_, j) => j !== i))} aria-label="حذف الشارة" className="p-1 text-rose-500">
+                  <button type="button" onClick={() => setGraphics(graphics.filter((_, j) => j !== i))} aria-label="حذف الشارة" className="inline-flex size-11 items-center justify-center text-rose-700">
                     <X className="w-4 h-4" />
                   </button>
                 )}
@@ -665,12 +701,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           {story.id && <ReviewThreads collection="bulletinStories" entityId={story.id} title={story.slug} text={script} version={story.updatedAt || 'legacy'} canPost={canEdit && !saving} />}
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
             <div id="story-approval" tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-2">
-              {canEdit && status === 'DRAFT' && (
+              {canSend && (
                 <button type="button" onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold">
                   <Send className="w-4 h-4" /> حفظ وإرسال للاعتماد
                 </button>
               )}
-              {approverNow && !lockedByOther && (status !== 'APPROVED' || progress?.next) && (
+              {approverNow && !lockedByOther && !savedStory?.killed && (status !== 'APPROVED' || progress?.next) && (
                 <button type="button" onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold">
                   <CheckCircle2 className="w-4 h-4" />
                   {progress && progress.total - progress.done > 1 ? `اعتمادي (${progress.nextName})` : 'حفظ واعتماد للهواء'}
@@ -683,14 +719,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                   {(story?.approvals || []).length > 0 && ` (${(story!.approvals || []).map((a) => a.byName).join('، ')})`}
                 </span>
               )}
-              {approver && !lockedByOther && !isNew && status !== 'DRAFT' && (
-                <button type="button" onClick={async () => {
-                  const note = await promptDialog({ title: 'إعادة القصة للتعديل', message: 'ستعود «' + slug + '» إلى المسودة مع تغييراتك الحالية.',
-                    label: 'ملاحظة للكاتب (اختيارية)', multiline: true, defaultValue: returnNote, confirmLabel: 'تأكيد الإعادة' });
-                  if (note === null) return;
-                  setReturnNote(note);
-                  await save('DRAFT', { returnNote: note.trim() || undefined });
-                }} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50">
+              {canReturn && !isNew && (
+                <button type="button" onClick={() => void changeStatus('DRAFT')} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50">
                   <Undo2 className="w-4 h-4" /> إعادة للتعديل
                 </button>
               )}

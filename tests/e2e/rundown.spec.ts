@@ -54,7 +54,10 @@ test('rundown keeps stories and keyboard row actions reachable on phone, tablet 
   try {
     const data = await (await page.request.get('/api/v1/data')).json();
     const bulletin = data.collections.bulletins.find((row: { d: { title: string } }) => row.d.title.startsWith('نشرة الثامنة'));
-    await page.goto('/bulletins/' + bulletin.id);
+    await openNav(page, 'النشرات');
+    await page.getByLabel('التاريخ', { exact: true }).fill(bulletin.d.date);
+    await page.locator('button[aria-label^="فتح نشرة الثامنة"]').first().click();
+    await expect(page).toHaveURL(new RegExp('/bulletins/' + bulletin.id + '$'));
     const table = page.getByRole('table', { name: 'رانداون النشرة' });
     const actions = table.getByRole('button', { name: /^إجراءات القصة:/ }).first();
     for (const [width, height] of [[390, 844], [768, 1024], [1440, 1000]]) {

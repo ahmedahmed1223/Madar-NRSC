@@ -8,7 +8,8 @@ import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue, toLocalInputValue, tomorrowMorningInput } from '../../shared/dates';
-import { CARD_KINDS, CARD_STEP_PRESETS, COMPLEXITIES, MAX_CARD_STEPS, stepAssigneeLabel, stepTypeName, stepTypesOf, type CardKind, type CardLink, type CardStep, type CardTarget, type ProductionCard } from '../../shared/productionCards';
+import { cardKindOptions, CARD_STEP_PRESETS, COMPLEXITIES, MAX_CARD_STEPS, stepAssigneeLabel, stepTypeName, stepTypesOf, type CardKind, type CardLink, type CardStep, type CardTarget, type ProductionCard } from '../../shared/productionCards';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { stationsOf } from '../../shared/stations';
 import { departmentsAtStation, departmentsOf } from '../../shared/departments';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
@@ -272,11 +273,8 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
           </div>
           <div>
             <label htmlFor="card-kind" className={LABEL}>نوع المادة</label>
-            <select id="card-kind" value={kind} onChange={(e) => setKind(e.target.value as CardKind)} className={INPUT}>
-              {CARD_KINDS.map((k) => (
-                <option key={k.id} value={k.id}>{k.name}</option>
-              ))}
-            </select>
+            <SearchableSelect id="card-kind" label="أنواع الأخبار والمواد" value={kind} onChange={setKind}
+              options={cardKindOptions(settings.cardKinds, card?.kind)} className={INPUT} />
           </div>
         </div>
 

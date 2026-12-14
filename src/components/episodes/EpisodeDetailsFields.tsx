@@ -1,4 +1,5 @@
 import React from 'react';
+import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ProductionNameField } from '../common/ProductionNameField';
 import { EPISODE_DURATION_PRESETS, episodeEndTime, episodeEndsNextDay, type EpisodeDetailsIssue, type EpisodeDetailsValues } from './episodeDetails';
 
@@ -54,6 +55,12 @@ export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ valu
           />
           {errorMessage('title-input')}
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-bold text-slate-700">الحالة التحريرية للحلقة</span>
+        <StoryFlagSelect value={values.editorialFlagId} onChange={editorialFlagId => onChange({ editorialFlagId })}
+          label="الحالة التحريرية للحلقة" disabled={!!disabled} />
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

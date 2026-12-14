@@ -55,6 +55,9 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
   if (customFieldsError) return customFieldsError;
   const cardKindsError = customCardKindsError(settings.cardKinds);
   if (cardKindsError) return cardKindsError;
+  if (previous?.cardKinds?.some(kind => !settings.cardKinds?.some(next => next.id === kind.id))) {
+    return 'أرشف نوع المادة بدل حذفه للحفاظ على التكليفات والقوالب المحفوظة';
+  }
   for (const key of ['onAirDisplayMode', 'studioDisplayMode'] as const) {
     if (settings[key] !== undefined && !['OPERATIONAL', 'TEXT'].includes(settings[key]!)) return 'وضع العرض غير صالح';
   }

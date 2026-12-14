@@ -17,7 +17,9 @@ import { categoryBranchIds, categoryTree, resolveCategoryId } from '../shared/ne
 import { filterNewsList } from '../shared/newsListQuery';
 import { canFocus } from '../shared/focus';
 import { confirmDialog } from '../services/dialogs';
-import { canEditNewsContent, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
+import { canEditNewsContent, isUnderEmbargo } from '../shared/newsWorkflow';
+import { approvalCandidates, sameReviewTarget, type ReviewStage } from '../shared/newsReviewQueue';
+import { breakingActionLabel, newsTimeLabel } from '../services/newsTime';
 import { matchesQuery } from '../shared/search';
 import { buildVocabulary, completeQuery, didYouMean, matchingRecentSearches, FEW_RESULTS } from '../shared/arabicSearch';
 import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../services/recentSearches';
@@ -54,11 +56,11 @@ interface NewsListViewProps {
   currentUser: User;
   onEditNews: (newsId: string) => void;
   onCreateNews: () => void;
-  onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string) => Promise<boolean>;
+  onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string) => Promise<boolean | 'queued'>;
   onDeleteNews: (newsId: string) => void;
   onToggleBreaking: (newsItem: NewsItem) => void;
   onBulkAction: (newsIds: string[], action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE') => Promise<{ done: number; failures: { id: string; title: string; reason: string }[] }>;
-  onReviewNews: (newsId: string, queue: string[]) => void;
+  onReviewNews: (newsId: string, queue: string[], stage: ReviewStage) => void;
   /** Opens the list on a specific tab (e.g. the breaking-news desk). */
   initialTab?: ListTab;
 }
@@ -147,16 +149,23 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const approvalCount = selectedIds.length ? approvalCandidates(selectedIds, newsList).length : 0;
   const [bulkResult, setBulkResult] = useState<{ done: number; failures: { id: string; title: string; reason: string }[]; action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE' } | null>(null);
   const runBulkAction = async (action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE', ids = selectedIds) => {
     if (bulkSubmitting || !ids.length) return;
     setBulkSubmitting(true);
     try {
       const labels = { APPROVE: 'اعتماد', PUBLISH: 'نشر', ARCHIVE: 'أرشفة', DELETE: 'حذف' };
+      const eligible = action === 'APPROVE' ? approvalCandidates(ids, apiService.getNews()) : ids;
+      if (!eligible.length) {
+        notify({ type: 'warning', message: 'الاعتماد الجماعي متاح للأخبار قيد المراجعة فقط. لم يتغيّر أي موعد نشر.' });
+        return;
+      }
       if (!await confirmDialog({ title: `${labels[action]} الأخبار المحددة`,
-        message: `تنفيذ ${labels[action]} على ${ids.length} خبر؟ تُنفذ العملية فقط على الأخبار التي تسمح حالتها وصلاحياتك بذلك.`,
+        message: action === 'APPROVE' ? `اعتماد ${eligible.length} من ${ids.length} من الأخبار المحددة؟ يشمل القرار الأخبار قيد المراجعة فقط وتحافظ الأخبار المجدولة على مواعيدها.` :
+          `تنفيذ ${labels[action]} على ${ids.length} خبر؟ تُنفذ العملية فقط على الأخبار التي تسمح حالتها وصلاحياتك بذلك.`,
         confirmLabel: labels[action], danger: action === 'DELETE', focusCancel: action === 'DELETE' })) return;
-      const result = await onBulkAction(ids, action);
+      const result = await onBulkAction(eligible, action);
       setSelectedIds(result.failures.map(f => f.id));
       setBulkResult({ ...result, action });
     } finally {
@@ -200,10 +209,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const canApprove = can('news.approve');
   const canDelete = can('news.delete');
   const canManageBreaking = can('news.breaking_push');
+  const [, updateWriteStatus] = useState(0);
 
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
+        if (evt.type === 'write-confirmation' && evt.collection === 'news') updateWriteStatus(n => n + 1);
         if (evt.type !== 'data-changed') return;
         if (evt.collections.includes('editLocks')) setLocks(apiService.getEditLocks());
       }),
@@ -262,7 +273,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     isBreakingLive,
   }), sort, newsSortValue);
 
-  const [reviewStage, setReviewStage] = useState<'ALL' | 'QUALITY' | 'DECISION' | 'MINE'>('ALL');
+  const [reviewStage, setReviewStage] = useState<ReviewStage>('ALL');
   const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;
   const reviewBase = reviewMode ? filteredNews.filter(news => canApprove || !isQualityPassed(news)) : [];
   const reviewStages = {
@@ -345,7 +356,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
   const onEditNews = (id: string) => { rememberPosition(id); openNews(id); };
   const onCreateNews = () => { rememberPosition(); createNews(); };
-  const onReviewNews = (id: string, queue: string[]) => { rememberPosition(id); openReview(id, queue); };
+  const onReviewNews = (id: string, queue: string[]) => { rememberPosition(id); openReview(id, queue, activeReviewStage); };
   useEffect(() => {
     if (restoredPosition.current || !dataStore.isReady()) return;
     const scroller = document.getElementById('app-main')?.parentElement;
@@ -402,8 +413,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
 
   const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const unscheduling = statusModalNews?.status === 'SCHEDULED' && targetStatus === 'APPROVED';
   const handleConfirmStatusChange = async () => {
     if (!statusModalNews || statusSubmitting) return;
+    if (!sameReviewTarget(statusModalNews, apiService.getNewsById(statusModalNews.id))) {
+      setStatusModalNews(null);
+      notify({ type: 'warning', message: 'تغيّر الخبر أو موعده. راجع النسخة الحالية قبل تأكيد القرار.' });
+      return;
+    }
     setStatusSubmitting(true);
     try {
       if (await onUpdateStatus(statusModalNews.id, targetStatus, statusComment)) setStatusModalNews(null);
@@ -453,7 +470,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </div>
           <p className="mt-1 hidden text-xs text-slate-600 sm:block">
             {initialTab === 'BREAKING'
-              ? 'الأخبار العاجلة المفعّلة على شريط البث، وما يُحضَّر منها'
+              ? 'الأخبار العاجلة المفعّلة على شريط مدار الداخلي'
               : 'إدارة وصياغة وتدقيق المواد الصحفية وسير عمل الاعتماد والنشر'}
           </p>
         </div>
@@ -530,7 +547,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           { id: 'APPROVED', label: 'معتمد للنشر', count: countBy('APPROVED'), tone: 'violet' },
           { id: 'SCHEDULED', label: 'مجدول', count: countBy('SCHEDULED'), tone: 'sky' },
           { id: 'PUBLISHED', label: 'منشور', count: countBy('PUBLISHED'), tone: 'emerald' },
-          { id: 'BREAKING', label: 'عاجل على الهواء', count: (newsList || []).filter((n) => isBreakingLive(n)).length, tone: 'red', secondary: true },
+          { id: 'BREAKING', label: 'شريط العاجل', count: (newsList || []).filter((n) => isBreakingLive(n)).length, tone: 'red', secondary: true },
           { id: 'ARCHIVED', label: 'أرشيف', count: countBy('ARCHIVED'), tone: 'slate', secondary: true },
         ]}
       />
@@ -707,12 +724,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 onClick={() => {
                   void runBulkAction('APPROVE');
                 }}
-                disabled={bulkSubmitting}
+                disabled={bulkSubmitting || !approvalCount}
+                title="اعتماد الأخبار قيد المراجعة فقط مع إبقاء الجدولة"
                 className="min-h-11 px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl font-semibold disabled:opacity-50"
               >
                 اعتماد المحدد
               </button>
             )}
+            {canApprove && approvalCount < selectedIds.length && <span className="text-xs">قيد المراجعة {approvalCount} من {selectedIds.length} · تُستثنى المجدولة</span>}
             {canPublish && (
               <button
                 type="button"
@@ -795,7 +814,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       </span>
                       {item.authorName && <span className="text-xs text-slate-600">{item.authorName}</span>}
                       {lock && <span className="text-2xs font-bold text-amber-700">يحرره الآن: {lock.userName}</span>}
-                      {isQualityPassed(item) && <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800">اجتازت التدقيق</span>}
+                      {dataStore.hasPendingWrite('news', item.id)
+                        ? <span className="text-xs font-bold text-amber-800">بانتظار تأكيد الخادم</span>
+                        : isQualityPassed(item) && <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800">اجتازت التدقيق</span>}
                       {(() => {
                         const claim = activeReviewClaim(item);
                         return claim && claim.userId !== currentUser.id ? <span className="text-2xs font-bold text-slate-700">يراجعها {claim.userName}</span> : null;
@@ -877,7 +898,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                             <div className="order-last flex flex-wrap items-start gap-1 sm:order-none sm:flex-nowrap sm:gap-2">
                               {isUnderEmbargo(item) && (
                                 <span className="inline-flex items-center gap-1 text-2xs font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200" title={item.embargoNote || ''}>
-                                  محظور حتى {embargoLabel(item.embargoUntil)}
+                                  محظور حتى {newsTimeLabel(item.embargoUntil!)}
                                 </span>
                               )}
                               {item.isBreaking && <Badge variant="danger" size="sm" dot className="shrink-0 mt-0.5">عاجل</Badge>}
@@ -916,10 +937,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                                 </span>
                               )}
                             </span>
+                            {item.deskAssignment && <span className="block text-xs text-slate-700">المحرر المكلّف {item.deskAssignment.userName}</span>}
+                            {dataStore.hasPendingWrite('news', item.id) ? <span className="block text-xs font-bold text-amber-800">بانتظار تأكيد الخادم</span>
+                              : item.deskReceipt && <span className="block text-xs text-slate-700">أكّد الاستلام {item.deskReceipt.userName}</span>}
+                            {isBreakingLive(item) && item.breakingUntil && <span className="block text-xs text-rose-700">ينتهي على شريط مدار في {newsTimeLabel(item.breakingUntil)}</span>}
                             {item.status === 'SCHEDULED' && item.scheduledDate && (
                               <span className="inline-flex items-center gap-1 mt-1 me-1 text-2xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
                                 <Clock className="w-3 h-3" />
-                                ينشر في {new Date(item.scheduledDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}
+                                ينشر في {newsTimeLabel(item.scheduledDate)}
                               </span>
                             )}
                             {lock && (
@@ -1028,10 +1053,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               type="button"
                               onClick={() => handleOpenStatusModal(item, 'APPROVED')}
                               className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-                              title="اعتماد الخبر"
-                              aria-label="اعتماد الخبر"
+                              title={item.status === 'SCHEDULED' ? 'إلغاء الجدولة' : 'اعتماد الخبر'}
+                              aria-label={item.status === 'SCHEDULED' ? 'إلغاء الجدولة' : 'اعتماد الخبر'}
                             >
-                              <CheckCircle className="w-4 h-4" aria-hidden="true" />
+                              {item.status === 'SCHEDULED' ? <Undo2 className="w-4 h-4" aria-hidden /> : <CheckCircle className="w-4 h-4" aria-hidden />}
                             </button>
                           )}
 
@@ -1069,8 +1094,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                                   ? 'text-red-700 bg-red-50 hover:bg-red-100'
                                   : 'text-slate-600 hover:text-red-700 hover:bg-red-50'
                               }`}
-                              aria-label={isBreakingLive(item) ? 'إيقاف من شريط العاجل' : 'إطلاق على شريط العاجل (4 ساعات)'}
-                              title={isBreakingLive(item) ? 'إيقاف من شريط العاجل' : 'إطلاق على شريط العاجل (4 ساعات)'}
+                              aria-label={breakingActionLabel(item, currentUser.stationId)}
+                              title={breakingActionLabel(item, currentUser.stationId)}
                             >
                               <Flame className="w-4 h-4" aria-hidden="true" />
                             </button>
@@ -1099,7 +1124,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           {/* A mobile colspan for hidden columns would squeeze the title under the sticky actions. */}
           {filteredNews.length === 0 && (
             <div role="status" className="break-words px-4 py-10 text-center text-xs leading-6 text-slate-600">
-              {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على الهواء الآن. يُطلق العاجل من خبر منشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
+              {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على شريط مدار الآن. يُضاف الخبر المنشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
               <DidYouMean suggestion={correction} onPick={applySearch} className="mt-2" />
               {anyFilter && (
                 <button type="button" onClick={() => { resetFilters(); document.getElementById('news-list-search-input')?.focus(); }} className="block mx-auto mt-3 min-h-11 px-4 text-blue-600 font-semibold">
@@ -1158,17 +1183,17 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       <Modal
         isOpen={!!statusModalNews}
         onClose={() => { if (!statusSubmitting) setStatusModalNews(null); }}
-        title="تحديث الحالة التحريرية وسير العمل"
+        title={unscheduling ? 'إلغاء جدولة النشر' : 'تحديث الحالة التحريرية وسير العمل'}
         subtitle={statusModalNews?.title}
         maxWidth="md"
       >
         <div className="space-y-4">
           <div>
             <p className="block text-xs font-bold text-slate-700 mb-1">
-              الحالة المستهدفة:
+              {unscheduling ? 'موعد النشر الحالي' : 'الحالة المستهدفة'}
             </p>
             <div className="p-2.5 bg-blue-50 text-blue-900 rounded-lg text-xs font-bold">
-              {statusBadgeInfo[targetStatus]?.label}
+              {unscheduling ? <>{statusModalNews?.scheduledDate ? newsTimeLabel(statusModalNews.scheduledDate) : 'غير متاح'} · سيُلغى النشر التلقائي ويعود الخبر إلى «معتمد».</> : statusBadgeInfo[targetStatus]?.label}
             </div>
           </div>
 
@@ -1193,17 +1218,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               value={statusComment}
               disabled={statusSubmitting}
               onChange={(e) => setStatusComment(e.target.value)}
-              placeholder="مثال: تمت مراجعة الأرقام وصحة المصادر والتأكد من صياغة العناوين..."
+              placeholder={unscheduling ? 'سبب إلغاء الجدولة (اختياري)' : 'مثال: تمت مراجعة الأرقام وصحة المصادر والتأكد من صياغة العناوين...'}
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 leading-relaxed transition-all"
             />
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {[
-                'تم التدقيق اللغوي والمعلوماتي بنجاح',
-                'معتمد للبث الفوري وإدراجه بالرانداون',
-                'يرجى التأكد من اسم المتحدث الرسمي والمصدر',
-                'مطلوب استكمال التقرير المرئي المرافق',
-                'مرفوض لوجود تعارض مع المعايير التحريرية',
-              ].map((template) => (
+            {!unscheduling && <div className="flex flex-wrap gap-1.5 mt-2">
+              {(targetStatus === 'NEEDS_REVISION'
+                ? ['يرجى التأكد من اسم المتحدث الرسمي والمصدر', 'مطلوب استكمال التقرير المرئي المرافق']
+                : targetStatus === 'APPROVED' ? ['تم التدقيق اللغوي والمعلوماتي بنجاح'] : []).map((template) => (
                 <button
                   key={template}
                   type="button"
@@ -1213,7 +1234,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   +{template}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
 
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -1232,7 +1253,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               title={['NEEDS_REVISION', 'REJECTED'].includes(targetStatus) && !statusComment.trim() ? 'اكتب ملاحظات للكاتب أولاً' : undefined}
               className="px-4 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl hover:bg-blue-700 shadow-xs disabled:opacity-50"
             >
-              {statusSubmitting ? 'جارٍ تأكيد التحديث...' : 'تأكيد التحديث'}
+              {statusSubmitting ? 'جارٍ تأكيد التحديث...' : unscheduling ? 'تأكيد إلغاء الجدولة' : 'تأكيد التحديث'}
             </button>
           </div>
         </div>

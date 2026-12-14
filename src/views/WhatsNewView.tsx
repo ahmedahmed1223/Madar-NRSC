@@ -1,4 +1,5 @@
-import { appLocale, zoneOptions } from '../shared/dateFormat';
+import { exportDocument } from '../services/documents/exportDoc';
+import { changeLabels, filteredReleases, releaseDate, releaseNotesDocument } from '../services/documents/releaseNotes';
 import React, { useEffect, useState } from 'react';
 import { Printer, Search, Sparkles, X } from 'lucide-react';
 import type { User } from '../types';
@@ -6,13 +7,12 @@ import { RELEASES, type ReleaseItem } from '../content/whatsNew';
 import { markWhatsNewSeen } from '../services/whatsNewSeen';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
-import { matchesQuery } from '../shared/search';
 import { useUiStyle } from '../hooks/useUiStyle';
 
 const KIND = {
-  new: { label: 'جديد', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  improved: { label: 'تحسين', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
-  fixed: { label: 'إصلاح', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  new: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  improved: 'bg-blue-50 text-blue-700 border-blue-200',
+  fixed: 'bg-amber-50 text-amber-800 border-amber-200',
 } as const;
 
 type ChangeKind = keyof typeof KIND;
@@ -22,7 +22,7 @@ function ReleaseNotesList({ items }: { items: ReleaseItem[] }) {
     <ul className="space-y-2">
       {items.map((item, index) => (
         <li key={index} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
-          <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[item.kind].cls}`}>{KIND[item.kind].label}</span>
+          <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[item.kind]}`}>{changeLabels[item.kind]}</span>
           <span>{item.text}</span>
         </li>
       ))}
@@ -37,19 +37,7 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | ChangeKind>('all');
 
-  const matchItem = (r: (typeof RELEASES)[number], it: ReleaseItem, sectionTitle?: string) =>
-    (kindFilter === 'all' || it.kind === kindFilter) &&
-    (!query.trim() || matchesQuery(query, r.version, r.title, sectionTitle, it.text));
-
-  const filtered = RELEASES.map((r) => {
-    if (r.sections) {
-      const sections = r.sections
-        .map((s) => ({ ...s, items: s.items.filter((it) => matchItem(r, it, s.title)) }))
-        .filter((s) => s.items.length > 0);
-      return { ...r, sections, items: sections.flatMap((s) => s.items) };
-    }
-    return { ...r, items: r.items.filter((it) => matchItem(r, it)) };
-  }).filter((r) => r.items.length > 0);
+  const filtered = filteredReleases(RELEASES, query, kindFilter);
 
   return (
     <div className={isClassic ? 'space-y-5 max-w-3xl' : 'space-y-5 max-w-4xl'}>
@@ -77,16 +65,17 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
         )}
         <button
           type="button"
-          onClick={() => window.print()}
+          disabled={!filtered.length}
+          onClick={() => void exportDocument(releaseNotesDocument(filtered, query, kindFilter), 'print')}
           className={isClassic
-            ? 'no-print min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50'
-            : 'no-print min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50'}
+            ? 'no-print min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+            : 'no-print min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50 disabled:opacity-50'}
         >
           <Printer className="w-4 h-4" aria-hidden="true" />
           طباعة ملاحظات الإصدار
         </button>
       </div>
-      <AppUpdatesPanel canManage={RbacService.hasPermission(currentUser, 'system.settings')} />
+      <div className="no-print"><AppUpdatesPanel canManage={RbacService.hasPermission(currentUser, 'system.settings')} /></div>
       <div className={isClassic
         ? 'no-print flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-2.5'
         : 'no-print flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs'}>
@@ -159,7 +148,7 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
             )}
             <h2 className={isClassic ? 'text-sm font-bold text-slate-900' : 'text-base font-extrabold text-slate-900'}>{r.title}</h2>
             <time className={isClassic ? 'text-2xs text-slate-500 mr-auto' : 'text-xs text-slate-500 ms-auto tabular-nums'} dateTime={r.date}>
-              {new Date(`${r.date}T12:00:00`).toLocaleDateString(appLocale(), { ...zoneOptions(), dateStyle: 'long' })}
+              {releaseDate(r.date)}
             </time>
           </header>
           {r.sections ? (

@@ -11,7 +11,7 @@ import { useUiStyle } from '../hooks/useUiStyle';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import React, { useEffect, useState } from 'react';
-import { Plus, Search, Phone, Mail, Edit2, Trash2 } from 'lucide-react';
+import { Plus, Search, Phone, Mail, Edit2, Trash2, Download, Upload } from 'lucide-react';
 import { Guest, User } from '../types';
 import { Badge } from '../components/common/Badge';
 import { apiService } from '../services/api';
@@ -23,6 +23,10 @@ import { bookingStatusName, bookingStatusOf, connectionName, episodeGuestList, g
 import { stationWall } from '../shared/stationTime';
 import { airedGuestAppearances, guestAppearanceHistory, type GuestAppearance } from '../shared/guestAppearances';
 import type { Episode, EpisodeGuest } from '../types';
+
+const GuestTransfer = React.lazy(() => import('../components/guests/GuestTransfer')
+  .then(module => ({ default: module.GuestTransfer })));
+const transferButton = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 
 interface GuestsViewProps {
   guests: Guest[];
@@ -52,6 +56,12 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingGuest, setEditingGuest] = useState<Guest | null>(null);
+  const [transfer, setTransfer] = useState<'import' | 'export'>();
+  const [selection, setSelection] = useState(new Set<string>());
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    setTransfer(undefined); setSelection(new Set()); setNotice('');
+  }, [currentUser.id, canManage]);
 
   // Form fields
   const [fullName, setFullName] = useState('');
@@ -134,7 +144,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
     setPhone(guest.phone || '');
     setEmail(guest.email || '');
     setNotes(guest.notes || '');
-    setAvatarUrl(guest.avatarUrl || '');
+    setAvatarUrl(guest.avatarUrl === '/avatar.svg' ? '' : guest.avatarUrl || '');
     setIsModalOpen(true);
   };
 
@@ -145,13 +155,13 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
     try {
     const saved = await onSaveGuest({
       id: editingGuest?.id,
-      fullName,
-      organization,
-      jobTitle,
-      specialty,
-      phone,
-      email,
-      notes,
+      fullName: fullName.trim(),
+      organization: organization.trim(),
+      jobTitle: jobTitle.trim(),
+      specialty: specialty.trim(),
+      phone: phone.trim(),
+      email: email.trim(),
+      notes: notes.trim(),
       avatarUrl: avatarUrl || '/avatar.svg',
     });
     if (saved) { draft.clearDraft(); setIsModalOpen(false); }
@@ -210,8 +220,16 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           </p>
         </div>
 
-        <div className={isClassic ? 'self-start sm:self-auto' : 'workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto'}>
+        <div className="workspace-actions flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {!isClassic && trashLink}
+          {canManage && <>
+            <button type="button" className={transferButton} onClick={() => { setNotice(''); setTransfer('import'); }}>
+              <Upload size={16} aria-hidden /> استيراد الضيوف
+            </button>
+            <button type="button" className={transferButton} onClick={() => { setNotice(''); setTransfer('export'); }}>
+              <Download size={16} aria-hidden /> تصدير الضيوف
+            </button>
+          </>}
           {canManage && (
           <button
             type="button"
@@ -226,6 +244,15 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           )}
         </div>
       </div>
+
+      {canManage && transfer && <React.Suspense fallback={<p role="status">جارٍ فتح أدوات الضيوف…</p>}>
+        <GuestTransfer key={currentUser.id} mode={transfer} actorId={currentUser.id} selected={[...selection]}
+          onClose={message => {
+            setTransfer(undefined);
+            if (message) { setNotice(message); setSearchAttempt(attempt => attempt + 1); }
+          }} />
+      </React.Suspense>}
+      {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
 
       {/* Filter Bar */}
       <div role="group" aria-label="تصفية دليل الضيوف" className={isClassic
@@ -269,6 +296,15 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
       </div>
 
       {/* Guests Grid */}
+      {canManage && <div role="group" aria-label="تحديد الضيوف للتصدير" className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+        <button type="button" className={transferButton} disabled={!guestPage.visible.length} onClick={() =>
+          setSelection(new Set([...selection, ...guestPage.visible.map(item => item.id)]))}>
+          تحديد الظاهر ({guestPage.visible.length})
+        </button>
+        <span aria-live="polite">المحدد للتصدير {selection.size}</span>
+        {selection.size > 0 && <button type="button" className="min-h-11 px-2 font-semibold text-blue-700 hover:underline"
+          onClick={() => setSelection(new Set())}>إلغاء التحديد</button>}
+      </div>}
       {searchState === 'error' && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
         <p role="alert" className="text-sm text-amber-800">تعذّر البحث في الدليل الكامل. يقتصر البحث الآن على الضيوف المحمّلين.</p>
         <button type="button" onClick={() => { document.getElementById('guests-search-input')?.focus(); setSearchAttempt(value => value + 1); }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-amber-900 underline">إعادة المحاولة</button>
@@ -290,18 +326,28 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           return (
           <article
             key={guest.id}
-            className={isClassic
+            className={canManage && selection.has(guest.id)
+              ? 'flex min-w-0 flex-col rounded-xl border border-blue-400 bg-blue-50 p-3 ring-1 ring-blue-300 sm:p-4'
+              : isClassic
               ? 'min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 flex flex-col'
               : 'min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-200 transition-colors p-3.5 sm:p-4 flex flex-col wrap-anywhere'}
           >
             <div className="space-y-3 flex-1 min-w-0">
               <div className="flex items-start gap-3 min-w-0">
                 <Avatar src={guest.avatarUrl} name={guest.fullName} className={isClassic ? 'size-14 shrink-0 rounded-xl ring-2 ring-slate-100' : 'size-11 shrink-0 rounded-xl'} />
-                <div className="min-w-0 [overflow-wrap:anywhere]">
+                <div className="min-w-0 grow [overflow-wrap:anywhere]">
                   <h2 className="font-bold text-slate-900 text-base leading-snug">{guest.fullName}</h2>
                   <p className="text-xs text-slate-500">{guest.jobTitle}</p>
                   <p className="text-xs text-blue-700 font-semibold">{guest.organization}</p>
                 </div>
+                {canManage && <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-slate-100">
+                  <input type="checkbox" aria-label={'تحديد للتصدير ' + guest.fullName} checked={selection.has(guest.id)}
+                    className="size-5" onChange={e => {
+                      const next = new Set(selection);
+                      if (e.target.checked) next.add(guest.id); else next.delete(guest.id);
+                      setSelection(next);
+                    }} />
+                </label>}
               </div>
 
               {/* Specialty & last appearance */}
@@ -535,11 +581,16 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
               <input
                 id="guest-organization-input"
                 type="text"
+                list="guest-organizations"
                 value={organization}
                 onChange={(e) => setOrganization(e.target.value)}
                 placeholder="مثال: مركز الدراسات الدولية"
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
               />
+              <datalist id="guest-organizations">
+                {[...new Set(allGuests.map(item => item.organization).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'))
+                  .map(name => <option value={name} key={name} />)}
+              </datalist>
             </div>
           </div>
 
@@ -667,7 +718,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !fullName.trim()}
               className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl hover:bg-blue-700 shadow-xs"
             >
               حفظ في الأرشيف

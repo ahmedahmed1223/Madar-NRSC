@@ -23,8 +23,10 @@ beforeAll(async () => {
 });
 afterAll(() => server?.close());
 
-it('keeps the workspace closed until it is enabled and requires an authenticated current actor', async () => {
+it('offers the workspace to signed-in users by default, respecting explicit restrictions immediately', async () => {
   expect((await request(server.app).get(base)).status).toBe(401);
+  expect((await owner.get(base)).status).toBe(200);
+  mode('disabled');
   expect((await owner.get(base)).status).toBe(403);
   mode('everyone');
   const response = await owner.get(base);

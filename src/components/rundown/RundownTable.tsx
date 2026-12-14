@@ -3,6 +3,7 @@ import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { newId } from '../../shared/ids';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
 import { matchesQuery } from '../../shared/search';
+import { storyFlagName } from '../../shared/storyFlags';
 import React, { useEffect, useState } from 'react';
 import {
   RundownSegment,
@@ -62,7 +63,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
   const [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const canRequest = !!episodeId && RbacService.hasPermission(apiService.getCurrentUser(), 'requests.create');
   const episodeRecord = episodeId ? apiService.getEpisodes().find((e) => e.id === episodeId) : undefined;
-  const readinessCtx = { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: apiService.getSettings().defaultTimezone };
+  const settings = apiService.getSettings();
+  const readinessCtx = { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: settings.defaultTimezone };
   const [editingSegment, setEditingSegment] = useState<RundownSegment | null>(null);
   const [insertBefore, setInsertBefore] = useState<Pick<RundownSegment, 'id' | 'title' | 'topicId'>>();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -99,7 +101,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
 
   const displayedSegments = segments.filter((s) => {
     if (filterType !== 'ALL' && s.segmentType !== filterType) return false;
-    if (searchQuery.trim() && !matchesQuery(searchQuery, s.title, s.scriptText, s.presenterName, s.guestName, s.notes)) return false;
+    if (searchQuery.trim() && !matchesQuery(searchQuery, s.title, s.scriptText, s.presenterName, s.guestName, s.notes, storyFlagName(settings, s.editorialFlagId))) return false;
     return true;
   });
 
@@ -516,6 +518,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                           </div>
                         )}
                         <div className="font-bold text-slate-800 text-sm [overflow-wrap:anywhere]">{seg.title}</div>
+                        {seg.editorialFlagId && <Badge variant="purple" size="sm" className="max-w-full whitespace-normal! wrap-anywhere">{storyFlagName(settings, seg.editorialFlagId)}</Badge>}
                         <TableSizeGrip axis="row" id={seg.id} label={seg.title} />
                         {seg.newsId && RbacService.hasPermission(apiService.getCurrentUser(), 'news.view') && apiService.getNewsCorrections().some(r => r.newsId === seg.newsId) && <a href={`/news/${encodeURIComponent(seg.newsId)}`} className="inline-flex min-h-11 items-center text-xs text-rose-700 underline">تصحيح مسجل</a>}
                         {seg.scriptText && (

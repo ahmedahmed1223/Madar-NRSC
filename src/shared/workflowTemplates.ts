@@ -13,8 +13,9 @@ import { type PublishedWorkflow, type TemplateScope, templateScope } from './wor
 import { stepExecutionRulesError, type StepExecutionRules } from './cardExecution';
 import { newId } from './ids';
 import { ADDITIONAL_WORKFLOW_TEMPLATES } from './workflowTemplateLibrary';
+import type { CustomCardKindDef } from './taskCustomization';
 import {
-  CARD_KINDS,
+  cardKindError,
   MAX_CARD_STEPS,
   MAX_CHECKLIST,
   stepFitsActor,
@@ -99,13 +100,14 @@ function ruleError(rule: AssigneeRule | undefined): string | null {
 }
 
 /** Shape of a template, whoever writes it. */
-export function templateError(t: WorkflowTemplate): string | null {
+export function templateError(t: WorkflowTemplate, customKinds?: readonly CustomCardKindDef[], previousKind?: string): string | null {
   if (!t || typeof t !== 'object') return 'قالب غير صالح';
   if (t.track !== undefined && !['news', 'programmes', 'operations', 'shared'].includes(t.track)) return 'مسار القالب غير صالح';
   if (t.drafting !== undefined && typeof t.drafting !== 'boolean') return 'حالة مسودة القالب غير صالحة';
   if (t.publishRequested !== undefined && typeof t.publishRequested !== 'boolean') return 'طلب نشر القالب غير صالح';
   if (typeof t.name !== 'string' || !t.name.trim() || t.name.length > 120) return 'اسم القالب مطلوب وبحد أقصى 120 حرفاً';
-  if (!CARD_KINDS.some((k) => k.id === t.kind)) return 'نوع المادة غير معروف';
+  const kindError = cardKindError(t.kind, customKinds, previousKind);
+  if (kindError) return kindError;
   if (t.priority !== 'NORMAL' && t.priority !== 'URGENT') return 'أولوية القالب غير معروفة';
   if (!optText(t.description, 2000)) return 'وصف القالب بحد أقصى 2000 حرف';
   if (t.archived !== undefined && t.archived !== null && typeof t.archived !== 'boolean') return 'حالة الأرشفة غير صالحة';
@@ -140,7 +142,7 @@ export function templateError(t: WorkflowTemplate): string | null {
 }
 
 /** Who may change templates: supervisors who create assignments. */
-export function templateChangeError(before: WorkflowTemplate | null, after: WorkflowTemplate, canManage: boolean): string | null {
+export function templateChangeError(before: WorkflowTemplate | null, after: WorkflowTemplate, canManage: boolean, customKinds?: readonly CustomCardKindDef[]): string | null {
   if (!canManage) return 'قوالب سير العمل لمسؤولي التكليف في المسار';
   if (before && templateScope(before) !== templateScope(after)) return 'لا يمكن تغيير مسار قالب محفوظ';
   if (after?.deletedAt) return null;
@@ -153,7 +155,7 @@ export function templateChangeError(before: WorkflowTemplate | null, after: Work
     const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof WorkflowTemplate)[]);
     if ([...keys].every(key => ignored.has(key) || sameWorkflowValue(before[key], after[key]))) return null;
   }
-  return templateError(after);
+  return templateError(after, customKinds, after.publishRequested ? undefined : before?.kind);
 }
 
 // ---------------------------------------------------------------------------

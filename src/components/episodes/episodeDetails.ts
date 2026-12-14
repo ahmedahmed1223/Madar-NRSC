@@ -33,6 +33,7 @@ export const EPISODE_DURATION_PRESETS = [30, 45, 50, 60, 90];
 
 export interface EpisodeDetailsValues {
   title: string;
+  editorialFlagId?: string;
   episodeNumber: number;
   seasonNumber: number;
   broadcastDate: string;
@@ -71,6 +72,7 @@ export function episodeEndsNextDay(start: string, durationMinutes: number): bool
 export function episodeDetailsOf(ep: Partial<Episode>): EpisodeDetailsValues {
   return {
     title: ep.title || '',
+    editorialFlagId: ep.editorialFlagId,
     episodeNumber: Number(ep.episodeNumber) || 1,
     seasonNumber: Number(ep.seasonNumber) || 1,
     broadcastDate: ep.broadcastDate || '',

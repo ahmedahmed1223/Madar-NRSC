@@ -34,6 +34,8 @@ import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
 import { EpisodeDetailsEditor } from '../components/episodes/EpisodeDetailsEditor';
 import { EPISODE_STATUS_INFO, episodeStatusInfo } from '../components/episodes/episodeDetails';
+import { storyFlagName } from '../shared/storyFlags';
+import { Badge } from '../components/common/Badge';
 import { episodeGuestList, requestMatchesEpisodeSegment, segmentGuests } from '../shared/episodePlan';
 import { Episode, RundownSegment, Guest, NewsItem, User, EpisodeStatus } from '../types';
 import { useEditLock } from '../hooks/useNewsEditLock';
@@ -472,7 +474,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
               <ArrowRight className="w-5 h-5" aria-hidden />
             </button>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {episode.programId ? (
                   <button
                     type="button"
@@ -489,6 +491,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
                 <span className="text-xs text-slate-500 tabular-nums">
                   حلقة {episode.episodeNumber} · الموسم {episode.seasonNumber}
                 </span>
+                {episode.editorialFlagId && <Badge variant="purple" size="sm" className="max-w-full whitespace-normal! wrap-anywhere">{storyFlagName(apiService.getSettings(), episode.editorialFlagId)}</Badge>}
               </div>
               <h1 className="text-lg sm:text-xl font-bold text-slate-800 mt-1 break-words">
                 {episode.title}

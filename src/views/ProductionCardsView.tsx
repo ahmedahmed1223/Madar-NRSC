@@ -32,8 +32,9 @@ import { takeTaskPromotion, type TaskPromotionDraft } from '../services/taskProm
 import { canOpenWorkTarget, cardTargetPath } from '../services/workTargetAccess';
 import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { matchesQuery } from '../shared/search';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import {
-  CARD_KINDS,
+  cardKindOptions,
   CARD_STATE_NAMES,
   canClaimStep,
   cardHoldReason,
@@ -108,7 +109,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
   const [station, setStation] = useQueueFilter(currentUser.id, 'cards', 'station', 'ALL', [...stations.map(item => item.id), ...stationGroups.map(group => `group:${group.id}`)]);
   const inStation = useMemo(() => stationFilterMatcher(station, stationGroups), [station, stationGroups]);
   const [stateFilter, setStateFilter] = useQueueFilter<'ALL' | 'OPEN' | CardState>(currentUser.id, 'cards', 'state', 'OPEN', ['ALL', ...Object.keys(CARD_STATE_NAMES)]);
-  const [kind, setKind] = useQueueFilter(currentUser.id, 'cards', 'kind', 'ALL', CARD_KINDS.map(item => item.id));
+  const kindOptions = cardKindOptions(settings.cardKinds, undefined, true);
+  const [kind, setKind] = useQueueFilter(currentUser.id, 'cards', 'kind', 'ALL', kindOptions.map(item => item.value));
   const [unassignedOnly, setUnassignedOnly] = useQueueFilter(currentUser.id, 'cards', 'unassignedOnly', false);
   const [formOpen, setFormOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -241,12 +243,12 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
       .filter(card => !canManage || !unassignedOnly || (card.status === 'OPEN' && card.steps.some(step => isStepOpen(step) && !step.assigneeId && !step.stationId && !step.departmentId)))
       .filter(card => isWithinPeriod(period, today, [...dueDates(card), card.airAt], { from: periodFrom, to: periodTo }))
       .filter(card => station === 'ALL' || inStation(card.ownerStationId) || card.steps.some(step => inStation(step.stationId)))
-      .filter(card => matchesQuery(query, card.title, card.brief, card.ownerName, card.target?.title, card.templateName, card.steps.map(step => step.assigneeName || '')))
+      .filter(card => matchesQuery(query, card.title, cardKindName(card.kind, settings.cardKinds), card.brief, card.ownerName, card.target?.title, card.templateName, card.steps.map(step => step.assigneeName || '')))
       .map(card => ({ card, due: sort === 'DUE' ? firstScheduleInstant(dueDates(card)) : Infinity, priority: priority(card) }))
       .sort((a, b) => compareCardOrder(sort, a.card, b.card, a.due, b.due) || a.priority - b.priority
         || (b.card.updatedAt || '').localeCompare(a.card.updatedAt || ''))
       .map(({ card }) => card);
-  }, [cards, workQueue, stateFilter, kind, canManage, unassignedOnly, period, periodFrom, periodTo, today, assignedOnly, currentUser.id, station, inStation, query, sort, now]);
+  }, [cards, workQueue, stateFilter, kind, settings.cardKinds, canManage, unassignedOnly, period, periodFrom, periodTo, today, assignedOnly, currentUser.id, station, inStation, query, sort, now]);
   const page = useIncremental(filtered, 40, `${workQueue}|${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}|${sort}|${periodFrom}|${periodTo}`);
 
   const openTarget = (card: ProductionCard) => {
@@ -265,7 +267,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
       <li key={card.id}>
         <button type="button" onClick={() => onFocus(card.id)} className={`w-full text-right bg-white border rounded-2xl p-3 sm:p-4 space-y-1.5 hover:border-blue-300 ${card.priority === 'URGENT' && card.status === 'OPEN' ? 'border-red-300' : 'border-slate-200'}`}>
           <span className="flex flex-wrap items-center gap-2 text-2xs">
-            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold">{cardKindName(card.kind)}</span>
+            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold">{cardKindName(card.kind, settings.cardKinds)}</span>
             {states.map((state) => (
               <span key={state} className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{CARD_STATE_NAMES[state]}</span>
             ))}
@@ -655,12 +657,10 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
-            <select aria-label="نوع المادة" value={kind} onChange={(e) => setKind(e.target.value)} className={`${SELECT} col-span-full`}>
-              <option value="ALL">كل الأنواع</option>
-              {CARD_KINDS.map((k) => (
-                <option key={k.id} value={k.id}>{k.name}</option>
-              ))}
-            </select>
+            <div className="col-span-full min-w-0 sm:w-56">
+              <SearchableSelect aria-label="نوع المادة" label="أنواع الأخبار والمواد" value={kind} onChange={setKind}
+                className={`${SELECT} w-full`} options={[{ value: 'ALL', label: 'كل الأنواع', fixed: true }, ...kindOptions]} />
+            </div>
             <select aria-label="ترتيب التكليفات" value={sort} onChange={event => setSort(event.target.value as CardSort)} className={SELECT}>
               {CARD_SORT_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>

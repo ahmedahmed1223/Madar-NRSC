@@ -4,7 +4,8 @@ import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
 import { notify } from '../../services/notify';
 import { fromLocalInputValue, stationTimeZone } from '../../shared/dates';
-import { cardKindName, stepAssigneeLabel, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
+import { cardKindError, cardKindName, stepAssigneeLabel, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { assignmentTemplate } from '../../shared/workflowPublication';
 import { cardFromTemplate, defaultPick, ruleCandidates, RULE_KINDS, type WorkflowTemplate } from '../../shared/workflowTemplates';
 import { departmentStationIds, departmentsAtStation, departmentsOf, findDepartmentId } from '../../shared/departments';
@@ -50,8 +51,8 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   const stepTypes = stepTypesOf(settings);
   const templates = useMemo(() => (isOpen ? apiService.getWorkflowTemplates().flatMap(t => {
     const active = assignmentTemplate(t);
-    return active ? [active] : [];
-  }) : []), [isOpen]);
+    return active && !cardKindError(active.kind, settings.cardKinds) ? [active] : [];
+  }) : []), [isOpen, settings.cardKinds]);
   const initialTemplate = templates.find(template => template.id === templateId) ?? templates[0];
   const eligibility = useMemo(() => assignmentScope(currentUser, settings), [currentUser, settings]);
   const scope = eligibility.stations;
@@ -162,11 +163,8 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
             <div>
               <label htmlFor="asg-template" className={LABEL}>القالب</label>
-              <select id="asg-template" value={chosen} onChange={(e) => selectTemplate(e.target.value)} className={INPUT}>
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name} — {cardKindName(t.kind)}</option>
-                ))}
-              </select>
+              <SearchableSelect id="asg-template" value={chosen} onChange={selectTemplate} className={INPUT}
+                label="قوالب التكليفات" options={templates.map(t => ({ value: t.id, label: t.name + ' — ' + cardKindName(t.kind, settings.cardKinds) }))} />
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="asg-title" className={LABEL}>عنوان التكليف *</label>

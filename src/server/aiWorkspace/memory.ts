@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
-  aiWorkspaceMemoryLimit, aiWorkspaceMemoryStateSchema, createAiWorkspaceMemorySchema,
+  aiWorkspaceMemoryLimit, aiWorkspaceMemoryStateSchema, copilotInstructionLimit, createAiWorkspaceMemorySchema,
   updateAiWorkspaceMemorySchema, type AiWorkspaceMemoryItem, type AiWorkspaceMemoryState,
 } from '../../shared/aiWorkspaceMemory';
 import { currentBusinessActor, requireAuth } from '../auth';
@@ -68,7 +68,8 @@ export function aiWorkspaceMemoryRouter(db: NewsroomDatabase): Router {
       const id = 'ai-memory-' + createHash('sha256').update(key).update(input.data.requestId).digest('hex');
       const existing = state.items.find(item => item.id === id);
       if (existing) {
-        if (existing.template !== input.data.template || existing.title !== input.data.title || existing.text !== input.data.text) {
+        if (existing.template !== input.data.template || existing.copilotMode !== input.data.copilotMode ||
+          existing.title !== input.data.title || existing.text !== input.data.text) {
           throw new BusinessWriteError(409, 'معرّف الطلب مستخدم لتذكرة ذاكرة مختلفة.');
         }
         return state;
@@ -76,7 +77,10 @@ export function aiWorkspaceMemoryRouter(db: NewsroomDatabase): Router {
       if (state.version !== input.data.version) versionConflict();
       if (state.items.length >= aiWorkspaceMemoryLimit) throw new BusinessWriteError(409, 'بلغت الذاكرة الشخصية حدّها الأقصى.');
       const now = new Date().toISOString();
-      const item: AiWorkspaceMemoryItem = { id, ...(input.data.template && { template: true }), title: input.data.title, text: input.data.text, enabled: true, createdAt: now, updatedAt: now };
+      const item: AiWorkspaceMemoryItem = {
+        id, ...(input.data.template && { template: true }), ...(input.data.copilotMode && { copilotMode: input.data.copilotMode }),
+        title: input.data.title, text: input.data.text, enabled: true, createdAt: now, updatedAt: now,
+      };
       const next = aiWorkspaceMemoryStateSchema.parse({ version: state.version + 1, items: [...state.items, item] });
       db.setMeta(key, JSON.stringify(next));
       return next;
@@ -96,6 +100,9 @@ export function aiWorkspaceMemoryRouter(db: NewsroomDatabase): Router {
       const index = state.items.findIndex(item => item.id === id.data);
       if (index < 0) throw new BusinessWriteError(404, 'عنصر الذاكرة غير متاح.');
       const item = state.items[index]!;
+      if (item.copilotMode && input.data.text && input.data.text.length > copilotInstructionLimit) {
+        throw new BusinessWriteError(400, 'تجاوزت تعليمات قالب المساعد 800 حرف.');
+      }
       const nextItem = aiWorkspaceMemoryStateSchema.shape.items.element.parse({
         ...item, title: input.data.title ?? item.title, text: input.data.text ?? item.text,
         enabled: input.data.enabled ?? item.enabled, updatedAt: new Date().toISOString(),

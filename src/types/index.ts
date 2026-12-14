@@ -114,7 +114,8 @@ export interface NewsSource {
   /** RSS/Atom feed polled by the server into the wire desk. */
   feedUrl?: string;
   feedEnabled?: boolean;
-  monitorTransport?: 'feed' | 'web';
+  monitorTransport?: 'feed' | 'web' | 'telegram' | 'x' | 'whatsapp';
+  channelOwner?: 'organization' | 'public';
   monitorRule?: { recipient: 'user' | 'department'; id: string; keywords?: string[]; urgentOnly?: boolean } | null;
 }
 
@@ -151,6 +152,8 @@ export interface WireItem {
   flash?: boolean;
   /** «رصد يدوي»: a TV / social / web observation entered by the monitoring desk (sourceId 'manual'). */
   manual?: boolean;
+  /** Directory source selected for a manual observation. null is unlinked, absent on legacy rows. */
+  observedSourceId?: string | null;
   /** Where a manual observation was seen (channel, platform). */
   medium?: 'TV' | 'SOCIAL' | 'WEB' | 'OTHER';
   createdById?: string;
@@ -198,10 +201,11 @@ export interface NewsWorkflowLog {
   /**
    * Creation or review bookkeeping that does not change an existing status.
    */
-  action?: 'CREATED' | 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED';
+  action?: 'CREATED' | 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED' | 'DESK_ASSIGNED' | 'DESK_RECEIVED';
 }
 
 export interface NewsItem {
+  editorialFlagId?: string;
   messageOrigin?: import('../shared/messageActions').MessageActionOrigin;
   id: string;
   storyId?: string; // Optional link to a parent Story
@@ -256,6 +260,10 @@ export interface NewsItem {
   reviewClaim?: import('../shared/newsWorkflow').NewsReviewClaim;
   /** Sent from the field as breaking; going on air stays the editors' decision (news.breaking_push). */
   breakingRequest?: import('../shared/newsWorkflow').NewsBreakingRequest;
+  /** In-app alerts committed with the request. Undefined for older, unverified requests. */
+  deskAlertCount?: number;
+  deskAssignment?: import('../shared/newsWorkflow').NewsReviewClaim;
+  deskReceipt?: import('../shared/newsWorkflow').NewsReviewClaim;
   viewsCount: number;
   createdAt: string;
   updatedAt: string;
@@ -362,6 +370,7 @@ export type RundownSegmentType =
 export interface RundownSegment {
   id: string;
   episodeId: string;
+  editorialFlagId?: string;
   orderIndex: number;
   orderNumber?: number;
   title: string;
@@ -443,6 +452,7 @@ export interface Episode {
   id: string;
   stationId?: string;
   programId: string;
+  editorialFlagId?: string;
   programName?: string;
   seasonNumber: number;
   episodeNumber: number;
@@ -663,6 +673,8 @@ export interface StationEditorialDefaults {
   defaultSegmentDurationSeconds?: number;
   defaultNewsPriority?: NewsPriority;
   breakingDurationHours?: number;
+  /** Zero permits field reporters to enter an unrestricted line. */
+  fieldBreakingLineLimit?: number;
   editorAssistantEnabled?: boolean;
 }
 
@@ -672,9 +684,11 @@ export interface SystemSettings extends StationEditorialDefaults {
   bulletinKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinKinds'];
   bulletinStoryKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryKinds'];
   bulletinStoryFields?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryFields'];
+  bulletinStoryFlags?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryFlags'];
   bulletinStoryLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryLabels'];
   bulletinStoryCodes?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryCodes'];
   bulletinGraphicLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicLabels'];
+  bulletinGraphicKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicKinds'];
   colorPalette?: import('../shared/appearancePalette').ColorPalette;
   uiStyle?: import('../shared/uiStyle').UiStyle;
   moduleAccess?: import('../shared/moduleAccess').ModuleAccessSettings;

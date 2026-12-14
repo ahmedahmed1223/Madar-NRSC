@@ -12,21 +12,26 @@ import { stationName, stationScope, stationsOf, type Station } from './stations'
 import { allDepartments, departmentName, type Department } from './departments';
 import { workReminderError, workReminderInstant, type WorkReminderOptions } from './workReminders';
 import { deliverablesError, type TaskDeliverable } from './workContext';
-import { customCardKindsOf, type CustomCardKindDef } from './taskCustomization';
+import { CARD_KINDS, customCardKindsOf, type CustomCardKindDef } from './taskCustomization';
 
-export const CARD_KINDS = [
-  { id: 'NEWS', name: 'خبر' },
-  { id: 'BRIEF', name: 'موجز' },
-  { id: 'REPORT', name: 'تقرير' },
-  { id: 'BULLETIN', name: 'نشرة' },
-  { id: 'PROGRAM', name: 'برنامج' },
-  { id: 'INTERVIEW', name: 'مقابلة' },
-  { id: 'OPERATIONS', name: 'عمل تشغيلي / إداري' },
-  { id: 'OTHER', name: 'مادة أخرى' },
-] as const;
+export { CARD_KINDS };
 export type CardKind = (typeof CARD_KINDS)[number]['id'] | (string & {});
 export const cardKindName = (id?: string, customKinds?: readonly { id: string; name: string }[]) =>
   CARD_KINDS.find((k) => k.id === id)?.name || customKinds?.find((k) => k.id === id)?.name || 'مادة';
+
+/** Archived types stay searchable in reports and selectable only on their existing records. */
+export function cardKindOptions(customKinds: readonly CustomCardKindDef[] = [], current?: string, includeArchived = false) {
+  const kinds: readonly CustomCardKindDef[] = [...CARD_KINDS, ...customKinds];
+  return kinds.filter(kind => includeArchived || !kind.archived || kind.id === current)
+    .map(kind => ({ value: kind.id, label: kind.name + (kind.archived ? ' (مؤرشف)' : '') }));
+}
+
+export function cardKindError(id: string, customKinds?: readonly { id: string; archived?: boolean }[], previousId?: string) {
+  if (CARD_KINDS.some(kind => kind.id === id)) return null;
+  const custom = customKinds?.find(kind => kind.id === id);
+  if (!custom) return 'نوع المادة غير معروف';
+  return custom.archived && id !== previousId ? 'نوع المادة مؤرشف. اختر نوعًا نشطًا' : null;
+}
 
 /** A kind of step; the weight says how heavy this kind of work is when loads are compared. */
 export interface StepType {
@@ -581,10 +586,11 @@ export const MAX_CARD_STEPS = 30;
 export const MAX_CHECKLIST = 20;
 
 /** Shape of a card, whoever writes it. */
-export function cardError(card: ProductionCard, customKinds?: readonly { id: string }[]): string | null {
+export function cardError(card: ProductionCard, customKinds?: readonly { id: string; archived?: boolean }[], previousKind?: string): string | null {
   if (!card || typeof card !== 'object') return 'تكليف غير صالح';
   if (typeof card.title !== 'string' || !card.title.trim() || card.title.length > 200) return 'عنوان التكليف مطلوب وبحد أقصى 200 حرف';
-  if (!CARD_KINDS.some((k) => k.id === card.kind) && !customKinds?.some((k) => k.id === card.kind)) return 'نوع المادة غير معروف';
+  const kindError = cardKindError(card.kind, customKinds, previousKind);
+  if (kindError) return kindError;
   if (card.priority !== 'NORMAL' && card.priority !== 'URGENT') return 'أولوية التكليف غير معروفة';
   if (!CARD_STATUSES.some((s) => s.id === card.status)) return 'حالة التكليف غير معروفة';
   if (!optText(card.cancellationReason, 1000)) return 'سبب الإلغاء بحد أقصى 1000 حرف';
@@ -690,7 +696,7 @@ const changedKeys = (a: object, b: object) => [...new Set([...Object.keys(a), ..
 
 /** Returns an Arabic error when the actor may not make this change, otherwise null. */
 export function cardChangeError(before: ProductionCard | null, after: ProductionCard, actor: CardActor, ctx: CardContext): string | null {
-  const shape = cardError(after, ctx.cardKinds);
+  const shape = cardError(after, ctx.cardKinds, before?.kind);
   if (shape) return shape;
   if (before && (before.templateId !== after.templateId || before.templateVersion !== after.templateVersion)) return 'يبقى إصدار القالب محفوظًا للتكليف الجاري';
   if (before?.steps?.some(step => step.status === 'IN_REVIEW' && !after.steps.some(next => next.id === step.id))) {

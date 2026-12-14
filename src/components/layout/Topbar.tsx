@@ -7,6 +7,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { notify } from '../../services/notify';
 import {
   BellRing,
+  ListVideo,
   CircleHelp,
   Search,
   Bell,
@@ -85,6 +86,7 @@ interface TopbarProps {
   mobileWorkspaceTabsOpen?: boolean;
   onToggleWorkspaceTabs?: () => void;
   onOpenAssistant?: () => void;
+  onTickerSettings?: () => void;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -111,6 +113,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   mobileWorkspaceTabsOpen = false,
   onToggleWorkspaceTabs,
   onOpenAssistant,
+  onTickerSettings,
 }) => {
   const { isClassic } = useUiStyle();
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
@@ -602,6 +605,14 @@ export const Topbar: React.FC<TopbarProps> = ({
                       <span>مساعدة هذه الشاشة</span>
                     </button>
                   )}
+                  {onTickerSettings && <button type="button" className="workspace-popover-item" onClick={() => {
+                    setIsUserMenuOpen(false);
+                    accountButton.current?.focus();
+                    onTickerSettings();
+                  }}>
+                    <ListVideo className="size-4 text-slate-500" aria-hidden />
+                    <span>إعدادات شريط المتابعة</span>
+                  </button>}
                   <button
                     type="button"
                     onClick={() => {

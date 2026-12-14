@@ -264,7 +264,7 @@ export function notifyNewsWorkflow(db: NewsroomDatabase, before: any, after: any
   const note = [...(after.workflowLogs || [])].reverse().find((l: any) => l.toStatus === after.status)?.comment;
   const titles: Record<string, string> = {
     NEEDS_REVISION: 'أُعيد خبرك للتعديل',
-    APPROVED: 'اعتُمد خبرك',
+    APPROVED: before.status === 'SCHEDULED' ? 'أُلغيت جدولة خبرك' : 'اعتُمد خبرك',
     PUBLISHED: 'نُشر خبرك',
     SCHEDULED: 'جُدول نشر خبرك',
     REJECTED: 'رُفض خبرك',

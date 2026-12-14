@@ -14,5 +14,8 @@ export function docContext(): DocContext {
     return m ? m.title || m.fileName : undefined;
   };
   const settings = apiService.getSettings();
-  return { organization: settings.organizationName || '', user, mediaName, bulletinTypes: { bulletinKinds: settings.bulletinKinds, bulletinStoryLabels: settings.bulletinStoryLabels, bulletinGraphicLabels: settings.bulletinGraphicLabels } };
+  return { organization: settings.organizationName || '', user, mediaName, bulletinTypes: {
+    bulletinKinds: settings.bulletinKinds, bulletinStoryLabels: settings.bulletinStoryLabels,
+    bulletinGraphicLabels: settings.bulletinGraphicLabels, bulletinGraphicKinds: settings.bulletinGraphicKinds,
+  } };
 }

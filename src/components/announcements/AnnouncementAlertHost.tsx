@@ -24,17 +24,20 @@ function storedSoundPreference(userId: string) {
 export function AnnouncementAlertHost({
 	currentUser,
 	onAir = false,
+	onRecords,
 	readingDetail = false,
 }: {
 	currentUser: User;
 	onAir?: boolean;
 	readingDetail?: boolean;
+	onRecords?: (rows: AnnouncementRecord[]) => void;
 }) {
 	return (
 		<AnnouncementQueue
 			key={currentUser.id}
 			currentUser={currentUser}
 			suspended={onAir || readingDetail}
+			onRecords={onRecords}
 		/>
 	);
 }
@@ -42,11 +45,14 @@ export function AnnouncementAlertHost({
 function AnnouncementQueue({
 	currentUser,
 	suspended,
+	onRecords,
 }: {
 	currentUser: User;
 	suspended: boolean;
+	onRecords?: (rows: AnnouncementRecord[]) => void;
 }) {
 	const [rows, setRows] = useState<AnnouncementRecord[]>([]);
+	useEffect(() => { onRecords?.(rows); }, [rows, onRecords]);
 	const [visible, setVisible] = useState(
 		() => document.visibilityState === "visible",
 	);

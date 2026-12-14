@@ -7,6 +7,7 @@ export const editorialLabels: Record<EditorialKey, string> = {
   defaultSegmentDurationSeconds: 'الزمن الافتراضي للفقرة (ثانية)',
   defaultNewsPriority: 'أولوية الخبر الافتراضية',
   breakingDurationHours: 'مدة العاجل الافتراضية (ساعة)',
+  fieldBreakingLineLimit: 'حد أحرف سطر العاجل الميداني',
   editorAssistantEnabled: 'إظهار المساعد في محرري الأخبار والنشرات',
 };
 export const editorialKeys = Object.keys(editorialLabels) as EditorialKey[];
@@ -15,6 +16,7 @@ export const priorityLabels: Record<NewsPriority, string> = {
 };
 
 export function displayEditorialValue(key: EditorialKey, value: unknown) {
+  if (key === 'fieldBreakingLineLimit' && value === 0) return 'بلا حد';
   if (key === 'editorAssistantEnabled') return value ? 'مفعّل' : 'معطّل';
   if (key === 'defaultNewsPriority') return priorityLabels[value as NewsPriority];
   return String(value);

@@ -223,6 +223,9 @@ test('reviews an external turn, cancels without losing the draft, then changes m
     await expect(dock.getByText('جواب 2')).toBeVisible();
     expect(sent[1]).toMatchObject({ provider: 'gemini', model: 'sample', text: 'رسالة جديدة', temporaryHistory: [],
       disclosure: { confirmation, includeHistory: false, includeInstructions: false } });
+    // Restoring absent policy leaves the workspace available, so dismiss the mobile dialog explicitly.
+    await dock.getByRole('button', { name: 'تصغير مساحة المساعد', exact: true }).click();
+    await expect(dock).toBeHidden();
     expect(account.errors).toEqual([]);
   } finally {
     await setAccess(data.d.moduleAccess);

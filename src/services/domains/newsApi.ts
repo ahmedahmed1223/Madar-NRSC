@@ -155,6 +155,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
       authorName: currentUser.fullName,
       priority: data.priority || defaults.defaultNewsPriority,
       status: initialStatus,
+      editorialFlagId: data.editorialFlagId,
       keywords: data.keywords || [],
       locationName: data.locationName || '',
       eventDate: data.eventDate || now,
@@ -163,6 +164,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
         ? data.breakingUntil || new Date(Date.now() + defaults.breakingDurationHours * 3600_000).toISOString()
         : undefined,
       internalNotes: data.internalNotes || '',
+      ...(data.breakingRequest ? { breakingRequest: data.breakingRequest } : {}),
       messageOrigin: data.messageOrigin,
       workflowLogs: [
         {
@@ -174,6 +176,12 @@ export function createNewsApi(deps: ApiDomainDeps) {
           comment: 'إنشاء الخبر لأول مرة',
           timestamp: now,
         },
+        ...(data.breakingRequest ? [{
+          id: newId('log'), newsId, action: 'BREAKING_REQUESTED' as const,
+          fromStatus: initialStatus, toStatus: initialStatus,
+          changedBy: { id: currentUser.id, name: currentUser.fullName, role: currentUser.role },
+          comment: 'طلب عاجل من الميدان', timestamp: now,
+        }] : []),
       ],
       viewsCount: 0,
       createdAt: now,
@@ -204,7 +212,8 @@ export function createNewsApi(deps: ApiDomainDeps) {
     if (fromStatus === toStatus) return item;
 
     const denial =
-      transitionDenial((perm) => RbacService.hasPermission(currentUser, perm), currentUser.id, item, toStatus) ||
+      transitionDenial((perm) => RbacService.hasPermission(currentUser, perm), currentUser.id,
+        toStatus === 'SCHEDULED' ? { ...item, scheduledDate: opts.scheduledDate } : item, toStatus) ||
       contentDenial(item, toStatus)?.message ||
       null;
     if (denial) {
@@ -240,8 +249,8 @@ export function createNewsApi(deps: ApiDomainDeps) {
           timestamp: now,
         },
       ],
-      editorId: ['APPROVED', 'PUBLISHED'].includes(toStatus) ? currentUser.id : item.editorId,
-      editorName: ['APPROVED', 'PUBLISHED'].includes(toStatus) ? currentUser.fullName : item.editorName,
+      editorId: toStatus === 'PUBLISHED' || (toStatus === 'APPROVED' && fromStatus !== 'SCHEDULED') ? currentUser.id : item.editorId,
+      editorName: toStatus === 'PUBLISHED' || (toStatus === 'APPROVED' && fromStatus !== 'SCHEDULED') ? currentUser.fullName : item.editorName,
       updatedAt: now,
     };
     if (toStatus === 'SCHEDULED') updated.scheduledDate = scheduledDate;
@@ -391,7 +400,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
     return res.data.feeds;
   }
 
-  async function testFeed(url: string, mode?: 'feed' | 'web'): Promise<{ title: string; itemCount: number; sample: string[]; sampleText?: string[] }> {
+  async function testFeed(url: string, mode?: import('../../types').NewsSource['monitorTransport']): Promise<{ title: string; itemCount: number; sample: string[]; sampleText?: string[] }> {
     const res = await apiFetch<{ data: { title: string; itemCount: number; sample: string[]; sampleText?: string[] } }>('/api/v1/wires/test', { method: 'POST', json: { url, mode } });
     return res.data;
   }

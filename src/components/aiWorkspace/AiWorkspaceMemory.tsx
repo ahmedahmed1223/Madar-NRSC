@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../services/http';
 import {
-  aiWorkspaceMemoryStateSchema, type AiWorkspaceMemoryItem, type AiWorkspaceMemoryState,
+  aiWorkspaceMemoryStateSchema, copilotInstructionLimit, copilotTemplateModes, type AiWorkspaceMemoryItem, type AiWorkspaceMemoryState,
 } from '../../shared/aiWorkspaceMemory';
 
 const endpoint = '/api/v1/ai-workspace/memory';
@@ -102,6 +102,7 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSugg
 
   const activePreferences = state.items.filter(item => !item.template && item.enabled).length;
   const activeTemplates = state.items.filter(item => item.template && item.enabled).length;
+  const textLimit = editing?.copilotMode ? copilotInstructionLimit : 1500;
 
   return <section aria-labelledby="ai-workspace-memory-title" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm">
     <header>
@@ -132,8 +133,8 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSugg
         <input className={field} value={title} maxLength={100} required onChange={event => setTitle(event.target.value)} disabled={!enabled || saving} />
       </label>
       <label className="block text-sm font-semibold">النص
-        <textarea className={field + ' min-h-24'} value={text} maxLength={1500} required onChange={event => setText(event.target.value)} disabled={!enabled || saving} />
-        <span className="mt-1 block text-xs font-normal text-slate-600">{text.length} / 1500 حرفًا</span>
+        <textarea className={field + ' min-h-24'} value={text} maxLength={textLimit} required onChange={event => setText(event.target.value)} disabled={!enabled || saving} />
+        <span className="mt-1 block text-xs font-normal text-slate-600">{text.length} / {textLimit} حرفًا</span>
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={button} disabled={!enabled || saving || !title.trim() || !text.trim()}>
@@ -150,6 +151,7 @@ export function AiWorkspaceMemory({ userId, dbScope, enabled = true, initialSugg
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h3 className="break-words font-bold">{item.title}</h3>
+            {item.copilotMode && <p className="text-xs font-semibold text-blue-800">{copilotTemplateModes[item.copilotMode]}</p>}
             <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{item.text}</p>
             <p className="mt-2 text-xs text-slate-600">{item.template ? 'قالب طلب' : 'تفضيل'} · {item.enabled ? 'مفعّل' : 'متوقف'}</p>
           </div>

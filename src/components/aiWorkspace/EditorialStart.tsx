@@ -2,6 +2,7 @@ import { BookOpenCheck, ClipboardCheck, FolderOpen, Newspaper, Radio, Settings }
 import type { AiWorkspaceArea } from './AiWorkspaceDock';
 import type { StudioEvidenceHit } from '../../shared/studioEvidence';
 import './EditorialStart.css';
+import type { AssistantMode } from './AssistantEntry';
 
 type Domain = 'news' | 'programmes';
 
@@ -31,7 +32,7 @@ export function EditorialStart({ free, newsroom, programmes, reviews, project, d
 }
 
 export function TurnContext(props: {
-  free: boolean; switchMode?: () => void; sending: boolean;
+  free: boolean; proactive: boolean; selectMode?: (mode: AssistantMode) => void; sending: boolean;
   optionsOpen: boolean; toggleOptions: () => void;
   model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
@@ -50,10 +51,14 @@ export function TurnContext(props: {
     props.include && useTools && 'أدوات مدار',
     totalRefs > 0 && (props.include ? totalRefs + ' مصادر' : 'المصادر غير مرفقة'),
   ].filter(Boolean).join(' · ');
+  const active = props.free ? 'free' : props.proactive ? 'proactive' : 'editorial';
   return <div className="aiw-turn-context" role="group" aria-label="خيارات الطلب التالي">
-    {props.switchMode && <button type="button" className="aiw-mode-toggle" disabled={props.sending}
-      aria-pressed={props.free} title={props.free ? 'العودة إلى وضع الإعداد' : 'استخدام المحادثة دون سياق تحريري'}
-      onClick={props.switchMode}>الوضع الحر</button>}
+    {props.selectMode && <div className="aiw-mode-list" role="group" aria-label="وضع المساعد">
+      {([['editorial', 'الإعداد'], ['free', 'الوضع الحر'], ['proactive', 'الوضع الاستباقي']] as const).map(([mode, label]) =>
+        <button type="button" key={mode} className="aiw-mode-toggle" disabled={props.sending}
+          aria-pressed={mode === active}
+          onClick={() => { if (mode !== active || mode !== 'editorial') props.selectMode?.(mode === active ? 'editorial' : mode); }}>{label}</button>)}
+    </div>}
     <span title={model}>{summary}</span>
     {!!model && <button type="button" title={'خيارات المحادثة · ' + model} aria-label="خيارات المحادثة"
       aria-expanded={props.optionsOpen} onClick={props.toggleOptions}>

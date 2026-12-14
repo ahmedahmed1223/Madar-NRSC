@@ -10,6 +10,11 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await types.getByRole('textbox', { name: 'اسم نوع النشرة' }).fill('نشرة محلية صباحية');
     await types.getByRole('button', { name: 'إضافة نوع' }).click();
     await expect(types.getByRole('status')).toContainText('أُضيف نوع النشرة');
+    const graphics = page.getByRole('region', { name: 'الشارات والجرافيك', exact: true });
+    await graphics.getByRole('textbox', { name: 'اسم الشارة' }).fill('موقع الحدث');
+    await graphics.getByRole('combobox', { name: 'نوع الشارة الأساسي' }).selectOption('TITLE');
+    await graphics.getByRole('button', { name: 'إضافة شارة', exact: true }).click();
+    await expect(graphics.getByRole('status')).toContainText('أُضيفت الشارة');
     const stories = page.getByRole('region', { name: 'أنواع القصص والفقرات' });
     await stories.getByRole('button', { name: 'تعديل قراءة', exact: true }).click();
     await page.getByRole('textbox', { name: 'الاسم الظاهر' }).fill('قراءة المذيع');
@@ -98,6 +103,14 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await expect(filmingPlace).toHaveCount(0);
     await editor.getByLabel('نوع القصة', { exact: true }).selectOption(selectedType);
     await expect(filmingPlace).toHaveValue('محطة الشمال');
+    await editor.getByRole('button', { name: 'شارة', exact: true }).click();
+    const graphicType = editor.getByRole('combobox', { name: 'نوع الشارة 1' });
+    await editor.getByRole('searchbox', { name: 'بحث: نوع الشارة 1' }).fill('الحدث');
+    await expect(graphicType.getByRole('option', { name: 'خريطة' })).toHaveCount(0);
+    await graphicType.selectOption({ label: 'موقع الحدث' });
+    const graphicKindId = await graphicType.inputValue();
+    expect(graphicKindId).toMatch(/^bgk-/);
+    await editor.getByRole('textbox', { name: 'نص الشارة 1' }).fill('محطة الشمال');
     await filmingPlace.press('Control+s');
     await expect(editor).not.toBeVisible();
     const tableStory = page.getByRole('row').filter({ hasText: 'متابعة من الميدان' });
@@ -105,14 +118,17 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await expect.poll(async () => {
       const data = await (await page.request.get('/api/v1/data')).json();
       const saved = data.collections.bulletinStories.find((row: { d: { slug: string } }) => row.d.slug === 'متابعة من الميدان')?.d;
-      return saved && { type: saved.type, variant: saved.storyKindId, values: Object.values(saved.customFieldValues?.[selectedType] || {}) };
-    }).toEqual({ type: 'PKG', variant: selectedType, values: ['محطة الشمال'] });
+      return saved && { type: saved.type, variant: saved.storyKindId, values: Object.values(saved.customFieldValues?.[selectedType] || {}), graphics: saved.graphics };
+    }).toEqual({ type: 'PKG', variant: selectedType, values: ['محطة الشمال'], graphics: [{ kind: 'TITLE', graphicKindId, lines: ['محطة الشمال'] }] });
 
     await page.goto('/settings/bulletins');
     await types.getByRole('button', { name: 'تعديل نشرة محلية صباحية', exact: true }).click();
     await page.getByRole('textbox', { name: 'الاسم الظاهر' }).fill('النشرة المحلية');
     await page.getByRole('dialog').getByRole('button', { name: 'حفظ الاسم' }).click();
     await expect(types.getByRole('status')).toContainText('حُفظ الاسم المحدّث');
+    await graphics.getByRole('button', { name: 'أرشفة موقع الحدث' }).click();
+    await expect(graphics.getByRole('status')).toContainText('أُرشفت الشارة');
+    await expect(graphics.getByRole('button', { name: 'استعادة موقع الحدث' })).toBeVisible();
     await page.goto(url);
     await expect(page.getByText('النشرة المحلية', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

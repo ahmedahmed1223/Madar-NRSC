@@ -131,7 +131,7 @@ test('employee sees pending credit and the decision after a manager approves it'
     await staff.page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
     const date = stationWall(Date.now(), stationTimeZone(settings.defaultTimezone) ?? 'UTC').date;
     await staff.page.getByLabel('تاريخ العمل', { exact: true }).fill(date);
-    await staff.page.getByLabel(/ملخص الإنجاز/).fill('إنجاز بانتظار اعتماد القسم');
+    await staff.page.getByRole('textbox', { name: /ملخص الإنجاز/ }).fill('إنجاز بانتظار اعتماد القسم');
     await staff.page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
     const staffRow = staff.page.getByRole('row').filter({ hasText: 'إنجاز بانتظار اعتماد القسم' });
     await expect(staffRow.getByText('بانتظار الاعتماد', { exact: true }).last()).toBeVisible();

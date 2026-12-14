@@ -4,9 +4,9 @@ import type { NewsItem } from '../types/index';
 import type { NewsroomDatabase } from './db';
 import { changeBus } from './sync';
 import { logger } from './logger';
-import { localDateString } from '../shared/dates';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { Bulletin, BulletinFormat, bulletinFromFormat, isScheduledOn, scheduledBulletinId } from '../shared/bulletins';
-import { scheduledBulletinExists } from '../shared/bulletinReadiness';
+import { scheduledBulletinExists, stationClock } from '../shared/bulletinReadiness';
 import { moduleRule } from '../shared/moduleAccess';
 
 const SYSTEM_ACTOR = { id: 'system', name: 'النشر المجدول', role: 'SUPER_ADMIN' as const };
@@ -107,9 +107,12 @@ export function publishDueScheduledNews(db: NewsroomDatabase, now = new Date()):
  */
 export function createScheduledBulletins(db: NewsroomDatabase, now = new Date()): string[] {
   const created: string[] = [];
-  const days = [0, 1].map((d) => localDateString(new Date(now.getTime() + d * 86400_000)));
   db.transaction(() => {
-    if (moduleRule(db.getRow('settings', 'singleton')?.d?.moduleAccess, 'bulletins').mode === 'disabled') return;
+    const settings = db.getRow('settings', 'singleton')?.d;
+    if (moduleRule(settings?.moduleAccess, 'bulletins').mode === 'disabled') return;
+    // A broadcast day follows the station calendar and may span 23 or 25 hours.
+    const today = stationClock(stationTimeZone(settings?.defaultTimezone) ?? 'UTC', now).date;
+    const days = [today, addDaysIso(today, 1)];
     // A day already holding this format's bulletin (made by hand, imported or seeded) is not given a second one.
     const existing = db.listCollection('bulletins').map((r) => r.d as Bulletin).filter(Boolean);
     for (const row of db.listCollection('bulletinFormats')) {

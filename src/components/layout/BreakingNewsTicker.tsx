@@ -1,144 +1,95 @@
-import React, { useState, useEffect } from 'react';
-import { BreakingNews } from '../../types';
-import { Flame, ChevronLeft, ChevronRight, X, Pause, Play, Radio } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useCollection } from '../../hooks/useCollection';
+import { apiService } from '../../services/api';
+import { notify } from '../../services/notify';
+import { RbacService } from '../../services/rbacService';
+import type { AnnouncementRecord } from '../../shared/announcements';
+import { parseTickerPreferences, tickerItems, tickerSourceId, type TickerPreferences } from '../../shared/followTicker';
+import { isNotificationSnoozed, notificationInboxPath, readNotificationSnoozes } from '../../shared/notificationInbox';
+import type { NewsSource, User, WireItem } from '../../types';
+import { AnnouncementAlertHost } from '../announcements/AnnouncementAlertHost';
+import { FollowTickerSettings } from './FollowTickerSettings';
+import { TickerStrip } from './TickerStrip';
 
-interface TickerItem {
-  id: string;
-  title: string;
-  time?: string;
-  newsId?: string;
-  isActive?: boolean;
+interface Props {
+  account: User;
+  database: string | null;
+  items: {id: string; newsId: string; title: string}[];
+  sources: NewsSource[];
+  wires: WireItem[];
+  hidden: boolean;
+  onAir: boolean;
+  readingDetail: boolean;
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+  onManageSources: () => void;
+  onOpen: (path: string) => void;
 }
 
-interface BreakingNewsTickerProps {
-  breakingItems?: BreakingNews[] | TickerItem[];
-  items?: (BreakingNews | TickerItem)[];
-  onOpenNews?: (newsId?: string) => void;
-  onDismiss?: (id: string) => void;
+function stored(key: string) {
+  try { return parseTickerPreferences(JSON.parse(localStorage.getItem(key) ?? 'null')); }
+  catch { return parseTickerPreferences(null); }
 }
 
-export const BreakingNewsTicker: React.FC<BreakingNewsTickerProps> = ({
-  breakingItems,
-  items,
-  onOpenNews,
-  onDismiss,
-}) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
-
-  const rawList = (breakingItems || items || []) as (BreakingNews | TickerItem)[];
-
-  // Auto-advance ticker every 7 seconds if not paused
+export function BreakingNewsTicker(props: Props) {
+  const { account, database, settingsOpen, setSettingsOpen, wires, sources, items, hidden } = props;
+  const storageKey = 'madar-ticker-v1:' + JSON.stringify([database, account.id]);
+  const [preferences, setPreferences] = useState(() => stored(storageKey));
+  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [now, setNow] = useState(Date.now);
+  const notifications = useCollection(['notifications'], () => apiService.getMyNotifications());
+  const can = (screen: string) => RbacService.canOpenScreen(account, screen);
+  const canWires = can('wires');
+  const allowNotices = can('announcements');
+  const visible = !hidden && preferences.enabled;
   useEffect(() => {
-    if (isPaused || rawList.length <= 1) return;
-    const interval = setInterval(() => {
-      setCurrentIndex((prev) => (prev + 1) % rawList.length);
-    }, 7000);
-    return () => clearInterval(interval);
-  }, [isPaused, rawList.length]);
+    if (!visible) return;
+    const update = () => { if (!document.hidden) setNow(Date.now()); };
+    const timer = window.setInterval(update, 15000);
+    document.addEventListener('visibilitychange', update);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', update); };
+  }, [visible]);
 
-  if (!rawList || rawList.length === 0) {
-    return null;
-  }
+  const sourceChoices = useMemo(() => {
+    if (!settingsOpen || !canWires) return [];
+    const names = new Map(wires.map(wire => [tickerSourceId(wire), wire.sourceName]));
+    for (const source of sources) names.set(source.id, source.name);
+    return [...names].map(([id, name]) => ({ id, name })).sort((a,b) => a.name.localeCompare(b.name, 'ar'));
+  }, [sources, wires, settingsOpen, canWires]);
 
-  const safeIndex = currentIndex % rawList.length;
-  const activeItem = rawList[safeIndex];
+  const entries = useMemo(() => {
+    if (!visible) return [];
+    const time = Math.max(now, Date.now());
+    let snoozed = {};
+    try { snoozed = readNotificationSnoozes(localStorage, account.id, time); } catch { /* private browsing */ }
+    const access = new Map<string, boolean>();
+    const permitted = (screen: string) => {
+      if (!access.has(screen)) access.set(screen, RbacService.canOpenScreen(account, screen));
+      return access.get(screen)!;
+    };
+    return tickerItems({ userId: account.id, preferences, now: time, items, wires: canWires ? wires : [],
+      announcements: allowNotices ? announcements : [],
+      notices: notifications.filter(item => !isNotificationSnoozed(item, snoozed, time)
+        && !!notificationInboxPath(item.linkUrl, permitted)),
+    }).filter(item => !!notificationInboxPath(item.link, permitted));
+  }, [visible, preferences, account, items, wires, canWires, announcements, allowNotices, notifications, now]);
 
-  const handleNext = () => {
-    setCurrentIndex((prev) => (prev + 1) % rawList.length);
+  const close = () => setSettingsOpen(false);
+  const save = (next: TickerPreferences) => {
+    setPreferences(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+    catch { notify({ type: 'warning', message: 'تسري اختيارات الشريط حتى إغلاق هذه الصفحة فقط.' }); }
+    close();
   };
-
-  const handlePrev = () => {
-    setCurrentIndex((prev) => (prev - 1 + rawList.length) % rawList.length);
-  };
-
-  return (
-    <div className="theme-fixed bg-red-700 text-white flex items-center justify-between px-3 sm:px-4 py-1.5 text-xs font-semibold shadow-md border-b border-red-800 select-none z-40">
-      <div className="flex items-center gap-2.5 sm:gap-3 overflow-hidden flex-1 min-w-0">
-        {/* Pulsing Tag */}
-        <div className="flex items-center gap-1.5 bg-black/25 px-2.5 py-1 rounded-lg shrink-0 border border-white/10">
-          <Flame className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-          <span className="font-bold tracking-wider text-2xs uppercase">عاجل</span>
-          {rawList.length > 1 && (
-            <span className="bg-white/20 text-2xs px-1.5 py-0.2 rounded font-mono font-bold">
-              {safeIndex + 1}/{rawList.length}
-            </span>
-          )}
-        </div>
-
-        {/* Headline Text */}
-        {activeItem.newsId && onOpenNews ? (
-          <button
-            type="button"
-            onClick={() => activeItem.newsId && onOpenNews(activeItem.newsId)}
-            className="min-w-0 min-h-8 truncate text-start text-white text-xs sm:text-sm font-bold flex-1 hover:underline focus-visible:outline-2 focus-visible:outline-white"
-            title={activeItem.title}
-          >
-            {activeItem.title}
-          </button>
-        ) : (
-          <span className="min-w-0 truncate text-white text-xs sm:text-sm font-bold flex-1" title={activeItem.title}>{activeItem.title}</span>
-        )}
-
-        {(() => {
-          const itemTime = 'time' in activeItem ? activeItem.time : 'startedAt' in activeItem ? activeItem.startedAt : null;
-          if (!itemTime) return null;
-          return (
-            <span className="hidden md:inline-flex items-center gap-1 text-2xs font-mono text-white bg-red-950 px-2 py-0.5 rounded shrink-0">
-              <Radio className="w-3 h-3 text-red-300 animate-pulse" />
-              {itemTime}
-            </span>
-          );
-        })()}
-      </div>
-
-      {/* Controls */}
-      <div className="flex items-center gap-1 shrink-0 ps-2 sm:ps-3">
-        {rawList.length > 1 && (
-          <div className="flex items-center bg-black/20 rounded-lg p-0.5 border border-white/10">
-            <button
-              type="button"
-              onClick={handlePrev}
-              className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded transition-colors text-white"
-              title="الخبر السابق"
-              aria-label="الخبر السابق"
-            >
-              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={handleNext}
-              className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded transition-colors text-white"
-              title="الخبر التالي"
-              aria-label="الخبر التالي"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setIsPaused(!isPaused)}
-          className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded-lg transition-colors text-white"
-          title={isPaused ? 'استئناف التمرير التلقائي' : 'إيقاف مؤقت'}
-          aria-label={isPaused ? 'استئناف التمرير التلقائي' : 'إيقاف مؤقت'}
-        >
-          {isPaused ? <Play className="w-3.5 h-3.5" aria-hidden="true" /> : <Pause className="w-3.5 h-3.5" aria-hidden="true" />}
-        </button>
-
-        {onDismiss && (
-          <button
-            type="button"
-            onClick={() => onDismiss(activeItem.id)}
-            className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded-lg transition-colors text-red-200 hover:text-white"
-            title="إخفاء من شريط البث"
-            aria-label="إخفاء من شريط البث"
-          >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-};
+  return <>
+    <AnnouncementAlertHost currentUser={account} onAir={props.onAir} readingDetail={props.readingDetail} onRecords={setAnnouncements} />
+    {entries.length > 0 && <TickerStrip entries={entries} seconds={preferences.seconds}
+      suspended={settingsOpen} onSettings={() => setSettingsOpen(true)}
+      onOpen={path => { if (notificationInboxPath(path, can)) props.onOpen(path); }} />}
+    {settingsOpen && <FollowTickerSettings value={preferences} sources={sourceChoices}
+      onSave={save} onClose={close}
+      onManageNotices={allowNotices ? () => { close(); props.onOpen('/announcements'); } : undefined}
+      onManageSources={can('settings') && RbacService.hasPermission(account, 'system.settings')
+        ? () => { close(); props.onManageSources(); } : undefined} />}
+  </>;
+}

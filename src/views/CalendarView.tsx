@@ -8,6 +8,7 @@ import { workCalendarDays } from '../shared/workCalendar';
 import { stationName, stationsOf } from '../shared/stations';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { apiService } from '../services/api';
+import { exportDocument } from '../services/documents/exportDoc';
 import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import React, { useState, useMemo } from 'react';
@@ -164,6 +165,31 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return true;
   };
   const filteredSlots = slots.filter(visible).sort(byTime);
+  const printSchedule = () => {
+    const dates = viewMode === 'STUDIO' ? [anchor] : visibleDates;
+    const shown = filteredSlots.filter(slot => dates.includes(slot.broadcastDate || '') && (viewMode !== 'STUDIO' || slot.studioName));
+    const period = dates.length === 1 ? arabicDate(anchor) : arabicDate(dates[0]) + ' – ' + arabicDate(dates[dates.length - 1]);
+    void exportDocument({
+      title: viewMode === 'STUDIO' ? 'تشغيل الاستوديوهات' : 'جدول البث', fileName: 'جدول البث', orientation: 'landscape',
+      subtitle: [period, stationTime ? 'توقيت المحطة ' + stationTime : 'توقيت الجهاز', searchQuery.trim() && 'بحث «' + searchQuery.trim() + '»',
+        selectedProgram === 'BULLETINS' ? 'النشرات فقط' : programs.find(program => program.id === selectedProgram)?.name,
+        selectedStation === 'unassigned:' ? 'محطة غير محددة' : stations.find(station => station.id === selectedStation)?.name,
+        selectedStudio !== 'ALL' && selectedStudio].filter(Boolean).join(' · '),
+      blocks: shown.length ? [{
+        t: 'table', head: ['التاريخ', 'الوقت', 'المادة', 'محطة الإنتاج', 'الاستوديو', 'التقديم', 'الحالة'],
+        widths: [13, 14, 25, 12, 12, 11, 13], mono: [1],
+        rows: shown.map(slot => {
+          const station = stationOfSlot(slot);
+          return { cells: [
+            arabicDate(slot.broadcastDate), [slot.startTime, slot.endTime].filter(Boolean).join('–') || '—',
+            [kindLabel(slot), slot.programName, slot.title].filter(Boolean).join(' · '),
+            station ? stationName(stations, station) : 'غير محددة', slot.studioName || '—', slot.presenterName || '—',
+            [slotStatus(slot).label, conflictIds.has(slot.id) && 'تعارض الاستوديو'].filter(Boolean).join(' · '),
+          ] };
+        }),
+      }] : [{ t: 'paragraph', text: 'لا توجد مواد في الفترة والتصفية المحددتين.' }],
+    }, 'print');
+  };
 
   const hasActiveFilters = selectedProgram !== 'ALL' || selectedStudio !== 'ALL' || selectedStation !== '' || searchQuery.trim() !== '' || anchor !== todayStr;
 
@@ -278,7 +304,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={printSchedule}
             className="no-print min-h-10 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
           >
             طباعة الجدول
@@ -410,7 +436,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={printSchedule}
                 className="no-print inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />

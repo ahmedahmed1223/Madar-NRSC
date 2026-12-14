@@ -15,7 +15,8 @@ import { HierarchyOrderButtons } from '../common/HierarchyOrderButtons';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { newId } from '../../shared/ids';
-import { CARD_KINDS, COMPLEXITIES, MAX_CARD_STEPS, MAX_CHECKLIST, stepTypeName, stepTypesOf, type CardKind } from '../../shared/productionCards';
+import { cardKindOptions, COMPLEXITIES, MAX_CARD_STEPS, MAX_CHECKLIST, stepTypeName, stepTypesOf, type CardKind } from '../../shared/productionCards';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { RULE_KINDS, type AssigneeRule, type TemplateStep, type WorkflowTemplate } from '../../shared/workflowTemplates';
 import { DEPARTMENTS } from '../../shared/departments';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
@@ -248,11 +249,8 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
           </div>
           <div>
             <label htmlFor="tpl-kind" className={LABEL}>نوع المادة</label>
-            <select id="tpl-kind" value={kind} onChange={(e) => setKind(e.target.value as CardKind)} className={INPUT}>
-              {CARD_KINDS.map((k) => (
-                <option key={k.id} value={k.id}>{k.name}</option>
-              ))}
-            </select>
+            <SearchableSelect id="tpl-kind" label="أنواع الأخبار والمواد" value={kind} onChange={setKind}
+              options={cardKindOptions(settings.cardKinds, template?.kind)} className={INPUT} />
           </div>
         </div>
         <div>

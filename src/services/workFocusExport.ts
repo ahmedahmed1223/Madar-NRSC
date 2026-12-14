@@ -32,7 +32,7 @@ export async function exportWorkFocusUsage(report: WorkFocusUsageReport, rows: W
   await downloadWorkbook(spreadsheet, 'مدار-استخدام-المحددات.xlsx');
 }
 
-async function downloadWorkbook(spreadsheet: ReturnType<typeof spreadsheetZip>, fileName: string) {
+export async function downloadWorkbook(spreadsheet: ReturnType<typeof spreadsheetZip>, fileName: string) {
   const blob = await spreadsheet.generateAsync({
     type: 'blob',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

@@ -12,6 +12,8 @@ import {
   NewsItem,
 } from '../../types';
 import { parseTimeToSeconds, apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
 import { countWords, readingSeconds } from '../../shared/readTime';
 import { segmentClock } from '../../shared/durations';
@@ -82,6 +84,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 }) => {
   const [title, setTitle] = useState('');
   const [segmentType, setSegmentType] = useState<RundownSegmentType>('REPORT');
+  const [editorialFlagId, setEditorialFlagId] = useState<string>();
   const [durationInput, setDurationInput] = useState('03:00'); // MM:SS
   const [presenterName, setPresenterName] = useState(defaultPresenter);
   const [segGuests, setSegGuests] = useState<SegmentGuest[]>([]);
@@ -114,6 +117,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     return () => cancelAnimationFrame(frame);
   }, [isOpen, focusField]);
   const currentUser = apiService.getCurrentUser();
+  const canEditFlag = RbacService.hasPermission(currentUser, 'episodes.edit') || RbacService.hasPermission(currentUser, 'rundown.edit');
 
   /** Attaching an edited package fills in its real length. */
   const handleMediaChange = (ids: string[]) => {
@@ -138,6 +142,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
 
   useEffect(() => {
+    setEditorialFlagId(segment?.editorialFlagId);
     if (segment) {
       setTitle(segment.title);
       setSegmentType(segment.segmentType);
@@ -233,6 +238,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           id,
           title,
           segmentType,
+          editorialFlagId,
           durationSeconds,
           presenterName,
           topicId: topicId || undefined,
@@ -329,6 +335,11 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
             />
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-700">الحالة التحريرية للفقرة</span>
+          <StoryFlagSelect value={editorialFlagId} onChange={setEditorialFlagId} disabled={!canEditFlag} label="الحالة التحريرية للفقرة" />
         </div>
 
         {/* Type Picker Cards */}

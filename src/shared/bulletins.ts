@@ -1,4 +1,5 @@
 import { arabicDate } from './dates';
+import { storyFlagError, storyFlagsOf, type StoryFlag } from './storyFlags';
 import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFieldCatalog, type StoryFieldValues } from './bulletinStoryFields';
 import { normalizeArabic } from './search';
 import { anchorScriptWords } from './presenterTiming';
@@ -53,9 +54,12 @@ export const GRAPHIC_KINDS = [
   { id: 'MAP', name: 'خريطة' },
 ] as const;
 export type GraphicKind = (typeof GRAPHIC_KINDS)[number]['id'];
+export interface GraphicKindDefinition { id: string; name: string; base: GraphicKind; archived?: boolean }
 
 export interface StoryGraphic {
+  /** MOS always uses the built-in kind, even when an editor chooses a station label. */
   kind: GraphicKind;
+  graphicKindId?: string;
   lines: string[];
 }
 
@@ -68,12 +72,14 @@ export const BULLETIN_KINDS = [
 export type BulletinKind = string;
 export interface BulletinKindDefinition { id: BulletinKind; name: string }
 export interface BulletinTypeSettings {
+  bulletinStoryFlags?: StoryFlag[];
   bulletinStoryFields?: StoryFieldCatalog;
   bulletinKinds?: BulletinKindDefinition[];
   bulletinStoryKinds?: { id: string; name: string; base: StoryType; code?: string }[];
   bulletinStoryLabels?: Partial<Record<StoryType, string>>;
   bulletinStoryCodes?: Partial<Record<StoryType, string>>;
   bulletinGraphicLabels?: Partial<Record<GraphicKind, string>>;
+  bulletinGraphicKinds?: GraphicKindDefinition[];
 }
 type BulletinCatalog = BulletinTypeSettings | null | undefined;
 export const BULLETIN_KIND_ID = /^(?:MAIN|BRIEF|HOURLY|SPECIAL|bkind-[A-Za-z0-9_-]{1,64})$/;
@@ -118,7 +124,12 @@ export function bulletinStoryPresentation(story: { type: StoryType; storyKindId?
   const kind = story.storyKindId ? settings?.bulletinStoryKinds?.find(item => item.id === story.storyKindId && item.base === story.type) : undefined;
   return kind ? { ...base, name: kind.name, code: kind.code || '' } : base;
 }
-export const bulletinGraphicKindsOf = (settings?: BulletinCatalog) => GRAPHIC_KINDS.map(item => ({ ...item, name: settings?.bulletinGraphicLabels?.[item.id] || item.name }));
+export function bulletinGraphicKindsOf(settings?: BulletinCatalog): GraphicKindDefinition[] {
+  return [
+    ...GRAPHIC_KINDS.map(item => ({ id: item.id, base: item.id, name: settings?.bulletinGraphicLabels?.[item.id] || item.name })),
+    ...(settings?.bulletinGraphicKinds || []),
+  ];
+}
 
 const validTypeName = (value: unknown): value is string => typeof value === 'string' && !!normalizeArabic(value).trim() && value.length <= 80;
 export const BULLETIN_STORY_CODE_MAX = 20;
@@ -138,6 +149,18 @@ function typeLabelsError(value: unknown, fixed: readonly { id: string; name: str
 }
 
 export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previous?: BulletinTypeSettings) {
+  const flags = settings.bulletinStoryFlags === undefined ? [] : settings.bulletinStoryFlags;
+  if (!Array.isArray(flags) || flags.length > 40 || flags.some(flag =>
+    !flag || typeof flag.id !== 'string' || !/^bflag-[A-Za-z0-9_-]{1,64}$/.test(flag.id) || !validTypeName(flag.name) ||
+    (flag.archived !== undefined && typeof flag.archived !== 'boolean')) ||
+    new Set(flags.map(flag => flag.id)).size !== flags.length) return 'حالات التحرير غير صالحة أو تتجاوز الحد المسموح';
+  const knownFlags = storyFlagsOf(settings);
+  if (knownFlags.length > 40) return 'يمكن تعريف حتى 40 حالة تحريرية';
+  const flagNames = [...knownFlags, ...STORY_STATUSES].map(item => normalizeArabic(item.name).trim());
+  if (new Set(flagNames).size !== flagNames.length) return 'اسم الحالة مستخدم بالفعل في التحرير أو الاعتماد';
+  if (previous?.bulletinStoryFlags?.some(old => !flags.some(item => item.id === old.id))) {
+    return 'يمكن أرشفة الحالة التحريرية مع الحفاظ على ارتباطها بالمواد السابقة';
+  }
   const kinds = settings.bulletinKinds;
   if (kinds !== undefined && (!Array.isArray(kinds) || kinds.length > 40 ||
       kinds.some(item => !item || typeof item.id !== 'string' || !BULLETIN_KIND_ID.test(item.id) || !validTypeName(item.name)) ||
@@ -148,6 +171,16 @@ export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previo
   if (bulletinKindsOf(previous).some(item => !known.some(kind => kind.id === item.id))) return 'يمكن تعديل أسماء الأنواع مع الحفاظ على ارتباط النشرات والقوالب بها';
   const invalidLabels = typeLabelsError(settings.bulletinStoryLabels, STORY_TYPES) || typeLabelsError(settings.bulletinGraphicLabels, GRAPHIC_KINDS);
   if (invalidLabels) return invalidLabels;
+  const graphics = settings.bulletinGraphicKinds === undefined ? [] : settings.bulletinGraphicKinds;
+  if (!Array.isArray(graphics) || graphics.length > 40 || graphics.some(item =>
+    !item || typeof item.id !== 'string' || !/^bgk-[A-Za-z0-9_-]{1,64}$/.test(item.id) || !validTypeName(item.name) ||
+    !GRAPHIC_KINDS.some(base => base.id === item.base) || (item.archived !== undefined && typeof item.archived !== 'boolean')) ||
+    new Set(graphics.map(item => item.id)).size !== graphics.length) return 'أنواع الشارات غير صالحة أو تتجاوز الحد المسموح';
+  const graphicNames = bulletinGraphicKindsOf(settings).map(item => normalizeArabic(item.name).trim());
+  if (new Set(graphicNames).size !== graphicNames.length) return 'اسم الشارة موجود بالفعل';
+  if (previous?.bulletinGraphicKinds?.some(old => !graphics.some(item => item.id === old.id && item.base === old.base))) {
+    return 'يمكن أرشفة الشارة مع الحفاظ على نوعها الأساسي وارتباطها بالقصص السابقة';
+  }
   const codes = settings.bulletinStoryCodes;
   if (codes !== undefined && (!codes || typeof codes !== 'object' || Array.isArray(codes) ||
     Object.entries(codes).some(([id, code]) => !STORY_TYPES.some(type => type.id === id) || !validStoryCode(code)))) {
@@ -205,6 +238,8 @@ export interface Bulletin {
 }
 
 export interface BulletinStory {
+  /** Additional editorial classification, independent of the approval workflow. */
+  editorialFlagId?: string;
   customFieldValues?: StoryFieldValues;
   id: string;
   bulletinId: string;
@@ -503,6 +538,8 @@ export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<
   if (typeof s.slug !== 'string' || !s.slug.trim() || s.slug.length > 200) return 'عنوان القصة (Slug) مطلوب';
   if (!STORY_TYPES.some((t) => t.id === s.type)) return 'نوع القصة غير معروف';
   if (!validStoryKind(s, settings)) return 'نوع القصة المخصص غير معروف أو لا يطابق أساسه التشغيلي';
+  const invalidFlag = storyFlagError(settings, s.editorialFlagId, before?.editorialFlagId);
+  if (invalidFlag) return invalidFlag;
   if (!STORY_STATUSES.some((t) => t.id === s.status)) return 'حالة القصة غير معروفة';
   if (typeof s.rank !== 'number' || !Number.isFinite(s.rank)) return 'ترتيب القصة غير صالح';
   if (typeof s.script !== 'string' || s.script.length > 20000) return 'نص القصة غير صالح';
@@ -510,6 +547,17 @@ export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<
       !/^[\w.:-]{1,128}$/.test(s.remoteGuest.guestId) || typeof s.remoteGuest.confirmed !== 'boolean')) return 'بيانات ضيف النشرة غير صالحة';
   if (s.graphics !== undefined && (!Array.isArray(s.graphics) || s.graphics.length > 20 || s.graphics.some((g: any) => !GRAPHIC_KINDS.some((k) => k.id === g?.kind) || !Array.isArray(g.lines))))
     return 'الشارات غير صالحة';
+  const retained = new Map<string, number>();
+  for (const graphic of s.graphics || []) {
+    if (graphic.graphicKindId === undefined) continue;
+    const kind = settings?.bulletinGraphicKinds?.find(item => item.id === graphic.graphicKindId && item.base === graphic.kind);
+    if (!kind) return 'نوع الشارة غير معروف أو لا يطابق نوعها الأساسي';
+    if (kind.archived) {
+      const count = (retained.get(kind.id) || 0) + 1;
+      if (count > (before?.graphics || []).filter(g => g.graphicKindId === kind.id).length) return 'لا يمكن إضافة شارة مؤرشفة. اختر شارة متاحة';
+      retained.set(kind.id, count);
+    }
+  }
   const checkReview = s.status !== 'DRAFT' && (s.status !== before?.status || storyContentChanged(before, s));
   return bulletinFieldValuesError(s.customFieldValues, settings?.bulletinStoryFields, checkReview ? s.storyKindId || s.type : undefined);
 }
@@ -529,6 +577,15 @@ export function storyStatusError(before: any, after: any, bulletin: any, actor: 
   }
   if (from === 'APPROVED') return isApprover(bulletin, actor) || storyContentChanged(before, after) ? null : 'إلغاء الاعتماد لمن يعتمد قصص النشرة';
   return actor.canEdit ? null : 'صلاحياتك لا تسمح بتعديل قصص النشرة';
+}
+
+/** Both selectors show the saved state and only transitions this operator may request. */
+export function storyStatusOptions(story: Partial<BulletinStory>, bulletin: Bulletin, actor: BulletinActor, blocked = false) {
+  const status = story.status || 'DRAFT';
+  const readOnly = blocked || story.killed || (!actor.canEdit && !isApprover(bulletin, actor));
+  return STORY_STATUSES.filter(option => option.id === status || (!readOnly &&
+    (option.id !== 'APPROVED' || !!nextApprovalStep(bulletin, story)) &&
+    !storyStatusError(story, { ...story, status: option.id }, bulletin, actor)));
 }
 
 export function bulletinError(b: any, settings?: BulletinCatalog): string | null {
@@ -559,7 +616,7 @@ export function formatError(f: any, settings?: BulletinCatalog): string | null {
 /** Stable id so a scheduled bulletin is created once per day, whoever creates it. */
 export const scheduledBulletinId = (formatId: string, date: string) => `bul-${formatId}-${date}`;
 
-export const weekdayOf = (date: string) => new Date(`${date}T12:00:00`).getDay();
+export const weekdayOf = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
 
 export const isScheduledOn = (f: Pick<BulletinFormat, 'days' | 'deletedAt'>, date: string) => !f.deletedAt && f.days.includes(weekdayOf(date));
 

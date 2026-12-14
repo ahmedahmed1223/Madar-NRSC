@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { SearchableSelect, filterSelectOptions } from '../../src/components/common/SearchableSelect';
+import { cardKindOptions } from '../../src/shared/productionCards';
 
 const options = [
   { value: '', label: 'اختر المحطة', fixed: true },
@@ -10,6 +11,15 @@ const options = [
   { value: 'other', label: 'محطة إسطنبول' },
   { value: 'disabled', label: 'محطّة غزّة مؤرشفة', disabled: true },
 ];
+
+it('searches assignment types and keeps retired kinds in filters and on existing assignments only', () => {
+  const kinds = [{ id: 'field', name: 'تَغطية ميدانية' }, { id: 'local', name: 'تغطية محلية', archived: true }];
+  const search = (choices: ReturnType<typeof cardKindOptions>) =>
+    filterSelectOptions(choices, 'تغطيه', 'NEWS').options.map(option => option.value);
+  expect(search(cardKindOptions(kinds))).toEqual(['NEWS', 'field']);
+  expect(search(cardKindOptions(kinds, 'local'))).toEqual(['NEWS', 'field', 'local']);
+  expect(search(cardKindOptions(kinds, undefined, true))).toEqual(['NEWS', 'field', 'local']);
+});
 
 it('keeps fixed and eligible current options while finding authorized selectable Arabic alternatives', () => {
   const result = filterSelectOptions(options, 'الرئيسيه', 'selected');

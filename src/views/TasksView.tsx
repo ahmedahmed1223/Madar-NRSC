@@ -69,6 +69,8 @@ import { canFocus } from '../shared/focus';
 
 const TaskRuleDraftPreview = React.lazy(() => import('../components/settings/TaskRuleDraftPreview')
   .then(module => ({ default: module.TaskRuleDraftPreview })));
+const FollowRules = React.lazy(() => import('../components/tasks/FollowRules')
+  .then(module => ({ default: module.FollowRules })));
 
 const viewLabels = {
   UNIFIED: { label: 'الموحّد', accessible: 'عملي الموحّد', icon: Inbox },
@@ -872,11 +874,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <PanelLeftOpen size={17} aria-hidden="true" />عرض التفاصيل بجانب القائمة
           </button>}
 
-          {canManageAutomation && <button type="button" aria-expanded={automationOpen} aria-controls="task-automation-panel"
+          <button type="button" aria-expanded={automationOpen} aria-controls="task-automation-panel"
             onClick={() => setAutomationOpen(open => !open)}
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-700">
             <Workflow size={17} aria-hidden="true" /> أتمتة المهام
-          </button>}
+          </button>
           {canAssign && (
             <button type="button" onClick={() => handleOpenAdd(true)}
               className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700 max-sm:flex-1 sm:px-3 sm:text-sm">
@@ -897,10 +899,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
-      {canManageAutomation && automationOpen && <div id="task-automation-panel">
+      {automationOpen && <div id="task-automation-panel" className="space-y-2" key={[currentUser.id, currentUser.stationId, currentUser.departmentId].join(':')}>
         <React.Suspense fallback={<p role="status" className="text-sm text-slate-600">جارٍ فتح قواعد الأتمتة…</p>}>
-          <TaskRuleDraftPreview key={[currentUser.id, currentUser.stationId, currentUser.departmentId].join(':')}
-            actorId={currentUser.id} stationId={currentUser.stationId ?? null} departmentId={currentUser.departmentId ?? null} canManageAutomation />
+          <FollowRules canConfigureSystem={RbacService.hasPermission(currentUser, 'system.settings')} />
+          {canManageAutomation && <TaskRuleDraftPreview
+            actorId={currentUser.id} stationId={currentUser.stationId ?? null} departmentId={currentUser.departmentId ?? null} canManageAutomation />}
         </React.Suspense>
       </div>}
       {pinned.length > 0 && !selectedTask && <TaskWorkspaceTabs items={pinned}

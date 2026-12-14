@@ -26,14 +26,15 @@ test('news search survives editing and reload with author and date filters', asy
 });
 
 test('confirmed review advances to the next item from the filtered queue', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
-  const data = await (await page.request.get('/api/v1/data')).json();
-  const me = await (await page.request.get('/api/v1/auth/me')).json();
+  const writer = await signIn(browser, 'journalist@akhbar.tv');
+  const me = await (await writer.page.request.get('/api/v1/auth/me')).json();
   const ids = [`review-queue-a-${Date.now()}`, `review-queue-b-${Date.now()}`];
-  const response = await (await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: ids.map((id, index) => ({
-    c: 'news', op: 'upsert', id, d: { ...data.collections.news[0].d, id, title: `رحلة المراجعة ${index + 1}`, content: 'هذه مادة اختبارية تحتوي على معلومات كافية لمراجعة الخبر وتأكيد صحة انتقال الحالة داخل النظام', status: 'UNDER_REVIEW', authorId: me.user.id, workflowLogs: [], deletedAt: undefined, embargoUntil: undefined },
+  const response = await (await writer.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: ids.map((id, index) => ({
+    c: 'news', op: 'upsert', id, d: { id, title: `رحلة المراجعة ${index + 1}`, content: 'هذه مادة اختبارية تحتوي على معلومات كافية لمراجعة الخبر وتأكيد صحة انتقال الحالة داخل النظام', status: 'UNDER_REVIEW', priority: 'NORMAL', authorId: me.user.id, authorName: me.user.fullName, workflowLogs: [] },
   })) } })).json();
+  await writer.close();
   expect(response.results.every((r: any) => r.ok)).toBe(true);
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'الأخبار');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار' }).fill('رحلة المراجعة');
   await page.getByRole('tab', { name: /قيد المراجعة/ }).click();
@@ -43,9 +44,14 @@ test('confirmed review advances to the next item from the filtered queue', async
   await page.getByRole('region', { name: 'طابور مراجعة الأخبار' }).getByRole('button', { name: 'رحلة المراجعة 1', exact: true }).click();
   // Review mode: the position in the filtered queue and «اعتماد والتالي».
   await expect(page.getByLabel(/في طابور المراجعة/)).toHaveText(/^\d+ من \d+$/);
+  await page.getByRole('button', { name: 'إعادة مع سبب', exact: true }).click();
+  await page.locator('#status-transition-comment').fill('لا تنقل هذا السبب إلى الاعتماد');
+  await page.getByRole('dialog').getByRole('button', { name: 'إلغاء', exact: true }).click();
   await page.getByRole('button', { name: 'اعتماد والتالي', exact: true }).click();
+  await expect(page.locator('#status-transition-comment')).toHaveValue('');
   await page.getByRole('button', { name: 'تأكيد ونقل الحالة', exact: true }).click();
   await expect(page.locator('#news-headline-input')).toHaveValue('رحلة المراجعة 2');
+  await expect(page.getByRole('button', { name: 'اعتماد والتالي', exact: true })).toHaveCount(0);
   await close();
 });
 

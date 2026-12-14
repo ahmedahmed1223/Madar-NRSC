@@ -4,6 +4,19 @@ export const aiWorkspaceMemoryLimit = 40;
 export const aiWorkspaceMemoryTitle = z.string().trim().min(1).max(100);
 export const aiWorkspaceMemoryText = z.string().trim().min(1).max(1_500);
 export const aiWorkspaceMemoryId = z.string().regex(/^ai-memory-[a-f0-9]{64}$/);
+export const copilotInstructionLimit = 800;
+export const copilotTemplateModes = {
+  TV_REWRITE: 'الصياغة التلفزيونية',
+  PROMPTER_POLISH: 'تشكيل للتلقين',
+  HEADLINES: 'توليد العناوين والشارات',
+  ANCHOR_LEAD: 'مقدمة المذيع',
+  PROOFREAD: 'التدقيق الأسلوبي',
+} as const;
+export type CopilotTemplateMode = keyof typeof copilotTemplateModes;
+const copilotMode = z.enum(Object.keys(copilotTemplateModes) as CopilotTemplateMode[]).optional();
+function validCopilotTemplate(item: { copilotMode?: CopilotTemplateMode; template?: true; text: string }) {
+  return !item.copilotMode || (item.template === true && item.text.length <= copilotInstructionLimit);
+}
 
 /**
  * Recognize only a bounded, single-line, explicitly phrased Arabic preference.
@@ -24,12 +37,13 @@ export function workspacePreferenceSuggestion(text: string): { title: string; te
 export const aiWorkspaceMemoryItemSchema = z.strictObject({
   id: aiWorkspaceMemoryId,
   template: z.literal(true).optional(),
+  copilotMode,
   title: aiWorkspaceMemoryTitle,
   text: aiWorkspaceMemoryText,
   enabled: z.boolean(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
-});
+}).refine(validCopilotTemplate);
 export type AiWorkspaceMemoryItem = z.infer<typeof aiWorkspaceMemoryItemSchema>;
 
 export const aiWorkspaceMemoryStateSchema = z.strictObject({
@@ -42,9 +56,10 @@ export const createAiWorkspaceMemorySchema = z.strictObject({
   version: z.int().min(0),
   requestId: z.uuid(),
   template: z.literal(true).optional(),
+  copilotMode,
   title: aiWorkspaceMemoryTitle,
   text: aiWorkspaceMemoryText,
-});
+}).refine(validCopilotTemplate);
 
 export const updateAiWorkspaceMemorySchema = z.strictObject({
   version: z.int().min(0),

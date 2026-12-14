@@ -1,4 +1,5 @@
 import React from 'react';
+import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
 import {
   ArrowLeftRight,
   Bot,
@@ -61,14 +62,14 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
   onCopyPrompterText,
 }) => {
   return (
-    <div className="text-slate-800 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-      <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs">
+    <div className="text-slate-800 flex flex-wrap items-center justify-between gap-1 sm:gap-3 border-b border-slate-200 pb-1 sm:pb-3">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-6 text-xs">
         <div className="flex items-center gap-2">
           <div className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
             <Clock className="w-4 h-4" />
           </div>
           <div>
-            <span className="text-xs text-slate-500 block">زمن الإلقاء (المقدمة والنص):</span>
+            <span className="text-xs text-slate-500 block">زمن الإلقاء<span className="hidden sm:inline"> (المقدمة والنص)</span></span>
             <strong className="text-sm tabular-nums text-emerald-700">{textStats.label}</strong>
           </div>
         </div>
@@ -94,6 +95,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
 
       {/* Broadcast Helper Tools */}
       <div className="flex flex-wrap items-start gap-2">
+      {canUseEditorialAi && <AssistantEntry />}
       {canUseEditorialAi && (
         <button type="button" aria-expanded={assistantOpen} onClick={onOpenAiCopilot} disabled={!canEditContent || saving}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:border-blue-400 aria-expanded:bg-blue-700 aria-expanded:text-white disabled:opacity-40"

@@ -30,6 +30,8 @@ import { FormPage } from '../common/FormPage';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { DraftStatus } from '../common/DraftStatus';
 import { matchesQuery } from '../../shared/search';
+import { storyFlagName } from '../../shared/storyFlags';
+import { Badge } from '../common/Badge';
 import { SegmentModal } from '../rundown/SegmentModal';
 import { DropEvent, moveInArray, SortableItem, SortableList, SortableScope } from '../dnd/Sortable';
 import { notify } from '../../services/notify';
@@ -102,7 +104,8 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   const topics = episode.topics || [];
   const rundown = episode.rundown || [];
   const groups = useMemo(() => groupByTopic(episode), [episode]);
-  const ctx = { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: apiService.getSettings().defaultTimezone };
+  const settings = apiService.getSettings();
+  const ctx = { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: settings.defaultTimezone };
 
   // Brief
   const [briefOpen, setBriefOpen] = useState(!episode.brief?.idea);
@@ -275,6 +278,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-2xs font-bold text-slate-500">{meta.label}</span>
               <span className="text-sm font-bold text-slate-800">{seg.title}</span>
+              {seg.editorialFlagId && <Badge variant="purple" size="sm" className="max-w-full whitespace-normal! wrap-anywhere">{storyFlagName(settings, seg.editorialFlagId)}</Badge>}
               <span className="text-2xs font-bold tabular-nums text-slate-500" title="مدة الفقرة">
                 {segmentClock(seg.durationSeconds || 0)}
               </span>

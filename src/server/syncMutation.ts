@@ -32,6 +32,7 @@ import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
+import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
@@ -292,6 +293,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           } as SyncOpResult;
         }
         if (current && op.baseV === undefined && !APPEND_ONLY_COLLECTIONS.has(collection)) {
+          if (collection === 'news' && !restore && !current.deleted && before &&
+            context.visible(auth, current) && sameFieldDispatch(auth, before, incoming)) {
+            return { ok: true, row: context.readableRow(auth, current) };
+          }
           // Client thought this was new but the id already exists (created elsewhere).
           return { ok: false, code: 'CONFLICT', message: 'السجل موجود مسبقاً', current } as SyncOpResult;
         }
@@ -328,7 +333,18 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (newsStation) after = newsStation.row;
         after = stamp(collection, after, auth, ip);
         if (collection === 'media') after = canonicalMediaAsset(after);
-        if (collection === 'news') after = canonicalNewsItem(after);
+        if (collection === 'news') {
+          after = canonicalNewsItem(after);
+          if (!restore) {
+            // A queued field request may arrive hours after it was written.
+            if (!before?.breakingRequest && after.breakingRequest) {
+              after.breakingRequest = { ...after.breakingRequest, at: new Date().toISOString() };
+              after.stationId = before?.stationId ?? auth.user.stationId;
+            }
+            if (before?.deskAlertCount === undefined) delete after.deskAlertCount;
+            else after.deskAlertCount = before.deskAlertCount;
+          }
+        }
         if (collection === 'users' && before) {
           for (const field of ['workflowRoles', 'workflowDelegations'] as const) {
             if (!Object.hasOwn(after, field) && Object.hasOwn(before, field)) after[field] = before[field];
@@ -704,6 +720,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             }
           }
         }
+        if (collection === 'news' && !restore && !after.deletedAt) applyDeskHandoff(context.db, auth, before, after);
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
         if (newsStation?.binding) persistNewsStationBinding(context.db, id, newsStation.binding);
         if (rehearseProductionStation && productionStation?.binding) {
