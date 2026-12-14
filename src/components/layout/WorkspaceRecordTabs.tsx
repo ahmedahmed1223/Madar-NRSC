@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { notify } from '../../services/notify';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { WorkspaceLayoutDialog, type VisibleRecord, type WorkspacePreferences } from './WorkspaceLayoutDialog';
 import { moveTab, orderedTabs } from '../../services/workspaceLayoutPreferences';
 import { CalendarDays, ClipboardList, Clapperboard, Files, ListVideo, Newspaper, PanelsTopLeft, Route, X, Pin, SlidersHorizontal, Maximize2, Minimize2 } from 'lucide-react';
@@ -21,6 +22,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   onNews?: () => void;
   onTasks?: () => void;
 }) {
+  const { isClassic } = useUiStyle();
   const [customizing, setCustomizing] = useState(false);
   const dragged = useRef<string | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -100,10 +102,12 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   }, [active, records.length, mobileOpen, layout.tabWidth, customizing, selectedIndex]);
   return <>
     <nav ref={nav} id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
-      className={(mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'}
+      className={(mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + (isClassic
+        ? ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'
+        : ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-200/90 bg-slate-50/95 px-3 py-1 sm:gap-3 sm:px-6 ' + (slots.length ? 'sm:h-12' : 'sm:h-9'))}
       onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm">
-        <Files className="size-4 text-blue-700" aria-hidden="true" />
+      <div className={isClassic ? 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm' : 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-700'}>
+        <Files className={isClassic ? 'size-4 text-blue-700' : 'size-3.5 text-blue-700'} aria-hidden="true" />
         <span className="sr-only xl:not-sr-only">تبويبات مساحة العمل</span>
       </div>
       {slots.length ? (
@@ -111,7 +115,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
           {slots.map(ref => {
             if (!('title' in ref)) {
               const focused = ref.key === anchor?.key;
-              return <li key={ref.key} style={{ width: ref.width }} className="flex shrink-0 rounded-lg border border-slate-200 bg-slate-50">
+              return <li key={ref.key} style={{ width: ref.width }} className={`flex shrink-0 ${isClassic ? 'rounded-lg' : 'rounded-xl'} border border-slate-200 bg-slate-50`}>
                 {focused && <button type="button" tabIndex={-1} aria-label="جارٍ التحقق من التبويب" style={{ width: ref.buttonWidth }}
                   className="min-h-11 truncate px-2 text-xs text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600"
                   onBlur={cancelPress} onPointerCancel={cancelPress}
@@ -141,7 +145,11 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
                   event.preventDefault();
                   update(moveTab(ordered, layout, dragged.current, id));
                   dragged.current = null;
-                }} className={`flex min-w-0 max-w-full shrink-0 items-center rounded-lg border ${selected ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-800'}`}>
+                }} className={`flex min-w-0 max-w-full shrink-0 items-center border ${
+                  isClassic
+                    ? `rounded-lg ${selected ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-800'}`
+                    : `rounded-xl transition-colors ${selected ? 'border-blue-500 bg-blue-50 text-blue-900 shadow-2xs' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`
+                }`}>
                 <button type="button" aria-label={ref.title} aria-current={selected ? 'page' : undefined}
                   onFocus={() => remember(id)} onBlur={event => {
                     if (pressed.current !== id || event.relatedTarget !== nav.current) cancelPress();

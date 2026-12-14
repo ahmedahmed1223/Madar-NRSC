@@ -18,6 +18,7 @@ import { arabicDate, localDateString } from '../shared/dates';
 import { stationWorkDay } from '../shared/myWork';
 import { matchesQuery } from '../shared/search';
 import { Booking, COVERAGE_DECISIONS, coverageOf, DiaryEntry, DIARY_KINDS, diaryKindName, shiftDay, sortDiary, weekDays } from '../shared/planning';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const dayName = (day: string) => {
@@ -27,6 +28,7 @@ const dayName = (day: string) => {
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' });
 
 interface DiaryViewProps {
+  trashLink?: React.ReactNode;
   currentUser: User;
   users: User[];
   categories: Category[];
@@ -38,7 +40,8 @@ interface DiaryViewProps {
 }
 
 /** News planning diary: what is coming up, whether we cover it, and who goes. */
-export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, categories, stories, newsList, focusId, onCreateNews, onOpenNews }) => {
+export const DiaryView: React.FC<DiaryViewProps> = ({ trashLink, currentUser, users, categories, stories, newsList, focusId, onCreateNews, onOpenNews }) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['diary', 'bookings', 'resources', 'settings']);
   const canManage = RbacService.hasPermission(currentUser, 'diary.manage');
   const entries = apiService.getDiary();
@@ -86,14 +89,29 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
     <div className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <CalendarDays className="w-5 h-5 text-blue-600" />
-            أجندة التغطية
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+              <CalendarDays className="w-5 h-5 text-blue-600" />
+              أجندة التغطية
+            </h1>
+            {!isClassic && undecided > 0 && (
+              <button type="button" onClick={() => {
+                  const first = entries.filter((e) => e.date >= today && e.coverage === 'UNDECIDED').map((e) => e.date).sort()[0];
+                  if (first) {
+                    setAnchor(first);
+                    setMobileDay(first);
+                  }
+                  setCoverage('UNDECIDED');
+                }} className="min-h-9 inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-300/90 bg-amber-50 text-amber-900 text-xs font-bold shadow-2xs transition-colors hover:bg-amber-100">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
+                {countLabel(undecided, { one: 'حدث قادم', two: 'حدثان قادمان', few: 'أحداث قادمة', many: 'حدثاً قادماً' })} بلا قرار تغطية
+              </button>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-1">
             الأحداث المتوقعة وقرار تغطيتها ومن يغطيها؛ يصل المكلفين تنبيه، ويُكتب الخبر من الحدث مباشرة.
           </p>
-          {undecided > 0 && (
+          {isClassic && undecided > 0 && (
             <button type="button" onClick={() => {
                 const first = entries.filter((e) => e.date >= today && e.coverage === 'UNDECIDED').map((e) => e.date).sort()[0];
                 if (first) {
@@ -106,37 +124,72 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
             </button>
           )}
         </div>
-        <div role="group" aria-label="أسبوع التغطية" className="grid grid-cols-[auto_minmax(0,1fr)_auto] sm:flex sm:flex-wrap items-center gap-2 lg:shrink-0">
-          <button type="button" onClick={() => navigateWeek(shiftDay(anchor, -7))} className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع السابق">
-            <ChevronRight className="w-4 h-4" />
-          </button>
-          <span className="grid justify-items-center sm:flex sm:gap-1 text-xs font-bold text-slate-700" aria-live="polite">
-            <time dateTime={days[0]}>{arabicDate(days[0])}</time>
-            <span className="sr-only sm:not-sr-only">إلى</span>
-            <time dateTime={days[6]}>{arabicDate(days[6])}</time>
-          </span>
-          <button type="button" onClick={() => navigateWeek(shiftDay(anchor, 7))} className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع التالي">
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <div className="col-span-full flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => navigateWeek(today)} className="min-h-11 sm:min-h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold whitespace-nowrap">
+        {isClassic ? (
+          <div role="group" aria-label="أسبوع التغطية" className="grid grid-cols-[auto_minmax(0,1fr)_auto] sm:flex sm:flex-wrap items-center gap-2 lg:shrink-0">
+            <button type="button" onClick={() => navigateWeek(shiftDay(anchor, -7))} className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع السابق">
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <span className="grid justify-items-center sm:flex sm:gap-1 text-xs font-bold text-slate-700" aria-live="polite">
+              <time dateTime={days[0]}>{arabicDate(days[0])}</time>
+              <span className="sr-only sm:not-sr-only">إلى</span>
+              <time dateTime={days[6]}>{arabicDate(days[6])}</time>
+            </span>
+            <button type="button" onClick={() => navigateWeek(shiftDay(anchor, 7))} className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع التالي">
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="col-span-full flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => navigateWeek(today)} className="min-h-11 sm:min-h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold whitespace-nowrap">
+                هذا الأسبوع
+              </button>
+              {canManage && (
+                <button type="button" onClick={() => setEditing({ date: currentDay === 'ALL' ? (days.includes(today) ? today : days[0]) : currentDay })} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs whitespace-nowrap">
+                  <Plus className="w-4 h-4" /> حدث جديد
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+            <div role="group" aria-label="أسبوع التغطية" className="grid grid-cols-[auto_minmax(0,1fr)_auto] sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-1.5 py-1 shadow-2xs w-full sm:w-auto">
+              <button type="button" onClick={() => navigateWeek(shiftDay(anchor, -7))} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100" aria-label="الأسبوع السابق">
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <span className="grid justify-items-center sm:flex sm:gap-1 px-1.5 text-xs font-bold text-slate-800 whitespace-nowrap" aria-live="polite">
+                <time dateTime={days[0]}>{arabicDate(days[0])}</time>
+                <span className="sr-only sm:not-sr-only text-slate-500">–</span>
+                <time dateTime={days[6]}>{arabicDate(days[6])}</time>
+              </span>
+              <button type="button" onClick={() => navigateWeek(shiftDay(anchor, 7))} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100" aria-label="الأسبوع التالي">
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
+            <button type="button" onClick={() => navigateWeek(today)} className="min-h-11 sm:min-h-10 px-3.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-2xs whitespace-nowrap">
               هذا الأسبوع
             </button>
+            {trashLink}
             {canManage && (
-              <button type="button" onClick={() => setEditing({ date: currentDay === 'ALL' ? (days.includes(today) ? today : days[0]) : currentDay })} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs whitespace-nowrap">
+              <button type="button" onClick={() => setEditing({ date: currentDay === 'ALL' ? (days.includes(today) ? today : days[0]) : currentDay })} className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-2xs transition-colors whitespace-nowrap">
                 <Plus className="w-4 h-4" /> حدث جديد
               </button>
             )}
           </div>
-        </div>
+        )}
       </div>
 
-      <div role="group" aria-label="تصفية أجندة التغطية" className="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
+      <div role="group" aria-label="تصفية أجندة التغطية" className={isClassic
+        ? 'bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto] gap-2'
+        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto] gap-2.5'}>
         <div className="relative min-w-0 col-span-full lg:col-span-1">
           <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-          <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setMobileDay('ALL'); }} placeholder="ابحث في أحداث الأسبوع..." aria-label="بحث في الأجندة" className="w-full min-h-11 pr-9 pl-3 border border-slate-300 rounded-lg text-sm focus-visible:ring-2 focus-visible:ring-blue-500" />
+          <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setMobileDay('ALL'); }} placeholder="ابحث في أحداث الأسبوع..." aria-label="بحث في الأجندة"
+            className={isClassic
+              ? 'w-full min-h-11 pr-9 pl-3 border border-slate-300 rounded-lg text-sm focus-visible:ring-2 focus-visible:ring-blue-500'
+              : 'w-full min-h-11 sm:min-h-10 pr-9 pl-3 border border-slate-200 bg-slate-50/70 rounded-xl text-sm text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
         </div>
-        <select value={coverage} onChange={(e) => { setCoverage(e.target.value); setMobileDay('ALL'); }} aria-label="قرار التغطية" className="min-h-11 min-w-0 px-2 border border-slate-300 rounded-lg text-sm bg-white">
+        <select value={coverage} onChange={(e) => { setCoverage(e.target.value); setMobileDay('ALL'); }} aria-label="قرار التغطية"
+          className={isClassic
+            ? 'min-h-11 min-w-0 px-2 border border-slate-300 rounded-lg text-sm bg-white'
+            : 'min-h-11 sm:min-h-10 min-w-0 ps-3 pe-8 border border-slate-200 bg-slate-50/70 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}>
           <option value="ALL">كل القرارات</option>
           {COVERAGE_DECISIONS.map((c) => (
             <option key={c.id} value={c.id}>
@@ -144,7 +197,9 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
             </option>
           ))}
         </select>
-        <label className="inline-flex items-center gap-1.5 min-h-11 px-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer">
+        <label className={isClassic
+          ? 'inline-flex items-center gap-1.5 min-h-11 px-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer'
+          : 'inline-flex items-center gap-2 min-h-11 sm:min-h-10 px-3 rounded-xl border border-slate-200 bg-slate-50/70 text-xs font-bold text-slate-700 cursor-pointer transition-colors hover:bg-slate-100 has-checked:border-blue-300 has-checked:bg-blue-50/70 has-checked:text-blue-900'}>
           <input type="checkbox" checked={onlyMine} onChange={(e) => { setOnlyMine(e.target.checked); setMobileDay('ALL'); }} className="accent-blue-600" />
           تكليفاتي فقط
         </label>
@@ -152,7 +207,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
 
       <div className="grid gap-1 sm:hidden">
         <label htmlFor="diary-day" className="text-xs font-semibold text-slate-700">اليوم المعروض</label>
-        <select id="diary-day" value={currentDay} onChange={(e) => setMobileDay(e.target.value)} className="min-h-11 min-w-0 px-3 rounded-lg border border-slate-300 bg-white text-sm">
+        <select id="diary-day" value={currentDay} onChange={(e) => setMobileDay(e.target.value)} className={isClassic ? 'min-h-11 min-w-0 px-3 rounded-lg border border-slate-300 bg-white text-sm' : 'min-h-11 min-w-0 ps-3 pe-8 rounded-xl border border-slate-200 bg-white text-sm shadow-2xs'}>
           <option value="ALL">كل أيام الأسبوع</option>
           {days.map((day) => <option key={day} value={day}>{dayName(day)} {arabicDate(day)}{day === today ? ' (اليوم)' : ''}</option>)}
         </select>
@@ -163,49 +218,72 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
           لا أحداث في هذا الأسبوع تطابق الفلاتر.
         </p>
       )}
-      <div role="group" aria-label="أحداث الأسبوع" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+      <div role="group" aria-label="أحداث الأسبوع" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
         {days.map((day) => {
           const list = visible.filter((e) => e.date === day);
           const hiddenOnPhone = currentDay === 'ALL' ? hasFilters && list.length === 0 : currentDay !== day;
+          const isToday = day === today;
           return (
-            <section key={day} aria-label={`${dayName(day)} ${arabicDate(day)}`} className={`min-w-0 rounded-xl border p-2.5 space-y-2 md:min-h-[8rem] ${day === today ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-white'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`}>
-              <header className="flex items-center justify-between">
-                <p className="text-xs font-bold text-slate-800">
-                  {dayName(day)}
-                  {day === today && <span className="ms-1 text-2xs text-blue-700">(اليوم)</span>}
-                  <span className={`font-normal text-2xs text-slate-500 ${list.length ? 'block' : 'ms-1.5 md:ms-0 md:block'}`}>
+            <section key={day} aria-label={`${dayName(day)} ${arabicDate(day)}`}
+              className={isClassic
+                ? `min-w-0 rounded-xl border p-2.5 space-y-2 md:min-h-[8rem] ${isToday ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-white'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`
+                : `min-w-0 rounded-2xl border p-3 space-y-2.5 md:min-h-[10rem] ${isToday ? 'border-blue-400/90 bg-blue-50/30 ring-1 ring-blue-200/70 shadow-2xs' : 'border-slate-200/90 bg-white shadow-2xs'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`}>
+              <header className="flex items-start justify-between gap-1">
+                <p className="text-xs font-bold text-slate-900">
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span>{dayName(day)}</span>
+                    {isToday && (isClassic
+                      ? <span className="ms-1 text-2xs text-blue-700">(اليوم)</span>
+                      : <span className="rounded-full bg-blue-600 px-2 py-0.5 text-2xs font-bold text-white">اليوم</span>)}
+                  </span>
+                  <span className={`font-normal text-2xs text-slate-500 ${list.length ? 'block mt-0.5' : 'ms-1.5 md:ms-0 md:block md:mt-0.5'}`}>
                     {arabicDate(day)}
                     {list.length === 0 && <span className="md:hidden"> · لا أحداث</span>}
                   </span>
                 </p>
                 {canManage && (
-                  <button type="button" onClick={() => setEditing({ date: day })} aria-label={`إضافة حدث ${arabicDate(day)}`} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-600">
+                  <button type="button" onClick={() => setEditing({ date: day })} aria-label={`إضافة حدث ${arabicDate(day)}`} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-600 shrink-0">
                     <Plus className="w-4 h-4" />
                   </button>
                 )}
               </header>
-              {list.length === 0 && <p className="hidden md:block text-2xs text-slate-500">لا أحداث</p>}
+              {list.length === 0 && <p className="hidden md:block text-2xs text-slate-500 py-4 text-center">لا أحداث</p>}
               {list.map((e) => {
                 const cov = coverageOf(e.coverage);
                 const produced = newsList.filter((n) => n.diaryId === e.id && !n.deletedAt).length;
                 return (
-                  <button key={e.id} type="button" onClick={() => setEditing(e)} className={`w-full text-right p-2 rounded-xl border bg-white hover:shadow-sm space-y-1 ${focusId === e.id ? 'ring-2 ring-blue-500' : 'border-slate-200'}`}>
+                  <button key={e.id} type="button" onClick={() => setEditing(e)}
+                    className={isClassic
+                      ? `w-full text-right p-2 rounded-xl border bg-white hover:shadow-sm space-y-1 ${focusId === e.id ? 'ring-2 ring-blue-500' : 'border-slate-200'}`
+                      : `w-full text-right p-2.5 rounded-xl border bg-white shadow-2xs hover:border-blue-300 hover:shadow-sm transition-all space-y-1.5 ${focusId === e.id ? 'ring-2 ring-blue-500' : 'border-slate-200/90'}`}>
                     <p className="text-xs font-bold text-slate-900 leading-snug [overflow-wrap:anywhere]">
                       {e.priority === 'HIGH' && <Flag className="w-3 h-3 text-red-600 inline ms-0.5" aria-label="أولوية عالية" />} {e.title}
                     </p>
-                    <p className="text-2xs text-slate-500">
-                      {e.startTime ? <span dir="ltr" className="inline-block tabular-nums">{e.startTime}{e.endTime ? ` – ${e.endTime}` : ''}</span> : 'طوال اليوم'} · {diaryKindName(e.kind)}
-                    </p>
+                    {isClassic ? (
+                      <p className="text-2xs text-slate-500">
+                        {e.startTime ? <span dir="ltr" className="inline-block tabular-nums">{e.startTime}{e.endTime ? ` – ${e.endTime}` : ''}</span> : 'طوال اليوم'} · {diaryKindName(e.kind)}
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-slate-500">
+                        {e.startTime ? (
+                          <span dir="ltr" style={{ direction: 'ltr' }} className="inline-flex items-center gap-1 font-mono font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                            <span>{e.startTime}</span>
+                            {e.endTime && <><span>–</span><span>{e.endTime}</span></>}
+                          </span>
+                        ) : <span>طوال اليوم</span>}
+                        <span className="text-slate-500">{diaryKindName(e.kind)}</span>
+                      </div>
+                    )}
                     {e.location && (
                       <p className="text-2xs text-slate-500 flex items-center gap-0.5">
-                        <MapPin className="w-3 h-3" /> {e.location}
+                        <MapPin className="w-3 h-3 shrink-0" /> {e.location}
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className={`text-2xs font-bold px-1.5 py-0.5 rounded border ${cov.tone}`}>{cov.name}</span>
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className={isClassic ? `text-2xs font-bold px-1.5 py-0.5 rounded border ${cov.tone}` : `text-2xs font-bold px-2 py-0.5 rounded-full leading-snug border ${cov.tone}`}>{cov.name}</span>
                       {e.assigneeIds.length > 0 && (
                         <span className="text-2xs text-slate-600 flex items-center gap-0.5" title={e.assigneeIds.map(userName).join('، ')}>
-                          <UsersIcon className="w-3 h-3" /> {e.assigneeIds.length === 1 ? userName(e.assigneeIds[0]) : countLabel(e.assigneeIds.length, { one: 'مكلف واحد', two: 'مكلفان', few: 'مكلفين', many: 'مكلفاً' })}
+                          <UsersIcon className="w-3 h-3 shrink-0" /> {e.assigneeIds.length === 1 ? userName(e.assigneeIds[0]) : countLabel(e.assigneeIds.length, { one: 'مكلف واحد', two: 'مكلفان', few: 'مكلفين', many: 'مكلفاً' })}
                         </span>
                       )}
                       {produced > 0 && <span className="text-2xs text-emerald-700 font-bold">{countLabel(produced, AR.news)}</span>}

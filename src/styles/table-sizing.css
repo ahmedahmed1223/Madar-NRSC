@@ -35,6 +35,19 @@
     color: var(--color-blue-800);
     background: var(--color-blue-50);
   }
+  @media (hover: hover) and (pointer: fine) {
+    .table-size-grip {
+      opacity: 0.14;
+      transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+    th:hover .table-size-grip,
+    td:hover .table-size-grip,
+    .table-size-grip:hover,
+    .table-size-grip:focus-visible,
+    .table-size-grip:active {
+      opacity: 1;
+    }
+  }
 
   .table-size-grip:focus-visible {
     outline: 2px solid var(--color-blue-600);

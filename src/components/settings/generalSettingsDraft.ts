@@ -1,6 +1,7 @@
 import type { SystemSettings } from '../../types';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { resolveColorPalette } from '../../shared/appearancePalette';
+import { resolveUiStyle } from '../../shared/uiStyle';
 import { sanitizeDateSettings } from '../../shared/dateFormat';
 import { stationsOf, type Station } from '../../shared/stations';
 import { canonicalOverrides, mergeStationChanges, stationChanges, updateOverride } from './editorialScope';
@@ -12,6 +13,7 @@ export function generalSettingsValues(settings: Partial<SystemSettings>) {
     organizationNameEn: settings.organizationNameEn || '',
     primaryChannelName: settings.primaryChannelName || '',
     colorPalette: resolveColorPalette(settings.colorPalette),
+    uiStyle: resolveUiStyle(settings.uiStyle),
     defaultTimezone: settings.defaultTimezone || 'Asia/Riyadh',
     ...editorialDefaults(settings),
     editorialByStation: canonicalOverrides(settings.editorialByStation ?? {}, stationsOf(settings)),

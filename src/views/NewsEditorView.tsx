@@ -1219,14 +1219,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               }
               onCancel();
             }}
-            className="min-h-11 min-w-11 flex items-center justify-center text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+            className="min-h-11 min-w-11 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-colors"
             title="العودة لقائمة الأخبار"
             aria-label="العودة لقائمة الأخبار"
           >
             <ArrowRight className="w-5 h-5" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-bold text-slate-800">
+            <h1 className="text-base sm:text-lg font-bold text-slate-900">
               {reviewMode ? 'مراجعة الخبر' : newsItem ? (ro ? 'قراءة الخبر' : 'تحرير الخبر') : 'إنشاء خبر جديد'}
             </h1>
             <MessageOriginLabel origin={newsItem?.messageOrigin} />
@@ -1235,7 +1235,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 الحالة: {newsItem?.status ? NEWS_STATUS_LABELS[newsItem.status] : 'مسودة جديدة'}
               </Badge>
               {queuePosition && (
-                <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-xs font-bold tabular-nums" aria-label={`الخبر ${queuePosition} في طابور المراجعة`} title="الموضع في طابور المراجعة">
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-xs font-bold tabular-nums" aria-label={`الخبر ${queuePosition} في طابور المراجعة`} title="الموضع في طابور المراجعة">
                   {queuePosition}
                 </span>
               )}
@@ -1245,25 +1245,25 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 </Badge>
               )}
               {qualityPassed && newsItem?.qualityCheck && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold" title={newsItem.qualityCheck.note || undefined}>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold" title={newsItem.qualityCheck.note || undefined}>
                   <ShieldCheck className="w-3.5 h-3.5" />
                   اجتازت التدقيق — {newsItem.qualityCheck.byName}، {new Date(newsItem.qualityCheck.at).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}
                 </span>
               )}
               {reviewClaim && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-800 text-xs font-bold">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-xs font-bold">
                   <Hand className="w-3.5 h-3.5" />
                   {reviewClaim.userId === currentUser.id ? 'تراجعها أنت الآن' : `يراجعها الآن ${reviewClaim.userName}`}
                 </span>
               )}
-              {reviewMode && <span className="text-xs text-slate-600">زمن الإلقاء: <strong className="text-slate-800">{textStats.label}</strong></span>}
+              {reviewMode && <span className="text-xs text-slate-600">زمن الإلقاء: <strong className="text-slate-900">{textStats.label}</strong></span>}
             </div>
           </div>
         </div>
         {archiveTrigger}
 
         {/* Action Buttons (only what the server will accept) */}
-        <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+        <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200/90 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
               {!ro && (
                 <div role="status" aria-live="polite" aria-label="حالة حفظ الخبر" className="flex w-full min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 empty:hidden sm:justify-end lg:w-auto">
                   {saving ? 'جارٍ الحفظ على الخادم...' : saveState === 'queued' && !isDirty ? 'غير متصل: محفوظ على جهازك وسيُرسل عند عودة الاتصال' : saveState === 'failed' ? 'تعذر الحفظ؛ تعديلاتك باقية في المحرر' : saveState === 'saved' && !isDirty ? 'تم الحفظ على الخادم' : draftSavedMinute !== null && isDirty && !draftStorageFailed ? (
@@ -1282,7 +1282,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   onClick={() => handleTriggerStatusChange('APPROVED')}
                   title="Ctrl+Enter"
                   aria-keyshortcuts="Control+Enter Meta+Enter"
-                  className={`min-h-11 flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold ${PRIMARY_BUTTON}`}
+                  className={`min-h-11 flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shadow-2xs ${PRIMARY_BUTTON}`}
                 >
                   <CheckCircle className="w-4 h-4" />
                   {nextReviewId && onNextReview ? 'اعتماد والتالي' : 'اعتماد الخبر للنشر'}

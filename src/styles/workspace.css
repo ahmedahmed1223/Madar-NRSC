@@ -8,7 +8,7 @@
 @layer components {
   .app-shell {
     --workspace-gutter: clamp(0.75rem, 1.8vw, 2rem);
-    --workspace-toolbar-height: 4rem;
+    --workspace-toolbar-height: 3.75rem;
   }
 
   /* Keep the shell and its forms aligned when moving between short and scrolling views. */

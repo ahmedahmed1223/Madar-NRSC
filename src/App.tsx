@@ -79,7 +79,8 @@ import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
 import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
-import { applyColorPalette } from './services/theme';
+import { applyColorPalette, applyOrganizationUiStyle } from './services/theme';
+import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
@@ -107,6 +108,7 @@ const offlineReadinessLabel: Record<OfflineWorkspaceReadiness, string> = {
 };
 
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
+  const { isClassic } = useUiStyle();
   const [activeNav, setActiveNavState] = useState('dashboard');
   const mediaProjectSession = useRef<MediaProjectDraftSession | undefined>(undefined);
   const activeNavRef = useRef(activeNav);
@@ -314,6 +316,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         const settings = apiService.getSettings();
         configureDateFormat(settings);
         applyColorPalette(settings.colorPalette);
+        applyOrganizationUiStyle(settings.uiStyle);
       }
       if (includes('users')) {
         setCurrentUser(apiService.getCurrentUser());
@@ -1195,7 +1198,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       const activeSettingsTab = visibleSettingsTabs.some(t => t.id === activeNav) ? activeNav : visibleSettingsTabs[0]?.id;
       return (
         <div
-          className="workspace-actions grid min-w-0 grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap"
+          className={isClassic
+            ? 'workspace-actions grid min-w-0 grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap'
+            : 'workspace-actions inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs'}
           role="tablist"
           aria-label="أقسام الإعدادات"
           onKeyDown={(e) => {
@@ -1225,9 +1230,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => setActiveNav(t.id)}
-                className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
-                  selected ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
+                className={isClassic
+                  ? `min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
+                    selected ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`
+                  : `min-h-11 flex-auto sm:flex-initial px-3 sm:px-4 py-2 rounded-xl text-xs font-bold leading-tight sm:whitespace-nowrap transition-all ${
+                    selected ? 'bg-blue-600 text-white shadow-xs' : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
               >
                 {t.label}
               </button>
@@ -1319,6 +1328,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             notesSlotRef={setNotesToolbarSlot}
             mobileWorkspaceTabsOpen={mobileWorkspaceTabsOpen}
             onToggleWorkspaceTabs={showWorkspaceTabs ? toggleMobileWorkspaceTabs : undefined}
+            onOpenAssistant={assistantAvailable && !isAssistantBlocked(activeNav)
+              ? () => requestAssistant(crypto.randomUUID()) : undefined}
           />
 
           {showWorkspaceTabs && <WorkspaceRecordTabs
@@ -1355,7 +1366,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               </div>
             )}
             {screenAllowed && (<>
-             {!['news','tasks'].includes(activeNav) && <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />}
+             {!['news', 'tasks', ...(!isClassic ? ['stories', 'diary', 'programs', 'episodes', 'guests', 'media', 'bookings', ...(!activeBulletinId ? ['bulletins'] : [])] : [])].includes(activeNav) && (
+               <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
+             )}
             {activeNav === 'dashboard' &&
               <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')}
                 showManagementSuggestion={Boolean(currentUser.stationId) && RbacService.hasPermission(currentUser, 'workload.view_all')} />}
@@ -1382,14 +1395,27 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               </nav>
             )}
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
-              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
-                <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>
-                <button type="button" onClick={() => onOpenOfflineWorkLog(
-                  activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
-                )} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
-                  <CloudDownload size={17} aria-hidden="true" /> مساحة العمل دون اتصال
-                </button>
-              </div>
+              isClassic ? (
+                <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
+                  <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>
+                  <button type="button" onClick={() => onOpenOfflineWorkLog(
+                    activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
+                  )} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+                    <CloudDownload size={17} aria-hidden="true" /> مساحة العمل دون اتصال
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-end gap-2 pb-2.5">
+                  <span role="status" className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-1 text-2xs font-semibold text-slate-600 shadow-2xs">
+                    {offlineReadinessLabel[offlineReadiness]}
+                  </span>
+                  <button type="button" onClick={() => onOpenOfflineWorkLog(
+                    activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
+                  )} className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50">
+                    <CloudDownload size={15} aria-hidden="true" className="text-blue-700" /> مساحة العمل دون اتصال
+                  </button>
+                </div>
+              )
             )}
             {activeNav === 'dashboard' && (
               <DashboardView
@@ -1428,6 +1454,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {activeNav === 'stories' && (
               <StoriesView
+                trashLink={!isClassic ? inlineTrash : undefined}
                 stories={stories}
                 focusId={focusId}
                 onClearFocus={() => setFocusId(null)}
@@ -1493,6 +1520,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {activeNav === 'diary' && (
               <DiaryView
+                trashLink={!isClassic ? inlineTrash : undefined}
                 currentUser={currentUser}
                 users={allUsers}
                 categories={categories}
@@ -1512,7 +1540,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
-            {activeNav === 'bookings' && <BookingsView currentUser={currentUser} users={allUsers} focusId={focusId} />}
+            {activeNav === 'bookings' && <BookingsView currentUser={currentUser} users={allUsers} focusId={focusId} trashLink={!isClassic ? inlineTrash : undefined} />}
 
             {activeNav === 'alerts' && <NotificationSettingsView currentUser={currentUser} />}
 
@@ -1572,6 +1600,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onInitialEditHandled={() => setEditProgramId(null)}
                 openNewRequest={createTarget === 'programs'}
                 onOpenNewHandled={clearCreateTarget}
+                trashLink={!isClassic ? inlineTrash : undefined}
               />
             )}
 
@@ -1617,6 +1646,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onDeleteEpisode={handleDeleteEpisode}
                 openNewRequest={createTarget === 'episodes'}
                 onOpenNewHandled={clearCreateTarget}
+                trashLink={!isClassic ? inlineTrash : undefined}
               />
             )}
 
@@ -1659,6 +1689,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 onSaveGuest={handleSaveGuest}
                 onDeleteGuest={handleDeleteGuest}
+                trashLink={!isClassic ? inlineTrash : undefined}
               />
             )}
 
@@ -1707,6 +1738,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onDeleteMedia={handleDeleteMedia}
                 focusId={focusId === 'field-uploads' ? undefined : focusId}
                 onClearFocus={() => setFocusId(null)}
+                trashLink={!isClassic ? inlineTrash : undefined}
               /></MediaLibrarySections>
             )}
             {activeNav === 'media-storage' && <div className="space-y-4">
@@ -1802,7 +1834,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   }}
                 />
               ) : (
-                <BulletinsView currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); openBulletin(id); }} />
+                <BulletinsView trashLink={!isClassic ? inlineTrash : undefined} currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); openBulletin(id); }} />
               ))}
             </DraftTargetContext.Provider>
 

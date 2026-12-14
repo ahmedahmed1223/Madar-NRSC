@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Monitor, Moon, Sun, Waves } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
+import { useUiStyle } from '../../hooks/useUiStyle';
+import { UI_STYLES } from '../../shared/uiStyle';
 import { reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type ThemePreference } from '../../services/theme';
 
 const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof Sun }[] = [
@@ -12,6 +14,7 @@ const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof 
 /** Day, night, or follow the device (remembered on this device). */
 export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = ({ className = '', onDark = false }) => {
   const { mode, preference, setPreference } = useTheme();
+  const { preference: uiStylePref, organizationStyle, setPreference: setUiStylePref } = useUiStyle();
   const [open, setOpen] = useState(false);
   const [calm, setCalm] = useState(reducedMotion);
   const [scale, setScale] = useState(textScale);
@@ -112,6 +115,29 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
               </span>
               {calm && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
             </button>
+          </div>
+          <div className="border-t border-slate-100 mt-1 pt-2 px-2 pb-1" role="group" aria-label="نمط الواجهة">
+            <span className="block text-xs font-bold text-slate-700 mb-1.5">نمط الواجهة</span>
+            <div className="grid grid-cols-3 gap-1">
+              {([
+                { id: 'modern', name: 'الحديثة', hint: 'التصميم الجديد الموحّد' },
+                { id: 'classic', name: 'الكلاسيكية', hint: 'الواجهة الأصلية العادية' },
+                { id: 'organization', name: 'المؤسسة', hint: `حسب إعداد المؤسسة (${UI_STYLES[organizationStyle].shortLabel})` },
+              ] as const).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="menuitemradio"
+                  tabIndex={-1}
+                  aria-checked={uiStylePref === option.id}
+                  title={option.hint}
+                  onClick={() => setUiStylePref(option.id)}
+                  className={`min-h-11 rounded-lg border text-2xs font-bold ${uiStylePref === option.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+                >
+                  {option.name}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="border-t border-slate-100 mt-1 pt-2 px-2 pb-1" role="group" aria-label="حجم الخط">
             <span className="block text-xs font-bold text-slate-700 mb-1.5">حجم الخط</span>

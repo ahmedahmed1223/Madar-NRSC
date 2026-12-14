@@ -247,16 +247,16 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
         <span>طلبات الفقرة: {requests.find(r => r.link?.kind === 'segment' && r.link.segmentId === focusSegmentId)?.link?.title || 'الفقرة المحددة'}</span>
         <button type="button" onClick={onClearFocus} className="min-h-11 px-3 flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض جميع الطلبات</button>
       </div>}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+      <div className="workspace-heading flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <ArrowLeftRight className="w-5 h-5 text-blue-600" />
             طلبات الأقسام
           </h1>
-          <p className="text-xs text-slate-500 mt-1">مونتاج، جرافيك، تجهيز استديو، صوت، إضاءة، أرشيف… كل طلب يصل للقسم المعني ويُتابَع حتى الإنجاز.</p>
+          <p className="text-xs text-slate-600 mt-1">مونتاج، جرافيك، تجهيز استديو، صوت، إضاءة، أرشيف… كل طلب يصل للقسم المعني ويُتابَع حتى الإنجاز.</p>
         </div>
         {canCreate && (
-          <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold self-start">
+          <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors self-start">
             <Plus className="w-4 h-4" />
             طلب جديد
           </button>
@@ -264,7 +264,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
       </div>
 
       {message && (
-        <div role="status" className={`p-3 rounded-xl text-xs font-bold flex justify-between ${message.ok ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
+        <div role="status" className={`p-3.5 rounded-2xl text-xs font-bold flex justify-between shadow-2xs ${message.ok ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
           <span>{message.text}</span>
           <button type="button" onClick={() => setMessage(null)} aria-label="إغلاق" className="-m-1 p-1 rounded-lg hover:bg-white/60">
             <X className="w-4 h-4" />
@@ -272,84 +272,90 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
         </div>
       )}
 
-      <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
-        <FilterTabs<RequestTab>
-          label="الطلبات"
-          className="col-span-full"
-          active={listTab}
-          onChange={next => {
-            if (focusId || focusSegmentId) onClearFocus?.();
-            setTab(next);
-            setTypeFilter('ALL');
-          }}
-          tabs={[
-            { id: 'INBOX' as const, label: 'الوارد لقسمي', count: inboxCount, tone: 'violet' as const },
-            ...(canSeeDelivery ? [{ id: 'DELIVERY' as const, label: 'تسليم الوسائط', count: delivery.length, tone: 'amber' as const }] : []),
-            ...(canCreate ? [{ id: 'SENT' as const, label: 'طلباتي', tone: 'blue' as const }] : []),
-            ...(canBrowseTeams ? [{ id: 'ALL' as const, label: 'كل الطلبات', tone: 'slate' as const }] : []),
-          ]}
-        />
-        <input
-          type="search"
-          aria-label="بحث في الطلبات"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="بحث بالعنوان أو الشخص أو الخبر…"
-          className="col-span-full min-h-11 w-full min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white sm:w-56"
-        />
-        {listTab === 'INBOX' && canBrowseTeams && (
-          <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="القسم" className="min-h-11 min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white">
-            {departments.filter(d => canManage || departmentHead(d.id, departments) === currentUser.id).map((d) => (
-              <option key={d.id} value={d.id}>
-                {labelDepartment(d)}
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <FilterTabs<RequestTab>
+            label="الطلبات"
+            active={listTab}
+            onChange={next => {
+              if (focusId || focusSegmentId) onClearFocus?.();
+              setTab(next);
+              setTypeFilter('ALL');
+            }}
+            tabs={[
+              { id: 'INBOX' as const, label: 'الوارد لقسمي', count: inboxCount, tone: 'violet' as const },
+              ...(canSeeDelivery ? [{ id: 'DELIVERY' as const, label: 'تسليم الوسائط', count: delivery.length, tone: 'amber' as const }] : []),
+              ...(canCreate ? [{ id: 'SENT' as const, label: 'طلباتي', tone: 'blue' as const }] : []),
+              ...(canBrowseTeams ? [{ id: 'ALL' as const, label: 'كل الطلبات', tone: 'slate' as const }] : []),
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="status" className="text-xs font-semibold text-slate-600">{list.length} طلب مطابق</span>
+            <button type="button" className="min-h-11 sm:min-h-9 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100" onClick={async () => {
+              const text = list.map(request => [request.title, requestStatusName(request.status), request.priority === 'URGENT' ? 'عاجل' : '', request.assigneeName || '', request.details || '', request.dueAt || ''].filter(Boolean).join(' · ')).join('\n');
+              const copied = await copyTextToClipboard(text || 'لا توجد طلبات تطابق التصفية.');
+              setMessage({ ok: copied, text: copied ? 'نُسخ ملخص الطلبات المعروضة.' : 'تعذّر نسخ الملخص.' });
+            }}>نسخ الملخص ({list.length})</button>
+          </div>
+        </div>
+
+        <div className={`grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:items-end ${listTab === 'INBOX' && canBrowseTeams ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
+          <input
+            type="search"
+            aria-label="بحث في الطلبات"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="بحث بالعنوان أو الشخص أو الخبر…"
+            className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/50 focus:bg-white sm:col-span-2"
+          />
+          {listTab === 'INBOX' && canBrowseTeams && (
+            <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="القسم" className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-white">
+              {departments.filter(d => canManage || departmentHead(d.id, departments) === currentUser.id).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {labelDepartment(d)}
+                </option>
+              ))}
+            </select>
+          )}
+          <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="min-h-11 w-full min-w-0 px-3 border border-slate-200 rounded-xl text-sm bg-white">
+            <option value="ALL">كل الأنواع</option>
+            {REQUEST_TYPES.filter(type => listTab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
               </option>
             ))}
           </select>
-        )}
-        <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={`min-h-11 min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white ${listTab === 'INBOX' && canBrowseTeams ? '' : 'col-span-full'}`}>
-          <option value="ALL">كل الأنواع</option>
-          {REQUEST_TYPES.filter(type => listTab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={urgentOnly} onChange={event => setUrgentOnly(event.target.checked)} />العاجلة فقط</label>
-        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} />المتأخرة فقط</label>
-        <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold" onClick={async () => {
-          const text = list.map(request => [request.title, requestStatusName(request.status), request.priority === 'URGENT' ? 'عاجل' : '', request.assigneeName || '', request.details || '', request.dueAt || ''].filter(Boolean).join(' · ')).join('\n');
-          const copied = await copyTextToClipboard(text || 'لا توجد طلبات تطابق التصفية.');
-          setMessage({ ok: copied, text: copied ? 'نُسخ ملخص الطلبات المعروضة.' : 'تعذّر نسخ الملخص.' });
-        }}>نسخ الملخص ({list.length})</button>
-        {listTab !== 'DELIVERY' && <label className="col-span-full flex items-center gap-2 min-h-11 text-sm text-slate-700 sm:ms-auto cursor-pointer">
-          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} className="w-4 h-4 accent-blue-600" />
-          عرض المنجز والمغلق
-        </label>}
-      </div>
+          <select aria-label="محطة الطلبات" value={stationFilter} onChange={event => setStationFilter(event.target.value)} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ALL">كل المحطات المتاحة</option>{stations.filter(station => stationScope.has(station.id)).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select>
+          <select aria-label="حالة الطلبات" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); if (['DONE', 'REJECTED', 'CANCELLED'].includes(event.target.value)) setShowClosed(true); }} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ALL">كل الحالات</option>{['OPEN', 'ACCEPTED', 'DONE', 'REJECTED', 'CANCELLED'].map(status => <option key={status} value={status}>{requestStatusName(status)}</option>)}</select>
+          <label className="grid gap-1 text-2xs font-semibold text-slate-600">ترتيب الطلبات
+            <select value={order} onChange={event => setOrder(event.target.value as RequestOrder)} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm">
+              <option value="recommended">الترتيب المقترح</option><option value="newest">الأحدث طلبًا</option>
+              <option value="oldest">الأقدم طلبًا</option><option value="due">أقرب موعد تسليم</option>
+            </select>
+          </label>
+        </div>
 
-      <div className="flex flex-wrap gap-2">
-        <select aria-label="محطة الطلبات" value={stationFilter} onChange={event => setStationFilter(event.target.value)} className="min-h-11 max-w-full rounded-lg border bg-white px-3 text-sm"><option value="ALL">كل المحطات المتاحة</option>{stations.filter(station => stationScope.has(station.id)).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select>
-        <select aria-label="حالة الطلبات" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); if (['DONE', 'REJECTED', 'CANCELLED'].includes(event.target.value)) setShowClosed(true); }} className="min-h-11 max-w-full rounded-lg border bg-white px-3 text-sm"><option value="ALL">كل الحالات</option>{['OPEN', 'ACCEPTED', 'DONE', 'REJECTED', 'CANCELLED'].map(status => <option key={status} value={status}>{requestStatusName(status)}</option>)}</select>
-        <label className="grid gap-1 text-xs font-semibold text-slate-700">ترتيب الطلبات
-          <select value={order} onChange={event => setOrder(event.target.value as RequestOrder)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
-            <option value="recommended">الترتيب المقترح</option><option value="newest">الأحدث طلبًا</option>
-            <option value="oldest">الأقدم طلبًا</option><option value="due">أقرب موعد تسليم</option>
-          </select>
-        </label>
-        <QueueDateRange label="تاريخ إنشاء الطلب" from={from} to={to} onFrom={setFrom} onTo={setTo} />
-        <button type="button" className="min-h-11 self-end rounded-lg border px-3 text-sm" onClick={() => {
-          setQuery(''); setTypeFilter('ALL'); setUrgentOnly(false); setOverdueOnly(false); setStatusFilter('ALL'); setStationFilter('ALL');
-          setFrom(''); setTo(''); setOrder('recommended');
-        }}>مسح فلاتر الطلبات</button>
-        <span role="status" className="self-center text-xs text-slate-600">{list.length} طلب مطابق</span>
+        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2.5">
+          <QueueDateRange label="تاريخ إنشاء الطلب" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+          <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"><input type="checkbox" checked={urgentOnly} onChange={event => setUrgentOnly(event.target.checked)} className="size-4 accent-red-600" />العاجلة فقط</label>
+          <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"><input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-amber-600" />المتأخرة فقط</label>
+          {listTab !== 'DELIVERY' && <label className="inline-flex items-center gap-2 min-h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
+            <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} className="w-4 h-4 accent-blue-600" />
+            عرض المنجز والمغلق
+          </label>}
+          <button type="button" className="min-h-11 sm:ms-auto rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50" onClick={() => {
+            setQuery(''); setTypeFilter('ALL'); setUrgentOnly(false); setOverdueOnly(false); setStatusFilter('ALL'); setStationFilter('ALL');
+            setFrom(''); setTo(''); setOrder('recommended');
+          }}>مسح فلاتر الطلبات</button>
+        </div>
       </div>
       {hasMoreRequests && (from || to || order !== 'recommended') && <p className="text-xs text-slate-700">تُحدَّث النتيجة عند تحميل المزيد من الطلبات.</p>}
       {!dataStore.isReady() && <p role="status" className="text-sm text-slate-500">جارٍ تحديث الطلبات…</p>}
       {!isOnline && <p role="status" className="text-sm text-amber-800">لا اتصال بالخادم؛ يمكن مراجعة الطلبات وتحتاج إجراءاتها إلى الاتصال.</p>}
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {list.length === 0 && (
-          <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">
+          <p className="text-center text-xs font-semibold text-slate-600 py-10 bg-white border border-dashed border-slate-300/80 rounded-2xl shadow-2xs">
             {listTab === 'DELIVERY' ? 'لا توجد طلبات وسائط مطابقة بانتظار التسليم.' : listTab === 'INBOX' ? `لا توجد طلبات مفتوحة لقسم ${departmentName(canManage ? dept : myDept, departments)}.` : showClosed ? 'لا توجد طلبات.' : 'لا توجد طلبات مفتوحة. فعّل «عرض المنجز والمغلق» لرؤية ما سبق.'}
           </p>
         )}
@@ -381,7 +387,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const nextOwner = r.status === 'OPEN' ? r.addressedToName || departmentName(r.departmentId, departments) :
             r.proposedDueAt ? r.requesterName : r.assigneeName || departmentName(r.departmentId, departments);
           return (
-            <article key={r.id} className={`bg-white border rounded-2xl p-4 space-y-2 ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200'}`}>
+            <article key={r.id} className={`bg-white border rounded-2xl p-4 space-y-2 shadow-2xs transition-colors ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200/90 hover:border-slate-300'}`}>
               <div className="flex flex-wrap items-center gap-2 text-2xs">
                 <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 font-bold">{type?.name}</span>
                 <span className="text-slate-500">إلى: {departmentName(r.departmentId, departments)}</span>

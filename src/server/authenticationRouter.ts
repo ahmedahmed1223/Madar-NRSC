@@ -11,6 +11,7 @@ import { temporaryPassword } from '../shared/passwords';
 import { newId } from '../shared/ids';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
+import { resolveUiStyle } from '../shared/uiStyle';
 import { createDemoAccountReader } from './seed';
 import { createFirstAdministrator, loginSetupMode } from './loginSetup';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
@@ -210,6 +211,7 @@ export function authenticationRouter(options: {
         defaultTimezone: typeof settings.defaultTimezone === 'string' ? settings.defaultTimezone : '',
         dateTime: sanitizeDateSettings(settings.dateTime),
         colorPalette: resolveColorPalette(settings.colorPalette),
+        uiStyle: resolveUiStyle(settings.uiStyle),
       },
     });
   });

@@ -22,7 +22,7 @@ import { navigateTo } from '../services/uiEvents';
 import { AsRunPanel } from '../components/onair/AsRunPanel';
 import { segmentGuests } from '../shared/episodePlan';
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, Lock, Megaphone, MonitorPlay, Play, Search, Square, Unlock } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, ListVideo, Lock, Megaphone, MonitorPlay, Play, Radio, Search, Square, Unlock } from 'lucide-react';
 import type { Episode, User } from '../types';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
@@ -39,6 +39,7 @@ import { DriftIndicator } from '../components/onair/DriftIndicator';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { offlineAirStateMarker, serializeOfflineAirSnapshot, type OfflineAirSourceVersion } from '../shared/offlineAirFreshness';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 interface OnAirViewProps {
   currentUser: User;
@@ -50,51 +51,100 @@ interface OnAirViewProps {
 /** Live control of the show, shared in real time with every department. */
 /** On-air control and the As-Run log (what actually aired). */
 export const OnAirView: React.FC<OnAirViewProps> = (props) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['roles', 'users', 'settings']);
   const [tab, setTab] = useState<'CONTROL' | 'ASRUN'>('CONTROL');
   const canControl = canControlOnAir(props.currentUser, (p) => RbacService.hasPermission(props.currentUser, p));
   const liveNow = apiService.getOnAirStates().find((s) => s.status === 'LIVE');
-  return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">وضع الهواء</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          {canControl ? 'أنت تتحكم في البث: الانتقال بين الفقرات يظهر فوراً لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
-        </p>
+  const tabDefs = [
+    ['CONTROL', 'التحكم بالبث'],
+    ['ASRUN', 'سجل البث الفعلي'],
+  ] as const;
+
+  const handleTabKeyDown = (event: React.KeyboardEvent, index: number) => {
+    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? tabDefs.length - 1
+      : event.key === 'ArrowLeft' ? (index + 1) % tabDefs.length
+      : event.key === 'ArrowRight' ? (index + tabDefs.length - 1) % tabDefs.length : undefined;
+    if (nextIndex === undefined) return;
+    event.preventDefault();
+    const next = tabDefs[nextIndex][0];
+    setTab(next);
+    document.getElementById(`onair-tab-${next}`)?.focus();
+  };
+
+  if (isClassic) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">وضع الهواء</h1>
+          <p className="text-xs text-slate-500 mt-1">
+            {canControl ? 'أنت تتحكم في البث: الانتقال بين الفقرات يظهر فوراً لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
+          </p>
+        </div>
+        <div role="tablist" aria-label="وضع الهواء" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-bold">
+          {tabDefs.map(([id, label], index) => (
+            <button
+              key={id}
+              id={`onair-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => setTab(id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+              className={`min-h-11 px-3 py-2 rounded-xl ${tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === 'ASRUN' && liveNow && (
+          <div role="status" className="theme-fixed flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white">
+            <span>بث مباشر جارٍ الآن: {liveNow.programName ? `${liveNow.programName} — ` : ''}{liveNow.episodeTitle}</span>
+            <button type="button" onClick={() => setTab('CONTROL')} className="min-h-9 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/25">
+              العودة للتحكم بالبث
+            </button>
+          </div>
+        )}
+        {tab === 'CONTROL' ? <OnAirControl {...props} /> : <AsRunPanel currentUser={props.currentUser} />}
       </div>
-      <div role="tablist" aria-label="وضع الهواء" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-bold">
-        {([
-          ['CONTROL', 'التحكم بالبث'],
-          ['ASRUN', 'سجل البث الفعلي'],
-        ] as const).map(([id, label], index, list) => (
-          <button
-            key={id}
-            id={`onair-tab-${id}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            tabIndex={tab === id ? 0 : -1}
-            onClick={() => setTab(id)}
-            onKeyDown={(event) => {
-              const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1
-                : event.key === 'ArrowLeft' ? (index + 1) % list.length
-                : event.key === 'ArrowRight' ? (index + list.length - 1) % list.length : undefined;
-              if (nextIndex === undefined) return;
-              event.preventDefault();
-              const next = list[nextIndex][0];
-              setTab(next);
-              document.getElementById(`onair-tab-${next}`)?.focus();
-            }}
-            className={`min-h-11 px-3 py-2 rounded-xl ${tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-          >
-            {label}
-          </button>
-        ))}
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">وضع الهواء</h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            {canControl ? 'أنت تتحكم في البث: الانتقال بين الفقرات يظهر فوراً لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
+          </p>
+        </div>
+        <div role="tablist" aria-label="وضع الهواء" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs text-xs font-bold">
+          {tabDefs.map(([id, label], index) => (
+            <button
+              key={id}
+              id={`onair-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => setTab(id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+              className={`min-h-11 px-4 py-2 rounded-xl transition-colors ${tab === id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       {tab === 'ASRUN' && liveNow && (
-        <div role="status" className="theme-fixed flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white">
-          <span>بث مباشر جارٍ الآن: {liveNow.programName ? `${liveNow.programName} — ` : ''}{liveNow.episodeTitle}</span>
-          <button type="button" onClick={() => setTab('CONTROL')} className="min-h-9 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/25">
+        <div role="status" className="theme-fixed flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-red-600 px-4 py-3 text-xs font-bold text-white shadow-2xs">
+          <span className="flex items-center gap-2">
+            <span className="inline-block h-2 w-2 rounded-full bg-white animate-pulse" aria-hidden="true" />
+            بث مباشر جارٍ الآن: {liveNow.programName ? `${liveNow.programName} — ` : ''}{liveNow.episodeTitle}
+          </span>
+          <button type="button" onClick={() => setTab('CONTROL')} className="min-h-11 sm:min-h-9 rounded-xl bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-white/25 transition-colors">
             العودة للتحكم بالبث
           </button>
         </div>
@@ -105,6 +155,7 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
 };
 
 const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScreen, selectedShowId, onSelectShow }) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'media', 'settings', 'users', 'notifications'], 1000);
   const settings = apiService.getSettings();
   const departments = departmentsOf(settings);
@@ -286,24 +337,361 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     }
   };
 
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end gap-2 min-w-0">
-        <div className="min-w-0 w-full sm:w-80 max-w-full space-y-1">
-          <label htmlFor="onair-show" className="block text-xs font-semibold text-slate-700">الحلقة أو النشرة</label>
-          <select id="onair-show" value={episodeId} onChange={(e) => void handleSelectShow(e.target.value)} title={selectedTitle || undefined} className="min-h-11 px-3 border border-slate-300 rounded-xl text-xs font-semibold bg-white w-full min-w-0 truncate">
-            <option value="">{candidates.length ? 'اختر الحلقة أو النشرة' : 'لا توجد حلقات قادمة'}</option>
-            {episode && !candidates.some(candidate => candidate.id === episode.id) && <option value={episode.id}>{selectedTitle}</option>}
-            {candidates.map((e) => (
-              <option key={e.id} value={e.id}>
-                {liveIds.includes(e.id) ? '● على الهواء — ' : ''}
-                {e.programName} — {e.title} ({arabicDate(e.broadcastDate)} {e.startTime})
-              </option>
-            ))}
-          </select>
+  if (isClassic) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-end gap-2 min-w-0">
+          <div className="min-w-0 w-full sm:w-80 max-w-full space-y-1">
+            <label htmlFor="onair-show" className="block text-xs font-semibold text-slate-700">الحلقة أو النشرة</label>
+            <select id="onair-show" value={episodeId} onChange={(e) => void handleSelectShow(e.target.value)} title={selectedTitle || undefined} className="min-h-11 px-3 border border-slate-300 rounded-xl text-xs font-semibold bg-white w-full min-w-0 truncate">
+              <option value="">{candidates.length ? 'اختر الحلقة أو النشرة' : 'لا توجد حلقات قادمة'}</option>
+              {episode && !candidates.some(candidate => candidate.id === episode.id) && <option value={episode.id}>{selectedTitle}</option>}
+              {candidates.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {liveIds.includes(e.id) ? '● على الهواء — ' : ''}
+                  {e.programName} — {e.title} ({arabicDate(e.broadcastDate)} {e.startTime})
+                </option>
+              ))}
+            </select>
+          </div>
+            {episode && (
+              <button type="button" onClick={() => onOpenStudioScreen(episode.id)} className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">
+                <MonitorPlay className="w-4 h-4" aria-hidden />
+                شاشة الاستديو
+              </button>
+            )}
+            {episode && canOpenSelectedRundown && (
+              <button
+                type="button"
+                onClick={() => navigateTo.emit(isBulletin ? `/bulletins/${encodeURIComponent(episode.id)}` : `/episodes/${encodeURIComponent(episode.id)}`)}
+                className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+              >
+                <ExternalLink className="w-4 h-4" aria-hidden />
+                فتح الرانداون
+              </button>
+            )}
+          <AirBroadcastCapture key={currentUser.id} stationId={currentUser.stationId} />
         </div>
+
+        <AirSourceStatus connected={connected} control={canControl} />
+        {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
+        {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
+        {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} stations={stationsOf(settings)} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
+          try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
+          navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
+        } : undefined} />}
+        {!live && readiness && !readiness.ready && episode && <section aria-label="جاهزية الحلقة" className="border-y border-slate-200 py-2 space-y-1">
+          <h2 className="text-sm font-bold text-slate-900">جاهزية الحلقة</h2>
+          {readiness.blockers[0] ? <p className="text-sm text-amber-800 break-words">{readiness.blockers[0].segmentTitle} · {readiness.blockers[0].detail} · {departmentName(readiness.blockers[0].departmentId)}</p> : <p className="text-sm text-amber-800">أضف فقرة إلى الرانداون.</p>}
+          {canOpenEpisode && <button type="button" className="min-h-11 text-sm font-semibold text-blue-700 hover:underline" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)}>مراجعة قائمة تحضير الحلقة</button>}
+        </section>}
+
+        {commandPending && <p role="status" className="text-sm font-bold">جارٍ تأكيد الأمر من الخادم...</p>}
+        {error && <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{error}</p>}
+        {pastShow && <p role="alert" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">تم اختيار محتوى من موعد سابق: {arabicDate(episode!.broadcastDate)}. راجع الحلقة أو النشرة قبل بدء البث.</p>}
+
+        {!episode ? (
+          <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">اختر حلقة لمتابعتها على الهواء.</p>
+        ) : (
+          <>
+            {/* Live panel */}
+            <section className="theme-fixed bg-slate-950 text-white rounded-2xl p-5 space-y-4 border border-slate-800" aria-live="polite">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-xs font-bold ${live ? 'bg-red-600' : state?.status === 'ENDED' ? 'bg-slate-700' : 'bg-slate-800'}`}>
+                    {live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'لم يبدأ'}
+                  </span>
+                  <span className="text-sm font-bold min-w-0 break-words">
+                    {episode.programName} — {episode.title}
+                  </span>
+                </div>
+                <div aria-live="off" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-bold text-slate-200 tabular-nums">
+                  <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'}>
+                    الساعة <span className="text-white text-base">{wall.clock}</span>
+                  </span>
+                  {timing ? (
+                    <>
+                      <span>على الهواء <span className="text-white text-base">{formatClock(timing.onAirSeconds)}</span></span>
+                      {showLength > 0 && (
+                        <span>المتبقي للبرنامج <span className="text-white text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span></span>
+                      )}
+                    </>
+                  ) : (
+                    untilStart !== null && untilStart > 0 && untilStart < 24 * 3600 && (
+                      <span>حتى الهواء <span className="text-white text-base">{formatClock(untilStart)}</span></span>
+                    )
+                  )}
+                </div>
+              </div>
+              {timing && live && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <DriftIndicator drift={timing.drift} />
+                  <span className="text-xs text-slate-300">مقارنةً بخطة الرانداون</span>
+                </div>
+              )}
+
+              {timing?.current ? (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div className="lg:col-span-2 space-y-1">
+                    <span className="text-xs font-bold text-slate-300">الفقرة الحالية ({timing.index + 1} من {rundown.length})</span>
+                    <h2 dir="auto" className="text-2xl sm:text-3xl font-bold leading-tight wrap-anywhere">{timing.current.title}</h2>
+                    {live && state?.segmentStartedAt && <p className="text-xs text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
+                      {new Date(state.segmentStartedAt).toLocaleTimeString(appLocale(), { timeZone: stationZone, timeStyle: 'medium' })}
+                    </time></p>}
+                    <p className="text-sm text-slate-300">
+                      {timing.current.presenterName || ''}
+                      {segmentGuests(timing.current).length ? ` · ${segmentGuests(timing.current).map((g) => g.guestName).join('، ')}` : ''}
+                    </p>
+                    {estimatedRead !== null && readingPace && <p className="text-xs text-slate-300" title={`${readingPace.samples} قراءات في ${readingPace.sessions} عمليات بث`}>
+                      زمن الإلقاء المقدّر {formatClock(estimatedRead)} · {readingPace.wpm} كلمة/دقيقة
+                    </p>}
+                  </div>
+                  <div className="text-center">
+                    <span className="text-xs font-bold text-slate-300 block">المتبقي للفقرة</span>
+                    <span className={`text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
+                      {formatClock(timing.remaining)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-300">{state?.status === 'ENDED' ? 'انتهى البث.' : bulletinBlocked ? 'بانتظار معالجة موانع النشرة.' : rundown.length ? 'بانتظار بدء البث من الفقرة الأولى.' : 'أضف فقرة إلى الرانداون قبل بدء البث.'}</p>
+              )}
+
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+              </div>
+              {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel segmentId={timing?.current?.id || rundown[0]?.id} script={timing?.current ? timing.current.scriptText : rundown[0]?.scriptText} live={live} />}
+              {liveStory && (liveStory.killed || liveStory.floated) && <p role="status" className="text-sm font-semibold text-amber-200">تغيّر ترتيب البث. يبقى النص الحالي حتى الانتقال.</p>}
+              {mediaIssue && <p role="status" className="text-sm font-semibold text-amber-200">{mediaIssue.storyId === liveStory?.id ? 'المادة الحالية' : 'المادة التالية'} · {mediaIssue.message}</p>}
+              {nextSegment && (
+                <p className="text-xs text-slate-300 border-t border-slate-800 pt-3">
+                  {live ? 'التالي' : 'الفقرة الأولى'} · <strong className="text-white">{nextSegment.title}</strong> ({formatClock(nextSegment.durationSeconds || 0)})
+                </p>
+              )}
+
+              {canControl && (
+                <fieldset disabled={!connected || commandPending} className="flex flex-wrap gap-2 pt-1 min-w-0 disabled:opacity-60">
+                  {!live ? (
+                    <button type="button" onClick={start} disabled={!rundown.length || bulletinBlocked} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm disabled:opacity-40">
+                      <Play className="w-4 h-4" />
+                      {state?.status === 'ENDED' ? 'إعادة بدء البث' : 'بدء البث'}
+                    </button>
+                  ) : (
+                    <>
+                      <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm disabled:opacity-40">
+                        الفقرة التالية
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button type="button" onClick={() => goTo((timing?.index ?? 1) - 1)} disabled={(timing?.index ?? 0) <= 0} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm disabled:opacity-40">
+                        <ChevronRight className="w-4 h-4" />
+                        السابقة
+                      </button>
+                      {liveStory && storyTypeOf(liveStory.type).clip && <button type="button" onClick={() => void reportPlaybackFailure()}
+                        className="min-h-11 rounded-xl border border-amber-300 px-3 text-sm font-semibold text-amber-100 hover:bg-slate-800">تعذّر تشغيل المادة</button>}
+                      <button
+                        type="button"
+                        onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
+                        className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200/70 hover:bg-slate-800 text-red-200 font-bold text-sm"
+                      >
+                        <Square className="w-4 h-4" />
+                        إنهاء البث
+                      </button>
+                    </>
+                  )}
+                  {live && (
+                    <button
+                      type="button"
+                      onClick={() => setShortcutsLocked((v) => !v)}
+                      aria-pressed={shortcutsLocked}
+                      className={`min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${shortcutsLocked ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'}`}
+                    >
+                      {shortcutsLocked ? <Lock className="w-3.5 h-3.5" aria-hidden="true" /> : <Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
+                      {shortcutsLocked ? 'الاختصارات مقفلة' : 'قفل الاختصارات'}
+                    </button>
+                  )}
+                  {live && !shortcutsLocked && <span className="text-xs text-slate-300 self-center">المسافة أو ← للتالي، → للسابق</span>}
+                </fieldset>
+              )}
+            </section>
+
+            <OfflineAirPreparation key={JSON.stringify([currentUser.id, episodeId])} showId={episodeId} userId={currentUser.id} snapshot={offlineSnapshot} dbId={synchronized?.dbId}/>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Rundown with live states */}
+              <section className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden" aria-label="الرانداون">
+                {rundown.length > 0 && <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-200 p-3">
+                  <label className="grid min-w-[11rem] flex-1 gap-1 text-xs font-semibold text-slate-700">بحث فقرات الرانداون
+                    <span className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3">
+                      <Search size={16} aria-hidden="true" />
+                      <input type="search" className="w-full min-w-0 focus-visible:outline-blue-700" value={rundownQuery}
+                        onChange={event => setRundownQuery(event.target.value)} />
+                    </span>
+                  </label>
+                  {rundownQuery.trim() && <p className="text-xs text-slate-700">يُعرض {rundownRows.length} من {rundown.length} فقرات</p>}
+                </div>}
+                <ol>
+                  {rundownRows.map(({ segment: seg, position: i }) => {
+                    const logged = state?.log?.filter((l) => l.segmentId === seg.id).pop();
+                    const bulletinRow = bulletinForecast?.get(seg.id);
+                    const programmeRow = programmeForecast?.get(seg.id);
+                    const forecast = bulletinRow || programmeRow;
+                    const estimate = bulletinRow?.duration ?? programmeRow?.estimatedRead;
+                    const actual = logged ? Math.round(((logged.endedAt ? new Date(logged.endedAt).getTime() : Date.now()) - new Date(logged.startedAt).getTime()) / 1000) : null;
+                    const isCurrent = live && timing?.index === i;
+                    const done = !!logged?.endedAt && !isCurrent;
+                    return (
+                      <li
+                        key={seg.id}
+                        className={`flex items-center gap-3 px-4 py-2.5 border-b border-slate-100 text-xs ${isCurrent ? 'bg-red-50' : done ? 'opacity-60' : ''}`}
+                      >
+                        <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold ${isCurrent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{i + 1}</span>
+                        <span className="flex-1 min-w-0">
+                          <strong className="block truncate text-slate-800">{seg.title}</strong>
+                          <span className="text-slate-500">{seg.presenterName || ''}</span>
+                          {forecast && <span className="block text-slate-600">أقصى بدء للحاق بنهاية البث <bdi>{clockOf(forecast.back)}</bdi></span>}
+                          {estimate != null && estimate !== seg.durationSeconds && <span className="block text-slate-600">المدة المقدّرة <bdi>{formatClock(estimate)}</bdi></span>}
+                        </span>
+                        <span className="font-mono text-slate-500" dir="ltr">
+                          {formatClock(seg.durationSeconds || 0)}
+                          {actual !== null && <span className={actual > (seg.durationSeconds || 0) ? ' text-red-600' : ' text-emerald-700'}> / {formatClock(actual)}</span>}
+                        </span>
+                        {canControl && live && !isCurrent && (
+                          <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 text-2xs font-bold hover:bg-slate-50"
+                            title={'انتقال إلى ' + seg.title}>
+                            <ArrowUpRight size={16} aria-hidden="true" /> انتقال
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+                {rundown.length > 0 && rundownRows.length === 0 &&
+                  <p className="p-4 text-sm text-slate-600" role="status">لا توجد فقرات مطابقة للبحث.</p>}
+                {rundown.length === 0 && (
+                  <div className="p-8 text-center space-y-1">
+                    <p className="text-sm font-bold text-slate-700">لا فقرات في هذا الرانداون بعد</p>
+                    <p className="text-xs text-slate-500">أضف الفقرات من مساحة عمل الحلقة أو من رانداون النشرة، ثم عد هنا لبدء البث.</p>
+                  </div>
+                )}
+              </section>
+
+              {/* Alerts to departments */}
+              <section className="min-w-0 bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="تنبيهات الهواء">
+                <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Megaphone className="w-4 h-4 text-amber-700" />
+                  تنبيهات الهواء
+                </h2>
+                {canControl || RbacService.hasPermission(currentUser, 'tasks.intercom_broadcast') ? (
+                  <>
+                    <fieldset disabled={!connected || commandPending} className="min-w-0 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 disabled:opacity-60">
+                      <legend className="px-1 text-xs font-bold text-amber-900">توجيه المذيع</legend>
+                      <select aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">
+                        <option value="">المذيعون والاستوديو</option>
+                        {presenters.map(user => <option key={user.id} value={user.id}>{user.fullName} والاستوديو</option>)}
+                      </select>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PRESENTER_INSTRUCTIONS.map(preset => <button key={preset.message} type="button" onClick={() => void sendInstruction(preset.message, preset.level)} className="min-h-11 rounded-lg border border-amber-300 bg-white px-2 text-xs font-bold text-slate-800">{preset.message}</button>)}
+                      </div>
+                      <form onSubmit={async e => {
+                        e.preventDefault();
+                        if (instructionText.trim() && await sendInstruction(instructionText, 'info')) setInstructionText('');
+                      }} className="flex gap-2">
+                        <input value={instructionText} onChange={e => setInstructionText(e.target.value)} maxLength={120} aria-label="نص توجيه المذيع" placeholder="توجيه قصير…" className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs" />
+                        <button type="submit" disabled={!instructionText.trim()} className="min-h-11 shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-bold text-white disabled:opacity-50">إرسال</button>
+                      </form>
+                    </fieldset>
+                    {!connected && <p role="status" className="text-xs text-slate-600">يتطلب إرسال التوجيهات اتصالاً بالخادم.</p>}
+                    <div className="flex flex-wrap gap-1" role="group" aria-label="الأقسام المستهدفة">
+                      <button type="button" onClick={() => setCueTargets([])} aria-pressed={cueTargets.length === 0} className={`min-h-11 px-2 py-1 rounded-lg text-2xs font-bold border ${cueTargets.length === 0 ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600'}`}>
+                        الجميع
+                      </button>
+                      {departments.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          aria-pressed={cueTargets.includes(d.id)}
+                          onClick={() => setCueTargets((t) => (t.includes(d.id) ? t.filter((x) => x !== d.id) : [...t, d.id]))}
+                          className={`min-h-11 px-2 py-1 rounded-lg text-2xs font-bold border ${cueTargets.includes(d.id) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600'}`}
+                        >
+                          {labelDepartment(d)}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {CUE_PRESETS.map((p) => (
+                        <button key={p.message} type="button" onClick={() => sendCue(p.message, p.level)} disabled={!connected || commandPending} className={`min-h-11 px-2 py-2 rounded-lg text-2xs font-bold border text-start disabled:opacity-60 ${p.level === 'urgent' ? 'border-red-200 bg-red-50 text-red-700' : p.level === 'standby' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+                          {p.message}
+                        </button>
+                      ))}
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (cueText.trim()) sendCue(cueText, cueLevel);
+                      }}
+                      className="space-y-2"
+                    >
+                      <div className="flex flex-wrap gap-1" role="group" aria-label="مستوى التنبيه">
+                        {([
+                          ['info', 'عادي'],
+                          ['standby', 'استعداد'],
+                          ['urgent', 'عاجل'],
+                        ] as const).map(([lvl, lbl]) => (
+                          <button
+                            key={lvl}
+                            type="button"
+                            aria-pressed={cueLevel === lvl}
+                            onClick={() => setCueLevel(lvl)}
+                            className={`min-h-9 px-2.5 py-1 rounded-lg text-2xs font-bold border ${cueLevel === lvl ? (lvl === 'urgent' ? 'bg-red-600 text-white border-red-600' : lvl === 'standby' ? 'bg-amber-500 text-black border-amber-500' : 'bg-blue-600 text-white border-blue-600') : 'bg-white border-slate-200 text-slate-600'}`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <input value={cueText} onChange={(e) => setCueText(e.target.value)} maxLength={300} placeholder="تنبيه مخصص..." aria-label="نص التنبيه" className="min-h-11 min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+                        <button type="submit" disabled={!cueText.trim() || !connected || commandPending} className={`min-h-11 shrink-0 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-50 ${cueLevel === 'urgent' ? 'bg-red-600 text-white hover:bg-red-700' : cueLevel === 'standby' ? 'bg-amber-500 text-black hover:bg-amber-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>إرسال</button>
+                      </div>
+                    </form>
+                    <div className="space-y-1.5">
+                      {myCues.map((c) => (
+                        <div key={c.id} className="text-2xs p-2 rounded-lg bg-slate-50 border border-slate-100">
+                          <strong className="text-slate-800">{c.message}</strong>
+                          <span className="text-slate-500"> → {[apiService.getUserById(c.targetUserId || '')?.fullName, ...c.targetDepartmentIds.map((id) => departmentName(id, departments))].filter(Boolean).join('، ') || 'الجميع'}</span>
+                          <span className="block text-emerald-700">{c.acks.length ? `استلم: ${c.acks.map((a) => a.userName).join('، ')}` : 'لم يستلمه أحد بعد'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500">تصلك تنبيهات المخرج والكنترول هنا وعلى أي شاشة تفتحها.</p>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-end gap-2.5 min-w-0">
+          <div className="min-w-0 w-full sm:w-80 flex-1 max-w-xl space-y-1">
+            <label htmlFor="onair-show" className="block text-xs font-semibold text-slate-700">الحلقة أو النشرة</label>
+            <select id="onair-show" value={episodeId} onChange={(e) => void handleSelectShow(e.target.value)} title={selectedTitle || undefined} className="min-h-11 px-3 border border-slate-300 rounded-xl text-xs font-semibold bg-white w-full min-w-0 truncate">
+              <option value="">{candidates.length ? 'اختر الحلقة أو النشرة' : 'لا توجد حلقات قادمة'}</option>
+              {episode && !candidates.some(candidate => candidate.id === episode.id) && <option value={episode.id}>{selectedTitle}</option>}
+              {candidates.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {liveIds.includes(e.id) ? '● على الهواء — ' : ''}
+                  {e.programName} — {e.title} ({arabicDate(e.broadcastDate)} {e.startTime})
+                </option>
+              ))}
+            </select>
+          </div>
           {episode && (
-            <button type="button" onClick={() => onOpenStudioScreen(episode.id)} className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">
+            <button type="button" onClick={() => onOpenStudioScreen(episode.id)} className="min-h-11 inline-flex items-center gap-1.5 px-3.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors">
               <MonitorPlay className="w-4 h-4" aria-hidden />
               شاشة الاستديو
             </button>
@@ -312,61 +700,98 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
             <button
               type="button"
               onClick={() => navigateTo.emit(isBulletin ? `/bulletins/${encodeURIComponent(episode.id)}` : `/episodes/${encodeURIComponent(episode.id)}`)}
-              className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+              className="min-h-11 inline-flex items-center gap-1.5 px-3.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors"
             >
               <ExternalLink className="w-4 h-4" aria-hidden />
               فتح الرانداون
             </button>
           )}
-        <AirBroadcastCapture key={currentUser.id} stationId={currentUser.stationId} />
+          <AirBroadcastCapture key={currentUser.id} stationId={currentUser.stationId} />
+        </div>
+        <div className="border-t border-slate-100 pt-3">
+          <AirSourceStatus connected={connected} control={canControl} tone="light" />
+        </div>
       </div>
 
-      <AirSourceStatus connected={connected} control={canControl} />
       {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
       {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
       {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} stations={stationsOf(settings)} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
         try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
         navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
       } : undefined} />}
-      {!live && readiness && !readiness.ready && episode && <section aria-label="جاهزية الحلقة" className="border-y border-slate-200 py-2 space-y-1">
-        <h2 className="text-sm font-bold text-slate-900">جاهزية الحلقة</h2>
-        {readiness.blockers[0] ? <p className="text-sm text-amber-800 break-words">{readiness.blockers[0].segmentTitle} · {readiness.blockers[0].detail} · {departmentName(readiness.blockers[0].departmentId)}</p> : <p className="text-sm text-amber-800">أضف فقرة إلى الرانداون.</p>}
-        {canOpenEpisode && <button type="button" className="min-h-11 text-sm font-semibold text-blue-700 hover:underline" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)}>مراجعة قائمة تحضير الحلقة</button>}
-      </section>}
+      {!live && readiness && !readiness.ready && episode && (
+        <section aria-label="جاهزية الحلقة" className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <span className="h-9 w-9 shrink-0 rounded-xl border border-amber-200 bg-white grid place-items-center text-amber-700">
+              <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="text-sm font-bold text-slate-900">جاهزية الحلقة</h2>
+              {readiness.blockers[0] ? (
+                <p className="text-xs sm:text-sm text-amber-800 break-words">{readiness.blockers[0].segmentTitle} · {readiness.blockers[0].detail} · {departmentName(readiness.blockers[0].departmentId)}</p>
+              ) : (
+                <p className="text-xs sm:text-sm text-amber-800">أضف فقرة إلى الرانداون.</p>
+              )}
+            </div>
+          </div>
+          {canOpenEpisode && (
+            <button
+              type="button"
+              className="min-h-11 rounded-xl border border-amber-300 bg-white px-4 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100/60 transition-colors shrink-0"
+              onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(episode.id)}`)}
+            >
+              مراجعة قائمة تحضير الحلقة
+            </button>
+          )}
+        </section>
+      )}
 
-      {commandPending && <p role="status" className="text-sm font-bold">جارٍ تأكيد الأمر من الخادم...</p>}
-      {error && <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{error}</p>}
-      {pastShow && <p role="alert" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">تم اختيار محتوى من موعد سابق: {arabicDate(episode!.broadcastDate)}. راجع الحلقة أو النشرة قبل بدء البث.</p>}
+      {commandPending && <p role="status" className="text-sm font-bold text-slate-700">جارٍ تأكيد الأمر من الخادم...</p>}
+      {error && <p role="alert" className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{error}</p>}
+      {pastShow && <p role="alert" className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">تم اختيار محتوى من موعد سابق: {arabicDate(episode!.broadcastDate)}. راجع الحلقة أو النشرة قبل بدء البث.</p>}
 
       {!episode ? (
-        <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">اختر حلقة لمتابعتها على الهواء.</p>
+        <div className="bg-white border border-dashed border-slate-300/90 rounded-2xl p-10 text-center shadow-2xs text-xs text-slate-500">
+          اختر حلقة لمتابعتها على الهواء.
+        </div>
       ) : (
         <>
           {/* Live panel */}
-          <section className="theme-fixed bg-slate-950 text-white rounded-2xl p-5 space-y-4 border border-slate-800" aria-live="polite">
+          <section className="theme-fixed bg-[#081317] text-white rounded-2xl p-5 sm:p-6 space-y-5 border border-slate-800/90 shadow-md" aria-live="polite">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-xs font-bold ${live ? 'bg-red-600' : state?.status === 'ENDED' ? 'bg-slate-700' : 'bg-slate-800'}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold ${live ? 'bg-red-600 text-white' : state?.status === 'ENDED' ? 'bg-slate-700 text-slate-100' : 'bg-[#102026] border border-slate-700 text-slate-200'}`}>
+                  {live ? <Radio className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" /> : <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />}
                   {live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'لم يبدأ'}
                 </span>
-                <span className="text-sm font-bold min-w-0 break-words">
+                <span className="text-sm sm:text-base font-bold min-w-0 break-words text-white">
                   {episode.programName} — {episode.title}
                 </span>
               </div>
-              <div aria-live="off" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-bold text-slate-200 tabular-nums">
-                <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'}>
-                  الساعة <span className="text-white text-base">{wall.clock}</span>
+              <div aria-live="off" className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-slate-200 tabular-nums">
+                <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'} className="rounded-xl border border-slate-700/80 bg-[#0F2026] px-3 py-1.5 inline-flex items-center gap-2">
+                  <span className="text-slate-300 font-medium">الساعة</span>
+                  <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{wall.clock}</span>
                 </span>
                 {timing ? (
                   <>
-                    <span>على الهواء <span className="text-white text-base">{formatClock(timing.onAirSeconds)}</span></span>
+                    <span className="rounded-xl border border-slate-700/80 bg-[#0F2026] px-3 py-1.5 inline-flex items-center gap-2">
+                      <span className="text-slate-300 font-medium">على الهواء</span>
+                      <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{formatClock(timing.onAirSeconds)}</span>
+                    </span>
                     {showLength > 0 && (
-                      <span>المتبقي للبرنامج <span className="text-white text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span></span>
+                      <span className="rounded-xl border border-slate-700/80 bg-[#0F2026] px-3 py-1.5 inline-flex items-center gap-2">
+                        <span className="text-slate-300 font-medium">المتبقي للبرنامج</span>
+                        <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span>
+                      </span>
                     )}
                   </>
                 ) : (
                   untilStart !== null && untilStart > 0 && untilStart < 24 * 3600 && (
-                    <span>حتى الهواء <span className="text-white text-base">{formatClock(untilStart)}</span></span>
+                    <span className="rounded-xl border border-cyan-500/35 bg-[#0D2832] px-3 py-1.5 inline-flex items-center gap-2 text-cyan-200">
+                      <span className="font-medium">حتى الهواء</span>
+                      <span dir="ltr" className="font-mono text-cyan-300 text-sm sm:text-base">{formatClock(untilStart)}</span>
+                    </span>
                   )
                 )}
               </div>
@@ -379,10 +804,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
             )}
 
             {timing?.current ? (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div className="lg:col-span-2 space-y-1">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-center">
+                <div className="lg:col-span-2 space-y-1.5 min-w-0">
                   <span className="text-xs font-bold text-slate-300">الفقرة الحالية ({timing.index + 1} من {rundown.length})</span>
-                  <h2 dir="auto" className="text-2xl sm:text-3xl font-bold leading-tight wrap-anywhere">{timing.current.title}</h2>
+                  <h2 dir="auto" className="text-2xl sm:text-3xl font-bold leading-tight wrap-anywhere text-white">{timing.current.title}</h2>
                   {live && state?.segmentStartedAt && <p className="text-xs text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
                     {new Date(state.segmentStartedAt).toLocaleTimeString(appLocale(), { timeZone: stationZone, timeStyle: 'medium' })}
                   </time></p>}
@@ -391,91 +816,109 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     {segmentGuests(timing.current).length ? ` · ${segmentGuests(timing.current).map((g) => g.guestName).join('، ')}` : ''}
                   </p>
                   {estimatedRead !== null && readingPace && <p className="text-xs text-slate-300" title={`${readingPace.samples} قراءات في ${readingPace.sessions} عمليات بث`}>
-                    زمن الإلقاء المقدّر {formatClock(estimatedRead)} · {readingPace.wpm} كلمة/دقيقة
+                    زمن الإلقاء المقدّر <span dir="ltr" className="font-mono">{formatClock(estimatedRead)}</span> · {readingPace.wpm} كلمة/دقيقة
                   </p>}
                 </div>
-                <div className="text-center">
-                  <span className="text-xs font-bold text-slate-300 block">المتبقي للفقرة</span>
-                  <span className={`text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
+                <div className="rounded-2xl border border-slate-700/80 bg-[#0C1C22] px-5 py-4 text-center">
+                  <span className="text-xs font-bold text-slate-300 block mb-1">المتبقي للفقرة</span>
+                  <span className={`font-mono text-4xl sm:text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
                     {formatClock(timing.remaining)}
                   </span>
                 </div>
               </div>
             ) : (
-              <p className="text-sm text-slate-300">{state?.status === 'ENDED' ? 'انتهى البث.' : bulletinBlocked ? 'بانتظار معالجة موانع النشرة.' : rundown.length ? 'بانتظار بدء البث من الفقرة الأولى.' : 'أضف فقرة إلى الرانداون قبل بدء البث.'}</p>
+              <p className="py-4 text-center text-sm text-slate-300">{state?.status === 'ENDED' ? 'انتهى البث.' : bulletinBlocked ? 'بانتظار معالجة موانع النشرة.' : rundown.length ? 'بانتظار بدء البث من الفقرة الأولى.' : 'أضف فقرة إلى الرانداون قبل بدء البث.'}</p>
             )}
 
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
-            </div>
             {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel segmentId={timing?.current?.id || rundown[0]?.id} script={timing?.current ? timing.current.scriptText : rundown[0]?.scriptText} live={live} />}
             {liveStory && (liveStory.killed || liveStory.floated) && <p role="status" className="text-sm font-semibold text-amber-200">تغيّر ترتيب البث. يبقى النص الحالي حتى الانتقال.</p>}
             {mediaIssue && <p role="status" className="text-sm font-semibold text-amber-200">{mediaIssue.storyId === liveStory?.id ? 'المادة الحالية' : 'المادة التالية'} · {mediaIssue.message}</p>}
             {nextSegment && (
-              <p className="text-xs text-slate-300 border-t border-slate-800 pt-3">
-                {live ? 'التالي' : 'الفقرة الأولى'} · <strong className="text-white">{nextSegment.title}</strong> ({formatClock(nextSegment.durationSeconds || 0)})
+              <p className="text-xs text-slate-300 border-t border-slate-800/80 pt-3">
+                {live ? 'التالي' : 'الفقرة الأولى'} · <strong className="text-white">{nextSegment.title}</strong> (<span dir="ltr" className="font-mono">{formatClock(nextSegment.durationSeconds || 0)}</span>)
               </p>
             )}
 
-            {canControl && (
-              <fieldset disabled={!connected || commandPending} className="flex flex-wrap gap-2 pt-1 min-w-0 disabled:opacity-60">
-                {!live ? (
-                  <button type="button" onClick={start} disabled={!rundown.length || bulletinBlocked} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm disabled:opacity-40">
-                    <Play className="w-4 h-4" />
-                    {state?.status === 'ENDED' ? 'إعادة بدء البث' : 'بدء البث'}
-                  </button>
-                ) : (
-                  <>
-                    <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm disabled:opacity-40">
-                      الفقرة التالية
-                      <ChevronLeft className="w-4 h-4" />
+            <div className="border-t border-slate-800/80 pt-4 flex flex-wrap items-center justify-between gap-3">
+              <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+              {canControl && (
+                <fieldset disabled={!connected || commandPending} className="flex flex-wrap items-center gap-2 min-w-0 disabled:opacity-60">
+                  {!live ? (
+                    <button type="button" onClick={start} disabled={!rundown.length || bulletinBlocked} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-2xs disabled:opacity-40 transition-colors">
+                      <Play className="w-4 h-4" />
+                      {state?.status === 'ENDED' ? 'إعادة بدء البث' : 'بدء البث'}
                     </button>
-                    <button type="button" onClick={() => goTo((timing?.index ?? 1) - 1)} disabled={(timing?.index ?? 0) <= 0} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm disabled:opacity-40">
-                      <ChevronRight className="w-4 h-4" />
-                      السابقة
-                    </button>
-                    {liveStory && storyTypeOf(liveStory.type).clip && <button type="button" onClick={() => void reportPlaybackFailure()}
-                      className="min-h-11 rounded-xl border border-amber-300 px-3 text-sm font-semibold text-amber-100 hover:bg-slate-800">تعذّر تشغيل المادة</button>}
+                  ) : (
+                    <>
+                      <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm disabled:opacity-40">
+                        الفقرة التالية
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button type="button" onClick={() => goTo((timing?.index ?? 1) - 1)} disabled={(timing?.index ?? 0) <= 0} className="min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm disabled:opacity-40">
+                        <ChevronRight className="w-4 h-4" />
+                        السابقة
+                      </button>
+                      {liveStory && storyTypeOf(liveStory.type).clip && <button type="button" onClick={() => void reportPlaybackFailure()}
+                        className="min-h-11 rounded-xl border border-amber-300 px-3 text-sm font-semibold text-amber-100 hover:bg-slate-800">تعذّر تشغيل المادة</button>}
+                      <button
+                        type="button"
+                        onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
+                        className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-400/60 bg-red-950/30 hover:bg-red-950/60 text-red-200 font-bold text-sm"
+                      >
+                        <Square className="w-4 h-4" />
+                        إنهاء البث
+                      </button>
+                    </>
+                  )}
+                  {live && (
                     <button
                       type="button"
-                      onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
-                      className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200/70 hover:bg-slate-800 text-red-200 font-bold text-sm"
+                      onClick={() => setShortcutsLocked((v) => !v)}
+                      aria-pressed={shortcutsLocked}
+                      className={`min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${shortcutsLocked ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'}`}
                     >
-                      <Square className="w-4 h-4" />
-                      إنهاء البث
+                      {shortcutsLocked ? <Lock className="w-3.5 h-3.5" aria-hidden="true" /> : <Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
+                      {shortcutsLocked ? 'الاختصارات مقفلة' : 'قفل الاختصارات'}
                     </button>
-                  </>
-                )}
-                {live && (
-                  <button
-                    type="button"
-                    onClick={() => setShortcutsLocked((v) => !v)}
-                    aria-pressed={shortcutsLocked}
-                    className={`min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${shortcutsLocked ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'}`}
-                  >
-                    {shortcutsLocked ? <Lock className="w-3.5 h-3.5" aria-hidden="true" /> : <Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
-                    {shortcutsLocked ? 'الاختصارات مقفلة' : 'قفل الاختصارات'}
-                  </button>
-                )}
-                {live && !shortcutsLocked && <span className="text-xs text-slate-300 self-center">المسافة أو ← للتالي، → للسابق</span>}
-              </fieldset>
-            )}
+                  )}
+                  {live && !shortcutsLocked && <span className="text-xs text-slate-300 self-center">المسافة أو ← للتالي، → للسابق</span>}
+                </fieldset>
+              )}
+            </div>
           </section>
 
           <OfflineAirPreparation key={JSON.stringify([currentUser.id, episodeId])} showId={episodeId} userId={currentUser.id} snapshot={offlineSnapshot} dbId={synchronized?.dbId}/>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
             {/* Rundown with live states */}
-            <section className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden" aria-label="الرانداون">
-              {rundown.length > 0 && <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-200 p-3">
-                <label className="grid min-w-[11rem] flex-1 gap-1 text-xs font-semibold text-slate-700">بحث فقرات الرانداون
-                  <span className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3">
-                    <Search size={16} aria-hidden="true" />
-                    <input type="search" className="w-full min-w-0 focus-visible:outline-blue-700" value={rundownQuery}
-                      onChange={event => setRundownQuery(event.target.value)} />
-                  </span>
-                </label>
-                {rundownQuery.trim() && <p className="text-xs text-slate-700">يُعرض {rundownRows.length} من {rundown.length} فقرات</p>}
-              </div>}
+            <section className="lg:col-span-2 bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden" aria-label="الرانداون">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 bg-slate-50/60">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">الرانداون</h2>
+                  {rundown.length > 0 && (
+                    <span className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-2xs font-bold text-slate-600 tabular-nums">
+                      {rundown.length}
+                    </span>
+                  )}
+                </div>
+                {rundown.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[12rem]">
+                    <label className="grid min-w-[11rem] flex-1 sm:max-w-xs gap-1 text-xs font-semibold text-slate-700">
+                      <span className="sr-only">بحث فقرات الرانداون</span>
+                      <span className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3">
+                        <Search size={16} aria-hidden="true" className="text-slate-400" />
+                        <input
+                          type="search"
+                          placeholder="بحث فقرات الرانداون..."
+                          className="w-full min-w-0 bg-transparent text-xs focus-visible:outline-blue-700"
+                          value={rundownQuery}
+                          onChange={event => setRundownQuery(event.target.value)}
+                        />
+                      </span>
+                    </label>
+                    {rundownQuery.trim() && <p className="text-xs text-slate-700">يُعرض {rundownRows.length} من {rundown.length} فقرات</p>}
+                  </div>
+                )}
+              </div>
               <ol>
                 {rundownRows.map(({ segment: seg, position: i }) => {
                   const logged = state?.log?.filter((l) => l.segmentId === seg.id).pop();
@@ -489,21 +932,21 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   return (
                     <li
                       key={seg.id}
-                      className={`flex items-center gap-3 px-4 py-2.5 border-b border-slate-100 text-xs ${isCurrent ? 'bg-red-50' : done ? 'opacity-60' : ''}`}
+                      className={`flex items-center gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 text-xs ${isCurrent ? 'bg-red-50/90 border-s-4 border-s-red-600' : done ? 'opacity-60' : ''}`}
                     >
-                      <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold ${isCurrent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{i + 1}</span>
+                      <span className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center font-bold tabular-nums ${isCurrent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{i + 1}</span>
                       <span className="flex-1 min-w-0">
-                        <strong className="block truncate text-slate-800">{seg.title}</strong>
+                        <strong className="block truncate text-slate-900">{seg.title}</strong>
                         <span className="text-slate-500">{seg.presenterName || ''}</span>
                         {forecast && <span className="block text-slate-600">أقصى بدء للحاق بنهاية البث <bdi>{clockOf(forecast.back)}</bdi></span>}
                         {estimate != null && estimate !== seg.durationSeconds && <span className="block text-slate-600">المدة المقدّرة <bdi>{formatClock(estimate)}</bdi></span>}
                       </span>
-                      <span className="font-mono text-slate-500" dir="ltr">
+                      <span className="font-mono text-slate-600 tabular-nums" dir="ltr">
                         {formatClock(seg.durationSeconds || 0)}
                         {actual !== null && <span className={actual > (seg.durationSeconds || 0) ? ' text-red-600' : ' text-emerald-700'}> / {formatClock(actual)}</span>}
                       </span>
                       {canControl && live && !isCurrent && (
-                        <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 text-2xs font-bold hover:bg-slate-50"
+                        <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-2xs font-bold hover:bg-slate-50"
                           title={'انتقال إلى ' + seg.title}>
                           <ArrowUpRight size={16} aria-hidden="true" /> انتقال
                         </button>
@@ -515,41 +958,46 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
               {rundown.length > 0 && rundownRows.length === 0 &&
                 <p className="p-4 text-sm text-slate-600" role="status">لا توجد فقرات مطابقة للبحث.</p>}
               {rundown.length === 0 && (
-                <div className="p-8 text-center space-y-1">
-                  <p className="text-sm font-bold text-slate-700">لا فقرات في هذا الرانداون بعد</p>
+                <div className="p-10 text-center space-y-2.5">
+                  <span className="h-11 w-11 rounded-2xl bg-slate-100 grid place-items-center text-slate-400 mx-auto">
+                    <ListVideo className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <p className="text-sm font-bold text-slate-800">لا فقرات في هذا الرانداون بعد</p>
                   <p className="text-xs text-slate-500">أضف الفقرات من مساحة عمل الحلقة أو من رانداون النشرة، ثم عد هنا لبدء البث.</p>
                 </div>
               )}
             </section>
 
             {/* Alerts to departments */}
-            <section className="min-w-0 bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="تنبيهات الهواء">
-              <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <Megaphone className="w-4 h-4 text-amber-700" />
-                تنبيهات الهواء
+            <section className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-3" aria-label="تنبيهات الهواء">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span className="h-8 w-8 rounded-xl border border-amber-200 bg-amber-50 grid place-items-center text-amber-700">
+                  <Megaphone className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <span>تنبيهات الهواء</span>
               </h2>
               {canControl || RbacService.hasPermission(currentUser, 'tasks.intercom_broadcast') ? (
                 <>
-                  <fieldset disabled={!connected || commandPending} className="min-w-0 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 disabled:opacity-60">
+                  <fieldset disabled={!connected || commandPending} className="min-w-0 space-y-2.5 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 disabled:opacity-60">
                     <legend className="px-1 text-xs font-bold text-amber-900">توجيه المذيع</legend>
-                    <select aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">
+                    <select aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs">
                       <option value="">المذيعون والاستوديو</option>
                       {presenters.map(user => <option key={user.id} value={user.id}>{user.fullName} والاستوديو</option>)}
                     </select>
                     <div className="flex flex-wrap gap-1.5">
-                      {PRESENTER_INSTRUCTIONS.map(preset => <button key={preset.message} type="button" onClick={() => void sendInstruction(preset.message, preset.level)} className="min-h-11 rounded-lg border border-amber-300 bg-white px-2 text-xs font-bold text-slate-800">{preset.message}</button>)}
+                      {PRESENTER_INSTRUCTIONS.map(preset => <button key={preset.message} type="button" onClick={() => void sendInstruction(preset.message, preset.level)} className="min-h-11 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 px-2.5 text-xs font-bold text-slate-800 transition-colors">{preset.message}</button>)}
                     </div>
                     <form onSubmit={async e => {
                       e.preventDefault();
                       if (instructionText.trim() && await sendInstruction(instructionText, 'info')) setInstructionText('');
                     }} className="flex gap-2">
-                      <input value={instructionText} onChange={e => setInstructionText(e.target.value)} maxLength={120} aria-label="نص توجيه المذيع" placeholder="توجيه قصير…" className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs" />
-                      <button type="submit" disabled={!instructionText.trim()} className="min-h-11 shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-bold text-white disabled:opacity-50">إرسال</button>
+                      <input value={instructionText} onChange={e => setInstructionText(e.target.value)} maxLength={120} aria-label="نص توجيه المذيع" placeholder="توجيه قصير…" className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs" />
+                      <button type="submit" disabled={!instructionText.trim()} className="min-h-11 shrink-0 rounded-xl bg-blue-600 hover:bg-blue-700 px-3.5 text-xs font-bold text-white disabled:opacity-50">إرسال</button>
                     </form>
                   </fieldset>
                   {!connected && <p role="status" className="text-xs text-slate-600">يتطلب إرسال التوجيهات اتصالاً بالخادم.</p>}
-                  <div className="flex flex-wrap gap-1" role="group" aria-label="الأقسام المستهدفة">
-                    <button type="button" onClick={() => setCueTargets([])} aria-pressed={cueTargets.length === 0} className={`min-h-11 px-2 py-1 rounded-lg text-2xs font-bold border ${cueTargets.length === 0 ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600'}`}>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="الأقسام المستهدفة">
+                    <button type="button" onClick={() => setCueTargets([])} aria-pressed={cueTargets.length === 0} className={`min-h-11 px-2.5 py-1 rounded-xl text-2xs font-bold border transition-colors ${cueTargets.length === 0 ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
                       الجميع
                     </button>
                     {departments.map((d) => (
@@ -558,7 +1006,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                         type="button"
                         aria-pressed={cueTargets.includes(d.id)}
                         onClick={() => setCueTargets((t) => (t.includes(d.id) ? t.filter((x) => x !== d.id) : [...t, d.id]))}
-                        className={`min-h-11 px-2 py-1 rounded-lg text-2xs font-bold border ${cueTargets.includes(d.id) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600'}`}
+                        className={`min-h-11 px-2.5 py-1 rounded-xl text-2xs font-bold border transition-colors ${cueTargets.includes(d.id) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
                       >
                         {labelDepartment(d)}
                       </button>
@@ -566,7 +1014,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {CUE_PRESETS.map((p) => (
-                      <button key={p.message} type="button" onClick={() => sendCue(p.message, p.level)} disabled={!connected || commandPending} className={`min-h-11 px-2 py-2 rounded-lg text-2xs font-bold border text-start disabled:opacity-60 ${p.level === 'urgent' ? 'border-red-200 bg-red-50 text-red-700' : p.level === 'standby' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+                      <button key={p.message} type="button" onClick={() => sendCue(p.message, p.level)} disabled={!connected || commandPending} className={`min-h-11 px-2.5 py-2 rounded-xl text-2xs font-bold border text-start disabled:opacity-60 transition-colors ${p.level === 'urgent' ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100/60' : p.level === 'standby' ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100/60' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}>
                         {p.message}
                       </button>
                     ))}
@@ -578,7 +1026,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     }}
                     className="space-y-2"
                   >
-                    <div className="flex flex-wrap gap-1" role="group" aria-label="مستوى التنبيه">
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="مستوى التنبيه">
                       {([
                         ['info', 'عادي'],
                         ['standby', 'استعداد'],
@@ -589,23 +1037,23 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                           type="button"
                           aria-pressed={cueLevel === lvl}
                           onClick={() => setCueLevel(lvl)}
-                          className={`min-h-9 px-2.5 py-1 rounded-lg text-2xs font-bold border ${cueLevel === lvl ? (lvl === 'urgent' ? 'bg-red-600 text-white border-red-600' : lvl === 'standby' ? 'bg-amber-500 text-black border-amber-500' : 'bg-blue-600 text-white border-blue-600') : 'bg-white border-slate-200 text-slate-600'}`}
+                          className={`min-h-9 px-3 py-1 rounded-xl text-2xs font-bold border transition-colors ${cueLevel === lvl ? (lvl === 'urgent' ? 'bg-red-600 text-white border-red-600' : lvl === 'standby' ? 'bg-amber-500 text-black border-amber-500' : 'bg-blue-600 text-white border-blue-600') : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
                         >
                           {lbl}
                         </button>
                       ))}
                     </div>
                     <div className="flex gap-2">
-                      <input value={cueText} onChange={(e) => setCueText(e.target.value)} maxLength={300} placeholder="تنبيه مخصص..." aria-label="نص التنبيه" className="min-h-11 min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs" />
-                      <button type="submit" disabled={!cueText.trim() || !connected || commandPending} className={`min-h-11 shrink-0 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-50 ${cueLevel === 'urgent' ? 'bg-red-600 text-white hover:bg-red-700' : cueLevel === 'standby' ? 'bg-amber-500 text-black hover:bg-amber-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>إرسال</button>
+                      <input value={cueText} onChange={(e) => setCueText(e.target.value)} maxLength={300} placeholder="تنبيه مخصص..." aria-label="نص التنبيه" className="min-h-11 min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white" />
+                      <button type="submit" disabled={!cueText.trim() || !connected || commandPending} className={`min-h-11 shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold disabled:opacity-50 transition-colors ${cueLevel === 'urgent' ? 'bg-red-600 text-white hover:bg-red-700' : cueLevel === 'standby' ? 'bg-amber-500 text-black hover:bg-amber-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>إرسال</button>
                     </div>
                   </form>
                   <div className="space-y-1.5">
                     {myCues.map((c) => (
-                      <div key={c.id} className="text-2xs p-2 rounded-lg bg-slate-50 border border-slate-100">
-                        <strong className="text-slate-800">{c.message}</strong>
+                      <div key={c.id} className="text-2xs p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <strong className="text-slate-900">{c.message}</strong>
                         <span className="text-slate-500"> → {[apiService.getUserById(c.targetUserId || '')?.fullName, ...c.targetDepartmentIds.map((id) => departmentName(id, departments))].filter(Boolean).join('، ') || 'الجميع'}</span>
-                        <span className="block text-emerald-700">{c.acks.length ? `استلم: ${c.acks.map((a) => a.userName).join('، ')}` : 'لم يستلمه أحد بعد'}</span>
+                        <span className="block text-emerald-700 mt-0.5">{c.acks.length ? `استلم: ${c.acks.map((a) => a.userName).join('، ')}` : 'لم يستلمه أحد بعد'}</span>
                       </div>
                     ))}
                   </div>

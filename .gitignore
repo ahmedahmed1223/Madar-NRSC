@@ -28,3 +28,7 @@ tests/e2e/.data/
 .e2e-fixtures/
 test-results/
 playwright-report/
+
+# Local MCP config (may contain API keys)
+.agents/mcp_config.json
+

@@ -1,4 +1,5 @@
 import { resolveColorPalette } from '../shared/appearancePalette';
+import { resolveUiStyle, isUiStyle, type UiStyle, type UiStylePreference } from '../shared/uiStyle';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -137,6 +138,84 @@ export function setTextScale(scale: TextScale) {
   }
   if (scale === 'normal') delete document.documentElement.dataset.textScale;
   else document.documentElement.dataset.textScale = scale;
+}
+
+// --- UI style (modern / classic) ----------------------------------------------
+
+const UI_STYLE_KEY = 'nrcs-ui-style';
+const ORG_UI_STYLE_KEY = 'nrcs-org-ui-style';
+const uiStyleListeners = new Set<(style: UiStyle) => void>();
+
+function savedUiStylePreference(): UiStyle | null {
+  try {
+    const v = localStorage.getItem(UI_STYLE_KEY);
+    return isUiStyle(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function organizationUiStyle(): UiStyle {
+  try {
+    return resolveUiStyle(localStorage.getItem(ORG_UI_STYLE_KEY));
+  } catch {
+    return 'modern';
+  }
+}
+
+export function uiStylePreference(): UiStylePreference {
+  return savedUiStylePreference() ?? 'organization';
+}
+
+export function currentUiStyle(): UiStyle {
+  return savedUiStylePreference() ?? organizationUiStyle();
+}
+
+function applyUiStyleDom(style: UiStyle, animate: boolean) {
+  const root = document.documentElement;
+  if (animate && root.dataset.uiStyle !== style && typeof window !== 'undefined') {
+    root.classList.add('theme-transition');
+    window.setTimeout(() => root.classList.remove('theme-transition'), 250);
+  }
+  root.dataset.uiStyle = style;
+  uiStyleListeners.forEach((l) => l(style));
+}
+
+export function setUiStylePreference(pref: UiStylePreference) {
+  try {
+    if (pref === 'organization') localStorage.removeItem(UI_STYLE_KEY);
+    else localStorage.setItem(UI_STYLE_KEY, pref);
+  } catch {
+    // storage unavailable: lasts for this page only
+  }
+  const effective = pref === 'organization' ? organizationUiStyle() : pref;
+  applyUiStyleDom(effective, true);
+}
+
+export function applyOrganizationUiStyle(value: unknown) {
+  const orgStyle = resolveUiStyle(value);
+  const prevOrg = organizationUiStyle();
+  try {
+    localStorage.setItem(ORG_UI_STYLE_KEY, orgStyle);
+  } catch {
+    // storage unavailable: server still supplies organization uiStyle per session
+  }
+  const effective = savedUiStylePreference() ?? orgStyle;
+  const root = document.documentElement;
+  const prevEffective = root.dataset.uiStyle;
+  root.dataset.uiStyle = effective;
+  if (prevOrg !== orgStyle || prevEffective !== effective) {
+    uiStyleListeners.forEach((l) => l(effective));
+  }
+}
+
+export function subscribeUiStyle(listener: (style: UiStyle) => void): () => void {
+  uiStyleListeners.add(listener);
+  return () => uiStyleListeners.delete(listener);
+}
+
+if (typeof document !== 'undefined' && !document.documentElement.dataset.uiStyle) {
+  document.documentElement.dataset.uiStyle = currentUiStyle();
 }
 
 // Paper is always printed in the day palette: the night theme would print light text on white.

@@ -26,6 +26,7 @@ import {
   MessageSquare,
   ClipboardList,
   Flame,
+  Sparkles,
 } from 'lucide-react';
 import { findUserRole } from '../../shared/rbac';
 import { connectionFeedback } from '../../shared/saveFeedback';
@@ -42,6 +43,7 @@ import { groupNotifications, isNotificationSnoozed, notificationInboxPath } from
 import { requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { canonicalMessageChannel, messageEntryPath, parseChannel } from '../../shared/chat';
 import { parsePath } from '../../services/router';
 
@@ -82,6 +84,7 @@ interface TopbarProps {
   notesSlotRef?: React.Ref<HTMLDivElement>;
   mobileWorkspaceTabsOpen?: boolean;
   onToggleWorkspaceTabs?: () => void;
+  onOpenAssistant?: () => void;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -107,7 +110,9 @@ export const Topbar: React.FC<TopbarProps> = ({
   notesSlotRef,
   mobileWorkspaceTabsOpen = false,
   onToggleWorkspaceTabs,
+  onOpenAssistant,
 }) => {
+  const { isClassic } = useUiStyle();
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -364,12 +369,12 @@ export const Topbar: React.FC<TopbarProps> = ({
           onClick={handleSearchClick}
           aria-label="البحث السريع (Ctrl + K)"
           title="البحث السريع (Ctrl + K)"
-          className="hidden xl:flex min-h-10 shrink-0 items-center gap-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors border border-slate-200"
+          className={`hidden xl:flex min-h-9 shrink-0 items-center gap-2.5 px-3 bg-slate-100/90 hover:bg-slate-100 text-slate-700 ${isClassic ? 'rounded-lg border-slate-200/80' : 'rounded-xl border-slate-200/90'} text-xs transition-colors border`}
         >
           <Search className="w-3.5 h-3.5 text-slate-500" />
           <span className="2xl:hidden">بحث…</span>
           <span className="hidden 2xl:inline">بحث في غرفة الأخبار</span>
-          <kbd className="hidden 2xl:inline whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border border-slate-300 text-2xs font-mono text-slate-500" dir="ltr">
+          <kbd className={`hidden 2xl:inline whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border ${isClassic ? 'border-slate-300' : 'border-slate-200'} text-2xs font-mono text-slate-500`} dir="ltr">
             Ctrl + K
           </kbd>
         </button>
@@ -377,6 +382,19 @@ export const Topbar: React.FC<TopbarProps> = ({
 
       {/* Left side (RTL End): Quick Actions, Notifications, Role Switcher */}
       <div className="workspace-toolbar-group">
+        {!isClassic && onOpenAssistant && (
+          <button
+            type="button"
+            onClick={onOpenAssistant}
+            aria-label="غرفة AI — مساعد مدار"
+            title="غرفة AI — مساعد مدار"
+            className="hidden md:inline-flex items-center gap-1.5 min-h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-900 text-xs font-bold shadow-2xs transition-colors whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+            <span>غرفة AI</span>
+          </button>
+        )}
+
         {/* PWA Workstation Install Prompt */}
         <PWAInstallButton />
 
@@ -395,7 +413,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             aria-label="إنشاء جديد"
             aria-expanded={isCreateMenuOpen}
             aria-controls={isCreateMenuOpen ? 'workspace-create-actions' : undefined}
-            className="flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] sm:px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors whitespace-nowrap"
+            className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] sm:px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors whitespace-nowrap ${isClassic ? 'rounded-lg' : 'sm:min-h-9 rounded-xl shadow-2xs'}`}
           >
             <Plus className="w-4 h-4" />
             <span className="hidden 2xl:inline">إنشاء جديد</span>

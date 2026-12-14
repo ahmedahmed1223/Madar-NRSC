@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, BrainCircuit, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
+import { useUiStyle } from '../../hooks/useUiStyle';
 
 export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'ai' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
 type SectionGroup = 'org' | 'news' | 'system' | 'device';
@@ -13,7 +14,7 @@ const GROUPS: { id: SectionGroup; label: string }[] = [
 ];
 
 const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint: string; keywords?: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }[] = [
-  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', keywords: 'اسم المؤسسة بالإنجليزية توقيت المحطة لوحة الألوان الهوية', icon: Tv },
+  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', keywords: 'اسم المؤسسة بالإنجليزية توقيت المحطة لوحة الألوان الهوية نمط الواجهة الحديثة الكلاسيكية الأصلية العادية', icon: Tv },
   { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
   { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
@@ -33,7 +34,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الأمان والنسخ الاحتياطي والمراسلات', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج سياسة المراسلات تعديل حذف الرسائل', icon: Settings },
   { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي AQ Tasks ربط اكيو تاسكس الأرشيف MediaDB مشهد', icon: Cloud },
   { id: 'data', group: 'system', label: 'البيانات', hint: 'التصدير والاستعادة والبيانات التجريبية', icon: HardDrive },
-  { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر وحجم الخط وتقليل الحركة', keywords: 'الوضع الليلي النهاري الألوان تكبير النص', icon: Palette },
+  { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر ونمط الواجهة وحجم الخط وتقليل الحركة', keywords: 'الوضع الليلي النهاري الألوان تكبير النص نمط الواجهة الحديثة الكلاسيكية الأصلية العادية', icon: Palette },
 ];
 
 export const SETTINGS_SECTION_KEY = 'nrcs-settings-section';
@@ -58,6 +59,7 @@ interface SettingsNavProps {
 
 /** Searchable, responsive navigation for the independent settings areas. */
 export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, canManageAi = false, workLogOnly = false }) => {
+  const { isClassic } = useUiStyle();
   const searching = Boolean(query.trim());
   const groups = GROUPS.map((group) => ({
     ...group,
@@ -103,7 +105,9 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
   };
 
   return (
-    <div className={'grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-2 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 ' +
+    <div className={(isClassic
+      ? 'grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-2 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 '
+      : 'grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3.5 ') +
       (searching ? '' : '@md/settings:grid-cols-2 @3xl/settings:grid-cols-1')}>
       <div role="search" className="min-w-0">
         <label htmlFor="settings-search" className="sr-only">البحث في الإعدادات</label>
@@ -123,7 +127,9 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
                 onChange(matching[0].id, true);
               }
             }}
-            className="min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden"
+            className={isClassic
+              ? 'min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden'
+              : 'min-h-11 @3xl/settings:pointer-fine:min-h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden'}
             placeholder="البحث في الإعدادات" />
           {searching && <button type="button" onClick={clear} aria-label="مسح البحث" title="مسح البحث"
             className="absolute end-0 top-0 inline-flex size-11 @3xl/settings:pointer-fine:size-9 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">
@@ -134,7 +140,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
       <nav aria-label="أقسام الإعدادات" className="min-w-0 space-y-2">
         {!searching && <div className="@3xl/settings:hidden">
           <label htmlFor="settings-section" className="sr-only">قسم الإعدادات</label>
-          <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value, true); }} className={GENERAL_INPUT + " font-semibold"}>
+          <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value, true); }} className={(isClassic ? GENERAL_INPUT : 'min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-900 focus:bg-white focus-visible:outline-2 focus-visible:outline-blue-600') + " font-semibold"}>
             {groups.map(({ id, label, items }) => <optgroup key={id} label={label}>{items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
           </select>
         </div>}
@@ -143,18 +149,21 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
         </p>}
         <div ref={listRef} onKeyDown={navigateResults} className={`space-y-3 max-h-[max(12rem,45dvh)] overflow-y-auto overscroll-contain p-0.5 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] ${searching ? '' : 'hidden @3xl/settings:block'}`}>
           {groups.map((group) => <div key={group.id}>
-            <h2 className="text-2xs font-bold text-slate-500 px-1 mb-1">{group.label}</h2>
+            <h2 className={isClassic ? 'text-2xs font-bold text-slate-500 px-1 mb-1' : 'text-2xs font-extrabold text-slate-500 px-2 mb-1.5'}>{group.label}</h2>
             <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === section;
-                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id, searching)} className={`text-start min-h-11 px-2.5 py-1.5 @3xl/settings:pointer-fine:min-h-9 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 @3xl/settings:border-transparent @3xl/settings:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
+                const btnClass = isClassic
+                  ? `text-start min-h-11 px-2.5 py-1.5 @3xl/settings:pointer-fine:min-h-9 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 @3xl/settings:border-transparent @3xl/settings:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`
+                  : `text-start min-h-11 px-3 py-2 @3xl/settings:pointer-fine:min-h-9 rounded-xl border transition-all flex items-center gap-2.5 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50/90 border-blue-200 text-blue-900 font-bold shadow-2xs' : 'bg-white border-slate-200/80 @3xl/settings:border-transparent @3xl/settings:bg-transparent text-slate-700 hover:bg-slate-50 hover:text-slate-900'}`;
+                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id, searching)} className={btnClass}>
                   <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-500'}`} aria-hidden={true} />
                   <span className="min-w-0 flex-1 leading-snug">
                     {item.label}
                     {searching && <span id={`settings-hint-${item.id}`} aria-hidden="true" className="mt-0.5 block text-xs font-normal text-slate-700">{item.hint}</span>}
                   </span>
-                  {counts[item.id] !== undefined && <span className="text-xs tabular-nums text-slate-600">{counts[item.id]}</span>}
+                  {counts[item.id] !== undefined && <span className={`text-xs tabular-nums ${isClassic ? 'text-slate-600' : active ? 'rounded-md bg-white/80 px-1.5 py-0.5 font-bold text-blue-800' : 'text-slate-500'}`}>{counts[item.id]}</span>}
                 </button>;
               })}
             </div>

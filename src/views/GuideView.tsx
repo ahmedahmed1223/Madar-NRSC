@@ -13,6 +13,7 @@ import { DidYouMean } from '../components/common/SearchHints';
 import { EntryLink, GuideBlockView, type GuideActions } from '../components/guide/GuideBlocks';
 import { notify } from '../services/notify';
 import { countLabel } from '../shared/arabicPlural';
+import { useUiStyle } from '../hooks/useUiStyle';
 import './guide.css';
 
 interface GuideViewProps {
@@ -39,6 +40,7 @@ function familiesOf(entry: GuideEntry): string {
  * guide.
  */
 export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFocus }) => {
+  const { isClassic } = useUiStyle();
   const family = roleFamilyOf(currentUser.role);
   const target = findGuideTarget(focusId);
   const chapter: GuideChapter = target?.chapter || GUIDE_CHAPTERS.find((c) => c.id === family.id) || GUIDE_CHAPTERS[0];
@@ -122,9 +124,13 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
             go(c.id);
           }}
           aria-current={active ? 'page' : undefined}
-          className={`flex items-center gap-2 min-h-10 px-3 py-1.5 rounded-md text-sm transition-colors focus-visible:outline-2 focus-visible:outline-blue-500 ${
-            active ? 'bg-blue-50 text-blue-900 font-bold' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-          }`}
+          className={isClassic
+            ? `flex items-center gap-2 min-h-10 px-3 py-1.5 rounded-md text-sm transition-colors focus-visible:outline-2 focus-visible:outline-blue-500 ${
+              active ? 'bg-blue-50 text-blue-900 font-bold' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+            }`
+            : `flex items-center gap-2 min-h-10 px-3 py-1.5 rounded-xl border text-sm transition-colors focus-visible:outline-2 focus-visible:outline-blue-500 ${
+              active ? 'bg-blue-50/90 border-blue-200/80 text-blue-900 font-bold shadow-2xs' : 'border-transparent text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+            }`}
         >
           <span className="flex-1 min-w-0">{c.title}</span>
           {extra}
@@ -185,10 +191,12 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
       <article key={c.id} className="guide-chapter" aria-labelledby={`chapter-${c.id}`}>
         <header className="space-y-3 pb-6 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id={`chapter-${c.id}`} className="text-xl font-bold text-slate-900">
+            <h2 id={`chapter-${c.id}`} className={isClassic ? 'text-xl font-bold text-slate-900' : 'text-xl sm:text-2xl font-extrabold text-slate-900'}>
               {c.title}
             </h2>
-            {mine && c.part === 'roles' && <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-2xs font-bold">دورك</span>}
+            {mine && c.part === 'roles' && <span className={isClassic
+              ? 'px-2 py-0.5 rounded-md bg-blue-600 text-white text-2xs font-bold'
+              : 'px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-2xs font-bold'}>دورك</span>}
           </div>
           <p className="text-base text-slate-700 leading-[1.9]">{c.intro}</p>
           {c.roles && c.roles.length > 0 && (
@@ -203,8 +211,10 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
           )}
           {!glossary && c.entries.length > 2 && (
             <nav aria-label={`في فصل ${c.title}`} className="guide-action pt-1">
-              <p className="text-xs font-bold text-slate-600 mb-1.5">في هذا الفصل</p>
-              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              <p className="text-xs font-bold text-slate-600 mb-2">في هذا الفصل</p>
+              <ul className={isClassic
+                ? 'flex flex-wrap gap-x-4 gap-y-1 text-sm'
+                : 'flex flex-wrap gap-2 text-xs [&_a]:inline-flex [&_a]:min-h-9 [&_a]:items-center [&_a]:rounded-full [&_a]:border [&_a]:border-slate-200 [&_a]:bg-slate-50 [&_a]:px-3 [&_a]:py-1 [&_a]:font-bold [&_a]:no-underline [&_a]:hover:border-blue-300 [&_a]:hover:bg-blue-50'}>
                 {c.entries.map((e) => (
                   <li key={e.id}>
                     <EntryLink id={e.id} onOpen={go}>
@@ -240,17 +250,33 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
 
   return (
     <div className="guide-screen space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <BookOpenText className="w-5 h-5 text-blue-600" aria-hidden="true" />
-            {GUIDE_TITLE}
-          </h1>
-          <p className="text-sm text-slate-600 mt-2 max-w-[70ch]">كيف تعمل في «مدار»: حسب دورك، شاشة بشاشة، وخطوة بخطوة، مع المصطلحات والأسئلة الشائعة.</p>
-        </div>
+      <div className={isClassic
+        ? 'flex flex-col md:flex-row md:items-end justify-between gap-3'
+        : 'flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
+        {isClassic ? (
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <BookOpenText className="w-5 h-5 text-blue-600" aria-hidden="true" />
+              {GUIDE_TITLE}
+            </h1>
+            <p className="text-sm text-slate-600 mt-2 max-w-[70ch]">كيف تعمل في «مدار»: حسب دورك، شاشة بشاشة، وخطوة بخطوة، مع المصطلحات والأسئلة الشائعة.</p>
+          </div>
+        ) : (
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-2xs" aria-hidden="true">
+              <BookOpenText className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="no-strap text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">{GUIDE_TITLE}</h1>
+              <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-[70ch]">كيف تعمل في «مدار»: حسب دورك، شاشة بشاشة، وخطوة بخطوة، مع المصطلحات والأسئلة الشائعة.</p>
+            </div>
+          </div>
+        )}
         <div className="guide-toolbar flex flex-wrap gap-2 no-print">
           <a href={import.meta.env.BASE_URL + 'guides/madar-user-guide-ar.pdf'} download="دليل-استخدام-مدار.pdf"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+            className={isClassic
+              ? 'inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
+              : 'inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white shadow-2xs hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'}>
             <Download className="size-4" aria-hidden="true" />
             تنزيل الدليل PDF
           </a>
@@ -260,7 +286,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
               setShowResults(false);
               setPrinting('chapter');
             }}
-            className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800"
+            className={isClassic
+              ? 'inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800'
+              : 'inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs hover:bg-slate-50 text-xs font-bold text-slate-800'}
           >
             <Printer className="w-4 h-4" aria-hidden="true" />
             طباعة الفصل
@@ -271,7 +299,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
               setShowResults(false);
               setPrinting('all');
             }}
-            className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800"
+            className={isClassic
+              ? 'inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800'
+              : 'inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs hover:bg-slate-50 text-xs font-bold text-slate-800'}
           >
             <Printer className="w-4 h-4" aria-hidden="true" />
             طباعة الدليل كاملاً
@@ -279,7 +309,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
         </div>
       </div>
 
-      <div className="guide-search no-print space-y-2">
+      <div className={isClassic
+        ? 'guide-search no-print space-y-2'
+        : 'guide-search no-print rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs space-y-2'}>
         <form
           role="search"
           onSubmit={(e) => {
@@ -291,7 +323,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
           <label htmlFor="guide-search-input" className="sr-only">
             بحث في دليل الاستخدام
           </label>
-          <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
             ref={searchRef}
             id="guide-search-input"
@@ -311,7 +343,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
             }}
             placeholder="ابحث في الدليل: كلمة أو سؤال…"
             autoComplete="off"
-            className="w-full min-h-11 pr-9 pl-10 py-2.5 border border-slate-300 rounded-lg text-sm bg-white placeholder:text-slate-500"
+            className={isClassic
+              ? 'w-full min-h-11 ps-9 pe-10 py-2.5 border border-slate-300 rounded-lg text-sm bg-white placeholder:text-slate-500'
+              : 'w-full min-h-11 ps-9 pe-10 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50/70 placeholder:text-slate-500 focus:bg-white'}
           />
           {query && (
             <button
@@ -322,14 +356,14 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
                 searchRef.current?.focus();
               }}
               aria-label="مسح البحث"
-              className="absolute left-1 top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
+              className="absolute end-1 top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
         </form>
         {query.trim() && !resultsOpen && (
-          <p className="text-xs text-slate-600">
+          <p className="text-xs text-slate-600 px-1">
             الكلمات التي بحثت عنها مُبرزة في النص.{' '}
             <button type="button" onClick={() => setShowResults(true)} className="min-h-11 sm:min-h-0 font-bold text-blue-700 underline underline-offset-4">
               العودة إلى النتائج ({hits.length})
@@ -343,7 +377,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
         <label htmlFor="guide-chapter-select" className="block text-xs font-bold text-slate-700 mb-1">
           الفصل
         </label>
-        <select id="guide-chapter-select" value={chapter.id} onChange={(e) => go(e.target.value)} className="w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white">
+        <select id="guide-chapter-select" value={chapter.id} onChange={(e) => go(e.target.value)} className={isClassic
+          ? 'w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white'
+          : 'w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-white shadow-2xs'}>
           {GUIDE_PARTS.map((part) => (
             <optgroup key={part.id} label={part.title}>
               {GUIDE_CHAPTERS.filter((c) => c.part === part.id).map((c) => (
@@ -357,14 +393,20 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
         </select>
       </div>
 
-      <div className="guide-layout lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-8 items-start">
-        <nav aria-label="فهرس الدليل" className="guide-toc hidden lg:block sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto pe-1 no-print">
+      <div className={isClassic
+        ? 'guide-layout lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-8 items-start'
+        : 'guide-layout lg:grid lg:grid-cols-[16.5rem_minmax(0,1fr)] lg:gap-6 items-start'}>
+        <nav aria-label="فهرس الدليل" className={isClassic
+          ? 'guide-toc hidden lg:block sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto pe-1 no-print'
+          : 'guide-toc hidden lg:block sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs no-print'}>
           {GUIDE_PARTS.map((part) => (
-            <div key={part.id} className="mb-4">
+            <div key={part.id} className="mb-4 last:mb-0">
               <h2 className="px-3 mb-1 text-xs font-bold text-slate-600">{part.title}</h2>
               <ul className="space-y-0.5">
                 {GUIDE_CHAPTERS.filter((c) => c.part === part.id).map((c) =>
-                  tocLink(c, c.id === family.id ? <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-3xs font-bold shrink-0">دورك</span> : undefined)
+                  tocLink(c, c.id === family.id ? <span className={isClassic
+                    ? 'px-1.5 py-0.5 rounded bg-blue-600 text-white text-3xs font-bold shrink-0'
+                    : 'px-2 py-0.5 rounded-full bg-blue-600 text-white text-3xs font-bold shrink-0'}>دورك</span> : undefined)
                 )}
               </ul>
             </div>
@@ -373,7 +415,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
 
         <div className="min-w-0">
           {resultsOpen ? (
-            <section aria-labelledby="guide-results-title" className="bg-white border border-slate-200 rounded-xl p-5 sm:p-8">
+            <section aria-labelledby="guide-results-title" className={isClassic
+              ? 'bg-white border border-slate-200 rounded-xl p-5 sm:p-8'
+              : 'bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-8 shadow-2xs'}>
               <h2 id="guide-results-title" className="text-lg font-bold text-slate-900">
                 نتائج البحث عن «{query.trim()}»
               </h2>
@@ -420,7 +464,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
               )}
             </section>
           ) : (
-            <div id="guide-reading" className="guide-reading scroll-mt-20 bg-white border border-slate-200 rounded-xl px-5 py-6 sm:px-10 sm:py-10">
+            <div id="guide-reading" className={isClassic
+              ? 'guide-reading scroll-mt-20 bg-white border border-slate-200 rounded-xl px-5 py-6 sm:px-10 sm:py-10'
+              : 'guide-reading scroll-mt-20 bg-white border border-slate-200/90 rounded-2xl px-5 py-6 sm:px-10 sm:py-10 shadow-2xs'}>
               <div className="max-w-[70ch] space-y-14">{chaptersShown.map(renderChapter)}</div>
               {printing !== 'all' && (
                 <nav aria-label="التنقل بين الفصول" className="guide-pager max-w-[70ch] mt-12 pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -432,7 +478,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
                         e.preventDefault();
                         go(prev.id);
                       }}
-                      className="flex items-center gap-3 min-h-14 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50"
+                      className={isClassic
+                        ? 'flex items-center gap-3 min-h-14 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
+                        : 'flex items-center gap-3 min-h-14 p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-300 hover:bg-blue-50/50'}
                     >
                       <ArrowRight className="w-5 h-5 text-slate-500 shrink-0" aria-hidden="true" />
                       <span className="min-w-0">
@@ -451,7 +499,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
                         e.preventDefault();
                         go(next.id);
                       }}
-                      className="flex items-center justify-end gap-3 min-h-14 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-left"
+                      className={isClassic
+                        ? 'flex items-center justify-end gap-3 min-h-14 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-left'
+                        : 'flex items-center justify-end gap-3 min-h-14 p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-300 hover:bg-blue-50/50 text-left'}
                     >
                       <span className="min-w-0">
                         <span className="block text-xs text-slate-600">الفصل التالي</span>

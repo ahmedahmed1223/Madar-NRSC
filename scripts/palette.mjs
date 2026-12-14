@@ -3,17 +3,17 @@
 
 /** Neutrals (Tailwind «slate»): paper and rules at the light end, navy ink at the dark end. */
 export const INK = {
-  50: 'oklch(98.3% 0.0045 85)',
-  100: 'oklch(96.2% 0.0065 85)',
-  200: 'oklch(91.8% 0.009 82)',
-  300: 'oklch(85.5% 0.012 78)',
+  50: 'oklch(98% 0.0035 220)',
+  100: 'oklch(96% 0.006 220)',
+  200: 'oklch(92% 0.01 222)',
+  300: 'oklch(86% 0.014 225)',
   400: 'oklch(69% 0.022 258)',
   500: 'oklch(50% 0.036 258)',
   600: 'oklch(43% 0.04 260)',
   700: 'oklch(36% 0.044 262)',
   800: 'oklch(28% 0.046 264)',
   900: 'oklch(21.5% 0.044 265)',
-  950: 'oklch(16% 0.038 266)',
+  950: 'oklch(16.5% 0.024 215)',
 };
 
 const signal = (lightness, chroma, hue) => `oklch(${lightness}% ${chroma} calc(${hue} + var(--madar-signal-hue-offset, 0)))`;

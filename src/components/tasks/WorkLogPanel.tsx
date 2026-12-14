@@ -1,7 +1,7 @@
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { FormSaveBar } from '../common/FormSaveBar';
-import { Plus } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Clock, Plus, RotateCcw } from 'lucide-react';
 import { AR, countLabel } from '../../shared/arabicPlural';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
@@ -14,6 +14,7 @@ import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
 import { confirmDialog } from '../../services/dialogs';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { DraftStatus } from '../common/DraftStatus';
 import { rememberWorkLogRecipient, workLogRecipientScope, WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
@@ -75,6 +76,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
 
 export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
   useLiveData(['users', 'roles', 'settings']);
+  const { isClassic } = useUiStyle();
   const account = apiService.getCurrentUser();
   const recipientScope = workLogRecipientScope(account);
   const mounted = useRef(false);
@@ -408,10 +410,22 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
           }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>;
   return <section dir="rtl" className="grid min-w-0 gap-3 text-sm" aria-labelledby="work-log-title">
-    <header className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">
-      <h1 id="work-log-title" className="me-auto text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+    <header className="workspace-heading workspace-actions flex min-w-0 flex-wrap items-center gap-2">
+      <h1 id="work-log-title" className="me-auto text-xl font-bold text-slate-900">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      {!isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && (
+        <button type="button"
+          className={button + ' inline-flex min-h-11 items-center gap-1.5 bg-white text-slate-700 hover:bg-slate-50 aria-expanded:border-blue-600 aria-expanded:bg-blue-50 aria-expanded:text-blue-800'}
+          aria-expanded={showAssignments}
+          onClick={() => setShowAssignments(previous => !previous)}>
+          {showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}
+        </button>
+      )}
+      {!isClassic && reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && (
+        <button type="button" className={button + ' min-h-11 bg-white text-slate-700 hover:bg-slate-50'}
+          onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
+      )}
       {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis"
-        className={button + ' inline-flex min-h-11 items-center text-blue-800'}>الرسوم البيانية والتقرير</a>}
+        className={button + (isClassic ? ' inline-flex min-h-11 items-center text-blue-800' : ' inline-flex min-h-11 items-center border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100')}>الرسوم البيانية والتقرير</a>}
       {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
         canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
         canReturn={can('workLog.return_child')} online={isOnline} />}
@@ -420,7 +434,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
     {(error || (isOnline && loadError)) && (
-      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-rose-800">
         <span>{error || loadError}</span>
         {isOnline && loadError && (
           <button type="button" className={button} onClick={() => { setError(''); setLoadError(''); void refresh().catch(err => setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل سجل العمل.')); }}>
@@ -432,19 +446,69 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
     {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
-    {reportOnly && !initialEntryId && data?.canReport && account && isOnline && <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+    {isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:p-4">
       <button type="button" className={button + ' min-h-11'} aria-expanded={showAssignments}
         onClick={() => setShowAssignments(previous => !previous)}>{showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}</button>
       {showAssignments && <DepartmentWorkPanel key={account.id} currentUser={account} view="team"
         onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />}
     </section>}
+    {!isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && showAssignments && (
+      <section aria-label="مهام وتكليفات الفريق" className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+        <DepartmentWorkPanel key={account.id} currentUser={account} view="team"
+          onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />
+      </section>
+    )}
+    {!isClassic && reportOnly && !initialEntryId && data?.canReport && data.report && (
+      <dl aria-label="ملخص متابعة سجل العمل" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">إجمالي الإنجازات</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700" aria-hidden="true">
+              <ClipboardList className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className="font-mono text-2xl font-bold text-slate-900 tabular-nums">{data.report.totals.total}</dd>
+          <dd className="text-2xs text-slate-600 truncate">مُحتسب: {data.report.totals.counted}</dd>
+        </div>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">المعتمد والمسجّل</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700" aria-hidden="true">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className="font-mono text-2xl font-bold text-emerald-700 tabular-nums">{data.report.totals.approved + data.report.totals.recorded}</dd>
+          <dd className="text-2xs text-slate-600 truncate">معتمد: {data.report.totals.approved} · مسجّل: {data.report.totals.recorded}</dd>
+        </div>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">بانتظار الاعتماد</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700" aria-hidden="true">
+              <Clock className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.pending > 0 ? 'text-amber-700' : 'text-slate-900'}`}>{data.report.totals.pending}</dd>
+          <dd className="text-2xs text-slate-600 truncate">{data.report.departments.length} قسم في النطاق</dd>
+        </div>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
+          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+            <span className="truncate">المُعاد للتعديل</span>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700" aria-hidden="true">
+              <RotateCcw className="h-4 w-4" />
+            </span>
+          </dt>
+          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.returned > 0 ? 'text-rose-700' : 'text-slate-900'}`}>{data.report.totals.returned}</dd>
+          <dd className="text-2xs text-slate-600 truncate">{data.report.employees.length} موظف · {data.report.departments.length} قسم</dd>
+        </div>
+      </dl>
+    )}
     {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"
       active={tab} change={setTab}>
       {tab === 'primary' ? <>
     {!reportOnly && !delegated && data && !configuration && (
-      <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
+      <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
         <div className="space-y-1">
-          <p className="font-semibold">التسجيل اليدوي غير مهيّأ لهذا الحساب</p>
+          <p className="font-semibold text-slate-900">التسجيل اليدوي غير مهيّأ لهذا الحساب</p>
           <p className="text-slate-600">{canConfigureWorkLog
             ? 'تحقق من إسناد الحساب لقسم إداري نشط ونماذج العمل المتاحة لذلك القسم.'
             : 'اطلب من مدير القسم أو مدير النظام مراجعة قسم حسابك والنماذج المتاحة لك.'}</p>
@@ -458,15 +522,15 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     )}
     {(canDelegate || configuration) && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid min-w-0 gap-3">
       <h2 id="record-achievement" className={entries.length ? 'text-base font-bold' : 'sr-only'}>تسجيل إنجاز جديد</h2>
-      <div className="workspace-actions flex min-w-0 flex-wrap items-end gap-x-6 gap-y-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+      <div className="workspace-actions flex min-w-0 flex-wrap items-end gap-x-6 gap-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
         {canDelegate && <section aria-label="صاحب الإنجاز" className="grid min-w-0 gap-1">
-          <h3 className="font-semibold">صاحب الإنجاز</h3>
-          <div role="group" aria-label="صاحب الإنجاز" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+          <h3 className="text-xs font-bold text-slate-700">صاحب الإنجاز</h3>
+          <div role="group" aria-label="صاحب الإنجاز" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
             <button type="button" aria-pressed={!delegated} disabled={busy || switching}
-              className={'min-h-11 rounded-md px-3 font-semibold ' + (!delegated ? 'bg-white text-blue-800' : 'text-slate-700')}
+              className={'min-h-11 sm:min-h-9 rounded-xl px-3.5 text-xs font-bold transition-colors ' + (!delegated ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}
               onClick={() => { if (delegated) void changeBeneficiary(); }}>إنجاز لي</button>
             <button type="button" aria-pressed={delegated} disabled={busy || switching}
-              className={'min-h-11 rounded-md px-3 font-semibold ' + (delegated ? 'bg-white text-blue-800' : 'text-slate-700')}
+              className={'min-h-11 sm:min-h-9 rounded-xl px-3.5 text-xs font-bold transition-colors ' + (delegated ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white')}
               onClick={() => { if (!delegated) void changeBeneficiary(); }}>إنجاز لموظف</button>
           </div>
         </section>}
@@ -475,7 +539,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             onSelect={employee => void changeBeneficiary(employee)} />
         </div>}
         {configuration && <>
-          <label className="grid min-w-0 flex-1 basis-44 gap-1 font-semibold sm:max-w-[17rem]">تاريخ العمل
+          <label className="grid min-w-0 flex-1 basis-44 gap-1 text-xs font-bold text-slate-700 sm:max-w-[17rem]">تاريخ العمل
             <input type="date" className={input + ' min-h-11 min-w-0 lg:pointer-fine:min-h-9'} disabled={busy || switching}
               required value={date} onChange={event => setDate(event.target.value)} />
           </label>
@@ -486,7 +550,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       <p className="text-xs leading-5 text-slate-600">{configuration.graceDays === 0
         ? 'يمكن تسجيل الإنجاز في يوم العمل نفسه فقط.'
         : 'يمكن تسجيل الإنجاز خلال ' + countLabel(configuration.graceDays, { ...AR.day, two: 'يومين' }) + ' من تاريخ العمل.'}</p>
-      {recipient && <p className="rounded-lg bg-blue-50 px-3 py-1 font-semibold text-blue-800">تُسجّل لـ {recipient.employee.name}</p>}
+      {recipient && <p className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-semibold text-blue-900">تُسجّل لـ {recipient.employee.name}</p>}
       {templates.some(template => template.profile === 'photography') && <p className="text-slate-700">
         المصور <bdi className="font-semibold">{recipient?.employee.name ?? account?.fullName}</bdi>
         {' · '}{departmentsOf(settings).find(department => department.id === configuration.departmentId)?.name}
@@ -495,7 +559,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <fieldset disabled={busy || switching}><DraftStatus draft={draftStatus} /></fieldset>}
       {entries.map((entry, index) => {
         const template = templates.find(item => item.id === entry.templateId);
-        return <fieldset key={entry.key} disabled={busy || switching} className="grid min-w-0 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+        return <fieldset key={entry.key} disabled={busy || switching} className="grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
         <legend>إنجاز {index + 1}</legend>
         <label>نوع الإنجاز<select id={'work-log-entry-' + entry.key} className={input} value={entry.templateId}
           onChange={event => patchEntry(index, { ...entry, templateId: event.target.value, source: undefined, values: {} })}>
@@ -548,19 +612,30 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         }
         try { await refresh(); } catch (err) { setError(err instanceof Error ? err.message : 'تعذّر تحديث سجل العمل.'); }
       }} />}
-    {reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
+    {isClassic && reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
     {reportOnly && data?.canReport && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && !initialEntryId && data?.canReport ? <section id="work-log-analysis" aria-labelledby="work-log-analysis-title"
-      className="grid scroll-mt-24 gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <h2 id="work-log-analysis-title" className="text-base font-bold">تقرير مخصص لسجل العمل</h2>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
-        <button type="button" className={button} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>
-        <button type="button" className={button} onClick={() => applyReportPeriod('week')}>تقرير الأسبوع</button>
-        <button type="button" className={button} onClick={() => applyReportPeriod('month')}>تقرير الشهر</button>
-      </div>
+      className={isClassic ? 'grid scroll-mt-24 gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5' : 'grid scroll-mt-24 gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
+      {isClassic ? <>
+        <h2 id="work-log-analysis-title" className="text-base font-bold">تقرير مخصص لسجل العمل</h2>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
+          <button type="button" className={button} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>
+          <button type="button" className={button} onClick={() => applyReportPeriod('week')}>تقرير الأسبوع</button>
+          <button type="button" className={button} onClick={() => applyReportPeriod('month')}>تقرير الشهر</button>
+        </div>
+      </> : (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <h2 id="work-log-analysis-title" className="text-base font-bold text-slate-900">تقرير مخصص لسجل العمل</h2>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
+            <button type="button" className={button + ' bg-white hover:bg-slate-50'} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>
+            <button type="button" className={button + ' bg-white hover:bg-slate-50'} onClick={() => applyReportPeriod('week')}>تقرير الأسبوع</button>
+            <button type="button" className={button + ' bg-white hover:bg-slate-50'} onClick={() => applyReportPeriod('month')}>تقرير الشهر</button>
+          </div>
+        </div>
+      )}
       <form aria-label="تصفية تحليل سجل العمل" className="grid min-w-0 gap-3 sm:grid-cols-2" onSubmit={event => {
         event.preventDefault();
         const params = new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value));
@@ -582,18 +657,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
               value: department.departmentId, label: labelDepartment({ id: department.departmentId, name: department.name }),
             }))]} />
         </div>
-        <label>نموذج الإنجاز<select aria-label="نموذج الإنجاز" className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
+        <label>نموذج الإنجاز<select aria-label="نموذج الإنجاز" className={isClassic ? input : 'min-h-10 w-full rounded-lg border border-slate-300 bg-white ps-3 pe-8 text-slate-900'} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, templateId: event.target.value, fieldId: '' })}>
           <option value="">{reportFilter.departmentId ? 'كل نماذج القسم' : 'اختر القسم أولًا'}</option>
           {(data.reportTemplates ?? []).filter(template => template.departmentId === reportFilter.departmentId).map(template =>
             <option key={template.id} value={template.id}>{template.title}</option>)}
         </select></label>
-        <label>الحقل المخصص<select className={input} value={reportFilter.fieldId} disabled={!reportFilter.templateId}
+        <label>الحقل المخصص<select className={isClassic ? input : 'min-h-10 w-full rounded-lg border border-slate-300 bg-white ps-3 pe-8 text-slate-900'} value={reportFilter.fieldId} disabled={!reportFilter.templateId}
           onChange={event => setReportFilter({ ...reportFilter, fieldId: event.target.value })}>
           <option value="">{reportFilter.templateId ? 'كل حقول النموذج' : 'اختر النموذج أولًا'}</option>
           {reportFields.map(field => <option key={field.id} value={field.id}>{field.label}</option>)}
         </select></label>
-        <label>المحطة<select className={input} value={reportFilter.stationId}
+        <label>المحطة<select className={isClassic ? input : 'min-h-10 w-full rounded-lg border border-slate-300 bg-white ps-3 pe-8 text-slate-900'} value={reportFilter.stationId}
           onChange={event => setReportFilter({ ...reportFilter, stationId: event.target.value })}>
           <option value="">كل المحطات المتاحة</option>
           {(data.reportStations ?? []).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}

@@ -321,7 +321,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="@container/dashboard min-w-0 space-y-4 sm:space-y-5">
-      <header className="flex flex-col justify-between gap-2.5 border-b border-slate-200 pb-3 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
+      <header className="workspace-heading flex flex-col justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
         <div className="min-w-0 space-y-1">
           <h1 className="text-xl font-bold leading-relaxed sm:text-2xl">{greeting}، <bdi>{currentUser.fullName}</bdi></h1>
           {(stationName || departmentName) && <p className="text-sm font-medium text-slate-700">{[stationName, departmentName].filter(Boolean).join(' · ')}</p>}
@@ -333,17 +333,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="min-w-0 space-y-1.5 self-start @2xl/dashboard:self-end">
           <div className="flex flex-wrap items-center gap-2">
-            {primaryAction && <button type="button" onClick={primaryAction.run} aria-describedby={nextActionDetail ? 'dashboard-next-action' : undefined} className="min-h-11 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700">
+            {primaryAction && <button type="button" onClick={primaryAction.run} aria-describedby={nextActionDetail ? 'dashboard-next-action' : undefined} className="min-h-11 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700">
               <primaryAction.Icon className="size-4" aria-hidden="true" />
               {primaryAction.label}
             </button>}
             {canAssignTasks && primaryAction?.label !== 'إسناد مهمة جديدة' && (
-              <button type="button" onClick={onCreateTask ?? (() => onNavigate('tasks'))} className="min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+              <button type="button" onClick={onCreateTask ?? (() => onNavigate('tasks'))} className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50">
                 <CheckSquare className="size-4 text-blue-600" aria-hidden="true" />
                 مهمة جديدة
               </button>
             )}
-            {canRecordWork && <button type="button" onClick={() => onNavigate('/work-log')} className="min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            {canRecordWork && <button type="button" onClick={() => onNavigate('/work-log')} className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50">
               <NotebookPen className="size-4 text-blue-600" aria-hidden="true" />
               تسجيل إنجاز في سجل العمل
             </button>}
@@ -353,7 +353,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </header>
 
       {canOpen('news') && criticalNews.length > 0 && (
-        <section aria-labelledby="dashboard-critical-title" className="rounded-xl border border-red-200 bg-red-50">
+        <section aria-labelledby="dashboard-critical-title" className="rounded-2xl border border-red-200 bg-red-50 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
             <h2 id="dashboard-critical-title" className="flex items-center gap-2 text-sm font-bold text-red-800">
               <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
@@ -379,7 +379,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {canSetup && setup.pending && (
-        <section data-tour="setup-wizard" aria-label="الإعداد السريع" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
+        <section data-tour="setup-wizard" aria-label="الإعداد السريع" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl border border-blue-200 bg-blue-50/90 px-4 py-2.5 shadow-2xs">
           <div className="flex-1 min-w-0">
             <h2 className="text-sm font-bold text-slate-900">أكمل إعداد «مدار» لفريقك</h2>
             <p className="text-xs text-slate-700 mt-0.5 tabular-nums">{setup.done} من {setup.total} خطوات مكتملة</p>
@@ -387,7 +387,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-white @2xl/dashboard:block" aria-hidden="true">
             <div className="h-full bg-blue-600" style={{ width: `${(setup.done / setup.total) * 100}%` }} />
           </div>
-          <button type="button" onClick={() => setupCommand.emit('open')} className="min-h-11 shrink-0 rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-100">
+          <button type="button" onClick={() => setupCommand.emit('open')} className="min-h-11 shrink-0 rounded-xl px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-100">
             {setup.done ? 'متابعة الإعداد' : 'بدء الإعداد السريع'}
           </button>
         </section>

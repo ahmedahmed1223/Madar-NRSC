@@ -15,6 +15,7 @@ import { dataStore } from '../services/dataStore';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 interface WiresViewProps {
   wires: WireItem[];
@@ -48,6 +49,7 @@ function timeAgo(iso: string, now: number): string {
 
 /** Wire desk: agency items pulled by the server from RSS/Atom feeds, turned into drafts by journalists. */
 export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, currentUser, onConvert, onOpenNews, onOpenSettings, onOpenAlerts, focusWireId }) => {
+  const { isClassic } = useUiStyle();
   const can = (p: string) => RbacService.hasPermission(currentUser, p);
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
@@ -248,25 +250,32 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Rss className="w-5 h-5" />
-            المصادر
-          </h1>
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+              <Rss className={isClassic ? 'w-5 h-5' : 'w-5 h-5 text-blue-700'} />
+              المصادر
+            </h1>
+            {!isClassic && status && status.pollMinutes > 0 && (
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-2xs font-semibold text-slate-600 shadow-2xs">
+                تحديث تلقائي كل {countLabel(status.pollMinutes, AR.minute)} · حفظ {countLabel(status.retentionDays, AR.day)}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-1">
             مواد تُجلب آلياً من خلاصات الوكالات والمصادر المعتمدة
             {status && status.pollMinutes > 0 ? ` كل ${status.pollMinutes} دقائق` : ''}
             {status ? `، وتُحفظ ${countLabel(status.retentionDays, { zero: '', one: 'يوماً واحداً', two: 'يومين', few: 'أيام', many: 'يوماً' })}` : ''}، ومعها ما يرصده الديسك يدوياً من القنوات والمنصات. حوّل أي مادة إلى مسودة خبر، أو أرسلها لزميل، أو أضفها إلى تكليف.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {canWrite && (
             <button
               type="button"
               aria-expanded={manualOpen}
               onClick={() => setManualOpen((v) => !v)}
-              className="inline-flex items-center gap-2 min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs whitespace-nowrap"
+              className="inline-flex items-center gap-2 min-h-11 sm:min-h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               رصد يدوي
@@ -276,7 +285,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             <button
               type="button"
               onClick={() => onOpenSettings('sources')}
-              className="inline-flex items-center gap-2 min-h-11 px-4 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold"
+              className={isClassic
+                ? 'inline-flex items-center gap-2 min-h-11 px-4 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold'
+                : 'inline-flex items-center gap-2 min-h-11 sm:min-h-10 px-3.5 border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors whitespace-nowrap'}
             >
               <SettingsIcon className="w-4 h-4" />
               إدارة المصادر والخلاصات
@@ -287,7 +298,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               type="button"
               onClick={handleRefresh}
               disabled={refreshing}
-              className="inline-flex items-center gap-2 min-h-11 px-4 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold disabled:opacity-60"
+              className={isClassic
+                ? 'inline-flex items-center gap-2 min-h-11 px-4 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold disabled:opacity-60'
+                : 'inline-flex items-center gap-2 min-h-11 sm:min-h-10 px-3.5 border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors disabled:opacity-60 whitespace-nowrap'}
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
               {refreshing ? 'جارِ الجلب...' : 'جلب الآن'}
@@ -299,14 +312,14 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
       {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-bold">{error}</div>}
 
       {manualOpen && canWrite && (
-        <form onSubmit={submitManual} aria-label="رصد يدوي" className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <form onSubmit={submitManual} aria-label="رصد يدوي" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3' : 'bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs grid grid-cols-1 sm:grid-cols-2 gap-3'}>
           <p className="sm:col-span-2 text-xs text-slate-700 font-semibold flex items-center gap-1.5">
             <Tv className="w-4 h-4 text-blue-600" />
             ما رأيته على قناة أو منصة: يظهر للديسك مع مواد الوكالات.
           </p>
           <label className="text-xs font-bold text-slate-700">
             القناة أو المنصة
-            <input required maxLength={120} list="manual-source-names" value={manual.sourceName} onChange={(e) => setManual({ ...manual, sourceName: e.target.value })} placeholder="مثال: قناة الجزيرة، حساب وزارة الصحة" className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
+            <input required maxLength={120} list="manual-source-names" value={manual.sourceName} onChange={(e) => setManual({ ...manual, sourceName: e.target.value })} placeholder="مثال: قناة الجزيرة، حساب وزارة الصحة" className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
             <datalist id="manual-source-names">
               {manualSourceNames.map((n) => (
                 <option key={n} value={n} />
@@ -316,7 +329,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs font-bold text-slate-700">
               الوسيلة
-              <select value={manual.medium} onChange={(e) => setManual({ ...manual, medium: e.target.value as NonNullable<WireItem['medium']> })} className="mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white">
+              <select value={manual.medium} onChange={(e) => setManual({ ...manual, medium: e.target.value as NonNullable<WireItem['medium']> })} className={isClassic ? 'mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 ps-3 pe-8 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}>
                 {MONITOR_MEDIA.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
@@ -326,26 +339,26 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             </label>
             <label className="text-xs font-bold text-slate-700">
               الوقت
-              <input type="datetime-local" required value={manual.at} max={toLocalInputValue()} onChange={(e) => setManual({ ...manual, at: e.target.value })} className="mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white" dir="ltr" />
+              <input type="datetime-local" required value={manual.at} max={toLocalInputValue()} onChange={(e) => setManual({ ...manual, at: e.target.value })} className={isClassic ? 'mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-2.5 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} dir="ltr" />
             </label>
           </div>
           <label className="sm:col-span-2 text-xs font-bold text-slate-700">
             ما رُصد (سطر واحد)
-            <input required minLength={3} maxLength={300} value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
+            <input required minLength={3} maxLength={300} value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
           </label>
           <label className="sm:col-span-2 text-xs font-bold text-slate-700">
             التفاصيل والنص (اختياري)
-            <textarea rows={3} maxLength={4000} value={manual.summary} onChange={(e) => setManual({ ...manual, summary: e.target.value })} className="mt-1 w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
+            <textarea rows={3} maxLength={4000} value={manual.summary} onChange={(e) => setManual({ ...manual, summary: e.target.value })} className={isClassic ? 'mt-1 w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} />
           </label>
           <label className="text-xs font-bold text-slate-700">
             الرابط (اختياري)
-            <input type="url" inputMode="url" maxLength={1000} value={manual.link} onChange={(e) => setManual({ ...manual, link: e.target.value })} placeholder="https://" dir="ltr" className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white text-left" />
+            <input type="url" inputMode="url" maxLength={1000} value={manual.link} onChange={(e) => setManual({ ...manual, link: e.target.value })} placeholder="https://" dir="ltr" className={isClassic ? 'mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg text-sm bg-white text-left' : 'mt-1 w-full min-h-11 px-3 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-left'} />
           </label>
           <div className="flex items-end gap-2">
-            <button type="submit" disabled={busy} className="min-h-11 px-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
+            <button type="submit" disabled={busy} className="min-h-11 px-4 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
               <Plus className="w-4 h-4" /> إضافة الرصد
             </button>
-            <button type="button" onClick={() => setManualOpen(false)} className="min-h-11 px-3 rounded-lg text-xs text-slate-600 hover:bg-slate-100">
+            <button type="button" onClick={() => setManualOpen(false)} className="min-h-11 px-3 rounded-xl text-xs text-slate-600 hover:bg-slate-100">
               إلغاء
             </button>
           </div>
@@ -353,10 +366,18 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
       )}
 
       {feedSources.length === 0 ? (
-        <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3">
-          <Rss className="w-8 h-8 text-slate-300 mx-auto" />
-          <p className="text-sm font-bold text-slate-700">{canManageSources ? 'لم تُربط أي خلاصة وكالة بعد' : 'لم تُضف مصادر بعد؛ اطلب من مدير النظام إضافتها'}</p>
-          <p className="text-xs text-slate-500">
+        <div className={isClassic
+          ? 'bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3'
+          : 'bg-white border border-slate-200/90 rounded-2xl p-8 shadow-2xs text-center space-y-3'}>
+          {isClassic ? (
+            <Rss className="w-8 h-8 text-slate-300 mx-auto" />
+          ) : (
+            <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-700">
+              <Rss className="w-6 h-6" aria-hidden="true" />
+            </div>
+          )}
+          <p className="text-sm font-bold text-slate-800">{canManageSources ? 'لم تُربط أي خلاصة وكالة بعد' : 'لم تُضف مصادر بعد؛ اطلب من مدير النظام إضافتها'}</p>
+          <p className="text-xs text-slate-500 max-w-xl mx-auto leading-relaxed">
             {canManageSources
               ? 'أضف رابط خلاصة RSS أو Atom لأحد المصادر من «الإعدادات ← الوكالات والمصادر» ليبدأ الخادم بجلب المصادر.'
               : 'تصل مواد الوكالات هنا تلقائياً حين يربط مدير النظام خلاصاتها.'}
@@ -366,7 +387,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             <button
               type="button"
               onClick={() => onOpenSettings('sources')}
-              className="inline-flex items-center gap-1.5 min-h-11 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold"
+              className="inline-flex items-center gap-1.5 min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
             >
               <SettingsIcon className="w-3.5 h-3.5" />
               ربط خلاصة لمصدر
@@ -380,7 +401,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             {status.feeds.map((f) => {
               const name = sourceById.get(f.sourceId)?.name || f.sourceName;
               const text = `${name}: ${f.ok ? `آخر فحص ${timeAgo(f.checkedAt, now)}` : f.message}`;
-              const chipClass = `inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-2xs font-bold border ${
+              const chipClass = `inline-flex items-center gap-1.5 ${isClassic ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1 rounded-full shadow-2xs'} text-2xs font-bold border ${
                 f.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
               }`;
               const icon = f.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />;
@@ -410,7 +431,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       onClick={() => void renameSource(f.sourceId)}
                       aria-label={`تعديل اسم المصدر ${name}`}
                       title="تعديل اسم المصدر"
-                      className="inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-2 rounded-lg border border-slate-200 bg-white text-2xs font-bold text-slate-600 hover:text-blue-700 hover:bg-slate-50 disabled:opacity-50"
+                      className={`inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-2.5 ${isClassic ? 'rounded-lg border-slate-200' : 'rounded-full border-slate-200/90 shadow-2xs'} border bg-white text-2xs font-bold text-slate-600 hover:text-blue-700 hover:bg-slate-50 disabled:opacity-50`}
                     >
                       <Edit2 className="w-3 h-3" />
                       {renaming === f.sourceId ? 'جارٍ الحفظ...' : 'تعديل'}
@@ -424,9 +445,11 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
       )}
 
       {wires.length > 0 && (
-        <div className="bg-white p-3 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
+        <div className={isClassic
+          ? 'bg-white p-3 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-2'
+          : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center gap-2'}>
+          <div className="relative min-w-0 flex-[1_1_16rem]">
+            <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={query}
@@ -436,7 +459,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               }}
               placeholder="ابحث في عناوين ونصوص المواد..."
               aria-label="بحث في المصادر"
-              className="w-full min-h-11 sm:min-h-0 pr-9 pl-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+              className={isClassic
+                ? 'w-full min-h-11 sm:min-h-0 pr-9 pl-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500'
+                : 'w-full min-h-11 sm:min-h-9 pr-9 pl-3 py-1.5 border border-slate-200 bg-slate-50/70 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}
             />
           </div>
           <select
@@ -446,7 +471,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               setLimit(PAGE);
             }}
             aria-label="تصفية حسب الوكالة"
-            className="min-h-11 sm:min-h-0 px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
+            className={isClassic
+              ? 'min-h-11 sm:min-h-0 px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white'
+              : 'min-h-11 sm:min-h-9 ps-3 pe-8 py-1.5 border border-slate-200 bg-slate-50/70 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}
           >
             <option value="ALL">كل المصادر</option>
             {sourceNames.map(([id, name]) => (
@@ -457,7 +484,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           </select>
           <select aria-label="فترة رصد المصادر" value={period}
             onChange={event => { setPeriod(event.target.value as typeof period); setLimit(PAGE); }}
-            className="min-h-11 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-xs">
+            className={isClassic
+              ? 'min-h-11 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-xs'
+              : 'min-h-11 sm:min-h-9 max-w-full rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-xs font-semibold text-slate-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}>
             <option value="ALL">كل الفترات</option>
             <option value="TODAY">اليوم</option>
             <option value="WEEK">آخر 7 أيام</option>
@@ -469,13 +498,13 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               onClick={() => void renameSource(sourceFilter)}
               aria-label={`تعديل اسم المصدر ${sourceById.get(sourceFilter)?.name || ''}`}
               title="تعديل اسم المصدر المختار"
-              className="inline-flex items-center justify-center gap-1 min-h-11 sm:min-h-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               <Edit2 className="w-3.5 h-3.5" />
               {renaming === sourceFilter ? 'جارٍ الحفظ...' : 'تعديل'}
             </button>
           )}
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="نوع المواد">
+          <div className={isClassic ? 'flex flex-wrap gap-1.5' : 'flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1'} role="group" aria-label="نوع المواد">
             {([
               ['ALL', 'الكل', null],
               ['FLASH', `العاجل (${flashCount})`, Zap],
@@ -493,16 +522,23 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                   setOnly(id);
                   setLimit(PAGE);
                 }}
-                className={`inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold border disabled:opacity-40 ${
-                  only === id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                }`}
+                className={isClassic
+                  ? `inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold border disabled:opacity-40 ${
+                      only === id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`
+                  : `inline-flex items-center gap-1 min-h-11 sm:min-h-8 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors disabled:opacity-40 ${
+                      only === id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white'
+                    }`}
               >
                 {Icon && <Icon className="w-3.5 h-3.5" />}
                 {label}
               </button>
             ))}
             {onOpenAlerts && (
-              <button type="button" onClick={onOpenAlerts} title="تنبيهات العاجل وكلمات المتابعة" aria-label="إعداد تنبيهات المصادر" className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-600">
+              <button type="button" onClick={onOpenAlerts} title="تنبيهات العاجل وكلمات المتابعة" aria-label="إعداد تنبيهات المصادر"
+                className={isClassic
+                  ? 'min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-600'
+                  : 'min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center px-2 rounded-lg text-slate-600 hover:bg-white'}>
                 <BellRing className="w-3.5 h-3.5" />
               </button>
             )}
@@ -514,9 +550,13 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                 setExpandedCluster(null);
                 setLimit(PAGE);
               }}
-              className={`inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold border ${
-                groupSimilar ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-              }`}
+              className={isClassic
+                ? `inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold border ${
+                    groupSimilar ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`
+                : `inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                    groupSimilar ? 'bg-blue-600 text-white border-blue-600 shadow-2xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
             >
               <Layers className="w-3.5 h-3.5" />
               تجميع المتشابهة
@@ -525,7 +565,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="space-y-3">
         {(feedSources.length > 0 || wires.length > 0) && filtered.length === 0 && (
           <p className="text-xs text-slate-500 text-center py-8">
             {wires.length === 0 ? 'لم تصل مواد بعد. ستظهر هنا فور جلبها من الخلاصات.' : only === 'TODO' ? 'تابعت كل المواد المعروضة.' : 'لا توجد مواد تطابق عوامل التصفية.'}
@@ -541,36 +581,35 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               <article
                 key={w.id}
                 id={`wire-${w.id}`}
-                className={`bg-white border rounded-2xl p-4 space-y-2 ${flash ? 'border-red-300 bg-red-50/40' : 'border-slate-200'} ${
-                  focusWireId === w.id ? 'ring-2 ring-blue-500' : ''
-                }`}
+                className={isClassic
+                  ? `bg-white border rounded-2xl p-4 space-y-2 ${flash ? 'border-red-300 bg-red-50/40' : 'border-slate-200'} ${focusWireId === w.id ? 'ring-2 ring-blue-500' : ''}`
+                  : `bg-white border rounded-2xl p-4 sm:p-5 shadow-2xs transition-colors space-y-3 ${flash ? 'border-red-300/90 bg-red-50/30' : 'border-slate-200/90 hover:border-slate-300'} ${focusWireId === w.id ? 'ring-2 ring-blue-500' : ''}`}
               >
                 <div className="flex flex-wrap items-center gap-2 text-2xs text-slate-500">
                   {flash && (
-                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">
+                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-red-600 text-white font-bold">
                       <Zap className="w-3 h-3" /> عاجل
                     </span>
                   )}
                   {w.manual && (
-                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-slate-800 text-white font-bold">
+                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-slate-800 text-white font-bold">
                       <Tv className="w-3 h-3" /> رصد يدوي{w.medium ? ` · ${MONITOR_MEDIA.find((m) => m.id === w.medium)?.label || ''}` : ''}
                     </span>
                   )}
-                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-bold">{sourceById.get(w.sourceId)?.name || w.sourceName}</span>
+                  <span className={isClassic ? 'px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-bold' : 'px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 font-bold'}>{sourceById.get(w.sourceId)?.name || w.sourceName}</span>
                   {w.manual && w.createdByName && <span>رصدها {w.createdByName}</span>}
                   {hits.map((h) => (
-                    <span key={h} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold">
+                    <span key={h} className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold">
                       <Eye className="w-3 h-3" /> {h}
                     </span>
                   ))}
-                  <time dateTime={w.publishedAt}>{timeAgo(w.publishedAt, now)}</time>
                   {w.categories.slice(0, 3).map((c) => (
-                    <span key={c} className="px-1.5 py-0.5 rounded bg-slate-100">
+                    <span key={c} className="px-2 py-0.5 rounded-full bg-slate-100">
                       {c}
                     </span>
                   ))}
                   {!!w.handled?.length && (
-                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-bold" title={w.handled.map((h) => h.userName).join('، ')}>
+                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold" title={w.handled.map((h) => h.userName).join('، ')}>
                       <Check className="w-3 h-3" />
                       {isHandledBy(w, currentUser.id) ? (w.handled.length > 1 ? `تابعتها أنت و${countLabel(w.handled.length - 1, { one: 'زميل', two: 'زميلان', few: 'زملاء', many: 'زميلاً' })}` : 'تابعتها') : `تابعها ${w.handled.map((h) => h.userName).slice(0, 2).join('، ')}`}
                     </span>
@@ -579,30 +618,31 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                     <button
                       type="button"
                       onClick={() => onOpenNews(used.id)}
-                      className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-bold hover:underline"
+                      className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold hover:underline"
                     >
                       حُوّلت إلى خبر
                     </button>
                   )}
+                  <time dateTime={w.publishedAt} className={isClassic ? '' : 'ms-auto font-mono tabular-nums text-2xs text-slate-500'}>{timeAgo(w.publishedAt, now)}</time>
                 </div>
-                <h2 className="text-sm font-bold text-slate-900 leading-relaxed">{w.title}</h2>
+                <h2 className={isClassic ? 'text-sm font-bold text-slate-900 leading-relaxed' : 'text-base font-bold text-slate-900 leading-snug'}>{w.title}</h2>
                 {w.summary ? <div className="space-y-1">
                   <p id={'wire-text-' + w.id} dir="auto" className={`whitespace-pre-line wrap-anywhere text-sm leading-7 text-slate-700 ${isOpen ? '' : 'line-clamp-3'}`}>{w.summary}</p>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                     <button type="button" aria-expanded={isOpen} aria-controls={'wire-text-' + w.id}
-                      className="min-h-11 rounded px-2 font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+                      className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600"
                       onClick={() => setExpanded(isOpen ? null : w.id)}>
                       {isOpen ? 'طي نص المادة' : 'معاينة نص المادة'}
                     </button>
                     {w.feedTextKind && <span>{w.feedTextKind === 'content' ? 'متن من الخلاصة' : 'ملخص من الخلاصة'}{w.feedTextTruncated && ' · مقتطف حتى ٤٠٠٠ حرف'}</span>}
                   </div>
                 </div> : !w.manual && <p className="text-xs text-slate-600">وصل العنوان دون نص من المصدر.</p>}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className={isClassic ? 'flex flex-wrap items-center gap-2 pt-1' : 'flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3'}>
                   {can('news.create') && (
                     <button
                       type="button"
                       onClick={() => onConvert(w)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold"
+                      className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
                     >
                       <FilePlus2 className="w-3.5 h-3.5" />
                       تحرير خبر من المادة
@@ -610,7 +650,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                   )}
                   {canWrite && can('news.view') && (
                     <button type="button" onClick={() => setIdeaWireId(w.id)}
-                      className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50">
+                      className="inline-flex min-h-11 sm:min-h-9 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50">
                       مراجعة فكرة متابعة
                     </button>
                   )}
@@ -625,19 +665,19 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                         await confirm('wires', w.id, done ? 'سُجّلت متابعتك للمادة' : 'أُلغيت علامة المتابعة');
                       })
                     }
-                    className={`inline-flex items-center gap-1 min-h-9 px-3 rounded-lg text-xs font-bold border disabled:opacity-50 ${
-                      isHandledBy(w, currentUser.id) ? 'bg-emerald-700 border-emerald-700 text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    className={`inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 rounded-xl text-xs font-bold border disabled:opacity-50 ${
+                      isHandledBy(w, currentUser.id) ? 'bg-emerald-700 border-emerald-700 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <Check className="w-3.5 h-3.5" />
                     تمت المتابعة
                   </button>
-                  <button type="button" aria-expanded={panel?.wireId === w.id && panel.kind === 'send'} onClick={() => openPanel(w.id, 'send')} className="inline-flex items-center gap-1 min-h-9 px-3 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  <button type="button" aria-expanded={panel?.wireId === w.id && panel.kind === 'send'} onClick={() => openPanel(w.id, 'send')} className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50">
                     <Send className="w-3.5 h-3.5" />
                     إرسال لزميل
                   </button>
                   {canWorkWithCards && (
-                    <button type="button" aria-expanded={panel?.wireId === w.id && panel.kind === 'card'} onClick={() => openPanel(w.id, 'card')} className="inline-flex items-center gap-1 min-h-9 px-3 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <button type="button" aria-expanded={panel?.wireId === w.id && panel.kind === 'card'} onClick={() => openPanel(w.id, 'card')} className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50">
                       <ClipboardList className="w-3.5 h-3.5" />
                       إضافة إلى تكليف
                     </button>
@@ -647,7 +687,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       href={w.link}
                       target="_blank"
                       rel="noopener noreferrer nofollow"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs text-slate-600 hover:text-blue-700 hover:bg-slate-50 rounded-lg"
+                      className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 text-xs text-slate-600 hover:text-blue-700 hover:bg-slate-50 rounded-xl"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       المصدر الأصلي
@@ -665,7 +705,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                           await confirm('wires', w.id, 'حُذفت مادة الرصد');
                         })
                       }
-                      className="inline-flex items-center gap-1 min-h-9 px-2 rounded-lg text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-2.5 rounded-xl text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -677,7 +717,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       aria-label={panel.kind === 'send' ? 'الزميل' : 'التكليف'}
                       value={panelTarget}
                       onChange={(e) => setPanelTarget(e.target.value)}
-                      className="min-h-11 px-2 border border-slate-300 rounded-lg text-xs bg-white sm:w-56"
+                      className={isClassic ? 'min-h-11 px-2 border border-slate-300 rounded-lg text-xs bg-white sm:w-56' : 'min-h-11 ps-3 pe-8 border border-slate-200 rounded-xl text-xs bg-slate-50/70 sm:w-56 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}
                     >
                       <option value="">{panel.kind === 'send' ? 'اختر الزميل…' : openCards.length ? 'اختر التكليف…' : 'لا تكليفات جارية'}</option>
                       {panel.kind === 'send'
@@ -698,9 +738,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       maxLength={500}
                       onChange={(e) => setPanelNote(e.target.value)}
                       placeholder={panel.kind === 'send' ? 'سطر للزميل (اختياري)' : 'لماذا تهم هذا التكليف (اختياري)'}
-                      className="min-h-11 flex-1 px-3 border border-slate-300 rounded-lg text-xs"
+                      className="min-h-11 flex-1 px-3 border border-slate-200 rounded-xl text-xs"
                     />
-                    <button type="button" disabled={!panelTarget || busy} onClick={() => void submitPanel(w)} className="min-h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
+                    <button type="button" disabled={!panelTarget || busy} onClick={() => void submitPanel(w)} className="min-h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
                       {panel.kind === 'send' ? 'إرسال' : 'إضافة'}
                     </button>
                   </div>
@@ -721,14 +761,24 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               ...c.members.slice(1).map((m) => `[${sourceById.get(m.sourceId)?.name || m.sourceName}] ${m.title}${m.summary ? ': ' + m.summary : ''}`),
             ].filter(Boolean).join('\n\n').slice(0, 4000);
             return (
-              <div key={c.key} className="space-y-2 rounded-2xl border border-blue-200 bg-blue-50/40 p-3">
+              <div
+                key={c.key}
+                className={isClassic
+                  ? 'space-y-2 rounded-2xl border border-blue-200 bg-blue-50/40 p-3'
+                  : 'space-y-3 rounded-2xl border border-blue-200/90 bg-blue-50/40 p-3.5 shadow-2xs'}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-bold text-blue-950">
                       تغطية مشتركة من {c.sourcesCount} مصادر · {c.members.length} برقيات
                     </span>
                     {c.agencies.map((agency) => (
-                      <span key={agency} className="rounded-md bg-white px-2 py-0.5 text-2xs font-semibold text-slate-700 border border-slate-200">
+                      <span
+                        key={agency}
+                        className={isClassic
+                          ? 'rounded-md bg-white px-2 py-0.5 text-2xs font-semibold text-slate-700 border border-slate-200'
+                          : 'rounded-full bg-white px-2.5 py-0.5 text-2xs font-semibold text-slate-700 border border-slate-200/90'}
+                      >
                         {agency}
                       </span>
                     ))}
@@ -738,7 +788,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       <button
                         type="button"
                         onClick={() => onConvert({ ...c.primary, summary: combinedSummary })}
-                        className="min-h-9 rounded-lg border border-blue-300 bg-white px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-50"
+                        className={isClassic
+                          ? 'min-h-9 rounded-lg border border-blue-300 bg-white px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-50'
+                          : 'min-h-11 sm:min-h-9 rounded-xl border border-blue-200 bg-white px-3 text-xs font-bold text-blue-800 hover:bg-blue-50 shadow-2xs transition-colors'}
                       >
                         تحرير خبر مجمّع
                       </button>
@@ -747,14 +799,16 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       type="button"
                       aria-expanded={openSiblings}
                       onClick={() => setExpandedCluster(openSiblings ? null : c.key)}
-                      className="min-h-9 rounded-lg px-2 text-xs font-semibold text-blue-800 hover:underline"
+                      className={isClassic
+                        ? 'min-h-9 rounded-lg px-2 text-xs font-semibold text-blue-800 hover:underline'
+                        : 'min-h-11 sm:min-h-9 rounded-xl px-2.5 text-xs font-semibold text-blue-800 hover:underline'}
                     >
                       {openSiblings ? 'إخفاء البرقيات المرتبطة' : `عرض جميع البرقيات (${c.members.length - 1})`}
                     </button>
                   </div>
                 </div>
                 {renderWireArticle(c.primary)}
-                {openSiblings && <div className="space-y-2 ps-4">{c.members.slice(1).map(renderWireArticle)}</div>}
+                {openSiblings && <div className={isClassic ? 'space-y-2 ps-4' : 'space-y-2 ps-2 sm:ps-4'}>{c.members.slice(1).map(renderWireArticle)}</div>}
               </div>
             );
           });
@@ -763,7 +817,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           <button
             type="button"
             onClick={() => setLimit((l) => l + PAGE)}
-            className="w-full py-2 text-xs font-bold text-blue-700 hover:bg-blue-50 rounded-xl"
+            className="w-full py-2.5 text-xs font-bold text-blue-700 hover:bg-blue-50 rounded-xl"
           >
             عرض المزيد ({(groupSimilar ? clusters.length : filtered.length) - limit})
           </button>

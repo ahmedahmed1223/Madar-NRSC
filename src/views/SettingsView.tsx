@@ -23,6 +23,8 @@ import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
+import { UI_STYLES, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { editorialDefaults } from '../shared/editorialDefaults';
 import { stationsOf } from '../shared/stations';
 import { EditorialDefaultsPanel } from '../components/settings/EditorialDefaultsPanel';
@@ -44,6 +46,7 @@ import { StationsSettings } from '../components/settings/StationsSettings';
 import { DepartmentsSettings } from '../components/settings/DepartmentsSettings';
 import { OrgStructureSettings } from '../components/settings/OrgStructureSettings';
 import { ColorPalettePicker } from '../components/settings/ColorPalettePicker';
+import { UiStylePicker } from '../components/settings/UiStylePicker';
 import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
 import { AiServicePreferences, type AiServiceReadiness } from '../components/settings/AiServicePreferences';
@@ -238,6 +241,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [settingsSearch, setSettingsSearch] = useState('');
   const [channelName, setChannelName] = useState(initialSettings.primaryChannelName || '');
   const [colorPalette, setColorPalette] = useState(() => resolveColorPalette(initialSettings.colorPalette));
+  const [uiStyle, setUiStyle] = useState(() => resolveUiStyle(initialSettings.uiStyle));
+  const { preference: deviceUiStyle, organizationStyle, setPreference: setDeviceUiStyle, isClassic } = useUiStyle();
+  const panelCls = isClassic ? settingsPanel : 'min-w-0 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-2xs';
+  const shortcutCls = isClassic ? settingsShortcut : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-blue-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:outline-blue-600';
   const [organizationNameEn, setOrganizationNameEn] = useState(initialSettings.organizationNameEn || '');
   const [appearance, setAppearance] = useState(themePreference());
   const [lessMotion, setLessMotion] = useState(reducedMotion());
@@ -258,30 +265,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return () => { active = false; };
   }, [needsRuntime, runtimeRevision]);
   const [useStationTime, setUseStationTime] = useState(sanitizeDateSettings(initialSettings.dateTime).timeBasis === 'station');
-  const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, defaultTimezone: timezone, ...defaults, editorialByStation: overrides, timeBasis: useStationTime };
+  const values = { organizationName: stationName, organizationNameEn, primaryChannelName: channelName, colorPalette, uiStyle, defaultTimezone: timezone, ...defaults, editorialByStation: overrides, timeBasis: useStationTime };
   const [baseline, setBaseline] = useState(values);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
   const restoreGeneral = (saved: typeof values) => {
     setStationName(saved.organizationName); setOrganizationNameEn(saved.organizationNameEn);
     setChannelName(saved.primaryChannelName); setTimezone(saved.defaultTimezone);
     setColorPalette(resolveColorPalette(saved.colorPalette ?? apiService.getSettings().colorPalette));
+    setUiStyle(resolveUiStyle(saved.uiStyle ?? apiService.getSettings().uiStyle));
     setDefaults(editorialDefaults({ ...baseline, ...saved }));
     setOverrides(canonicalOverrides(saved.editorialByStation ?? baseline.editorialByStation, stations));
     setUseStationTime(saved.timeBasis);
   };
   const draft = useFormDraft(`settings:${apiService.getCurrentUser().id}`, true, { ...values, origin: baseline },
     saved => restoreGeneral(recoveredGeneralSettings(saved, baseline, stations)),
-    ['origin', 'colorPalette', 'editorialByStation', 'editorAssistantEnabled']);
+    ['origin', 'colorPalette', 'uiStyle', 'editorialByStation', 'editorAssistantEnabled']);
   const localChanges = stationChanges(baseline.editorialByStation, overrides, stations);
   const review: SettingChange[] = [];
   const identityFields = {
     organizationName: 'اسم المؤسسة', organizationNameEn: 'اسم المؤسسة بالإنجليزية',
     primaryChannelName: 'اسم قناة البث', defaultTimezone: 'المنطقة الزمنية',
-    timeBasis: 'توقيت الزملاء', colorPalette: 'لوحة الألوان',
+    timeBasis: 'توقيت الزملاء', colorPalette: 'لوحة الألوان', uiStyle: 'نمط الواجهة',
   };
   for (const key of Object.keys(identityFields) as (keyof typeof identityFields)[]) {
     if (baseline[key] === values[key]) continue;
     const display = (data: typeof values) => key === 'colorPalette' ? COLOR_PALETTES[data[key]].label
+      : key === 'uiStyle' ? UI_STYLES[data[key]].label
       : key === 'timeBasis' ? data[key] ? 'توقيت المحطة' : 'توقيت الجهاز' : String(data[key]);
     review.push({ key, label: identityFields[key], before: display(baseline), after: display(values),
       revert: () => restoreGeneral({ ...values, [key]: baseline[key] }) });
@@ -687,22 +696,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const systemShortcuts = section === 'system' && RbacService.hasPermission(currentSettingsUser, 'system.settings') ? (
+    <>
+      <button type="button" className={shortcutCls} onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
+      {canManageAi && <button type="button" className={shortcutCls} onClick={() => void chooseSection('ai')}>إدارة الذكاء الاصطناعي</button>}
+    </>
+  ) : null;
+
   return (
-    <div className="@container/settings min-w-0 space-y-3 pb-4">
-      <header className="workspace-heading items-center">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">
-            <Settings className="size-5" aria-hidden="true" />
-            الإعدادات
-          </h1>
-          <p className="mt-1 text-xs leading-5 text-slate-600 sm:text-sm">
-            {workLogOnly ? 'إعدادات نماذج العمل للأقسام التي تديرها.' : 'إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.'}
-          </p>
-        </div>
+    <div className={`@container/settings min-w-0 pb-4 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
+      <header className={isClassic
+        ? 'workspace-heading items-center'
+        : 'workspace-heading items-center rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5'}>
+        {isClassic ? (
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-slate-900">
+              <Settings className="size-5" aria-hidden="true" />
+              الإعدادات
+            </h1>
+            <p className="mt-1 text-xs leading-5 text-slate-600 sm:text-sm">
+              {workLogOnly ? 'إعدادات نماذج العمل للأقسام التي تديرها.' : 'إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.'}
+            </p>
+          </div>
+        ) : (
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-blue-50 text-blue-700" aria-hidden="true">
+              <Settings className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="no-strap text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">الإعدادات</h1>
+              <p className="mt-1 text-xs leading-5 text-slate-600 sm:text-sm">
+                {workLogOnly ? 'إعدادات نماذج العمل للأقسام التي تديرها.' : 'إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.'}
+              </p>
+            </div>
+          </div>
+        )}
         {sectionTabs && <div className="min-w-0 w-full @3xl/settings:w-auto">{sectionTabs}</div>}
       </header>
 
-      <div className="grid min-w-0 items-start gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]">
+      <div className={`grid min-w-0 items-start ${isClassic ? 'gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]' : 'gap-4 @3xl/settings:grid-cols-[minmax(14rem,0.32fr)_minmax(0,1fr)]'}`}>
       <SettingsNav
         section={section}
         onChange={async (next, focusContent) => {
@@ -721,46 +753,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onQuery={setSettingsSearch}
       />
       <SettingsFormGuardContext.Provider value={stagedForms}>
-      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] space-y-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className={`min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>تم حفظ إعدادات النظام وتطبيقها بنجاح على غرفة الأخبار ولوحة التحكم.</span>
         </div>
       )}
-      <SettingsSectionOverview section={section} omit={[
-        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types', 'messages'] : []),
-        ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
-        ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
-        ...(runtimeError || !runtime ? ['ai-connection'] : []),
-        ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local'] : []),
-      ]} />
-      {section === 'preferences' && <section className={settingsPanel} aria-labelledby="settings-preferences-title">
+      <SettingsSectionOverview
+        section={section}
+        actions={!isClassic ? systemShortcuts : undefined}
+        omit={[
+          ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types', 'messages'] : []),
+          ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
+          ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
+          ...(runtimeError || !runtime ? ['ai-connection'] : []),
+          ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local'] : []),
+        ]}
+      />
+      {section === 'preferences' && <section className={panelCls} aria-labelledby="settings-preferences-title">
         <div>
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>
           <p className="text-xs text-slate-600 mt-0.5">تُطبّق هذه التفضيلات فورًا وتُحفظ في هذا المتصفح فقط.</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 max-w-2xl">
-          <div><label htmlFor="settings-appearance" className="block text-sm font-bold text-slate-700 mb-1">المظهر</label><select id="settings-appearance" value={appearance} onChange={e => { const value = e.target.value as typeof appearance; setAppearance(value); setThemePreference(value); }} className="block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900"><option value="system">حسب الجهاز</option><option value="light">نهاري</option><option value="dark">ليلي</option></select></div>
-          <div><label htmlFor="settings-text-scale" className="block text-sm font-bold text-slate-700 mb-1">حجم الخط</label><select id="settings-text-scale" aria-describedby="settings-text-scale-hint" value={textSize} onChange={e => { const value = e.target.value as TextScale; setTextSize(value); setTextScale(value); }} className="block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900">{TEXT_SCALES.map(option => <option key={option.id} value={option.id}>{option.name}: {option.hint}</option>)}</select><p id="settings-text-scale-hint" className="text-xs text-slate-600 mt-1">يكبّر النص والأزرار والمسافات معاً.</p></div>
+        <div className="grid gap-4 sm:grid-cols-3 max-w-3xl">
+          <div><label htmlFor="settings-appearance" className="block text-sm font-bold text-slate-700 mb-1">المظهر</label><select id="settings-appearance" value={appearance} onChange={e => { const value = e.target.value as typeof appearance; setAppearance(value); setThemePreference(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}><option value="system">حسب الجهاز</option><option value="light">نهاري</option><option value="dark">ليلي</option></select></div>
+          <div>
+            <label htmlFor="settings-ui-style" className="block text-sm font-bold text-slate-700 mb-1">نمط الواجهة</label>
+            <select
+              id="settings-ui-style"
+              aria-describedby="settings-ui-style-hint"
+              value={deviceUiStyle}
+              onChange={e => setDeviceUiStyle(e.target.value as UiStylePreference)}
+              className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}
+            >
+              <option value="organization">حسب إعداد المؤسسة ({UI_STYLES[organizationStyle].shortLabel})</option>
+              <option value="modern">الواجهة الحديثة (التصميم الجديد)</option>
+              <option value="classic">الواجهة الكلاسيكية (الأصلية)</option>
+            </select>
+            <p id="settings-ui-style-hint" className="text-xs text-slate-600 mt-1">تبديل فوري بين التصميم الجديد والواجهة الكلاسيكية الأصلية.</p>
+          </div>
+          <div><label htmlFor="settings-text-scale" className="block text-sm font-bold text-slate-700 mb-1">حجم الخط</label><select id="settings-text-scale" aria-describedby="settings-text-scale-hint" value={textSize} onChange={e => { const value = e.target.value as TextScale; setTextSize(value); setTextScale(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}>{TEXT_SCALES.map(option => <option key={option.id} value={option.id}>{option.name}: {option.hint}</option>)}</select><p id="settings-text-scale-hint" className="text-xs text-slate-600 mt-1">يكبّر النص والأزرار والمسافات معاً.</p></div>
         </div>
         <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700"><input type="checkbox" checked={lessMotion} onChange={e => { setLessMotion(e.target.checked); setReducedMotion(e.target.checked); }} />تقليل الحركة</label>
       </section>}
-      {section === 'system' && RbacService.hasPermission(currentSettingsUser, 'system.settings') && (
+      {isClassic && systemShortcuts && (
         <div className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">
-          <button type="button" className={settingsShortcut} onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
-          {canManageAi && <button type="button" className={settingsShortcut} onClick={() => void chooseSection('ai')}>إدارة الذكاء الاصطناعي</button>}
+          {systemShortcuts}
         </div>
       )}
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
-      {section === 'system' && <SettingsPanelTarget id="security"><section className={settingsPanel} aria-labelledby="settings-system-title">
+      {section === 'system' && <SettingsPanelTarget id="security"><section className={panelCls} aria-labelledby="settings-system-title">
         <div>
           <h2 id="settings-system-title" className="text-base font-bold text-slate-900">حالة الأمان والخادم</h2>
           <p className="text-xs text-slate-600 mt-0.5">يعرض هذا القسم القيم التي يضبطها الخادم عند التشغيل.</p>
         </div>
-        {runtimeError ? <p role="alert" className="text-sm font-bold text-rose-700">{runtimeError}</p> : !runtime ? <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة...</p> : <dl className="grid grid-cols-1 @4xl/settings:grid-cols-2 gap-x-6 text-sm">
+        {runtimeError ? <p role="alert" className="text-sm font-bold text-rose-700">{runtimeError}</p> : !runtime ? <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة...</p> : <dl className={isClassic ? 'grid grid-cols-1 @4xl/settings:grid-cols-2 gap-x-6 text-sm' : 'grid grid-cols-1 sm:grid-cols-2 @5xl/settings:grid-cols-3 gap-2.5 text-sm'}>
           {([
             ['الإصدار', runtime.version, false],
             ['قاعدة البيانات', runtime.databaseHealthy ? 'سليمة' : 'تحتاج مراجعة', !runtime.databaseHealthy],
@@ -771,7 +821,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['وجهة النسخ الخارجية', runtime.externalBackup ? 'معدة' : 'غير معدة', false],
             ['الوجهة السحابية', runtime.cloudBackup ? 'معدة' : 'غير معدة', false],
             ['كوكي الاتصال الآمن', runtime.secureCookie ? 'مفعلة' : 'غير مفعلة', !runtime.secureCookie],
-          ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-end">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
+          ] as [string, unknown, boolean][]).map(([key, value, attention]) => (
+            <div key={key} className={isClassic
+              ? 'flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5'
+              : 'flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5'}>
+              <dt className={isClassic ? 'text-slate-600' : 'text-xs font-medium text-slate-600'}>{key}</dt>
+              <dd className={isClassic
+                ? 'font-semibold break-words tabular-nums text-end'
+                : 'flex flex-wrap items-center justify-end gap-1.5 font-semibold break-words tabular-nums text-end text-slate-900'}>
+                <span dir={typeof value === 'number' || key === 'الإصدار' ? 'ltr' : undefined}>{String(value)}</span>
+                {attention && <span className={`${isClassic ? 'ms-2 ' : ''}inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-2xs font-bold text-amber-900`}>يحتاج ضبطاً</span>}
+              </dd>
+            </div>
+          ))}
         </dl>}
       </section></SettingsPanelTarget>}
       {section === 'ai' && canManageAi && <>
@@ -812,9 +874,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 
       {(section === 'station' || section === 'editorial') && (
-        <div className={`grid grid-cols-1 gap-3 ${section === 'station' ? '@6xl/settings:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}`}>
+        <div className={`grid grid-cols-1 ${isClassic ? 'gap-3' : 'gap-4'} ${section === 'station' ? '@6xl/settings:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}`}>
         {/* General Station Config */}
-        <div id="settings-panel-identity" tabIndex={-1} className={settingsPanel}>
+        <div id="settings-panel-identity" tabIndex={-1} className={panelCls}>
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             {section === 'station' ? <Tv className="w-4 h-4 text-blue-600" aria-hidden="true" /> : <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />}
             <span>{section === 'station' ? 'بيانات المؤسسة والبث' : 'الافتراضات التحريرية'}</span>
@@ -844,6 +906,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p id="station-time-basis" role="status" className="text-xs text-slate-600">{useStationTime ? `تُعرض الأوقات وتُدخل بتوقيت ${timezone} على كل الأجهزة.` : 'يعمل كل زميل بتوقيت جهازه؛ لا تُطبق المنطقة المختارة على حقول المواعيد حتى تفعيل هذا الخيار.'}</p>
             </div>
             <ColorPalettePicker value={colorPalette} onChange={setColorPalette} />
+            <UiStylePicker value={uiStyle} onChange={setUiStyle} />
             </>}
 
             {section === 'editorial' && <EditorialDefaultsPanel stations={stations} defaults={defaults} baseline={baseline}
@@ -856,7 +919,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </SettingsChangeReview>
             {generalError && <p id="settings-error" role="alert" className="text-rose-700 font-bold">{generalError}</p>}
             <FormSaveBar className="workspace-actions max-sm:pe-10 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs" draft={draft} saving={saving} status={isSaved ? 'حُفظت الإعدادات على الخادم' : undefined}>
-              <button type="submit" disabled={saving || !dirty} className="flex min-h-11 items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-colors disabled:opacity-50">
+              <button type="submit" disabled={saving || !dirty} className={isClassic
+                ? 'flex min-h-11 items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-colors disabled:opacity-50'
+                : 'flex min-h-11 items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-2xs transition-colors disabled:opacity-50'}>
                 <Save className="w-4 h-4" aria-hidden="true" />
                 <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الإعدادات العامة'}</span>
               </button>
@@ -866,23 +931,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* Team summary: the full directory lives in «المستخدمون والصلاحيات». */}
-        {section === 'station' && <div id="settings-panel-directory" tabIndex={-1} className={settingsPanel + " @container self-start"}>
+        {section === 'station' && <div id="settings-panel-directory" tabIndex={-1} className={panelCls + " @container self-start"}>
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             <Users className="w-4 h-4 text-blue-600" aria-hidden="true" />
             <span>الفريق والصلاحيات</span>
           </h2>
           <div className="grid grid-cols-1 @[24rem]:grid-cols-3 gap-2 text-center">
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <p className="text-lg font-bold text-slate-800">{users.filter((u) => u.isActive !== false).length}</p>
-              <p className="text-2xs text-slate-500">حساب نشط</p>
+            <div className={isClassic ? 'p-3 rounded-xl bg-slate-50 border border-slate-200' : 'p-3 rounded-xl bg-slate-50/80 border border-slate-200/80'}>
+              <p className="text-lg font-extrabold text-slate-900 tabular-nums">{users.filter((u) => u.isActive !== false).length}</p>
+              <p className="text-2xs font-medium text-slate-600">حساب نشط</p>
             </div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <p className="text-lg font-bold text-slate-800">{users.filter((u) => u.isActive === false).length}</p>
-              <p className="text-2xs text-slate-500">موقوف</p>
+            <div className={isClassic ? 'p-3 rounded-xl bg-slate-50 border border-slate-200' : 'p-3 rounded-xl bg-slate-50/80 border border-slate-200/80'}>
+              <p className="text-lg font-extrabold text-slate-900 tabular-nums">{users.filter((u) => u.isActive === false).length}</p>
+              <p className="text-2xs font-medium text-slate-600">موقوف</p>
             </div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <p className="text-lg font-bold text-slate-800">{users.filter((u) => u.twoFactorEnabled).length}</p>
-              <p className="text-2xs text-slate-500">بالتحقق بخطوتين</p>
+            <div className={isClassic ? 'p-3 rounded-xl bg-slate-50 border border-slate-200' : 'p-3 rounded-xl bg-slate-50/80 border border-slate-200/80'}>
+              <p className="text-lg font-extrabold text-slate-900 tabular-nums">{users.filter((u) => u.twoFactorEnabled).length}</p>
+              <p className="text-2xs font-medium text-slate-600">بالتحقق بخطوتين</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -891,8 +956,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ))}
           </div>
           {onOpenUsers && (
-            <button type="button" onClick={onOpenUsers} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-bold text-slate-700">
-              <Users className="w-3.5 h-3.5" /> إدارة المستخدمين والأدوار
+            <button type="button" onClick={onOpenUsers} className={isClassic
+              ? 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-bold text-slate-700'
+              : 'inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 bg-white shadow-2xs hover:border-blue-300 hover:bg-blue-50/60 text-xs font-bold text-slate-800 transition-colors'}>
+              <Users className="w-3.5 h-3.5" aria-hidden="true" /> إدارة المستخدمين والأدوار
             </button>
           )}
         </div>}
@@ -920,7 +987,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'monitor' && <SystemMonitor />}
       {section === 'storage' && <StorageSettings />}
       {section === 'categories' && (
-      <div className={settingsPanel}>
+      <div className={panelCls}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl">
@@ -1333,7 +1400,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'sources' && (
         <div className="max-w-4xl">
         {/* News Sources Manager */}
-        <div className={settingsPanel}>
+        <div className={panelCls}>
           <div className="border-b border-slate-100 pb-2">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-600" aria-hidden="true" />
@@ -1496,7 +1563,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {section === 'datetime' && (
-        <section className={settingsPanel}>
+        <section className={panelCls}>
           <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2 flex items-center gap-2">
             <CalendarClock className="w-4 h-4 text-blue-600" />
             <span>التاريخ والوقت للمحطة</span>

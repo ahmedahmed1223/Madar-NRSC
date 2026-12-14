@@ -233,15 +233,15 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
 
   return (
     <div className="min-w-0 space-y-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="workspace-heading flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1>ملاحظاتي</h1>
-          <p className="mt-2 text-sm text-slate-600">مساحتك الخاصة للملاحظات وقوائم التحقق. افتح المثبّتة من زر «ملاحظاتي» أثناء التنقّل.</p>
+          <p className="mt-1 text-xs text-slate-600">مساحتك الخاصة للملاحظات وقوائم التحقق. افتح المثبّتة من زر «ملاحظاتي» أثناء التنقّل.</p>
         </div>
         <button type="button" onClick={() => void begin()} disabled={!draftReady || busy} className={notePrimary}><Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة</button>
       </header>
 
-      {!draft && recoverableDraft && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+      {!draft && recoverableDraft && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-2xs">
         <p className="min-w-0 text-sm text-amber-900 [overflow-wrap:anywhere]">{recoverableDraft.title || 'مسودة ملاحظة بدون عنوان'}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={noteSecondary} onClick={() => { setFeedback(null); setDraft(recoverableDraft); }}>متابعة المسودة</button>
@@ -251,33 +251,33 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
         </div>
       </div>}
 
-      <div className="space-y-3">
-        <div role="group" aria-label="عرض حالة الملاحظات" className="flex flex-wrap gap-1 border-b border-slate-200">
+      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+        <div role="group" aria-label="عرض حالة الملاحظات" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
           {([
             { id: 'active', label: 'الحالية', count: active },
             { id: 'archived', label: 'الأرشيف', count: records.length - active },
           ] as const).map(tab => (
             <button key={tab.id} type="button" aria-pressed={section === tab.id} onClick={() => setSection(tab.id)}
-              className={`inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-semibold ${section === tab.id ? 'border-blue-600 text-blue-800' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
-              {tab.label} <span className="tabular-nums text-xs text-slate-600">{tab.count}</span>
+              className={`inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors ${section === tab.id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}>
+              {tab.label} <span className={`min-w-5 px-1.5 py-px rounded-full text-2xs tabular-nums text-center ${section === tab.id ? 'bg-black/20 text-white' : 'bg-slate-200/80 text-slate-700'}`}>{tab.count}</span>
             </button>
           ))}
         </div>
         {records.length > 0 && <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[12rem] flex-1 sm:max-w-md">
-            <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-600" aria-hidden="true" />
+            <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-500" aria-hidden="true" />
             <input ref={search} type="search" aria-label="بحث في ملاحظاتي" value={query} onChange={event => setQuery(event.target.value)}
               className={`${noteInput} min-h-11 ps-9`} placeholder="ابحث بالعنوان أو النص أو الوسم" />
           </div>
-          {labels.length > 0 && <label className="text-xs font-semibold">الوسم
+          {labels.length > 0 && <label className="text-xs font-semibold text-slate-700">الوسم
             <select className={noteInput} value={labelFilter} onChange={event => setLabelFilter(event.target.value)}>
               <option value="">كل الوسوم</option>{labels.map(tag => <option key={tag}>{tag}</option>)}
             </select></label>}
-          <label className="text-xs font-semibold">ترتيب الملاحظات
+          <label className="text-xs font-semibold text-slate-700">ترتيب الملاحظات
             <select className={noteInput} value={sort} onChange={event => setSort(event.target.value)}>
               <option value="recent">آخر تعديل</option><option value="oldest">الأقدم تعديلًا</option><option value="title">العنوان</option>
             </select></label>
-          {section === 'active' && <label className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700">
+          {section === 'active' && <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
             <input type="checkbox" checked={pinnedOnly} onChange={event => setPinnedOnly(event.target.checked)} className="size-4 accent-blue-700" />
             المثبتة فقط
           </label>}
@@ -286,15 +286,15 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
 
       {!draft && status}
       {!draft && draftStorage === 'error' && <p role="alert" className="text-sm text-rose-800">تعذّر الوصول إلى المسودة المحلية على هذا الجهاز.</p>}
-      {notes.length ? <ul aria-label={section === 'archived' ? 'الملاحظات المؤرشفة' : 'قائمة الملاحظات'} className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+      {notes.length ? <ul aria-label={section === 'archived' ? 'الملاحظات المؤرشفة' : 'قائمة الملاحظات'} className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
         {notes.map(note => {
           const waiting = pending(note.id);
           const controls = busy || waiting;
           const checks = note.checklist?.length ?? 0;
           const done = note.checklist?.filter(item => item.checked).length ?? 0;
-          return <li key={note.id} className="flex min-w-0 flex-col gap-2 px-3 py-2 sm:flex-row sm:items-start sm:gap-3 sm:px-4">
+          return <li key={note.id} className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-start sm:gap-3 sm:px-4">
             <div className="min-w-0 flex-1">
-              <button type="button" onClick={() => void begin(note)} disabled={!draftReady || busy} className="flex min-h-11 max-w-full items-center gap-2 text-start text-sm font-bold text-blue-800 hover:underline">
+              <button type="button" onClick={() => void begin(note)} disabled={!draftReady || busy} className="flex min-h-11 max-w-full items-center gap-2 text-start text-sm font-bold text-slate-900 hover:text-blue-700">
                 {note.pinned && <Pin className="size-4 shrink-0" aria-hidden="true" />}
                 <span dir="auto" className="[overflow-wrap:anywhere]">{note.title}</span>
               </button>

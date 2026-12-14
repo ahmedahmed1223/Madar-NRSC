@@ -44,6 +44,7 @@ import { RbacService } from '../services/rbacService';
 import { dataStore } from '../services/dataStore';
 import { transitionDenial, isBreakingLive, isQualityPassed, activeReviewClaim } from '../shared/newsWorkflow';
 import { isLockActive, EditLock } from '../shared/collections';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 interface NewsListViewProps {
   trashLink?: React.ReactNode;
@@ -100,6 +101,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   onReviewNews: openReview,
   initialTab = 'ALL',
 }) => {
+  const { isClassic } = useUiStyle();
   useLiveData(['bulletins', 'bulletinStories', 'episodes', 'settings'], 60_000);
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
   const [selectedSavedView, setSelectedSavedView] = useState('');
@@ -435,37 +437,68 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
 
   return (
-    <div className="space-y-2 sm:space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       {/* Top Header */}
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="workspace-heading flex min-w-0 flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
-            {initialTab === 'BREAKING' ? 'العاجل' : 'الأخبار'}
-          </h1>
-          <p className="mt-1 hidden text-sm text-slate-700 sm:block">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              {initialTab === 'BREAKING' ? 'العاجل' : 'الأخبار'}
+            </h1>
+            {!isClassic && (
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-700 shadow-2xs">
+                {initialTab === 'BREAKING' ? newsList.filter((n) => isBreakingLive(n)).length : newsList.length}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 hidden text-xs text-slate-600 sm:block">
             {initialTab === 'BREAKING'
               ? 'الأخبار العاجلة المفعّلة على شريط البث، وما يُحضَّر منها'
               : 'إدارة وصياغة وتدقيق المواد الصحفية وسير عمل الاعتماد والنشر'}
           </p>
         </div>
 
-        <div className="workspace-actions order-last flex min-w-0 basis-full gap-2 empty:hidden sm:order-none sm:basis-auto">
-          {initialTab !== 'BREAKING' && RbacService.canOpenScreen(currentUser, 'news-preparation') && (
-            <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-blue-700 hover:bg-slate-50 sm:flex-none sm:px-3 sm:text-sm">
-              <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للأخبار
-            </button>
-          )}
-          {can('news.create') && <button
-            type="button"
-            data-tour="news-create"
-            onClick={onCreateNews}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 text-xs font-bold text-white hover:bg-blue-700 sm:flex-none sm:px-3 sm:text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            إنشاء خبر جديد
-          </button>}
-        </div>
-        {trashLink}
+        {isClassic ? (
+          <>
+            <div className="workspace-actions order-last flex min-w-0 basis-full gap-2 empty:hidden sm:order-none sm:basis-auto">
+              {initialTab !== 'BREAKING' && RbacService.canOpenScreen(currentUser, 'news-preparation') && (
+                <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50 sm:flex-none sm:px-3.5">
+                  <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للأخبار
+                </button>
+              )}
+              {can('news.create') && <button
+                type="button"
+                data-tour="news-create"
+                onClick={onCreateNews}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700 sm:flex-none sm:px-4"
+              >
+                <Plus className="w-4 h-4" />
+                إنشاء خبر جديد
+              </button>}
+            </div>
+            {trashLink}
+          </>
+        ) : (
+          <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-2 empty:hidden sm:order-none sm:basis-auto">
+            {trashLink}
+            <div className="workspace-actions flex min-w-0 flex-1 flex-wrap gap-2 empty:hidden sm:flex-none">
+              {initialTab !== 'BREAKING' && RbacService.canOpenScreen(currentUser, 'news-preparation') && (
+                <button type="button" onClick={() => navigateTo.emit('/news-preparation')} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50 sm:flex-none sm:px-3.5 whitespace-nowrap">
+                  <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للأخبار
+                </button>
+              )}
+              {can('news.create') && <button
+                type="button"
+                data-tour="news-create"
+                onClick={onCreateNews}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700 sm:flex-none sm:px-4 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                إنشاء خبر جديد
+              </button>}
+            </div>
+          </div>
+        )}
       </div>
 
       <NewsArchiveModal
@@ -478,7 +511,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         }}
       />
       {archiveNotice && (
-        <div role="status" className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex justify-between">
+        <div role="status" className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex justify-between shadow-2xs">
           <span>{archiveNotice}</span>
           <button type="button" onClick={() => setArchiveNotice(null)} aria-label="إغلاق">×</button>
         </div>
@@ -504,7 +537,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
 
       {/* Filter Toolbar */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-y border-slate-200 py-2 sm:gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs sm:gap-2.5">
         {/* Search */}
         <div
           ref={searchBoxRef}
@@ -530,7 +563,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 }
               }}
               placeholder="بحث بالعنوان، الملخص، أو اسم المحرر..."
-              className="min-h-11 w-full ps-9 pe-12 py-2 sm:pointer-fine:min-h-9 sm:pointer-fine:py-1.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden"
+              className="min-h-11 w-full ps-9 pe-12 py-2 sm:pointer-fine:min-h-9 sm:pointer-fine:py-1.5 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden"
             />
             <span id="news-search-help" className="sr-only">اكتب كلمات البحث؛ ضع العبارة بين علامتي تنصيص للبحث عنها كما هي، وضع «-» قبل كلمة لاستبعادها. السهم للأسفل يفتح الاقتراحات.</span>
             {searchQuery && (
@@ -653,7 +686,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </section>
       )}
       {!reviewMode && selectedIds.length > 0 && (
-        <div role="group" aria-label="تحديد الأخبار" className="workspace-actions sticky top-[var(--workspace-toolbar-height)] z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 sm:static">
+        <div role="group" aria-label="تحديد الأخبار" className={isClassic
+          ? 'workspace-actions sticky top-[var(--workspace-toolbar-height)] z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 sm:static'
+          : 'workspace-actions sticky top-[var(--workspace-toolbar-height)] z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl border border-blue-200/80 bg-blue-50/60 px-3.5 py-2 text-xs text-slate-900 shadow-2xs sm:static'}>
             {filteredNews.length > pagedNews.length && <button type="button" disabled={bulkSubmitting}
               className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
               onClick={() => setSelectedIds(filteredNews.map(item => item.id))}>
@@ -673,7 +708,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   void runBulkAction('APPROVE');
                 }}
                 disabled={bulkSubmitting}
-                className="min-h-11 px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-lg font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl font-semibold disabled:opacity-50"
               >
                 اعتماد المحدد
               </button>
@@ -685,7 +720,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   void runBulkAction('PUBLISH');
                 }}
                 disabled={bulkSubmitting}
-                className="min-h-11 px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded-lg font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded-xl font-semibold disabled:opacity-50"
               >
                 نشر المحدد
               </button>
@@ -696,7 +731,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 void runBulkAction('ARCHIVE');
               }}
               disabled={bulkSubmitting}
-              className="min-h-11 px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded-lg font-semibold disabled:opacity-50"
+              className="min-h-11 px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded-xl font-semibold disabled:opacity-50"
             >
               أرشفة المحدد
             </button>
@@ -707,7 +742,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   void runBulkAction('DELETE');
                 }}
                 disabled={bulkSubmitting}
-                className="min-h-11 px-3 py-1.5 bg-red-600 text-white hover:bg-red-700 rounded-lg font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 py-1.5 bg-red-600 text-white hover:bg-red-700 rounded-xl font-semibold disabled:opacity-50"
               >
                 حذف المحدد
               </button>
@@ -718,7 +753,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
       {/* News Table */}
       <div className={splitPreview ? 'grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,32%)]' : undefined}>
-      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className={isClassic
+        ? 'min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white'
+        : 'min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs'}>
         {reviewMode ? (
           <section aria-label="طابور مراجعة الأخبار" className="p-3 sm:p-4 space-y-1">
             <h2 className="text-sm font-bold text-slate-800">طابور المراجعة: {countLabel(reviewQueue.length, { ...AR.news, zero: 'لا أخبار' })}</h2>

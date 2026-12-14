@@ -17,11 +17,11 @@ export function ChatInboxFilters({ value, unread, archived, onChange }: {
     { id: 'dm', name: 'مباشرة', icon: MessageCircle }, { id: 'group', name: 'المجموعات', icon: Users },
     { id: 'channel', name: 'القنوات', icon: Hash }, { id: 'archived', name: 'المؤرشفة', icon: Archive, count: archived },
   ];
-  return <div role="group" aria-label="تصفية المحادثات" className="flex gap-1 overflow-x-auto overscroll-x-contain pb-1">
+  return <div role="group" aria-label="تصفية المحادثات" className="flex flex-wrap gap-1 pt-0.5">
     {filters.map(({ icon: Icon, ...filter }) => <button key={filter.id} type="button" aria-pressed={value === filter.id}
       onClick={() => onChange(filter.id)}
-      className={'inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
-      <Icon size={15} aria-hidden="true" className="shrink-0" />
+      className={'inline-flex min-h-11 sm:min-h-8 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-600 bg-blue-600 text-white shadow-2xs' : 'border-slate-200/90 bg-slate-50/70 text-slate-700 hover:bg-slate-100')}>
+      <Icon size={14} aria-hidden="true" className="shrink-0" />
       <span>{filter.name}{filter.count ? <span className="ms-1 text-3xs tabular-nums">({filter.count > 99 ? '99+' : filter.count})</span> : null}</span>
     </button>)}
   </div>;

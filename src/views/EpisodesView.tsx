@@ -21,6 +21,7 @@ import { studioConflictsFor } from '../shared/schedule';
 import { bulletinSlotsAround } from '../components/episodes/airSlots';
 import { arabicDate, localDateString } from '../shared/dates';
 import { RbacService } from '../services/rbacService';
+import { useUiStyle } from '../hooks/useUiStyle';
 import React, { useEffect, useState } from 'react';
 import { Plus, Search, ChevronLeft, ListOrdered, Users, Trash2, X, Edit2, Pin, Sparkles } from 'lucide-react';
 import { Episode, Program, User } from '../types';
@@ -57,6 +58,7 @@ interface EpisodesViewProps {
   filterProgramId?: string | null;
   onFilterProgramChange: (id: string | null) => void;
   onDeleteEpisode?: (episodeId: string) => void;
+  trashLink?: React.ReactNode;
 }
 
 export const EpisodesView: React.FC<EpisodesViewProps> = ({
@@ -70,7 +72,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
   onDeleteEpisode,
   openNewRequest,
   onOpenNewHandled,
+  trashLink,
 }) => {
+  const { isClassic } = useUiStyle();
   const canCreate = RbacService.hasPermission(currentUser, 'episodes.create');
   const canEditDetails = RbacService.hasPermission(currentUser, 'episodes.edit');
   // Deleting is its own permission (producers and managers), not part of editing.
@@ -240,17 +244,31 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       {/* Top Header */}
       <div className="workspace-heading">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
-            الحلقات
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+          {isClassic ? (
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              الحلقات
+            </h1>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                الحلقات
+              </h1>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
+                {countLabel(filteredEpisodes.length, { ...AR.episode, zero: 'لا حلقات' })}
+              </span>
+            </div>
+          )}
+          <p className="text-xs text-slate-600 mt-1">
             إعداد الحلقات ومحاورها ورانداونها وضيوفها.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        {!isClassic && trashLink}
         {RbacService.canOpenScreen(currentUser, 'programmes-preparation') && (
-          <button type="button" onClick={() => navigateTo.emit('/programmes-preparation')} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-slate-50">
+          <button type="button" onClick={() => navigateTo.emit('/programmes-preparation')} className={isClassic
+            ? 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50'
+            : 'inline-flex min-h-11 sm:min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-slate-50'}>
             <Sparkles size={16} aria-hidden="true" />الإعداد الذكي للبرامج
           </button>
         )}
@@ -268,7 +286,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
         <button
           type="button"
           onClick={handleOpenAdd}
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs self-start sm:self-auto"
+          className={isClassic
+            ? 'flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs self-start sm:self-auto'
+            : 'inline-flex min-h-11 sm:min-h-10 items-center gap-2 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs self-start sm:self-auto'}
         >
           <Plus className="w-4 h-4" />
           إعداد حلقة جديدة
@@ -280,8 +300,10 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       <EpisodeResumePanel resume={resume} />
 
       {/* Filter Bar */}
-      <div role="group" aria-label="تصفية الحلقات" className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-        <div className="relative w-full min-w-0 lg:max-w-80">
+      <div role="group" aria-label="تصفية الحلقات" className={isClassic
+        ? 'bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-end justify-between gap-3'
+        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-3'}>
+        <div className={isClassic ? 'relative w-full min-w-0 lg:max-w-80' : 'relative w-full min-w-0 lg:flex-1'}>
           <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="episodes-search-input"
@@ -292,13 +314,15 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
             placeholder="بحث بعنوان الحلقة أو البرنامج..."
             autoComplete="off"
             spellCheck="false"
-            className="w-full min-h-11 pr-10 pl-12 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden"
+            className={isClassic
+              ? 'w-full min-h-11 pr-10 pl-12 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden'
+              : 'w-full min-h-11 sm:min-h-10 pr-10 pl-12 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden'}
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute left-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900"
+              className="absolute left-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-900"
               aria-label="مسح البحث"
             >
               <X className="w-3.5 h-3.5" />
@@ -306,14 +330,16 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 w-full min-w-0 lg:w-auto">
-          <div className="grid gap-1 text-xs text-slate-600 min-w-0 lg:max-w-64">
-            <label htmlFor="episodes-program-filter" className="font-medium">البرنامج:</label>
+        <div className={isClassic ? 'grid grid-cols-2 gap-2.5 w-full min-w-0 lg:w-auto' : 'grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2.5 shrink-0'}>
+          <div className={isClassic ? 'grid gap-1 text-xs text-slate-600 min-w-0 lg:max-w-64' : 'min-w-0 lg:w-52'}>
+            <label htmlFor="episodes-program-filter" className={isClassic ? 'font-semibold' : 'sr-only'}>البرنامج:</label>
             <select
               id="episodes-program-filter"
               value={selectedProgId}
               onChange={(e) => onFilterProgramChange(e.target.value === 'ALL' ? null : e.target.value)}
-              className="min-h-11 min-w-0 w-full px-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500"
+              className={isClassic
+                ? 'min-h-11 min-w-0 w-full px-2.5 border border-slate-200 rounded-xl text-sm bg-white text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500'
+                : 'min-h-11 sm:min-h-10 min-w-0 w-full ps-3 pe-8 border border-slate-200 rounded-xl text-xs font-semibold bg-slate-50/60 hover:bg-white focus:bg-white text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors'}
             >
               <option value="ALL">جميع البرامج ({programs.length})</option>
               {programs.map((p) => (
@@ -324,13 +350,15 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
             </select>
           </div>
 
-          <div className="grid gap-1 text-xs text-slate-600 min-w-0">
-            <label htmlFor="episodes-status-filter" className="font-medium">الحالة:</label>
+          <div className={isClassic ? 'grid gap-1 text-xs text-slate-600 min-w-0' : 'min-w-0 lg:w-44'}>
+            <label htmlFor="episodes-status-filter" className={isClassic ? 'font-semibold' : 'sr-only'}>الحالة:</label>
             <select
               id="episodes-status-filter"
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="min-h-11 min-w-0 w-full px-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500"
+              className={isClassic
+                ? 'min-h-11 min-w-0 w-full px-2.5 border border-slate-200 rounded-xl text-sm bg-white text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500'
+                : 'min-h-11 sm:min-h-10 min-w-0 w-full ps-3 pe-8 border border-slate-200 rounded-xl text-xs font-semibold bg-slate-50/60 hover:bg-white focus:bg-white text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors'}
             >
               <option value="ALL">جميع الحالات</option>
               {EPISODE_STATUS_INFO.map((s) => (
@@ -344,22 +372,24 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       </div>
 
       {/* Episodes Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+      <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
         <div role="region" aria-label="قائمة الحلقات" className="sm:overflow-x-auto">
           <table role="table" className="max-sm:block w-full text-right text-xs">
             <thead role="rowgroup" className="max-sm:block">
-              <tr role="row" className="max-sm:grid max-sm:grid-cols-2 max-sm:[&_button]:min-h-11 bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
-                <SortTh className="px-3 sm:py-3.5 sm:px-4 sm:min-w-[11rem] lg:min-w-[16rem]" label="الحلقة" sortKey="title" sort={sort} onSort={toggleSort} />
-                <SortTh className="py-3.5 px-3 hidden lg:table-cell" label="الرقم" sortKey="number" sort={sort} onSort={toggleSort} />
-                <SortTh className="px-3 sm:py-3.5" label="موعد البث" sortKey="date" sort={sort} onSort={toggleSort} defaultDir="desc" />
-                <SortTh className="py-3.5 px-3 hidden xl:table-cell" label="المقدم / المنتج" sortKey="presenter" sort={sort} onSort={toggleSort} />
-                <SortTh className="py-3.5 px-3 text-center hidden md:table-cell" label="الفقرات" sortKey="segments" sort={sort} onSort={toggleSort} defaultDir="desc" />
-                <th className="py-3.5 px-3 text-center hidden md:table-cell">الضيوف</th>
-                <SortTh className="py-3.5 px-3 hidden sm:table-cell" label="الحالة" sortKey="status" sort={sort} onSort={toggleSort} />
-                <th role="columnheader" scope="col" className="max-sm:sr-only sm:py-3.5 sm:px-4 text-center">إجراءات</th>
+              <tr role="row" className={isClassic
+                ? 'max-sm:grid max-sm:grid-cols-2 max-sm:[&_button]:min-h-11 bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold'
+                : 'max-sm:grid max-sm:grid-cols-2 max-sm:[&_button]:min-h-11 bg-slate-50/70 border-b border-slate-200/80 text-slate-600 font-bold'}>
+                <SortTh className={isClassic ? 'px-3 sm:py-3.5 sm:px-4 sm:min-w-[11rem] lg:min-w-[16rem]' : 'px-3 sm:py-3.5 sm:px-3 sm:min-w-[10rem] lg:min-w-[12rem]'} label="الحلقة" sortKey="title" sort={sort} onSort={toggleSort} />
+                <SortTh className={isClassic ? 'py-3.5 px-3 hidden lg:table-cell' : 'py-3.5 px-2 hidden lg:table-cell'} label="الرقم" sortKey="number" sort={sort} onSort={toggleSort} />
+                <SortTh className={isClassic ? 'px-3 sm:py-3.5' : 'px-2 sm:py-3.5'} label="موعد البث" sortKey="date" sort={sort} onSort={toggleSort} defaultDir="desc" />
+                <SortTh className={isClassic ? 'py-3.5 px-3 hidden xl:table-cell' : 'py-3.5 px-2 hidden xl:table-cell'} label="المقدم / المنتج" sortKey="presenter" sort={sort} onSort={toggleSort} />
+                <SortTh className={isClassic ? 'py-3.5 px-3 text-center hidden md:table-cell' : 'py-3.5 px-2 text-center hidden md:table-cell'} label="الفقرات" sortKey="segments" sort={sort} onSort={toggleSort} defaultDir="desc" />
+                <th className={isClassic ? 'py-3.5 px-3 text-center hidden md:table-cell' : 'py-3.5 px-2 text-center hidden md:table-cell'}>الضيوف</th>
+                <SortTh className={isClassic ? 'py-3.5 px-3 hidden sm:table-cell' : 'py-3.5 px-2 hidden sm:table-cell'} label="الحالة" sortKey="status" sort={sort} onSort={toggleSort} />
+                <th role="columnheader" scope="col" className={isClassic ? 'max-sm:sr-only sm:py-3.5 sm:px-4 text-center' : 'max-sm:sr-only sm:py-3.5 sm:px-2.5 text-center'}>إجراءات</th>
               </tr>
             </thead>
-            <tbody role="rowgroup" className="max-sm:block divide-y divide-slate-200 text-slate-800">
+            <tbody role="rowgroup" className={isClassic ? 'max-sm:block divide-y divide-slate-200 text-slate-800' : 'max-sm:block divide-y divide-slate-100 text-slate-800'}>
               {filteredEpisodes.length === 0 ? (
                 <tr role="row" className="max-sm:block">
                   <td role="cell" colSpan={8} className="max-sm:block p-2">
@@ -382,9 +412,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                   const guestsCount = ep.guests?.length || 0;
 
                   return (
-                    <tr role="row" key={ep.id} className="max-sm:grid max-sm:gap-2 max-sm:p-3 hover:bg-slate-50/80 transition-colors">
+                    <tr role="row" key={ep.id} className={isClassic ? 'max-sm:grid max-sm:gap-2 max-sm:p-3 hover:bg-slate-50/80 transition-colors' : 'max-sm:grid max-sm:gap-2 max-sm:p-3 hover:bg-slate-50/60 transition-colors'}>
                       {/* Title & Program */}
-                      <td role="cell" className="min-w-0 sm:py-3.5 sm:px-4 [overflow-wrap:anywhere]">
+                      <td role="cell" className={isClassic ? 'min-w-0 sm:py-3.5 sm:px-4 [overflow-wrap:anywhere]' : 'min-w-0 sm:py-3.5 sm:px-3 [overflow-wrap:anywhere]'}>
                         <button
                           type="button"
                           onClick={() => onSelectEpisode(ep.id)}
@@ -408,57 +438,70 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                       </td>
 
                       {/* Numbers */}
-                      <td className="py-3.5 px-3 text-slate-600 font-semibold tabular-nums whitespace-nowrap hidden lg:table-cell">
+                      <td className={isClassic ? 'py-3.5 px-3 text-slate-600 font-semibold tabular-nums whitespace-nowrap hidden lg:table-cell' : 'py-3.5 px-2 text-slate-600 font-semibold tabular-nums whitespace-nowrap hidden lg:table-cell'}>
                         ح {ep.episodeNumber} · م {ep.seasonNumber}
                       </td>
 
                       {/* Air date & time */}
-                      <td role="cell" className="sm:py-3.5 sm:px-3">
+                      <td role="cell" className={isClassic ? 'sm:py-3.5 sm:px-3' : 'sm:py-3.5 sm:px-2'}>
                         <div className="max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-2 text-slate-700 tabular-nums">
                           <span aria-hidden="true" className="sm:hidden text-slate-500">البث</span>
-                          <span className="sm:block">{arabicDate(ep.broadcastDate)}</span>
-                          <span dir="ltr" className="sm:block text-2xs text-slate-500 whitespace-nowrap">
-                            {ep.startTime} – {ep.endTime}
-                          </span>
+                          <span className={isClassic ? 'sm:block' : 'sm:block whitespace-nowrap font-medium text-slate-800'}>{arabicDate(ep.broadcastDate)}</span>
+                          {isClassic ? (
+                            <span dir="ltr" className="sm:block text-2xs text-slate-500 whitespace-nowrap">
+                              {ep.startTime} – {ep.endTime}
+                            </span>
+                          ) : (
+                            <span dir="ltr" style={{ direction: 'ltr' }} className="inline-flex items-center gap-1 font-mono text-2xs text-slate-500 tabular-nums whitespace-nowrap">
+                              <span>{ep.startTime}</span>
+                              {ep.endTime && <><span>–</span><span>{ep.endTime}</span></>}
+                            </span>
+                          )}
                         </div>
                       </td>
 
                       {/* Team */}
-                      <td className="py-3.5 px-3 text-2xs hidden xl:table-cell">
+                      <td className={isClassic ? 'py-3.5 px-3 text-2xs hidden xl:table-cell' : 'py-3.5 px-2 text-2xs hidden xl:table-cell'}>
                         <div>تقديم: <strong className="text-slate-800">{ep.presenterName}</strong></div>
                         <div className="text-slate-500">إنتاج: {ep.producerName}</div>
                       </td>
 
                       {/* Rundown count */}
-                      <td className="py-3.5 px-3 text-center hidden md:table-cell">
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-slate-700">
-                          <ListOrdered className="w-3.5 h-3.5 text-slate-500" />
+                      <td className={isClassic ? 'py-3.5 px-3 text-center hidden md:table-cell' : 'py-3.5 px-2 text-center hidden md:table-cell'}>
+                        <span className={isClassic
+                          ? 'inline-flex items-center gap-1 whitespace-nowrap font-semibold text-slate-700'
+                          : `inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-2xs font-semibold border ${rundownCount > 0 ? 'bg-blue-50/70 text-blue-700 border-blue-200/70' : 'bg-slate-50 text-slate-600 border-slate-200/80'}`}>
+                          <ListOrdered className={isClassic ? 'w-3.5 h-3.5 text-slate-500' : `w-3 h-3 ${rundownCount > 0 ? 'text-blue-600' : 'text-slate-500'}`} />
                           {countLabel(rundownCount, EP_NOUNS.segment)}
                         </span>
                       </td>
 
                       {/* Guests count */}
-                      <td className="py-3.5 px-3 text-center hidden md:table-cell">
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-slate-700">
-                          <Users className="w-3.5 h-3.5 text-slate-500" />
+                      <td className={isClassic ? 'py-3.5 px-3 text-center hidden md:table-cell' : 'py-3.5 px-2 text-center hidden md:table-cell'}>
+                        <span className={isClassic
+                          ? 'inline-flex items-center gap-1 whitespace-nowrap font-semibold text-slate-700'
+                          : 'inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-2xs font-semibold bg-slate-50 text-slate-700 border border-slate-200/80'}>
+                          <Users className={isClassic ? 'w-3.5 h-3.5 text-slate-500' : 'w-3 h-3 text-slate-500'} />
                           {countLabel(guestsCount, EP_NOUNS.guest)}
                         </span>
                       </td>
 
                       {/* Status */}
-                      <td className="py-3.5 px-3 hidden sm:table-cell">
+                      <td className={isClassic ? 'py-3.5 px-3 hidden sm:table-cell' : 'py-3.5 px-2 hidden sm:table-cell'}>
                         <Badge variant={sInfo.variant} size="sm">
                           {sInfo.label}
                         </Badge>
                       </td>
 
                       {/* Actions */}
-                      <td role="cell" className="sm:py-3.5 sm:px-4 text-center">
-                        <div className="flex flex-wrap items-center sm:justify-center gap-1.5">
+                      <td role="cell" className={isClassic ? 'sm:py-3.5 sm:px-4 text-center' : 'sm:py-3.5 sm:px-2.5 text-center'}>
+                        <div className={isClassic ? 'flex flex-wrap items-center sm:justify-center gap-1.5' : 'flex flex-wrap items-center sm:justify-center gap-1'}>
                           <button
                             type="button"
                             onClick={() => onSelectEpisode(ep.id)}
-                            className="min-h-11 sm:min-h-9 whitespace-nowrap px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1"
+                            className={isClassic
+                              ? 'min-h-11 sm:min-h-9 whitespace-nowrap px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1'
+                              : 'min-h-11 sm:min-h-8 whitespace-nowrap px-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs transition-colors shadow-2xs flex items-center justify-center gap-1'}
                           >
                             <span>فتح مساحة العمل</span>
                             <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
@@ -473,7 +516,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                                 notify({ type: 'warning', message: 'تعذّر حفظ مرجع الحلقة على هذا المتصفح.' });
                               }
                             }}
-                            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 focus-visible:outline-2">
+                            className={isClassic
+                              ? 'grid min-h-11 min-w-11 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 focus-visible:outline-2'
+                              : 'grid min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 focus-visible:outline-2'}>
                             <Pin size={16} aria-hidden="true" />
                           </button>}
                           {canEditDetails && (
@@ -483,7 +528,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                               disabled={!!foreignLock}
                               aria-label={`تعديل بيانات الحلقة: ${ep.title}`}
                               title={foreignLock ? `قيد التحرير لدى ${foreignLock.userName}` : 'تعديل بيانات الحلقة'}
-                              className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                              className={isClassic
+                                ? 'min-h-11 min-w-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40'
+                                : 'min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40'}
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
@@ -498,7 +545,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                                 }
                               }}
                               aria-label={`حذف الحلقة: ${ep.title}`}
-                              className="min-h-11 min-w-11 inline-flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                              className={isClassic
+                                ? 'min-h-11 min-w-11 inline-flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors'
+                                : 'min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors'}
                               title="حذف الحلقة"
                             >
                               <Trash2 className="w-4 h-4" />

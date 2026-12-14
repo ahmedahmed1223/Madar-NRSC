@@ -12,10 +12,12 @@ import { CgBroadcastCapture } from '../components/cg/CgScreenCapture';
 import { CgOperationHistory } from '../components/cg/CgOperationHistory';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 type Tab = CgModule | 'local' | 'history';
 
 export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
+  const { isClassic } = useUiStyle();
   const index = useCgQuery<CgIndex>('/api/v1/cg');
   const [stationId, setStationId] = useState('');
   const [section, setSection] = useState<Tab>('urgent');
@@ -26,14 +28,21 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const identity = useCgQuery<CgIdentity>(station && linked ? bridgePath(station.id, '/identity') : null, 20_000);
   const remote = identity.error ? undefined : identity.data;
   if (!station) return <section className="space-y-4">
-    {!legacy && <header><h1 className="text-xl font-bold">إدارة الجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
-    {index.pending && <p role="status">جارٍ تحميل إعدادات جسر الجرافيك…</p>}
-    {index.error && <div className={cgPanel}><CgError error={index.error} /><button type="button" className={cgButton} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
+    {!legacy && <header><h1 className="text-xl font-bold text-slate-900">إدارة الجرافيك</h1><p className="mt-1 text-xs sm:text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
+    {index.pending && <p role="status" className="text-xs font-semibold text-slate-600">جارٍ تحميل إعدادات جسر الجرافيك…</p>}
+    {index.error && <div className={isClassic ? cgPanel : 'min-w-0 space-y-3 rounded-2xl border border-rose-200 bg-white p-4 shadow-2xs'}><CgError error={index.error} /><button type="button" className={isClassic ? cgButton : 'min-h-11 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50'} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
     {index.data && (!legacy || index.data.canConfigure) && (
-      <div className={cgPanel + ' flex flex-wrap items-center justify-between gap-3'}>
-        <p>لم يُضبط جسر جرافيك لمحطة متاحة لك.</p>
+      <div className={isClassic
+        ? cgPanel + ' flex flex-wrap items-center justify-between gap-3'
+        : 'flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 px-4 py-2.5 text-xs shadow-2xs'}>
+        <p className={isClassic ? '' : 'inline-flex items-center gap-2 font-semibold text-amber-950'}>
+          {!isClassic && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-amber-500" />}
+          لم يُضبط جسر جرافيك لمحطة متاحة لك.
+        </p>
         {index.data.canConfigure && (
-          <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>
+          <button type="button"
+            className={isClassic ? cgButton : 'min-h-11 sm:min-h-9 rounded-xl border border-amber-300 bg-white px-3.5 text-xs font-bold text-amber-900 shadow-2xs transition-colors hover:bg-amber-100/60'}
+            onClick={() => navigateTo.emit('/settings/cg')}>
             ضبط جسر الجرافيك
           </button>
         )}
@@ -57,49 +66,56 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const panel = { station, canEdit, canAir, onConnection: setConnection };
   const operator = apiService.getCurrentUser();
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
-  return <section className="@container min-w-0 space-y-3">
-    <header className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h1 className="text-xl font-bold">إدارة الجرافيك</h1>
+  const selectCls = isClassic ? cgInput + ' max-w-48' : 'min-h-11 sm:min-h-10 max-w-56 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
+  const btnCls = isClassic ? cgButton : 'min-h-11 sm:min-h-9 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50';
+  return <section className="@container min-w-0 space-y-4">
+    <header className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">إدارة الجرافيك</h1>
+          {!isClassic && <p className="mt-0.5 text-xs text-slate-600">إدارة الأخبار العاجلة، شريط الأخبار، وموجز الجرافيك على الهواء.</p>}
+        </div>
         <label className="flex min-w-0 max-w-full items-center gap-2 text-xs font-semibold text-slate-700">
           <span className="shrink-0">المحطة</span>
-          <select className={cgInput + ' max-w-48'} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
+          <select className={selectCls} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
             {index.data?.stations.filter(item => item.configured).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+      <div className={isClassic
+        ? 'flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1'
+        : 'flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 shadow-2xs'}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
           {active && active !== 'local' && active !== 'history' && <span role="status" className="inline-flex items-center gap-1.5 font-semibold">
             <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (status?.error ? 'bg-amber-600' : status?.checkedAt ? 'bg-emerald-600' : 'bg-slate-400')} />
             {status?.error ? 'تعذّر تحديث الاتصال بالجسر' : status?.checkedAt ? 'الاتصال بالجسر متاح' : 'جارٍ التحقق من الاتصال بالجسر…'}
           </span>}
-          {status?.checkedAt && <span>آخر قراءة <time className="tabular-nums" dateTime={new Date(status.checkedAt).toISOString()}>
+          {status?.checkedAt && <span>آخر قراءة <time className="font-mono tabular-nums" dateTime={new Date(status.checkedAt).toISOString()}>
             <bdi>{new Date(status.checkedAt).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</bdi>
           </time></span>}
           {linked && remote?.username && <span>مشغّل الجسر <bdi className="font-semibold">{remote.username}</bdi></span>}
           {linked && identity.pending && <span role="status">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
         </div>
         <div className={cgRow}>
-          {canMonitor && <button type="button" className={cgButton + ' inline-flex items-center gap-1.5 whitespace-normal'}
+          {canMonitor && <button type="button" className={btnCls + ' inline-flex items-center gap-1.5 whitespace-normal'}
             aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
             <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>
           </button>}
           <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name} canCapture={canCapture} iconOnly />
           {index.data?.canCapture && station.captureEnabled === false && index.data.canConfigure &&
-            <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>إعداد التقاط البث</button>}
+            <button type="button" className={btnCls} onClick={() => navigateTo.emit('/settings/cg')}>إعداد التقاط البث</button>}
         </div>
       </div>
     </header>
-    {linked && identity.error && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+    {linked && identity.error && <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-3">
       <CgError error={identity.error} />
       {index.data?.externalSubject && <p className="text-sm text-slate-700">معرّف حسابك لربطه لدى مسؤول الجسر <code dir="ltr" className="select-all break-all font-mono">{index.data.externalSubject}</code></p>}
       <div className={cgRow}>
-        <button type="button" className={cgButton} onClick={() => void identity.refresh()}>إعادة التحقق من حساب الجسر</button>
-        {index.data?.canConfigure && <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>إعدادات الجسر</button>}
+        <button type="button" className={btnCls} onClick={() => void identity.refresh()}>إعادة التحقق من حساب الجسر</button>
+        {index.data?.canConfigure && <button type="button" className={btnCls} onClick={() => navigateTo.emit('/settings/cg')}>إعدادات الجسر</button>}
       </div>
     </div>}
-    {(!station.allowAir || linked && remote?.airEnabled === false) && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}
+    {(!station.allowAir || linked && remote?.airEnabled === false) && <p className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}
     {active && <FilterTabs<Tab> tabs={tabs} active={active} onChange={setSection} label="أقسام غرفة الأخبار" visibleOnMobile />}
     {!active && !identity.pending && !identity.error && <p className={cgPanel}>لا توجد وحدات متاحة لحسابك في هذه المحطة.</p>}
     {active === 'urgent' && <CgUrgents key={station.id} linked={linked} {...panel} />}

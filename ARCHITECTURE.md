@@ -263,9 +263,10 @@ tests/                    اختبارات Vitest (منطق مشترك، API، �
   - تفعيل الفهرس الجزئي `idx_entities_deleted_at` (`IS NOT NULL`)، وإزالة `N+1` في `shiftHandovers` و`findOrphanUploads`، وتوحيد استعلامات PostgreSQL على `JSONB` أصيل مع `SET LOCAL statement_timeout = 0` أثناء الترحيلات وعزل `REPEATABLE READ` في `searchNewsArchiveAsync`.
   - تحويل دوال القراءة في العميل إلى `getSnapshot`، وتأخير حفظ المسودات المحلية، وتجميع أيقونات `lucide-react` لتقليص الحزم الصغيرة من 201 إلى 141 حزمة.
 
-## تحديثات البنية 6.0–7.11.1
+## تحديثات البنية 6.0–7.13.0
 
 - **عامل الأعمال الخلفي وطابور BullMQ (`PostgresBusinessDispatcher`، `dist-server/business-worker.cjs`، `durableJobs.ts`):** تعمل طفرات الأعمال المجدولة وطلبات المزامنة في PostgreSQL 19 عبر عامل مستقل منفصل الحزمة وطابور مهام دائم على PostgreSQL عبر `BullMQ` (مع سقوط تلقائي للمجدول المحلي في SQLite).
 - **المساحة الذكية ومتعدد المزودين والخزنة والـ FinOps (`src/server/aiWorkspace/`، `aiCredentialVault.ts`، `aiMonetaryBudget.ts`):** دعم 7 مزودين (OpenAI وGemini وOpenRouter وAnthropic وDeepSeek وOllama المحلي وCustom) عبر بوابة إرسال مغلقة (`createAiDispatchGate`)، وحفظ مفاتيح المزودين داخل خزنة مشفرة (`AES-256-GCM`)، ومحاسبة مالية وطلبات غير قابلة للتعديل (`ai_usage_attempt_facts` + `ai_monetary_budget_v1`) مع تحرير الحجوزات عند فشل ما قبل الإرسال.
 - **مركز حوكمة وجودة الاستوديو ومقارنة الأدلة (`aiStudioGovernanceRouter.ts`، `studioEvidenceRouter.ts`):** نشر واسترجاع التعليمات التحريرية والأمثلة بالرقابة المزدوجة المربوطة بالمحطة والقسم ووحدة `editorialAi` / `programmeAi`.
 - **غرفة المراقبة، الهواء دون اتصال وأرشيف مَشهد (`MonitorRoom`، `offline-air.html` / `offlineAirSessions.ts`، `mediaDbArchiveRouter.ts`):** حزم بث موقعة رقمياً لاستمرار العمل دون اتصال واستيراد سجل التشغيل مع تدقيق المعاملة، وتكامل البحث وتشغيل المقتطفات المفهرسة من مَشهد.
+- **تعميم لغة التصميم الموحّدة (`7.13.0`):** توحيد لوحة السطوح والتباين (`scripts/palette.mjs`)، وهيكل الشريط الجانبي والعلوي (`Sidebar` بثلاث مجموعات فرعية بصرية داخل «عملي»، زر `غرفة AI`، `WorkspaceRecordTabs` المرن، ومكوّن `FilterTabs`) وتعميمها عبر شاشات «عملي» العشر وكبرى واجهات غرفة الأخبار والبرامج والرانداون والتقارير.

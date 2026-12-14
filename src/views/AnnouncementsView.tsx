@@ -193,29 +193,31 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 	return (
 		<section
 			aria-label="التعاميم والإعلانات"
-			className="mx-auto max-w-5xl space-y-6"
+			className="mx-auto max-w-5xl space-y-5"
 			dir="rtl"
 		>
-			<header className="flex items-start gap-3">
-				<div className="rounded-lg border border-slate-200 bg-slate-100 p-3 text-blue-800">
-					<Megaphone aria-hidden="true" />
+			<header className="workspace-heading flex flex-wrap items-start justify-between gap-3">
+				<div className="flex items-start gap-3">
+					<div className="rounded-xl border border-slate-200 bg-white p-2.5 text-blue-700 shadow-2xs">
+						<Megaphone aria-hidden="true" className="size-5" />
+					</div>
+					<div>
+						<h1 className="strap text-xl font-bold text-slate-900">التعاميم والإعلانات</h1>
+						<p className="mt-1 text-xs text-slate-600">
+							الإعلانات الرسمية للجمهور المستهدف، وسجل وصولها واطلاع المستخدمين.
+						</p>
+					</div>
 				</div>
-				<div>
-					<h1 className="strap text-xl font-bold">التعاميم والإعلانات</h1>
-					<p className="mt-2 text-sm text-slate-600">
-						الإعلانات الرسمية للجمهور المستهدف، وسجل وصولها واطلاع المستخدمين.
-					</p>
-				</div>
+				{canPublish && (
+					<button
+						type="button"
+						className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700"
+						onClick={() => setComposerOpen(true)}
+					>
+						<PenLine size={16} aria-hidden="true" /> تعميم جديد
+					</button>
+				)}
 			</header>
-			{canPublish && (
-				<button
-					type="button"
-					className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-bold text-white hover:bg-blue-700"
-					onClick={() => setComposerOpen(true)}
-				>
-					<PenLine size={16} aria-hidden="true" /> تعميم جديد
-				</button>
-			)}
 			<AnnouncementComposer
 				userId={currentUser.id}
 				open={canPublish && composerOpen}
@@ -229,7 +231,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			{error && (
 				<div
 					role="alert"
-					className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800"
 				>
 					<span>{error}</span>
 					<button
@@ -243,22 +245,22 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 								)
 								.finally(() => setLoading(false));
 						}}
-						className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+						className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
 					>
 						إعادة المحاولة
 					</button>
 				</div>
 			)}
 			<section aria-label="سجل التعاميم" className="space-y-3">
-				<div className="flex flex-wrap items-center justify-between gap-3">
-					<h2 className="text-lg font-bold text-slate-900">سجل التعاميم</h2>
+				<div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+					<h2 className="text-base font-bold text-slate-900">سجل التعاميم</h2>
 					<div className="flex w-full flex-wrap gap-2 sm:w-auto">
 						<input
 							aria-label="البحث في التعاميم"
 							placeholder="ابحث في السجل"
 							value={query}
 							onChange={(event) => setQuery(event.target.value)}
-							className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm sm:w-56"
+							className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 px-3 text-sm sm:w-56 focus:bg-white"
 						/>
 						<button
 							type="button"
