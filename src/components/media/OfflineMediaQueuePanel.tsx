@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { confirmDialog } from '../../services/dialogs';
 import { controlFieldUpload, FieldUploadQueueQuotaError, fieldUploadProgress, lastFieldScope, observeFieldUploads, queueFieldFile, reselectFieldFile, verifyFieldScope } from '../../services/fieldUploadQueue';
 import { listFieldUploads, type FieldScope, type FieldUpload, type FieldUploadContext } from '../../services/fieldUploadStore';
-import { ACCEPTED_UPLOAD_TYPES } from '../../services/mediaUpload';
+import { ACCEPTED_UPLOAD_TYPES, mediaUploadFolder } from '../../services/mediaUpload';
 import { navigateTo } from '../../services/uiEvents';
 import { NamedMediaDestinationPicker, plannedDestinationPlace, preferredMediaDestination, StoragePlaceLine, useNamedMediaDestinations } from './MediaStoragePlace';
 
@@ -71,7 +71,8 @@ export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = fals
   const destinationId = storageChoice.id ?? preferredMediaDestination(options)?.id ?? '';
   const chosenDestination = options.find(item => item.id === destinationId);
   const loadingStorage = online && !!scoped && !destinations;
-  const maySelectFiles = !!scoped && !saving && !loadingStorage && (!destinationId || !!chosenDestination);
+  const folder = mediaUploadFolder(storageChoice.folder.trim());
+  const maySelectFiles = !!scoped && !saving && !loadingStorage && (!destinationId || (!!chosenDestination && folder !== undefined));
   useEffect(() => {
     if (!scoped) return;
     let live = true;
@@ -100,8 +101,8 @@ export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = fals
     for (const file of files) {
       try {
         await queueFieldFile(scoped, file, { folderId, context: chosen,
-          destination: chosenDestination ? { id: chosenDestination.id, binding: chosenDestination.binding, folder: storageChoice.folder.trim() } : undefined,
-          plannedStorage: chosenDestination ? plannedDestinationPlace(chosenDestination, storageChoice.folder) : destinations?.primary });
+          destination: chosenDestination ? { id: chosenDestination.id, binding: chosenDestination.binding, folder } : undefined,
+          plannedStorage: chosenDestination ? plannedDestinationPlace(chosenDestination, folder) : destinations?.primary });
       }
       catch (issue) {
         if (issue instanceof FieldUploadQueueQuotaError) unqueuedForQuota = true;
@@ -142,7 +143,7 @@ export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = fals
     </header>
     <NamedMediaDestinationPicker choices={options} primary={destinations?.primary}
       id={destinationId} folder={storageChoice.folder} onChange={(id, folder) => setStorageChoice({ id, folder })}
-      disabled={saving} loading={loadingStorage} failed={online && destinations?.failed} />
+      browse={online} disabled={saving} loading={loadingStorage} failed={online && destinations?.failed} />
     <div className="flex min-w-0 flex-wrap items-end gap-3">
       <input ref={chooseFiles} type="file" multiple accept={ACCEPTED_UPLOAD_TYPES.join(',')} aria-label="ملفات الرفع الميداني"
         className="sr-only" tabIndex={-1} disabled={!maySelectFiles} onChange={event => void pick(event)} />

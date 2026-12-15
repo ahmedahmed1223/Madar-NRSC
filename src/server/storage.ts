@@ -17,7 +17,7 @@ import { logger } from './logger';
 import { requirePermission } from './auth';
 import { sha256Of } from './uploadIntegrity';
 import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, mediaUploadIsTrashed, type StagedUploadPersistence, UploadError, uploadsDir, validateUploadSignature } from './uploads';
-import { DropboxClient, DropboxError, authorizeUrl as dropboxAuthorizeUrl, dropboxMissingScope, dropboxPath, exchangeAuthorizationCode, type DropboxCredentials } from './dropbox';
+import { DropboxClient, DropboxError, authorizeUrl as dropboxAuthorizeUrl, dropboxFileHash, dropboxMissingScope, dropboxPath, exchangeAuthorizationCode, type DropboxCredentials } from './dropbox';
 import { validDropboxAppKey, validDropboxTeamMemberId } from '../shared/dropboxAuthorization';
 import { dropboxTeamDirectory } from './dropboxTeamDirectory';
 import { DriveClient, DriveError, driveAuthorizeUrl, exchangeDriveCode, parseDriveServiceAccount, type DriveCredentials, type DriveRefreshCredentials } from './gdrive';
@@ -306,7 +306,30 @@ async function copyBytes(db: NewsroomDatabase, target: CopyTarget, record: Uploa
     if (!client) throw new Error('Dropbox غير مربوط');
     const stationId = db.getRow('users', record.uploadedBy)?.d.stationId;
     const root = settingsOf(db).dropbox.rootPath;
-    const entry = await client.upload(source, dropboxPath(root, cloudUploadDayFolder(db, root, stationId, new Date(record.createdAt)), name), record.sizeBytes);
+    const directory = dropboxPath(root, cloudUploadDayFolder(db, root, stationId, new Date(record.createdAt)));
+    if (primary) {
+      // Independent library records keep independent permissions. Reuse only a verified,
+      // immutable cloud object for this uploader, station, day, name and content.
+      const digest = await dropboxFileHash(source);
+      const key = crypto.createHash('sha256').update(JSON.stringify([
+        db.dbId, stationId, record.uploadedBy, record.originalName.normalize('NFC'), record.mimeType, digest,
+      ])).digest('hex').slice(0, 32);
+      const targetPath = dropboxPath(directory, safeFileName(`upl-${key}-${record.originalName}`));
+      const verify = () => client.matchingFile(targetPath, record.sizeBytes, digest);
+      const existing = await verify();
+      if (existing) return existing.path;
+      try {
+        return (await client.upload(source, targetPath, record.sizeBytes, false)).path;
+      } catch (error) {
+        // Two concurrent requests can both see the path as missing. Never rename or overwrite.
+        if (error instanceof DropboxError && error.status === 409 && /(^|\/)conflict\/file(\/|$)/.test(error.summary ?? '')) {
+          const winner = await verify();
+          if (winner) return winner.path;
+        }
+        throw error;
+      }
+    }
+    const entry = await client.upload(source, dropboxPath(directory, name), record.sizeBytes);
     return entry.path;
   }
   if (target === 'gdrive') {

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Copy, File, Download, FolderInput, FolderOpen, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { Modal } from '../common/Modal';
-import { apiFetch, ApiError } from '../../services/http';
-import { ACCEPTED_UPLOAD_TYPES, discardMediaUpload, uploadDestinationFile, type UploadedFile } from '../../services/mediaUpload';
+import { apiFetch } from '../../services/http';
+import { ACCEPTED_UPLOAD_TYPES, canCorrectUploadFolder, discardMediaUpload, uploadDestinationFile, type UploadedFile } from '../../services/mediaUpload';
 import { matchesQuery } from '../../shared/search';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
@@ -13,7 +13,7 @@ import { ALL_STORAGE_STATIONS, storageDestinationServesStation, usesDatedDestina
 import { findUserRole } from '../../shared/rbac';
 import { RbacService } from '../../services/rbacService';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
-import { plannedDestinationPlace, StoragePlaceLine } from './MediaStoragePlace';
+import { DropboxRootHint, plannedDestinationPlace, StoragePlaceLine } from './MediaStoragePlace';
 
 interface Destination extends StorageDestinationScope, NamedMediaDestination { canTrashFolders?: boolean; canRepairRoot?: boolean; canCheckWrite?: boolean }
 interface WriteCheck { space: 'team' | 'member' | 'account'; planned: string; checked: string; write: 'scope' | 'folder' }
@@ -152,7 +152,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
       setNotice(uploaded.storageLocation?.path ? 'أُضيف الملف إلى مكتبة الوسائط وحُفظ في · ' + uploaded.storageLocation.path : 'أُضيف الملف إلى مكتبة الوسائط.');
       refresh();
     } catch (error) {
-      if (error instanceof ApiError && (error.code === 'STORAGE_FOLDER_WRITE_DENIED' || error.code === 'STORAGE_FOLDER_PREPARE_FAILED')) setCanRelocate(true);
+      if (canCorrectUploadFolder(error)) setCanRelocate(true);
       setError(controller.signal.aborted ? 'توقف الرفع. استأنفه من آخر جزء أكّده الخادم.' : explain(error));
     } finally { upload.current = null; setBusy(false); }
   }
@@ -227,6 +227,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           <button type="button" className={button} disabled={busy} onClick={refresh} title="تحديث المجلد" aria-label="تحديث المجلد"><RefreshCw size={16} aria-hidden /></button>
         </div>
         <p className="text-sm text-slate-700"><StoragePlaceLine place={plannedDestinationPlace({ ...destination, uploadBase: undefined }, folder)} /></p>
+        {destination.writable && <DropboxRootHint destination={destination} folder={folder} />}
         {!folder && destination.writable && destination.uploadBase &&
           <p className="text-sm text-slate-700">مجلد الرفع الافتراضي · <bdi>{destination.uploadBase}</bdi> · ثم المحطة والتاريخ</p>}
         <nav aria-label="مسار المجلد" className="flex flex-wrap items-center gap-1.5 text-sm">

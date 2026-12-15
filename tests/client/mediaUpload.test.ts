@@ -1,7 +1,90 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { uploadDestinationFile, uploadMediaFile } from '../../src/services/mediaUpload';
+import { ApiError } from '../../src/services/http';
+import { canCorrectUploadFolder, mediaUploadFolder, uploadDestinationFile, uploadMediaFile } from '../../src/services/mediaUpload';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps one upload identity across equivalent folder spellings and recovers a lost receipt without a second send', async () => {
+  const file = new File(['abc'], 'sample.png', { type: 'image/png' });
+  const destination = { id: 'team', binding: 'v1', folder: 'للرفع/صور' };
+  const completed = { id: 'upl-1', url: '/api/v1/media/files/upl-1', originalName: file.name, mimeType: file.type, sizeBytes: file.size };
+  const calls: string[] = [];
+  vi.stubGlobal('sessionStorage', undefined);
+  vi.stubGlobal('fetch', async (request: string, init: RequestInit) => {
+    calls.push((init.method ?? 'GET') + ' ' + request);
+    if (request.endsWith('/resumable')) {
+      expect(JSON.parse(String(init.body)).destination).toEqual(destination);
+      return Response.json({ data: { id: completed.id, offset: file.size, chunkBytes: 4096 } });
+    }
+    if (request.endsWith('/complete')) throw new TypeError('lost receipt');
+    return Response.json({ data: { id: completed.id, offset: file.size, chunkBytes: 4096, completed } });
+  });
+  const send = (folder: string) => uploadDestinationFile(file, { ...destination, folder }, 'user', new AbortController().signal, vi.fn(), true);
+  await expect(send('/للرفع/صور')).rejects.toThrow();
+  await expect(send('للرفع/صور/')).resolves.toEqual(completed);
+  expect(calls).toEqual(['POST /api/v1/media/resumable', 'POST /api/v1/media/resumable/upl-1/complete', 'GET /api/v1/media/resumable/upl-1']);
+});
+
+it('does not allocate a new upload on a missing completion receipt after reopening the picker', async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    setItem: (key: string, value: string) => saved.set(key, value),
+    getItem: (key: string) => saved.get(key),
+    removeItem: (key: string) => saved.delete(key),
+  });
+  let attempts = 0;
+  const send = () => uploadDestinationFile(new File(['x'], 'sample.png', { type: 'image/png', lastModified: 1 }),
+    { id: 'team', folder: 'للرفع' }, 'user', new AbortController().signal, vi.fn(), 'catalog');
+  vi.stubGlobal('fetch', async (request: string) => {
+    if (request.endsWith('/resumable')) {
+      attempts++;
+      return Response.json({ data: { id: 'upl-1', offset: 1, chunkBytes: 4096 } });
+    }
+    if (request.endsWith('/complete')) throw new TypeError('lost receipt');
+    expect(request).toBe('/api/v1/media/resumable/upl-1');
+    return Response.json({ error: 'unavailable' }, { status: 404 });
+  });
+  await expect(send()).rejects.toThrow();
+  await expect(send()).rejects.toThrow('راجع مجلد الوجهة');
+  expect(attempts).toBe(1);
+});
+
+it('restarts an expired stage when the file never reached completion', async () => {
+  const file = new File(['x'], 'sample.png', { type: 'image/png' });
+  vi.stubGlobal('sessionStorage', undefined);
+  const send = () => uploadDestinationFile(file, { id: 'team', folder: 'للرفع' }, 'user', new AbortController().signal, vi.fn(), true);
+  let stages = 0;
+  vi.stubGlobal('fetch', async (request: string, init: RequestInit) => {
+    if (request.endsWith('/resumable')) return Response.json({ data: { id: 'upl-' + ++stages, offset: 0, chunkBytes: 4096 } });
+    if (init.method === 'PUT') {
+      if (stages === 1) throw new TypeError('connection dropped during upload');
+      return Response.json({ data: { offset: 1 } });
+    }
+    if (request.endsWith('/complete')) return Response.json({ data: { id: 'upl-2' } });
+    return Response.json({ error: 'expired' }, { status: 404 });
+  });
+  await expect(send()).rejects.toThrow();
+  await expect(send()).resolves.toEqual({ id: 'upl-2' });
+  expect(stages).toBe(2);
+});
+
+it('validates the intended subfolder before starting a transfer and allows only explicit storage refusals to unlock it', async () => {
+  expect(mediaUploadFolder('/للرفع/')).toBe('للرفع');
+  expect(mediaUploadFolder('/')).toBe('');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const file = new File(['x'], 'sample.png', { type: 'image/png' });
+  for (const folder of ['//', '//قسم', 'أ//ب', '/أ/../ب/', './قسم', 'قسم//', 'أ:ب', 'أ\\ب']) {
+    await expect(uploadDestinationFile(file, { id: 'team', folder }, 'user', new AbortController().signal, vi.fn(), true))
+      .rejects.toMatchObject({ code: 'UPLOAD_FOLDER_INVALID' });
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(canCorrectUploadFolder(new ApiError(403, 'folder', 'STORAGE_FOLDER_WRITE_DENIED'))).toBe(true);
+  expect(canCorrectUploadFolder(new ApiError(409, 'folder', 'STORAGE_FOLDER_PREPARE_FAILED'))).toBe(true);
+  expect(canCorrectUploadFolder(new ApiError(403, 'general'))).toBe(false);
+  expect(canCorrectUploadFolder(new ApiError(504, 'unknown'))).toBe(false);
+  expect(canCorrectUploadFolder(new TypeError('connection lost'))).toBe(false);
+});
 
 it('does not reuse a rejected Dropbox root upload after choosing an editable folder or another account', async () => {
   const file = new File(['abc'], 'sample.png', { type: 'image/png' });

@@ -75,6 +75,7 @@ function fakeCloud() {
     const a = arg(req);
     expect(a.content_hash).toBe(hashForDropbox(req.body));
     let p = a.path;
+    if (a.autorename === false && dropbox.has(p)) return res.status(409).json({ error_summary: 'path/conflict/file/...' });
     for (let i = 2; dropbox.has(p); i++) p = a.path.replace(/(\.[^.]*)?$/, ` (${i})$1`);
     dropbox.set(p, req.body);
     res.json(entry(p));
@@ -644,6 +645,27 @@ describe('primary cloud media storage', () => {
       expect(stored).toEqual(bytes);
       const served = await admin.get(`/api/v1/media/files/${id}`).expect(200);
       expect(Buffer.from(served.body)).toEqual(bytes);
+
+      if (provider === 'dropbox') {
+        const repeat = (data: Buffer) => admin.post('/api/v1/media/upload').set(H)
+          .set('Content-Type', 'video/mp4').set('X-File-Name', 'primary-clip.mp4').send(data).expect(201);
+        const count = cloud.dropbox.size;
+        const repeated = await repeat(bytes);
+        expect(repeated.body.data.id).not.toBe(id);
+        expect(server.db.copiesOf(repeated.body.data.id)[0].remotePath).toBe(remotePath);
+        expect(cloud.dropbox.size).toBe(count);
+        const changed = mp4Fixture('another');
+        expect(changed.length).toBe(bytes.length);
+        const [a, b] = await Promise.all([repeat(changed), repeat(changed)]);
+        expect(server.db.copiesOf(a.body.data.id)[0].remotePath).toBe(server.db.copiesOf(b.body.data.id)[0].remotePath);
+        expect(cloud.dropbox.size).toBe(count + 1);
+        expect(cloud.dropbox.get(remotePath)).toEqual(bytes);
+        cloud.dropbox.set(remotePath, changed);
+        await admin.post('/api/v1/media/upload').set(H).set('Content-Type', 'video/mp4')
+          .set('X-File-Name', 'primary-clip.mp4').send(bytes).expect(503);
+        expect(cloud.dropbox.get(remotePath)).toEqual(changed);
+        cloud.dropbox.set(remotePath, bytes);
+      }
 
       const localFiles = () => fs.existsSync(uploadsDir(server.dir)) ? fs.readdirSync(uploadsDir(server.dir)) : [];
       const localFilesBefore = localFiles();

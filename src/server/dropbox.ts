@@ -103,6 +103,28 @@ function appendContentHash(whole: Hash, data: Buffer): string {
   return part.digest('hex');
 }
 
+// Dropbox hashes the individual 4 MiB blocks, including the final short block.
+// A short filesystem read is not necessarily a block boundary.
+export async function dropboxFileHash(source: string): Promise<string> {
+  const hash = createHash('sha256');
+  const handle = await fs.promises.open(source, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(CONTENT_HASH_BLOCK);
+    let used = 0;
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, used, buffer.length - used, null);
+      if (!bytesRead) break;
+      used += bytesRead;
+      if (used === buffer.length) {
+        hash.update(createHash('sha256').update(buffer).digest());
+        used = 0;
+      }
+    }
+    if (used) hash.update(createHash('sha256').update(buffer.subarray(0, used)).digest());
+    return hash.digest('hex');
+  } finally { await handle.close(); }
+}
+
 async function verifiedUpload(response: Response, size: number, expectedHash: string): Promise<DropboxEntry> {
   const metadata = await response.json();
   const entry = toEntry(metadata);
@@ -526,6 +548,20 @@ export class DropboxClient {
 
   async metadata(path: string, signal?: AbortSignal): Promise<DropboxEntry> {
     return toEntry(await this.call('files/get_metadata', { path }, signal));
+  }
+
+  async matchingFile(path: string, size: number, digest: string): Promise<DropboxEntry | undefined> {
+    try {
+      const response = await this.call('files/get_metadata', { path }, AbortSignal.timeout(15_000));
+      const entry = toEntry(response);
+      if (entry.isFolder || entry.path.toLowerCase() !== path.toLowerCase() || entry.size !== size || response.content_hash !== digest) {
+        throw new DropboxError(409, 'الملف الموجود في Dropbox لا يطابق محتوى الرفع. لم يتم استبداله.');
+      }
+      return entry;
+    } catch (error) {
+      if (error instanceof DropboxError && error.status === 404 && /^path\/not_found(\/|$)/.test(error.summary || '')) return undefined;
+      throw error;
+    }
   }
 
   async createFolder(path: string, signal?: AbortSignal) {

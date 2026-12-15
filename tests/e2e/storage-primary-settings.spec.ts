@@ -3,7 +3,8 @@ import { openSettingsSection, signIn } from './helpers';
 
 for (const { device, width, height } of [{ device: 'desktop', width: 1440, height: 900 }, { device: 'phone', width: 390, height: 844 }]) {
   test('independent storage destinations and visible action results on ' + device, async ({ browser }) => {
-    const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height } });
+    // Keep the routed provider status deterministic across WebKit reloads.
+    const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height }, serviceWorkers: 'block' });
     const { page } = admin;
     const mediaTarget = device === 'desktop' ? 'dropbox' : 'nas';
     const backupTarget = device === 'desktop' ? 'nas' : 'gdrive';

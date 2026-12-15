@@ -531,7 +531,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   });
   router.use((error: unknown, _req: Request, res: import('express').Response, next: import('express').NextFunction) => {
     if (!(error instanceof UploadError) || res.headersSent) { next(error); return; }
-    res.status(error.status).json({ error: error.message });
+    res.status(error.status).json({ error: error.message, ...(error.code && { code: error.code }) });
   });
   return router;
 }
