@@ -2,6 +2,79 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import { mp3Fixture } from '../uploadFixtures';
 
+test('retries a refused Dropbox root upload only after the user selects a folder and starts it again', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const endpoint = '**/api/v1/storage/destinations';
+  const folders: string[] = [];
+  const dated: boolean[] = [];
+  try {
+    await page.route(endpoint, route => route.fulfill({ json: { data: [{
+      id: 'team', label: 'حساب التصوير', provider: 'dropbox', root: '', writable: true, binding: 'editorial', canCheckWrite: true,
+    }] } }));
+    await page.route(endpoint + '/team/check-write', route => route.fulfill({ json: { data: {
+      space: 'member', planned: '/غزة/2026/12/15', checked: '/', write: 'scope',
+    } } }));
+    await page.route(endpoint + '/team?**', route => {
+      const folder = new URL(route.request().url()).searchParams.get('folder');
+      return route.fulfill({ json: { data: { entries: folder ? [] : [
+        { name: 'مكتبة', folder: true, size: 0, modifiedAt: '', readOnly: true },
+        { name: 'تصوير', folder: true, size: 0, modifiedAt: '' },
+      ], watches: [] } } });
+    });
+    await page.route('**/api/v1/media/resumable**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'DELETE') return route.fulfill({ status: 204 });
+      if (path.endsWith('/resumable')) {
+        const { destination } = request.postDataJSON();
+        folders.push(destination.folder);
+        dated.push(destination.organizeByDate === true);
+        return route.fulfill({ json: { data: { id: 'upl-' + folders.length, offset: 0, chunkBytes: 4096 } } });
+      }
+      if (request.method() === 'PUT') return route.fulfill({ json: { data: { offset: mp3Fixture.length } } });
+      const cursor = path.match(/\/upl-(\d+)\/complete$/);
+      if (!cursor) return route.abort();
+      if (!folders[Number(cursor[1]) - 1]) return route.fulfill({ status: 403,
+        json: { code: 'STORAGE_FOLDER_WRITE_DENIED', error: 'رفض Dropbox الكتابة في هذا المسار.' } });
+      return route.fulfill({ json: { data: {
+        id: 'upl-' + cursor[1], originalName: 'source.mp3', mimeType: 'audio/mpeg', sizeBytes: mp3Fixture.length,
+        url: '/api/v1/media/files/upl-' + cursor[1], storageLocation: { provider: 'dropbox', path: 'تصوير/source.mp3' },
+      } } });
+    });
+    await page.goto('/media-storage');
+    await expect(page.getByText('للقراءة فقط في Dropbox')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'نقل مكتبة', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'فحص مسار الرفع' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'مساحة العضو · مسار الرفع المتوقع /غزة/2026/12/15' })).toBeVisible();
+    expect(folders).toEqual([]);
+    await page.getByLabel('اختر ملفًا للرفع').setInputFiles({ name: 'source.mp3', mimeType: 'audio/mpeg', buffer: mp3Fixture });
+    await page.getByRole('button', { name: 'ابدأ الرفع' }).click();
+    await expect(page.getByText('رفض Dropbox الكتابة في هذا المسار.')).toBeVisible();
+    await page.getByRole('button', { name: 'تصوير', exact: true }).click();
+    await page.getByRole('checkbox', { name: /تنظيم الرفع داخل هذا المجلد/ }).check();
+    const retry = page.getByRole('button', { name: 'ابدأ الرفع' });
+    await expect(retry).toBeEnabled();
+    expect(folders).toEqual(['']);
+    await retry.click();
+    await expect(page.getByRole('status').filter({ hasText: 'تصوير/source.mp3' })).toBeVisible();
+    expect(folders).toEqual(['', 'تصوير']);
+    await page.goto('/media');
+    await page.getByRole('button', { name: 'رفع مادة وسائط جديدة' }).click();
+    await page.getByRole('combobox', { name: 'الحفظ في' }).selectOption('team');
+    await page.locator('#media-file-input').setInputFiles({ name: 'source.mp3', mimeType: 'audio/mpeg', buffer: mp3Fixture });
+    await expect(page.getByText('رفض Dropbox الكتابة في هذا المسار.')).toBeVisible();
+    await page.getByLabel('مجلد فرعي داخل الوجهة (اختياري)').fill('تصوير');
+    await expect(page.getByRole('checkbox', { name: /تنظيم الرفع داخل هذا المجلد/ })).not.toBeChecked();
+    expect(folders).toEqual(['', 'تصوير', '']);
+    await page.getByRole('button', { name: 'إعادة محاولة رفع الملف' }).click();
+    await expect(page.getByText('تم رفع الملف — source.mp3', { exact: false })).toBeVisible();
+    expect(folders).toEqual(['', 'تصوير', '', 'تصوير']);
+    expect(dated).toEqual([false, true, false, false]);
+  } finally {
+    await close();
+  }
+});
+
 test('shows department and station upload choices and marks the actual saved service on the media card', async ({ browser }, info) => {
   const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;

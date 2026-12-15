@@ -135,7 +135,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     });
   }
 
-  function archiveSearchFence(auth: AuthContext, connection: Connection) {
+  function archiveAccessFence(auth: AuthContext, connection: Connection) {
     const startedAt = { database: db.getMeta('db_id'), databaseGeneration: db.generation, connectionGeneration };
     return () => db.transaction(() => {
       const current = currentBusinessActor(db, { userId: auth.user.id, sessionId: auth.sessionId }, true);
@@ -156,7 +156,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       const connection = readArchiveConnection(db);
       const path = pathFor(req, connection);
       if (!path) return error(res, missingStatus, 'INVALID_ARCHIVE_REQUEST');
-      const checkScope = verifySearchScope ? archiveSearchFence(req.auth!, connection) : undefined;
+      const checkScope = verifySearchScope ? archiveAccessFence(req.auth!, connection) : undefined;
       if (media) db.maintenance.detachRequest();
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), 20_000);
@@ -164,7 +164,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       try {
         const result = await call(req, path, connection, abort.signal, undefined, media);
         if (!result.ok && redactUpstreamErrors) {
-          // Search errors must never carry restricted hits or provider diagnostics.
+          // Search and project errors must not carry restricted records or provider diagnostics.
           await result.body?.cancel();
           if (result.status === 401 || result.status === 403) return error(res, 403, 'ARCHIVE_FORBIDDEN');
           return error(res, 503, 'ARCHIVE_UNAVAILABLE');
@@ -221,12 +221,21 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   router.get('/capabilities', async (req, res) => {
     const connection = readArchiveConnection(db);
     if (connection.state === 'missing') return res.json({ enabled: false });
+    if (connection.state !== 'configured') return res.json({ enabled: false, reason: 'invalid' });
     try {
+      const checkScope = archiveAccessFence(req.auth!, connection);
       const result = await call(req, '/capabilities', connection);
-      if (result.ok) return res.json({ ...(await readCapabilities(result)), enabled: true,
-        binding: connection.state === 'configured' ? archiveProjectBinding(connection.base) : undefined });
+      if (result.ok) {
+        const capabilities = await readCapabilities(result);
+        const status = checkScope();
+        if (status !== 200) return error(res, status, status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
+        return res.json({ ...capabilities, enabled: true, binding: archiveProjectBinding(connection.base) });
+      }
       await result.body?.cancel();
-      return result.status < 500 ? res.json({ enabled: false }) : error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      // Never forward upstream diagnostics or confuse a refused grant with a disabled connector.
+      const reason = result.status === 403 ? 'denied' : result.status === 401 ? 'invalid'
+        : result.status === 404 ? 'disabled' : result.status === 429 ? 'rate_limited' : null;
+      return reason ? res.json({ enabled: false, reason }) : error(res, 503, 'ARCHIVE_UNAVAILABLE');
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
   router.get('/achievements', async (req, res) => {
@@ -270,13 +279,15 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   function matchesProjectBinding(req: Request, connection: Connection) {
     return connection.state === 'configured' && req.query.binding === archiveProjectBinding(connection.base);
   }
-  router.get('/projects', proxy((req, connection) => matchesProjectBinding(req, connection) ? '/projects' : null, { missingStatus: 409 }));
+  router.get('/projects', proxy((req, connection) => matchesProjectBinding(req, connection) ? '/projects' : null,
+    { missingStatus: 409, verifySearchScope: true, redactUpstreamErrors: true }));
   router.post('/projects', async (req, res) => {
     const project = sharedMediaProjectSchema.safeParse(req.body);
     if (!project.success) return error(res, 400, 'PROJECT_INPUT_INVALID');
     try {
       const connection = readArchiveConnection(db);
       if (!matchesProjectBinding(req, connection)) return error(res, 409, 'ARCHIVE_SOURCE_CHANGED');
+      const checkScope = archiveAccessFence(req.auth!, connection);
       const response = await call(req, '/projects', connection, undefined, project.data);
       if (!response.ok) {
         await response.body?.cancel();
@@ -285,6 +296,11 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       }
       const saved = sharedMediaProjectSchema.safeParse(await response.json());
       if (!saved.success || saved.data.id !== project.data.id) return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      // A confirmed remote write may have preceded a local change of scope. Audit it
+      // but never send the project back or encourage resubmitting the same request.
+      if (response.status === 201) audit(req.auth!.user, 'ARCHIVE_PROJECT_CREATED', 'mediaProjects', saved.data.id, 'INFO', 'أُنشئ مشروع أرشيف مشترك', req.ip);
+      const status = checkScope();
+      if (status !== 200) return error(res, status, 'PROJECT_ACCESS_CHANGED');
       return res.status(response.status === 201 ? 201 : 200).json(saved.data);
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
@@ -296,6 +312,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     const input = req.method === 'PUT' ? sharedMediaTimelineInput.safeParse(req.body) : undefined;
     if (input && !input.success) return error(res, 400, 'PROJECT_INPUT_INVALID');
     try {
+      const checkScope = archiveAccessFence(req.auth!, connection);
       const response = await call(req, '/projects/' + encodeURIComponent(parsedId.data), connection, undefined, input?.data);
       if (!response.ok) {
         const status = response.status;
@@ -313,6 +330,8 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       const parsed = sharedMediaTimeline.safeParse(await response.json());
       if (!parsed.success || parsed.data.id !== parsedId.data) return error(res, 503, 'ARCHIVE_UNAVAILABLE');
       if (input) audit(req.auth!.user, 'ARCHIVE_PROJECT_UPDATED', 'mediaProjects', parsedId.data, 'INFO', 'حُفظ الخط الزمني المشترك', req.ip);
+      const status = checkScope();
+      if (status !== 200) return error(res, status, input ? 'PROJECT_ACCESS_CHANGED' : status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
       return res.json(parsed.data);
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   }

@@ -93,7 +93,7 @@ export function MediaArchiveStatus() {
       <button type="button" className={secondary} onClick={() => void load()}>إعادة المحاولة</button>
     </div>}
     {settings && <div className="space-y-4">
-      <p className="text-sm text-slate-700">اضبط الاتصال هنا. تُدار حسابات الأرشيف ومجلداتها المسموح بها في MediaDB.</p>
+      <p className="text-sm text-slate-700">يشمل فحص الاتصال حسابك وحده. يحتاج كل موظف إلى إذن «استعراض مكتبة الوسائط» في مدار وربط معرّفه بحساب نشط في مَشهد (MediaDB) مع صلاحية القراءة والمصادر المسموح بها.</p>
       {!settings.canSave && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">يتطلب الحفظ تفعيل مفتاح تشفير أسرار الخادم STORED_SECRETS_KEY.</p>}
       <form onSubmit={save} className="space-y-3">
         <label className="grid gap-1 text-sm font-semibold text-slate-800">

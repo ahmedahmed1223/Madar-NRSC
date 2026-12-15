@@ -58,6 +58,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const [mode, setMode] = useState<Mode>('');
   const [review, setReview] = useState<Review | null>(null);
   const [reviewStale, setReviewStale] = useState(false);
+  const [textRefresh, setTextRefresh] = useState(0);
   const [now, setNow] = useState(Date.now);
   const run = playback.data?.run;
   const live = manual.data?.live;
@@ -162,7 +163,8 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
         <h3 className="text-base font-bold text-slate-900">على الهواء الآن</h3>
         <div className={cgRow}>
           <CgIconButton icon={RefreshCw} label="تحديث حالة العرض"
-            disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()} />
+            disabled={command.busy || playback.pending || manual.pending || onAir.pending}
+            onClick={() => { setTextRefresh(value => value + 1); void refresh(); }} />
         </div>
       </div>
       <div role="status" aria-label="تأكيد حالة الهواء" className="space-y-2">
@@ -183,7 +185,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           <p dir="auto" className="break-words font-semibold">{fallbackTitle}</p></div>}
       </div>
       {scene && <CgUrgentOnAir key={station.id + trackedSceneKey(scene) + (manualScene ? JSON.stringify([liveItemId, liveReview]) : '')} stationId={station.id} scene={scene}
-        verifyManual={manualScene ? verifyLegacyTimer : undefined} fallbackTitle={fallbackTitle} fallbackLabel={fallbackLabel}
+        textRefresh={textRefresh} verifyManual={manualScene ? verifyLegacyTimer : undefined} fallbackTitle={fallbackTitle} fallbackLabel={fallbackLabel}
         fresh={manualScene ? statusKnown : airFresh} now={now} canEdit={canEdit} canAir={canAir} activeRun={Boolean(run)} blocked={hiding || command.busy || !runStateKnown}
         refresh={refresh} />}
       {showLegacyControls && live && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}

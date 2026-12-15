@@ -12,6 +12,137 @@ const second = { token: 'rb-B', access: 'access-B', namespace: '200', member: 'd
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('probes a root destination without writing and uploads a 68-byte image to an Arabic main station from an unassigned admin', async () => {
+  const files = new Set<string>();
+  const server = await createTestServer({ STORED_SECRETS_KEY: '7a'.repeat(32) });
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  expect(bytes.length).toBe(68);
+  let failure: 'scope' | 'unknown' | undefined;
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', async (target: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(target instanceof Request ? target.url : target);
+    if (!['api.dropboxapi.com', 'content.dropboxapi.com'].includes(url.hostname)) return realFetch(target, init);
+    const headers = new Headers(init?.headers);
+    if (url.pathname === '/oauth2/token') return Response.json({ access_token: 'test-token' });
+    if (url.pathname === '/2/users/get_current_account') return Response.json({
+      account_id: 'dbid:fixture', name: { display_name: 'Account' },
+      root_info: { '.tag': 'team', root_namespace_id: '100', home_namespace_id: '101' },
+    });
+    expect(headers.has('dropbox-api-path-root')).toBe(false);
+    expect(headers.has('dropbox-api-select-user')).toBe(false);
+    const arg = headers.get('dropbox-api-arg');
+    const { path } = JSON.parse(arg || String(init?.body));
+    if (url.pathname === '/2/files/list_folder') return Response.json({ entries: [], has_more: false });
+    if (url.pathname === '/2/files/get_metadata') {
+      if (files.has(path)) return Response.json({ '.tag': 'folder' });
+      return Response.json({ error_summary: 'path/...', error: { '.tag': 'path', path: { '.tag': 'not_found' } } }, { status: 409 });
+    }
+    if (url.pathname === '/2/files/create_folder_v2') {
+      if (failure === 'scope') return new Response('Your app (ID: private-id) does not have the required scope "files.content.write".', { status: 400 });
+      if (failure) return Response.json({ error_summary: 'secret-provider-message/...' }, { status: 409 });
+      files.add(path);
+      return Response.json({});
+    }
+    if (url.pathname === '/2/files/upload') {
+      expect(arg).toContain('\\u');
+      expect(files.has(posix.dirname(path))).toBe(true);
+      expect(Buffer.from(init!.body as Buffer)).toEqual(bytes);
+      files.add(path);
+      const content_hash = createHash('sha256').update(createHash('sha256').update(bytes).digest()).digest('hex');
+      return Response.json({ id: 'id:png', name: posix.basename(path), path_display: path, size: bytes.length, content_hash });
+    }
+    throw new Error('Unexpected operation ' + url.pathname);
+  });
+  try {
+    const settings = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('settings', settings.id, { ...settings.d,
+      stations: [{ id: 'غزة', name: 'المركز', isMain: true }], stationGroups: [],
+    }, settings.p, null);
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const staff = await loginAgent(server.app, 'media@akhbar.tv');
+    const account = (await admin.post(configuration + '/accounts').set(mutation).send({
+      label: 'Account', provider: 'dropbox', clientId: 'abcdefg', clientSecret: 'fixture', refreshToken: 'fixture',
+    }).expect(201)).body.data;
+    const { id } = (await admin.post(configuration).set(mutation).send({
+      root: '/', stationId: '*', remote: account.remote, label: 'Root', writable: true,
+    }).expect(201)).body.data;
+    const api = '/api/v1/media/resumable';
+    const transfer = (await admin.post(api).set(mutation).send({
+      name: 'sample.png', mimeType: 'image/png', size: bytes.length, destination: { id, folder: '' }, registerInLibrary: 'catalog',
+    }).expect(201)).body.data;
+    const stage = api + '/' + transfer.id;
+    await admin.put(stage).set(mutation).set('Content-Type', 'application/octet-stream')
+      .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+    failure = 'scope';
+    const scope = await admin.post(stage + '/complete').set(mutation).expect(403);
+    expect(scope.body.error).toContain('files.content.write');
+    expect(scope.body.error).not.toContain('private-id');
+    failure = 'unknown';
+    const unknown = await admin.post(stage + '/complete').set(mutation).expect(409);
+    expect(unknown.body.error).toContain('إنشاء مجلد');
+    expect(unknown.body.error).not.toContain('secret-provider-message');
+    expect(unknown.body.code).toBe('STORAGE_FOLDER_PREPARE_FAILED');
+    failure = undefined;
+    const probe = destinationRoute + '/' + id + '/check-write';
+    await staff.post(probe).set(mutation).send({ folder: '' }).expect(403);
+    await admin.post(probe).set(mutation).send({ folder: '../' }).expect(400);
+    const check = (await admin.post(probe).set(mutation).send({ folder: '' }).expect(200)).body.data;
+    expect(check).toMatchObject({ checked: '/', space: 'member', write: 'scope' });
+    expect(check.planned).toMatch(/^\/غزة\/\d{4}\/\d{2}\/\d{2}$/);
+    expect(files.size).toBe(0);
+    await admin.post(stage + '/complete').set(mutation).expect(200);
+    expect(files.size).toBe(5);
+    expect(files.has(check.planned + '/' + transfer.id + '-sample.png')).toBe(true);
+    const recheck = (await admin.post(probe).set(mutation).send({ folder: '' }).expect(200)).body.data;
+    expect(recheck).toMatchObject({ checked: check.planned, write: 'folder' });
+    expect(files.size).toBe(5);
+
+    // The root may reject new folders while an existing team folder accepts them.
+    const nested = async (folder: string, beforeComplete?: () => Promise<void>) => {
+      const result = (await admin.post(api).set(mutation).send({
+        name: 'nested.png', mimeType: 'image/png', size: bytes.length,
+        destination: { id, folder, ...(folder && { organizeByDate: true }) }, registerInLibrary: 'catalog',
+      }).expect(201)).body.data;
+      const pending = api + '/' + result.id;
+      await admin.put(pending).set(mutation).set('Content-Type', 'application/octet-stream')
+        .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+      await beforeComplete?.();
+      return admin.post(pending + '/complete').set(mutation);
+    };
+    expect((await nested('مجلد مفقود')).status).toBe(404);
+    expect(files.size).toBe(5);
+    files.add('/للرفع');
+    const preview = (await admin.post(probe).set(mutation).send({ folder: 'للرفع', organizeByDate: true }).expect(200)).body.data;
+    expect(preview).toMatchObject({ checked: '/للرفع', planned: '/للرفع' + check.planned });
+    expect(files.size).toBe(6);
+    const saved = await nested('للرفع');
+    expect(saved.status).toBe(200);
+    expect(files.has(preview.planned + '/' + saved.body.data.id + '-nested.png')).toBe(true);
+
+    const endpoint = configuration + '/' + id;
+    const current = (await admin.get(configuration).expect(200)).body.data.destinations[0];
+    const details = (await admin.get(destinationRoute).expect(200)).body.data[0];
+    const body = { version: current.editVersion, label: current.label, writable: true, uploadBase: '/للرفع' };
+    await staff.put(endpoint).set(mutation).send(body).expect(403);
+    await admin.put(endpoint).set(mutation).send({ ...body, uploadBase: '../خارج' }).expect(400);
+    await admin.put(endpoint).set(mutation).send({ ...body, uploadBase: 'غير موجود' }).expect(404);
+    const edit = await admin.put(endpoint).set(mutation).send(body).expect(200);
+    await admin.put(endpoint).set(mutation).send({ ...body, uploadBase: '' }).expect(409);
+    expect((await admin.get(destinationRoute).expect(200)).body.data[0]).toMatchObject({
+      binding: details.binding, root: '', uploadBase: 'للرفع',
+    });
+    const planned = (await admin.post(probe).set(mutation).send({ folder: '' }).expect(200)).body.data;
+    expect(planned.planned).toBe(preview.planned);
+    const defaultUpload = await nested('', async () => {
+      // Clearing the default while the transfer is in flight must not redirect it.
+      await admin.put(endpoint).set(mutation).send({ ...body, version: edit.body.data.editVersion, uploadBase: '' }).expect(200);
+    });
+    expect(defaultUpload.status).toBe(200);
+    expect(files.has(preview.planned + '/' + defaultUpload.body.data.id + '-nested.png')).toBe(true);
+    expect((await admin.post(probe).set(mutation).send({ folder: '' }).expect(200)).body.data.planned).toBe(check.planned);
+  } finally { server.close(); }
+});
+
 it('isolates two native Dropbox accounts and uses the chosen account and team root for each destination', async () => {
   const providerRequests: Array<{ path: string; root: string; access: string; member: string; target: string }> = [];
   const deniedWriteRoots = new Set<string>();
@@ -19,6 +150,7 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
   const folders = new Set([first.folder, second.folder]);
   const tokenScopeProbes: string[] = [];
   let missingContentRead = false;
+  let writeDenial = '';
   let empty = false;
   let loseCreateReply: { path: string; persisted: boolean } | undefined;
   const realFetch = globalThis.fetch;
@@ -57,13 +189,18 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     const body = JSON.parse(headers.get('dropbox-api-arg') || String(init?.body || '{}'));
     const path = body.path ?? body.commit_info?.path ?? '';
     providerRequests.push({ path: url.pathname, root, access: account.access, member, target: path });
+    if (writeDenial && ['/2/files/create_folder_v2', '/2/files/upload'].includes(url.pathname)) {
+      return Response.json({ error_summary: writeDenial + '/...', error: { required_scope: 'files.content.write' } },
+        { status: writeDenial === 'missing_scope' ? 401 : 409 });
+    }
     if (!root || root !== account.namespace || member !== account.member || (path && !path.startsWith(account.folder))) {
       return Response.json({ error_summary: 'path/not_found/...' }, { status: 409 });
     }
     if (url.pathname === '/2/files/list_folder') {
       if (path && !folders.has(path)) return Response.json({ error_summary: 'path/not_found/...' }, { status: 409 });
       const entries = !empty && path === account.folder
-        ? [{ '.tag': 'file', id: 'id:proof', name: 'candidate.mp4', size: 50, path_display: path + '/candidate.mp4' }] : [];
+        ? [{ '.tag': 'file', id: 'id:proof', name: 'candidate.mp4', size: 50, path_display: path + '/candidate.mp4',
+          sharing_info: { read_only: deniedWriteRoots.has(account.namespace) } }] : [];
       return Response.json({ entries, has_more: false });
     }
     if (url.pathname === '/2/files/get_metadata') {
@@ -185,6 +322,17 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     }
     expect(tokenScopeProbes).toEqual([]);
     let studioDestinationId = '';
+    const teamRoot = (await admin.post(configuration).set(mutation)
+      .send({ label: 'Team root', remote: b.remote, root: '', stationId: '*', writable: true }).expect(201)).body.data;
+    for (const [error, detail] of [['path/no_write_permission', 'مجلد'], ['path/access_restricted', 'سياسة'],
+      ['missing_scope', 'files.content.write']]) {
+      writeDenial = error;
+      const refusal = await admin.post(destinationRoute + '/' + teamRoot.id + '/entry').set(mutation)
+        .send({ operation: 'mkdir', folder: '', name: 'Daily' }).expect(403);
+      expect(refusal.body.error).toContain(detail);
+      expect(refusal.body.error).toContain('Dropbox');
+    }
+    writeDenial = '';
     for (const [linked, account] of [[a, first], [b, second]] as const) {
       const draft = { label: linked.label, remote: linked.remote, root: account.folder.slice(1), stationId: '*', writable: true };
       const access = await admin.post(configuration + '/test').set(mutation).send({ ...draft, check: 'write' }).expect(200);
@@ -205,6 +353,11 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
       const transfer = resumable + '/' + upload.body.data.id;
       await admin.put(transfer).set(mutation).set('Content-Type', 'application/octet-stream')
         .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
+      writeDenial = 'path/no_write_permission';
+      const refusal = await admin.post(transfer + '/complete').set(mutation).expect(403);
+      expect(refusal.body.error).toContain('Dropbox');
+      expect(refusal.body.code).toBe('STORAGE_FOLDER_WRITE_DENIED');
+      writeDenial = '';
       const completed = await admin.post(transfer + '/complete').set(mutation).expect(200);
       expect(completed.body.data.url).toContain(id + '/download?folder=Daily');
       expect(completed.body.data.storageLocation).toEqual({
@@ -236,6 +389,8 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
       });
     }
     deniedWriteRoots.add(second.namespace);
+    const restrictedFolder = (await admin.get(destinationRoute + '/' + studioDestinationId).expect(200)).body.data;
+    expect(restrictedFolder.entries[0]).toMatchObject({ name: 'candidate.mp4', readOnly: true });
     const readOnlyDraft = { label: b.label, remote: b.remote, root: second.folder.slice(1), stationId: '*', writable: true };
     await admin.post(configuration + '/test').set(mutation).send(readOnlyDraft).expect(200);
     await admin.post(configuration + '/test').set(mutation).send({ ...readOnlyDraft, check: 'write' }).expect(403);

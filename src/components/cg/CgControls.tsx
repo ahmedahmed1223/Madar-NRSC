@@ -101,7 +101,7 @@ export function CgTextField({ label, value, onChange, multiline = false, rows = 
     'aria-describedby': showCount ? hintId : undefined,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const text = event.target.value;
-      onChange(multiline ? text : text.replace(/[\\r\\n]+/g, ' '));
+      onChange(multiline ? text : text.replace(/[\r\n]+/g, ' '));
     },
   };
 

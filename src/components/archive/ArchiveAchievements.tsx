@@ -67,10 +67,10 @@ export function ArchiveAchievements({ capability, renderPreview }: {
   const rowKey = (row: Row) => JSON.stringify([row.materialId, row.action, row.performedAt]);
   return <section aria-labelledby={id + 'title'} className="mb-4 min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
     <h2 id={id + 'title'} className="font-bold">إنجازي في الأرشيف</h2>
-    <p className="text-sm text-slate-700">بيانات من مَشهد فقط، ولا تُضاف إلى إنجازات مدار.</p>
-    {!supported ? <p className="text-sm text-slate-600">{capability === false
+    {!supported ? <p className="text-sm text-slate-600">يمكنك البحث في مواد الأرشيف المتاحة لك. {capability === false
       ? 'سجل إنجاز الأرشيف غير مفعّل لهذا الحساب.'
       : 'نسخة الأرشيف المتصلة لا توفر سجل الإنجاز.'}</p> : <>
+      <p className="text-sm text-slate-700">بيانات من مَشهد فقط، ولا تُضاف إلى إنجازات مدار.</p>
       <button type="button" aria-expanded={open} aria-controls={id + 'details'} className={button}
         onClick={() => { setOpen(!open); setPage(undefined); setPreview(null); }}>
         {open ? 'إخفاء سجل الإنجاز' : 'عرض سجل الإنجاز'}

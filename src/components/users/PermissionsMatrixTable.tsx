@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { matchesQuery } from '../../shared/search';
+import { permissionExplanation } from './PermissionAccessGuide';
 import {
   ALL_PERMISSIONS,
   PERMISSION_CATEGORIES,
@@ -210,7 +211,7 @@ export const PermissionsMatrixTable: React.FC<PermissionsMatrixTableProps> = ({
                             </span>
                           </div>
                           <span className="text-2xs text-slate-500 mt-0.5 line-clamp-1">
-                            {perm.description}
+                            {permissionExplanation(perm)}
                           </span>
                         </div>
                       </td>

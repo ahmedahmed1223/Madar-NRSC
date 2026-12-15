@@ -20,6 +20,7 @@ import { useUiStyle } from '../hooks/useUiStyle';
 import { AR, countLabel } from '../shared/arabicPlural';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
+import { ApiError } from '../services/http';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
@@ -259,6 +260,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [retryFile, setRetryFile] = useState<File | null>(null);
+  const [canRelocateUpload, setCanRelocateUpload] = useState(false);
+  const [organizeByDate, setOrganizeByDate] = useState(false);
   const activeUpload = useRef<ReturnType<typeof uploadMediaFile> | null>(null);
   const uploadSelection = useRef(0);
   const [savingUpload, setSavingUpload] = useState(false);
@@ -329,6 +332,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setUploadProgress(null);
     setUploadError(null);
     setRetryFile(null);
+    setCanRelocateUpload(false);
+    setOrganizeByDate(false);
     setIsUploadModalOpen(true);
     if (imported) {
       setUploaded({ ...imported, source });
@@ -352,6 +357,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     if (!file || activeUpload.current || !storageOptions || (destinationId && !selectedStorageDestination)) return;
     if (retryFile && retryFile !== file) void discardMediaUpload(retryFile);
     setRetryFile(file);
+    setCanRelocateUpload(false);
     setUploadError(null);
     if (uploaded) setFileUrl('');
     setUploaded(null);
@@ -361,7 +367,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setDurationSeconds(0);
     const controller = new AbortController();
     const task = selectedStorageDestination ? {
-      promise: uploadDestinationFile(file, { id: selectedStorageDestination.id, binding: selectedStorageDestination.binding, folder: namedDestination.folder.trim() },
+      promise: uploadDestinationFile(file, { id: selectedStorageDestination.id, binding: selectedStorageDestination.binding, folder: namedDestination.folder.trim(),
+        ...(organizeByDate && { organizeByDate: true }) },
         currentUser.id, controller.signal, setUploadProgress, true),
       abort: () => controller.abort(),
     } : uploadMediaFile(file, setUploadProgress, { keepInSharedFolder: destination !== 'local' && shareOffered && keepInShare,
@@ -378,7 +385,10 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       setMediaType(mediaTypeForMime(result.mimeType));
       setTitle(current => current.trim() ? current : file.name.replace(/\.[^.]+$/, ''));
     } catch (err: any) {
-      if (activeUpload.current === task) setUploadError(err?.message || 'فشل رفع الملف');
+      if (activeUpload.current === task) {
+        setUploadError(err?.message || 'فشل رفع الملف');
+        setCanRelocateUpload(err instanceof ApiError && (err.code === 'STORAGE_FOLDER_WRITE_DENIED' || err.code === 'STORAGE_FOLDER_PREPARE_FAILED'));
+      }
     } finally {
       if (activeUpload.current === task) {
         activeUpload.current = null;
@@ -918,10 +928,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       >
         <form onSubmit={handleSaveUpload} className="space-y-4">
           {!uploaded && <NamedMediaDestinationPicker choices={namedDestinations}
-            id={destinationId} folder={namedDestination.folder} onChange={(id, folder) => setNamedDestination({ id, folder })}
-            disabled={uploadProgress !== null || !!retryFile}
+            id={destinationId} folder={namedDestination.folder} onChange={(id, folder) => {
+              if (canRelocateUpload && retryFile) void discardMediaUpload(retryFile);
+              if (id !== destinationId || !folder.trim()) setOrganizeByDate(false);
+              setNamedDestination({ id, folder });
+            }}
+            disabled={uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
             loading={!storageOptions} failed={storageOptions?.failed}
             primary={destination === 'local' ? { provider: 'local' } : defaultMediaPlace(storage)} />}
+          {!uploaded && selectedStorageDestination?.provider === 'dropbox' && namedDestination.folder.trim() &&
+            <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={organizeByDate} disabled={uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
+                onChange={event => {
+                  if (retryFile) void discardMediaUpload(retryFile);
+                  setOrganizeByDate(event.target.checked);
+                }} />
+              تنظيم الرفع داخل هذا المجلد حسب المحطة والسنة والشهر واليوم
+            </label>}
           {!uploaded && !destinationId && <MediaUploadDestination value={destination} onChange={setDestination} status={storage}
             disabled={uploadProgress !== null || !!retryFile} share={keepInShare} onShare={setKeepInShare} />}
           {/* File upload */}

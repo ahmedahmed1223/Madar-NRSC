@@ -2,7 +2,7 @@ import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSetti
 import { isAssistantBlocked } from '../../shared/assistantSurfaces';
 import type { AssistantMode } from './AssistantEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { EyeOff } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
@@ -76,6 +76,7 @@ interface Props {
   canOpenArchive?: boolean;
   canReviewEditorial?: boolean;
   onNavigate: (path: string) => void;
+  canConfigureChat?: boolean;
   onUseOutput?: (text: string) => boolean;
 }
 
@@ -90,10 +91,11 @@ interface JournalEntry {
   createdAt: number;
 }
 
-export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, entryScope, databaseId, screen, programId, episodeId, activeRecord = null, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, canReviewEditorial = false, onNavigate, onUseOutput }: Props) {
+export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, entryScope, databaseId, screen, programId, episodeId, activeRecord = null, canOpenNewsroom, canOpenProgrammes, canOpenArchive = false, canReviewEditorial = false, canConfigureChat = false, onNavigate, onUseOutput }: Props) {
   const hiddenKey = 'madar-ai-workspace:hidden:' + JSON.stringify([userId, databaseId]);
   const [hidden, setHidden] = useState(() => {
-    try { return localStorage.getItem(hiddenKey) === 'true'; }
+    // Older builds persisted "true" on any close, even when the user did not ask to hide the launcher.
+    try { return localStorage.getItem(hiddenKey) === 'manual'; }
     catch { return false; }
   });
   const [presentation, setPresentation] = useState<AiWorkspacePresentation>('quick');
@@ -136,8 +138,6 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     catch { return ''; }
   });
   const screenBlocked = isAssistantBlocked(screen);
-  const hiddenControl = useRef<HTMLButtonElement>(null);
-  const restoreHiddenFocus = useRef(false);
   const conversationOpen = !hidden && !screenBlocked && presentation !== 'quick' && (projectOpen || area === 'chat');
   const threadId = projectOpen ? projectThread?.id : thread?.id;
   const projectId = projectOpen ? project?.id : undefined;
@@ -160,6 +160,18 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const remote = remoteRoutes.find(route => routeKey(route) === preferredModel)
     ?? (allowedModels.length ? undefined : remoteRoutes[0]);
   const model = remote?.model ?? (allowedModels.includes(preferredModel) ? preferredModel : defaultModel ?? allowedModels[0] ?? '');
+  const modelHint = generation.modelStatus === 'loading' ? 'جارٍ التحقق من نماذج المحادثة…' : <>
+    <span>{generation.modelStatus === 'error' ? 'تعذّر التحقق من نماذج المحادثة. تحقق من الاتصال.'
+      : canConfigureChat ? 'لا يوجد نموذج محادثة متاح. للمحادثة إعداد مستقل عن التحرير.'
+      : 'لا يوجد نموذج محادثة متاح لحسابك. راجع مسؤول النظام.'}</span>
+    <span className="aiw-model-actions">
+      {canConfigureChat && generation.modelStatus === 'ready' && <button type="button" onClick={() => {
+        onNavigate('/settings/ai');
+        setPresentation('quick');
+      }}>إعداد نماذج المحادثة</button>}
+      <button type="button" onClick={generation.retryModels}>إعادة الفحص</button>
+    </span>
+  </>;
   const domain = freeMode ? undefined : canOpenProgrammes && (projectOpen ? !!(project?.programId || project?.episodeId) : programmeContext.has(screen))
     ? 'programmes' as const : !projectOpen && canOpenNewsroom && newsroomContext.has(screen) ? 'news' as const : undefined;
   const contextKey = JSON.stringify([threadId, projectId, isTemporary, remote?.provider, model, domain, selectedAgent?.id, freeMode, capabilities, activeRecord ? `${activeRecord.kind}:${activeRecord.id}` : '']);
@@ -178,7 +190,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   const changeHidden = useCallback((next: boolean) => {
     setHidden(next);
-    try { localStorage.setItem(hiddenKey, String(next)); }
+    try {
+      if (next) localStorage.setItem(hiddenKey, 'manual');
+      else localStorage.removeItem(hiddenKey);
+    }
     catch { /* Presentation preferences are optional. */ }
   }, [hiddenKey]);
 
@@ -296,12 +311,6 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     return () => window.removeEventListener('keydown', toggle);
   }, [changeHidden, hidden, screenBlocked]);
 
-  useEffect(() => {
-    if (!hidden || screenBlocked || !restoreHiddenFocus.current) return;
-    restoreHiddenFocus.current = false;
-    hiddenControl.current?.focus({ preventScroll: true });
-  }, [hidden, screenBlocked]);
-
   const availableAreas: AiWorkspaceArea[] = ['chat'];
   if (canOpenNewsroom) availableAreas.push('newsroom');
   if (canOpenProgrammes) availableAreas.push('programmes');
@@ -350,9 +359,14 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   } : undefined;
 
   const closeAssistant = () => {
-    restoreHiddenFocus.current = true;
+    setOptionsOpen(false);
     setPresentation('quick');
+  };
+  const hideLauncher = () => {
+    closeAssistant();
     changeHidden(true);
+    document.getElementById('app-main')?.focus({ preventScroll: true });
+    notify({ type: 'info', message: 'أُخفي زر المساعد. اختر «مساعد مدار» من القائمة الرئيسية لإظهاره من جديد.' });
   };
 
   const evidenceScope = JSON.stringify([memoryScope, evidenceWorkspace]);
@@ -518,6 +532,9 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const storedMessages = history?.threadId === threadId ? history?.messages ?? [] : [];
   const baseMessages = isTemporary ? generation.temporaryMessages : storedMessages;
   const messages = [...baseMessages, ...generation.messages.filter(message => !baseMessages.some(existing => existing.id === message.id))];
+  const hideLauncherButton = <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800" onClick={hideLauncher}>
+    <EyeOff size={16} aria-hidden="true" />إخفاء زر المساعد العائم
+  </button>;
   const composerOptions = enabled ? <>{optionsOpen && <fieldset className="aiw-generation-options">
     <label>
       <span>{remoteRoutes.length ? 'المزوّد والنموذج' : 'النموذج المحلي'}</span>
@@ -588,6 +605,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       }} />
       الاستعانة بأدوات مدار للقراءة فقط
     </label>}
+    {hideLauncherButton}
   </fieldset>}
     {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
       <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
@@ -618,7 +636,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         </button>
       </li>)}
     </ul>}
-  </> : undefined;
+  </> : optionsOpen ? hideLauncherButton : undefined;
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
   const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
@@ -641,10 +659,6 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   return <>
     {generation.review && !screenBlocked && <WorkspaceDisclosure {...generation.review} />}
-    {hidden && !screenBlocked && <button type="button" ref={hiddenControl} className="aiw-restore" aria-label="إظهار مساعد مدار"
-      title="إظهار مساعد مدار (Alt+Shift+A)" onClick={() => { changeHidden(false); setPresentation('panel'); }}>
-      <Sparkles size={16} aria-hidden="true" />
-    </button>}
     <AiWorkspaceDock
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
       availableAreas={availableAreas} area={activeArea} onAreaChange={changeArea}
@@ -728,6 +742,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onForkMessage={!isTemporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
+      modelHint={modelHint}
       generationNotice={generation.error ?? undefined}
       historyError={!isTemporary && historyError?.threadId === thread?.id ? historyError?.message : undefined}
       onRetryHistory={refreshHistory}
@@ -749,6 +764,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onForkMessage={projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
+      modelHint={modelHint}
       generationNotice={generation.error ?? undefined}
       historyError={historyError?.threadId === projectThread?.id ? historyError?.message : undefined}
       onRetryHistory={refreshHistory}

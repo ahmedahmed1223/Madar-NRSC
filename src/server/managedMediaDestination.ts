@@ -36,8 +36,8 @@ export function registerManagedDestination(db: NewsroomDatabase, record: UploadR
       const url = MEDIA_FILE_URL_PREFIX + record.id;
       db.writeRow('media', id, {
         id, title: record.originalName, originalName: record.originalName, fileName: record.originalName,
-        fileSize: record.sizeBytes, fileSizeBytes: record.sizeBytes, mimeType: record.mimeType, mediaType, fileUrl: url, url,
-        createdAt: record.createdAt, uploadedAt: record.createdAt, ownerId: catalogOwner.id, uploadedById: catalogOwner.id,
+        fileSize: record.sizeBytes, fileSizeBytes: record.sizeBytes, mimeType: record.mimeType, mediaType, url,
+        createdAt: record.createdAt, uploadedAt: record.createdAt, ownerId: catalogOwner.id, ownerName: catalogOwner.fullName, uploadedById: catalogOwner.id,
         uploadedByName: discovered ? 'ملف خارجي · متابعة المجلد' : catalogOwner.fullName, stationId: catalogOwner.stationId, rights: { status: 'UNKNOWN' },
         ...(mediaType === 'VIDEO' && { videoStatus: 'RAW' }),
       }, db.positionBounds('media').min - 1, catalogOwner.id);

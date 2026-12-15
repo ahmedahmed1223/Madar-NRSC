@@ -199,6 +199,33 @@ it('uses the permitted station and preserves explicit folders on a shared Drive 
     const explicit = await upload('Special');
     expect(explicit.receipt.storageLocation.path).toMatch(/^Shared\/Dated\/Special\/.+-coverage\.mp4$/);
     expect(explicit.transfers.map(args => args[0])).toEqual(['copyto']);
+    // A destination upload registers the library item on the server. 8.2 also
+    // stored a duplicate URL and only the display name of the uploader.
+    for (const [receipt, legacy] of [[explicit.receipt, true], [automatic.receipt, false]] as const) {
+      const assetId = 'media-' + receipt.id;
+      const asset = server.db.getRow('media', assetId)!;
+      if (legacy) {
+        const old = { ...asset.d, fileUrl: asset.d.url };
+        delete old.ownerName;
+        server.db.writeRow('media', assetId, old, asset.p, account.id);
+      } else {
+        expect(asset.d).not.toHaveProperty('fileUrl');
+        expect(asset.d.ownerName).toBe(account.d.fullName);
+      }
+      const row = server.db.getRow('media', assetId)!;
+      const trash = async (changes: Record<string, unknown>) => (await admin.post('/api/v1/data/sync').set(headers)
+        .send({ ops: [{ c: 'media', id: assetId, op: 'upsert', baseV: row.v,
+          d: { ...row.d, ...changes, deletedAt: new Date().toISOString() } }] })).body.results[0];
+      expect(await trash({ title: 'عنوان مختلف' })).toMatchObject({ ok: false });
+      expect(await trash({ url: '/api/v1/media/files/other' })).toMatchObject({ ok: false });
+      expect(await trash({})).toMatchObject({ ok: true });
+      const removed = server.db.getRow('media', assetId)!;
+      expect(removed.d.deletedAt).toBeTruthy();
+      await admin.post('/api/v1/trash/media/' + assetId + '/restore').set(headers).send({ baseV: removed.v }).expect(200);
+      expect(server.db.getRow('media', assetId)?.d).toMatchObject({
+        url: asset.d.url, title: asset.d.title, ownerId: account.id, deletedAt: null,
+      });
+    }
   } finally {
     await admin.delete(config + '/' + id).set(headers).expect(200);
     server.db.writeRow('users', account.id, account.d, account.p, null);
@@ -335,6 +362,33 @@ it('lets system admins register two separate Drive accounts and test the configu
   await operator.get(url + '/' + second.body.data.id).expect(404);
 });
 
+
+it('limits a single-station destination by role and rechecks changed exclusions for existing sessions', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const employee = await loginAgent(server.app, 'media@akhbar.tv');
+  const otherStation = await loginAgent(server.app, server.db.getRow('users', 'usr-6')!.d.email);
+  const config = url + '/configuration';
+  const draft = { label: 'رفع مخصص لغزة', remote: 'drive-news', stationId: 'gaza', writable: true, root: 'Shared/LocalOnly' };
+  await admin.post(config).set(headers).send({ ...draft, excludedStationIds: ['main'] }).expect(400);
+  const added = await admin.post(config).set(headers).send({ ...draft, excludedRoleIds: ['role-media'] }).expect(201);
+  const id = added.body.data.id;
+  const path = url + '/' + id;
+  try {
+    const setRoles = async (excludedRoleIds: string[]) => {
+      const { editVersion: version } = (await admin.get(config)).body.data.destinations.find((item: { id: string }) => item.id === id);
+      await admin.put(config + '/' + id).set(headers).send({ version, label: draft.label, writable: true, excludedRoleIds }).expect(200);
+    };
+    await employee.get(path).expect(404);
+    await setRoles([]);
+    await employee.get(path).expect(200);
+    await otherStation.get(path).expect(404);
+    await setRoles(['role-media']);
+    await employee.get(path).expect(404);
+    await employee.post(path + '/entry').set(headers).send({ operation: 'mkdir', folder: '', name: 'محاولة' }).expect(404);
+  } finally {
+    await admin.delete(config + '/' + id).set(headers).expect(200);
+  }
+});
 
 it('shares one destination across stations while enforcing station and role exceptions on direct access', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');

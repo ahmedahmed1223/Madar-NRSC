@@ -31,11 +31,12 @@ export interface MediaDestination extends StorageDestinationScope {
   writable?: boolean;
   remote: string;
   root: string;
+  uploadBase?: string;
   editRevision?: string;
   uploadDefault?: MediaUploadDefaultScope;
   uploadDepartmentId?: string;
 }
-export interface DestinationEntry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
+export interface DestinationEntry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean; readOnly?: boolean }
 export const destinationKinds = ['video', 'audio', 'image', 'document'] as const;
 export type DestinationKind = (typeof destinationKinds)[number];
 const extensions: Record<DestinationKind, Set<string>> = {
@@ -66,8 +67,9 @@ export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTIN
       !Object.hasOwn(STORAGE_DESTINATION_PROVIDERS, value.provider) || typeof value.label !== 'string' || !value.label.trim() ||
       value.label.length > 100 || typeof value.stationId !== 'string' || !value.stationId.trim() ||
       (value.writable !== undefined && typeof value.writable !== 'boolean')) throw new Error('Invalid media destination configuration');
+    if (value.stationId !== ALL_STORAGE_STATIONS && value.excludedStationIds !== undefined) throw new Error('Invalid media station exclusions');
     for (const values of [value.excludedStationIds, value.excludedRoleIds]) {
-      if (values !== undefined && (value.stationId !== ALL_STORAGE_STATIONS || !Array.isArray(values) ||
+      if (values !== undefined && (!Array.isArray(values) ||
         values.length > 200 || values.some(id => typeof id !== 'string' || !id || id.length > 160))) {
         throw new Error('Invalid media destination exclusions');
       }
@@ -79,6 +81,10 @@ export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTIN
       throw new Error('Invalid media destination upload default');
     }
     destinationPath(value.root);
+    if (value.uploadBase !== undefined) {
+      if (value.provider !== 'dropbox' || !value.remote.startsWith(nativeStoragePrefix)) throw new Error('Invalid Dropbox upload folder');
+      destinationPath(value.uploadBase);
+    }
     ids.add(value.id);
     return value;
   });
@@ -199,7 +205,7 @@ export async function linkedMediaAccounts() {
 
 export async function listDestination(d: MediaDestination, folder: string, db?: NewsroomDatabase): Promise<DestinationEntry[]> {
   const rows = d.remote.startsWith(nativeStoragePrefix) && db
-    ? (await listNativeDestination(db, d, folder)).map(row => ({ Name: row.name, IsDir: row.folder, Size: row.size, ModTime: row.modifiedAt }))
+    ? (await listNativeDestination(db, d, folder)).map(row => ({ Name: row.name, IsDir: row.folder, Size: row.size, ModTime: row.modifiedAt, readOnly: row.readOnly }))
     : JSON.parse(await run(['lsjson', destinationRemotePath(d, folder), '--no-mimetype'])) as Array<{
     Name: string; IsDir: boolean; Size: number; ModTime: string;
   }>;
@@ -209,7 +215,8 @@ export async function listDestination(d: MediaDestination, folder: string, db?: 
       const name = entryName(row.Name);
       const existing = entries.get(name);
       if (existing) existing.ambiguous = true;
-      else entries.set(name, { name, folder: row.IsDir, size: row.Size, modifiedAt: row.ModTime });
+      else entries.set(name, { name, folder: row.IsDir, size: row.Size, modifiedAt: row.ModTime,
+        ...('readOnly' in row && row.readOnly === true && { readOnly: true }) });
     } catch { /* An entry outside the supported path format cannot be addressed safely. */ }
   }
   return [...entries.values()].sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name, 'ar', { numeric: true }));

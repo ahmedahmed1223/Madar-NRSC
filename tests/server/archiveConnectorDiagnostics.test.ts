@@ -7,6 +7,58 @@ import { createTestServer, listen, loginAgent } from '../helpers';
 const statusPath = '/api/v1/media-archive/status';
 const privateUpstreamDetail = 'private connection name and signing diagnostics';
 
+it('separates local media access from each signed archive grant and retries without reusing another user’s grant', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const provider = express();
+  const subjects: string[] = [];
+  let status = 403;
+  let beforeResponse: (() => void) | undefined;
+  provider.get('/internal/v1/archive/capabilities', (req, res) => {
+    const claims = req.get('Authorization')!.split('.')[1];
+    const { sub } = JSON.parse(Buffer.from(claims, 'base64url').toString());
+    subjects.push(sub);
+    beforeResponse?.();
+    if (sub === 'usr-1' || status === 200) {
+      return res.json({ storage: true, transcript: false, play: sub === 'usr-1' });
+    }
+    res.status(status).json({ code: 'ARCHIVE_FORBIDDEN', detail: privateUpstreamDetail });
+  });
+  const remote = await listen(provider);
+  vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
+  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+  const fixture = await createTestServer();
+  try {
+    const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(fixture.app, 'editor@akhbar.tv');
+    const url = '/api/v1/media-archive/capabilities';
+    expect((await admin.get(url).expect(200)).body).toMatchObject({ enabled: true, play: true });
+    const denied = await editor.get(url + '?userId=usr-1').expect(200);
+    expect(denied.body).toEqual({ enabled: false, reason: 'denied' });
+    expect(denied.headers['cache-control']).toBe('private, no-store');
+    expect(subjects).toEqual(['usr-1', 'usr-2']);
+    for (const [code, reason] of [[401, 'invalid'], [404, 'disabled'], [429, 'rate_limited']] as const) {
+      status = code;
+      await editor.get(url).expect(200, { enabled: false, reason });
+    }
+    status = 503;
+    await editor.get(url).expect(503, { code: 'ARCHIVE_UNAVAILABLE' });
+    status = 200;
+    expect((await editor.get(url).expect(200)).body).toMatchObject({ enabled: true, storage: true, play: false });
+    await editor.get(statusPath).expect(403);
+    expect(subjects.slice(1)).toEqual(Array(6).fill('usr-2'));
+    const member = fixture.db.getRow('users', 'usr-2')!;
+    beforeResponse = () => fixture.db.writeRow('users', member.id,
+      { ...member.d, customPermissions: ['!media.view'] }, member.p, null);
+    await editor.get(url).expect(403, { code: 'ARCHIVE_FORBIDDEN' });
+    await editor.get(url).expect(403);
+    expect(subjects).toHaveLength(8);
+  } finally {
+    fixture.close();
+    vi.unstubAllEnvs();
+    await remote.close();
+  }
+});
+
 it('reports only the requesting operator’s last healthy signed check and keeps the status endpoint read-only', async () => {
   const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const exportKey = (value: typeof key) => value.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();

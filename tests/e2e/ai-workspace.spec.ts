@@ -104,7 +104,7 @@ test('keeps private drafts through presentation changes and navigation while lea
       await expect(assistant).toBeVisible();
       if (mode === 'مبسّط') {
         await assistant.getByRole('button', { name: 'إغلاق مساحة المساعد' }).click();
-        await expect(launcher(producer)).toHaveCount(0);
+        await expect(launcher(producer)).toBeInViewport({ ratio: 1 });
       }
     }
     const mobileDock = producer.page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
@@ -156,4 +156,54 @@ test('keeps private drafts through presentation changes and navigation while lea
     if (changed) await setModule(initial.d.moduleAccess?.aiWorkspace);
     await Promise.all([admin.close(), editor.close(), producer.close()]);
   }
+});
+
+test('the mobile assistant remains reachable when the phone rotates with the panel open', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const launcher = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
+  const dock = page.locator('.aiw-dock');
+  try {
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+    await launcher.press('Alt+ArrowUp');
+    await expect(launcher).toHaveClass(/aiw-launcher-positioned/);
+    await launcher.click();
+    await expect(dock).toBeVisible();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await dock.getByRole('button', { name: 'تصغير مساحة المساعد' }).click();
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+    await launcher.click();
+    await dock.getByRole('button', { name: 'إغلاق مساحة المساعد' }).click();
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+    await page.reload();
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+  } finally { await close(); }
+});
+
+test('only explicit hiding removes the mobile launcher and the menu can restore it', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const launcher = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
+  const assistant = page.getByRole('dialog', { name: 'مساحة مساعد مدار' });
+  try {
+    await launcher.click();
+    await assistant.getByRole('button', { name: 'خيارات المحادثة' }).click();
+    await assistant.getByRole('button', { name: 'إخفاء زر المساعد العائم' }).click();
+    await expect(assistant).not.toBeVisible();
+    await expect(launcher).toHaveCount(0);
+    await page.reload();
+    await page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
+    const entry = page.getByRole('dialog', { name: 'القائمة الرئيسية' }).getByRole('button', { name: 'مساعد مدار', exact: true });
+    await expect(entry).toBeVisible();
+    await expect(page.locator('.aiw-launcher')).toHaveCount(0);
+    await entry.click();
+    await assistant.getByRole('button', { name: 'إغلاق مساحة المساعد' }).click();
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+    const intercom = page.getByRole('button', { name: /^المحادثة الداخلية/ });
+    await intercom.click();
+    const drawer = page.getByRole('dialog', { name: 'المحادثة الداخلية بين الأقسام' });
+    await expect(drawer).toBeVisible();
+    await expect(launcher).not.toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).not.toBeVisible();
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+  } finally { await close(); }
 });

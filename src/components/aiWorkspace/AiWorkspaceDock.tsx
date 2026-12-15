@@ -91,6 +91,7 @@ export interface AiWorkspaceDockProps {
 	composerOptions?: React.ReactNode;
 	localVoice?: boolean;
 	generationNotice?: string;
+	modelHint?: React.ReactNode;
 	temporary?: boolean;
 	onDraftChange?: (draft: string) => void;
 	onDirtyChange?: (dirty: boolean) => void;
@@ -169,6 +170,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		startPanel,
 		localVoice,
 		generationNotice,
+		modelHint,
 		temporary = false,
 		onDraftChange,
 		onDirtyChange,
@@ -320,42 +322,37 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				) || "null",
 			);
 			if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
-				setLauncherPosition(
-					clampLauncherPosition(
-						saved.x,
-						saved.y,
-						168,
-						52,
-						window.innerWidth,
-						window.innerHeight,
-					),
-				);
+				setLauncherPosition({ x: saved.x, y: saved.y });
 			}
 		} catch {
 			/* position preference is optional */
 		}
 	}, [userId, preferenceStorageScope]);
+	const positionedLauncher = Boolean(launcherPosition);
 	useEffect(() => {
-		if (!launcherPosition) return;
+		const button = launcherRef.current;
+		if (!button || !positionedLauncher || isHidden || isBroadcastScreen || presentation !== "quick") return;
+		// The screen may have rotated while the launcher was unmounted, or a
+		// drawer may have hidden it. Measure its actual mobile/desktop size.
 		const keepOnScreen = () => {
-			const rect = launcherRef.current?.getBoundingClientRect();
-			if (!rect) return;
-			setLauncherPosition((current) =>
-				current
-					? clampLauncherPosition(
-							current.x,
-							current.y,
-							rect.width,
-							rect.height,
-							window.innerWidth,
-							window.innerHeight,
-						)
-					: current,
-			);
+			const rect = button.getBoundingClientRect();
+			if (!rect.width || !rect.height) return;
+			setLauncherPosition((current) => {
+				if (!current) return current;
+				const next = clampLauncherPosition(current.x, current.y, rect.width, rect.height,
+					window.innerWidth, window.innerHeight);
+				return current.x === next.x && current.y === next.y ? current : next;
+			});
 		};
+		keepOnScreen();
+		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(keepOnScreen) : null;
+		observer?.observe(button);
 		window.addEventListener("resize", keepOnScreen);
-		return () => window.removeEventListener("resize", keepOnScreen);
-	}, [launcherPosition]);
+		return () => {
+			observer?.disconnect();
+			window.removeEventListener("resize", keepOnScreen);
+		};
+	}, [positionedLauncher, presentation, isHidden, isBroadcastScreen]);
 	const saveLauncherPosition = (next: { x: number; y: number }) => {
 		setLauncherPosition(next);
 		try {
@@ -1297,13 +1294,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							)}
 							<div className="aiw-composer-footer">
 								<small>
-									{temporary
-										? onSend
-											? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
-											: "لا يُحفظ النص المؤقت ولا يتصل بخدمة الإرسال بعد."
-										: onSend
-											? selectedThreadId ? "تُحفظ الردود في هذه المحادثة." : "ابدأ محادثة أو اختر اقتراحًا لتعديله."
-											: "الإرسال سيتاح عند توصيل خدمة المحادثة."}
+									{temporary && !onSend && "لا يُحفظ النص المؤقت. "}
+									{!onSend ? modelHint : temporary
+										? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
+										: selectedThreadId ? "تُحفظ الردود في هذه المحادثة." : "ابدأ محادثة أو اختر اقتراحًا لتعديله."}
 								</small>
 								{!temporary && !selectedThreadId && !sending ? (
                                     <button type="button" className="aiw-begin" disabled={list.loading} onClick={() => void start()}>

@@ -30,6 +30,12 @@ type TextResult = { plan?: TextPlan | null; accepted?: boolean | null };
 type RemovalResult = { preview?: { layer: number; templateKey: string; operation: string; review: string; expiresAt: number } | null; sent?: boolean | null };
 type Review = { values: Values; changes: TextChange[]; token: string } | { token: string; expiresAt: number };
 
+// Cinegy's Get-WebAirTextField returns a 160-character prefix plus "..." for long values.
+// It must never be copied into the editable form as a complete replacement.
+const excerpt = (text: string) => text.length === 163 && text.endsWith('...');
+const initialValue = (field: TextField) => excerpt(field.lastKnownValue) ? '' : field.lastKnownValue;
+const readbackUnavailable = 'قَبِل الجسر التصحيح، لكن تعذّرت قراءة النص بعد التصحيح. حدّث حالة العرض.';
+
 const sceneChanged = 'تغيّر العرض. أعد المراجعة.';
 const uncertain = 'جارٍ التحقق من النتيجة.';
 function controlError(error: unknown) {
@@ -40,6 +46,7 @@ function controlError(error: unknown) {
     if (error.code === 'integration_expiry_invalid' || error.code === 'integration_expired') return 'انتهت مهلة أمر البث. حدّث الحالة وافتح مراجعة جديدة.';
     if (error.code === 'live_text_managed') return 'الجسر يدير هذا المشهد ضمن تشغيل آخر. تصحيح النص غير متاح حاليًا.';
     if (error.code === 'live_text_no_fields') return 'لا توجد حقول نصية قابلة للتصحيح في المشهد الحالي.';
+    if (error.code?.startsWith('live_text_') && !error.code.endsWith('_unverified')) return error.message;
     if (error.code?.endsWith('_unverified') || error.code === 'layer_removal_ambiguous') return 'تعذّر التحقق من هوية المشهد الحالي في الجسر.';
     if (error.code?.endsWith('_stale') || error.status === 409) return sceneChanged;
   }
@@ -55,13 +62,15 @@ const elapsedClock = (milliseconds: number) => {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 };
 
-export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh, verifyManual, fallbackTitle, fallbackLabel }: {
+export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh, textRefresh, verifyManual, fallbackTitle, fallbackLabel }: {
+  textRefresh?: number;
   stationId: string; scene: Scene; fresh: boolean; now: number; canEdit: boolean; canAir: boolean;
   fallbackTitle?: string; fallbackLabel?: string;
   verifyManual?: (signal?: AbortSignal) => Promise<void>;
   activeRun: boolean; blocked: boolean; refresh: () => Promise<unknown>;
 }) {
   const [airFields, setAirFields] = useState<TextField[]>([]);
+  const [textNotice, setTextNotice] = useState('');
   const [action, setAction] = useState<Action>();
   const [fields, setFields] = useState<TextField[]>([]);
   const [values, setValues] = useState<Values>({});
@@ -105,7 +114,11 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       if (current()) await work(current);
     } catch (error) {
       if (current()) {
-        setAction(undefined);
+        // A rejected text patch can be corrected without discarding the operator's draft.
+        if (!(action === 'text' && !applying && fields.length && error instanceof ApiError &&
+            ['live_text_invalid', 'live_text_required', 'live_text_too_long', 'live_text_busy'].includes(error.code ?? ''))) {
+          setAction(undefined);
+        }
         setReview(undefined);
         throw new Error(applying && (!(error instanceof ApiError) || error.code === 'cg_uncertain') ? uncertain : controlError(error));
       }
@@ -125,10 +138,13 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     }).then(result => {
       const plan = result?.plan;
       if (!controller.signal.aborted && generation === tokenGeneration.current
-        && matchesTemplate(plan, expected) && plan?.fields) setAirFields(plan.fields);
+        && matchesTemplate(plan, expected) && plan?.fields.length) {
+        setAirFields(plan.fields);
+        setTextNotice('');
+      }
     }).catch(() => { /* Use the available manual title when the bridge cannot verify the scene text. */ });
     return () => controller.abort();
-  }, [activeRun, canEdit, path, scene.key, scene.layer, stationId]);
+  }, [activeRun, canEdit, path, scene.key, scene.layer, stationId, textRefresh]);
 
   function open(next: Action) {
     setAction(next);
@@ -142,8 +158,9 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         await verify();
         if (!current()) return;
         setAirFields(plan.fields);
+        setTextNotice('');
         setFields(plan.fields);
-        setValues(Object.fromEntries(plan.fields.map(field => [field.name, field.lastKnownValue])));
+        setValues(Object.fromEntries(plan.fields.map(field => [field.name, initialValue(field)])));
       });
       return;
     }
@@ -156,14 +173,20 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     });
   }
 
-  const changed = Object.fromEntries(fields.filter(field => values[field.name] !== field.lastKnownValue)
+  const changed = Object.fromEntries(fields.filter(field => values[field.name] !== initialValue(field))
     .map(field => [field.name, values[field.name] ?? '']));
   function previewText() {
+    if (!ready || operation.busy || !Object.keys(changed).length) return;
     setReview(undefined);
     void request(async current => {
       const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'preview', values: changed });
       const plan = result?.plan;
-      if (!matchesTemplate(plan, scene) || !plan?.review || !plan.changes?.length) throw staleScene();
+      if (!matchesTemplate(plan, scene) || !plan?.review || !plan.changes?.length ||
+          plan.changes.length !== Object.keys(changed).length ||
+          Object.entries(changed).some(([name, value]) => !plan.changes?.some(change => change.name === name && change.value === value)
+            || plan.fields.find(field => field.name === name)?.lastKnownValue !== fields.find(field => field.name === name)?.lastKnownValue)) {
+        throw staleScene();
+      }
       await verify();
       if (current()) setReview({ token: plan.review, values: changed, changes: plan.changes });
     });
@@ -172,14 +195,31 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   function apply() {
     if (!ready || !canAir || !review || !action || (expiresAt !== undefined && expiresAt <= Date.now())) return;
     setReview(undefined);
-    void request(async () => {
+    void request(async current => {
       if (expiresAt !== undefined && expiresAt <= Date.now()) throw staleScene();
       if (action === 'text' && 'values' in review) {
         const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'apply', values: review.values, review: review.token });
         if (result?.accepted !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
-        setAirFields(previous => previous.map(field => ({
-          ...field, lastKnownValue: review.changes.find(change => change.name === field.name)?.value ?? field.lastKnownValue,
-        })));
+        // Acceptance is not proof of the current text. Re-read the same layer,
+        // without replaying apply, and never substitute the operator's proposal.
+        if (!current()) return;
+        try {
+          const { plan } = await cgCommand<TextResult>(stationId, path + '/text', { action: 'inspect' });
+          if (!matchesTemplate(plan, scene) || !plan?.fields.length) throw staleScene();
+          await verify();
+          if (!current()) return;
+          setAirFields(plan.fields);
+          const differs = review.changes.some(change => {
+            const read = plan.fields.find(field => field.name === change.name)?.lastKnownValue;
+            return read === undefined || (excerpt(read) ? !change.value.startsWith(read.slice(0, 160)) : read !== change.value);
+          });
+          setTextNotice(differs ? 'النص الذي أعاده الجسر يختلف عن التصحيح. راجع المعروض قبل أي إجراء آخر.'
+            : 'قَبِل الجسر التصحيح. تحقّق من ظهوره على الهواء.');
+        } catch {
+          if (!current()) return;
+          setAirFields([]);
+          setTextNotice(readbackUnavailable);
+        }
       } else {
         const result = await cgCommand<RemovalResult>(stationId, path + '/removal', { action: 'apply', operation: action, review: review.token });
         if (result?.sent !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
@@ -204,7 +244,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         <dt className="text-xs text-slate-600">{field.label || field.name}</dt>
         <dd dir="auto" className="whitespace-pre-wrap break-words font-semibold">{field.lastKnownValue}</dd>
       </div>)}
-    </dl> : fallbackTitle && <div>
+    </dl> : !textNotice && fallbackTitle && <div>
       <p className="text-xs text-slate-600">{fallbackLabel}</p>
       <p dir="auto" className="break-words font-semibold">{fallbackTitle}</p>
     </div>}
@@ -233,7 +273,8 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       {actions.map(item => <CgIconButton key={item.id} icon={item.icon} label={item.label}
         tone={item.id === 'text' ? 'signal' : 'danger'} disabled={!ready || operation.busy} onClick={() => open(item.id)} />)}
     </div>}
-    <CgError error={operation.error} />
+    {textNotice && <p role="status" className="text-sm font-semibold">{textNotice}</p>}
+    {!action && <CgError error={operation.error} />}
     <Modal isOpen={Boolean(active && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
       title={active?.label ?? 'التحكم بالعاجل'} subtitle={'الطبقة ' + scene.layer + ' · ' + (scene.name || scene.key)}
       onClose={() => {
@@ -248,11 +289,16 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
           <p dir="auto" className="wrap-anywhere font-semibold">{reviewTitle}</p>
         </div>}
         {operation.busy && <p role="status">جارٍ التحقق من المشهد…</p>}
+        <CgError error={operation.error} />
         {action === 'text' && !!fields.length && <form className="space-y-3" onSubmit={event => { event.preventDefault(); previewText(); }}>
           <p>تظهر القيم الأخيرة المعروفة للجسر. سيُرسل الجسر الحقول التي تغيّرها فقط.</p>
           <fieldset disabled={operation.busy}>
-            <CgFields fields={fields.map(field => ({ ...field, maxLength: field.maxLength ?? undefined }))}
-              values={values} onChange={next => { setValues(next); setReview(undefined); }} />
+            {fields.filter(field => excerpt(field.lastKnownValue)).map(field => <p key={field.name} className="mb-2 text-amber-800">
+              {field.label || field.name} · معاينة مختصرة. اكتب النص البديل كاملًا أو اترك الحقل فارغًا للإبقاء عليه.
+            </p>)}
+            <CgFields expanded fields={fields.map(field => ({ ...field, label: field.label || field.name,
+              required: field.required && Object.hasOwn(changed, field.name), maxLength: field.maxLength || undefined }))}
+              values={values} onChange={next => { setValues(next); setReview(undefined); operation.clearError(); }} />
           </fieldset>
           <button type="submit" className={cgPrimary} disabled={!ready || operation.busy || !Object.keys(changed).length}>مراجعة التصحيح</button>
         </form>}

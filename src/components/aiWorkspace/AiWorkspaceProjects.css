@@ -92,7 +92,7 @@
 	justify-self: start;
 	border-color: var(--project-blue);
 	background: var(--project-blue);
-	color: #fff;
+	color: var(--color-white, #fff);
 }
 .aiw-projects-create form>button:hover:not(:disabled),
 .aiw-project-metadata>button:hover:not(:disabled),

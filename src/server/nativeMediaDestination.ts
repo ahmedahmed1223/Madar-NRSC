@@ -44,7 +44,8 @@ export function listNativeDestination(db: NewsroomDatabase, d: MediaDestination,
     const rows = c.provider === 'gdrive'
       ? (await c.client.list(await drivePath(c, d, folder))).entries
       : await c.client.list(pathFor(d, folder), 1000, AbortSignal.timeout(15_000));
-    return rows.map(entry => ({ name: entry.name, folder: entry.isFolder, size: entry.size, modifiedAt: entry.modifiedAt || '' }));
+    return rows.map(entry => ({ name: entry.name, folder: entry.isFolder, size: entry.size, modifiedAt: entry.modifiedAt || '',
+      ...('readOnly' in entry && entry.readOnly === true && { readOnly: true }) }));
   });
 }
 
