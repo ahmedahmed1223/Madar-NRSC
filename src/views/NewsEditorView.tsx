@@ -1347,11 +1347,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         {/* Action Buttons (only what the server will accept) */}
         <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200/90 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
               {!ro && (
-                <div role="status" aria-live="polite" aria-label="حالة حفظ الخبر" className="flex w-full min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 empty:hidden sm:justify-end lg:w-auto">
+                <div role="status" aria-live="polite" aria-label="حالة حفظ الخبر" className="flex w-full min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 empty:hidden lg:w-56 lg:min-h-11 lg:shrink-0">
                   {saving ? 'جارٍ الحفظ على الخادم...' : saveState === 'queued' && !isDirty ? 'غير متصل: محفوظ على جهازك وسيُرسل عند عودة الاتصال' : saveState === 'failed' ? 'تعذر الحفظ؛ تعديلاتك باقية في المحرر' : saveState === 'saved' && !isDirty ? 'تم الحفظ على الخادم' : draftSavedMinute !== null && isDirty && !draftStorageFailed ? (
                     <>
-                      <CheckCircle className="w-3 h-3 text-amber-500" />
-                      تغييرات غير محفوظة (نسخة احتياطية على هذا الجهاز {new Date(draftSavedMinute * 60_000).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })})
+                      <CheckCircle className="w-3 h-3 shrink-0 text-amber-500" />
+                      <span>تغييرات غير محفوظة{' '}
+                        <span className="font-normal tabular-nums lg:block">نسخة احتياطية على هذا الجهاز {new Date(draftSavedMinute * 60_000).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}</span>
+                      </span>
                     </>
                   ) : isDirty ? 'تغييرات غير محفوظة' : newsItem?.id ? 'لا توجد تغييرات غير محفوظة' : null}
                 </div>
