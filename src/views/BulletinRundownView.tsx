@@ -58,6 +58,7 @@ import { newId } from '../shared/ids';
 import { navigateTo } from '../services/uiEvents';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
+import { editorialDefaults } from '../shared/editorialDefaults';
 import { useLiveData } from '../hooks/useLiveData';
 import { Modal } from '../components/common/Modal';
 import { FormPage } from '../components/common/FormPage';
@@ -281,6 +282,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const actor = { id: currentUser.id, canApprove: can('bulletins.approve'), canEdit: can('bulletins.edit'), role: currentUser.role };
   const approver = isApprover(bulletin, actor);
   const canEdit = actor.canEdit || approver;
+  const storyAssistant = canEdit && RbacService.canUseModule(currentUser, 'editorialAi') &&
+    editorialDefaults(settings, currentUser.stationId).editorAssistantEnabled;
   const canManage = can('bulletins.manage') || (!!bulletin?.editorId && bulletin.editorId === currentUser.id);
   const canRunAir = canControlOnAir(currentUser, can) && RbacService.canOpenScreen(currentUser, 'on-air');
 
@@ -574,7 +577,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         </div>
       )}
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 lg:p-3 lg:space-y-2">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 lg:px-3 lg:py-2 lg:space-y-1">
         <div className="flex flex-wrap items-start gap-3 lg:items-center">
           <div className="flex items-start gap-3 min-w-0 basis-full lg:flex-1 [overflow-wrap:anywhere]">
             <button type="button" onClick={onBack} aria-label="العودة للنشرات" className="min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-xl">
@@ -601,8 +604,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
           {onOpenAssistant && (
             <button type="button" onClick={onOpenAssistant} data-rundown-assistant=""
               aria-label="فتح مساعد مدار للنشرة" title="فتح مساعد مدار للنشرة"
-              className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-blue-700 hover:bg-blue-50">
-              <Sparkles aria-hidden className="size-5" />
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-100">
+              <Sparkles aria-hidden className="size-4" /> مساعد النشرة <bdi>AI</bdi>
             </button>
           )}
           <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-links rundown-tools"
@@ -625,7 +628,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             if (path === `/bulletins/${encodeURIComponent(bulletin.id)}#bulletin-readiness`) openReadiness();
             else navigateTo.emit(path);
           }} />
-        <div id="rundown-tools" className={`space-y-3 lg:space-y-2 ${toolsOpen ? '' : 'hidden lg:block'}`}>
+        <div id="rundown-tools" className={`space-y-3 lg:space-y-1 ${toolsOpen ? '' : 'hidden lg:block'}`}>
           <div id="rundown-actions" className={`flex flex-wrap items-center gap-1.5 ${compact ? 'lg:hidden' : ''}`}>
             {canManage && onAir?.status !== 'LIVE' && (
               <button
@@ -932,12 +935,21 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                   </td>
                   <td className="p-2">
                     <TableSizeGrip axis="row" id={s.id} label={s.slug} />
+                    <div className="flex min-w-0 items-center justify-between gap-1">
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
-                      className="max-w-full text-start font-bold text-slate-800 lg:[overflow-wrap:anywhere] hover:text-blue-700">
+                      className="min-w-0 max-w-full text-start font-bold text-slate-800 [overflow-wrap:anywhere] hover:text-blue-700">
                       {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
                       {highlight && <CheckCircle2 className="me-1 inline size-4 text-emerald-700" aria-hidden />}
                       {s.slug}
                     </button>
+                    {storyAssistant && t.read && !lock && !s.killed && (
+                      <button type="button" aria-label={`مساعد القصة: ${s.slug}`} title="مساعد القصة · العنوان ونص المذيع"
+                        onClick={() => { setEditorFocus('ASSISTANT'); setEditing(s); }}
+                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-lg text-xs font-bold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 lg:pointer-fine:min-h-8">
+                        <Sparkles aria-hidden className="size-4" /><bdi>AI</bdi>
+                      </button>
+                    )}
+                    </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}

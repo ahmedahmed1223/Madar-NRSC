@@ -1,4 +1,5 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { TaskWritingField } from '../tasks/TaskWritingField';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
@@ -168,13 +169,17 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="asg-title" className={LABEL}>عنوان التكليف *</label>
-              <input id="asg-title" data-autofocus required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={template ? `مثال: ${template.name} — ${new Date().toLocaleDateString('ar')}` : ''} className={INPUT} />
+              <TaskWritingField label="العنوان" value={title} onChange={setTitle} maxLength={200}>
+                <input id="asg-title" data-autofocus required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={template ? `مثال: ${template.name} — ${new Date().toLocaleDateString('ar')}` : ''} className={INPUT} />
+              </TaskWritingField>
             </div>
           </div>
           {template?.description && <p className="text-slate-600">{template.description}</p>}
           <div>
             <label htmlFor="asg-brief" className={LABEL}>المطلوب إنجازه (اختياري)</label>
-            <textarea id="asg-brief" rows={2} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={template?.description || ''} className={INPUT} />
+            <TaskWritingField label="الموجز" value={brief} onChange={setBrief} maxLength={5000}>
+              <textarea id="asg-brief" rows={2} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={template?.description || ''} className={INPUT} />
+            </TaskWritingField>
           </div>
           </div>
           <div className="space-y-5" hidden={guided && wizard.step !== 1}>

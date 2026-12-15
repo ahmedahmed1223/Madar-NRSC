@@ -10,6 +10,7 @@ interface LowerThirdGeneratorModalProps {
   onClose: () => void;
   onInsertTag: (tag: string) => void;
   defaultTitle?: string;
+  tickerTitle?: string;
   storyContent?: string;
   /** Sends the lower third to the graphics desk as a request. */
   onSendToGraphics?: (tag: string) => void;
@@ -28,6 +29,7 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
   onClose,
   onInsertTag,
   defaultTitle = '',
+  tickerTitle,
   storyContent = '',
   onSendToGraphics,
 }) => {
@@ -39,7 +41,11 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
   const [guestOrg, setGuestOrg] = useState('');
 
   // Headline Aston
-  const [headlineText, setHeadlineText] = useState(defaultTitle || '');
+  const [draftHeadline, setHeadlineText] = useState<string>();
+  const headlineText = draftHeadline ?? tickerTitle ?? defaultTitle;
+  useEffect(() => {
+    if (isOpen && tickerTitle !== undefined) setActiveTab('HEADLINE');
+  }, [isOpen, tickerTitle]);
   const [subHeadlineText, setSubHeadlineText] = useState('');
 
   // Location / Reporter Aston

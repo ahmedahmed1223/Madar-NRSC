@@ -2,6 +2,7 @@ import { ArchiveAttachments } from '../archive/MediaArchive';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
+import { TaskWritingField } from './TaskWritingField';
 import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
 import { assignedWorkOnly, taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
 import { TASK_RECURRENCE_LABELS } from '../../shared/taskScheduling';
@@ -723,14 +724,20 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           <section className="space-y-3">
             <h3 className="text-xs font-bold text-slate-800">التعليمات والتفاصيل</h3>
             {ownDetails ? <form className="grid gap-3" onSubmit={event => void updateOwnDetails(event)} aria-label="تعديل بيانات مهمتي">
-              <label className="grid gap-1 text-sm font-semibold">عنوان المهمة
-                <input className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" autoFocus value={ownDetails.title}
-                  onChange={event => setDetailsDraft({ ...ownDetails, title: event.target.value })} maxLength={240} required disabled={disabled} />
-              </label>
-              <label className="grid gap-1 text-sm font-semibold">وصف المهمة
-                <textarea className="min-h-24 resize-y rounded-lg border border-slate-300 bg-white p-3" value={ownDetails.description}
-                  onChange={event => setDetailsDraft({ ...ownDetails, description: event.target.value })} maxLength={4000} disabled={disabled} />
-              </label>
+              <fieldset disabled={disabled} className="grid min-w-0 gap-1 text-sm font-semibold">
+                <label htmlFor={titleId + '-task-title'}>عنوان المهمة</label>
+                <TaskWritingField label="العنوان" value={ownDetails.title} maxLength={240}
+                  onChange={title => setDetailsDraft({ ...ownDetails, title })}>
+                  <input id={titleId + '-task-title'} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" autoFocus value={ownDetails.title}
+                    onChange={event => setDetailsDraft({ ...ownDetails, title: event.target.value })} maxLength={240} required />
+                </TaskWritingField>
+                <label htmlFor={titleId + '-task-description'}>وصف المهمة</label>
+                <TaskWritingField label="الوصف" value={ownDetails.description} maxLength={4000}
+                  onChange={description => setDetailsDraft({ ...ownDetails, description })}>
+                  <textarea id={titleId + '-task-description'} className="min-h-24 resize-y rounded-lg border border-slate-300 bg-white p-3" value={ownDetails.description}
+                    onChange={event => setDetailsDraft({ ...ownDetails, description: event.target.value })} maxLength={4000} />
+                </TaskWritingField>
+              </fieldset>
               <div className="flex flex-wrap gap-2">
                 <button type="submit" disabled={disabled || !ownDetails.title.trim() ||
                   (ownDetails.title === ownDetails.originalTitle && ownDetails.description === ownDetails.originalDescription)}

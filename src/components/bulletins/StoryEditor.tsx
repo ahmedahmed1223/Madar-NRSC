@@ -23,7 +23,9 @@ import { dataStore } from '../../services/dataStore';
 import { ReviewThreads } from '../editor/ReviewThreads';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
-import { AlertTriangle, CheckCircle2, Film, Lock, Plus, RefreshCw, Send, Sparkles, Undo2, X } from 'lucide-react';
+import { AlertTriangle, Captions, CheckCircle2, Film, Lock, Mic, Plus, RefreshCw, Send, SpellCheck, Undo2, WandSparkles, X } from 'lucide-react';
+import { FieldTool } from '../editor/FieldTool';
+import type { CopilotTemplateMode } from '../../shared/aiWorkspaceMemory';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
 import { ProductionNameField } from '../common/ProductionNameField';
@@ -54,6 +56,8 @@ import {
   StoryType,
   approvalProgress,
 } from '../../shared/bulletins';
+
+type StoryTool = Extract<CopilotTemplateMode, 'PROOFREAD' | 'TV_REWRITE' | 'HEADLINES'>;
 
 interface Props {
   bulletin: Bulletin;
@@ -116,7 +120,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const canEdit = mayEdit && !lockedByOther;
 
   const [slug, setSlug] = useState('');
-  const [suggestedTitle, setSuggestedTitle] = useState('');
+  const [suggestedTitle, setSuggestedTitle] = useState<{ before: string; after: string }>();
+  const [scriptUndo, setScriptUndo] = useState<{ before: string; after: string }>();
+  const scriptTool = useRef<(mode: CopilotTemplateMode) => boolean>(null);
   const [type, setType] = useState<StoryType>('READER');
   const [storyKindId, setStoryKindId] = useState<string>();
   const [editorialFlagId, setEditorialFlagId] = useState<string>();
@@ -131,7 +137,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [directorNotes, setDirectorNotes] = useState('');
   const [returnNote, setReturnNote] = useState('');
   const [newsStamp, setNewsStamp] = useState<string | undefined>();
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantTool, setAssistantTool] = useState<StoryTool>();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -141,7 +147,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     const title = text.trim();
     if (!title) return;
     setSlug(title);
-    setSuggestedTitle(title);
+    setSuggestedTitle({ before: slug, after: title });
     requestAnimationFrame(() => {
       const input = editorForm.current?.querySelector<HTMLInputElement>('#story-slug');
       input?.focus({ preventScroll: true });
@@ -170,7 +176,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   const loadSavedStory = (value: Partial<BulletinStory>, source: EntityRow | null) => {
     setSlug(value.slug || '');
-    setSuggestedTitle('');
+    setSuggestedTitle(undefined);
+    setScriptUndo(undefined);
     setType(value.type || 'READER');
     setStoryKindId(value.storyKindId);
     setEditorialFlagId(value.editorialFlagId);
@@ -191,7 +198,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
 
   useEffect(() => {
-    setAssistantOpen(false);
+    setAssistantTool(focusIssue === 'ASSISTANT' ? 'PROOFREAD' : undefined);
     if (!story) { setInitialized(''); setHistoryOpen(false); return; }
     const source = story.id ? dataStore.confirmedRow('bulletinStories', story.id) : null;
     loadSavedStory(source?.d ?? story, source);
@@ -395,7 +402,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   const canAssist = isOpen && meta.read && canEdit && RbacService.canUseModule(currentUser, 'editorialAi') &&
     editorialDefaults(editorialSettings, currentUser.stationId).editorAssistantEnabled;
-  const showAssistant = assistantOpen && canAssist;
+  const showAssistant = !!assistantTool && canAssist;
+  const openTool = (mode: StoryTool) => {
+    if (!showAssistant) setAssistantTool(mode);
+    else if (!scriptTool.current?.(mode)) setError('انتظر انتهاء الطلب الحالي قبل تغيير الأداة.');
+  };
+  const strapKind = graphicKinds.find(k => !k.archived && k.base === 'TITLE');
   const showRundown = !!rundown && !!storyId;
   const assistantRevision = () => {
     const user = authClient.getSession()?.user;
@@ -412,7 +424,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     await recovery.close(() => {
       const target = apiService.getBulletinStories(bulletin.id).find(row => row.id === next.id && !row.killed && !row.floated);
       if (!target) { setError('تغيّر ترتيب النشرة ولم تعد القصة متاحة.'); return; }
-      setAssistantOpen(false);
+      setAssistantTool(undefined);
       rundown.onSelect(target);
       requestAnimationFrame(() => {
         const form = editorForm.current;
@@ -461,6 +473,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           data-testid="story-editor"
         >
           <fieldset disabled={saving} className="min-w-0 space-y-4 [&_button]:min-h-11">
+          {canAssist && <AssistantEntry />}
           {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
       {lockedByOther && lock.holder && !lock.holder?.revokedAt && (
             <p role="alert" className="flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-3">
@@ -542,8 +555,15 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2 min-w-0">
               <label htmlFor="story-slug" className="block text-xs font-bold text-slate-700">عنوان القصة (Slug) *</label>
-              <input id="story-slug" data-autofocus required readOnly={!canEdit} value={slug} onChange={(e) => { setSlug(e.target.value); setSuggestedTitle(''); }} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold" />
-              {suggestedTitle && suggestedTitle === slug && <p role="status" className="mt-1 text-xs text-blue-800">تغيّر عنوان المسودة. احفظ القصة لتحديث الرانداون.</p>}
+              <div className="mt-1 flex min-w-0 items-center gap-1">
+                <input id="story-slug" data-autofocus required readOnly={!canEdit} value={slug} onChange={(e) => { setSlug(e.target.value); setSuggestedTitle(undefined); }} className="min-w-0 flex-1 px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold" />
+                {canAssist && <FieldTool label="اقتراح عنوان" icon={WandSparkles} onClick={() => openTool('HEADLINES')} />}
+              </div>
+              {suggestedTitle && suggestedTitle.after === slug && <p role="status" className="mt-1 text-xs text-blue-800">تغيّر عنوان المسودة. احفظ القصة لتحديث الرانداون.
+                {canEdit && <button type="button" className="px-2 font-bold underline" onClick={() => {
+                  setSlug(suggestedTitle.before); setSuggestedTitle(undefined);
+                }}>تراجع عن العنوان</button>}
+              </p>}
               {canAssist && <StoryTitleInsertion key={storyId || 'new'} title={slug} script={script} revision={assistantRevision} onChange={applySuggestedTitle} />}
             </div>
             <label id="story-presenter" className="block text-xs font-bold text-slate-700">
@@ -583,15 +603,18 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
           {meta.read && (
             <div className="space-y-1">
-            {canAssist && <AssistantEntry />}
-            {canAssist && <button type="button" className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-bold text-blue-800 hover:border-blue-500"
-              aria-expanded={showAssistant} onClick={() => setAssistantOpen(open => !open)}>
-              <Sparkles aria-hidden size={16} />{showAssistant ? 'إغلاق مساعد النص' : 'مساعد نص المذيع'}
-            </button>}
             <LongTextField
               id="story-script"
               name="نص المذيع"
               sizeKey="anchor-script"
+              fieldTools={canAssist && <>
+                <FieldTool label="تدقيق لغوي" icon={SpellCheck} onClick={() => openTool('PROOFREAD')} />
+                <FieldTool label="مساعد نص المذيع" tooltip="صياغة نص المذيع" icon={Mic} onClick={() => openTool('TV_REWRITE')} />
+              </>}
+              footer={canEdit && scriptUndo && script === scriptUndo.after && <button type="button"
+                className="text-xs font-bold underline text-blue-800" onClick={() => {
+                  setScript(scriptUndo.before); setScriptUndo(undefined);
+                }}>تراجع عن تعديل المساعد</button>}
               label={`نص المذيع ${meta.clip ? '(المقدمة / الربط)' : ''}`}
               aside={
                 <span className="text-2xs tabular-nums text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
@@ -601,7 +624,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               rows={8}
               readOnly={!canEdit}
               value={script}
-              onChange={(e) => setScript(e.target.value)}
+              onChange={(e) => { setScript(e.target.value); setScriptUndo(undefined); }}
               placeholder="النص كما سيقرؤه المذيع على الملقن. ضع التوجيهات بين أقواس مربعة [كاميرا 2] ولن تُحسب في زمن القراءة."
               className="px-3.5 py-3 border border-slate-300 rounded-xl bg-white"
             />
@@ -656,7 +679,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           </div>
 
           <fieldset className="p-3 rounded-xl border border-slate-200 space-y-2">
-            <legend className="px-1 text-xs font-bold text-slate-700">الشارات والجرافيك ({graphics.length})</legend>
+            <legend className="px-1 text-xs font-bold text-slate-700">الشارات والجرافيك ({graphics.length})
+              {canAssist && strapKind && <FieldTool icon={Captions} label="اقتراح شارة" onClick={() => openTool('HEADLINES')} />}
+            </legend>
             {graphics.map((g, i) => (
               <div key={i} className="flex flex-wrap items-start gap-2">
                 <div className="w-full min-w-0 sm:w-48">
@@ -778,14 +803,25 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       )}
       </div>
       {showAssistant && <AiNewsCoPilotModal key={storyId} isOpen sidePanel scriptOnly workspace="newsroom"
-        currentTitle={slug} initialMode="PROOFREAD"
+        currentTitle={slug} initialMode={assistantTool}
+        scriptToolRef={scriptTool}
+        onAddStrap={strapKind ? text => {
+          if (!assistantRevision()) return;
+          if (graphics.some(g => g.lines.join('\n').trim() === text)) { setError('هذه الشارة موجودة في القصة.'); return; }
+          setGraphics([...graphics, { kind: 'TITLE', graphicKindId: strapKind.id === 'TITLE' ? undefined : strapKind.id, lines: [text] }]);
+          requestAnimationFrame(() => editorForm.current?.querySelector<HTMLElement>(`[aria-label="نص الشارة ${graphics.length + 1}"]`)?.focus());
+        } : undefined}
         currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
         getEditorRevision={assistantRevision}
-        onClose={() => setAssistantOpen(false)}
+        onClose={() => setAssistantTool(undefined)}
         onApplyChanges={patch => {
           if (!assistantRevision()) { setError('تغيّرت نسخة القصة أو صلاحية التحرير. راجع القصة قبل المحاولة من جديد.'); return; }
           if (patch.title?.trim()) applySuggestedTitle(patch.title);
-          if (patch.content && plainText(patch.content)) setScript(plainText(patch.content));
+          if (patch.content && plainText(patch.content)) {
+            const after = plainText(patch.content);
+            setScriptUndo({ before: script, after });
+            setScript(after);
+          }
         }} />}
       </div>
       </div>

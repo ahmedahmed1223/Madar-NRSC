@@ -28,7 +28,7 @@ import { navigateTo } from '../services/uiEvents';
 import type { EpisodeStage, EpisodeWorkspaceRoute } from '../services/router';
 import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
-import { EpisodeScriptInsertion, type EpisodeScriptEditor } from '../components/episodes/EpisodeScriptInsertion';
+import { EpisodeScriptInsertion, EpisodeScriptTools, type EpisodeScriptEditor } from '../components/episodes/EpisodeScriptInsertion';
 import { EpisodeEditorialReview } from '../components/episodes/EpisodeEditorialReview';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
@@ -752,6 +752,9 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
             name="مقدمة الحلقة"
             sizeKey="anchor-script"
             label="نص مقدمة الحلقة للمذيع"
+            fieldTools={<EpisodeScriptTools episode={episode} user={currentUser} entryIsCurrent={entryIsCurrent}
+              editable={canChangeScript && lock.status === 'held'} script={introScript}
+              savedScript={loadedScriptRef.current} onChange={changeScript} />}
             rows={10}
             value={introScript}
             readOnly={!canChangeScript}

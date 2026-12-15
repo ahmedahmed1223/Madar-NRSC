@@ -36,12 +36,14 @@ interface RequestInput extends AiEditorPatch {
   claimContext?: CopilotClaimContext;
 }
 
+export const copilotBodyLimit = 12_000;
+
 /** Only the selected operation's disclosure fields become eligible to leave the browser. */
 export function buildCopilotRequest(input: RequestInput) {
   const { mode, provider, localOnly, tone } = input;
   if (!provider || localOnly) return null;
   const title = (input.title || '').trim().slice(0, 500);
-  const content = plainText(input.content || '').slice(0, 12_000);
+  const content = plainText(input.content || '').slice(0, copilotBodyLimit);
   const basic = { mode, provider };
   if (mode === 'IDEAS' || mode === 'QUESTIONS' || mode === 'GUESTS') return { ...basic, title, content };
 

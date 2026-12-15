@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, SpellCheck, Wand2, X } from 'lucide-react';
 import { applyFixes, ProofIssue, proofread, proofreadHtml } from '../../shared/proofread';
 import { Modal } from '../common/Modal';
+import { FieldTool } from './FieldTool';
 import { completionsFor, newsroomGlossary } from '../../services/glossary';
 
 const KIND_TONE: Record<ProofIssue['kind'], string> = {
@@ -42,13 +43,14 @@ export const suggestionNote = (i: ProofIssue) => `${KIND_NAME[i.kind]}: ${i.mess
  */
 export const ProofreadButton: React.FC<{
   value: string;
+  fieldLabel?: string;
   html?: boolean;
   /** Applies fixes (editable text). Without it the list only suggests. */
   onFix?: (next: string) => void;
   /** Read-only reviewers: turns a finding into a review note. */
   onSuggest?: (suggestion: ProofSuggestion) => void;
   disabled?: boolean;
-}> = ({ value, html, onFix, onSuggest, disabled }) => {
+}> = ({ value, fieldLabel, html, onFix, onSuggest, disabled }) => {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<ProofIssue['kind'] | 'all'>('all');
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
@@ -64,20 +66,9 @@ export const ProofreadButton: React.FC<{
 
   return (
     <span className="inline-flex">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen(true)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title="تدقيق لغوي: الأخطاء الإملائية الشائعة والتكرار والمسافات والترقيم"
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-2xs font-bold disabled:opacity-40 ${
-          issues.length ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-        }`}
-      >
-        <SpellCheck className="w-3.5 h-3.5" />
-        تدقيق {issues.length > 0 && <span className="font-mono">({issues.length})</span>}
-      </button>
+      <FieldTool icon={SpellCheck} disabled={disabled} onClick={() => setOpen(true)} count={issues.length}
+        label={`تدقيق${fieldLabel ? ' ' + fieldLabel : ''}${issues.length ? ' (' + issues.length + ')' : ''}`}
+        tooltip={fieldLabel ? 'تدقيق محلي · ' + fieldLabel : 'تدقيق لغوي محلي'} />
       {open && createPortal(
         <Modal isOpen onClose={() => setOpen(false)} title="التدقيق اللغوي" maxWidth="md">
           <div dir="rtl" className="space-y-3">

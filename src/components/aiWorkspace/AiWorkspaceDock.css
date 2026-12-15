@@ -617,6 +617,10 @@
 	outline: 2px solid var(--color-blue-600, #2563eb);
 	outline-offset: 3px;
 }
+/* The preparation conversation already offers assistant controls in its header. */
+body:has([data-preparation-tool="assistant"][aria-pressed="true"]) .aiw-launcher:not(.aiw-launcher-positioned) {
+	display: none;
+}
 /* Keep acknowledgement actions accessible even with a custom launcher position.
    Sidebar and keyboard access remain available while the inbox is open. */
 body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer], #notification-history, #notification-inbox, [data-rundown-assistant]) .aiw-launcher {

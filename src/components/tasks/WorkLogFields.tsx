@@ -7,6 +7,7 @@ import { WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, type WorkLogField, 
 import { workLogReferenceHasPeriod } from '../../shared/workLogFocus';
 import { defaultFocusPeriod, WorkLogFocusPeriodFields } from './WorkLogFocusPeriodFields';
 import { Modal } from '../common/Modal';
+import { TaskWritingField } from './TaskWritingField';
 
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
@@ -23,7 +24,18 @@ type FieldProps = { controlId?: string; field: WorkLogField; value?: WorkLogFiel
   onChange: (value: WorkLogFieldValue) => void };
 
 export function WorkLogEntryField({ controlId, field, value, employeeId, context, referenceContext, onChange }: FieldProps) {
+  const generatedId = useId();
   const label = field.label + (field.required ? ' *' : '');
+  if (field.kind === 'text') {
+    const text = String(value ?? '');
+    const id = controlId ?? generatedId;
+    return <div className="grid min-w-0 gap-1">
+      <label htmlFor={id}>{label}</label>
+      <TaskWritingField label={field.label} value={text} onChange={onChange} maxLength={4000}>
+        <input id={id} type="text" className={input} required={field.required} value={text} onChange={event => onChange(event.target.value)} />
+      </TaskWritingField>
+    </div>;
+  }
   if (field.kind === 'duration') return <label className="grid gap-1">{label}
     <output className={input + ' flex items-center bg-slate-50 tabular-nums'}>{typeof value === 'number' ? value + ' دقيقة' : 'بعد إدخال وقتَي البدء والانتهاء'}</output>
   </label>;
@@ -72,14 +84,18 @@ function LongTextField({ controlId, label, required, value, onChange }: {
         <Maximize2 size={16} aria-hidden="true" />توسيع محرر النص
       </button>
     </div>
-    <textarea id={id} aria-describedby={expanded ? undefined : id + '-length'} className={input + ' resize-y py-2 leading-relaxed'}
-      rows={4} dir="auto" required={required} maxLength={WORK_LOG_LONG_TEXT_MAX} value={value}
-      onChange={event => onChange(event.target.value)} />
+    <TaskWritingField label={label.replace(/ \*$/, '')} value={value} onChange={onChange} maxLength={WORK_LOG_LONG_TEXT_MAX}>
+      <textarea id={id} aria-describedby={expanded ? undefined : id + '-length'} className={input + ' resize-y py-2 leading-relaxed'}
+        rows={4} dir="auto" required={required} maxLength={WORK_LOG_LONG_TEXT_MAX} value={value}
+        onChange={event => onChange(event.target.value)} />
+    </TaskWritingField>
     {!expanded && counter}
     <Modal isOpen={expanded} onClose={() => setExpanded(false)} title="تحرير النص الموسّع" subtitle={label} maxWidth="4xl">
       <div className="grid gap-3">
-        <textarea aria-label={label} aria-describedby={id + '-length'} className={input + ' min-h-[32dvh] resize-y py-3 leading-relaxed'}
-          rows={8} dir="auto" maxLength={WORK_LOG_LONG_TEXT_MAX} value={value} onChange={event => onChange(event.target.value)} />
+        <TaskWritingField label={label.replace(/ \*$/, '')} value={value} onChange={onChange} maxLength={WORK_LOG_LONG_TEXT_MAX}>
+          <textarea aria-label={label} aria-describedby={id + '-length'} className={input + ' min-h-[32dvh] resize-y py-3 leading-relaxed'}
+            rows={8} dir="auto" maxLength={WORK_LOG_LONG_TEXT_MAX} value={value} onChange={event => onChange(event.target.value)} />
+        </TaskWritingField>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {counter}
           <button type="button" className={secondary} onClick={() => setExpanded(false)}>العودة إلى النموذج</button>

@@ -54,6 +54,8 @@ import {
   MessageSquarePlus,
   CornerUpLeft,
   Sparkles,
+  SpellCheck,
+  Tv,
 } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { RichTextEditor } from '../components/editor/RichTextEditor';
@@ -68,6 +70,7 @@ import { editorialDefaults } from '../shared/editorialDefaults';
 import { selectedEditorialParagraph } from '../components/editor/editorialParagraphReview';
 import { NewsEditorEvidence } from '../components/editor/NewsEditorEvidence';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
+import { FieldTool } from '../components/editor/FieldTool';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
 import { wordDiff, type DiffRun } from '../shared/textDiff';
 import { plainText } from '../shared/bulletins';
@@ -200,10 +203,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [pendingStatus, setPendingStatus] = useState<NewsStatus | null>(null);
 
   // Broadcast Production State
-  const [isCgModalOpen, setIsCgModalOpen] = useState(false);
+  const [graphicsSource, setGraphicsSource] = useState<'toolbar' | 'ticker'>();
   const [assistant, setAssistant] = useState<{
     paragraph?: ReturnType<typeof selectedEditorialParagraph>;
-    initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD';
+    initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD';
+    headlineTarget?: 'title' | 'shortTitle';
     initialInstruction?: string;
   } | null>(null);
   const [selectedParagraph, setSelectedParagraph] = useState<ReturnType<typeof selectedEditorialParagraph>>();
@@ -251,6 +255,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (data.shortTitle) setShortTitle(data.shortTitle);
     if (data.summary) setSummary(data.summary);
     if (data.content) setContent(data.content);
+    setContentError(previous => previous && data[previous.field] ? null : previous);
   };
 
   // One read-time figure (the same function as the body editor's footer): the lead and the body.
@@ -564,6 +569,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canFocusWriting = !ro && !reviewMode;
   const focusedWriting = canFocusWriting && focusWriting;
   const assistantOpen = !!assistant && canEditContent && canUseEditorialAi && !reviewMode;
+  const showFieldTools = canFocusWriting && canUseEditorialAi && !assistantOpen;
   useEffect(() => {
     setAssistant(null);
     setSelectedParagraph(undefined);
@@ -1585,7 +1591,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           canUseEditorialAi={canUseEditorialAi}
           assistantOpen={assistantOpen}
           onOpenAiCopilot={() => setAssistant(assistantOpen ? null : {})}
-          onOpenCgModal={() => setIsCgModalOpen(true)}
+          onOpenCgModal={() => setGraphicsSource('toolbar')}
           newsItem={newsItem}
           canCreateRequest={can('requests.create')}
           onCreateRequest={setRequestDraft}
@@ -1654,6 +1660,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onSummaryChange={setSummary}
             onApplyProofread={(nextTitle, nextSummary) => { setTitle(nextTitle); setSummary(nextSummary); }}
             onNoteOnHeadline={noteOnHeadline}
+            toolsDisabled={saving || statusSubmitting || newerVersionAvailable}
+            onSuggest={showFieldTools ? field => setAssistant(field === 'summary'
+              ? { initialMode: 'ANCHOR_LEAD' }
+              : { initialMode: 'HEADLINES', headlineTarget: field,
+                  initialInstruction: field === 'shortTitle' ? 'اقترح عناوين مناسبة لشريط الأخبار من عشر كلمات على الأكثر، بحد أقصى 120 حرفًا.' : undefined }) : undefined}
+            onOpenGraphics={showFieldTools ? () => setGraphicsSource('ticker') : undefined}
           />
           {!activeHandoff && handoffPanel}
           {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
@@ -1661,9 +1673,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           {/* Full Rich Text Editor */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-              <label className="block text-xs font-bold text-slate-700">
-                محتوى التقرير الصحفي الكامل *
-              </label>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-xs font-bold text-slate-700">محتوى التقرير الصحفي الكامل *</span>
+                {showFieldTools && <>
+                  <FieldTool icon={SpellCheck} label="تدقيق نص الخبر بالمساعد" disabled={saving || statusSubmitting || newerVersionAvailable}
+                    onClick={() => setAssistant({ initialMode: 'PROOFREAD' })} />
+                  <FieldTool icon={Tv} label="صياغة نص الخبر للتلفزيون" disabled={saving || statusSubmitting || newerVersionAvailable}
+                    onClick={() => setAssistant({ initialMode: 'TV_REWRITE' })} />
+                </>}
+              </div>
               {ro ? (
                 canPostReview && (
                   <button
@@ -1888,6 +1906,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             articleId={newsItem?.id} story={stories.find(story => story.id === storyId)}
             sourceName={sources.find(source => source.id === sourceId)?.name} dirty={isDirty} />}
           initialParagraph={assistant?.paragraph}
+          headlineTarget={assistant?.headlineTarget}
           initialMode={assistant?.initialMode ?? (assistant?.paragraph ? 'PROOFREAD' : 'TV_REWRITE')}
           initialInstruction={assistant?.initialInstruction}
           onClose={() => { setAssistant(null); setSelectedParagraph(undefined); }}
@@ -1971,8 +1990,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
       {/* Lower Thirds / CG Graphics Generator Modal */}
       <LowerThirdGeneratorModal
-        isOpen={isCgModalOpen}
-        onClose={() => setIsCgModalOpen(false)}
+        key={newsItem?.id ?? workspaceDraftId ?? 'new'}
+        isOpen={!!graphicsSource}
+        tickerTitle={graphicsSource === 'ticker' ? shortTitle.trim() || title : undefined}
+        onClose={() => setGraphicsSource(undefined)}
         onInsertTag={handleInsertCgTag}
         defaultTitle={title}
         storyContent={content}

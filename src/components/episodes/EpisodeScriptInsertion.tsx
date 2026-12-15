@@ -1,9 +1,14 @@
 import { useImperativeHandle, useState, type Ref } from 'react';
+import { Mic } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { authClient } from '../../services/authClient';
 import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
 import { isLockActive, lockIdFor } from '../../shared/collections';
+import { plainText } from '../../shared/bulletins';
+import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
+import { FieldTool } from '../editor/FieldTool';
+import { ProofreadButton } from '../editor/WritingAids';
 import type { Episode, User } from '../../types';
 import { beginParagraphReview, DraftParagraphReview, reviewedText, type ParagraphReview } from '../editor/DraftParagraphReview';
 
@@ -16,8 +21,7 @@ export interface EpisodeScriptEditor {
 type Review = ParagraphReview & { version: number };
 const input = () => document.getElementById('intro-script-textarea');
 
-export function EpisodeScriptInsertion({ editor, episode, user, entryIsCurrent, editable, script, savedScript, onChange }: {
-  editor: Ref<EpisodeScriptEditor>;
+interface ScriptContext {
   episode: Episode;
   user: User;
   entryIsCurrent: () => boolean;
@@ -25,20 +29,50 @@ export function EpisodeScriptInsertion({ editor, episode, user, entryIsCurrent, 
   script: string;
   savedScript: string;
   onChange: (text: string) => void;
-}) {
+}
+
+function scriptVersion({ user, episode, editable, entryIsCurrent, savedScript }: ScriptContext, source: 'workspace' | 'programmes') {
+  const actor = authClient.getSession()?.user;
+  if (!editable || !entryIsCurrent() || !actor || actor.id !== user.id ||
+      actor.stationId !== user.stationId || actor.departmentId !== user.departmentId ||
+      !RbacService.hasPermission(actor, 'episodes.edit')) return null;
+  if (source === 'workspace' ? dataStore.moduleAvailability(user.id, 'aiWorkspace') !== true
+      : !RbacService.canOpenScreen(actor, 'programmes-preparation')) return null;
+  const row = dataStore.confirmedRow('episodes', episode.id);
+  if (!row?.d || row.d.deletedAt || (row.d.introScript ?? '') !== savedScript) return null;
+  const lock = apiService.getEditLocks().find(item => item.id === lockIdFor('episodes', episode.id));
+  return lock?.userId === user.id && isLockActive(lock) ? row.v : null;
+}
+
+export function EpisodeScriptTools(context: ScriptContext) {
+  const [open, setOpen] = useState(false);
+  const { script, episode, onChange } = context;
+  const revision = () => {
+    const version = scriptVersion(context, 'programmes');
+    return version == null ? null : JSON.stringify([episode.id, version, script]);
+  };
+  const canPolish = RbacService.canOpenScreen(context.user, 'programmes-preparation');
+  return <>
+    <ProofreadButton value={script} fieldLabel="مقدمة الحلقة" onFix={onChange} />
+    {canPolish && <FieldTool icon={Mic} label="تهيئة مقدمة الحلقة للتلقين" disabled={!script.trim() || !context.editable}
+      onClick={() => setOpen(true)} />}
+    {open && canPolish && <AiNewsCoPilotModal isOpen workspace="programmes" scriptOnly initialMode="PROMPTER_POLISH"
+      currentTitle={episode.title} currentContent={script.split('\n').map(line =>
+        '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
+      getEditorRevision={revision} onClose={() => setOpen(false)} onApplyChanges={patch => {
+        if (!revision() || !patch.content) return;
+        const next = plainText(patch.content);
+        if (next && next !== script) onChange(next);
+      }} />}
+  </>;
+}
+
+export function EpisodeScriptInsertion(context: ScriptContext & { editor: Ref<EpisodeScriptEditor> }) {
+  const { editor, episode, editable, script, onChange } = context;
   const [review, setReview] = useState<Review | null>(null);
   const [stale, setStale] = useState(false);
 
-  function currentVersion() {
-    const actor = authClient.getSession()?.user;
-    if (!editable || !entryIsCurrent() || !actor || actor.id !== user.id ||
-        actor.stationId !== user.stationId || actor.departmentId !== user.departmentId ||
-        !RbacService.hasPermission(actor, 'episodes.edit') || dataStore.moduleAvailability(user.id, 'aiWorkspace') !== true) return null;
-    const row = dataStore.confirmedRow('episodes', episode.id);
-    if (!row?.d || row.d.deletedAt || (row.d.introScript ?? '') !== savedScript) return null;
-    const lock = apiService.getEditLocks().find(item => item.id === lockIdFor('episodes', episode.id));
-    return lock?.userId === user.id && isLockActive(lock) ? row.v : null;
-  }
+  const currentVersion = () => scriptVersion(context, 'workspace');
 
   useImperativeHandle(editor, () => ({
     previewAiInsertion: (episodeId, text) => {
