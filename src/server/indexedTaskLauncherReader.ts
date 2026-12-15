@@ -65,6 +65,7 @@ export function createTaskSearchSaveGate() {
   }
   return {
     startWrite,
+    get writing() { return pendingWrites > 0; },
     // Coalesce readers arriving in the same burst before they contend with a foreground save.
     yieldAdmission() {
       admissionWindow ??= new Promise<void>(resolve => {
@@ -116,18 +117,39 @@ export function createTaskSearchSaveGate() {
 // The original arrival time remains the start of the route's absolute budget.
 export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSaveGate>, budgetMs: number) {
   type Arrival = { method?: string; url?: string; aborted: boolean };
+  type Entry = { req: Arrival; res: {destroyed: boolean}; deadline: number; dispatch: () => void };
   const arrivals = new WeakMap<Arrival, {deadline: number; busy: boolean}>();
-  let waiting = 0;
-  // Give the HTTP loop a chance to receive other requests between batches
-  // instead of constructing up to 50 Express stacks in one microtask drain.
-  const readyQueue: {deadline: number; resume: (ready: boolean) => void}[] = [];
+  const waiting: Entry[] = [];
+  let ready = 0;
+  let collecting = false;
   let scheduled = false;
-  async function dispatchBatch() {
-    const batch = readyQueue.splice(0, indexedTaskLauncherConcurrency);
-    const ready = await gate.waitUntilIdle(batch[0].deadline);
-    for (const entry of batch) entry.resume(ready);
-    if (readyQueue.length) setImmediate(dispatchBatch);
-    else scheduled = false;
+  function scheduleNext() {
+    if (scheduled || !ready) return;
+    scheduled = true;
+    setImmediate(dispatchNext);
+  }
+  function admitBurst() {
+    collecting = false;
+    ready = waiting.length;
+    scheduleNext();
+  }
+  function dispatchNext() {
+    const { req, res, deadline, dispatch } = waiting[0];
+    // Recheck synchronously on every turn. A new writer can acquire priority
+    // between the previous writer resolving its waiters and the next poll.
+    if (gate.writing && !req.aborted && !res.destroyed && performance.now() < deadline) {
+      void gate.waitUntilIdle(deadline).then(() => setImmediate(dispatchNext));
+      return;
+    }
+    waiting.shift();
+    ready--;
+    scheduled = false;
+    // Admit one Express stack per turn so a save arriving during the burst
+    // can take priority before the very next JSON parse or precheck.
+    scheduleNext();
+    if (req.aborted || res.destroyed) return;
+    arrivals.set(req, {deadline, busy: performance.now() >= deadline});
+    dispatch();
   }
   return {
     schedule(req: Arrival, res: {destroyed: boolean}, dispatch: () => void) {
@@ -136,26 +158,18 @@ export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSave
         return;
       }
       const deadline = performance.now() + budgetMs;
-      if (waiting >= 50) {
+      if (waiting.length >= 50) {
         arrivals.set(req, {deadline, busy: true});
         dispatch();
         return;
       }
-      waiting++;
-      const resume = (ready: boolean) => {
-        waiting--;
-        if (req.aborted || res.destroyed) return;
-        arrivals.set(req, {deadline, busy: !ready || performance.now() >= deadline});
-        dispatch();
-      };
-      void gate.yieldBurst(deadline).then(ready => {
-        if (!ready) return resume(false);
-        readyQueue.push({deadline, resume});
-        if (!scheduled) {
-          scheduled = true;
-          setImmediate(dispatchBatch);
-        }
-      }, () => resume(false));
+      waiting.push({ req, res, deadline, dispatch });
+      // One Promise reaction for the entire arrival window. Avoid waking
+      // every waiting request on the foreground writer's response turn.
+      if (!collecting) {
+        collecting = true;
+        void gate.yieldAdmission().then(admitBurst);
+      }
     },
     take(req: Arrival) {
       const state = arrivals.get(req);

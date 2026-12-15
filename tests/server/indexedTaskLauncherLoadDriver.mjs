@@ -1,5 +1,6 @@
 import { timedSave } from './indexedTaskLauncherWriter.mjs';
 import { once } from 'node:events';
+import { Agent, request } from 'node:http';
 import assert from 'node:assert/strict';
 import { parentPort, workerData, Worker } from 'node:worker_threads';
 
@@ -12,6 +13,36 @@ for (const endpoint of [baselineUrl, candidateUrl]) {
 }
 const headers = { 'X-NRCS-Client': 'web', 'Content-Type': 'application/json' };
 const searchPath = '/api/v1/data/task-launcher-search';
+// Each account owns a persistent HTTP connection, independent of the writer's
+// fetch pool. Keep the same driver, invocation order and wall-clock save timer.
+const transports = new Map(actors.map(actor => [actor.id, new Agent({keepAlive: true, maxSockets: 1})]));
+const ports = new Map([baselineUrl, candidateUrl].map(endpoint => [endpoint, Number(new URL(endpoint).port)]));
+
+function sendSearch(url, actor, query) {
+  const body = JSON.stringify({ query, scope: { userId: actor.id, dbId: scopeId } });
+  const auth = { ...headers, Cookie: actor.cookie };
+  if (process.env.MADAR_SEARCH_SHARED_FETCH === '1') {
+    return fetch(url + searchPath, { method: 'POST', headers: auth, body })
+      .then(async response => ({status: response.status, hits: (await response.json()).hits}));
+  }
+  return new Promise((resolve, reject) => {
+    const outgoing = request({
+      hostname: '127.0.0.1', port: ports.get(url), path: searchPath, method: 'POST', agent: transports.get(actor.id),
+      headers: { ...auth, 'Content-Length': Buffer.byteLength(body) },
+    }, response => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('error', reject);
+      response.on('data', chunk => { text += chunk; });
+      response.once('end', () => {
+        try { resolve({status: response.statusCode, hits: JSON.parse(text).hits}); }
+        catch (error) { reject(error); }
+      });
+    });
+    outgoing.on('error', reject);
+    outgoing.end(body);
+  });
+}
 
 function distribution(samples) {
   const sorted = [...samples].sort((a, b) => a - b);
@@ -23,12 +54,8 @@ async function search(url, actor, query) {
   const start = performance.now();
   const path = url === candidateUrl ? 'indexed' : 'incumbent';
   try {
-    const res = await fetch(url + searchPath, {
-      method: 'POST', headers: { ...headers, Cookie: actor.cookie },
-      body: JSON.stringify({ query, scope: { userId: actor.id, dbId: scopeId } }),
-    });
-    const body = await res.json();
-    return { status: res.status, hits: body.hits, ms: performance.now() - start };
+    const result = await sendSearch(url, actor, query);
+    return { ...result, ms: performance.now() - start };
   } catch (cause) {
     throw new Error(`The ${path} HTTP search could not be measured`, { cause });
   }
@@ -52,9 +79,13 @@ const references = await Promise.all(queries.map(async (query, kind) => {
   }
   return results;
 }));
-const prime = await search(candidateUrl, actors[0], queries[1]);
-assert.equal(prime.status, 200);
-assert.deepEqual(prime.hits, references[1][0]);
+// As for the canonical path, establish every account's connection before
+// measuring. No connection state supplies a result, role or identity.
+await Promise.all(actors.map(async (actor, index) => {
+  const prime = await search(candidateUrl, actor, queries[1]);
+  assert.equal(prime.status, 200);
+  assert.deepEqual(prime.hits, references[1][index]);
+}));
 await save('prime', 0);
 const measuredStart = performance.now();
 
@@ -139,6 +170,7 @@ async function separateWriter() {
   }
 }
 const independent = await separateWriter();
+for (const transport of transports.values()) transport.destroy();
 parentPort.postMessage({
   independent,
   stamps,

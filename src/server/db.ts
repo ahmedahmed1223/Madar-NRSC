@@ -10,7 +10,7 @@ import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
-import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth } from './postgres/assignedTaskSearchCandidate';
+import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth, taskLauncherIdentityStatements } from './postgres/assignedTaskSearchCandidate';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
@@ -1032,7 +1032,8 @@ export class NewsroomDatabase {
     if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
     // Keep the ordinary archive/report read pool available during search bursts.
     return this.indexedTaskPool ??= new PostgresReadPool(
-      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency, { reuseSql: true, batchSetup: true },
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
+      { reuseSql: true, batchSetup: true, prepare: taskLauncherIdentityStatements },
     );
   }
 

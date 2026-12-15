@@ -209,6 +209,12 @@ async function measure(seed: 'legacy' | 'aligned') {
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       const phases = ingress.summarize(results.stamps);
+      console.log('Search HTTP transport:', process.env.MADAR_SEARCH_SHARED_FETCH === '1' ? 'shared fetch' : 'per-account keep-alive');
+      expect(candidate.search.n).toBe(ownerCount * rounds);
+      expect(candidate.save.n).toBe(rounds);
+      expect(control.n).toBe(rounds);
+      expect(phases['save-only'].minReadersAtIngress).toBe(0);
+      expect(phases.indexed.minReadersAtIngress).toBeGreaterThan(0);
       if (seed === 'aligned') {
         // All 302 actual HTTP saves must now have advanced past the seed.
         const newer = await sql.query(`SELECT COUNT(*)::int AS count, MAX(rev) AS latest

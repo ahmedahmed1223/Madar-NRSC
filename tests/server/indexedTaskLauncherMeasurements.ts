@@ -10,7 +10,8 @@ const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(
 // One outstanding write per phase in the isolated driver. Use the process-wide
 // monotonic clock, never payloads, cookies or account identifiers.
 export function measureSaveIngress(db: NewsroomDatabase) {
-  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean};
+  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number};
+  let httpReaders = 0;
   const times: Phase[] = [];
   // This fixture has a single outstanding writer, separately from the
   // read-only search pool. Only timings cross the observation boundary.
@@ -54,8 +55,16 @@ export function measureSaveIngress(db: NewsroomDatabase) {
   const events = channel('http.server.request.start');
   const onStart = (event: unknown) => {
     const {request, response} = event as {request: IncomingMessage; response: ServerResponse};
+    if (request.url === '/api/v1/data/task-launcher-search' && request.method === 'POST') {
+      httpReaders++;
+      let done = false;
+      const finish = () => { if (!done) httpReaders--; done = true; };
+      response.once('finish', finish);
+      response.once('close', finish);
+      return;
+    }
     if (request.url !== '/api/v1/data/sync' || request.method !== 'POST') return;
-    const slot = times.push({start: performance.now(), pendingSearch: pending > 0}) - 1;
+    const slot = times.push({start: performance.now(), pendingSearch: pending > 0, httpReaders}) - 1;
     response.once('finish', () => { times[slot].end = performance.now(); });
   };
   events.subscribe(onStart);
@@ -74,7 +83,7 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         if (writer === undefined || written === undefined || writer < start || written < writer)
           throw new Error('Invalid business dispatch timestamps');
         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
-        return {phase: stamp.phase, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
+        return {phase: stamp.phase, httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
           transit: start-stamp.sentAt, server: end-start,
           admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
       });
@@ -82,6 +91,8 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
         return [phase, {n: records.length, overlappingSaves: records.filter(s=>s.pendingSearch).length,
+          minReadersAtIngress: Math.min(...records.map(s => s.httpReaders)),
+          fullBursts: records.filter(s => s.httpReaders === 50).length,
           beforeRequestP95: p95(records.map(s=>s.before)),
           clientDispatchP95: p95(records.map(s=>s.dispatch)), dispatchToIngressP95: p95(records.map(s=>s.transit)),
           admissionP95: p95(records.map(s=>s.admission)), businessP95: p95(records.map(s=>s.business)),

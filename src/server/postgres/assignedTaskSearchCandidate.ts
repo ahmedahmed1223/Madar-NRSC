@@ -60,6 +60,7 @@ type PrincipalRow = {
   data: string; schema: string; revision: string | null; db_id: string;
   user_id: string; session_id: string; expires_at: string; last_seen_at: string; now_ms: number;
   credential_present: boolean; must_change_password: number; settings_data: string | null; roles_data: string;
+  index_relation?: string | null; primary_definition?: string | null; replacement_definition?: string | null;
 };
 const ROW_BUDGET = 256;
 // Read the bounded candidate set in one seek for most owners. An owner with
@@ -89,19 +90,51 @@ export function topologySupportsAssignedSearch(settings:SystemSettings|null,user
   return scope.size===1&&scope.has(user.stationId);
 }
 
-export async function readTaskLauncherIdentity(s: AsyncReadSession, b: TaskLauncherBinding) {
-  const [row]=await s.all<PrincipalRow>(`SELECT e.data::text,current_schema() AS schema,
+// Fetch catalog evidence with the actor, before the first task seek. The
+// aggregate emits one row even if both indexes are absent or in rollover.
+// Neither the actor nor the catalog evidence is reused across snapshots.
+const indexEvidenceSql = `CROSS JOIN (
+  SELECT max(format('%I.%I',ns.nspname,t.relname)) AS index_relation,
+    max(pg_get_indexdef(i.indexrelid)) FILTER (WHERE n.relname='${assignedTaskSearchIndexName}') AS primary_definition,
+    max(pg_get_indexdef(i.indexrelid)) FILTER (WHERE n.relname='${assignedTaskSearchReplacementIndexName}') AS replacement_definition
+  FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+  JOIN pg_namespace ns ON ns.oid=t.relnamespace
+  WHERE i.indrelid='entities'::regclass AND n.relname IN ('${assignedTaskSearchIndexName}', '${assignedTaskSearchReplacementIndexName}')
+    AND i.indisready AND i.indisvalid AND i.indislive
+    AND current_setting('server_version_num')::integer / 10000 = 19
+) AS evidence`;
+
+function attestedIndex(row: PrincipalRow) {
+  if (!row.index_relation) return false;
+  return (row.primary_definition && assignedTaskSearchIndexFingerprint(row.primary_definition, row.index_relation)
+    === postgres19IndexDefinitionSha256) ||
+    (row.replacement_definition && assignedTaskSearchIndexFingerprint(row.replacement_definition, row.index_relation,
+      assignedTaskSearchReplacementIndexName) === postgres19IndexDefinitionSha256);
+}
+
+function identitySql(withIndex: boolean) {
+  return `SELECT e.data::text,current_schema() AS schema,
     (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
     ses.expires_at,ses.last_seen_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
     (extract(epoch FROM clock_timestamp())*1000)::double precision AS now_ms,
     (SELECT data::text FROM entities WHERE collection='settings' AND id='singleton' AND deleted=0) AS settings_data,
     (SELECT COALESCE(jsonb_agg(d.data::jsonb ORDER BY d.position, d.id), '[]'::jsonb)::text
       FROM (SELECT data, position, id FROM entities WHERE collection='roles' AND deleted=0 ORDER BY position,id LIMIT 129) d
-    ) AS roles_data
+    ) AS roles_data ${withIndex ? ', evidence.*' : ''}
     FROM sessions ses JOIN entities e
     ON e.collection='users' AND e.id=ses.user_id AND e.deleted=0 JOIN user_credentials c ON c.user_id=ses.user_id
-    JOIN meta m ON m.key='db_id' AND m.value=? WHERE ses.id=? AND ses.user_id=?
-    AND c.must_change_password=0 AND ses.expires_at>?`,b.databaseId,b.sessionId,b.userId,new Date().toISOString());
+    JOIN meta m ON m.key='db_id' AND m.value=? ${withIndex ? indexEvidenceSql : ''}
+    WHERE ses.id=? AND ses.user_id=?
+    AND c.must_change_password=0 AND ses.expires_at>?`;
+}
+
+// Only actor lookups have a stable cardinality across users. Page seeks must
+// still be planned with their specific owner, cursor and row budget.
+export const taskLauncherIdentityStatements = [identitySql(false), identitySql(true)] as const;
+
+export async function readTaskLauncherIdentity(s: AsyncReadSession, b: TaskLauncherBinding, withIndex = false) {
+  const [row]=await s.all<PrincipalRow>(taskLauncherIdentityStatements[withIndex ? 1 : 0],
+    b.databaseId,b.sessionId,b.userId,new Date().toISOString());
   if(!row)return null;
   const user = JSON.parse(row.data) as User;
   if (!user || user.id !== b.userId || user.isActive === false || user.deletedAt) return null;
@@ -111,8 +144,8 @@ export async function readTaskLauncherIdentity(s: AsyncReadSession, b: TaskLaunc
   return { row, user, settings, roles };
 }
 
-async function principal(s: AsyncReadSession, b: TaskLauncherBinding) {
-  const identity = await readTaskLauncherIdentity(s, b);
+async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex = false) {
+  const identity = await readTaskLauncherIdentity(s, b, withIndex);
   if (!identity) return null;
   const { row, user, settings, roles } = identity;
   if (!topologySupportsAssignedSearch(settings, user)) return null;
@@ -137,19 +170,11 @@ export async function readIndexedTaskLauncherAuth(
   return { auth: current.auth, databaseId: row.db_id };
 }
 
-async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:AuthContext):Promise<Result> {
-  const auth=known ?? (await principal(s,b))?.auth;
-  if(!auth)return unsupported;
-  const indexes = await s.all<{name: IndexName; definition: string; qualified_relation: string}>(`
-    SELECT n.relname AS name, pg_get_indexdef(i.indexrelid) AS definition,
-      format('%I.%I', ns.nspname, t.relname) AS qualified_relation
-    FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
-    JOIN pg_namespace ns ON ns.oid=t.relnamespace
-    WHERE i.indrelid='entities'::regclass AND n.relname IN (?, ?) AND i.indisready AND i.indisvalid AND i.indislive
-      AND current_setting('server_version_num')::integer / 10000 = 19`,
-    assignedTaskSearchIndexName, assignedTaskSearchReplacementIndexName);
-  if (!indexes.some(index => assignedTaskSearchIndexFingerprint(index.definition, index.qualified_relation, index.name)
-    === postgres19IndexDefinitionSha256)) return unavailable;
+async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow}):Promise<Result> {
+  const actor=known ?? await principal(s,b,true);
+  if(!actor)return unsupported;
+  if(!attestedIndex(actor.row))return unavailable;
+  const {auth}=actor;
   let seek:Row|undefined;
   const hits:TaskLauncherHit[]=[];
   for(let n=0;n<=ROW_BUDGET;){
@@ -200,12 +225,12 @@ export function stampTaskLauncherIdentity(row: PrincipalRow, user: User, bound: 
   };
 }
 
-async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding) {
+async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, withIndex = false) {
   if (!validSnapshotBinding(bound)) return undefined;
-  const established = await principal(s, bound);
+  const established = await principal(s, bound, withIndex);
   if (!established?.stationConfigured) return undefined;
   const stamp = stampTaskLauncherIdentity(established.row, established.auth.user, bound);
-  return stamp ? { auth: established.auth, stamp } : undefined;
+  return stamp ? { auth: established.auth, row: established.row, stamp } : undefined;
 }
 
 /** Unmounted authority read. Start a distinct read-only RR transaction in the
@@ -224,9 +249,9 @@ export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: TaskL
       typeof query !== 'string' || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH ||
       query !== query.trim()) return unavailable;
   try {
-    const established = await readStampedPrincipal(s, bound);
+    const established = await readStampedPrincipal(s, bound, true);
     if (!established) return unavailable;
-    const result = await readOnce(s, bound, query, established.auth);
+    const result = await readOnce(s, bound, query, established);
     if (result.kind !== 'complete' || !bound.isCurrentGeneration()) return unavailable;
     return { kind: 'complete', hits: result.hits, stamp: established.stamp };
   } catch {
