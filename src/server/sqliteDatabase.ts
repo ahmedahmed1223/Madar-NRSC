@@ -101,6 +101,11 @@ export function openSqliteDatabase(filename: string, logMigrations = true) {
     database.pragma('busy_timeout = 5000');
     database.pragma('foreign_keys = ON');
     applySqliteMigrations(database, logMigrations, true);
+    // Rebuild this derived index on open, including after restoring a v23 snapshot.
+    // It adds no stored fields or migrations that would prevent a 7.11.0 rollback.
+    database.exec(`CREATE INDEX IF NOT EXISTS idx_notification_action_link ON entities (json_extract(data, '$.linkUrl'))
+      WHERE collection = 'notifications' AND deleted = 0
+      AND json_extract(data, '$.actionKind') <> 'task-completed' AND json_extract(data, '$.resolvedAt') IS NULL`);
     database.pragma('journal_mode = WAL');
     database.pragma('synchronous = NORMAL');
     return database;

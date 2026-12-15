@@ -103,7 +103,11 @@ function localResult(mode: TextMode, title: string, summary: string, html: strin
     return review && { type: 'LOCAL_PROOFREAD', review };
   }
   if (mode === 'PROMPTER_POLISH') return { type: 'PROMPTER_POLISH', paragraphs: [plainText(html)], polishedContent: html, breathWarnings: [], diacriticNotes: [] };
-  if (mode === 'HEADLINES') return { type: 'HEADLINES', headlines: [{ title: (title.trim() || excerpt).slice(0, 90), type: 'من النص', strap: excerpt }] };
+  if (mode === 'HEADLINES') {
+    const firstLine = excerpt.split(/[\n.!؟]/).find(line => line.trim())?.trim() || excerpt;
+    const headline = firstLine.length > 90 ? firstLine.slice(0, 90).replace(/\s+\S*$/, '') : firstLine;
+    return { type: 'HEADLINES', headlines: [{ title: headline, type: 'من النص', strap: excerpt }] };
+  }
   if (mode === 'ANCHOR_LEAD') return { type: 'ANCHOR_LEAD', lead1: excerpt, lead2: title.trim() !== excerpt ? title.trim() : '' };
   return { type: mode, title, summary: excerpt, content: html };
 }
@@ -466,7 +470,7 @@ function OpenCopilot({
     </NewsCopilotFrame>;
   }
 
-  const modes = planningOnly ? PLANNING_MODES : scriptOnly ? TEXT_MODES.filter(option => option.id !== 'HEADLINES') : [...TEXT_MODES, ...PLANNING_MODES];
+  const modes = planningOnly ? PLANNING_MODES : scriptOnly ? TEXT_MODES : [...TEXT_MODES, ...PLANNING_MODES];
   return <NewsCopilotFrame sidePanel={sidePanel} sources={sources} onClose={handleClose}
     title={planningOnly ? 'المساعد الذكي لإعداد الحلقة' : scriptOnly ? 'مساعد نص المذيع' : 'المساعد التحريري الذكي لغرفة الأخبار'}>
     <div className="space-y-4">
@@ -621,10 +625,16 @@ function OpenCopilot({
       {result?.type === 'HEADLINES' && <ul className="space-y-2">
         {result.headlines.map((headline, index) => <li key={index} className={resultPanel}>
           <h3 className="font-bold">{headline.title}</h3><p className="text-sm">{headline.type} · {headline.strap}</p>
-          <AiEditComparison before={snapshot.current} patch={{ title: headline.title, shortTitle: headline.title }} />
+          <AiEditComparison before={snapshot.current} patch={scriptOnly ? { title: headline.title } : { title: headline.title, shortTitle: headline.title }} />
+          {scriptOnly && headline.title.trim() === currentTitle.trim() && <p role="status">هذا هو عنوان القصة الحالي.</p>}
+          {scriptOnly && headline.title.trim().length > 200 && <p role="status">انسخ العنوان واختصره إلى ٢٠٠ حرف قبل حفظ القصة.</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={control} onClick={() => void copy(headline.title)}>نسخ العنوان</button>
-            <button type="button" className={action} disabled={applyUnavailable} onClick={() => apply({ title: headline.title, shortTitle: headline.title })}>استخدام العنوان</button>
+            <button type="button" className={action} disabled={applyUnavailable || !headline.title.trim() ||
+              (scriptOnly && (headline.title.trim() === currentTitle.trim() || headline.title.trim().length > 200))}
+              onClick={() => apply(scriptOnly ? { title: headline.title } : { title: headline.title, shortTitle: headline.title })}>
+              {scriptOnly ? 'استخدام عنوان القصة' : 'استخدام العنوان'}
+            </button>
           </div>
         </li>)}
       </ul>}

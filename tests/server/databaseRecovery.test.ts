@@ -31,6 +31,24 @@ it('rehearses an isolated copy without changing live data or revision', async ()
   expect(fs.readdirSync(path.join(server.dir, 'rehearsals'))).toEqual([]);
 });
 
+it('restores an unindexed 7.11.0 snapshot and can resolve pending actions without rewriting the backup', async () => {
+  const linkUrl = '/bulletins/rehearsal?story=review';
+  const notice = { id: 'pending-review', actionKind: 'story-review', linkUrl, isRead: false };
+  server.db.writeRow('notifications', notice.id, notice, 1, null);
+  const snapshot = await server.db.createBackup();
+  const source = path.join(server.db.backupsDir, snapshot.fileName);
+  const probe = new Database(source);
+  try {
+    probe.exec('DROP INDEX idx_notification_action_link');
+    expect(probe.prepare('SELECT max(version) FROM schema_migrations').pluck().get()).toBe(23);
+  } finally { probe.close(); }
+  const original = fs.readFileSync(source);
+  server.db.deleteRow('notifications', notice.id, null);
+  await server.db.restoreBackup(snapshot.fileName);
+  expect(server.db.openActionNotices(linkUrl).map(row => row.d)).toEqual([notice]);
+  expect(fs.readFileSync(source)).toEqual(original);
+});
+
 it('rehearses and restores schema 5 while classifying old uploads', async () => {
   const id = 'legacy-attachment';
   server.db.insertUpload({

@@ -29,6 +29,14 @@ rehearse_pinned_upgrade() {
   read_rollback_probe before-upgrade
   write_rollback_probe after-upgrade
   write_rollback_idea
+  # Exercise the release rollback command. Compare the full schema afterwards,
+  # with no exclusions, then prove both generations of files and the new idea survive.
+  if [[ "$RELEASE_VERSION" == 8.3.0 && "$pinned_tag" == v7.11.0 ]]; then
+    assert_notification_index "$schema"
+    compose stop nrcs
+    compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d madar -v madar_schema="$schema" \
+      <scripts/rollback-notification-index.sql
+  fi
   if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
     rehearse_schema_changed_restore "$previous_id" "$schema" "$fingerprint_before" "$previous_version"
     return
@@ -47,6 +55,14 @@ rehearse_pinned_upgrade() {
   start "$RELEASE_VERSION" --force-recreate nrcs
   assert_engine postgresql
   read_rollback_idea
+  assert_notification_index "$schema"
+}
+
+assert_notification_index() {
+  local schema="$1"
+  if [[ "$RELEASE_VERSION" != 8.3.0 ]]; then return; fi
+  test "$(compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d madar -Atc \
+    "SELECT to_regclass('$schema.idx_notification_action_link') IS NOT NULL")" = t
 }
 
 rehearse_schema_changed_restore() {
@@ -124,6 +140,7 @@ EOF
   read_rollback_probe before-upgrade
   read_rollback_probe after-upgrade
   read_rollback_idea
+  assert_notification_index "$schema"
   echo 'Verified both files on the unchanged candidate database and volume.'
   if [[ "$projected" != true ]]; then
     echo 'Restoring the pre-upgrade snapshot alone does not pass the write-preserving rollback gate.' >&2

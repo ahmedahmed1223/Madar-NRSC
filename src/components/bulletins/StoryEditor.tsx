@@ -17,6 +17,7 @@ import { StoryMediaReview } from './StoryMediaReview';
 import { StoryHistory } from './StoryHistory';
 import { StoryFlagSelect } from './StoryFlagSelect';
 import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
+import { StoryTitleInsertion } from './StoryTitleInsertion';
 import { mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
 import { dataStore } from '../../services/dataStore';
 import { ReviewThreads } from '../editor/ReviewThreads';
@@ -115,6 +116,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const canEdit = mayEdit && !lockedByOther;
 
   const [slug, setSlug] = useState('');
+  const [suggestedTitle, setSuggestedTitle] = useState('');
   const [type, setType] = useState<StoryType>('READER');
   const [storyKindId, setStoryKindId] = useState<string>();
   const [editorialFlagId, setEditorialFlagId] = useState<string>();
@@ -135,6 +137,17 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [saving, setSaving] = useState(false);
   const [initialized, setInitialized] = useState('');
   const editorForm = useRef<HTMLFormElement>(null);
+  const applySuggestedTitle = (text: string) => {
+    const title = text.trim();
+    if (!title) return;
+    setSlug(title);
+    setSuggestedTitle(title);
+    requestAnimationFrame(() => {
+      const input = editorForm.current?.querySelector<HTMLInputElement>('#story-slug');
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView({ block: 'center' });
+    });
+  };
   const storyId = story?.id;
   useEffect(() => {
     if (!focusIssue || !storyId || initialized !== storyId) return;
@@ -157,6 +170,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   const loadSavedStory = (value: Partial<BulletinStory>, source: EntityRow | null) => {
     setSlug(value.slug || '');
+    setSuggestedTitle('');
     setType(value.type || 'READER');
     setStoryKindId(value.storyKindId);
     setEditorialFlagId(value.editorialFlagId);
@@ -411,7 +425,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
 
   return (
-    <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${story?.slug || ''}`}
+    <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${slug.trim() || story?.slug || ''}`}
       subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth={showRundown || showAssistant ? "6xl" : "4xl"}>
       <div className="@container">
       <div className={'grid min-w-0 items-start gap-4 [--news-assistant-top:var(--workspace-toolbar-height,1rem)] ' +
@@ -526,10 +540,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           }}><Undo2 className="w-4 h-4" />تراجع عن تحديث النص</button>}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="sm:col-span-2 block text-xs font-bold text-slate-700">
-              عنوان القصة (Slug) *
-              <input id="story-slug" data-autofocus required readOnly={!canEdit} value={slug} onChange={(e) => setSlug(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold" />
-            </label>
+            <div className="sm:col-span-2 min-w-0">
+              <label htmlFor="story-slug" className="block text-xs font-bold text-slate-700">عنوان القصة (Slug) *</label>
+              <input id="story-slug" data-autofocus required readOnly={!canEdit} value={slug} onChange={(e) => { setSlug(e.target.value); setSuggestedTitle(''); }} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold" />
+              {suggestedTitle && suggestedTitle === slug && <p role="status" className="mt-1 text-xs text-blue-800">تغيّر عنوان المسودة. احفظ القصة لتحديث الرانداون.</p>}
+              {canAssist && <StoryTitleInsertion key={storyId || 'new'} title={slug} script={script} revision={assistantRevision} onChange={applySuggestedTitle} />}
+            </div>
             <label id="story-presenter" className="block text-xs font-bold text-slate-700">
               المذيع
               <ProductionNameField kind="PRESENTER" label="المذيع" fallbackNames={bulletin.anchors} readOnly={!canEdit} value={anchorName} placeholder={bulletin.anchors[0] || ''} onChange={setAnchorName} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
@@ -768,7 +784,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         onClose={() => setAssistantOpen(false)}
         onApplyChanges={patch => {
           if (!assistantRevision()) { setError('تغيّرت نسخة القصة أو صلاحية التحرير. راجع القصة قبل المحاولة من جديد.'); return; }
-          if (patch.title?.trim()) setSlug(patch.title.trim());
+          if (patch.title?.trim()) applySuggestedTitle(patch.title);
           if (patch.content && plainText(patch.content)) setScript(plainText(patch.content));
         }} />}
       </div>
