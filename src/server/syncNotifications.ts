@@ -2,6 +2,7 @@ import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
 import { canRead } from './policy';
+import { reviewRecipient } from './newsApproval';
 import type { NewsroomDatabase } from './db';
 import { DeptRequest, requestStatusName, requestTypeOf } from '../shared/production';
 import { supportTrack } from '../shared/trackSupport';
@@ -141,11 +142,19 @@ export function notifyComment(db: NewsroomDatabase, c: TeamComment, auth: AuthCo
   const recipients = new Map<string, string>();
   c.mentions.forEach((id) => recipients.set(id, `${c.authorName} أشار إليك`));
 
-  let aclCollection: 'tasks' | 'productionCards' | null = null;
+  let aclCollection: 'tasks' | 'productionCards' | 'news' | null = null;
   let aclTarget: any = null;
 
   if (c.target.kind === 'news') {
-    const authorId = db.getRow('news', c.target.id)?.d?.authorId;
+    const parent = db.getRow('news', c.target.id)?.d;
+    const authorId = parent?.authorId;
+    if (c.fieldUpdate) {
+      if (!parent || parent.deletedAt) return;
+      aclCollection = 'news';
+      aclTarget = parent;
+      const editor = parent.deskAssignment?.userId ?? parent.deskReceipt?.userId;
+      if (editor) recipients.set(editor, 'تحديث ميداني من ' + c.authorName);
+    }
     if (authorId && !recipients.has(authorId)) recipients.set(authorId, `تعليق جديد من ${c.authorName} على خبرك`);
   } else if (c.target.kind === 'task') {
     const task = db.getRow('tasks', c.target.id)?.d;
@@ -251,6 +260,7 @@ export function notifyNewsWorkflow(db: NewsroomDatabase, before: any, after: any
     for (const row of db.listCollection('users')) {
       const u = row.d;
       if (!u || u.id === auth.user.id || u.isActive === false || u.deletedAt || !evaluatePermission(u, 'news.approve', roles, departmentsOf(db.getRow('settings', SINGLETON_ID)?.d))) continue;
+      if (!reviewRecipient(db, u, after)?.can('news.approve')) continue;
       writeNotification(db, {
         userId: u.id,
         title: `اجتاز التدقيق وينتظر الاعتماد — ${auth.user.fullName}`,
@@ -260,7 +270,20 @@ export function notifyNewsWorkflow(db: NewsroomDatabase, before: any, after: any
       });
     }
   }
-  if (!before || before.status === after.status || !after.authorId || after.authorId === auth.user.id) return;
+  const correction = after.revisionFollowup;
+  if (correction && before?.revisionFollowup && before.revisionFollowup.at === correction.at) {
+    const completed = correction.completedAt && !before.revisionFollowup.completedAt;
+    const received = correction.receivedAt && !before.revisionFollowup.receivedAt;
+    if ((completed || received) && correction.requestedById !== auth.user.id &&
+        reviewRecipient(db, db.getRow('users', correction.requestedById)?.d, after)) {
+      writeNotification(db, { userId: correction.requestedById, category: 'news',
+        title: (completed ? 'أُنجز التصحيح وأُعيد الخبر للمراجعة' : 'استُلم طلب التصحيح') + ' — ' + auth.user.fullName,
+        message: after.title, linkUrl: '/news/' + encodeURIComponent(after.id) });
+    }
+  }
+  const recipientId = after.status === 'NEEDS_REVISION' && correction ? correction.userId : after.authorId;
+  if (!before || before.status === after.status || !recipientId || recipientId === auth.user.id ||
+      !reviewRecipient(db, db.getRow('users', recipientId)?.d, after)) return;
   const note = [...(after.workflowLogs || [])].reverse().find((l: any) => l.toStatus === after.status)?.comment;
   const titles: Record<string, string> = {
     NEEDS_REVISION: 'أُعيد خبرك للتعديل',
@@ -272,7 +295,7 @@ export function notifyNewsWorkflow(db: NewsroomDatabase, before: any, after: any
   const title = titles[after.status];
   if (!title) return;
   writeNotification(db, {
-    userId: after.authorId,
+    userId: recipientId,
     title: `${title} — ${auth.user.fullName}`,
     message: `«${after.title}»${note ? `: ${String(note).slice(0, 200)}` : ''}`,
     linkUrl: `/news/${after.id}`,

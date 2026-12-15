@@ -296,14 +296,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     review.push({ key, label: identityFields[key], before: display(baseline), after: display(values),
       revert: () => restoreGeneral({ ...values, [key]: baseline[key] }) });
   }
+  const deskAccountName = (id: string) => apiService.getUserById(id)?.fullName;
   for (const key of editorialKeys) {
     if (baseline[key] === values[key]) continue;
     review.push({ key, label: 'المؤسسة · ' + editorialLabels[key],
-      before: displayEditorialValue(key, baseline[key]), after: displayEditorialValue(key, values[key]),
+      before: displayEditorialValue(key, baseline[key], deskAccountName), after: displayEditorialValue(key, values[key], deskAccountName),
       revert: () => setDefaults(previous => ({ ...previous, [key]: baseline[key] })) });
   }
   review.push(...scopeReview(baseline, values, localChanges, (id, key) =>
-    setOverrides(previous => updateOverride(previous, stations, id, key, baseline.editorialByStation[id]?.[key]))));
+    setOverrides(previous => updateOverride(previous, stations, id, key, baseline.editorialByStation[id]?.[key])), deskAccountName));
   const resetGeneral = () => {
     restoreGeneral(baseline);
     draft.clearDraft({ ...baseline, origin: baseline });
@@ -914,7 +915,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <UiStylePicker value={uiStyle} onChange={setUiStyle} />
             </>}
 
-            {section === 'editorial' && <EditorialDefaultsPanel stations={stations} defaults={defaults} baseline={baseline}
+            {section === 'editorial' && <EditorialDefaultsPanel stations={stations} members={apiService.getUsers()} defaults={defaults} baseline={baseline}
               previous={baseline.editorialByStation} overrides={overrides} onChange={(id, key, value) => {
                 setGeneralError(null);
                 if (id) setOverrides(previous => updateOverride(previous, stations, id, key, value));

@@ -8,6 +8,17 @@
 @import "./styles/ui-style-classic.css";
 @import "./styles/ui-style-modern.css";
 
+/* Keep the send action clear even when the previous submission's receipt is visible. */
+@media (max-width: 48rem) {
+  body:has(#field-breaking-title) .app-toast-stack {
+    top: calc(.5rem + env(safe-area-inset-top, 0px));
+    bottom: auto;
+  }
+  form[aria-labelledby="field-breaking-title"] :is(input, textarea, select) {
+    scroll-margin-block: 6rem 10rem;
+  }
+}
+
 /* A calm «live» pulse: slow and never fading below 60%, used only on small live dots/icons. */
 @theme {
   /* Unified 8.0.0 editorial broadcast radii across cards, bars, and controls. */

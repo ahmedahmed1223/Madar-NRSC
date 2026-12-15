@@ -250,7 +250,7 @@ export class ApiService {
   static getNews(): NewsItem[] { return newsApi.getNews(); }
   static getNewsById(id: string): NewsItem | undefined { return newsApi.getNewsById(id); }
   static saveNews(newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }, user?: User): NewsItem { return newsApi.saveNews(newsData, user); }
-  static updateNewsStatus(newsId: string, toStatus: NewsStatus, userOrComment?: User | string, optionalComment?: string, opts: { scheduledDate?: string } = {}): NewsItem {
+  static updateNewsStatus(newsId: string, toStatus: NewsStatus, userOrComment?: User | string, optionalComment?: string, opts: import('../shared/newsApproval').NewsDecisionOptions = {}): NewsItem {
     return newsApi.updateNewsStatus(newsId, toStatus, userOrComment, optionalComment, opts);
   }
   static deleteNews(newsId: string, user?: User): Promise<void> { return newsApi.deleteNews(newsId, user); }
@@ -506,13 +506,14 @@ export class ApiService {
   static setReviewThreadResolved(id: string, resolved: boolean): void {
     setStored(COLLECTIONS.reviewThreads.storageKey, getStored<ReviewThread[]>(COLLECTIONS.reviewThreads.storageKey, []).map(t => t.id === id ? { ...t, resolved } : t));
   }
-  static addComment(target: CommentTarget, text: string, mentions: string[], threadId?: string, id = newId('cmt')): TeamComment {
+  static addComment(target: CommentTarget, text: string, mentions: string[], threadId?: string, id = newId('cmt'), fieldUpdate?: TeamComment['fieldUpdate']): TeamComment {
     const existing = getStored<TeamComment[]>(COLLECTIONS.comments.storageKey, []).find(c => c.id === id);
     if (existing) return existing;
     const me = this.getCurrentUser();
     const comment: TeamComment = {
       id,
         ...(threadId ? { threadId } : {}),
+      ...(fieldUpdate ? { fieldUpdate } : {}),
       target,
       text: text.trim(),
       mentions: [...new Set(mentions.filter((id) => id !== me.id))],

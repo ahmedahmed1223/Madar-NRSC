@@ -2,10 +2,22 @@ import { ENTITY_ID_PATTERN, type EntityRow } from './collections';
 import { isDepartmentId, type DepartmentId } from './departments';
 import { SHIFTS, type ShiftId } from './roster';
 import { isFilterObject } from './savedNewsFilters';
+import type { NewsStatus } from '../types';
 
 export const HANDOVER_REFERENCE_COLLECTIONS = ['news', 'bulletinStories', 'bulletins', 'episodes', 'tasks', 'requests', 'productionCards'] as const;
 export type HandoverReferenceCollection = typeof HANDOVER_REFERENCE_COLLECTIONS[number];
-export interface HandoverReference { collection: HandoverReferenceCollection; id: string; note: string }
+export const HANDOVER_REFERENCE_LIMIT = 100;
+export interface HandoverReference { collection: HandoverReferenceCollection; id: string; note: string; offerNews?: boolean; dueAt?: string }
+export interface HandoverNewsSnapshot {
+  version: number; status: NewsStatus; ownerId?: string; ownerName?: string;
+  acceptance?: { userId: string; userName: string; acceptedAt: string; version: number };
+}
+export interface HandoverNewsState {
+  atPublication: HandoverNewsSnapshot;
+  current: HandoverNewsSnapshot;
+  changes: string[];
+  canAccept: boolean;
+}
 export interface HandoverDraftInput {
   id: string; schemaVersion: 1; departmentId: DepartmentId;
   sourceDate: string; sourceShift: ShiftId; recipientDate: string; recipientShift: ShiftId;
@@ -32,7 +44,10 @@ export interface HandoverWorkSummary {
   nearestDueAt?: string;
   decision?: string;
 }
-export type ProjectedReference = ({ available: true; title: string; work?: HandoverWorkSummary } & HandoverReference) | { available: false };
+export type ProjectedReference = ({ available: true; title: string; work?: HandoverWorkSummary; newsState?: HandoverNewsState } & HandoverReference) | { available: false };
+export function editableReference({ collection, id, note, offerNews, dueAt }: HandoverReference): HandoverReference {
+  return { collection, id, note, ...(offerNews && { offerNews }), ...(dueAt && { dueAt }) };
+}
 export interface HandoverReceipt { id: string; publicationId: string; userId: string; userName: string; createdAt: string; note: string }
 export type HandoverRow = Omit<EntityRow, 'd'> & { d: Omit<ShiftHandover, 'references' | 'lastRemindedAt'> & { references: ProjectedReference[] }; receipts: HandoverReceipt[]; recipients: { userId: string; userName: string; received: boolean }[]; canAcknowledge: boolean; canPublish: boolean; canRemind: boolean; lastReminderAt?: string };
 
@@ -60,10 +75,13 @@ export function handoverDraftError(value: unknown): string | null {
   if (![value.sourceShift, value.recipientShift].every(shift => SHIFTS.some(s => s.id === shift))) return 'اختر وردية صالحة';
   if (!handoverPlainText(value.title, 120) || !value.title.trim() || !handoverPlainText(value.note, 2000)) return 'العنوان أو الملاحظات غير صالحة';
   if (value.supersedesId !== undefined && (typeof value.supersedesId !== 'string' || !ENTITY_ID_PATTERN.test(value.supersedesId) || value.supersedesId === value.id)) return 'مرجع التصحيح غير صالح';
-  if (!Array.isArray(value.references) || value.references.length > 30) return 'يسمح بثلاثين مرجعاً كحد أقصى';
+  if (!Array.isArray(value.references) || value.references.length > HANDOVER_REFERENCE_LIMIT) return 'يسمح بمئة مرجع كحد أقصى';
   const seen = new Set<string>();
   for (const ref of value.references) {
-    if (!isFilterObject(ref) || Object.keys(ref).some(k => !['collection', 'id', 'note'].includes(k)) || !HANDOVER_REFERENCE_COLLECTIONS.includes(ref.collection as HandoverReferenceCollection) || typeof ref.id !== 'string' || !ENTITY_ID_PATTERN.test(ref.id) || !handoverPlainText(ref.note, 500)) return 'مرجع التسليم غير صالح';
+    if (!isFilterObject(ref) || Object.keys(ref).some(k => !['collection', 'id', 'note', 'offerNews', 'dueAt'].includes(k)) || !HANDOVER_REFERENCE_COLLECTIONS.includes(ref.collection as HandoverReferenceCollection) || typeof ref.id !== 'string' || !ENTITY_ID_PATTERN.test(ref.id) || !handoverPlainText(ref.note, 500)) return 'مرجع التسليم غير صالح';
+    if (ref.offerNews !== undefined && (ref.collection !== 'news' || ref.offerNews !== true)) return 'تُعرض مسؤولية تحرير الأخبار فقط';
+    if (ref.dueAt !== undefined && (ref.collection !== 'news' || typeof ref.dueAt !== 'string' ||
+        !Number.isFinite(Date.parse(ref.dueAt)) || new Date(ref.dueAt).toISOString() !== ref.dueAt)) return 'موعد الخبر غير صالح';
     const key = `${ref.collection}:${ref.id}`;
     if (seen.has(key)) return 'لا يمكن تكرار المرجع';
     seen.add(key);

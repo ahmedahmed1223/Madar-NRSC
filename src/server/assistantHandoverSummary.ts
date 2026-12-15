@@ -12,6 +12,7 @@ import { isRequestClosed } from "../shared/production";
 import { isStepOpen, type CardStep } from "../shared/productionCards";
 import {
 	HANDOVER_REFERENCE_COLLECTIONS,
+	HANDOVER_REFERENCE_LIMIT,
 	handoverDate,
 	type HandoverReference,
 	type ShiftHandover,
@@ -26,7 +27,7 @@ import { moduleAllowed } from "./moduleAccess";
 import { stationBindingVisible } from "./policy";
 import { handoverTarget, handoverVisible } from "./shiftHandovers";
 
-const MAX_REFERENCES = 30;
+const MAX_REFERENCES = HANDOVER_REFERENCE_LIMIT;
 const kind = "handover-summary" as const;
 
 const validId = (id: unknown): id is string =>

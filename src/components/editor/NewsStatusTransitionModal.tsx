@@ -14,6 +14,7 @@ export interface StatusDialogCopy {
 }
 
 export interface NewsStatusTransitionModalProps {
+  children?: React.ReactNode;
   isOpen: boolean;
   onClose: () => void;
   statusSubmitting: boolean;
@@ -31,6 +32,7 @@ export interface NewsStatusTransitionModalProps {
 }
 
 export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps> = ({
+  children,
   isOpen,
   onClose,
   statusSubmitting,
@@ -60,6 +62,7 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
           {dialogCopy.explain}
           {isDirty && canEditContent && <span className="block mt-1 text-amber-700 font-semibold">سيتم حفظ تعديلاتك غير المحفوظة أولاً.</span>}
         </p>
+        {children}
         {pendingStatus === 'SCHEDULED' && (
           <div>
             <label htmlFor="schedule-at-input" className="block text-xs font-bold text-slate-700 mb-1">موعد النشر</label>

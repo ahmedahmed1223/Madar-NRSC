@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { currentShift, onDutyAt, rosterAvailability, rosterEntryError, rosterEntryId, RosterEntry } from '../../src/shared/roster';
 import { departmentIdOf } from '../../src/shared/departments';
+import { suggestHandoverShifts } from '../../src/shared/roster';
 
 const entry = (date: string, shift: RosterEntry['shift'], userId = 'u1', departmentId = 'control', isLead = false): RosterEntry => ({
   id: rosterEntryId({ date, departmentId, shift, userId }),
@@ -13,6 +14,23 @@ const entry = (date: string, shift: RosterEntry['shift'], userId = 'u1', departm
 });
 
 describe('duty roster', () => {
+  it('M08 / E08 · uses station day across midnight and follows the active custom shift into the next staffed bucket', () => {
+    const now = new Date('2026-12-31T22:45:00Z');
+    expect(suggestHandoverShifts(now, 'Asia/Gaza', [], 'control', 'u1')).toEqual({
+      sourceDate: '2026-12-31', sourceShift: 'NIGHT', recipientDate: '2027-01-01', recipientShift: 'MORNING',
+    });
+    expect(suggestHandoverShifts(now, 'America/New_York', [], 'control', 'u1')).toEqual({
+      sourceDate: '2026-12-31', sourceShift: 'EVENING', recipientDate: '2026-12-31', recipientShift: 'NIGHT',
+    });
+    const roster = [
+      { ...entry('2026-12-31', 'EVENING'), startTime: '18:00', endTime: '01:00' },
+      { ...entry('2027-01-01', 'NIGHT', 'u2'), startTime: '01:00', endTime: '08:00' },
+      entry('2027-01-01', 'MORNING', 'u3'),
+    ];
+    expect(suggestHandoverShifts(now, 'Asia/Gaza', roster, 'control', 'u1')).toEqual({
+      sourceDate: '2026-12-31', sourceShift: 'EVENING', recipientDate: '2027-01-01', recipientShift: 'NIGHT',
+    });
+  });
   it('finds who is on duty, including night shifts after midnight', () => {
     const list = [entry('2026-09-26', 'NIGHT', 'night'), entry('2026-09-27', 'MORNING', 'morning'), entry('2026-09-26', 'EVENING', 'eve', 'newsroom')];
     const at = (iso: string) => onDutyAt(list, new Date(iso).getTime()).map((e) => e.userId);

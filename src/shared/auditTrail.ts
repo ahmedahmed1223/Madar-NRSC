@@ -264,12 +264,17 @@ const SETTING_LABELS: Record<string, string> = {
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
   editorAssistantEnabled: 'مساعد التحرير', editorialByStation: 'تخصيص التحرير للمحطات',
   fieldBreakingLineLimit: 'حد أحرف سطر العاجل الميداني',
+  newsApprovalPolicy: 'مسار اعتماد الأخبار', urgentApprovalException: 'استثناء التدقيق للعاجل',
+  deskDutyPolicy: 'تنبيه الديسك', deskBackupId: 'المحرر البديل', deskChiefId: 'رئيس التحرير',
+  deskBackupMinutes: 'مهلة البديل', deskChiefMinutes: 'مهلة رئيس التحرير',
   breakingDurationHours: 'مدة العاجل', newsTemplates: 'قوالب الأخبار', cardStepTypes: 'أنواع مهام البطاقات', setup: 'الإعداد السريع',
   storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'تعديل النصوص وموجز الحلقة دون اتصال',
   moduleAccess: 'إتاحة الوحدات', colorPalette: 'ألوان الواجهة',
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };
 const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'editorAssistantEnabled', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
+const deskKeys = ['deskDutyPolicy', 'deskBackupId', 'deskChiefId', 'deskBackupMinutes', 'deskChiefMinutes', 'newsApprovalPolicy', 'urgentApprovalException'];
+for (const key of deskKeys) SCALAR.add(key);
 /** Sections described elsewhere (stations, departments) or not worth an entry. */
 const NOT_SETTINGS = new Set(['stations', 'stationsArchive', 'stationGroups', 'departments', 'id', 'updatedAt']);
 
@@ -288,7 +293,7 @@ export function settingsAuditEntries(before: any, after: any): AuditEntryDraft[]
         for (const [id, name] of stations) {
           const previous = before?.editorialByStation?.[id] ?? {};
           const next = after?.editorialByStation?.[id] ?? {};
-          for (const key of ['defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'defaultSegmentDurationSeconds', 'editorAssistantEnabled']) {
+          for (const key of [...deskKeys, 'defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'defaultSegmentDurationSeconds', 'editorAssistantEnabled']) {
             if (previous[key] !== next[key]) changes.push([name, SETTING_LABELS[key], describe(previous[key]), '←', describe(next[key])].join(' '));
           }
         }

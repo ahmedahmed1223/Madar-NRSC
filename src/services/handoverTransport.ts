@@ -1,5 +1,5 @@
 import { ApiError, apiFetch } from './http';
-import type { HandoverDraftInput, HandoverRow } from '../shared/shiftHandovers';
+import { editableReference, type HandoverDraftInput, type HandoverRow } from '../shared/shiftHandovers';
 
 export class HandoverUnknownOutcome extends Error {
   constructor() { super('لم يصل تأكيد الخادم؛ قد تكون العملية نُفذت. راجع النتيجة قبل إعادة المحاولة'); }
@@ -18,5 +18,5 @@ export function matchingHandoverDraft(row: HandoverRow, draft: HandoverDraftInpu
     const keys: (keyof HandoverDraftInput)[] = ['id', 'schemaVersion', 'departmentId', 'sourceDate', 'sourceShift', 'recipientDate', 'recipientShift', 'recipientUserId', 'title', 'note', 'supersedesId'];
   if (!keys.every(key => (row.d[key] ?? null) === (key === 'title' ? draft.title.trim() : draft[key] ?? null))) return false;
   if (row.d.references.some(ref => !ref.available)) return false;
-  return JSON.stringify(row.d.references.map(ref => ref.available ? { collection: ref.collection, id: ref.id, note: ref.note } : null)) === JSON.stringify(draft.references);
+  return JSON.stringify(row.d.references.map(ref => ref.available ? editableReference(ref) : null)) === JSON.stringify(draft.references.map(editableReference));
 }

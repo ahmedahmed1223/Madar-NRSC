@@ -430,10 +430,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string): Promise<boolean | 'queued'> => {
+  const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string, decision?: import('./shared/newsApproval').NewsDecisionOptions): Promise<boolean | 'queued'> => {
     try {
       const session = authClient.getSession();
-      apiService.updateNewsStatus(newsId, toStatus, currentUser, comment, { scheduledDate });
+      apiService.updateNewsStatus(newsId, toStatus, currentUser, comment, { ...decision, scheduledDate });
       const outcome = await dataStore.awaitWrite('news', newsId);
       if (!session || session !== authClient.getSession()) return false;
       if (outcome.ok) {

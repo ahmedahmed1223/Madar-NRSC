@@ -19,6 +19,7 @@ import { firstMediaRightsBlocker, mediaEditorialError, mediaRightsIssue, planned
 import { reviewThreadError } from '../shared/reviewThreads';
 import { bookingError, diaryError, RESOURCE_KINDS } from '../shared/planning';
 import { commentError } from '../shared/comments';
+import { canRequestBreaking, deskOpen } from '../shared/newsWorkflow';
 import { episodePlanError } from '../shared/episodePlan';
 import { episodeReadiness, requestChangeError } from '../shared/production';
 import { handlesSupport, supportRecipient, supportTrack } from '../shared/trackSupport';
@@ -52,6 +53,7 @@ import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
 import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
 import { canAssignDesk, canEditNewsContent, canReceiveDesk, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
+import { newsApprovalBlock, reviewedContentChanged, urgentApprovalAllowed } from '../shared/newsApproval';
 import { editorialDefaults, fieldBreakingLineError } from '../shared/editorialDefaults';
 import { handledChangeError, manualWireError } from '../shared/wires';
 import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/personalWorkspace';
@@ -156,6 +158,27 @@ const newsPolicy: Policy = ({ auth, kind, before, after, list }) => {
     if (issue) return issue;
   }
   const statusChanged = kind === 'create' || before?.status !== after?.status;
+  if (before) {
+    const settings = list?.('settings')[0];
+    const defaults = editorialDefaults(settings, before.stationId ?? auth.user.stationId);
+    const approving = before.status === 'UNDER_REVIEW' && after.status === 'APPROVED';
+    if (approving || changed(before, after, 'qualityCheck') || changed(before, after, 'revisionFollowup') ||
+        after.status === 'NEEDS_REVISION' && statusChanged || before.revisionFollowup && !before.revisionFollowup.completedAt) {
+      if (!stationBindingVisible(auth, before.stationId, settings)) return STATION_OUT_OF_SCOPE;
+      if (changed(before, after, 'stationId') || changed(before, after, 'authorId')) return 'لا تغيّر المحطة أو الكاتب أثناء المراجعة';
+    }
+    if (defaults.newsApprovalPolicy !== 'direct' && reviewedContentChanged(before, after) &&
+        ['APPROVED', 'SCHEDULED', 'PUBLISHED'].includes(after.status)) return 'أعد الخبر للمراجعة قبل تعديل النص أو المصدر أو الوسائط';
+    if (approving) {
+      const block = newsApprovalBlock(before, me, defaults);
+      if (block && !(urgentApprovalAllowed(before, defaults) && typeof after.urgentApprovalReason === 'string' &&
+        after.urgentApprovalReason.trim() && after.urgentApprovalReason.length <= 500)) return block;
+      if (!block && after.urgentApprovalReason) return 'لا يحتاج هذا الاعتماد إلى استثناء';
+    }
+    if (after.qualityCheck && changed(before, after, 'qualityCheck') && reviewedContentChanged(before, after)) {
+      return 'احفظ التعديلات أولًا ثم دقّق النسخة المحفوظة';
+    }
+  }
   if (statusChanged) {
     const denial = transitionDenial(can, me, kind === 'create' ? null : before, after?.status);
     if (denial) return denial;
@@ -256,11 +279,14 @@ const WORKFLOW_FIELDS = new Set([
   'scheduledDate',
   // Review bookkeeping (see reviewBookkeepingDenial): reviewers record these without edit rights.
   'qualityCheck',
+  'urgentApprovalReason',
+  'revisionFollowup',
   'reviewClaim',
   'breakingRequest',
   'deskAssignment',
   'deskReceipt',
   'deskAlertCount',
+  'fieldDispatchFingerprint',
 ]);
 
 const usersPolicy: Policy = (input) => {
@@ -1058,6 +1084,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return !ownsMaterial && (canResolve || before.createdById === auth.user.id) ? null : 'إغلاق المراجعة لمراجعها أو المحرر المسؤول غير كاتب المادة';
   },
   comments: ({ auth, kind, before, after, list }) => {
+    if (before?.fieldUpdate) return 'التحديثات الميدانية محفوظة ضمن سجل الخبر';
     if (kind === 'delete' || isSoftDelete(before, after)) {
       return before?.authorId === auth.user.id || auth.can('system.settings') ? null : 'يحذف التعليق كاتبه فقط';
     }
@@ -1092,6 +1119,18 @@ export const POLICIES: Record<CollectionName, Policy> = {
       const col: CollectionName = targetKind === 'news' ? 'news' : targetKind === 'story' ? 'stories' : targetKind === 'episode' ? 'episodes' : 'bulletinStories';
       const parent = (list?.(col) || []).find((r: any) => r.id === after.target.id && !r.deletedAt);
       if (!parent || !canRead(auth, col, parent, lookup)) return 'المادة المستهدفة غير متاحة للتعليق';
+      if (after.fieldUpdate) {
+        if (col !== 'news' || !auth.can('news.create') || !canRequestBreaking(auth.can) ||
+          parent.authorId !== auth.user.id || !deskOpen(parent) ||
+          !(parent.breakingRequest?.byId === auth.user.id || parent.deskAlertCount !== undefined) ||
+          (parent.stationId && parent.stationId !== auth.user.stationId)) return 'لا يمكنك تحديث هذا البلاغ الميداني';
+        const invalidLine = fieldBreakingLineError(after.text, editorialDefaults(lookup?.('settings', 'singleton'), parent.stationId).fieldBreakingLineLimit);
+        if (invalidLine) return invalidLine;
+        const ids = new Set(after.fieldUpdate.mediaIds);
+        const allowed = (ids.size ? list?.('media') ?? [] : []).filter((asset: any) => ids.has(asset.id) && !asset.deletedAt &&
+          !asset.privateMessageMedia && canRead(auth, 'media', asset, lookup));
+        if (ids.size !== allowed.length) return 'بعض مرفقات التحديث غير متاحة';
+      }
     } else if (targetKind === 'segment') {
       const epId = after.target?.episodeId;
       const episode = typeof epId === 'string' ? (list?.('episodes') || []).find((e: any) => e.id === epId && !e.deletedAt) : null;

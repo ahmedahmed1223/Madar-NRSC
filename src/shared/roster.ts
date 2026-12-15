@@ -136,9 +136,25 @@ export function onDutyAt<T extends RosterEntry>(entries: readonly T[], now = Dat
 }
 
 /** The legacy operational shift running at the local time and the day it belongs to. */
-export function currentShift(now = new Date()): { date: string; shift: ShiftId } {
-  const wall = stationWall(now);
+export function currentShift(now = new Date(), zone?: string): { date: string; shift: ShiftId } {
+  const wall = stationWall(now, zone);
   return { date: wall.hours < 6 ? addDaysIso(wall.date, -1) : wall.date, shift: shiftAtClock(wall.clock) };
+}
+
+/** A night shift belongs to its start date, even after midnight in the station. */
+export function suggestHandoverShifts(now: Date, zone: string, entries: readonly RosterEntry[], departmentId: string, userId: string) {
+  const active = onDutyAt(entries, +now, departmentId, zone).find(entry => entry.userId === userId);
+  const source = active ?? currentShift(now, zone);
+  const next = SHIFTS[(SHIFTS.findIndex(item => item.id === source.shift) + 1) % SHIFTS.length];
+  const fallbackDate = source.shift === 'NIGHT' ? addDaysIso(source.date, 1) : source.date;
+  const sourceWindow = rosterEntryWindow(source, zone);
+  const following = entries.filter(entry => !entry.deletedAt && entry.departmentId === departmentId &&
+    entry.date >= source.date && entry.date <= addDaysIso(source.date, 1) &&
+    (entry.date !== source.date || entry.shift !== source.shift))
+    .map(entry => ({ entry, start: rosterEntryWindow(entry, zone)?.start }))
+    .filter(({ start }) => start != null && start >= (sourceWindow?.end ?? +now))
+    .sort((a, b) => a.start! - b.start!)[0]?.entry;
+  return { sourceDate: source.date, sourceShift: source.shift, recipientDate: following?.date ?? fallbackDate, recipientShift: following?.shift ?? next.id };
 }
 
 /** Availability informs assignment; it does not make an employee ineligible. */

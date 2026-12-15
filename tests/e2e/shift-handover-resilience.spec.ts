@@ -15,6 +15,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`ha
     await expect(page.getByLabel('عنوان التسليم')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('القسم', { exact: true })).toBeFocused();
+    await page.getByLabel('الوردية المستلمة', { exact: true }).selectOption('EVENING');
     await page.getByLabel('الوردية المستلمة', { exact: true }).focus();
     await page.keyboard.press('ArrowDown');
     await expect(page.getByLabel('الوردية المستلمة', { exact: true })).toHaveValue('NIGHT');
@@ -234,6 +235,7 @@ test('source-only author can confirm a lost publication response without resendi
     await page.getByRole('button', { name: 'إنشاء تسليم' }).click();
     await page.getByLabel('عنوان التسليم').fill('Source-only confirmation');
     await page.getByLabel('القسم', { exact: true }).selectOption('graphics');
+    await page.getByRole('combobox', { name: 'الوردية الصادرة' }).selectOption('MORNING');
     await page.getByLabel('تاريخ الوردية الصادرة').fill(date);
     await page.getByLabel('تاريخ الوردية المستلمة').fill(date);
     await page.getByRole('button', { name: 'حفظ المسودة', exact: true }).click();

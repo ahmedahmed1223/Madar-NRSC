@@ -33,6 +33,8 @@ import { findShow } from '../shared/bulletins';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
 import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
+import { sameFieldUpdate } from '../shared/comments';
+import { stampEditorialReview } from './newsApproval';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
@@ -198,6 +200,13 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (current && PRODUCTION_READ_BOUND.has(collection) && !context.visible(auth, current, restore)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
         }
+        // This exact retry is a read of a committed receipt. It must not wait
+        // for a desk editor's lock, take it over or replace the edited story.
+        if (collection === 'news' && op.op === 'upsert' && op.baseV === undefined && !restore &&
+            current && !current.deleted && before && isPlainObject(op.d) && context.visible(auth, current) &&
+            sameFieldDispatch(auth, before, op.d)) {
+          return { ok: true, row: context.readableRow(auth, current) };
+        }
         const bulletinBase = collection === 'bulletinStories' && current && op.op === 'upsert' && isPlainObject(op.d) &&
           typeof op.baseV === 'number' && Number.isSafeInteger(op.baseV)
           ? current.v === op.baseV ? current.d : context.db.getHistoryVersion(collection, id, op.baseV) : null;
@@ -293,8 +302,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           } as SyncOpResult;
         }
         if (current && op.baseV === undefined && !APPEND_ONLY_COLLECTIONS.has(collection)) {
-          if (collection === 'news' && !restore && !current.deleted && before &&
-            context.visible(auth, current) && sameFieldDispatch(auth, before, incoming)) {
+          if (collection === 'comments' && !restore && !current.deleted && before &&
+            context.visible(auth, current) && sameFieldUpdate(before, incoming, auth.user.id)) {
             return { ok: true, row: context.readableRow(auth, current) };
           }
           // Client thought this was new but the id already exists (created elsewhere).
@@ -335,6 +344,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'media') after = canonicalMediaAsset(after);
         if (collection === 'news') {
           after = canonicalNewsItem(after);
+          if (before?.fieldDispatchFingerprint) after.fieldDispatchFingerprint = before.fieldDispatchFingerprint;
+          else delete after.fieldDispatchFingerprint;
           if (!restore) {
             // A queued field request may arrive hours after it was written.
             if (!before?.breakingRequest && after.breakingRequest) {
@@ -724,7 +735,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             }
           }
         }
-        if (collection === 'news' && !restore && !after.deletedAt) applyDeskHandoff(context.db, auth, before, after);
+        if (collection === 'news' && !restore && !after.deletedAt) {
+          stampEditorialReview(context.db, auth, before, after);
+          applyDeskHandoff(context.db, auth, before, after);
+        }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
         if (newsStation?.binding) persistNewsStationBinding(context.db, id, newsStation.binding);
         if (rehearseProductionStation && productionStation?.binding) {

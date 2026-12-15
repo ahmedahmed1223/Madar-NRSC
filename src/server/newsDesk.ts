@@ -1,8 +1,8 @@
 import { assignmentScope } from '../shared/assignmentScope';
 import { canRequestBreaking } from '../shared/newsWorkflow';
-import { departmentsOf } from '../shared/departments';
+import { fieldDispatchFingerprint } from '../shared/fieldDispatch';
 import { newId } from '../shared/ids';
-import { evaluatePermission } from '../shared/rbac';
+import { cancelDeskEscalations, routeFieldDesk } from './fieldDeskRouting';
 import type { NewsItem, User } from '../types';
 import { type AuthContext, buildAuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
@@ -13,14 +13,15 @@ import { SyncReject } from './syncStampers';
 /** A lost response retries the same create without a base version. Only return
  * the original field submission, never update it or notify the desk twice.
  * The server stamps the request clock, workflow and audience on first commit. */
-export function sameFieldDispatch(actor: AuthContext, saved: NewsItem, incoming: NewsItem): boolean {
+export function sameFieldDispatch(actor: AuthContext, saved: NewsItem, incoming: Partial<NewsItem>): boolean {
   const id = actor.user.id;
   if (!actor.can('news.create') || !canRequestBreaking(actor.can) || saved.deletedAt ||
     saved.authorId !== id || incoming.authorId !== id ||
-    saved.breakingRequest?.byId !== id || incoming.breakingRequest?.byId !== id ||
+    incoming.breakingRequest?.byId !== id ||
     saved.stationId !== actor.user.stationId || saved.deskAlertCount == null ||
-    incoming.status !== 'UNDER_REVIEW' || saved.status !== 'UNDER_REVIEW' ||
-    saved.content || incoming.content || saved.isBreaking || incoming.isBreaking) return false;
+    incoming.status !== 'UNDER_REVIEW' || incoming.content || incoming.isBreaking) return false;
+  if (saved.fieldDispatchFingerprint) return saved.fieldDispatchFingerprint === fieldDispatchFingerprint(incoming);
+  if (saved.breakingRequest?.byId !== id || saved.status !== 'UNDER_REVIEW' || saved.content || saved.isBreaking) return false;
   const fields = ['id', 'title', 'shortTitle', 'summary', 'locationName', 'eventDate', 'categoryId',
     'sourceId', 'priority', 'mediaIds', 'internalNotes', 'keywords'] as const;
   return fields.every(key => JSON.stringify(saved[key]) === JSON.stringify(incoming[key]));
@@ -32,6 +33,9 @@ export function applyDeskHandoff(db: NewsroomDatabase, actor: AuthContext, befor
   const request = !!after.breakingRequest && !before?.breakingRequest;
   const assignment = after.deskAssignment?.userId !== before?.deskAssignment?.userId;
   const receipt = !!after.deskReceipt && !before?.deskReceipt;
+  if (before?.breakingRequest && (receipt || !after.breakingRequest || after.status !== 'UNDER_REVIEW')) {
+    cancelDeskEscalations(db, before);
+  }
   if (!request && !assignment && !receipt) return;
 
   const settings = db.getRow('settings', 'singleton')?.d;
@@ -50,15 +54,10 @@ export function applyDeskHandoff(db: NewsroomDatabase, actor: AuthContext, befor
     });
   };
   if (request) {
-    const departments = departmentsOf(settings);
-    let count = 0;
-    for (const { d: user } of db.listCollection('users')) {
-      if (!user || user.id === actor.user.id ||
-        !evaluatePermission(user, 'news.breaking_push', actor.roles, departments) || !scope(user)) continue;
-      notify(user.id, `عاجل من الميدان · ${actor.user.fullName}`, true);
-      count++;
-    }
-    after.deskAlertCount = count;
+    const notified = routeFieldDesk(db, after, settings);
+    for (const id of notified) notify(id, `عاجل من الميدان · ${actor.user.fullName}`, true);
+    after.deskAlertCount = notified.size;
+    if (!before && !after.content) after.fieldDispatchFingerprint = fieldDispatchFingerprint(after);
   }
   if (!before) return;
   let comment: string;

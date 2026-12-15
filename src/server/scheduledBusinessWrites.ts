@@ -9,6 +9,7 @@ import { sendDuePersonalTaskReminders } from './personalTaskReminders';
 import type { ScheduledWork } from './postgres/businessCommands';
 import { runRetention } from './retention';
 import { sendDueReceiptEscalations } from './receiptEscalation';
+import { sendDueDeskEscalations } from './fieldDeskRouting';
 import { createScheduledBulletins, publishDueScheduledNews } from './scheduler';
 import { changeBus } from './sync';
 import { SYNC_RECEIPT_PREFIX } from './syncReceipts';
@@ -33,6 +34,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       sendDueWorkReminders(db);
       const beforeEscalation = db.currentRev();
       sendDueReceiptEscalations(db);
+      sendDueDeskEscalations(db);
       if (db.engine === 'sqlite' && db.currentRev() !== beforeEscalation) changeBus.emit('rev', db.currentRev());
       break;
     }

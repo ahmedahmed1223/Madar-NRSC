@@ -16,15 +16,17 @@ function check(editorialByStation: unknown, allowed = true) {
   });
 }
 
+const desk = { deskDutyPolicy: 'auto', deskBackupMinutes: 2, deskChiefMinutes: 5, deskBackupId: '', deskChiefId: '',
+  newsApprovalPolicy: 'direct', urgentApprovalException: false };
 it('inherits per key, retains false, and removes individual overrides without changing other stations', () => {
   expect(editorialDefaults(settings, 'gaza')).toEqual({ defaultSegmentDurationSeconds: 90, defaultNewsPriority: 'HIGH',
-    breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: false });
+    ...desk, breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: false });
   expect(editorialDefaults(settings, 'beirut')).toEqual({ defaultSegmentDurationSeconds: 45, defaultNewsPriority: 'NORMAL',
-    breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: true });
+    ...desk, breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: true });
   expect(editorialDefaults(settings, 'istanbul')).toEqual(editorialDefaults(settings));
   expect(editorialDefaults({ ...settings, editorialByStation: {} }, 'gaza')).toEqual(editorialDefaults(settings));
   expect(editorialDefaults({})).toEqual({ defaultSegmentDurationSeconds: 180, defaultNewsPriority: 'NORMAL',
-    breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: true });
+    ...desk, breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: true });
 });
 it('leaves field copy unrestricted by default and supports explicit station limits, including zero', () => {
   const configured = { ...settings, fieldBreakingLineLimit: 400,
@@ -64,5 +66,8 @@ it('enforces the effective field limit in news policy even for an outdated repor
 it.each([null, [], { removed: {} }, { gaza: null }, { gaza: [] }, { gaza: { editorAssistantEnabled: 1 } },
   { gaza: { defaultNewsPriority: 'UNKNOWN' } }, { gaza: { breakingDurationHours: 25 } },
   { gaza: { fieldBreakingLineLimit: -1 } }, { gaza: { fieldBreakingLineLimit: 0.5 } },
+  { gaza: { deskDutyPolicy: 'unknown' } }, { gaza: { deskChiefMinutes: 0 } }, { gaza: { deskBackupMinutes: 0.5 } },
+  { gaza: { deskBackupId: 'same', deskChiefId: 'same' } },
+  { gaza: { deskBackupId: 'b', deskChiefId: 'c', deskChiefMinutes: 1 } },
   { gaza: { defaultSegmentDurationSeconds: 9 } }, { gaza: { organizationName: 'invalid' } },
 ])('rejects invalid overrides %j', input => expect(check(input)).toBeTruthy());

@@ -65,6 +65,46 @@ test('a saved draft, its submission, and a return note appear as separate events
   }
 });
 
+test('E07 directs a correction to the editor and confirms receipt and completion', async ({ browser }) => {
+  const writer = await signIn(browser, 'journalist@akhbar.tv');
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const title = 'تجربة تصحيح المصدر لدى الديسك ' + Date.now();
+  try {
+    await startStory(writer.page, title);
+    await writer.page.getByRole('button', { name: 'حفظ وإرسال للمراجعة', exact: true }).click();
+    await expect(writer.page).toHaveURL(/\/news$/);
+    const item = await confirmedStory(writer.page, title, 'UNDER_REVIEW');
+    const { user } = await (await editor.page.request.get('/api/v1/auth/me')).json();
+    const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+    const row = collections.news.find((entry: { id: string }) => entry.id === item.id);
+    const assign = await admin.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
+      ops: [{ c: 'news', id: item.id, baseV: row.v, op: 'upsert', d: { ...row.d, deskAssignment: { userId: user.id } } }],
+    } });
+    expect((await assign.json()).results[0]).toMatchObject({ ok: true });
+    await admin.page.setViewportSize({ width: 1366, height: 768 });
+    await admin.page.goto('/news/' + item.id);
+    await admin.page.getByRole('button', { name: 'إعادة مع سبب', exact: true }).click();
+    await admin.page.getByLabel('مسؤول التصحيح').selectOption(user.id);
+    await admin.page.getByLabel('سبب الإعادة (مطلوب)').fill('تثبّت من البيان الرسمي');
+    await admin.page.getByRole('button', { name: 'إرسال طلب التصحيح' }).click();
+    const returned = await confirmedStory(admin.page, title, 'NEEDS_REVISION');
+    expect(returned.revisionFollowup?.userId).toBe(user.id);
+    await expect(admin.page).toHaveURL(/\/news$/);
+    await editor.page.setViewportSize({ width: 390, height: 844 });
+    await editor.page.goto('/news/' + item.id);
+    const correction = editor.page.getByRole('region', { name: 'متابعة التصحيح' });
+    await expect(correction).toContainText('تثبّت من البيان الرسمي');
+    await correction.getByRole('button', { name: 'استلام التصحيح' }).click();
+    await expect(correction).toContainText('أكّد الاستلام');
+    await editor.page.getByRole('button', { name: 'إرسال للمراجعة والتدقيق', exact: true }).first().click();
+    await editor.page.getByRole('button', { name: 'تأكيد ونقل الحالة' }).click();
+    const completed = await confirmedStory(editor.page, title, 'UNDER_REVIEW');
+    expect(completed.authorId).toBe(item.authorId);
+    expect(completed.revisionFollowup?.completedById).toBe(user.id);
+  } finally { await Promise.all([writer.close(), admin.close(), editor.close()]); }
+});
+
 test('save and send records a single creation in review without a draft transition', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
   const title = 'تغطية ميدانية أُرسلت مباشرة ' + Date.now();

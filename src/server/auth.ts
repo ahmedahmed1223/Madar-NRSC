@@ -125,7 +125,8 @@ function sessionProfile(db: NewsroomDatabase, userId: string, sessionId: string,
   return { user: db.getRow('users', userId)?.d, authorize: (u: User) => buildAuthContext(db, u, sessionId) };
 }
 
-function actorContext(db: NewsroomDatabase, user: User, sessionId: string, roles: RoleDefinition[], settings?: SystemSettings): AuthContext {
+/** Reuse a transaction's role/settings snapshot when evaluating a whole audience. */
+export function actorContext(db: NewsroomDatabase, user: User, sessionId: string, roles: RoleDefinition[], settings?: SystemSettings): AuthContext {
   const roleId = findUserRole(user, roles)?.id;
   const departments = departmentsOf(settings);
   const subject = moduleSubject(user, roleId, departments);
