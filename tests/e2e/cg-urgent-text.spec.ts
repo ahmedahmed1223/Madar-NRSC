@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 async function mockAir(page: Page, titleValue = 'عنوان العاجل', caption = 'التفاصيل') {
   const state = {
-    title: titleValue, caption, rejected: false, override: '', failReadback: false,
+    title: titleValue, caption, rejected: false, override: '', failReadback: false, conflictAt: '',
     commands: [] as { action: string; values?: Record<string, string>; review?: string }[],
   };
   const scene = { layer: 7, key: 'Urgent', name: 'قالب العاجل', at: Date.now() - 500, hideAt: 0, source: 'Web', by: 'Operator' };
@@ -21,6 +21,9 @@ async function mockAir(page: Page, titleValue = 'عنوان العاجل', capti
     if (!path.endsWith('/urgent/layers/7/text')) return route.fulfill({ json: {} });
     const command = route.request().postDataJSON();
     state.commands.push(command);
+    if (command.action === state.conflictAt) {
+      return route.fulfill({ status: 409, json: { code: 'live_text_conflict', error: 'تعذّر عزل الحقول' } });
+    }
     if (command.action === 'apply') {
       state.title = state.override || command.values.Title;
       return route.fulfill({ json: { accepted: true, plan: null } });
@@ -49,6 +52,35 @@ async function mockAir(page: Page, titleValue = 'عنوان العاجل', capti
   await expect(title).toBeVisible();
   return { state, panel, dialog, title };
 }
+
+test('on-air isolation refusal retains the patch and invalidates confirmation without replay', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const { state, dialog, title, panel } = await mockAir(page);
+    const edited = 'تصحيح لم يصل إلى الهواء';
+    const preview = dialog.getByRole('button', { name: 'مراجعة التصحيح' });
+    const apply = dialog.getByRole('button', { name: 'تأكيد تصحيح النص' });
+    await title.fill(edited);
+    state.conflictAt = 'preview';
+    await preview.click();
+    await expect(dialog.getByText(/تعذّر عزل/)).toBeVisible();
+    await expect(title).toHaveValue(edited);
+    await expect(apply).toHaveCount(0);
+    state.conflictAt = 'apply';
+    await preview.click();
+    await apply.click();
+    await expect(dialog.getByText(/تعذّر عزل/)).toBeVisible();
+    await expect(title).toHaveValue(edited);
+    await expect(apply).toHaveCount(0);
+    const onAir = panel.getByLabel('نص العاجل المعروض', { exact: true });
+    await expect(onAir.getByText('عنوان العاجل', { exact: true })).toBeVisible();
+    await expect(onAir).not.toContainText(edited);
+    state.conflictAt = '';
+    await preview.click();
+    await expect(apply).toBeVisible();
+    expect(state.commands.filter(c => c.action !== 'inspect').map(c => c.action)).toEqual(['preview', 'preview', 'apply', 'preview']);
+  } finally { await close(); }
+});
 
 test('on-air correction preserves a mixed-language patch, skips untouched fields and reads the bridge back', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });

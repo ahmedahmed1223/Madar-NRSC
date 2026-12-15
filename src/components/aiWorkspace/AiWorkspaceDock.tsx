@@ -159,6 +159,14 @@ const widthKey = (userId: string, dbScope: string) =>
 const launcherPositionKey = (userId: string, dbScope: string) =>
 	`madar-ai-workspace:launcher:${encodeURIComponent(userId)}:${encodeURIComponent(dbScope)}`;
 
+function launcherAreaWidth() {
+	const rail = document.getElementById("workspace-navigation");
+	const bounds = rail?.getBoundingClientRect();
+	return bounds && !rail?.inert && bounds.left > 0 && bounds.left < window.innerWidth
+		? bounds.left - 8
+		: window.innerWidth;
+}
+
 export function clampLauncherPosition(
 	x: number,
 	y: number,
@@ -364,11 +372,12 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					launcherPositionKey(userId, preferenceStorageScope),
 				) || "null",
 			);
-			if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
-				setLauncherPosition({ x: saved.x, y: saved.y });
-			}
+			const width = launcherAreaWidth();
+			const overRail = width < window.innerWidth && saved?.x + (launcherRef.current?.offsetWidth || 168) > width;
+			setLauncherPosition(!overRail && Number.isFinite(saved?.x) && Number.isFinite(saved?.y)
+				? { x: saved.x, y: saved.y } : null);
 		} catch {
-			/* position preference is optional */
+			setLauncherPosition(null);
 		}
 	}, [userId, preferenceStorageScope]);
 	const positionedLauncher = Boolean(launcherPosition);
@@ -383,13 +392,15 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			setLauncherPosition((current) => {
 				if (!current) return current;
 				const next = clampLauncherPosition(current.x, current.y, rect.width, rect.height,
-					window.innerWidth, window.innerHeight);
+					launcherAreaWidth(), window.innerHeight);
 				return current.x === next.x && current.y === next.y ? current : next;
 			});
 		};
 		keepOnScreen();
 		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(keepOnScreen) : null;
 		observer?.observe(button);
+		const rail = document.getElementById("workspace-navigation");
+		if (rail) observer?.observe(rail);
 		window.addEventListener("resize", keepOnScreen);
 		return () => {
 			observer?.disconnect();
@@ -414,7 +425,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			y,
 			rect?.width ?? 168,
 			rect?.height ?? 52,
-			window.innerWidth,
+			launcherAreaWidth(),
 			window.innerHeight,
 		);
 		saveLauncherPosition(next);
@@ -452,7 +463,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			drag.y + dy,
 			event.currentTarget.offsetWidth,
 			event.currentTarget.offsetHeight,
-			window.innerWidth,
+			launcherAreaWidth(),
 			window.innerHeight,
 		);
 		setLauncherPosition(next);
@@ -467,7 +478,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				rect.top,
 				rect.width,
 				rect.height,
-				window.innerWidth,
+				launcherAreaWidth(),
 				window.innerHeight,
 			);
 			saveLauncherPosition(next);

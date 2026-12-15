@@ -114,11 +114,12 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       if (current()) await work(current);
     } catch (error) {
       if (current()) {
-        // A rejected text patch can be corrected without discarding the operator's draft.
-        if (!(action === 'text' && !applying && fields.length && error instanceof ApiError &&
-            ['live_text_invalid', 'live_text_required', 'live_text_too_long', 'live_text_busy'].includes(error.code ?? ''))) {
-          setAction(undefined);
-        }
+        // The bridge checks isolation before writing, including on apply. Keep the
+        // operator's edits on that explicit refusal, but never reuse the review.
+        const retainDraft = action === 'text' && fields.length && error instanceof ApiError &&
+          (error.code === 'live_text_conflict' || (!applying &&
+            ['live_text_invalid', 'live_text_required', 'live_text_too_long', 'live_text_busy'].includes(error.code ?? '')));
+        if (!retainDraft) setAction(undefined);
         setReview(undefined);
         throw new Error(applying && (!(error instanceof ApiError) || error.code === 'cg_uncertain') ? uncertain : controlError(error));
       }

@@ -15,7 +15,10 @@
   font-size:.8rem; font-weight:700;
 }
 .follow-tag svg { flex:none; }
-.follow-tag bdi, .follow-story bdi { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; display:block; }
+.follow-tag bdi { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; display:block; }
+.follow-window { display:block; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; overscroll-behavior-inline:contain; scroll-behavior:auto; }
+.follow-window::-webkit-scrollbar { display:none; }
+.follow-window > span { display:block; inline-size:max-content; white-space:nowrap; }
 .follow-index { font-variant-numeric:tabular-nums; color:var(--color-slate-600); font-size:.75rem; white-space:nowrap; }
 .follow-story { min-inline-size:0; flex:1; text-align:start; font-weight:600; padding-block:.5rem; }
 .follow-story:hover { text-decoration:underline; text-underline-offset:4px; }
@@ -23,10 +26,6 @@
 .follow-control:hover { background:var(--color-slate-100); color:var(--color-blue-800); }
 .follow-strip button:focus-visible { outline:2px solid var(--color-blue-600); outline-offset:-2px; }
 .follow-control:last-child { border-inline-start:1px solid var(--color-slate-200); margin-inline-start:.15rem; }
-@media (prefers-reduced-motion:no-preference) {
-  .follow-story bdi { animation:follow-in .2s ease-out; }
-  @keyframes follow-in { from { opacity:.35; transform:translateY(2px); } }
-}
 @media (pointer:coarse) { .follow-control { min-width:44px; height:44px; } }
 @media (max-width:640px) and (min-height:480px) {
   .follow-strip { display:grid; grid-template-columns:auto 1fr auto; gap:0 .4rem; }

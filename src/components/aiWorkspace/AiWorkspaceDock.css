@@ -577,9 +577,9 @@
 }
 .aiw-launcher {
 	position: fixed;
-	z-index: 68;
-	inset-inline-start: 18px;
-	inset-block-end: 20px;
+	z-index: 48;
+	left: max(18px, env(safe-area-inset-left, 0px));
+	bottom: max(20px, var(--editor-actions-height, 0px));
 	min-height: 48px;
 	display: flex;
 	align-items: center;
@@ -623,10 +623,17 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 	cursor: grabbing;
 }
 .aiw-launcher-positioned {
-	inset-inline-start: auto;
-	inset-inline-end: auto;
-	inset-block-start: auto;
-	inset-block-end: auto;
+	inset: auto;
+}
+@media (max-width: 1023px) {
+	.aiw-launcher:not(.aiw-launcher-positioned) {
+		left: max(12px, env(safe-area-inset-left, 0px));
+		bottom: max(calc(4.5rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));
+	}
+	/* The classic mobile notes toggle floats above the navigation bar. */
+	:root:not([data-ui-style="modern"]):has(.pinned-notes-dock[data-mobile-auto]) .aiw-launcher:not(.aiw-launcher-positioned) {
+		bottom: max(calc(8rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));
+	}
 }
 .aiw-sr-only {
 	position: absolute;
@@ -724,10 +731,6 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 	}
 	.aiw-composer {
 		padding: 10px 12px;
-	}
-	.aiw-launcher:not(.aiw-launcher-positioned) {
-		inset-inline-start: 12px;
-		inset-block-end: max(calc(4.5rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));
 	}
 	.aiw-resize {
 		display: none;

@@ -158,12 +158,42 @@ test('keeps private drafts through presentation changes and navigation while lea
   }
 });
 
+test('the assistant starts on the left and cannot be dragged over the right navigation', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1280, height: 720 } });
+  const button = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
+  try {
+    await expect(button).toBeInViewport({ ratio: 1 });
+    const start = (await button.boundingBox())!;
+    expect(start.x).toBeLessThan(32);
+    const rail = page.locator('#workspace-navigation');
+    const gap = async () => {
+      const box = (await button.boundingBox())!;
+      return (await rail.boundingBox())!.x - box.x - box.width;
+    };
+    await page.mouse.move(start.x + 12, start.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(1250, 470, { steps: 6 });
+    await page.mouse.up();
+    await expect(button).toHaveClass(/aiw-launcher-positioned/);
+    expect((await button.boundingBox())!.x).toBeGreaterThan(500);
+    expect(await gap()).toBeGreaterThan(0);
+    await button.press('Alt+ArrowRight');
+    expect(await gap()).toBeGreaterThan(0);
+    await page.setViewportSize({ width: 1050, height: 700 });
+    await expect.poll(gap).toBeGreaterThan(0);
+    await page.reload();
+    await expect(button).toBeVisible();
+    await expect.poll(async () => (await button.boundingBox())!.x).toBeLessThan(32);
+  } finally { await close(); }
+});
+
 test('the mobile assistant remains reachable when the phone rotates with the panel open', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
   const launcher = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
   const dock = page.locator('.aiw-dock');
   try {
     await expect(launcher).toBeInViewport({ ratio: 1 });
+    expect((await launcher.boundingBox())!.x).toBeLessThan(32);
     await launcher.press('Alt+ArrowUp');
     await expect(launcher).toHaveClass(/aiw-launcher-positioned/);
     await launcher.click();
