@@ -617,8 +617,9 @@
 	outline: 2px solid var(--color-blue-600, #2563eb);
 	outline-offset: 3px;
 }
-/* Keep the draggable control out of modal actions, menus and the printed page. */
-body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer]) .aiw-launcher {
+/* Keep acknowledgement actions accessible even with a custom launcher position.
+   Sidebar and keyboard access remain available while the inbox is open. */
+body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer], #notification-history, #notification-inbox) .aiw-launcher {
 	display: none;
 }
 @media print {

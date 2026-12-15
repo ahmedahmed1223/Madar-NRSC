@@ -1,4 +1,4 @@
-import { storyTypeOf, type StoryType } from './bulletins';
+import { storyTiming, storyTypeOf, type StoryType } from './bulletins';
 
 export const bulletinImportFields = ['slug', 'format', 'editor', 'montage', 'mediaUrl', 'state', 'programme', 'region', 'headline', 'script', 'graphics', 'duration'] as const;
 export type BulletinImportField = typeof bulletinImportFields[number];
@@ -55,6 +55,18 @@ export function importedStoryDuration(type: StoryType, seconds: number | undefin
   if (timing.clip && includeVideoDurations) return { clipSeconds: seconds };
   if (timing.manual) return { manualSeconds: seconds };
   return {};
+}
+
+/** Use the same reading pace and per-type duration rules as the saved rundown. */
+export function bulletinImportTiming(rows: readonly { type: StoryType; script: string; durationSeconds?: number }[]) {
+  let baseSeconds = 0, videoSeconds = 0, missingVideo = 0;
+  for (const { type, script, durationSeconds } of rows) {
+    const timing = storyTiming({ type, script, ...importedStoryDuration(type, durationSeconds, true) });
+    baseSeconds += timing.read + timing.manual;
+    videoSeconds += timing.clip;
+    if (storyTypeOf(type).clip && !timing.clip) missingVideo++;
+  }
+  return { baseSeconds, videoSeconds, missingVideo };
 }
 
 export function mapBulletinSheet(rows: readonly BulletinSheetRow[], columns: BulletinColumnMap, firstRow: number): BulletinImportRow[] {

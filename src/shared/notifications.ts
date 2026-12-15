@@ -30,8 +30,8 @@ export const isNotificationCategory = (v: unknown): v is NotificationCategory =>
 export const categoryName = (id: string | undefined) => NOTIFICATION_CATEGORIES.find((c) => c.id === id)?.name || 'تنبيه';
 
 /** Urgent work notices stay unread until their recipient explicitly acknowledges them. */
-export function requiresNotificationAcknowledgment(notice: { urgent?: boolean; category?: string }): boolean {
-  return !!notice.urgent && ['assignment', 'request', 'bulletin'].includes(notice.category || '');
+export function requiresNotificationAcknowledgment(notice: { resolvedAt?: string; urgent?: boolean; category?: string }): boolean {
+  return !notice.resolvedAt && !!notice.urgent && ['assignment', 'request', 'bulletin'].includes(notice.category || '');
 }
 
 /** Urgent assignment receipts are recorded by the server, not by marking a notice read. */
@@ -40,7 +40,7 @@ export function requiresAssignmentReceipt(notice: { urgent?: boolean; category?:
 }
 
 export function canDeleteNotification(
-  notice: { userId: string; isRead?: boolean; urgent?: boolean; category?: string },
+  notice: { userId: string; resolvedAt?: string; isRead?: boolean; urgent?: boolean; category?: string },
   userId: string,
 ): boolean {
   return notice.userId === userId && notice.userId !== 'all' &&

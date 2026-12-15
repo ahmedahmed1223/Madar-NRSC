@@ -176,7 +176,7 @@ export const Topbar: React.FC<TopbarProps> = ({
       const mine = ApiService.getMyNotifications();
       setNotificationState({ userId, items: mine });
       // Arrivals from the server while the app is open are announced once, with a way to open them.
-      const fresh = evt.remote ? mine.filter((n) => !n.isRead && !announced.has(n.id)) : [];
+      const fresh = evt.remote ? mine.filter((n) => !n.resolvedAt && !n.isRead && !announced.has(n.id)) : [];
       mine.forEach((n) => announced.add(n.id));
       const here = window.location.pathname;
       const receivedAt = Date.now();

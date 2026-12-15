@@ -2114,6 +2114,14 @@ export class NewsroomDatabase {
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
   }
 
+  /** Restrict workflow settlement to the exact target, including the story query string. */
+  openActionNotices(link: string): EntityRow[] {
+    const rows = this.db.prepare("SELECT * FROM entities WHERE collection = 'notifications' AND deleted = 0 " +
+      "AND json_extract(data, '$.actionKind') IS NOT NULL AND json_extract(data, '$.resolvedAt') IS NULL " +
+      "AND json_extract(data, '$.linkUrl') = ?").all(link) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   chatEntryNotifications(links: string[]): EntityRow[] {
     if (!links.length) return [];
     const placeholders = links.map(() => '?').join(', ');

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Upload } from 'lucide-react';
-import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryOptionLabel, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
-import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP,
+import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryOptionLabel, mmss, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
+import { stationPlacementLabel, stationsOf } from '../../shared/stations';
+import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, bulletinImportTiming, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP,
   resolveBulletinImportTaskMode, resolveImportedColleague, type BulletinColumnMap, type BulletinImportField,
   type BulletinImportStatus, type BulletinImportTaskMode, type BulletinSheetRow } from '../../shared/bulletinImport';
 import { FormPage } from '../common/FormPage';
@@ -99,6 +100,25 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
   const matchedTaskCount = assignmentNames.filter(assignment => assignment.staffId).length;
   const unmatchedTaskCount = assignmentNames.filter(assignment => assignment.name && !assignment.staffId).length;
   const taskMode = resolveBulletinImportTaskMode(mode, bulletinStatus, options?.tasksEnabled === true);
+  const taskCount = taskMode === 'none' ? 0 : matchedTaskCount;
+  const stationId = apiService.getCurrentUser().stationId;
+  const stationLabel = stationId ? stationPlacementLabel(stationId, stationsOf(storyCatalog)) : 'دون محطة محددة';
+  const { baseSeconds, videoSeconds, missingVideo } = bulletinImportTiming(selected.map(row => ({
+    type: typeFor(row).type, script: row.values.script || '', durationSeconds: row.durationSeconds,
+  })));
+  const totalSeconds = baseSeconds + (includeVideoDurations ? videoSeconds : 0);
+  const difference = totalSeconds - target.minutes * 60;
+  const statusField = <label className="grid content-start gap-1">حالة النشرة عند الحفظ
+    <select className={input} value={bulletinStatus} disabled={busy || !options?.canImportAired}
+      aria-describedby="bulletin-import-status-hint"
+      onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
+      {BULLETIN_IMPORT_STATUSES.filter(status => status.id !== 'DONE' || options?.canImportAired).map(status =>
+        <option key={status.id} value={status.id}>{status.label}</option>)}
+    </select>
+    <span className="text-xs text-slate-600" id="bulletin-import-status-hint">{bulletinStatus === 'DONE'
+      ? 'لتوثيق نشرة أُذيعت سابقًا. اختر «قيد الإعداد» لنشرة جديدة.'
+      : 'ستُحفظ النشرة للتحرير دون تسجيل بث.'}</span>
+  </label>;
   const step1DisabledReason = !rows.length ? 'اختر ملف Excel أولاً.'
     : !target.title.trim() ? 'أدخل عنوان النشرة للمتابعة.'
     : !target.date || !target.time ? 'حدد تاريخ النشرة ووقتها.'
@@ -123,8 +143,8 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
         values.mediaUrl && !row.issues.includes('رابط المادة غير صالح') && 'رابط المادة: ' + values.mediaUrl]
         .filter(Boolean).join('\n');
       return { row: row.row, slug: values.headline || values.slug, script: values.script || '',
-        ...typeFor(row), durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
-        montageId: matched(row, 'montage') || undefined };
+        ...typeFor(row), durationSeconds: row.durationSeconds, notes,
+        ...(taskMode !== 'none' && { editorId: matched(row, 'editor') || undefined, montageId: matched(row, 'montage') || undefined }) };
     });
     const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
       key, taskMode: mode, bulletinStatus, includeVideoDurations, rows: rowsToImport });
@@ -132,7 +152,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
   });
   async function cancelImport() {
     if (busy) return false;
-    const dirty = !!book || JSON.stringify(target) !== JSON.stringify(initialTarget);
+    const dirty = !!book || selectedStatus !== 'DONE' || JSON.stringify(target) !== JSON.stringify(initialTarget);
     if (dirty && !await confirmDialog({
       title: 'إلغاء استيراد النشرة', message: 'ستُلغى اختيارات الاستيراد الحالية. يبقى ملف Excel الأصلي على جهازك.',
       confirmLabel: 'إلغاء الاستيراد', cancelLabel: 'متابعة تجهيز الملف', danger: true,
@@ -194,6 +214,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
       <label>نوع النشرة<select className={input} value={target.kind} onChange={event => setTarget({ ...target, kind: event.target.value as BulletinKind })}>
         {bulletinKindsOf(apiService.getSettings()).map(kind => <option key={kind.id} value={kind.id}>{kind.name}</option>)}
       </select></label>
+      {statusField}
     </div>}
     {book && step < 3 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
       <p className="min-w-0 flex-1 break-words text-slate-700">{fileName} · {book.names[sheet]} · {rows.length} صفًا</p>
@@ -212,32 +233,30 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
       </select></label>)}
     </div>}
     {step === 3 && <>
-      <label className="grid gap-1">طريقة توثيق التكليفات
-        <select className={input} value={mode} disabled={busy} aria-describedby="bulletin-import-task-summary"
-          onChange={event => setMode(event.target.value as BulletinImportTaskMode)}>
-          <option value="AUTO">تلقائيًا حسب حالة النشرة</option>
-          <option value="none">استيراد الفقرات فقط</option>
-          <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
-          <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
-        </select>
-      </label>
-      <div id="bulletin-import-task-summary" className="grid gap-1 text-xs text-slate-700" role="status">
-        <p>{taskMode === 'COMPLETED' ? `سيُسجَّل ${matchedTaskCount} إنجاز في «سجل العمل» بتاريخ ${target.date}.`
-          : taskMode === 'TODO' ? `سيُنشأ ${matchedTaskCount} تكليف مفتوح. يظهر كل تكليف في «سجل العمل» بعد إتمامه.`
-            : mode === 'none' ? 'سيقتصر الاستيراد على الفقرات.'
-              : options && !options.tasksEnabled ? 'صلاحياتك الحالية تتيح استيراد الفقرات فقط.'
-                : 'يوثّق الخيار التلقائي العمل المطابق في النشرات التي أُذيعت.'}</p>
-        {!!options?.tasksEnabled && mode !== 'none' && (
-          <p>{matchedTaskCount} إسناد مطابق{unmatchedTaskCount > 0 && ` · ${unmatchedTaskCount} اسمًا بلا حساب مختار. حدّد الحساب في صف الفقرة لتوثيق العمل.`}</p>
-        )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {statusField}
+        <div className="grid content-start gap-1">
+          <label className="grid gap-1">طريقة توثيق التكليفات
+            <select className={input} value={mode} disabled={busy} aria-describedby="bulletin-import-task-summary"
+              onChange={event => setMode(event.target.value as BulletinImportTaskMode)}>
+              <option value="AUTO">تلقائيًا حسب حالة النشرة</option>
+              <option value="none">استيراد الفقرات فقط</option>
+              <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
+              <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
+            </select>
+          </label>
+          <div id="bulletin-import-task-summary" className="grid gap-1 text-xs text-slate-700" role="status">
+            <p>{taskMode === 'COMPLETED' ? `سيُسجَّل ${matchedTaskCount} إنجاز في «سجل العمل» بتاريخ ${target.date}.`
+              : taskMode === 'TODO' ? `سيُنشأ ${matchedTaskCount} تكليف مفتوح. يظهر كل تكليف في «سجل العمل» بعد إتمامه.`
+                : mode === 'none' ? 'سيقتصر الاستيراد على الفقرات.'
+                  : options && !options.tasksEnabled ? 'صلاحياتك الحالية تتيح استيراد الفقرات فقط.'
+                    : 'يوثّق الخيار التلقائي العمل المطابق في النشرات التي أُذيعت.'}</p>
+            {taskMode !== 'none' && (
+              <p>{matchedTaskCount} إسناد مطابق{unmatchedTaskCount > 0 && ` · ${unmatchedTaskCount} اسمًا بلا حساب مختار. حدّد الحساب في صف الفقرة لتوثيق العمل.`}</p>
+            )}
+          </div>
+        </div>
       </div>
-      <label className="grid max-w-xs gap-1">حالة النشرة عند الحفظ
-        <select className={input} value={bulletinStatus} disabled={busy}
-          onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
-          {BULLETIN_IMPORT_STATUSES.filter(status => status.id !== 'DONE' || options?.canImportAired).map(status => <option key={status.id} value={status.id}>{status.label}</option>)}
-        </select>
-        <span className="text-slate-600">{options?.canImportAired ? 'اختر «تم البث» لتوثيق نشرة أُذيعت سابقًا.' : 'صلاحياتك الحالية تتيح استيراد النشرة قيد الإعداد.'}</span>
-      </label>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
         <label className="flex min-h-11 items-center gap-2 font-semibold">
           <input type="checkbox" checked={includeVideoDurations} disabled={!mapping.duration || busy}
@@ -245,11 +264,15 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
             onChange={event => setIncludeVideoDurations(event.target.checked)} />
           احتساب مدد الفيديو الموجودة في الملف
         </label>
-        <p id="bulletin-import-duration-hint">
+        <p id="bulletin-import-duration-hint" className="text-xs text-slate-600">
           {mapping.duration
-            ? 'تُحتسب مدة قراءة المذيع من النص. يمكنك احتساب مدد المقاطع المسجلة في العمود المحدد، وتبقى الخانات الفارغة بلا مدة.'
+            ? <>من القراءة والفقرات اليدوية <bdi>{mmss(baseSeconds)}</bdi> · مع الفيديو <bdi>{mmss(baseSeconds + videoSeconds)}</bdi></>
             : 'لاحتساب مدد الفيديو، ارجع إلى مطابقة الأعمدة وحدد عمود المدة. تُحتسب مدة قراءة المذيع من النص.'}
         </p>
+        <div role="status" className="mt-1 font-medium text-amber-800">
+          {!includeVideoDurations && videoSeconds > 0 && <p>ستُستبعد <bdi>{mmss(videoSeconds)}</bdi> من مدد الفيديو الموجودة في الملف.</p>}
+          {missingVideo > 0 && <p>{missingVideo} من فقرات الفيديو بلا مدة صالحة. تُحتسب قراءة المذيع فقط لهذه الفقرات.</p>}
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3" role="status">
         <div>
@@ -286,7 +309,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
               : video && <p className="text-slate-700">
                 {includeVideoDurations ? 'مدة الفيديو غير محددة في الملف' : 'مدة الفيديو غير محتسبة'}
               </p>}
-            {mode !== 'none' && options?.tasksEnabled && assignmentRoles.map(role => <label key={role}>
+            {taskMode !== 'none' && assignmentRoles.map(role => <label key={role}>
               {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
               <select className={input} value={matched(row, role)}
                 onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
@@ -302,13 +325,19 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
     {(step < 3 ? step1DisabledReason : step3DisabledReason) && (
       <p className="text-xs text-slate-600">{step < 3 ? step1DisabledReason : step3DisabledReason}</p>
     )}
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      {step === 3 && <div role="status" className="min-w-0 basis-full text-sm sm:flex-1">
+        <strong>{stationLabel} · {bulletinStatus === 'DONE' ? 'تم البث' : 'قيد الإعداد'} · {selected.length} فقرة · {taskCount} تكليف</strong>
+        <p>المدة التقديرية <bdi>{mmss(totalSeconds)}</bdi>
+          {difference === 0 ? ' · مطابقة للمخطط' : <> · {difference > 0 ? 'زيادة' : 'نقص'} <bdi>{mmss(Math.abs(difference))}</bdi></>}
+        </p>
+      </div>}
       {step > 1 && <button type="button" className={button} disabled={busy} onClick={() => setStep(step - 1)}>السابق</button>}
       {step < 3 ? <button type="button" className={primaryButton}
         disabled={busy || Boolean(step1DisabledReason)}
         onClick={() => setStep(step + 1)}>التالي</button> :
         <button type="button" className={primaryButton} disabled={busy || Boolean(step3DisabledReason)}
-          onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : 'حفظ النشرة والتكليفات'}</button>}
+          onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : taskCount ? 'حفظ النشرة والتكليفات' : 'حفظ النشرة فقط'}</button>}
       <button type="button" className={button} disabled={busy} onClick={() => void cancelImport()}>إلغاء الاستيراد</button>
     </div>
     <Modal isOpen={showSheet} onClose={() => setShowSheet(false)} title="معاينة ورقة العمل" subtitle={book?.names[sheet]} maxWidth="6xl">

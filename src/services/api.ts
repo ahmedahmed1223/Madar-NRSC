@@ -923,7 +923,7 @@ export class ApiService {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
     const target = all.find((n) => n.id === id && n.userId === me);
-    if (!target || target.isRead) return;
+    if (!target || target.resolvedAt || target.isRead) return;
     target.isRead = true;
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
   }
@@ -938,7 +938,7 @@ export class ApiService {
   static markNotificationsReadFor(target: string | ((notice: AppNotification) => boolean)): void {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
-    const mine = all.filter((n) => n.userId === me && !n.isRead && (typeof target === 'string' ? n.linkUrl === target : target(n)) && !requiresNotificationAcknowledgment(n));
+    const mine = all.filter((n) => n.userId === me && !n.resolvedAt && !n.isRead && (typeof target === 'string' ? n.linkUrl === target : target(n)) && !requiresNotificationAcknowledgment(n));
     if (!mine.length) return;
     mine.forEach((n) => (n.isRead = true));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
@@ -949,7 +949,7 @@ export class ApiService {
     const all = this.getNotifications();
     const requested = new Set(ids);
     const matches = all.filter(notice => requested.has(notice.id) && notice.userId === userId &&
-      notice.userId !== 'all' && !notice.isRead && !requiresNotificationAcknowledgment(notice));
+      notice.userId !== 'all' && !notice.resolvedAt && !notice.isRead && !requiresNotificationAcknowledgment(notice));
     if (!matches.length) return [];
     const matchingIds = new Set(matches.map(notice => notice.id));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all.map(notice => matchingIds.has(notice.id) ? { ...notice, isRead: true } : notice));
@@ -974,7 +974,7 @@ export class ApiService {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
     all.forEach((n) => {
-      if (n.userId === me && !requiresNotificationAcknowledgment(n)) n.isRead = true;
+      if (n.userId === me && !n.resolvedAt && !requiresNotificationAcknowledgment(n)) n.isRead = true;
     });
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
   }

@@ -1241,12 +1241,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									}} />}
 							</div>
 							{(selectedThreadId || temporary) && <>
-                            <label htmlFor="aiw-draft">
+                            <label className="sr-only" htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
 							<textarea
 								key={temporary ? "temporary" : "saved"}
 								id="aiw-draft"
+								dir="auto"
+								aria-describedby="aiw-compose-hint"
 								value={composerDraft}
 								onChange={(event) => { inputRevision.current++; changeComposerDraft(event.target.value); }}
 								placeholder={freeMode ? "اسأل عن أي موضوع…" : "ما الذي تريد العمل عليه؟"}
@@ -1257,7 +1259,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									event.preventDefault();
 									event.currentTarget.form?.requestSubmit();
 								}}
-								rows={3}
+								rows={2}
 								maxLength={12_000}
 								disabled={!canDraft}
 							/>
@@ -1380,11 +1382,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								</div>
 							)}
 							<div className="aiw-composer-footer">
-								<small>
+								<small id="aiw-compose-hint">
 									{temporary && !onSend && "لا يُحفظ النص المؤقت. "}
 									{!onSend ? modelHint : temporary
 										? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
-										: selectedThreadId ? "تُحفظ الردود في هذه المحادثة." : "ابدأ محادثة أو اختر اقتراحًا لتعديله."}
+										: selectedThreadId ? (composerDraft.length >= 10000
+											? `متبقٍ ${12000 - composerDraft.length} حرفًا`
+											: isMobileViewport ? "تُحفظ الردود هنا" : freeMode || proactive ? "Enter للإرسال · Shift+Enter لسطر جديد" : "Ctrl+Enter للإرسال")
+										: "ابدأ محادثة أو اختر اقتراحًا لتعديله."}
 								</small>
 								{!temporary && !selectedThreadId && !sending ? (
                                     <button type="button" className="aiw-begin" disabled={list.loading} onClick={() => void start()}>

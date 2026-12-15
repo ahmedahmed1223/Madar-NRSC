@@ -468,6 +468,11 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 </select>
               </label>
               <StoryFlagSelect value={editorialFlagId} onChange={setEditorialFlagId} disabled={!canEdit || !!savedStory?.killed} label="الحالة التحريرية" />
+              {RbacService.hasPermission(currentUser, 'system.settings') && RbacService.canOpenScreen(currentUser, 'settings') &&
+                <a href="/settings/bulletins" target="_blank" rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center text-xs font-semibold text-blue-700 underline underline-offset-4">
+                  إدارة الحالات التحريرية<span className="sr-only"> في تبويب جديد</span>
+                </a>}
               {savedStory?.writerName && <span className="text-slate-500">كتبها: {savedStory.writerName}</span>}
               {savedStory?.approvedByName && <span className="text-emerald-700">اعتمدها: {savedStory.approvedByName}</span>}
               {status === 'APPROVED' && !approver && canEdit && <span className="text-amber-700 font-bold">أي تعديل على النص سيعيدها للاعتماد</span>}

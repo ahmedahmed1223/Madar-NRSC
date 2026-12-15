@@ -1,6 +1,65 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('urgent row highlights are personal and independent of selection and air safety', async ({ browser }, info) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const { page } = account;
+    const commands: string[] = [];
+    const items = [
+      { id: 'u1', title: 'النص المباشر', state: 'on_air' },
+      { id: 'u2', title: 'النص الجاهز', state: 'ready' },
+      { id: 'u3', title: 'نص محفوظ', state: 'saved' },
+      { id: 'u4', title: 'نص معطّل', state: 'ready', enabled: false },
+      { id: 'u5', title: 'نص معتمد', state: 'approved' },
+    ];
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() !== 'GET') {
+        commands.push(path);
+        return route.fulfill({ status: 405, json: {} });
+      }
+      if (path === '/api/v1/cg') return route.fulfill({ json: { canEdit: true, canAir: false,
+        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: false, modules: ['urgent'] }],
+      } });
+      if (path.endsWith('/urgent')) return route.fulfill({ json: { revision: 1, page: 0, pageCount: 1, total: items.length, items } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('/breaking');
+    const board = page.getByRole('table', { name: 'جدول العواجل' });
+    const row = (n: number) => board.getByRole('row').filter({ hasText: items[n].title });
+    const toggle = page.getByRole('button', { name: 'تمييز حالات العواجل' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(row(0)).toHaveClass(/bg-red-50/);
+    await expect(row(1)).toHaveClass(/bg-emerald-50/);
+    await expect(row(4)).toHaveClass(/bg-emerald-50/);
+    await expect(row(2)).not.toHaveClass(/bg-emerald/);
+    await expect(row(3)).not.toHaveClass(/bg-emerald/);
+    await row(1).getByRole('checkbox').check();
+    await expect(row(1)).toHaveClass(/bg-blue-50/);
+    for (const width of [390, 1366]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), width === 1366);
+      const colors = await board.locator('tbody tr').evaluateAll(rows => rows.map(row => getComputedStyle(row).backgroundColor));
+      expect(new Set([colors[0], colors[1], colors[2], colors[4]]).size).toBe(4);
+      expect(await board.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await board.screenshot({ path: info.outputPath('urgent-highlight-' + width + '.png') });
+    }
+    await toggle.click();
+    await expect(row(0)).not.toHaveClass(/bg-red/);
+    await expect(row(0).getByText('على الهواء', { exact: true })).toBeVisible();
+    await expect(row(0).getByRole('checkbox')).toBeDisabled();
+    await expect(row(1).getByRole('checkbox')).toBeChecked();
+    await expect(row(1)).toHaveClass(/bg-blue-50/);
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(row(1)).not.toHaveClass(/bg-emerald/);
+    await toggle.click();
+    await expect(row(1)).toHaveClass(/bg-emerald-50/);
+    expect(commands).toEqual([]);
+  } finally { await account.close(); }
+});
+
 test('shares one selection without skipping ineligible rows or bypassing review', async ({ browser }, info) => {
   const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {

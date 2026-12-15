@@ -48,6 +48,31 @@ function createMockTransport(initialNews: EntityRow[], initialSettings: EntityRo
   };
 }
 
+it('only trusts a partial bulletin window after loading the exact parent and clears that proof on account switch', async () => {
+  const parent: EntityRow = { c: 'bulletins', id: 'bul-1', v: 1, p: 0, d: { id: 'bul-1' } };
+  const other: EntityRow = { ...parent, id: 'bul-2', d: { id: 'bul-2' } };
+  const transport: Transport = async <T>(url: string): Promise<T> => {
+    if (url === '/api/v1/data') return {
+      rev: 1, dbId: 'db-test', collections: { bulletins: [parent, other], bulletinStories: [] },
+      windows: { bulletinStories: { hasMore: true, cursor: 'page' } },
+    } as T;
+    if (url === '/api/v1/data/context') return { success: true, parent, rows: [] } as T;
+    throw new Error('Unexpected request ' + url);
+  };
+  const store = new DataStore(transport, false);
+  try {
+    await store.start('usr-1');
+    expect(store.collectionContextComplete('bulletins', parent.id)).toBe(false);
+    await store.loadCollectionContext('bulletins', parent.id);
+    expect(store.collectionContextComplete('bulletins', parent.id)).toBe(true);
+    expect(store.collectionContextComplete('bulletins', other.id)).toBe(false);
+    await store.start('usr-2');
+    expect(store.collectionContextComplete('bulletins', parent.id)).toBe(false);
+  } finally {
+    store.stop();
+  }
+});
+
 describe('DataStore.getSnapshot', () => {
   it('returns the exact same reference across repeated reads when unchanged and a new reference after local or remote updates', async () => {
     const mock = createMockTransport(

@@ -81,6 +81,10 @@ it('validates the task workflow on the server, and rejects client-written timing
   const review = (await send(agent, 'tasks', task.id, { ...blocked.d, status: 'IN_REVIEW' }, blocked.v)).row;
   expect((await send(agent, 'tasks', task.id, { ...review.d, status: 'COMPLETED' }, review.v)).ok).toBe(false);
   const completed = (await send(manager, 'tasks', task.id, { ...review.d, status: 'COMPLETED' }, review.v)).row;
+  await send(manager, 'tasks', task.id, { ...review.d, status: 'COMPLETED' }, review.v);
+  const decisions = server.db.listCollection('notifications').map(r => r.d).filter(n => n.actionKind === 'task-completed');
+  expect(decisions).toMatchObject([{ userId: user.id, linkUrl: '/tasks/review-task', isRead: false }]);
+  expect(decisions[0].urgent).toBeFalsy();
   expect(completed.d.execution.endedAt).toBeTruthy();
   expect((await send(agent, 'tasks', task.id, { ...completed.d, status: 'IN_PROGRESS' }, completed.v)).ok).toBe(false);
   expect((await send(manager, 'tasks', task.id, { ...completed.d, status: 'IN_PROGRESS' }, completed.v)).ok).toBe(true);

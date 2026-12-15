@@ -57,7 +57,7 @@ import { rehearseCanonicalTaskAuditReceipt } from './taskAutomationCanonicalRece
 import { rehearseCanonicalTaskOutbox } from './taskAutomationCanonicalProducerRehearsal';
 import { checkNewsStationWrite, isNewsStationBindingRehearsal, persistNewsStationBinding, prepareNewsStationCreate } from './newsStationBindingRehearsal';
 import { checkProductionStationWrite, isProductionStationBindingRehearsal, persistProductionStationBinding, prepareProductionStationCreate } from './productionStationBindingRehearsal';
-import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
+import { notifyUser, cardPeopleContext, settleCardNotifications, resolveCardActions, resolveStoryActions, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
 const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'requests', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
@@ -257,6 +257,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
           const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
           const row = context.db.deleteRow(collection, id, auth.user.id)!;
+          if (collection === 'bulletinStories' && before) resolveStoryActions(context.db, before);
+          if (collection === 'productionCards') settleCardNotifications(context.db, id);
           if (collection === 'users') {
             context.db.deleteCredentials(id);
             context.db.deleteUserSessions(id);
@@ -785,9 +787,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'requests' && !after.deletedAt) notifyRequest(context.db, before, after, auth);
         if (collection === 'productionCards' && !after.deletedAt) {
+          if (before) resolveCardActions(context.db, after);
           const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
           for (const n of cardNotices(before, after, auth.user.id, auth.user.fullName, stepTypesOf(settings), cardPeopleContext(context.db, settings))) {
-            notifyUser(context.db, n.userId, n.title, n.message, `/cards/${after.id}`, 'assignment', n.urgent, auth.user.id);
+            notifyUser(context.db, n.userId, n.title, n.message, `/cards/${after.id}`, 'assignment', n.urgent, auth.user.id, n);
           }
         }
         if (collection === 'productionCards' && after.deletedAt && !before?.deletedAt) settleCardNotifications(context.db, id);
@@ -800,21 +803,26 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const recipients = new Set<string>();
           if ((assigned || deadline) && assignee) recipients.add(assignee);
           if (status && after.creatorId) recipients.add(after.creatorId);
+          const completed = status && nextStatus === 'COMPLETED';
+          if (completed && assignee) recipients.add(assignee);
           const urgent = ['URGENT', 'CRITICAL'].includes(after.priority);
           const raisedUrgency = Boolean(before && urgent && !['URGENT', 'CRITICAL'].includes(before.priority));
           if (raisedUrgency && assignee && !['DONE', 'COMPLETED', 'CANCELLED'].includes(nextStatus)) recipients.add(assignee);
           for (const uid of recipients) {
             if (uid === auth.user.id) continue;
-            const urgentAssignment = uid === assignee && urgent && Boolean(assigned || raisedUrgency);
-            const noticeId = notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', urgentAssignment, auth.user.id);
+            const decision = completed && uid === assignee;
+            const urgentAssignment = !decision && uid === assignee && urgent && Boolean(assigned || raisedUrgency);
+            const title = decision ? 'تم اعتماد إنجاز مهمتك' : assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`;
+            const noticeId = notifyUser(context.db, uid, title, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', urgentAssignment, auth.user.id,
+              decision ? { actionKind: 'task-completed' } : undefined);
             if (urgentAssignment && noticeId) enrollReceiptEscalation(context.db, 'assignment', row, uid, noticeId);
           }
         }
         if (collection === 'comments' && !before && !after.deletedAt) notifyComment(context.db, after, auth);
         if (collection === 'messages' && !before) notifyMessage(context.db, after);
-        if (collection === 'bulletinStories' && !after.deletedAt) {
+        if (collection === 'bulletinStories') {
           notifyBulletinStory(context.db, before, after, auth);
-          cueBulletinExclusion(context.db, before, after, auth.user);
+          if (!after.deletedAt) cueBulletinExclusion(context.db, before, after, auth.user);
         }
         if (collection === 'bulletinStories' && (!before || ['rank', 'floated', 'killed', 'newsId', 'deletedAt'].some(field => before[field] !== after[field]))) {
           const state = context.lookup('onAir', after.bulletinId);

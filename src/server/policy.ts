@@ -767,6 +767,7 @@ const notificationsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if ((!before && after?.id?.startsWith(RECEIPT_ESCALATION_NOTICE_PREFIX)) ||
       (before?.inAppOnly && (changed(before, after, 'category') || changed(before, after, 'linkUrl'))) ||
       changed(before, after, 'inAppOnly') || changed(before, after, 'acknowledgedAt') ||
+      changed(before, after, 'actionKind') || changed(before, after, 'actionStepId') || changed(before, after, 'resolvedAt') ||
       (before && requiresAssignmentReceipt(before) && (changed(before, after, 'isRead') || changed(before, after, 'linkUrl'))) ||
       (!before && requiresAssignmentReceipt(after) && after.isRead === true) ||
       (before && !requiresAssignmentReceipt(before) && requiresAssignmentReceipt(after))) return DENIED;

@@ -22,6 +22,8 @@ import { chatStickerLabel, isMessageThreadLink, messageEntryPath, parseChannel, 
 import { moduleForLink } from '../shared/moduleAccess';
 import { moduleAllowedForUser } from './moduleAccess';
 import { taskAssigneeId } from '../shared/assignedWork';
+import type { AppNotification } from '../types';
+import { isStepOpen, type ProductionCard } from '../shared/productionCards';
 
 function listData(db: NewsroomDatabase, collection: CollectionName): any[] {
   return db.listCollection(collection).map((r) => r.d);
@@ -35,11 +37,39 @@ export function notifyUser(
   linkUrl: string,
   category: NotificationCategory = 'assignment',
   urgent = false,
-  senderId?: string
+  senderId?: string,
+  action?: Pick<AppNotification, 'actionKind' | 'actionStepId'>
 ) {
   const module = moduleForLink(linkUrl);
   if (module && !moduleAllowedForUser(db, module, userId)) return;
-  return writeNotification(db, { userId, title, message, linkUrl, category, urgent, type: 'TASK', senderId });
+  return writeNotification(db, { userId, title, message, linkUrl, category, urgent, type: 'TASK', senderId,
+    actionKind: action?.actionKind, actionStepId: action?.actionStepId });
+}
+
+/** Preserve the original snapshot and actual receipt flags. Completing work is not reading a message. */
+function resolveActions(db: NewsroomDatabase, link: string, done: (notice: AppNotification) => boolean) {
+  const resolvedAt = new Date().toISOString();
+  for (const row of db.openActionNotices(link)) {
+    if (done(row.d)) db.writeRow('notifications', row.id, { ...row.d, resolvedAt }, row.p, null);
+  }
+}
+
+export function resolveCardActions(db: NewsroomDatabase, card: ProductionCard) {
+  const steps = new Map(card.steps.map(step => [step.id, step]));
+  resolveActions(db, `/cards/${card.id}`, notice => {
+    const step = steps.get(notice.actionStepId || '');
+    if (card.status !== 'OPEN' || !step || !isStepOpen(step)) return true;
+    if (notice.actionKind === 'card-review') return step.status !== 'IN_REVIEW' || step.reviewerId !== notice.userId;
+    return step.status === 'IN_REVIEW' || (!!step.assigneeId && step.assigneeId !== notice.userId);
+  });
+}
+
+function storyLink(story: { bulletinId: string; id: string }) {
+  return `/bulletins/${story.bulletinId}?story=${encodeURIComponent(story.id)}`;
+}
+
+export function resolveStoryActions(db: NewsroomDatabase, story: { bulletinId: string; id: string }) {
+  resolveActions(db, storyLink(story), () => true);
 }
 
 /** Colleagues as card notices need them: station, role, department and what they may do on cards. */
@@ -65,7 +95,10 @@ export function cardPeopleContext(db: NewsroomDatabase, settings: any): CardNoti
 export function settleCardNotifications(db: NewsroomDatabase, cardId: string): void {
   const link = `/cards/${cardId}`;
   for (const row of db.listCollection('notifications')) {
-    if (row.d && row.d.linkUrl === link && !row.d.isRead) db.writeRow('notifications', row.id, { ...row.d, isRead: true }, row.p, null);
+    if (row.d && row.d.linkUrl === link && !row.d.isRead && !row.d.resolvedAt) {
+      const change = row.d.actionKind ? { resolvedAt: new Date().toISOString() } : { isRead: true };
+      db.writeRow('notifications', row.id, { ...row.d, ...change }, row.p, null);
+    }
   }
 }
 
@@ -83,23 +116,26 @@ function approversFor(db: NewsroomDatabase, step: ApprovalStep, bulletin: any): 
 
 /** Whoever gives the next sign-off hears when a story waits for them; the writer hears when it comes back. */
 export function notifyBulletinStory(db: NewsroomDatabase, before: any, after: any, auth: AuthContext): void {
+  const approvalsChanged = (after.approvals?.length || 0) !== (before?.approvals?.length || 0);
+  if (before && (after.deletedAt || after.killed || before.bulletinId !== after.bulletinId ||
+      before.status !== after.status || approvalsChanged)) resolveStoryActions(db, before);
+  if (after.deletedAt || after.killed) return;
   const bulletin = db.getRow('bulletins', String(after.bulletinId))?.d;
   if (!bulletin) return;
-  const link = `/bulletins/${bulletin.id}`;
-  const approvalsGrew = (after.approvals?.length || 0) > (before?.approvals?.length || 0);
-  if (after.status === 'READY' && (before?.status !== 'READY' || approvalsGrew)) {
+  const link = storyLink(after);
+  if (after.status === 'READY' && (before?.status !== 'READY' || approvalsChanged || before.killed || before.deletedAt || before.bulletinId !== after.bulletinId)) {
     const next = nextApprovalStep(bulletin, after);
     if (next) {
-      const progress = approvalsGrew ? ` (اعتمدها ${auth.user.fullName}، بانتظارك الآن)` : '';
+      const progress = approvalsChanged && after.approvals?.length ? ` (اعتمدها ${auth.user.fullName}، بانتظارك الآن)` : '';
       for (const userId of approversFor(db, next, bulletin)) {
         if (userId === auth.user.id) continue;
-        notifyUser(db, userId, `قصة بانتظار اعتمادك: ${after.slug}`, `${bulletin.title} — ${approvalStepName(next, bulletin)}${progress}`, link, 'bulletin');
+        notifyUser(db, userId, `قصة بانتظار اعتمادك: ${after.slug}`, `${bulletin.title} — ${approvalStepName(next, bulletin)}${progress}`, link, 'bulletin', false, auth.user.id, { actionKind: 'story-review', actionStepId: next.id });
       }
     }
   }
   if (before?.status === after.status) return;
   if (after.status === 'DRAFT' && before?.status && after.writerId && after.writerId !== auth.user.id) {
-    notifyUser(db, after.writerId, `أُعيدت قصة للتعديل: ${after.slug}`, `${bulletin.title}${after.returnNote ? ` — ${after.returnNote}` : ''}`, link, 'bulletin');
+    notifyUser(db, after.writerId, `أُعيدت قصة للتعديل: ${after.slug}`, `${bulletin.title}${after.returnNote ? ` — ${after.returnNote}` : ''}`, link, 'bulletin', false, auth.user.id, { actionKind: 'story-rework' });
   }
   if (after.status === 'APPROVED' && after.writerId && after.writerId !== auth.user.id) {
     notifyUser(db, after.writerId, `اعتُمدت قصتك: ${after.slug}`, bulletin.title, link, 'bulletin');

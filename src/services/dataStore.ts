@@ -214,6 +214,9 @@ export class DataStore {
   private data = new Map<CollectionName, any>();
   private meta = new Map<CollectionName, Map<string, RowMeta>>();
   private collectionWindows = new Map<CollectionName, CollectionWindow>();
+  // A page of stories spans multiple bulletins. Only an explicit rundown load
+  // proves that all children of one bulletin were present in a partial snapshot.
+  private completeBulletins = new Set<string>();
   private collectionHydrations = new Map<CollectionName, Promise<void>>();
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
@@ -400,6 +403,11 @@ export class DataStore {
 
   collectionHasMore(collection: CollectionName): boolean {
     return this.collectionWindows.get(collection)?.hasMore ?? false;
+  }
+
+  collectionContextComplete(collection: 'episodes' | 'bulletins', id: string): boolean {
+    if (!this.meta.get(collection)?.has(id)) return this.hasPendingWrite(collection, id);
+    return collection === 'episodes' || !this.collectionHasMore('bulletinStories') || this.completeBulletins.has(id);
   }
 
   /** Hydrate a complete workspace collection for screens whose totals must cover full history. */
@@ -682,13 +690,18 @@ export class DataStore {
     if (!id || !this.userId) return [];
     const lifecycle = this.lifecycle;
     const userId = this.userId;
+    const snapshot = this.collectionWindows;
     const result = await this.request<{ success: boolean; parent: EntityRow; rows: EntityRow[] }>(
       '/api/v1/data/context',
       { method: 'POST', json: { collection, id }, signal: this.lifecycleController?.signal },
     );
-    if (!this.isCurrent(lifecycle, userId)) return [];
+    if (!this.isCurrent(lifecycle, userId) || snapshot !== this.collectionWindows) return [];
     const rows = [result.parent, ...result.rows];
     const changed = this.mergeCollectionRows(rows);
+    if (collection === 'bulletins' && !this.completeBulletins.has(id)) {
+      this.completeBulletins.add(id);
+      if (!changed.includes('bulletinStories')) changed.push('bulletinStories');
+    }
     if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
     const mediaIds = new Set<string>();
     for (const row of rows) {
@@ -832,6 +845,7 @@ export class DataStore {
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
+    this.completeBulletins.clear();
     this.collectionHydrations.clear();
     this.collectionSearchWindows.clear();
     this.searchGenerations.clear();
@@ -877,6 +891,7 @@ export class DataStore {
     this.accessRevision = res.access;
     this.modules = res.modules;
     this.collectionWindows = new Map(Object.entries(res.windows || {}) as [CollectionName, CollectionWindow][]);
+    this.completeBulletins.clear();
     // Unsent local edits survive a full reload: they are laid back over the server copy.
     const pendingKeys = [...new Set([...this.dirty.keys(), ...this.inFlight.keys()])];
     const pending = pendingKeys

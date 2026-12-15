@@ -20,7 +20,7 @@ export function acknowledgeAssignmentNotice(db: NewsroomDatabase, sessionAuth: A
     const auth = buildAuthContext(db, user, sessionAuth.sessionId);
     const row = db.getRow('notifications', id);
     const notice = row?.d;
-    if (!row || notice.userId !== auth.user.id || !requiresAssignmentReceipt(notice)) return null;
+    if (!row || notice.userId !== auth.user.id || !requiresAssignmentReceipt(notice) || (notice.resolvedAt && !notice.acknowledgedAt)) return null;
     const path = typeof notice.linkUrl === 'string' ? notice.linkUrl : '';
     const module = moduleForLink(path);
     // Older informational notices may not have a work item; their own recipient can still acknowledge them.

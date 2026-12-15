@@ -115,6 +115,14 @@ test('restores saved replies on another device and scopes history disclosure to 
     await expect(other.dock.getByText(firstText, { exact: true })).toBeVisible();
     await expect(other.dock.getByText('الرد التجريبي 1', { exact: true })).toBeVisible();
     expect(calls).toHaveLength(1);
+    const continuous = other.dock.getByRole('button', { name: 'متابعة سياق المحادثة', exact: true });
+    await expect(continuous).toHaveAttribute('aria-pressed', 'true');
+    await other.ask('اختصر ردك');
+    await expect(other.review).toContainText('الرد التجريبي 1');
+    await expect(other.review.getByRole('checkbox', { name: /تثبيت الموافقة/ })).toHaveCount(0);
+    await other.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    expect(calls).toHaveLength(1);
+    await continuous.click();
     await other.model.selectOption('openai/' + beta);
     await expect(other.history).not.toBeChecked();
     await other.history.check();
@@ -157,7 +165,6 @@ test('restores saved replies on another device and scopes history disclosure to 
     expect(turns.data.map((turn: { input: string }) => turn.input)).toEqual([firstText, secondText, thirdText]);
     expect(calls).toHaveLength(3);
     // A follow-up must reach the model with its antecedent, not just be visible in the UI.
-    const continuous = other.dock.getByRole('button', { name: 'متابعة سياق المحادثة', exact: true });
     await expect(continuous).toHaveAttribute('aria-pressed', 'false');
     await continuous.click();
     const followUp = 'اختصر ردك الأخير إلى جملة';
@@ -174,6 +181,8 @@ test('restores saved replies on another device and scopes history disclosure to 
     await expect(other.composer).toHaveValue('');
     expect(calls[4].contents.slice(-3)).toEqual([followUp, 'الرد التجريبي 4', 'حوّلها إلى عنوان']);
     await other.model.selectOption('openai/' + alpha);
+    await expect(continuous).toHaveAttribute('aria-pressed', 'true');
+    await continuous.click();
     await expect(continuous).toHaveAttribute('aria-pressed', 'false');
     await other.ask('رسالة بلا سياق');
     await expect(other.review).not.toContainText('الرد التجريبي 5');

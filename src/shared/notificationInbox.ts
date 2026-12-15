@@ -4,8 +4,15 @@ import { isNotificationCategory, NOTIFICATION_CATEGORY_IDS, type NotificationCat
 
 export const SNOOZE_MS = 60 * 60 * 1000;
 export type NotificationSnoozes = Record<string, number>;
-type GroupId = 'urgent' | NotificationCategory | 'other';
-const GROUP_ORDER: GroupId[] = ['urgent', ...NOTIFICATION_CATEGORY_IDS, 'other'];
+export function workflowHistoryTitle(n: AppNotification) {
+  if (!n.resolvedAt) return n.title;
+  if (n.actionKind === 'card-review') return 'مراجعة التسليم';
+  if (n.actionKind === 'card-rework') return 'طلب تعديل التسليم';
+  return n.title.replace(/^قصة بانتظار اعتمادك:/, 'مراجعة القصة:').replace(/^أُعيدت قصة للتعديل:/, 'طلب تعديل القصة:');
+}
+
+type GroupId = 'resolved' | 'urgent' | NotificationCategory | 'other';
+const GROUP_ORDER: GroupId[] = ['urgent', ...NOTIFICATION_CATEGORY_IDS, 'other', 'resolved'];
 
 export const notificationSnoozeKey = (userId: string) => `madar-notification-snoozes-v1:${encodeURIComponent(userId)}`;
 
@@ -25,7 +32,7 @@ export function readNotificationSnoozes(storage: Pick<Storage, 'getItem'>, userI
 }
 
 export const isNotificationSnoozed = (notice: AppNotification, snoozes: NotificationSnoozes, now: number) =>
-  !notice.urgent && snoozes[notice.id] > now;
+  !notice.resolvedAt && !notice.urgent && snoozes[notice.id] > now;
 
 export function groupNotifications(notices: AppNotification[], userId: string, snoozes: NotificationSnoozes, now: number) {
   const grouped = new Map<GroupId, AppNotification[]>();
@@ -41,11 +48,11 @@ export function groupNotifications(notices: AppNotification[], userId: string, s
       snoozed.push(notice);
       continue;
     }
-    const group = notice.urgent ? 'urgent' : isNotificationCategory(notice.category) ? notice.category : 'other';
+    const group = notice.resolvedAt ? 'resolved' : notice.urgent ? 'urgent' : isNotificationCategory(notice.category) ? notice.category : 'other';
     const items = grouped.get(group) ?? [];
     items.push(notice);
     grouped.set(group, items);
-    if (!notice.isRead) {
+    if (!notice.isRead && !notice.resolvedAt) {
       unreadCount++;
       unreadUrgent ||= !!notice.urgent;
     }

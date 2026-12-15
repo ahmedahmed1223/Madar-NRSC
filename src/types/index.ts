@@ -627,6 +627,10 @@ export type MediaAsset = MediaFile & {
 };
 
 export interface AppNotification {
+  /** Server-issued workflow reference. Resolution is distinct from a recipient's acknowledgement. */
+  actionKind?: 'story-review' | 'story-rework' | 'card-review' | 'card-rework' | 'task-completed';
+  actionStepId?: string;
+  resolvedAt?: string;
   id: string;
   userId: string;
   title: string;

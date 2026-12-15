@@ -67,7 +67,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   const [refreshId, setRefreshId] = useState(0);
   const retryModels = () => setRefreshId(id => id + 1);
   const [review, setReview] = useState<{
-    target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean, remember?: boolean) => void;
+    target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; canRemember: boolean; decide: (accept: boolean, remember?: boolean) => void;
   } | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,7 +223,8 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
         }
         const systemHash = hashSystemContent(preview.data.messages[0]?.content ?? '');
         const pinKey = JSON.stringify([threadId ?? 'temporary', remote.provider, model, systemHash, !!options.includeHistory, instructions]);
-        let approved = !webSearch && pinnedApprovals.current.has(pinKey);
+        const canRemember = !webSearch && !options.includeHistory && !instructions && preview.data.messages.length === 2;
+        let approved = canRemember && pinnedApprovals.current.has(pinKey);
         if (!approved) {
           approved = await new Promise<boolean>(resolve => {
             let settled = false;
@@ -232,12 +233,12 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
               if (settled) return;
               settled = true;
               request.signal.removeEventListener('abort', cancel);
-              if (!webSearch && accepted && remember) pinnedApprovals.current.add(pinKey);
+              if (canRemember && accepted && remember) pinnedApprovals.current.add(pinKey);
               setReview(null);
               resolve(accepted);
             };
             request.signal.addEventListener('abort', cancel, { once: true });
-            setReview({ data: preview.data, route: remote, target: key, decide });
+            setReview({ data: preview.data, route: remote, target: key, decide, canRemember });
           });
         }
         if (!approved || request.signal.aborted) { attempt.current = null; return false; }

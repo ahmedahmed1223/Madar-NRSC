@@ -94,10 +94,17 @@ it('ordinary REPORT assignment: montage delivers two distinct files, quality rej
     const second = await upload('cut-v2-fixed');
     expect(second.digest).not.toBe(first.digest);
     await submit(second.mediaId, 2);
+    const reviews = () => notes(reviewer).filter(n => n.actionKind === 'card-review');
+    expect(reviews().filter(n => !n.resolvedAt)).toHaveLength(1);
+    expect(notes(mediaOwner).filter(n => n.actionKind === 'card-rework')).toMatchObject([
+      { resolvedAt: expect.any(String), actionStepId: 'cut', isRead: false },
+    ]);
     await verify(second);
     await verify(first);
     expect(await decision(qa, { status: 'DONE' })).toMatchObject({ ok: true });
     expect(current().d.steps[0]).toMatchObject({ status: 'DONE', doneById: reviewer });
+    expect(reviews()).toHaveLength(2);
+    expect(reviews().every(n => n.resolvedAt && !n.isRead && !n.acknowledgedAt)).toBe(true);
     expect(notes(mediaOwner).filter(n => n.title === 'قُبلت مخرجات مهمتك')).toHaveLength(1);
     expect(await close()).toMatchObject({ ok: true });
     const history = current().d.log.filter((entry: any) => entry.delivery === 'FINAL');

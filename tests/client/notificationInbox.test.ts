@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppNotification } from '../../src/types';
-import { groupNoticeTargets, groupNotifications, notificationInboxPath, notificationSnoozeKey, readNotificationSnoozes, SNOOZE_MS } from '../../src/shared/notificationInbox';
+import { groupNoticeTargets, groupNotifications, notificationInboxPath, notificationSnoozeKey, readNotificationSnoozes, SNOOZE_MS, workflowHistoryTitle } from '../../src/shared/notificationInbox';
+import { requiresNotificationAcknowledgment } from '../../src/shared/notifications';
 
 const notice = (id: string, changes: Partial<AppNotification> = {}): AppNotification => ({
   id, userId: 'a', title: id, message: '', type: 'SYSTEM', category: 'news',
@@ -8,6 +9,20 @@ const notice = (id: string, changes: Partial<AppNotification> = {}): AppNotifica
 });
 
 describe('notification inbox', () => {
+  it('keeps resolved reviews as history without nagging, claiming a read, or masking a newer review', () => {
+    const done = notice('done', { category: 'assignment', actionKind: 'card-review', urgent: true, resolvedAt: '2026-12-15T12:00:00Z' });
+    const story = notice('story', { category: 'bulletin', actionKind: 'story-review', title: 'قصة بانتظار اعتمادك: الختام', resolvedAt: done.resolvedAt });
+    const active = notice('active', { category: 'bulletin', actionKind: 'story-review' });
+    const inbox = groupNotifications([done, active, story], 'a', { story: 200 }, 100);
+    expect(inbox.groups).toEqual([{ id: 'bulletin', items: [active] }, { id: 'resolved', items: [done, story] }]);
+    expect(inbox.unreadCount).toBe(1);
+    expect(inbox.unreadUrgent).toBe(false);
+    expect(inbox.snoozed).toEqual([]);
+    expect(requiresNotificationAcknowledgment(done)).toBe(false);
+    expect(done.isRead).toBe(false);
+    expect(workflowHistoryTitle(story)).toBe('مراجعة القصة: الختام');
+    expect(workflowHistoryTitle(done)).toBe('مراجعة التسليم');
+  });
   it('shows urgent notices first even when they were previously snoozed', () => {
     const urgent = notice('urgent', { urgent: true });
     const normal = notice('normal');

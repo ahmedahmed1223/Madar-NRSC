@@ -35,7 +35,7 @@ export function TurnContext(props: {
   free: boolean; proactive: boolean; selectMode?: (mode: AssistantMode) => void; sending: boolean;
   optionsOpen: boolean; toggleOptions: () => void;
   model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
-  onFollow?: () => void; following?: boolean; localHistory?: boolean;
+  onFollow?: () => void; following?: boolean; localHistory?: boolean; webEnabled?: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
   activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
   evidence: readonly StudioEvidenceHit[];
@@ -46,7 +46,8 @@ export function TurnContext(props: {
   const totalRefs = refs.length + (transcriptCount ?? 0);
   const summary = [
     temporary && 'مؤقتة', !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
-    model && (memory.length ? 'ذاكرة ' + memory.join('، ') : 'دون ذاكرة شخصية'),
+    model && memory.length && 'ذاكرة ' + memory.join('، '),
+    props.webEnabled && 'بحث تلقائي',
     props.include && props.agent, remote && props.history && !props.following && 'آخر الرسائل',
     model && !props.onFollow && (props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط'),
     props.include && activeRecordAttached && 'السجل المفتوح',

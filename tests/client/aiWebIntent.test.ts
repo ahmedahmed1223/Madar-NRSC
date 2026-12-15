@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
-import { asksForLiveWeb } from '../../src/shared/aiWebIntent';
+import { asksForLiveWeb, declinesWebSearch } from '../../src/shared/aiWebIntent';
+
+it.each(['لا تبحث في الإنترنت', 'أخبار اليوم بدون البحث', 'بدون نت', 'without the web'])(
+  'keeps optional tools off for %s', q => expect(declinesWebSearch(q)).toBe(true));
 
 it.each(['أخبار اليوم', 'ما آخر أَخْبَار غزة؟', 'أعطني عناوين اليوم', 'ما هي آخر المستجدات؟',
   'أبرز أخبار المنطقة الآن', 'ابحث على الإنترنت عن موضوع معين', 'latest news', 'today’s headlines'])(

@@ -6,9 +6,9 @@ import { canRead } from './policy';
 import { newId } from '../shared/ids';
 import { NotificationCategory, isFlashWire, watchWordHits, WIRE_ALERT_MAX_AGE_MS, NEWS_KEYWORD_NOTICE_PREFIX, NotificationPrefs } from '../shared/notifications';
 import { plainText } from '../shared/newsWorkflow';
-import type { NewsItem, NewsSource, WireItem } from '../types/index';
+import type { AppNotification, NewsItem, NewsSource, WireItem } from '../types/index';
 
-export interface NewNotification {
+export interface NewNotification extends Pick<AppNotification, 'actionKind' | 'actionStepId'> {
   userId: string;
   title: string;
   message: string;
@@ -38,6 +38,8 @@ export function writeNotification(db: NewsroomDatabase, n: NewNotification, opti
       urgent: n.urgent || undefined,
       inAppOnly: n.inAppOnly || undefined,
       linkUrl: n.linkUrl,
+      actionKind: n.actionKind,
+      actionStepId: n.actionStepId,
       isRead: false,
       createdAt: options?.createdAt ?? new Date().toISOString(),
     },

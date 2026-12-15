@@ -220,6 +220,10 @@ describe('bulletin approval chain', () => {
     await sync(journalist, [put('bulletinStories', story('bst-chain', { bulletinId: 'bul-chain' }))]);
     const r0 = row('bulletinStories', 'bst-chain');
     await sync(journalist, [put('bulletinStories', { ...r0.d, status: 'READY' }, r0.v)]);
+    const reviewNotices = () => server.db.listCollection('notifications').map(r => r.d)
+      .filter(n => n.linkUrl === '/bulletins/bul-chain?story=bst-chain' && n.actionKind === 'story-review');
+    const pending = () => reviewNotices().filter(n => !n.resolvedAt);
+    expect(pending()).toMatchObject([{ userId: 'usr-2', actionStepId: 'editor' }]);
 
     // The bulletin editor (usr-2, also a chief editor) gives the first sign-off only.
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
@@ -227,6 +231,8 @@ describe('bulletin approval chain', () => {
     expect((await sync(editor, [put('bulletinStories', { ...r1.d, status: 'APPROVED' }, r1.v)])).body.results[0].ok).toBe(true);
     expect(row('bulletinStories', 'bst-chain').d).toMatchObject({ status: 'READY' });
     expect(row('bulletinStories', 'bst-chain').d.approvals).toHaveLength(1);
+    expect(pending().map(n => n.actionStepId)).toContain('chief');
+    expect(pending().some(n => n.actionStepId === 'editor')).toBe(false);
 
     // A writer cannot give the managing editor's sign-off.
     const r2 = row('bulletinStories', 'bst-chain');
@@ -238,6 +244,7 @@ describe('bulletin approval chain', () => {
     const r3 = row('bulletinStories', 'bst-chain');
     await sync(journalist, [put('bulletinStories', { ...r3.d, script: 'نص جديد تماماً' }, r3.v)]);
     expect(row('bulletinStories', 'bst-chain').d.approvals).toEqual([]);
+    expect(pending()).toMatchObject([{ userId: 'usr-2', actionStepId: 'editor' }]);
 
     // Two sign-offs complete the chain (the admin holds bulletins.approve).
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
@@ -246,6 +253,8 @@ describe('bulletin approval chain', () => {
       expect((await sync(who, [put('bulletinStories', { ...r.d, status: 'APPROVED' }, r.v)])).body.results[0].ok).toBe(true);
     }
     expect(row('bulletinStories', 'bst-chain').d.status).toBe('APPROVED');
+    expect(pending()).toHaveLength(0);
+    expect(reviewNotices().every(n => n.resolvedAt && !n.isRead && !n.acknowledgedAt)).toBe(true);
     expect(row('bulletinStories', 'bst-chain').d.approvals.map((a: any) => a.stepId)).toEqual(['editor', 'chief']);
     const changedBulletin = row('bulletins', 'bul-chain');
     const additional = [...changedBulletin.d.approvalSteps, { id: 'additional', kind: 'USER', userId: 'usr-2' }];
