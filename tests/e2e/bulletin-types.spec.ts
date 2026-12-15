@@ -96,7 +96,7 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await expect(editor.getByText('تقرير متابعة ميدانية', { exact: true })).toBeVisible();
     await editor.locator('#story-slug').fill('متابعة من الميدان');
     const selectedType = await editor.getByLabel('نوع القصة', { exact: true }).inputValue();
-    const filmingPlace = editor.getByLabel('مكان التصوير (مطلوب للمراجعة)');
+    const filmingPlace = editor.getByRole('textbox', { name: 'مكان التصوير (مطلوب للمراجعة)', exact: true });
     await expect(editor.getByRole('group', { name: 'حقول تقرير متابعة ميدانية' }).getByRole('textbox').first()).toHaveAccessibleName('المراسل الميداني');
     await filmingPlace.fill('محطة الشمال');
     await editor.getByLabel('نوع القصة', { exact: true }).selectOption('READER');
