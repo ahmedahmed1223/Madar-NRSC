@@ -5,6 +5,7 @@ import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { CollectionPager } from '../components/common/CollectionPager';
 import { QueueDateRange } from '../components/common/QueueDateRange';
 import { inDayRange } from '../services/logFilters';
+import { stationTimeZone } from '../shared/dates';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
@@ -23,6 +24,7 @@ import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMed
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
+import { ensureLibraryDay, libraryDayFolder, libraryDayPath } from '../services/mediaLibraryDay';
 import { MediaSourceFilter, MediaUploadDestination, mediaUploadId, useMediaStorageFilter, useMediaStorageInventory, type UploadDestination } from '../components/media/MediaStorageControls';
 import { MediaEditorialPanel } from '../components/media/MediaEditorialPanel';
 import { defaultMediaPlace, MediaStorageBadge, NamedMediaDestinationPicker, preferredMediaDestination, StoragePlaceLine, useNamedMediaDestinations } from '../components/media/MediaStoragePlace';
@@ -168,6 +170,20 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [presentation, setPresentation] = useQueueFilter<'grid' | 'list'>(currentUser.id, 'media', 'view', 'grid', ['grid', 'list']);
   const listView = presentation === 'list';
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
+  const dayKey = 'madar.media.day:' + JSON.stringify([dataStore.workspaceDatabase(currentUser.id), currentUser.id, currentUser.stationId]);
+  const zone = stationTimeZone(apiService.getSettings().defaultTimezone) || 'UTC';
+  const [today, setToday] = useState(() => libraryDayPath(zone));
+  const [dayEnabled, setDayEnabled] = useState(false);
+  const [transferDay, setTransferDay] = useState('');
+  const useDay = dayEnabled && folders.canFileByDate;
+  const todayId = libraryDayFolder(folders.folders, currentUser.stationId ?? null, today);
+  useEffect(() => {
+    const refreshDay = () => setToday(libraryDayPath(zone));
+    refreshDay();
+    const timer = window.setInterval(refreshDay, 30_000);
+    window.addEventListener('focus', refreshDay);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refreshDay); };
+  }, [zone]);
   const [destination, setDestination] = useState<UploadDestination>('default');
   const [namedDestination, setNamedDestination] = useState<{ id?: string; folder: string }>({ folder: '' });
   const [confirmedStorage, setConfirmedStorage] = useState<StorageLocations>();
@@ -271,7 +287,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [retryFile, setRetryFile] = useState<File | null>(null);
   const [canRelocateUpload, setCanRelocateUpload] = useState(false);
-  const [organizeByDate, setOrganizeByDate] = useState(false);
+  const [cloudDayOverride, setCloudDayOverride] = useState<boolean>();
+  const dateCapableFolder = !!uploadFolder && (selectedStorageDestination?.provider === 'dropbox' || selectedStorageDestination?.provider === 'gdrive');
+  const organizeByDate = dateCapableFolder && (cloudDayOverride ?? useDay);
   const activeUpload = useRef<ReturnType<typeof uploadMediaFile> | null>(null);
   const uploadSelection = useRef(0);
   const [savingUpload, setSavingUpload] = useState(false);
@@ -326,7 +344,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const handleOpenUpload = (imported?: ImportedFile, source?: ExternalSource | 'smb' | 'ftp') => {
+  const handleOpenUpload = (imported?: ImportedFile, source?: ExternalSource | 'smb' | 'ftp', todayShortcut = false) => {
+    let preferDay = false;
+    try { preferDay = localStorage.getItem(dayKey) === '1'; } catch { /* Preferences are optional. */ }
+    setDayEnabled(todayShortcut || preferDay);
+    setToday(libraryDayPath(zone));
+    setTransferDay('');
     setTitle('');
     setMediaType('IMAGE');
     setFileUrl('');
@@ -343,7 +366,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setUploadError(null);
     setRetryFile(null);
     setCanRelocateUpload(false);
-    setOrganizeByDate(false);
+    setCloudDayOverride(undefined);
     setIsUploadModalOpen(true);
     if (imported) {
       setUploaded({ ...imported, source });
@@ -354,6 +377,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   const closeUpload = () => {
+    if (savingUpload) return;
     uploadSelection.current++;
     activeUpload.current?.abort();
     activeUpload.current = null;
@@ -364,7 +388,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   const handleFileSelected = async (file: File | undefined) => {
-    if (!file || activeUpload.current || !storageOptions || unavailableDestination) return;
+    if (!file || savingUpload || activeUpload.current || !storageOptions || unavailableDestination) return;
+    if (retryFile !== file || canRelocateUpload) setTransferDay(libraryDayPath(zone));
     if (retryFile && retryFile !== file) void discardMediaUpload(retryFile);
     setRetryFile(file);
     setCanRelocateUpload(false);
@@ -419,7 +444,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
   const handleSaveUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || savingUpload) return;
+    if (!title.trim() || savingUpload || activeUpload.current) return;
 
     const tags = tagsInput
       .split(/[,،]+/)
@@ -433,25 +458,37 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
     setSavingUpload(true);
     try {
-    const saved = await onUploadMedia({
-      title: title.trim(),
-      mediaType,
-      fileUrl: fileUrl.trim(),
-      url: fileUrl.trim(),
-      fileName: uploaded?.originalName || fileUrl.trim().split('/').pop()?.split('?')[0] || title.trim(),
-      originalName: uploaded?.originalName,
-      mimeType: uploaded?.mimeType,
-      fileSize: uploaded?.sizeBytes,
-      fileSizeBytes: uploaded?.sizeBytes,
-      durationSeconds: (mediaType === 'VIDEO' || mediaType === 'AUDIO') && Number(durationSeconds) > 0 ? Number(durationSeconds) : undefined,
-      uploadedById: currentUser.id,
-      folderId: folders.folder?.id ?? null,
-      uploadedByName: currentUser.fullName,
-      description: description.trim(),
-      tags: tags.length > 0 ? tags : ['عام'],
-    });
-    // Close only once the item is saved; a refusal keeps everything typed on the page.
-    if (saved !== false) setIsUploadModalOpen(false);
+      const folderId = useDay
+        ? await ensureLibraryDay(transferDay || libraryDayPath(zone), currentUser, () => apiService.getCurrentUser())
+        : folders.folder?.id ?? null;
+      const saved = await onUploadMedia({
+        title: title.trim(),
+        mediaType,
+        fileUrl: fileUrl.trim(),
+        url: fileUrl.trim(),
+        fileName: uploaded?.originalName || fileUrl.trim().split('/').pop()?.split('?')[0] || title.trim(),
+        originalName: uploaded?.originalName,
+        mimeType: uploaded?.mimeType,
+        fileSize: uploaded?.sizeBytes,
+        fileSizeBytes: uploaded?.sizeBytes,
+        durationSeconds: (mediaType === 'VIDEO' || mediaType === 'AUDIO') && Number(durationSeconds) > 0 ? Number(durationSeconds) : undefined,
+        uploadedById: currentUser.id,
+        folderId,
+        uploadedByName: currentUser.fullName,
+        description: description.trim(),
+        tags: tags.length > 0 ? tags : ['عام'],
+      });
+      // Close only once the item is saved; a refusal keeps everything typed on the page.
+      if (saved !== false) {
+        if (folders.canFileByDate) {
+          try { localStorage.setItem(dayKey, useDay ? '1' : '0'); } catch { /* Saved on the server. */ }
+        }
+        if (useDay) {
+          resetFilters();
+          folders.open(folderId);
+        }
+        setIsUploadModalOpen(false);
+      }
     } catch (err: any) {
       setUploadError(err?.message || 'تعذر حفظ المادة');
     } finally {
@@ -702,7 +739,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
       </div>
 
-      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection} />
+      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection}
+        today={{ path: today, id: todayId, activate: () => {
+          if (todayId) { resetFilters(); folders.open(todayId); }
+          else handleOpenUpload(undefined, undefined, true);
+        } }} />
 
       <div className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex flex-wrap items-baseline gap-x-3">
@@ -937,23 +978,40 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         maxWidth="lg"
       >
         <form onSubmit={handleSaveUpload} className="space-y-4">
+          {folders.canFileByDate && <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 pb-2">
+            <label className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
+              <input type="checkbox" aria-label="الحفظ في مجلد اليوم" checked={useDay}
+                disabled={savingUpload || uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
+                onChange={e => {
+                  if (retryFile && dateCapableFolder && cloudDayOverride === undefined) void discardMediaUpload(retryFile);
+                  setDayEnabled(e.target.checked);
+                }} />
+              الحفظ في مجلد اليوم
+              {useDay && <bdi dir="ltr" data-testid="library-date-path" className="ms-auto text-blue-800 tabular-nums">{transferDay || today}</bdi>}
+            </label>
+            <p className="text-xs leading-5 text-slate-600" role="status">
+              {useDay ? <>من جذر مكتبة المحطة حسب توقيت <bdi>{zone}</bdi>. نتذكر اختيارك على هذا الجهاز بعد الحفظ.</>
+                : <>داخل المكتبة · <bdi className="break-words">{folders.destinationName(folders.folder?.id ?? null)}</bdi></>}
+              {uploaded && ' تغيير مجلد المكتبة لا ينقل الملف المرفوع.'}
+            </p>
+          </div>}
           {!uploaded && <NamedMediaDestinationPicker choices={namedDestinations}
             id={destinationId} folder={namedDestination.folder} onChange={(id, folder) => {
               if (canRelocateUpload && retryFile) void discardMediaUpload(retryFile);
-              if (id !== destinationId || !mediaUploadFolder(folder.trim())) setOrganizeByDate(false);
+              if (id !== destinationId || !mediaUploadFolder(folder.trim())) setCloudDayOverride(undefined);
               setNamedDestination({ id, folder });
             }}
             disabled={uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
             loading={!storageOptions} failed={storageOptions?.failed}
             primary={destination === 'local' ? { provider: 'local' } : defaultMediaPlace(storage)} />}
-          {!uploaded && selectedStorageDestination?.provider === 'dropbox' && uploadFolder &&
+          {!uploaded && dateCapableFolder &&
             <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={organizeByDate} disabled={uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
                 onChange={event => {
                   if (retryFile) void discardMediaUpload(retryFile);
-                  setOrganizeByDate(event.target.checked);
+                  setCloudDayOverride(event.target.checked);
                 }} />
-              تنظيم الرفع داخل هذا المجلد حسب المحطة والسنة والشهر واليوم
+              تنظيم الرفع داخل هذا المجلد حسب المحطة والسنة والشهر واليوم على {selectedStorageDestination?.provider === 'dropbox' ? 'Dropbox' : 'Google Drive'}
             </label>}
           {!uploaded && !destinationId && <MediaUploadDestination value={destination} onChange={setDestination} status={storage}
             disabled={uploadProgress !== null || !!retryFile} share={keepInShare} onShare={setKeepInShare} />}
@@ -962,7 +1020,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <input id="media-file-input" type="file" aria-describedby="media-file-types"
                 accept={ACCEPTED_UPLOAD_TYPES.join(',')}
-                disabled={!storageOptions || uploadProgress !== null || !!retryFile || unavailableDestination}
+                disabled={savingUpload || !storageOptions || uploadProgress !== null || !!retryFile || unavailableDestination}
                 onChange={event => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
@@ -999,6 +1057,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             {uploadError && retryFile && <button type="button" className="min-h-11 px-3 text-sm font-semibold text-slate-700" onClick={() => {
               void discardMediaUpload(retryFile);
               setRetryFile(null);
+              setTransferDay('');
               setCanRelocateUpload(false);
               setUploadError(null);
             }}>إلغاء المحاولة</button>}
@@ -1203,7 +1262,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             </button>
             <button
               type="submit"
-              disabled={savingUpload}
+              disabled={savingUpload || uploadProgress !== null}
               className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-60"
             >
               {savingUpload ? 'جارٍ الحفظ...' : 'تسجيل في الأرشيف'}

@@ -569,7 +569,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     {remote?.webSearchUnavailable && <small role="status" className="basis-full text-amber-900">
       {remote.webSearchUnavailable === 'tariff'
         ? 'بحث الويب متوقف إلى حين إعداد تسعير النموذج.'
-        : 'بحث الويب متوقف إلى حين إعداد حد مالي.'} يمكنك متابعة المحادثة دون بحث.
+        : 'بحث الويب متوقف إلى حين إعداد حد مالي أو السماح بالفوترة وفق المزوّد.'} يمكنك متابعة المحادثة دون بحث.
     </small>}
     {!projectOpen && temporaryAllowed && <label className="aiw-option-check">
       <input type="checkbox" checked={isTemporary} disabled={generation.sending} onChange={event => {

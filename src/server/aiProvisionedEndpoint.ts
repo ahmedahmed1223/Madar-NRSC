@@ -1,7 +1,7 @@
 import { request as requestHttp, type IncomingMessage } from 'node:http';
 import { request as requestHttps } from 'node:https';
 import { isIP } from 'node:net';
-import { CopilotConnectorError, copilotHttpError, copilotTransportError } from './copilotConnectorResult';
+import { CopilotConnectorError, copilotHttpError, copilotResponseError, copilotTransportError } from './copilotConnectorResult';
 import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
 
 const ollamaOrigin = 'http://127.0.0.1:11434';
@@ -68,9 +68,8 @@ export async function postProvisionedAiEndpoint(provider: EndpointProvider, orig
         },
       }, response => {
         receivedHttp = true;
-        if (response.statusCode !== 200) {
-          response.destroy();
-          reject(copilotHttpError(response.statusCode ?? 502));
+        if (response.statusCode !== 200 || (stream && response.headers['content-type']?.startsWith('application/json'))) {
+          void copilotResponseError(response.statusCode ?? 502, response).then(reject, reject);
           return;
         }
         void (stream ? stream.receive(response) : readReply(response)).then(resolve, reject);
@@ -78,6 +77,7 @@ export async function postProvisionedAiEndpoint(provider: EndpointProvider, orig
       outgoing.once('error', reject);
       outgoing.end(body);
     });
+    if (value && typeof value === 'object' && 'error' in value && value.error) throw copilotHttpError(200, value);
     return { value, latencyMs: Math.round(performance.now() - start) };
   } catch (error) {
     throw copilotTransportError(signal.aborted ? signal.reason : error, signal, !receivedHttp);

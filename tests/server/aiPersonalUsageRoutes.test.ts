@@ -628,7 +628,7 @@ it('classifies trustworthy connector signals, preserves uncertain reservations, 
     const last = new Date(Math.max(...facts.map(row => row.at))).toISOString().slice(0, 10);
     const dates = '?from=' + start + '&until=' + new Date(Date.parse(last) + 86_400_000).toISOString().slice(0, 10);
     const classifications = { classified: 8, unclassified: 1, counts: {
-      completed: 0, 'valid-empty': 1, 'rate-limited': 1, 'upstream-timeout': 2,
+      completed: 0, 'valid-empty': 1, 'rate-limited': 1, 'insufficient-credit': 0, 'upstream-timeout': 2,
       'provider-failure': 1, 'provider-invalid': 1, 'delivery-unknown': 2,
     } };
     await editor.get(adminEndpoint + dates).expect(403);

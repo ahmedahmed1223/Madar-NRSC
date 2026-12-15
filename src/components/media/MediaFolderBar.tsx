@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { ArrowUp, ChevronLeft, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Trash2 } from 'lucide-react';
+import { ArrowUp, CalendarDays, ChevronLeft, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Trash2 } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
@@ -251,14 +251,15 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     drop, destinationName, describeSelectionMove: (targetId: string | null) => describeMove(pickable, targetId),
     selectionMoveCount: (targetId: string | null) => movingAssets(pickable, targetId).length,
     folder, path, visible, targets, open, create, rename, removeFolder, mayChangeFolder, validFolderDestinations, moveFolder, movingFolder,
-    canUpload, searchEverywhere, setSearchEverywhere,
+    canUpload, canFileByDate: canUpload && !assignedOnly, folders, searchEverywhere, setSearchEverywhere,
     selecting, toggleSelectionMode, selected, setSelected, toggle, mayMove, moving, move, selectionCount: pickable.length,
     accepts: (asset: MediaAsset) => recursive || ((asset.folderId && byId.has(asset.folderId) ? asset.folderId : null) === (folder?.id ?? null)),
   };
 }
 
-export function MediaFolderBar({ model, clearSearch, selectionBusy }: {
+export function MediaFolderBar({ model, clearSearch, selectionBusy, today }: {
   model: ReturnType<typeof useMediaFolders>; clearSearch: () => void; selectionBusy?: boolean;
+  today?: { path: string; id: string | null; activate: () => void };
 }) {
   const [dialog, setDialog] = useState(false);
   const [destination, setDestination] = useState('');
@@ -302,6 +303,13 @@ export function MediaFolderBar({ model, clearSearch, selectionBusy }: {
           </nav>
         </div>
         <div className="flex flex-wrap gap-2">
+          {today && (today.id || model.canFileByDate) && (
+            <button type="button" className={button} onClick={today.activate}
+              title={today.path} disabled={selectionBusy || model.moving || model.movingFolder}>
+              <CalendarDays className="size-4" aria-hidden="true" />
+              {today.id ? 'مجلد اليوم' : 'رفع إلى مجلد اليوم'}
+            </button>
+          )}
           {model.folder && model.mayChangeFolder(model.folder) && (
             <>
               <button type="button" className={button} onClick={() => void model.rename(model.folder!)}>

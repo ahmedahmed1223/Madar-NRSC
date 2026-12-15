@@ -80,7 +80,7 @@ import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { buildEditorialStyleGuidance } from './aiEditorialGuidance';
-import { CopilotConnectorError } from './copilotConnectorResult';
+import { CopilotConnectorError, copilotProviderNotice } from './copilotConnectorResult';
 import type { CopilotWorkspace } from '../shared/aiReview';
 import type { AiServiceFeatureStatus, AiServiceTextRoute } from '../shared/aiServicePreferences';
 import { dispatchVaultCopilot, getCopilotVaultPin, hasAiVaultSelection, lockUnmanagedCopilotCredential, matchesCopilotVaultPin } from './aiCredentialVault';
@@ -1730,7 +1730,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
             break;
           } catch (fbErr) {
             lastFallbackError = fbErr;
-            if (fbErr instanceof HttpError) throw fbErr;
+            if (fbErr instanceof HttpError || (fbErr instanceof CopilotConnectorError &&
+                !RETRYABLE_COPILOT_FAILURES.has(fbErr.classification))) throw fbErr;
           }
         }
         if (!fallbackSuccess) throw lastFallbackError ?? primaryErr;
@@ -1757,6 +1758,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       }
       if (err instanceof Error && err.message === 'AI_NOT_CONFIGURED') {
         throw new HttpError(503, 'خدمة الذكاء الاصطناعي المحددة غير مفعّلة على الخادم', 'AI_NOT_CONFIGURED');
+      }
+      const notice = copilotProviderNotice(err);
+      if (notice && err instanceof CopilotConnectorError) {
+        throw new HttpError(502, notice, err.classification === 'insufficient-credit'
+          ? 'AI_PROVIDER_INSUFFICIENT_CREDIT' : 'AI_PROVIDER_RATE_LIMITED');
       }
       const badResponse = err instanceof Error && err.message === 'AI_BAD_RESPONSE';
       logger.error('AI copilot request failed', {

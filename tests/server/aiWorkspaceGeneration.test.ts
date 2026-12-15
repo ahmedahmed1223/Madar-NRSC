@@ -17,7 +17,7 @@ import { aiWorkspaceProjectMemoryRouter } from '../../src/server/aiWorkspace/pro
 import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
 import type { LocalChatEvent } from '../../src/server/aiWorkspace/localChat';
 import { parseAiTextTariffs } from '../../src/server/aiUsagePricing';
-import { createTestServer, DEMO_PASSWORD } from '../helpers';
+import { createTestServer, DEMO_PASSWORD, loginAgent } from '../helpers';
 
 const base = '/api/v1/ai-workspace';
 const headers = { 'X-NRCS-Client': 'web' };
@@ -465,6 +465,47 @@ async function runScenario(server: Fixture) {
   expect(chatStarts).toBe(startsBeforeBudget);
   expect(fakeTransport).toHaveBeenCalledTimes(adapterCreations);
   expect(captured.every(item => item.model === model)).toBe(true);
+
+  // A monthly notification target alone never authorizes a search. Exercise the real
+  // admin setting, a stale review, a missing price and an enforced zero-dollar budget.
+  server.config.aiUsage.dailyRequests = 100;
+  server.config.aiUsageTextTariffs = [];
+  configureRemote(false, [route.model]);
+  const service = '/api/v1/admin/ai/service-settings';
+  const administrator = await loginAgent(server.app, 'admin@akhbar.tv');
+  let preferences = (await administrator.get(service).expect(200)).body.data;
+  const savePolicy = async (providerManagedWebSearch: boolean, hard = false, requireKnownAttemptCost = false, meteringEnabled = true) => {
+    const values = { ...preferences.values, meteringEnabled, reportsEnabled: false, requireKnownAttemptCost,
+      monetaryBudgets: hard ? { USD: { monthly: '0' } } : {},
+      finOps: { ...preferences.values.finOps, monthlyEstimateUsd: '10', providerManagedWebSearch },
+    };
+    const result = await administrator.put(service).set(headers).send({ expectedVersion: preferences.version, values });
+    expect(result.status).toBe(meteringEnabled ? 200 : 400);
+    if (meteringEnabled) preferences = result.body.data;
+  };
+  const available = async () => (await owner.get(base + '/generation')).body.data.remoteRoutes[0];
+  await savePolicy(true, false, false, false);
+  await savePolicy(false);
+  expect(await available()).toMatchObject({ webSearchUnavailable: 'budget' });
+  await savePolicy(true);
+  expect(await available()).toEqual({ ...route, webSearch: true, providerBilling: true });
+  const staleReview = await nextSearch();
+  await savePolicy(false);
+  expect((await owner.post(chat + '/generate').send(staleReview)).status).toBe(409);
+  await savePolicy(true, true);
+  expect(await available()).toMatchObject({ webSearchUnavailable: 'tariff' });
+  expect((await owner.post(chat + '/generate').send(await nextSearch())).status).toBe(503);
+  await savePolicy(true, false, true);
+  expect((await owner.post(chat + '/generate').send(await nextSearch())).status).toBe(503);
+  expect(remoteCalls).toHaveLength(3);
+  await savePolicy(true);
+  const before = preferences.finOps.monthlyEstimate.unknown;
+  const providerRequest = await nextSearch();
+  const approved = await owner.post(chat + '/generate').send(providerRequest);
+  expect(parseEvents(approved).at(-1)).toMatchObject({ type: 'complete', webResult: source });
+  expect(parseEvents(await owner.post(chat + '/generate').send(providerRequest)).at(-1)?.type).toBe('complete');
+  expect(remoteCalls).toHaveLength(4);
+  expect((await administrator.get(service)).body.data.finOps.monthlyEstimate).toMatchObject({ target: '10', unknown: before + 1 });
 }
 
 it('uses only the independently approved instruction at the editorial model boundary after rejection, publication and restore', async () => {

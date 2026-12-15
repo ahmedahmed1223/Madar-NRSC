@@ -68,6 +68,10 @@ it('connects only to the allowlisted custom host with TLS and blocks redirects a
   wire.https.mockClear().mockImplementation(captureRequest(response(307, {})));
   await expect(runCopilot(config, { mode: 'IDEAS', provider: 'custom' })).rejects.toThrow('AI_UPSTREAM_ERROR');
   expect(wire.https).toHaveBeenCalledOnce();
+
+  wire.https.mockClear().mockImplementation(captureRequest(response(429, { error: { code: 'insufficient_quota' } })));
+  await expect(runCopilot(config, { mode: 'IDEAS', provider: 'custom' })).rejects.toMatchObject({ classification: 'insufficient-credit' });
+  expect(wire.https).toHaveBeenCalledOnce();
 });
 
 it('requires an explicit provisioned provider choice and preserves the secure origin on the production route', async () => {

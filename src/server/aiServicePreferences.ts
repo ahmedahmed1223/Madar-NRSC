@@ -92,6 +92,7 @@ export function effectiveAiServiceConfig(db: PreferenceStore & Pick<NewsroomData
     deepSeekConnectionCheckEnabled: value.checks.deepseek,
     aiPersonalUsageSummaryEnabled: value.meteringEnabled,
     aiAdminUsageReportEnabled: reportsEnabled(value),
+    aiProviderManagedWebSearch: value.finOps.providerManagedWebSearch === true,
     aiUsage: {
       ...base.aiUsage, monetaryBudgets: value.monetaryBudgets, dailyRequests: value.dailyRequests, roleLimits: value.roleLimits,
       scopedRequestLimits: value.scopedRequestLimits, requireKnownAttemptCost: value.requireKnownAttemptCost,
@@ -157,7 +158,9 @@ export function aiServicePreferencesRouter(db: NewsroomDatabase, base: AppConfig
         if (version(actor, current.revision) !== input.data.expectedVersion) return { kind: 'changed' as const };
         db.setMeta(preferenceKey, JSON.stringify({ revision: randomUUID(), values: input.data.values }));
         recordAuditEntry(db, actor.user, 'AI_SERVICE_SETTINGS_UPDATED', 'settings', preferenceKey, 'INFO',
-          'تحديث إعدادات تشغيل المساعد والمزوّدين والحصص، دون تخزين مفاتيح في الإعدادات.', req.ip);
+          'تحديث إعدادات تشغيل المساعد والمزوّدين والحصص. هدف التنبيه الشهري بالدولار ' +
+          (input.data.values.finOps.monthlyEstimateUsd ?? 'غير محدد') + '، بحث الويب وفق حدود المزوّد ' +
+          (input.data.values.finOps.providerManagedWebSearch ? 'مسموح' : 'معطّل') + '.', req.ip);
         return { kind: 'saved' as const, data: response(actor, readAiServicePreferences(db, base)) };
       });
       if (result.kind === 'forbidden') return failure(res, 403, 'FORBIDDEN', 'تغيّرت صلاحية إدارة الخدمة.');

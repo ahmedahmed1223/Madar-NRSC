@@ -11,7 +11,7 @@ import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, withAiAttemptSet
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { recordAuditEntry } from './businessAudit';
 import type { AppConfig } from './config';
-import { CopilotConnectorError, copilotHttpError } from './copilotConnectorResult';
+import { CopilotConnectorError, copilotProviderNotice, copilotResponseError } from './copilotConnectorResult';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -138,7 +138,7 @@ async function transcribeOpenAi(
     headers: { Authorization: `Bearer ${secret}` },
     body: form,
   });
-  if (!response.ok) throw copilotHttpError(response.status);
+  if (!response.ok) throw await copilotResponseError(response.status, response.body);
   const data = await response.json() as { text?: unknown };
   const text = typeof data.text === 'string' ? data.text.trim().slice(0, MAX_TRANSCRIPT_CHARS) : '';
   if (!text) throw new CopilotConnectorError('provider-invalid');
@@ -173,7 +173,7 @@ async function transcribeGemini(
       }),
     },
   );
-  if (!response.ok) throw copilotHttpError(response.status);
+  if (!response.ok) throw await copilotResponseError(response.status, response.body);
   const data = await response.json() as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
   };
@@ -374,7 +374,7 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
         });
       } catch (err) {
         if (err instanceof CopilotConnectorError) {
-          next(new BusinessWriteError(502, 'تعذّر التفريغ الصوتي عبر المزوّد. حاول مجددًا.', 'AI_VOICE_PROVIDER_ERROR'));
+          next(new BusinessWriteError(502, copilotProviderNotice(err) ?? 'تعذّر التفريغ الصوتي عبر المزوّد. حاول مجددًا.', 'AI_VOICE_PROVIDER_ERROR'));
           return;
         }
         next(err);

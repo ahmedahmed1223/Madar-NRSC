@@ -13,7 +13,7 @@ import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, withAiAttemptSet
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { recordAuditEntry } from './businessAudit';
 import { AI_PROVIDERS, aiAdapterHasDestination, hasAiEnvironmentConnection, type AiProvider, type AppConfig } from './config';
-import { CopilotConnectorError } from './copilotConnectorResult';
+import { CopilotConnectorError, copilotProviderNotice } from './copilotConnectorResult';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -400,7 +400,7 @@ export function aiQualityAnalyticsRouter(db: NewsroomDatabase, baseConfig: AppCo
       });
     } catch (err) {
       if (err instanceof CopilotConnectorError) {
-        next(new BusinessWriteError(502, 'تعذّر إكمال المقارنة من أحد المزوّدين. حاول مجددًا.'));
+        next(new BusinessWriteError(502, copilotProviderNotice(err) ?? 'تعذّر إكمال المقارنة من أحد المزوّدين. حاول مجددًا.'));
         return;
       }
       next(err);

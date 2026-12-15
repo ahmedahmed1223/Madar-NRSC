@@ -871,6 +871,33 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
     expect(cloud.driveWrites.filter(write => write.parent === secondParent && write.name.endsWith('.mp4'))).toHaveLength(2);
     expect(cloud.driveWrites.filter(write => write.parent === secondParent).every(write => write.authorization === 'Bearer native-drive-second')).toBe(true);
 
+    // The same explicit library folder is either the final location or the base
+    // of the current station's day. Re-selecting that day must never nest it.
+    cloud.drive.set('native-project', { name: 'التقارير', parents: ['native-folder-b'], folder: true });
+    const inFolder = (folder: string, organizeByDate: boolean) => admin.post(uploads).set(H).send({
+      ...catalogPlan, registerInLibrary: true, destination: { id: secondDestination, folder, organizeByDate },
+    });
+    const sendTo = async (folder: string, organizeByDate: boolean, expected: string) => {
+      const item = (await inFolder(folder, organizeByDate).expect(201)).body.data;
+      await chunk(item.id, H);
+      const saved = await finish(item.id, H);
+      expect(saved.body.data.storageLocation.path).toBe(`${expected}/${item.id}-second-native.mp4`);
+      expect(cloud.driveWrites.at(-1)).toMatchObject({
+        authorization: 'Bearer native-drive-second', parent: under('native-folder-b', expected),
+      });
+    };
+    const today = `التقارير/main/${datePath}`;
+    await sendTo('التقارير', false, 'التقارير');
+    await sendTo('التقارير', true, today);
+    await sendTo(today, true, today);
+    clock.mockReturnValue(midnight + 30_000);
+    const unchanged = cloud.driveWrites.length;
+    const refused = await inFolder(today, true).expect(409);
+    expect(refused.body.code).toBe('UPLOAD_FOLDER_INVALID');
+    expect(cloud.driveWrites).toHaveLength(unchanged);
+    await sendTo(today, false, today);
+    clock.mockReturnValue(startTime);
+
     const previousFolderCount = cloud.driveWrites.length;
     const rejected = (await admin.post(uploads).set(H).send({ ...catalogPlan, destination: { id: repairTarget, folder: '' } }).expect(201)).body.data;
     await chunk(rejected.id, H);

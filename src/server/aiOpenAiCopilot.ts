@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import type { CopilotMode } from './ai';
-import { CopilotConnectorError, copilotHttpError, copilotTransportError } from './copilotConnectorResult';
+import { CopilotConnectorError, copilotHttpError, copilotResponseError, copilotTransportError } from './copilotConnectorResult';
 import { copilotMeasurement, measureCopilotResponse, type CopilotMeasurement } from './copilotMeasurement';
 
 const baseURL = 'https://api.openai.com/v1';
@@ -95,10 +95,7 @@ export async function generateOpenAiCopilot(options: {
                 cache: 'no-store',
               });
               receivedHeaders = true;
-              if (!response.ok) {
-                await response.body?.cancel().catch(() => undefined);
-                throw copilotHttpError(response.status);
-              }
+              if (!response.ok) throw await copilotResponseError(response.status, response.body);
               return response.text();
             });
             const payload = observed.value;
@@ -113,12 +110,11 @@ export async function generateOpenAiCopilot(options: {
           }
         });
         if (typeof body !== 'string') throw new Error('AI_UPSTREAM_ERROR');
-        if (options.observe) {
-          let decoded: { usage?: unknown } | null;
-          try { decoded = JSON.parse(body); }
-          catch { throw new CopilotConnectorError('provider-invalid'); }
-          options.observe(copilotMeasurement('openai', decoded?.usage, latencyMs));
-        }
+        let decoded: { usage?: unknown; error?: unknown } | null;
+        try { decoded = JSON.parse(body); }
+        catch { throw new CopilotConnectorError('provider-invalid'); }
+        if (decoded?.error) throw copilotHttpError(200, decoded);
+        options.observe?.(copilotMeasurement('openai', decoded?.usage, latencyMs));
         return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       } catch (error) {
         launchFailure = error;

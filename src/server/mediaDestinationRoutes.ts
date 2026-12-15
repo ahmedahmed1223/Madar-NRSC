@@ -38,10 +38,18 @@ export function destinationDownloadUrl(id: string, folder: string, name: string)
   return root + '/' + encodeURIComponent(id) + '/download?' + new URLSearchParams({ folder, name });
 }
 
-function automaticUploadFolder(db: NewsroomDatabase, req: Request, d: MediaDestination, parent: string) {
+function automaticUploadFolder(db: NewsroomDatabase, req: Request, d: MediaDestination, parent: string, explicitDate = false) {
   const stationId = resolveDestinationUploadStation(db, req.auth!, d);
   if (!stationId) throw new UploadError(403, 'لا توجد محطة متاحة للرفع إلى هذه الوجهة.');
-  return { day: cloudUploadDayFolder(db, [d.root, parent].filter(Boolean).join('/'), stationId), stationId };
+  const base = [d.root, parent].filter(Boolean).join('/');
+  const day = cloudUploadDayFolder(db, base, stationId);
+  // A selected folder can already be a day created by an earlier upload.
+  // Never silently reroute an explicit selection to a sibling or nest days.
+  const selectedDay = explicitDate && base.match(/(?:^|\/)(\d{4}\/(?:0[1-9]|1[0-2])\/(?:0[1-9]|[12]\d|3[01]))$/)?.[1];
+  if (selectedDay && !day.endsWith(selectedDay)) {
+    throw new UploadError(409, 'المجلد المختار ليوم آخر. اختر المجلد الأب أو ألغِ التنظيم بالتاريخ.', 'UPLOAD_FOLDER_INVALID');
+  }
+  return { day: selectedDay ? '' : day, stationId };
 }
 
 export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
@@ -67,12 +75,13 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       if (choice.binding !== undefined && choice.binding !== binding) throw new UploadError(409, 'تغيّرت وجهة التخزين بعد اختيارها. راجع إعدادها قبل الرفع.');
       const requestedFolder = destinationPath(choice?.folder);
       const libraryUpload = req.body.clientUploadId || req.body.registerInLibrary === true || req.body.registerInLibrary === 'catalog';
-      const datedSubfolder = !req.body.clientUploadId && d.provider === 'dropbox' && choice.organizeByDate === true;
+      const datedSubfolder = !req.body.clientUploadId && usesDatedDestinationFolder(d.provider, '') && choice.organizeByDate === true;
       if (!libraryUpload || (!datedSubfolder && !usesDatedDestinationFolder(d.provider, requestedFolder))) return { id: d.id, folder: requestedFolder, binding };
       // Preserve the selected base in the upload stage. A later settings change must
       // affect only new transfers and must not change the binding of existing files.
       const uploadBase = requestedFolder || d.uploadBase || '';
-      const { day, stationId } = automaticUploadFolder(db, req, d, uploadBase);
+      const { day, stationId } = automaticUploadFolder(db, req, d, uploadBase, datedSubfolder);
+      if (!day) return { id: d.id, binding, folder: uploadBase, stationId };
       const folder = destinationPath([uploadBase, day].filter(Boolean).join('/'));
       return { id: d.id, binding, requestedFolder, folder, stationId, ...(uploadBase && { uploadBase }) };
     },
@@ -416,7 +425,8 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     if (d.provider !== 'dropbox' || !d.remote.startsWith(nativeStoragePrefix)) throw new UploadError(400, 'اختر حساب Dropbox مرتبطًا من مدار.');
     const folder = destinationPath(req.body?.folder ?? '');
     const parent = folder || d.uploadBase || '';
-    const day = !folder || req.body?.organizeByDate === true ? automaticUploadFolder(db, req, d, parent).day : '';
+    const explicitDate = req.body?.organizeByDate === true;
+    const day = !folder || explicitDate ? automaticUploadFolder(db, req, d, parent, explicitDate).day : '';
     res.json({ data: await inspectDropboxWrite(db, d.remote, [d.root, parent].filter(Boolean).join('/'), day) });
   });
   router.get('/:id/activity', requirePermission('system.settings'), (req, res) => {

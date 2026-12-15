@@ -12,13 +12,13 @@ import { openAiWebSearchCeiling } from '../aiWebSearchPricing';
 import { effectiveAiServiceConfig } from '../aiServicePreferences';
 import { requireAuth } from '../auth';
 import type { AppConfig } from '../config';
-import { CopilotConnectorError } from '../copilotConnectorResult';
+import { CopilotConnectorError, copilotProviderNotice } from '../copilotConnectorResult';
 import type { NewsroomDatabase } from '../db';
 import { resolveWorkspaceEvidence } from '../studioEvidenceRouter';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { resolveActiveRecordContext } from './activeRecordContext';
 import { hydrateAgentToolContext } from './agentTools';
-import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, withAiAttemptSettlement } from './attemptGateway';
+import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, providerManagedWebSearch, withAiAttemptSettlement } from './attemptGateway';
 import { createLocalChatAdapter } from './localChat';
 import { readWorkspaceProjectMemory } from './projectMemory';
 import { permittedWorkspaceAgents, workspaceAgentFor } from './localAgents';
@@ -71,6 +71,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const routes = service.generationEnabled
         ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(({ route }) => {
           if (projectId || route.provider !== 'openai' || !policy.remote?.webSearchModels?.includes(route.model)) return route;
+          if (providerManagedWebSearch(service.config)) return { ...route, webSearch: true, providerBilling: true };
           const { aiUsage, aiUsageTextTariffs } = service.config;
           if (!hasAiMonetaryBudgets({ USD: aiUsage.monetaryBudgets.USD })) return { ...route, webSearchUnavailable: 'budget' };
           const now = Date.now();
@@ -201,7 +202,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5),
         activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom, ...(webSearch ? ['web-search-v1'] : [])];
       const review = disclosure && disclosureReview(context, binding, disclosure.includeInstructions, disclosure.includeHistory);
-      if (reviewOnly && review) return { kind: 'review' as const, review: webSearch ? { ...review, webSearch } : review };
+      if (reviewOnly && review) return { kind: 'review' as const, review: webSearch
+        ? { ...review, webSearch, ...(providerManagedWebSearch(runtime.service.config) && { providerBilling: true }) }
+        : review };
       if (review && review.confirmation !== disclosure?.confirmation) throw new BusinessWriteError(409, 'تغيّر محتوى الإرسال. راجع النص مجددًا.');
       const identity = {
         actorId: actor.user.id, stationId: actor.user.stationId ?? null, departmentId: actor.user.departmentId ?? null,
@@ -325,7 +328,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
             await dispatchChat(db, config, start.connection.route, start.connection.pin, start.role, beforeChat,
               start.attempt.canDispatchMonetary, secret => {
                 recordAuditEntry(db, start.contextOptions.actor.user, 'AI_WORKSPACE_DISCLOSURE', 'aiWorkspace', start.turn.id,
-                  'INFO', [provider, model, webSearch ? 'web-search-auto' : '', disclosure?.includeInstructions ? 'context' : '', disclosure?.includeHistory ? 'history' : ''].filter(Boolean).join(' · '), req.ip);
+                  'INFO', [provider, model, webSearch ? 'web-search-auto' : '', webSearch && providerManagedWebSearch(config) ? 'provider-billing' : '',
+                    disclosure?.includeInstructions ? 'context' : '', disclosure?.includeHistory ? 'history' : ''].filter(Boolean).join(' · '), req.ip);
                 return (options.remoteTransport ?? streamWorkspaceProvider)({
                   model, provider, messages, customOrigin: config.custom.origin, signal: controller.signal,
                   ...(webSearch && { webSearch, onWebResult: (result: WorkspaceWebResult) => {
@@ -377,7 +381,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       try { start.journal?.write(start.turn.id, output, 'interrupted', instructions); }
       catch { /* The durable checkpoint, if one exists, remains available to the owner. */ }
       emit(res, { type: 'interrupted', message: error instanceof BusinessWriteError
-        ? error.message : 'تعذّر إكمال الرد من النموذج. يمكنك مراجعة المحاولة وإعادة الإرسال.' });
+        ? error.message : copilotProviderNotice(error) ?? 'تعذّر إكمال الرد من النموذج. يمكنك مراجعة المحاولة وإعادة الإرسال.' });
     } finally {
       res.off('close', stop);
       if (!res.writableEnded) res.end();

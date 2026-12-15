@@ -15,6 +15,34 @@ const deepSeekResponse = () => Response.json({
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('stops configured fallback at the first insufficient balance, including on a secondary provider', async () => {
+  const server = await createTestServer({
+    OPENAI_API_KEY: 'fixture-openai', ANTHROPIC_API_KEY: 'fixture-anthropic', DEEPSEEK_API_KEY: 'fixture-deepseek',
+  });
+  const headers = { 'X-NRCS-Client': 'web' };
+  const path = '/api/v1/admin/ai/service-settings';
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const original = (await admin.get(path).expect(200)).body.data;
+    await admin.put(path).set(headers).send({ expectedVersion: original.version, values: {
+      ...original.values, defaultProvider: 'openai', fallbackProviders: ['anthropic', 'deepseek'],
+    } }).expect(200);
+    const fetch = vi.fn(async () => deepSeekResponse())
+      .mockResolvedValueOnce(Response.json({ error: { type: 'insufficient_quota', message: 'private' } }, { status: 429 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(Response.json({ error: { message: 'Your credit balance is too low. private' } }, { status: 400 }));
+    vi.stubGlobal('fetch', fetch);
+    for (const calls of [1, 3]) {
+      const result = await producer.post('/api/v1/ai/copilot').set(headers)
+        .send({ mode: 'IDEAS', content: 'موضوع تجريبي' }).expect(502);
+      expect(result.body).toMatchObject({ code: 'AI_PROVIDER_INSUFFICIENT_CREDIT', error: expect.stringContaining('رصيد') });
+      expect(result.text).not.toContain('private');
+      expect(fetch).toHaveBeenCalledTimes(calls);
+    }
+  } finally { server.close(); }
+});
+
 it.each([
   ['anthropic', 'ANTHROPIC_API_KEY', 'https://api.anthropic.com/v1/messages', 'claude-sonnet-5', 'x-api-key', 'synthetic-fixture', anthropicResponse, { input: 3, output: 5 }],
   ['deepseek', 'DEEPSEEK_API_KEY', 'https://api.deepseek.com/chat/completions', 'deepseek-flash', 'Authorization', 'Bearer synthetic-fixture', deepSeekResponse, { input: 2, output: 9, total: 11 }],

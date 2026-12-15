@@ -1,7 +1,7 @@
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { copilotOutputSchemas, generateOpenAiCopilot } from './aiOpenAiCopilot';
-import { CopilotConnectorError, copilotHttpError, copilotTransportError } from './copilotConnectorResult';
+import { CopilotConnectorError, copilotHttpError, copilotResponseError, copilotTransportError } from './copilotConnectorResult';
 import { copilotMeasurement, measureCopilotResponse, type CopilotMeasurement } from './copilotMeasurement';
 import { AI_HOSTED_PROVIDERS, AI_PROVIDERS, aiAdapterHasDestination, hasAiEnvironmentConnection,
   managedGeminiModelId, type AiProvider, type AppConfig } from './config';
@@ -170,11 +170,10 @@ async function fetchProvider(endpoint: string, authHeaders: Record<string, strin
         signal: deadline,
       });
       receivedHeaders = true;
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
-        throw copilotHttpError(response.status);
-      }
-      return readProviderJson(response.body);
+      if (!response.ok) throw await copilotResponseError(response.status, response.body);
+      const reply = await readProviderJson(response.body);
+      if (reply?.error) throw copilotHttpError(200, reply);
+      return reply;
     });
   } catch (error) {
     throw copilotTransportError(error, deadline, !receivedHeaders);
@@ -229,7 +228,7 @@ async function generateText(provider: Exclude<AiProvider, 'openai'>, apiKey: str
         return response.text;
       } catch (error) {
         if (error instanceof ApiError && Number.isInteger(error.status) && error.status >= 400 && error.status <= 599) {
-          throw copilotHttpError(error.status);
+          throw copilotHttpError(error.status, error.message);
         }
         throw copilotTransportError(error, deadline, false);
       }

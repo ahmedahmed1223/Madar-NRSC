@@ -31,7 +31,7 @@ export const MEDIA_FILE_URL_PREFIX = '/api/v1/media/files/';
 export { drainRequestBody, sendErrorAfterDrain } from './requestBody';
 
 export class UploadError extends Error {
-  constructor(public status: number, message: string, public code?: 'STORAGE_FOLDER_WRITE_DENIED' | 'STORAGE_FOLDER_PREPARE_FAILED') {
+  constructor(public status: number, message: string, public code?: 'STORAGE_FOLDER_WRITE_DENIED' | 'STORAGE_FOLDER_PREPARE_FAILED' | 'UPLOAD_FOLDER_INVALID') {
     super(message);
   }
 }

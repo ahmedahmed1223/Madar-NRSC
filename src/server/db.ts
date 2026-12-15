@@ -5,6 +5,7 @@ import type { ChatSearchCursor } from '../shared/chatSearch';
 import type { Operations } from './postgres/businessOperations';
 import { BusinessWriteError, type PostgresWork, type PostgresWriterLease } from './postgres/businessCommands';
 import { aiUsageRequestScope, canonicalAiUsageAttempt, type AiUsageAttempt } from './aiUsageRollup';
+import { parseAiMoney } from './aiUsageMoney';
 import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
@@ -518,6 +519,39 @@ export class NewsroomDatabase {
        WHERE r.scope = ?
        LIMIT ?
     `).all(scope, limit) as { request_id: string; attempt_id: string; fact: string | null }[];
+  }
+
+  /** Organization-wide aggregate for the settings administrator. Never return individual usage or identity data. */
+  readAiUsageUsdTotals(from: number, now: number) {
+    const limit = 20_000;
+    // Use the retention index for both states. Large months report a partial sum.
+    const rows = this.db.prepare(`
+      SELECT attempt_id, request_id, occurred_at, state, CASE WHEN length(fact) <= 2048 THEN fact END AS fact
+        FROM ai_usage_attempt_facts
+       WHERE state IN ('reserved', 'settled') AND occurred_at BETWEEN ? AND ?
+       ORDER BY state DESC, occurred_at DESC, attempt_id DESC LIMIT ?
+    `).all(from, now, limit + 1) as {
+      attempt_id: string; request_id: string; occurred_at: number | string; state: string; fact: string | null;
+    }[];
+    let incomplete = rows.length > limit || !!this.db.prepare(`SELECT 1 FROM ai_usage_attempt_facts
+      WHERE state IN ('reserved', 'settled') AND occurred_at IS NULL LIMIT 1`).get();
+    if (rows.length > limit) rows.pop();
+    let known = 0n;
+    let unknown = 0;
+    for (const row of rows) {
+      let attempt: AiUsageAttempt | null = null;
+      try {
+        const raw = row.fact && JSON.parse(row.fact);
+        if (raw) attempt = canonicalAiUsageAttempt(raw);
+      } catch { /* A damaged fact leaves the total incomplete. */ }
+      if (!attempt || attempt.attemptId !== row.attempt_id || attempt.requestId !== row.request_id ||
+          attempt.at !== Number(row.occurred_at) || (row.state === 'reserved' && attempt.cost.kind !== 'unknown')) {
+        incomplete = true;
+        unknown++;
+      } else if (attempt.cost.kind === 'unknown' || attempt.cost.currency !== 'USD') unknown++;
+      else known += parseAiMoney(attempt.cost.amount)!;
+    }
+    return { known, unknown, incomplete };
   }
 
   /** Oldest day still guaranteed complete in reports; null means retention has not pruned anything. */

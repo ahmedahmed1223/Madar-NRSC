@@ -320,6 +320,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     aiAdminUsageReportEnabled: c.AI_ADMIN_USAGE_REPORT_ENABLED && c.AI_PERSONAL_USAGE_SUMMARY_ENABLED,
     aiUsageRetentionDays: c.AI_USAGE_RETENTION_DAYS,
     aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
+    aiProviderManagedWebSearch: false,
     aiUsage: {
       monetaryBudgets: {} as AiServicePreferences['monetaryBudgets'],
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
