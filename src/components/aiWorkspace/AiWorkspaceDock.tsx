@@ -22,7 +22,9 @@ import { notify } from "../../services/notify";
 import { QuickSuggestions } from "./QuickSuggestions";
 import { NextStep } from "./NextStep";
 import { ClaimReview } from "./ClaimReview";
+import { AiFormattedAnswer } from "./AiFormattedAnswer";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
+import { workspaceWebResultSchema, type WorkspaceWebResult } from "../../shared/aiWorkspaceGeneration";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
 import { WorkspaceTemplates } from "./WorkspaceTemplates";
@@ -50,6 +52,36 @@ export interface AiWorkspaceMessage {
 	interrupted?: boolean;
 	model?: string;
 	instructions?: string[];
+	webResult?: WorkspaceWebResult;
+}
+
+function Answer({ text, result, formatted }: { text: string; result?: WorkspaceWebResult; formatted: boolean }) {
+	const content = formatted ? <AiFormattedAnswer text={text} /> : <p><bdi dir="auto">{text}</bdi></p>;
+	if (!result) return content;
+	// Revalidate stored replies too. Neither prose nor Markdown creates a link.
+	const checked = workspaceWebResultSchema.safeParse(result);
+	const citations = checked.success ? checked.data.citations
+		.filter(item => item.end <= text.length && !/[\uDC00-\uDFFF]/.test(text.charAt(item.end)))
+		.sort((a, b) => a.end - b.end) : [];
+	let offset = 0;
+	const parts = citations.map(({ title, url, end }, index) => {
+		const excerpt = text.slice(offset, end);
+		offset = end;
+		const host = new URL(url).hostname;
+		return <React.Fragment key={index}>{excerpt}<a
+			className="mx-1 inline-block max-w-full rounded border border-blue-300 bg-blue-50 px-1.5 text-xs font-semibold leading-6 text-blue-900 underline"
+			href={url} target="_blank" rel="noreferrer noopener" title={title}
+			aria-label={`المصدر ${index + 1}، ${title}، ${host}`}>
+			<bdi dir="ltr">{index + 1} · {host}</bdi>
+		</a></React.Fragment>;
+	});
+	return <>
+		{citations.length > 0 ? <p><bdi dir="auto">{parts}{text.slice(offset)}</bdi></p> : content}
+		{!citations.length && <small className="block text-slate-700">
+			{!checked.success ? "تعذّر التحقق من مصادر الويب." : checked.data.searched
+				? "استُخدم بحث الويب دون روابط مصادر قابلة للعرض." : "لم يستخدم النموذج بحث الويب لهذا الرد."}
+		</small>}
+	</>;
 }
 export function isForkableAiMessage(
 	message: AiWorkspaceMessage,
@@ -93,6 +125,8 @@ export interface AiWorkspaceDockProps {
 	generationNotice?: string;
 	modelHint?: React.ReactNode;
 	temporary?: boolean;
+	allowRegeneration?: boolean;
+	formattedAnswers?: boolean;
 	onDraftChange?: (draft: string) => void;
 	onDirtyChange?: (dirty: boolean) => void;
 	onSend?: (draft: string, regenerateFrom?: string) => void | Promise<boolean>;
@@ -172,6 +206,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		generationNotice,
 		modelHint,
 		temporary = false,
+		allowRegeneration = true,
+		formattedAnswers = true,
 		onDraftChange,
 		onDirtyChange,
 		onSend,
@@ -213,6 +249,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 	const [isMobileViewport, setIsMobileViewport] = useState(false);
 	const [ephemeralDraft, setEphemeralDraft] = useState("");
+	useEffect(() => {
+		if (!temporary) setEphemeralDraft("");
+	}, [temporary]);
 	const [copyAnnouncement, setCopyAnnouncement] = useState("");
 	const [voiceOpen, setVoiceOpen] = useState(false);
 	const launcherRef = useRef<HTMLButtonElement>(null);
@@ -237,6 +276,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const [pendingFork, setPendingFork] = useState<AiWorkspaceMessage | null>(
 		null,
 	);
+	const canFork = !!onForkMessage;
+	useEffect(() => {
+		if (!canFork) setPendingFork(null);
+	}, [canFork]);
 	const selected =
 		list.threads.find((thread) => thread.id === selectedThreadId) ?? null;
 	const title = selected?.title ?? "محادثة جديدة";
@@ -249,7 +292,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const changeComposerDraft = (text: string) => {
 		if (temporary) setEphemeralDraft(text);
 		else list.setDraft(text);
-		onDraftChange?.(text);
+		if (!temporary) onDraftChange?.(text);
 	};
 	const workspaceTitle = projectTitle || (freeMode && area === "chat" ? "محادثة حرّة" : activeAreaTitle);
 	const pendingPrompt = useRef<{ id: string; text: string } | null>(null);
@@ -1020,9 +1063,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 													<summary><bdi>{message.model}</bdi>{message.interrupted && " · رد غير مكتمل"}</summary>
 													{message.instructions?.join("، ") || "لا توجد تفاصيل إضافية"}
 												</details>}
-												<p>
-													<bdi dir="auto">{message.text}</bdi>
-											</p>
+											{message.role === "assistant"
+												? <Answer text={message.text} result={message.webResult} formatted={formattedAnswers && !message.streaming && !message.interrupted} />
+												: <p><bdi dir="auto">{message.text}</bdi></p>}
 											{message.role === "assistant" && !message.streaming && !message.interrupted && orderedMessages[index - 1]?.role === "user" && (
                           <ClaimReview request={orderedMessages[index - 1].text} response={message.text} />
                         )}
@@ -1064,7 +1107,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 																<Copy size={16} />
 																<span className="aiw-sr-only">نسخ الرد</span>
 															</button>
-															{onSend && !temporary && index > 0 && isForkableAiMessage(orderedMessages[index - 1]) && (
+															{allowRegeneration && onSend && !temporary && index > 0 && isForkableAiMessage(orderedMessages[index - 1]) && (
 																<button type="button" title="إعادة التوليد بالنموذج المختار" aria-label="إعادة التوليد بالنموذج المختار"
 																	disabled={!canDraft || sending || !!message.streaming}
 																	onClick={() => {
@@ -1167,6 +1210,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
 							<textarea
+								key={temporary ? "temporary" : "saved"}
 								id="aiw-draft"
 								value={composerDraft}
 								onChange={(event) => changeComposerDraft(event.target.value)}
@@ -1258,7 +1302,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</button>
 								</div>
 							)}
-							{pendingFork && (
+							{pendingFork && onForkMessage && (
 								<div className="aiw-unsaved" role="alert">
 									<span>
 										لديك مسودة غير محفوظة. احفظها أو تجاهلها قبل إنشاء فرع من

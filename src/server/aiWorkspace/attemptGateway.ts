@@ -33,12 +33,15 @@ type AdmissionOptions = Omit<NonNullable<Parameters<ReturnType<typeof createAiBu
   'recordAdmission' | 'reserveMonetary'>;
 
 /** A shared admission and accounting path for editor actions and the general assistant. */
-export function prepareAiAttemptRuntime(db: NewsroomDatabase, config: AppConfig, identity: Parameters<typeof prepareCopilotAccounting>[1]) {
-  const requiresCostBound = config.aiUsage.requireKnownAttemptCost || hasAiMonetaryBudgets(config.aiUsage.monetaryBudgets);
+export function prepareAiAttemptRuntime(db: NewsroomDatabase, config: AppConfig,
+  identity: Parameters<typeof prepareCopilotAccounting>[1], options: { webSearch?: boolean } = {},
+) {
+  const usage = options.webSearch ? { ...config.aiUsage, requireKnownAttemptCost: true } : config.aiUsage;
+  const requiresCostBound = usage.requireKnownAttemptCost || hasAiMonetaryBudgets(usage.monetaryBudgets);
   const accounting = config.aiPersonalUsageSummaryEnabled || requiresCostBound
-    ? prepareCopilotAccounting(db, identity, config.aiUsageTextTariffs, config.aiUsage.monetaryBudgets)
+    ? prepareCopilotAccounting(db, identity, config.aiUsageTextTariffs, usage.monetaryBudgets, options)
     : undefined;
-  const budget = createAiBudget(db, config.aiUsage);
+  const budget = createAiBudget(db, usage);
   return {
     accounting,
     take: (role: string, options: AdmissionOptions) => budget.take(identity.actorId, role, {

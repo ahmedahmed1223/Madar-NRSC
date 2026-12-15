@@ -130,7 +130,10 @@ async function runScenario(server: Fixture) {
       remoteCalls.push({ provider: input.provider, model: input.model, content: input.messages.map(m => m.content) });
       input.onText('رد ');
       input.onText('تجريبي');
-      input.observe({ usage: { input: 10, output: 3, total: 13 }, cost: { kind: 'unknown' }, latencyMs: 1 });
+      if (input.webSearch) input.onWebResult?.({ searched: true,
+        citations: [{ url: 'https://example.org/source', title: 'مصدر اختباري', start: 0, end: 2 }] });
+      input.observe({ usage: { input: 10, output: 3, total: 13 }, cost: { kind: 'unknown' }, latencyMs: 1,
+        ...(input.webSearch && { webSearchCalls: 1 }) });
     },
   }));
   app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -351,9 +354,9 @@ async function runScenario(server: Fixture) {
   expect(chatStarts).toBe(startsBeforeRevokedDispatch);
 
   const route = { provider: 'openai', model: 'test-alpha' };
-  const configureRemote = (allowContext = false) => {
+  const configureRemote = (allowContext = false, webSearchModels?: string[]) => {
     server.db.transaction(() => server.db.setMeta(policyKey, JSON.stringify({ revision: randomUUID(), values: {
-      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext },
+      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext, webSearchModels },
     } })));
   };
   server.config.openai.apiKey = 'synthetic-fixture';
@@ -411,12 +414,50 @@ async function runScenario(server: Fixture) {
   }]));
   expect((await owner.post(send).send(approvedSpend)).status).toBe(429);
   expect(remoteCalls).toHaveLength(2);
+  const chatId = (await owner.post(base + '/threads').send({ requestId: randomUUID(), title: 'بحث عام' })).body.data.id;
+  const chat = base + '/threads/' + chatId;
+  const web = { ...remoteFirst, requestKey: requestKey(), disclosure: { ...disclosure, webSearch: true } };
+  expect((await owner.post(chat + '/review').send(web)).status).toBe(403);
+  configureRemote(true, [route.model]);
+  expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toEqual([{ ...route, webSearch: true }]);
+  expect((await owner.post(review).send(web)).status).toBe(403);
+  for (const key of ['includeInstructions', 'includeHistory']) {
+    expect((await owner.post(chat + '/review').send({ ...web, disclosure: { ...web.disclosure, [key]: true } })).status).toBe(403);
+  }
+  const webReview = (await owner.post(chat + '/review').send(web)).body.data;
+  expect(webReview.webSearch).toBe(true);
+  expect(webReview.messages).toHaveLength(2);
+  const nextSearch = async () => {
+    const request = { ...web, requestKey: requestKey() };
+    const { confirmation } = (await owner.post(chat + '/review').send(request)).body.data;
+    return { ...request, disclosure: { ...request.disclosure, confirmation } };
+  };
+  let webConfirmed = { ...web, disclosure: { ...web.disclosure, confirmation: webReview.confirmation } };
+  expect((await owner.post(chat + '/generate').send({ ...webConfirmed, disclosure: { ...webConfirmed.disclosure, webSearch: false } })).status).toBe(409);
+  expect((await owner.post(chat + '/generate').send(webConfirmed)).status).toBe(429);
+  server.config.aiUsage.monetaryBudgets = {};
+  expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toEqual([{ ...route, webSearchUnavailable: 'budget' }]);
+  webConfirmed = await nextSearch();
+  expect((await owner.post(chat + '/generate').send(webConfirmed)).status).toBe(503);
+  expect(remoteCalls).toHaveLength(2);
+  server.config.aiUsage.monetaryBudgets = { USD: { daily: '5', monthly: '20' } };
+  webConfirmed = await nextSearch();
+  const source = { searched: true, citations: [{ url: 'https://example.org/source', title: 'مصدر اختباري', start: 0, end: 2 }] };
+  for (let i = 0; i < 2; i++) {
+    const response = await owner.post(chat + '/generate').send(webConfirmed);
+    expect(parseEvents(response).at(-1)).toMatchObject({ type: 'complete', webResult: source });
+  }
+  expect((await owner.get(chat + '/turns')).body.data[0].webResult).toEqual(source);
+  expect(remoteCalls).toHaveLength(3);
+  expect(remoteCalls[2].content).toEqual(webReview.messages.map((message: { content: string }) => message.content));
+  configureRemote(true);
+  expect((await owner.post(chat + '/generate').send(webConfirmed)).status).toBe(403);
   server.config.aiUsage.monetaryBudgets = previousBudget;
   server.config.aiUsage.dailyRequests = 0;
   const remoteLast = { ...remoteFirst, requestKey: requestKey() };
   const lastReview = await owner.post(review).send(remoteLast);
   expect((await owner.post(send).send({ ...remoteLast, disclosure: { ...disclosure, confirmation: lastReview.body.data.confirmation } })).status).toBe(429);
-  expect(remoteCalls).toHaveLength(2);
+  expect(remoteCalls).toHaveLength(3);
   setPolicy(server.db, true);
   const startsBeforeBudget = chatStarts;
   const exhausted = await owner.post(base + '/temporary/generate').send({ requestKey: requestKey(), model, text: 'لا يتجاوز الحصة.' });
@@ -650,4 +691,91 @@ it('gates, streams, scopes, replays, and accounts for synthetic local generation
 it.skipIf(!process.env.POSTGRES_TEST_URL)('runs the same generation authorization and journal flow on owned PostgreSQL', async () => {
   const server = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
   try { await runScenario(server); } finally { server.close(); }
+});
+
+it('preserves disabled chat operations across legacy saves and rejects stale previews and fork retries', async () => {
+  const server = await createTestServer();
+  const { db, config } = server;
+  try {
+    enableWorkspaceModule(server);
+    stationUser(server, 'usr-2', 'gaza');
+    config.aiUsage.dailyRequests = 100;
+    config.aiUsage.roleLimits = {};
+    config.openai.apiKey = 'synthetic-fixture';
+    const app = express();
+    app.use(express.json(), sessionMiddleware(db, config));
+    app.use(aiWorkspaceLocalSettingsRouter(db, { serviceCloudDisabled: () => true }));
+    app.use(base, aiWorkspaceThreadsRouter(db));
+    const remote = vi.fn();
+    const local = vi.fn();
+    app.use(base, aiWorkspaceGenerationRouter(db, config, {
+      cloudDisabled: () => true,
+      transport: () => ({
+        destination: 'http://127.0.0.1:11434/api/chat' as const,
+        checkModel: async () => { throw new Error('Unexpected model lookup'); },
+        async *stream(input): AsyncGenerator<LocalChatEvent> {
+          input.beforeChat?.();
+          local();
+          yield { type: 'delta', sequence: 0, text: 'رد اختباري' };
+          yield { type: 'done', finishReason: 'stop' };
+        },
+      }),
+      remoteTransport: remote,
+    }));
+    app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (error instanceof BusinessWriteError) { res.status(error.status).json({ code: error.code }); return; }
+      next(error);
+    });
+    const admin = actor(app, await loginCookie(server, 'admin@akhbar.tv'));
+    const editor = actor(app, await loginCookie(server, 'editor@akhbar.tv'));
+    const settings = '/api/v1/admin/ai/workspace-local-settings';
+    const route = { provider: 'openai', model: 'test-alpha' };
+    const configure = async (capabilities?: WorkspaceGenerationCapabilities) => {
+      const expectedVersion = (await admin.get(settings).expect(200)).body.data.version;
+      const values = { enabled: true, allowedModels: [model], defaultModel: model, capabilities,
+        remote: { routes: [route], allowContext: true } };
+      return (await admin.put(settings).send({ expectedVersion, values }).expect(200)).body.data.policy.capabilities;
+    };
+    expect(await configure(defaultWorkspaceCapabilities)).toEqual(defaultWorkspaceCapabilities);
+    const thread = await editor.post(base + '/threads').send({ requestId: randomUUID(), title: 'صلاحيات المحادثة' }).expect(201);
+    const path = base + '/threads/' + thread.body.data.id;
+    const temporary = base + '/temporary';
+    const text = 'رسالة اختبار';
+    const first = { requestKey: requestKey(), model, text };
+    await editor.post(path + '/generate').send(first).expect(200);
+    const turnId = (await editor.get(path + '/turns').expect(200)).body.data[0].id;
+    const fork = { requestId: randomUUID(), turnId };
+    const existing = (await editor.post(path + '/fork').send(fork).expect(201)).body.data;
+    const disclosure = { includeHistory: false, includeInstructions: false };
+    const input = { ...route, requestKey: requestKey(), text, disclosure };
+    const retry = { ...input, requestKey: requestKey(), regenerateFrom: turnId };
+    const preview = (await editor.post(temporary + '/review').send(input).expect(200)).body.data;
+    const regeneration = (await editor.post(path + '/review').send(retry).expect(200)).body.data;
+    const disabled = { ...defaultWorkspaceCapabilities, temporaryChat: false, regeneration: false, branching: false, formattedAnswers: false };
+    expect(await configure(disabled)).toEqual(disabled);
+    expect(await configure({ ...defaultWorkspaceCapabilities, agents: false })).toEqual({ ...disabled, agents: false });
+    expect(await configure()).toEqual({ ...disabled, agents: false });
+    expect((await editor.get(base + '/generation')).body.data.capabilities).toEqual({ ...disabled, agents: false });
+    const denial = { code: 'AI_WORKSPACE_CAPABILITY_DISABLED' };
+    for (const [endpoint, payload, review] of [[temporary, input, preview], [path, retry, regeneration]] as const) {
+      await editor.post(endpoint + '/review').send(payload).expect(403, denial);
+      await editor.post(endpoint + '/generate').send({ ...payload, disclosure: { ...disclosure, confirmation: review.confirmation } }).expect(403, denial);
+    }
+    await editor.post(temporary + '/generate').send({ ...first, requestKey: requestKey() }).expect(403, denial);
+    await editor.post(path + '/generate').send({ ...first, requestKey: requestKey(), regenerateFrom: turnId }).expect(403, denial);
+    await editor.post(path + '/fork').send(fork).expect(403, denial);
+    const pendingFork = { ...fork, requestId: randomUUID() };
+    await editor.post(path + '/fork').send(pendingFork).expect(403, denial);
+    await editor.get(base + '/threads/' + existing.id).expect(200);
+    expect((await editor.get(path + '/turns')).body.data).toHaveLength(1);
+    expect(local).toHaveBeenCalledTimes(1);
+    expect(remote).not.toHaveBeenCalled();
+    await editor.post(path + '/generate').send({ ...first, requestKey: requestKey() }).expect(200);
+    await configure({ ...disabled, temporaryChat: true, regeneration: true, branching: true });
+    await editor.post(temporary + '/generate').send({ ...first, requestKey: requestKey() }).expect(200);
+    await editor.post(path + '/generate').send({ ...first, requestKey: requestKey(), regenerateFrom: turnId }).expect(200);
+    await editor.post(path + '/fork').send(pendingFork).expect(201);
+    expect(local).toHaveBeenCalledTimes(4);
+    expect(remote).not.toHaveBeenCalled();
+  } finally { server.close(); }
 });

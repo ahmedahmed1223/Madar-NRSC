@@ -10,6 +10,7 @@ import { aiWorkspaceProjectId } from '../../shared/aiWorkspaceProjects';
 import { currentBusinessActor, requireAuth } from '../auth';
 import type { NewsroomDatabase } from '../db';
 import { BusinessWriteError } from '../postgres/businessCommands';
+import { readLocalWorkspacePolicy } from './localSettings';
 import { workspaceProjectAccess } from './projects';
 import { workspaceTurnJournal } from './turnJournal';
 
@@ -140,8 +141,8 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
     const data = db.transaction(() => {
       const scope = ownerScope(db, req);
       currentThread(db.getMeta(threadKey(scope, id.data)));
-      return workspaceTurnJournal(db, scope, id.data).list().map(({ id, input, output, state, createdAt, provider, model, instructions }) => (
-        { id, input, output, state, createdAt, provider, model, instructions }
+      return workspaceTurnJournal(db, scope, id.data).list().map(({ id, input, output, state, createdAt, provider, model, instructions, webResult }) => (
+        { id, input, output, state, createdAt, provider, model, instructions, webResult }
       ));
     });
     res.json({ data });
@@ -155,6 +156,9 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
     const { requestId, turnId } = input.data;
     const result = db.transaction(() => {
       const scope = ownerScope(db, req, true);
+      if (readLocalWorkspacePolicy(db, true).capabilities?.branching === false) {
+        throw new BusinessWriteError(403, 'عطّلت الإدارة تفرّع المحادثات.', 'AI_WORKSPACE_CAPABILITY_DISABLED');
+      }
       const source = currentThread(db.getMeta(threadKey(scope, sourceId.data))).thread;
       const id = 'ai-thread-' + createHash('sha256').update(scope).update('fork').update(requestId).digest('hex');
       const key = threadKey(scope, id);

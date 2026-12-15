@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { aiWorkspaceThreadId } from '../../shared/aiWorkspace';
-import { aiWorkspaceGenerationRequest, type AiWorkspaceGenerationEvent } from '../../shared/aiWorkspaceGeneration';
+import { aiWorkspaceGenerationRequest, workspaceWebResultSchema, type AiWorkspaceGenerationEvent, type WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
 import { recordAuditEntry } from '../businessAudit';
 import { disclosureReview, dispatchChat, permittedChatRoutes, workspaceRole } from './remoteChat';
 import { streamWorkspaceProvider } from './providerStream';
 import { isCopilotRequestKey } from '../aiBudget';
+import { hasAiMonetaryBudgets } from '../aiMonetaryBudget';
+import { openAiWebSearchCeiling } from '../aiWebSearchPricing';
 import { effectiveAiServiceConfig } from '../aiServicePreferences';
 import { requireAuth } from '../auth';
 import type { AppConfig } from '../config';
@@ -67,7 +69,15 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const { actor, projectId } = workspaceActorScope(db, req);
       const { policy, service, enabled, capabilities } = readRuntime();
       const routes = service.generationEnabled
-        ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(item => item.route) : [];
+        ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(({ route }) => {
+          if (projectId || route.provider !== 'openai' || !policy.remote?.webSearchModels?.includes(route.model)) return route;
+          const { aiUsage, aiUsageTextTariffs } = service.config;
+          if (!hasAiMonetaryBudgets({ USD: aiUsage.monetaryBudgets.USD })) return { ...route, webSearchUnavailable: 'budget' };
+          const now = Date.now();
+          const rate = aiUsageTextTariffs.find(item => item.provider === 'openai' && item.modelId === route.model &&
+            item.pricedAt <= now && now < item.validUntil);
+          return openAiWebSearchCeiling(rate, now) ? { ...route, webSearch: true } : { ...route, webSearchUnavailable: 'tariff' };
+        }) : [];
       return {
         enabled: enabled || routes.length > 0,
         ...(routes.length && { remoteRoutes: routes, remoteContext: policy.remote?.allowContext === true }),
@@ -105,6 +115,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     if (threadId && input.data.temporaryHistory.length) throw new BusinessWriteError(400, 'لا تدمج سجل المحادثة المؤقتة بمحادثة دائمة.');
     const { requestKey, model, text, useMemory, useSharedMemory, useProjectMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references, activeRecord: activeRecordRef, useTools } = input.data;
     const { provider = 'ollama', disclosure, regenerateFrom } = input.data;
+    const webSearch = disclosure?.webSearch === true;
     const remote = provider !== 'ollama';
     const reviewOnly = req.path.endsWith('/review');
     if (remote !== Boolean(disclosure) || reviewOnly && (!remote || disclosure?.confirmation)) {
@@ -114,6 +125,10 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const start = db.transaction(() => {
       const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);
+      if (webSearch && (provider !== 'openai' || !runtime.policy.remote?.webSearchModels?.includes(model) ||
+        projectId || target || regenerateFrom || contextSelected || disclosure.includeInstructions || disclosure.includeHistory || temporaryHistory.length)) {
+        throw new BusinessWriteError(403, 'بحث الويب متاح للرسالة الحالية فقط في المحادثة الحرة بنموذج تسمح به الإدارة.');
+      }
       const connection = remote && runtime.service.generationEnabled
         ? permittedChatRoutes(db, req, actor, projectId, runtime.service.config, runtime.policy.remote)
           .find(item => item.route.provider === provider && item.route.model === model) : undefined;
@@ -125,7 +140,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (!remote && !runtime.enabled) throw disabled();
       if (!remote && !runtime.policy.allowedModels.includes(model)) throw new BusinessWriteError(400, 'هذا النموذج غير متاح لحسابك.');
       const { capabilities } = runtime;
-      if ((!capabilities.history && (temporaryHistory.length || disclosure?.includeHistory)) ||
+      if ((capabilities.temporaryChat === false && !threadId && !target) ||
+          (capabilities.regeneration === false && regenerateFrom) ||
+          (!capabilities.history && (temporaryHistory.length || disclosure?.includeHistory)) ||
           (!capabilities.personalMemory && useMemory) || (!capabilities.sharedMemory && useSharedMemory) ||
           (!capabilities.projectMemory && useProjectMemory) || (!capabilities.evidence && (references.length || activeRecordRef)) ||
           (!capabilities.agents && (agentId || useTools)) || (!capabilities.editorialInstructions && editorialDomain) ||
@@ -161,6 +178,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (toolResults.length) options.push(toolResults);
       if (regenerateFrom) options.push(regenerateFrom);
       if (remote) options.push(disclosure?.confirmation);
+      if (webSearch) options.push('web-search-v1');
       const generationOptions = createHash('sha256')
         .update(JSON.stringify(useProjectMemory ? [...options, 'project-memory-v1'] : options)).digest('hex');
       const creation = reviewOnly ? undefined : journal?.begin(requestKey, { provider, model, input: text, options: generationOptions });
@@ -181,9 +199,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const context = localWorkspaceContext(db, contextOptions, true);
       const binding = [scope, req.auth!.sessionId, threadId, target ? { stageId: target.id, stageRevision: target.revision } : null, requestKey, provider, model, connection?.pin,
         runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5),
-        activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom];
+        activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom, ...(webSearch ? ['web-search-v1'] : [])];
       const review = disclosure && disclosureReview(context, binding, disclosure.includeInstructions, disclosure.includeHistory);
-      if (reviewOnly && review) return { kind: 'review' as const, review };
+      if (reviewOnly && review) return { kind: 'review' as const, review: webSearch ? { ...review, webSearch } : review };
       if (review && review.confirmation !== disclosure?.confirmation) throw new BusinessWriteError(409, 'تغيّر محتوى الإرسال. راجع النص مجددًا.');
       const identity = {
         actorId: actor.user.id, stationId: actor.user.stationId ?? null, departmentId: actor.user.departmentId ?? null,
@@ -191,7 +209,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       };
       const role = workspaceRole(actor);
       const attempt = remote
-        ? prepareAiAttemptRuntime(db, runtime.service.config, identity)
+        ? prepareAiAttemptRuntime(db, runtime.service.config, identity, { webSearch })
         : prepareLocalAiAttemptRuntime(db, runtime.service.config, identity);
       const count = attempt.take(role, { requestKey, scope: { ...identity },
         reauthorize: () => {
@@ -204,7 +222,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         if (count.denial === 'request-repeated') throw new BusinessWriteError(409, 'سُجّل هذا الطلب من قبل. تحقق من المحادثة.');
         if (count.denial === 'access-changed') throw changed();
         if (count.denial === 'monetary-exhausted') throw new BusinessWriteError(429, 'بلغت خدمة المساعد سقف الإنفاق.');
-        if (count.budget.blocked === 'unverified-cost') throw new BusinessWriteError(503, 'تعذّر تحديد تكلفة الطلب لهذا النموذج.');
+        if (count.budget.blocked === 'unverified-cost') throw new BusinessWriteError(503, webSearch
+          ? 'يتطلب بحث الويب تعرفة صالحة وميزانية بالدولار. يمكنك إيقاف البحث لهذه الرسالة.'
+          : 'تعذّر تحديد تكلفة الطلب لهذا النموذج.');
         if (count.budget.blocked) throw new BusinessWriteError(503, 'يتعذّر التحقق من حد الطلبات حاليًا.');
         throw new BusinessWriteError(429, 'بلغت حد طلبات الذكاء الاصطناعي المسموح.');
       }
@@ -222,7 +242,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       startResponse(res);
       emit(res, { type: 'accepted', id: start.turn.id, createdAt: start.turn.createdAt, model });
       if (start.turn.output) emit(res, { type: 'delta', text: start.turn.output });
-      emit(res, start.turn.state === 'complete' ? { type: 'complete' } : {
+      emit(res, start.turn.state === 'complete' ? { type: 'complete', webResult: start.turn.webResult } : {
         type: 'interrupted', message: start.turn.state === 'pending' ? 'يجري إعداد الرد على طلبك السابق.' : 'توقف الرد السابق. يمكنك بدء محاولة جديدة.',
       });
       res.end();
@@ -279,6 +299,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     });
     startResponse(res);
     let stageTokens: number | undefined;
+    let webResult: WorkspaceWebResult | undefined;
     const instructions = (start.review?.instructionLabels ?? start.context.instructionLabels).map(label => label.slice(0, 500));
     emit(res, { type: 'accepted', id: start.turn.id, createdAt: start.turn.createdAt, model, instructions });
     try {
@@ -304,9 +325,12 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
             await dispatchChat(db, config, start.connection.route, start.connection.pin, start.role, beforeChat,
               start.attempt.canDispatchMonetary, secret => {
                 recordAuditEntry(db, start.contextOptions.actor.user, 'AI_WORKSPACE_DISCLOSURE', 'aiWorkspace', start.turn.id,
-                  'INFO', [provider, model, disclosure?.includeInstructions ? 'context' : '', disclosure?.includeHistory ? 'history' : ''].filter(Boolean).join(' · '), req.ip);
+                  'INFO', [provider, model, webSearch ? 'web-search-auto' : '', disclosure?.includeInstructions ? 'context' : '', disclosure?.includeHistory ? 'history' : ''].filter(Boolean).join(' · '), req.ip);
                 return (options.remoteTransport ?? streamWorkspaceProvider)({
                   model, provider, messages, customOrigin: config.custom.origin, signal: controller.signal,
+                  ...(webSearch && { webSearch, onWebResult: (result: WorkspaceWebResult) => {
+                    webResult = workspaceWebResultSchema.parse(result);
+                  } }),
                   onText: append, observe: usage => {
                     if (usage.usage?.total !== undefined) stageTokens = usage.usage.total;
                     start.attempt.accounting?.observe(usage);
@@ -329,11 +353,13 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
               } else completed = true;
             }
           }
-          if (!completed || !output.trim()) throw new CopilotConnectorError('provider-invalid');
+          if (!completed || !output.trim() || webSearch && (!webResult || webResult.citations.some(c => c.end > output.length))) {
+            throw new CopilotConnectorError('provider-invalid');
+          }
           db.transaction(() => {
             beforeChat();
             start.stageLease?.settle(output.trim(), stageTokens);
-            start.journal?.write(start.turn.id, output, 'complete', instructions);
+            start.journal?.write(start.turn.id, output, 'complete', instructions, webResult);
             if (threadId) refreshWorkspaceThreadActivity(db, start.scope, threadId);
           });
           return output;
@@ -342,7 +368,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           throw new CopilotConnectorError('provider-failure');
         }
       }, value => !value);
-      emit(res, { type: 'complete' });
+      emit(res, { type: 'complete', webResult });
     } catch (error) {
       if (start.stageLease) {
         try { db.transaction(() => start.stageLease!.settle(undefined, stageTokens)); }
