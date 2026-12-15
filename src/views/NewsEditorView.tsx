@@ -1138,7 +1138,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   const archiveTrigger = useEditorialArchiveTrigger();
   const activeHandoff = !!(newsItem?.breakingRequest || newsItem?.deskAssignment || newsItem?.deskReceipt);
-  const handoffPanel = newsItem && <NewsDeskHandoff key={newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
+  const handoffPanel = newsItem && <NewsDeskHandoff key={'desk:' + newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
     busy={reviewBusy || saving || statusSubmitting} pending={pendingWrite} dirty={isDirty} run={runReview} />;
   if (isFieldForm) {
     const fullOnly = { ...formFields(), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };

@@ -569,7 +569,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const delta = timingDelta(timing.overUnder, RUNDOWN_TOLERANCE_SECONDS);
 
   return (
-    <div className="space-y-3 lg:space-y-2" data-testid="bulletin-rundown">
+    <div className="space-y-1.5" data-testid="bulletin-rundown">
       {focusStoryId && !focusedStory && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 text-sm text-amber-900">
           القصة المطلوبة لم تعد متاحة لك في هذه النشرة.
@@ -577,8 +577,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         </div>
       )}
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 lg:px-3 lg:py-2 lg:space-y-1">
-        <div className="flex flex-wrap items-start gap-3 lg:items-center">
+      <div className="bg-white border border-slate-200 rounded-2xl px-2 py-1 space-y-1 sm:px-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <div className="flex items-start gap-3 min-w-0 basis-full lg:flex-1 [overflow-wrap:anywhere]">
             <button type="button" onClick={onBack} aria-label="العودة للنشرات" className="min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-xl">
               <ArrowRight className="w-5 h-5" />
@@ -598,7 +598,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
           </div>
           <button type="button" onClick={openReadiness} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue-700 hover:underline">
             <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
-            <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
+            <span className="sr-only sm:not-sr-only text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
           </button>
           <RowHighlightToggle label="تمييز المعتمد" enabled={highlightApproved} onChange={setHighlightApproved} />
           {onOpenAssistant && (
@@ -677,7 +677,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
           إظهار أعمدة القراءة واللقطة والتوقيت العكسي
         </label>
         {/* Timing strip */}
-        <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 lg:gap-y-1 bg-white border border-slate-200/90 text-slate-900 rounded-2xl p-3.5 lg:py-2 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
+        <div className="grid grid-cols-3 lg:grid-cols-6 gap-x-2 gap-y-1 bg-white border border-slate-200/90 text-slate-900 rounded-2xl px-2 py-1 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
           {[
             { label: 'البداية', value: clockOf(timing.start) },
             { label: 'النهاية المحددة', value: clockOf(timing.hardOut) },
@@ -694,7 +694,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             </div>
           ))}
           {timing.planned > 0 && (
-            <div className="col-span-full mt-1 pt-2 lg:mt-0 lg:pt-1 border-t border-slate-100 flex items-center gap-3 font-sans">
+            <div className="col-span-full border-t border-slate-100 flex items-center gap-3 font-sans">
               <div className="flex-1 h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
                 <div
                   className={`h-full rounded-full transition-all ${delta.state === 'ON_TIME' ? 'bg-emerald-500' : delta.state === 'OVER' ? 'bg-rose-500' : 'bg-blue-600'}`}
@@ -935,7 +935,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                   </td>
                   <td className="p-2">
                     <TableSizeGrip axis="row" id={s.id} label={s.slug} />
-                    <div className="flex min-w-0 items-center justify-between gap-1">
+                    <div className="flex min-w-0 items-center justify-between gap-1 max-sm:flex-wrap">
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
                       className="min-w-0 max-w-full text-start font-bold text-slate-800 [overflow-wrap:anywhere] hover:text-blue-700">
                       {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
@@ -972,7 +972,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                   <td className="p-2 hidden lg:table-cell">
                     {s.anchorName || <span className="text-slate-500" title="مذيع النشرة؛ لم يُحدَّد مذيع لهذه القصة">{storyPresenter(bulletin, s)}</span>}
                   </td>
-                  <td className="p-2 text-center">
+                  <td className="p-2 text-center max-sm:[&_select]:max-w-24 max-sm:[&_select]:text-xs">
                     {(() => {
                       // Change the status straight from the rundown: only moves this colleague may make.
                       const options = storyStatusOptions(s, bulletin, actor, !!lock);
@@ -1073,7 +1073,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         </SizedTable>
       </div>
       </SortableScope>
-        <div className="min-w-0">
+        <div className={air.length === 1 && blockedStories.size ? 'min-w-0 max-sm:order-first' : 'min-w-0'}>
           <ReadinessPanel issues={readinessIssues} stories={all} users={directory} stations={stations}
             onOpen={(story, issue) => { setEditorFocus(issue.code); setEditing(story); }}
             airStoryCount={air.length} timing={timing} />
