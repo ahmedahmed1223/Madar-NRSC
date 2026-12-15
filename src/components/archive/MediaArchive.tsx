@@ -37,7 +37,10 @@ interface Material extends ArchiveMedia {
 interface Entry extends ArchiveMedia { id: string; kind: string; name: string; relativePath: string; material: Material | null; canPlay?: boolean }
 interface Chosen extends ArchiveMedia { durationMs?: number; id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
 interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
-interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string; archiveAchievements?: boolean }
+interface Capability {
+  enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string; archiveAchievements?: boolean;
+  reason?: 'local' | 'denied' | 'invalid' | 'disabled' | 'rate_limited';
+}
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
@@ -58,6 +61,7 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(base + path, { ...options, headers: { 'X-NRCS-Client': 'web', 'Content-Type': 'application/json' } });
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
+    if (path === '/capabilities' && res.status === 403) return { enabled: false, reason: 'local' } as T;
     const { code } = await res.json().catch(() => ({}));
     if (code === 'STORAGE_UNAVAILABLE') throw new Error('تعذّر قراءة هذا المصدر. أعد المحاولة.');
     if (code === 'CURSOR_EXPIRED') throw new Error('انتهت صلاحية هذه الصفحة. ابدأ البحث مجددًا.');
@@ -539,6 +543,30 @@ function Browser({ caps, attach, overview, editorial }: {
   </section>;
 }
 
+function ArchiveAccessNotice({ caps, retry }: { caps: Capability; retry: () => void }) {
+  const [title, guidance] = {
+    local: ['تعذّر فتح الوسائط في مدار', 'اطلب من مسؤول مدار التحقق من إذن «استعراض مكتبة الوسائط» وإتاحة الوحدة لمحطتك.'],
+    denied: ['لم يسمح مَشهد بالوصول إلى الأرشيف لهذا الحساب', 'أرسل معرّفك إلى مسؤول مَشهد للتحقق من ربطه بحساب نشط وصلاحية القراءة والمصادر المسموح بها.'],
+    invalid: ['تعذّر توثيق الاتصال بمَشهد', 'اطلب من مسؤول النظام مراجعة إعدادات الربط ومفتاح التوقيع.'],
+    disabled: ['خدمة الربط غير متاحة على عنوان الأرشيف', 'اطلب من مسؤول النظام التحقق من عنوان مَشهد وتفعيل خدمة الربط.'],
+    rate_limited: ['طلبات كثيرة إلى الأرشيف', 'انتظر قليلًا ثم أعد الفحص.'],
+    missing: ['لم يكتمل إعداد الأرشيف', 'اطلب من مسؤول النظام إكمال ربط مَشهد في إعدادات مدار.'],
+  }[caps.reason ?? 'missing'];
+  const userId = caps.reason === 'denied' && apiService.getCurrentUser()?.id;
+  return <section role="status" className="mx-auto max-w-xl space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+    <h2 className="flex items-center gap-2 font-bold text-slate-900">
+      <Archive size={20} className="shrink-0 text-blue-700" aria-hidden="true" />{title}
+    </h2>
+    <p className="text-sm leading-relaxed text-slate-700">{guidance}</p>
+    {userId && <label className="block text-sm text-slate-700">معرّف حسابي في مدار
+      <input className={field + ' mt-1 block w-full'} dir="ltr" readOnly value={userId} onFocus={event => event.currentTarget.select()} />
+    </label>}
+    <button type="button" className={button} onClick={retry}>
+      <RefreshCcw size={16} aria-hidden="true" />إعادة فحص الوصول
+    </button>
+  </section>;
+}
+
 function useArchive() {
   const [caps, setCaps] = useState<Capability | null>(null);
   const [notice, setNotice] = useState('');
@@ -546,7 +574,7 @@ function useArchive() {
   useEffect(() => {
     const controller = new AbortController();
     const deadline = AbortSignal.timeout(15_000);
-    api<Capability>('/capabilities', { signal: AbortSignal.any([controller.signal, deadline]) }).then(data => {
+    api<Capability>('/capabilities', { cache: 'no-store', signal: AbortSignal.any([controller.signal, deadline]) }).then(data => {
       if (controller.signal.aborted) return;
       if (!data || typeof data.enabled !== 'boolean') setNotice('أعاد الأرشيف حالة غير صالحة.');
       else setCaps(data);
@@ -555,7 +583,7 @@ function useArchive() {
     });
     return () => controller.abort();
   }, [retry]);
-  return { caps, notice, retry: () => { setNotice(''); setRetry(value => value + 1); } };
+  return { caps, notice, retry: () => { setCaps(null); setNotice(''); setRetry(value => value + 1); } };
 }
 
 function BoundPreview({ id, binding, onClose, startMs = null }: {
@@ -594,7 +622,7 @@ export function ArchiveEditorialBrowser(editorial: EditorialPreview) {
     <p>{notice}</p>
     <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
   </div>;
-  return caps ? <p>الأرشيف غير متاح لهذا الحساب.</p> : <p role="status">جارٍ الاتصال بالأرشيف…</p>;
+  return caps ? <ArchiveAccessNotice caps={caps} retry={retry} /> : <p role="status">جارٍ الاتصال بالأرشيف…</p>;
 }
 
 export function ArchivePage({ address, onClose }: { address?: string | null; onClose: () => void }) {
@@ -624,7 +652,7 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
         <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
         <p className="text-sm text-slate-700">{notice}</p>
         <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
-      </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : <p>الأرشيف غير متاح لهذا الحساب.</p>}
+      </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : <ArchiveAccessNotice caps={caps} retry={retry} />}
     </div>;
   }
   return <div className="space-y-5">
@@ -642,17 +670,7 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
       <div className="rounded-2xl border border-slate-200/90 bg-white p-10 text-center shadow-2xs">
         <p role="status" className="text-sm font-medium text-slate-600">جارٍ الاتصال بالأرشيف…</p>
       </div>
-    ) : (
-      <div className="rounded-2xl border border-slate-200/90 bg-white px-6 py-12 text-center shadow-2xs max-w-xl mx-auto space-y-3">
-        <div className="size-14 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200/70 grid place-items-center mx-auto" aria-hidden="true">
-          <Archive className="w-6 h-6" />
-        </div>
-        <p className="text-base font-bold text-slate-900">الأرشيف غير متاح لهذا الحساب.</p>
-        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed text-balance">
-          يتطلب الوصول إلى الأرشيف تفعيل صلاحية أرشيف الوسائط أو ربط مزوّد الأرشيف على مستوى المحطة من إعدادات النظام.
-        </p>
-      </div>
-    )}
+    ) : <ArchiveAccessNotice caps={caps} retry={retry} />}
   </div>;
 }
 
@@ -677,7 +695,7 @@ export function ArchiveProjectMediaPicker({ onSelect, onClose }: {
       await onSelect({ id: item.id, title: item.title, binding: caps.binding!,
         startMs: item.startMs ?? 0, endMs });
       onClose();
-    }} /> : caps && <p>أرشيف الوسائط غير متاح للإضافة.</p>}
+    }} /> : caps && (caps.enabled ? <p>أرشيف الوسائط غير متاح للإضافة.</p> : <ArchiveAccessNotice caps={caps} retry={retry} />)}
   </dialog>;
 }
 

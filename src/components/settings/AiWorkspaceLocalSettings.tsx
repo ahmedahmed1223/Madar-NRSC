@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
-import { aiServiceProviders, type AiServicePreferences } from '../../shared/aiServicePreferences';
-import { providerName } from '../aiWorkspace/WorkspaceDisclosure';
+import { aiServiceProviders, textRoute, type AiServicePreferences, type AiServiceTextRoute } from '../../shared/aiServicePreferences';
+import { providerName, routeKey } from '../aiWorkspace/WorkspaceDisclosure';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import {
-  defaultLocalWorkspacePolicy, defaultWorkspaceCapabilities, localWorkspacePolicySchema,
+  defaultWorkspaceCapabilities, localWorkspaceModelAlias, localWorkspacePolicySchema,
   type LocalWorkspacePolicyValues, type WorkspaceGenerationCapabilities,
 } from '../../shared/aiWorkspaceLocalSettings';
 
@@ -29,6 +29,16 @@ const makeDraft = (policy: LocalWorkspacePolicyValues): Draft => ({
   remote: policy.remote, enabled: policy.enabled, modelsText: policy.allowedModels.join('\n'), defaultModel: policy.defaultModel ?? '',
 });
 const modelsFrom = (draft: Draft) => draft.modelsText.split(/\r?\n/).map(model => model.trim()).filter(Boolean);
+
+// Only offer configured editorial connections. Personal accounts and unsupported
+// aliases must not become organisation-wide chat routes.
+function editorialChoices(status: { providers: { id: string; model: string }[]; defaultProvider?: string | null }) {
+  return status.providers.flatMap(({ id, model }) => {
+    const result = textRoute.safeParse({ provider: id, model });
+    if (!result.success || (id === 'ollama' && !localWorkspaceModelAlias.safeParse(model).success)) return [];
+    return [result.data];
+  }).sort((a, b) => Number(b.provider === status.defaultProvider) - Number(a.provider === status.defaultProvider));
+}
 
 const capabilityLabels: Record<keyof WorkspaceGenerationCapabilities, string> = {
   history: 'سجل المحادثة',
@@ -69,6 +79,9 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
   const [checkResult, setCheckResult] = useState<CheckResult | null>(null);
+  const [editorialModels, setEditorialModels] = useState<AiServiceTextRoute[]>();
+  const [selectedEditorial, setSelectedEditorial] = useState('');
+  const [chatAvailable, setChatAvailable] = useState<boolean>();
 
   const refresh = useCallback(async () => {
     setError(''); setNotice('');
@@ -83,6 +96,24 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh, reload]);
+  const hasSavedModel = !!snapshot && (!!snapshot.policy.remote?.routes.length ||
+    (snapshot.serviceCloudDisabled && snapshot.policy.enabled && snapshot.policy.allowedModels.length > 0));
+  useEffect(() => {
+    if (!snapshot) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setEditorialModels(undefined);
+    setChatAvailable(undefined);
+    void apiFetch<Parameters<typeof editorialChoices>[0]>('/api/v1/ai/status', { signal })
+      .then(status => { if (!signal.aborted) setEditorialModels(editorialChoices(status)); })
+      .catch(() => { if (!signal.aborted) setEditorialModels([]); });
+    if (hasSavedModel) {
+      void apiFetch<{ data: { enabled: boolean } }>('/api/v1/ai-workspace/generation', { signal })
+        .then(({ data }) => { if (!signal.aborted) setChatAvailable(data.enabled); })
+        .catch(() => { /* The admin may not personally have workspace access. */ });
+    }
+    return () => controller.abort();
+  }, [snapshot, hasSavedModel]);
 
   const values = (): LocalWorkspacePolicyValues => ({
     capabilities: draft.capabilities, remote: draft.remote, enabled: draft.enabled,
@@ -139,6 +170,18 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   }));
   const modelList = modelsFrom(draft);
   const activateDisabled = !snapshot?.serviceCloudDisabled;
+  const editorial = editorialModels?.find(item => routeKey(item) === selectedEditorial) ?? editorialModels?.[0];
+  const isLocal = editorial?.provider === 'ollama';
+  const added = editorial && (isLocal ? modelList.includes(editorial.model) :
+    routes.some(route => route.provider === editorial.provider && route.model.trim() === editorial.model));
+  const full = isLocal ? modelList.length >= 20 : routes.length >= 32;
+  function addEditorialModel() {
+    if (!editorial || added || full || busy || review) return;
+    if (isLocal) setDraft(current => ({ ...current, modelsText: [...modelsFrom(current), editorial.model].join('\n') }));
+    else changeRoutes([...routes, editorial]);
+    setNotice('');
+    setError('');
+  }
   return <section aria-labelledby="ai-workspace-local-settings-title" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="ai-workspace-local-settings-title" className="text-base font-bold text-slate-900">نماذج المحادثة والمشاريع</h2>
@@ -146,6 +189,25 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
     </div>
     <p className="text-sm leading-6 text-slate-700">تُضبط الاتصالات والحصص في إعدادات الخدمة. اختر هنا النماذج المتاحة للمحادثة. الحفظ لا يرسل طلب توليد.</p>
     {!snapshot && error ? <p role="alert" className="text-sm font-bold text-red-800">{error}</p> : !snapshot ? <p role="status">جارٍ تحميل الإعداد…</p> : <>
+      {!dirty && !hasSavedModel && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+        لا يوجد نموذج محادثة مفعّل. تفعيل أدوات التحرير لا يضيف نموذجًا للمحادثة تلقائيًا. اختر نموذجًا ثم راجع التغييرات وأكّد الحفظ.
+      </p>}
+      {!dirty && hasSavedModel && chatAvailable === false && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+        حُفظت النماذج، لكن لا يتاح أي نموذج محادثة لهذا الحساب. راجع السماح بطلبات التوليد واتصال المزوّد وصلاحيات الحساب.
+      </p>}
+      {editorial && <fieldset disabled={busy || review} className="flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-[1_1_15rem] text-sm font-semibold">نموذج التحرير المتاح
+          <select className={field + ' mt-1'} value={routeKey(editorial)} onChange={event => setSelectedEditorial(event.target.value)}>
+            {editorialModels?.map(item => <option key={routeKey(item)} value={routeKey(item)}>{providerName[item.provider]} / {item.model}</option>)}
+          </select>
+        </label>
+        <button type="button" className={button} disabled={added || full} onClick={addEditorialModel}>إضافة نموذج التحرير للمحادثة</button>
+        <p role="status" className="basis-full text-xs leading-5 text-slate-700">
+          {added ? 'النموذج موجود في القائمة.' : full ? 'بلغت القائمة الحد الأقصى. أزل نموذجًا قبل إضافة آخر.' : 'تنسخ الإضافة اسم المزوّد والنموذج فقط.'}
+          {added && dirty && ' راجع التغييرات وأكّد الحفظ لتطبيقها.'}
+          {isLocal && !draft.enabled && ' التوليد المحلي متوقف ويتطلب تفعيله من إعدادات Ollama أدناه.'}
+        </p>
+      </fieldset>}
       <AiWorkspaceCapabilities values={draft.capabilities} disabled={busy || review}
         onChange={capabilities => setDraft(current => ({ ...current, capabilities }))} />
       <fieldset disabled={busy || review} className="space-y-3 border-b border-slate-200 pb-4">

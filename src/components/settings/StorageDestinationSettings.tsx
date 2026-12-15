@@ -15,6 +15,7 @@ interface UploadDepartment extends Station { stationIds: string[] }
 interface UploadDefaultFieldsValue { uploadDefault?: MediaUploadDefaultScope; uploadDepartmentId?: string }
 interface Destination extends Connection, StorageDestinationScope, UploadDefaultFieldsValue {
   id: string; label: string; root: string; writable?: boolean; managed: boolean; editVersion?: string;
+  canSetUploadBase?: boolean; uploadBase?: string;
 }
 interface Configuration {
   accounts: StorageAccountOption[];
@@ -91,12 +92,14 @@ function DestinationEditForm({ item, accountName, stationName, stationOptions, r
   stationOptions: Station[];
   roleOptions: Station[];
   saving: boolean;
-  onSave: (payload: { version: string; label: string; writable: boolean; excludedStationIds?: string[]; excludedRoleIds?: string[] }) => Promise<void>;
+  onSave: (payload: { version: string; label: string; writable: boolean; uploadBase?: string; excludedStationIds?: string[]; excludedRoleIds?: string[] }) => Promise<void>;
   onReview: () => Promise<void>;
   onCancel: () => void;
 }) {
   const [label, setLabel] = useState(item.label);
   const [writable, setWritable] = useState(!!item.writable);
+  const [uploadBase, setUploadBase] = useState(item.uploadBase ?? '');
+  const changedBase = item.canSetUploadBase && uploadBase.trim() !== (item.uploadBase ?? '');
   const [excludedStationIds, setExcludedStationIds] = useState([...(item.excludedStationIds ?? [])]);
   const [excludedRoleIds, setExcludedRoleIds] = useState([...(item.excludedRoleIds ?? [])]);
   const [conflict, setConflict] = useState(false);
@@ -106,7 +109,7 @@ function DestinationEditForm({ item, accountName, stationName, stationOptions, r
   const allStationsExcluded = shared && stationOptions.length > 0 && stationOptions.every(station => excludedStationIds.includes(station.id));
   const changeIds = (ids: string[], id: string, checked: boolean) => checked ? [...ids, id] : ids.filter(value => value !== id);
   const sameIds = (draft: string[], saved?: readonly string[]) => draft.length === (saved?.length ?? 0) && draft.every(id => saved?.includes(id));
-  const dirty = label.trim() !== item.label || writable !== !!item.writable ||
+  const dirty = changedBase || label.trim() !== item.label || writable !== !!item.writable ||
     !sameIds(excludedStationIds, item.excludedStationIds) || !sameIds(excludedRoleIds, item.excludedRoleIds);
 
   return <form aria-label={'تعديل إعدادات الوجهة «' + item.label + '»'} className="grid min-w-0 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-2"
@@ -116,8 +119,9 @@ function DestinationEditForm({ item, accountName, stationName, stationOptions, r
       setError('');
       try {
         await onSave({ version: item.editVersion, label: label.trim(), writable,
+          ...(changedBase && { uploadBase: uploadBase.trim() }),
           ...(shared && !sameIds(excludedStationIds, item.excludedStationIds) && { excludedStationIds }),
-          ...(shared && !sameIds(excludedRoleIds, item.excludedRoleIds) && { excludedRoleIds }) });
+          ...(!sameIds(excludedRoleIds, item.excludedRoleIds) && { excludedRoleIds }) });
       } catch (failure) {
         if (failure instanceof ApiError && failure.status === 409 && failure.code !== 'STORAGE_DESTINATION_DUPLICATE') {
           setConflict(true);
@@ -140,13 +144,20 @@ function DestinationEditForm({ item, accountName, stationName, stationOptions, r
     <label className="grid min-w-0 gap-1 text-sm">اسم الوجهة
       <input required maxLength={100} className={input} disabled={saving} value={label} onChange={event => setLabel(event.target.value)} />
     </label>
+    {item.canSetUploadBase && <div className="grid min-w-0 gap-1">
+      <label className="grid min-w-0 gap-1 text-sm">مجلد الرفع الافتراضي داخل الوجهة
+        <input className={input} dir="auto" value={uploadBase} disabled={saving} maxLength={512} placeholder="مثال · للرفع"
+          onChange={event => setUploadBase(event.target.value)} />
+      </label>
+      <p className="text-xs text-slate-600">أدخل مسار مجلد موجود في Dropbox يسمح بالكتابة، أو اتركه فارغًا لاستخدام جذر الوجهة. تُنشأ مجلدات المحطة والتاريخ داخله للرفعات الجديدة فقط. يبقى التصفّح والملفات السابقة كما هي.</p>
+    </div>}
     <label className="flex min-h-11 items-center gap-2 text-sm">
       <input type="checkbox" checked={writable} disabled={saving} onChange={event => setWritable(event.target.checked)} />
       السماح بالرفع وإدارة الملفات لمن لديه الصلاحية
     </label>
     {!!item.uploadDefault && !writable && <p className="text-sm text-slate-700">إيقاف الرفع يلغي تعيين هذه الوجهة كافتراضية، ولا ينقل الملفات الموجودة.</p>}
-    {shared && <div className="grid gap-3 sm:grid-cols-2">
-      {[{ options: stationOptions, ids: excludedStationIds, setIds: setExcludedStationIds, title: 'المحطات المستثناة' },
+    {(shared || roleOptions.length > 0) && <div className={shared ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-3'}>
+      {[...(shared ? [{ options: stationOptions, ids: excludedStationIds, setIds: setExcludedStationIds, title: 'المحطات المستثناة' }] : []),
         { options: roleOptions, ids: excludedRoleIds, setIds: setExcludedRoleIds, title: 'الأدوار المستثناة' }].map(({ options, ids, setIds, title }) =>
         <fieldset key={title} disabled={saving} className="min-w-0">
           <legend className="pb-1 text-sm font-semibold text-slate-800">{title}</legend>
@@ -202,7 +213,8 @@ function DestinationForm() {
   const payload = {
     label: draft.label, remote: draft.remote, root: draft.root, stationId: draft.stationId, writable: draft.writable,
     createMissingRoot: canCreateRoot && draft.createMissingRoot,
-    ...(shared && { excludedStationIds: draft.excludedStationIds, excludedRoleIds: draft.excludedRoleIds }),
+    ...(shared && { excludedStationIds: draft.excludedStationIds }),
+    ...((shared || draft.excludedRoleIds.length > 0) && { excludedRoleIds: draft.excludedRoleIds }),
   };
   const valid = !!(draft.label.trim() && provider && draft.stationId && (provider !== 'smb' || draft.root.trim()) && (!shared || draft.excludedStationIds.length < stationOptions.length));
   const validDefault = (value: UploadDefaultFieldsValue, stationId: string) => value.uploadDefault !== 'department' ||
@@ -269,7 +281,7 @@ function DestinationForm() {
         </label>
         <label className="grid min-w-0 gap-1 text-sm">المحطة
           <select required className={input} disabled={!!busy} value={draft.stationId} onChange={event => {
-            setDraft({ ...draft, stationId: event.target.value, excludedStationIds: [], excludedRoleIds: [] });
+            setDraft({ ...draft, stationId: event.target.value, excludedStationIds: [] });
             setNewDefault({});
           }}>
             <option value="">اختر محطة</option>
@@ -302,13 +314,14 @@ function DestinationForm() {
         <strong>وجهة التخزين</strong> · {providers[selectedAccount.provider]} · <bdi>{selectedAccount.label || selectedAccount.remote}</bdi>
         {' · '}<bdi dir="auto">{draft.root.trim() || 'جذر الحساب'}</bdi>
       </p>}
-      {shared && <details className="rounded-lg border border-slate-200 bg-slate-50 px-3">
+      {draft.stationId && (shared || roleOptions.length > 0) && <details className="rounded-lg border border-slate-200 bg-slate-50 px-3">
         <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-slate-800">
-          ما عدا المحطات أو الأدوار التالية{exceptionCount > 0 ? ' (' + exceptionCount + ')' : ''}
+          {shared ? 'ما عدا المحطات أو الأدوار التالية' : 'استثناء أدوار من هذه الوجهة'}{exceptionCount > 0 ? ' (' + exceptionCount + ')' : ''}
         </summary>
-        <div className="grid gap-3 pb-3 sm:grid-cols-2">
+        <p className="pb-2 text-xs leading-5 text-slate-600">ينطبق الاستثناء على الدور الأساسي وكل دور مخصص مبني عليه. تبقى أذونات الوسائط والحساب السحابي مطلوبة.</p>
+        <div className={shared ? 'grid gap-3 pb-3 sm:grid-cols-2' : 'grid gap-3 pb-3'}>
           {([{ field: 'excludedStationIds', options: stationOptions, title: 'المحطات المستثناة' },
-            { field: 'excludedRoleIds', options: roleOptions, title: 'الأدوار المستثناة' }] as const).map(({ field, options, title }) => (
+            { field: 'excludedRoleIds', options: roleOptions, title: 'الأدوار المستثناة' }] as const).filter(item => shared || item.field === 'excludedRoleIds').map(({ field, options, title }) => (
             <fieldset key={field} disabled={!!busy} className="min-w-0">
               <legend className="pb-1 text-sm font-semibold text-slate-800">{title}</legend>
               <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white px-2">
@@ -370,6 +383,7 @@ function DestinationForm() {
               {' · '}<bdi dir="auto">{item.root || 'جذر الحساب'}</bdi>
             </p>
             <p className="text-xs text-slate-600">{item.stationId === ALL_STORAGE_STATIONS ? 'كل المحطات' : data.stations.find(station => station.id === item.stationId)?.name} · {item.writable ? 'قراءة ورفع' : 'قراءة فقط'}{!item.managed && ' · إعداد الخادم'}</p>
+            {item.uploadBase && <p className="text-xs text-slate-700">مجلد الرفع الافتراضي · <bdi>{item.uploadBase}</bdi></p>}
             {item.uploadDefault && <p className="text-xs font-semibold text-blue-700">
               {item.uploadDefault === 'station' ? 'افتراضي للمحطة' : 'افتراضي لقسم ' + (departments.find(department => department.id === item.uploadDepartmentId)?.name ?? '(غير متاح)')}
             </p>}

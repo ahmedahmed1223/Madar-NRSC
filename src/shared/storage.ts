@@ -180,6 +180,7 @@ export interface NamedMediaDestination {
   provider: StorageDestinationProvider;
   account: string;
   root: string;
+  uploadBase?: string;
   binding: string;
   writable: boolean;
   recommended?: MediaUploadDefaultScope;

@@ -60,9 +60,9 @@ export function TurnContext(props: {
           onClick={() => { if (mode !== active || mode !== 'editorial') props.selectMode?.(mode === active ? 'editorial' : mode); }}>{label}</button>)}
     </div>}
     <span title={model}>{summary}</span>
-    {!!model && <button type="button" title={'خيارات المحادثة · ' + model} aria-label="خيارات المحادثة"
+    <button type="button" title={model ? 'خيارات المحادثة · ' + model : 'خيارات المحادثة'} aria-label="خيارات المحادثة"
       aria-expanded={props.optionsOpen} onClick={props.toggleOptions}>
-      <Settings size={18} aria-hidden/><bdi>{model}</bdi>
-    </button>}
+      <Settings size={18} aria-hidden/>{model && <bdi>{model}</bdi>}
+    </button>
   </div>;
 }

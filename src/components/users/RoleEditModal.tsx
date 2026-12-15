@@ -12,6 +12,7 @@ import { ASSIGNABLE_SCREENS, SCREEN_GROUPS, screenLabel } from '../../shared/scr
 import { screenPermission } from '../../shared/commandPalette';
 import { Shield, Check } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
+import { permissionExplanation } from './PermissionAccessGuide';
 
 interface RoleEditModalProps {
   isOpen: boolean;
@@ -398,7 +399,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
                           ({perm.code})
                         </span>
                       </span>
-                      <span className="block text-2xs text-slate-500 mt-0.5">{perm.description}</span>
+                      <span className="block text-2xs text-slate-500 mt-0.5">{permissionExplanation(perm)}</span>
                     </span>
                   </span>
 
@@ -430,6 +431,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
               {SCREEN_GROUPS.map((group) => (
                 <div key={group.label} role="group" aria-label={group.label} className="bg-white border border-slate-200 rounded-xl p-3">
                   <p className="text-xs font-bold text-slate-700 mb-1">{group.label}</p>
+                  {group.navs.includes('media') && <p className="mb-1 text-2xs leading-5 text-slate-600">تتبع مجلدات التخزين والأرشيف ومشاريع المونتاج ظهور المكتبة وتتطلب صلاحية الاستعراض.</p>}
                   {group.navs.map((nav) => {
                     const needs = screenPermission(nav);
                     const lacks = !!needs && !selectedPermissions.includes(needs);

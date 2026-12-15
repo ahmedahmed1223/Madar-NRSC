@@ -526,10 +526,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'media') {
           // Ownership decides who may delete a file, so it is set by the server and never changes.
-          const owner = kind === 'create'
-            ? { id: auth.user.id, name: auth.user.fullName }
-            : { id: before?.ownerId ?? before?.uploadedById, name: before?.ownerName ?? before?.uploadedByName };
-          after = { ...after, ownerId: owner.id, ownerName: owner.name, uploadedById: owner.id, uploadedByName: owner.name };
+          // Folder discovery can label the uploader differently from the owner.
+          // Preserve each stored field, including absent legacy display names.
+          after = kind === 'create'
+            ? { ...after, ownerId: auth.user.id, ownerName: auth.user.fullName, uploadedById: auth.user.id, uploadedByName: auth.user.fullName }
+            : { ...after, ownerId: before?.ownerId, ownerName: before?.ownerName, uploadedById: before?.uploadedById, uploadedByName: before?.uploadedByName };
         }
 
         if (collection === 'diary' || collection === 'resources' || collection === 'bookings') {
@@ -579,7 +580,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const policyAfter = collection === 'editLocks' ? { ...after, explicit: incoming.explicit === true } : after;
-        const denied = POLICIES[collection]({ auth, collection, kind, before, after: policyAfter, list: context.listData });
+        // Compare equivalent representations. Older destination uploads stored
+        // both url and fileUrl, while every incoming media write is canonical.
+        const policyBefore = collection === 'media' && before ? canonicalMediaAsset(before) : before;
+        const denied = POLICIES[collection]({ auth, collection, kind, before: policyBefore, after: policyAfter, list: context.listData });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
         if (collection === 'tasks') {

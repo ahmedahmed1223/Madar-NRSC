@@ -1,4 +1,4 @@
-import { matchingDropboxServiceAccount, nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
+import { inspectDropboxWrite, matchingDropboxServiceAccount, nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
@@ -27,7 +27,7 @@ const root = '/api/v1/storage/destinations';
 const editVersion = (item: MediaDestination) => createHash('sha256').update(JSON.stringify(item)).digest('hex');
 // Keep stored paths relative while accepting Dropbox's displayed syntax.
 const dropboxDestinationPath = (input: unknown) => destinationPath(typeof input === 'string' ? input.trim().replace(/^\//, '') : input);
-const editableDestinationFields = new Set(['version', 'label', 'writable', 'excludedStationIds', 'excludedRoleIds']);
+const editableDestinationFields = new Set(['version', 'label', 'writable', 'excludedStationIds', 'excludedRoleIds', 'uploadBase']);
 const departmentAtStation = (departments: readonly Department[], id: string | undefined, station: string | undefined) => {
   const department = departments.find(item => item.id === id && !item.archived);
   if (!department || !station) return false;
@@ -36,6 +36,12 @@ const departmentAtStation = (departments: readonly Department[], id: string | un
 
 export function destinationDownloadUrl(id: string, folder: string, name: string) {
   return root + '/' + encodeURIComponent(id) + '/download?' + new URLSearchParams({ folder, name });
+}
+
+function automaticUploadFolder(db: NewsroomDatabase, req: Request, d: MediaDestination, parent: string) {
+  const stationId = resolveDestinationUploadStation(db, req.auth!, d);
+  if (!stationId) throw new UploadError(403, 'لا توجد محطة متاحة للرفع إلى هذه الوجهة.');
+  return { day: cloudUploadDayFolder(db, [d.root, parent].filter(Boolean).join('/'), stationId), stationId };
 }
 
 export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
@@ -61,16 +67,29 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       if (choice.binding !== undefined && choice.binding !== binding) throw new UploadError(409, 'تغيّرت وجهة التخزين بعد اختيارها. راجع إعدادها قبل الرفع.');
       const requestedFolder = destinationPath(choice?.folder);
       const libraryUpload = req.body.clientUploadId || req.body.registerInLibrary === true || req.body.registerInLibrary === 'catalog';
-      if (!libraryUpload || !usesDatedDestinationFolder(d.provider, requestedFolder)) return { id: d.id, folder: requestedFolder, binding };
-      const stationId = resolveDestinationUploadStation(db, req.auth!, d);
-      if (!stationId) throw new UploadError(403, 'لا توجد محطة متاحة للرفع إلى هذه الوجهة.');
-      return { id: d.id, folder: cloudUploadDayFolder(db, d.root, stationId), binding, requestedFolder, stationId };
+      const datedSubfolder = !req.body.clientUploadId && d.provider === 'dropbox' && choice.organizeByDate === true;
+      if (!libraryUpload || (!datedSubfolder && !usesDatedDestinationFolder(d.provider, requestedFolder))) return { id: d.id, folder: requestedFolder, binding };
+      // Preserve the selected base in the upload stage. A later settings change must
+      // affect only new transfers and must not change the binding of existing files.
+      const uploadBase = requestedFolder || d.uploadBase || '';
+      const { day, stationId } = automaticUploadFolder(db, req, d, uploadBase);
+      const folder = destinationPath([uploadBase, day].filter(Boolean).join('/'));
+      return { id: d.id, binding, requestedFolder, folder, stationId, ...(uploadBase && { uploadBase }) };
     },
     authorize: authorizedDestination,
     async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string, registerInLibrary: boolean) {
       let { destination: d, auth } = authorizedDestination(choice, req);
-      if (choice.requestedFolder === '' && choice.folder && usesDatedDestinationFolder(d.provider, choice.requestedFolder)) {
-        await prepareDestinationUploadFolder(d, choice.folder, db);
+      if (choice.requestedFolder !== undefined && choice.folder && usesDatedDestinationFolder(d.provider, '')) {
+        const parent = choice.uploadBase ?? choice.requestedFolder;
+        if (parent && !choice.folder.startsWith(parent + '/')) throw new UploadError(409, 'تغيّر مسار الرفع. اختر المجلد من جديد.');
+        const scope = parent ? { ...d, root: [d.root, parent].filter(Boolean).join('/') } : d;
+        try {
+          await prepareDestinationUploadFolder(scope, parent ? choice.folder.slice(parent.length + 1) : choice.folder, db);
+        } catch (error) {
+          if (d.provider !== 'dropbox' || !(error instanceof UploadError) || ![400, 404, 409].includes(error.status)) throw error;
+          throw new UploadError(error.status, 'تعذّر تجهيز مجلدات التاريخ. ' + error.message +
+            ' اختر مجلدًا موجودًا يسمح بالكتابة، ثم حدّد إن أردت تنظيمه بالتاريخ.', 'STORAGE_FOLDER_PREPARE_FAILED');
+        }
         ({ destination: d, auth } = authorizedDestination(choice, req));
       }
       const name = await (registerInLibrary ? commitManagedMedia(db, d, choice.folder, localFile, record)
@@ -102,10 +121,14 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       return {
         id: d.id, label: d.label, provider: d.provider, stationId: d.stationId,
         account: mediaDestinationPlace(db, d).account, root: d.root, binding: destinationBinding(d), writable, recommended,
+        ...(d.uploadBase && { uploadBase: d.uploadBase }),
         ...(d.remote.startsWith(nativeStoragePrefix) && { canTrashFolders: true }),
+        ...(writable && d.provider === 'dropbox' && d.remote.startsWith(nativeStoragePrefix) &&
+          auth.can('system.settings') && auth.can('system.storage_destinations_manage') && mayManageScope(req, d.stationId) &&
+          { canCheckWrite: true }),
         ...(d.provider === 'gdrive' && d.root && writable && mayManageScope(req, d.stationId) &&
           auth.can('system.settings') && auth.can('system.storage_destinations_manage') && { canRepairRoot: true }),
-        ...(auth.can('system.settings') && d.stationId === ALL_STORAGE_STATIONS && {
+        ...(auth.can('system.settings') && {
           excludedStationIds: d.excludedStationIds, excludedRoleIds: d.excludedRoleIds,
         }),
       };
@@ -160,8 +183,8 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     const stations = stationsOf(db.getRow('settings', 'singleton')?.d);
     const excludedStationIds = checkedExclusions(req.body?.excludedStationIds, new Set(stations.map(station => station.id)));
     const excludedRoleIds = checkedExclusions(req.body?.excludedRoleIds, new Set(loadRoles(db).map(role => role.id)));
-    if (stationId !== ALL_STORAGE_STATIONS && (excludedStationIds.length || excludedRoleIds.length)) {
-      throw new UploadError(400, 'الاستثناءات متاحة عند اختيار كل المحطات');
+    if (stationId !== ALL_STORAGE_STATIONS && excludedStationIds.length) {
+      throw new UploadError(400, 'استثناء محطات متاح عند اختيار كل المحطات');
     }
     if (stationId === ALL_STORAGE_STATIONS && stations.length === excludedStationIds.length) {
       throw new UploadError(400, 'أبقِ محطة واحدة على الأقل ضمن النطاق');
@@ -190,7 +213,8 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       .filter(item => item.stationId === ALL_STORAGE_STATIONS ? mayManageAllStations(req) : stations.some(station => station.id === item.stationId))
       .map(row => {
         const { editRevision: _editRevision, ...item } = row;
-        return { ...item, managed, ...(managed && { editVersion: editVersion(row) }) };
+        return { ...item, managed, ...(managed && { editVersion: editVersion(row) }),
+          ...(managed && item.provider === 'dropbox' && item.remote.startsWith(nativeStoragePrefix) && { canSetUploadBase: true }) };
       });
     let accountsError: string | undefined;
     const accounts = await linkedMediaAccounts().catch(() => {
@@ -296,7 +320,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     audit(req.auth!.user, 'STORAGE_UPLOAD_DEFAULT_CHANGED', destinationAuditEntity, id, 'INFO', 'تحديث وجهة الرفع الافتراضية', req.ip);
     res.json({ data: true });
   });
-  manage.put('/:id', (req, res) => {
+  manage.put('/:id', async (req, res) => {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         Object.keys(body).some(key => !editableDestinationFields.has(key)) ||
@@ -306,6 +330,19 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       throw new UploadError(400, 'بيانات تعديل وجهة التخزين غير صالحة');
     }
     const id = String(req.params.id);
+    const uploadBase = Object.hasOwn(body, 'uploadBase') ? dropboxDestinationPath(body.uploadBase) : undefined;
+    if (uploadBase !== undefined) {
+      const item = requireDestination(db, req.auth!, id);
+      if (!mayManageScope(req, item.stationId) || configuredMediaDestinations().some(row => row.id === id)) {
+        throw new UploadError(404, 'وجهة التخزين غير متاحة للتعديل');
+      }
+      if (item.provider !== 'dropbox' || !item.remote.startsWith(nativeStoragePrefix)) throw new UploadError(400, 'اختر وجهة Dropbox المضافة من مدار.');
+      if (editVersion(item) !== body.version) throw new UploadError(409, 'تغيّرت إعدادات الوجهة. حدّث القائمة قبل إعادة التعديل.');
+      if (uploadBase) {
+        const folder = destinationPath([item.root, uploadBase].filter(Boolean).join('/'));
+        await verifyDropboxDestination(db, item.remote, folder, 'write', []);
+      }
+    }
     let version: string | undefined;
     let changes: string[] = [];
     storeMediaDestinations(db, rows => {
@@ -321,14 +358,15 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
         ? checkedExclusions(body.excludedStationIds, stationIds) : item.excludedStationIds;
       const excludedRoleIds = Object.hasOwn(body, 'excludedRoleIds')
         ? checkedExclusions(body.excludedRoleIds, new Set(loadRoles(db).map(role => role.id))) : item.excludedRoleIds;
-      if (item.stationId !== ALL_STORAGE_STATIONS && (excludedStationIds?.length || excludedRoleIds?.length)) {
-        throw new UploadError(400, 'الاستثناءات متاحة عند اختيار كل المحطات');
+      if (item.stationId !== ALL_STORAGE_STATIONS && excludedStationIds?.length) {
+        throw new UploadError(400, 'استثناء محطات متاح عند اختيار كل المحطات');
       }
       if (item.stationId === ALL_STORAGE_STATIONS && stationIds.size > 0 &&
           [...stationIds].every(station => excludedStationIds?.includes(station))) {
         throw new UploadError(400, 'أبقِ محطة واحدة على الأقل ضمن النطاق');
       }
       const next = { ...item, label: body.label.trim(), writable: body.writable,
+        uploadBase: uploadBase === undefined ? item.uploadBase : uploadBase || undefined,
         excludedStationIds: excludedStationIds?.length ? excludedStationIds : undefined,
         excludedRoleIds: excludedRoleIds?.length ? excludedRoleIds : undefined,
         uploadDefault: body.writable ? item.uploadDefault : undefined,
@@ -338,6 +376,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
         (a?.length ?? 0) === (b?.length ?? 0) && (!a?.length || a.every(value => b?.includes(value)));
       changes = [
         ...(next.label !== item.label ? ['اسم العرض'] : []),
+        ...(next.uploadBase !== item.uploadBase ? ['مجلد الرفع الافتراضي'] : []),
         ...(next.writable !== (item.writable === true) ? [next.writable ? 'السماح بالرفع' : 'تحويل إلى القراءة فقط'] : []),
         ...(!sameIds(next.excludedStationIds, item.excludedStationIds) ? ['استثناءات المحطات'] : []),
         ...(!sameIds(next.excludedRoleIds, item.excludedRoleIds) ? ['استثناءات الأدوار'] : []),
@@ -370,6 +409,15 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     const folder = destinationPath(req.query.folder ?? '');
     const entries = await listDestination(d, folder, db);
     res.json({ data: { entries, watches: watchedFolders(db, req.auth!.user.id, d.id) } });
+  });
+  router.post('/:id/check-write', requirePermission('system.settings'), requirePermission('system.storage_destinations_manage'), async (req, res) => {
+    const d = requireDestination(db, req.auth!, req.params.id, true);
+    if (!mayManageScope(req, d.stationId)) throw new UploadError(403, 'نطاق المحطات غير متاح لحسابك');
+    if (d.provider !== 'dropbox' || !d.remote.startsWith(nativeStoragePrefix)) throw new UploadError(400, 'اختر حساب Dropbox مرتبطًا من مدار.');
+    const folder = destinationPath(req.body?.folder ?? '');
+    const parent = folder || d.uploadBase || '';
+    const day = !folder || req.body?.organizeByDate === true ? automaticUploadFolder(db, req, d, parent).day : '';
+    res.json({ data: await inspectDropboxWrite(db, d.remote, [d.root, parent].filter(Boolean).join('/'), day) });
   });
   router.get('/:id/activity', requirePermission('system.settings'), (req, res) => {
     const d = requireDestination(db, req.auth!, req.params.id);

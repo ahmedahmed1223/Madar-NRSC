@@ -1936,6 +1936,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         <Suspense fallback={null}>
           <AiWorkspaceHost openRequest={workspaceOpenRequest} onOpenHandled={requestAssistant} key={workspaceScope} userId={currentUser.id} entryScope={workspaceScope} databaseId={draftDatabase}
             screen={activeNav} onNavigate={openLink}
+            canConfigureChat={RbacService.canOpenScreen(currentUser, 'settings') && RbacService.hasPermission(currentUser, 'system.settings') &&
+              ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role)}
             onUseOutput={activeNav === 'news-editor' ? (text) => {
               const accepted = recordEditor.current?.previewAiInsertion(text) ?? false;
               if (!accepted) addToast({ type: 'warning', title: 'يتعذّر معاينة الإدراج', message: 'تحقق من صلاحية التحرير وقفل الخبر ومن طول الرد.' });

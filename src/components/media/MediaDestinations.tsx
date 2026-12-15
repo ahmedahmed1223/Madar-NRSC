@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Copy, File, Download, FolderInput, FolderOpen, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { Modal } from '../common/Modal';
-import { apiFetch } from '../../services/http';
+import { apiFetch, ApiError } from '../../services/http';
 import { ACCEPTED_UPLOAD_TYPES, discardMediaUpload, uploadDestinationFile, type UploadedFile } from '../../services/mediaUpload';
 import { matchesQuery } from '../../shared/search';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
@@ -15,8 +15,9 @@ import { RbacService } from '../../services/rbacService';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
 import { plannedDestinationPlace, StoragePlaceLine } from './MediaStoragePlace';
 
-interface Destination extends StorageDestinationScope, NamedMediaDestination { canTrashFolders?: boolean; canRepairRoot?: boolean }
-interface Entry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
+interface Destination extends StorageDestinationScope, NamedMediaDestination { canTrashFolders?: boolean; canRepairRoot?: boolean; canCheckWrite?: boolean }
+interface WriteCheck { space: 'team' | 'member' | 'account'; planned: string; checked: string; write: 'scope' | 'folder' }
+interface Entry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean; readOnly?: boolean }
 interface Recipient { type: 'user' | 'department'; id: string }
 const kinds = { video: 'الفيديو', audio: 'الصوت', image: 'الصور', document: 'الوثائق' };
 type FileKind = keyof typeof kinds;
@@ -53,6 +54,9 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
   const [notice, setNotice] = useState('');
   const [move, setMove] = useState<{ folder: string; name: string; isFolder: boolean; action: 'move' | 'copy' }>();
   const [file, setFile] = useState<File>();
+  const [canRelocate, setCanRelocate] = useState(false);
+  const [organizeByDate, setOrganizeByDate] = useState(false);
+  const folderLocked = busy || (!!file && !canRelocate);
   const [percent, setPercent] = useState(0);
   const [activity, setActivity] = useState<Activity[]>();
   const [activitySearch, setActivitySearch] = useState('');
@@ -99,7 +103,29 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
   useEffect(() => () => upload.current?.abort(), []);
 
   const refresh = () => reload(n => n + 1);
-  const changeFolder = (value: string) => { setFolder(value); setPage(0); setSearch(''); setNotice(''); };
+  const checkWrite = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('جارٍ فحص مسار الرفع في Dropbox…');
+    try {
+      const { data } = await apiFetch<{ data: WriteCheck }>(path + '/check-write', { method: 'POST', json: { folder, organizeByDate } });
+      const space = { team: 'مساحة الفريق', member: 'مساحة العضو', account: 'مساحة الحساب' }[data.space];
+      const access = data.write === 'scope' ? 'إذن التطبيق متاح. لم تُثبت إمكانية إنشاء مجلد في الجذر.'
+        : 'إذن التطبيق متاح ولم يظهر قيد القراءة فقط في ' + data.checked + '.';
+      setNotice(`${space} · مسار الرفع المتوقع ${data.planned} · ${access} لم يُرفع ملف أو يُنشأ مجلد.`);
+    } catch (error) { setNotice(''); setError(explain(error)); }
+    finally { setBusy(false); }
+  };
+  const changeFolder = (value: string) => {
+    if (file && canRelocate && value !== folder) {
+      // The old cursor is bound to the rejected folder. Keep the local file,
+      // but never start a transfer to another path without a new button press.
+      void discardMediaUpload(file);
+      setPercent(0);
+    }
+    setOrganizeByDate(false);
+    setFolder(value); setPage(0); setSearch(''); setNotice('');
+  };
   const command = async (target: string, method: 'POST' | 'PUT', json: object, success: string) => {
     setBusy(true);
     setError('');
@@ -113,18 +139,20 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
     finally { setBusy(false); }
   };
   async function sendFile() {
-    if (!file || !destination || upload.current) return;
+    if (!file || !destination?.writable || !result || upload.current) return;
     const controller = new AbortController();
     upload.current = controller;
+    setCanRelocate(false);
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const uploaded = await uploadDestinationFile(file, { id, folder, binding: destination.binding }, userId, controller.signal, setPercent, 'catalog');
+      const uploaded = await uploadDestinationFile(file, { id, folder, binding: destination.binding, ...(organizeByDate && { organizeByDate: true }) }, userId, controller.signal, setPercent, 'catalog');
       setFile(undefined);
       setNotice(uploaded.storageLocation?.path ? 'أُضيف الملف إلى مكتبة الوسائط وحُفظ في · ' + uploaded.storageLocation.path : 'أُضيف الملف إلى مكتبة الوسائط.');
       refresh();
     } catch (error) {
+      if (error instanceof ApiError && (error.code === 'STORAGE_FOLDER_WRITE_DENIED' || error.code === 'STORAGE_FOLDER_PREPARE_FAILED')) setCanRelocate(true);
       setError(controller.signal.aborted ? 'توقف الرفع. استأنفه من آخر جزء أكّده الخادم.' : explain(error));
     } finally { upload.current = null; setBusy(false); }
   }
@@ -198,11 +226,26 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           </label>
           <button type="button" className={button} disabled={busy} onClick={refresh} title="تحديث المجلد" aria-label="تحديث المجلد"><RefreshCw size={16} aria-hidden /></button>
         </div>
-        <p className="text-sm text-slate-700"><StoragePlaceLine place={plannedDestinationPlace(destination, folder)} /></p>
+        <p className="text-sm text-slate-700"><StoragePlaceLine place={plannedDestinationPlace({ ...destination, uploadBase: undefined }, folder)} /></p>
+        {!folder && destination.writable && destination.uploadBase &&
+          <p className="text-sm text-slate-700">مجلد الرفع الافتراضي · <bdi>{destination.uploadBase}</bdi> · ثم المحطة والتاريخ</p>}
         <nav aria-label="مسار المجلد" className="flex flex-wrap items-center gap-1.5 text-sm">
-          <button type="button" className={button} disabled={busy || !!file || !folder} onClick={() => changeFolder('')}>المجلد الرئيسي</button>
-          {folder.split('/').filter(Boolean).map((part, i, all) => <button type="button" className={button} key={i} disabled={busy || !!file || i === all.length - 1} onClick={() => changeFolder(all.slice(0, i + 1).join('/'))}>{part}</button>)}
+          <button type="button" className={button} disabled={folderLocked || !folder} onClick={() => changeFolder('')}>المجلد الرئيسي</button>
+          {folder.split('/').filter(Boolean).map((part, i, all) => <button type="button" className={button} key={i} disabled={folderLocked || i === all.length - 1} onClick={() => changeFolder(all.slice(0, i + 1).join('/'))}>{part}</button>)}
+          {destination.canCheckWrite && <button type="button" className={button} disabled={busy || !result} onClick={() => void checkWrite()}>
+            فحص مسار الرفع
+          </button>}
         </nav>
+        {destination.provider === 'dropbox' && destination.writable && folder &&
+          <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={organizeByDate} disabled={busy || (!!file && percent > 0 && !canRelocate)} onChange={event => {
+              if (file) void discardMediaUpload(file);
+              setNotice(''); setPercent(0); setOrganizeByDate(event.target.checked);
+            }} />
+            تنظيم الرفع داخل هذا المجلد حسب المحطة والسنة والشهر واليوم
+          </label>}
+        {!destination.writable && <p className="text-sm text-slate-600">الوجهة للقراءة فقط في مدار. راجع إعداد الرفع للوجهة وصلاحية رفع الوسائط في المحطة.</p>}
+        {destination.writable && !canManage && <p className="text-sm text-slate-600">يمكنك الرفع وإنشاء مجلدات. إدارة الملفات تتطلب صلاحية حذف الوسائط في مدار.</p>}
         {move && <section className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm" aria-label="اختيار المجلد المقصود">
           <span className="min-w-0 wrap-anywhere">{move.action === 'copy' ? 'نسخ' : 'نقل'} «{move.name}». اختر المجلد المقصود.</span>
           <button type="button" className={button + ' bg-white'} disabled={busy || !result || (folder === move.folder && move.action === 'move')} onClick={async () => {
@@ -252,18 +295,19 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
             {!file && <label className={button + ' cursor-pointer focus-within:ring-2 focus-within:ring-blue-600'}>
               <UploadCloud size={16} aria-hidden /> اختر ملفًا للرفع
               <input type="file" className="sr-only" accept={ACCEPTED_UPLOAD_TYPES.join(',')} disabled={busy || !result}
-                onChange={event => { setFile(event.target.files?.[0]); setPercent(0); }} />
+                onChange={event => { setFile(event.target.files?.[0]); setCanRelocate(false); setPercent(0); }} />
             </label>}
           </>}
         </div>
         {file && <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 p-2.5 text-sm">
           <span dir="auto" className="break-all">{file.name}</span>
-          {usesDatedDestinationFolder(destination.provider, folder) && <span>الحفظ في مجلد اليوم داخل وجهة المحطة · سنة / شهر / يوم</span>}
+          {canRelocate && <span role="status">يمكنك فتح مجلد آخر هنا مع الاحتفاظ بالملف. راجع المسار ثم اضغط «ابدأ الرفع» ليبدأ من جديد.</span>}
+          {(organizeByDate || usesDatedDestinationFolder(destination.provider, folder)) && <span>الحفظ في مجلد اليوم داخل وجهة المحطة · سنة / شهر / يوم</span>}
           <progress aria-label="تقدّم الرفع" value={percent} max={100} />
           <span>{percent}%</span>
           {busy && percent === 99 && <span role="status">جارٍ تأكيد الحفظ في وجهة التخزين…</span>}
           {busy ? <button type="button" className={button} disabled={percent === 99} onClick={() => upload.current?.abort()}>إيقاف مؤقت</button> :
-            <><button type="button" className={button} onClick={() => void sendFile()}>{percent ? 'استئناف الرفع' : 'ابدأ الرفع'}</button>
+            <><button type="button" className={button} disabled={!result || !destination.writable} onClick={() => void sendFile()}>{percent ? 'استئناف الرفع' : 'ابدأ الرفع'}</button>
               <button type="button" className={button} onClick={() => { void discardMediaUpload(file); setFile(undefined); setPercent(0); }}>إلغاء الرفع</button></>}
         </div>}
         <div className="divide-y divide-slate-200 border-y border-slate-200">
@@ -271,8 +315,9 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           {result && !visible.length && <p className="py-3 text-sm">{search ? 'لا توجد نتائج لهذا البحث' : 'المجلد فارغ'}</p>}
           {visible.slice(currentPage * pageLength, (currentPage + 1) * pageLength).map(entry => <div key={entry.name} className="flex min-w-0 items-center gap-2 py-1.5 text-sm">
             {entry.ambiguous ? <span dir="auto" className="min-w-0 flex-1 break-all">{entry.name} · اسم مكرر في الوجهة</span> : entry.folder
-              ? <button type="button" className={button + ' min-w-0 justify-start text-start'} disabled={busy || !!file} onClick={() => changeFolder([folder, entry.name].filter(Boolean).join('/'))}><Folder size={16} className="shrink-0" aria-hidden /><span dir="auto" className="break-all">{entry.name}</span></button>
+              ? <button type="button" className={button + ' min-w-0 justify-start text-start'} disabled={folderLocked} onClick={() => changeFolder([folder, entry.name].filter(Boolean).join('/'))}><Folder size={16} className="shrink-0" aria-hidden /><span dir="auto" className="break-all">{entry.name}</span></button>
               : <span dir="auto" className="flex min-w-0 flex-1 items-center gap-2 wrap-anywhere"><File size={16} aria-hidden className="shrink-0 text-slate-500" />{entry.name}</span>}
+            {entry.readOnly && <span className="text-xs text-slate-600">للقراءة فقط في Dropbox</span>}
             <span className="hidden shrink-0 text-xs tabular-nums text-slate-600 lg:inline" title="حجم الملف">
               {!entry.folder && entry.size >= 0 ? new Intl.NumberFormat('ar', { maximumFractionDigits: 1 }).format(entry.size / 1_048_576) + ' م.ب' : ''}
             </span>
@@ -287,15 +332,15 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                 finally { setBusy(false); setNotice(''); }
               }}><FolderInput size={16} aria-hidden /></button>}
               {destination.writable && canManage && <>
-                <button type="button" className={button} disabled={busy || !!file || !!move} title="إعادة تسمية" aria-label={'إعادة تسمية ' + entry.name} onClick={async () => {
+                <button type="button" className={button} disabled={entry.readOnly || busy || !!file || !!move} title="إعادة تسمية" aria-label={'إعادة تسمية ' + entry.name} onClick={async () => {
                   const nextName = await promptDialog({ title: 'إعادة تسمية العنصر', label: 'الاسم الجديد', defaultValue: entry.name });
                   if (nextName?.trim() && nextName.trim() !== entry.name) void command('/entry', 'POST', { folder, operation: entry.folder ? 'rename-folder' : 'rename-file', name: entry.name, nextName: nextName.trim() }, 'تم تغيير الاسم');
                 }}><Pencil size={16} aria-hidden /></button>
-                <button type="button" className={button} disabled={busy || !!file || !!move} title="نقل إلى مجلد" aria-label={'نقل ' + entry.name}
+                <button type="button" className={button} disabled={entry.readOnly || busy || !!file || !!move} title="نقل إلى مجلد" aria-label={'نقل ' + entry.name}
                   onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'move' })}><FolderOutput size={16} aria-hidden /></button>
                 <button type="button" className={button} disabled={busy || !!file || !!move} title="نسخ إلى مجلد" aria-label={'نسخ ' + entry.name}
                   onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'copy' })}><Copy size={16} aria-hidden /></button>
-                <button type="button" className={button} disabled={busy || !!file || !!move} title={entry.folder ? (destination.canTrashFolders ? 'حذف المجلد ومحتوياته' : 'حذف مجلد فارغ') : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
+                <button type="button" className={button} disabled={entry.readOnly || busy || !!file || !!move} title={entry.folder ? (destination.canTrashFolders ? 'حذف المجلد ومحتوياته' : 'حذف مجلد فارغ') : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
                   if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟' +
                     (entry.folder && destination.canTrashFolders ? ' يشمل الحذف كل محتويات المجلد.' : ''), confirmLabel: 'حذف', danger: true })) {
                     void command('/entry', 'POST', { folder, operation: entry.folder ? (destination.canTrashFolders ? 'delete-folder' : 'remove-empty-folder') : 'delete-file', name: entry.name }, 'تم الحذف');

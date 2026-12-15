@@ -10,6 +10,7 @@ import { apiService } from '../../services/api';
 import { permissionTargetRestriction, type PermissionTarget, type PermissionWrite, type PermissionsSnapshot } from '../../shared/permissionsWorkspace';
 import type { User } from '../../types';
 import { matchesQuery } from '../../shared/search';
+import { accessKeywords, permissionExplanation, PermissionAccessGuide } from './PermissionAccessGuide';
 
 type EditorState = 'inherit' | 'grant' | 'deny';
 type SnapshotResponse = { success: boolean; data: PermissionsSnapshot };
@@ -231,7 +232,7 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
 
   const visiblePermissions = useMemo(() => ALL_PERMISSIONS.filter(permission =>
     (category === 'ALL' || permission.category === category) &&
-    matchesQuery(query, permission.nameAr, permission.nameEn, permission.code, permission.description)
+    matchesQuery(query, permission.nameAr, permission.nameEn, permission.code, permission.description, accessKeywords(permission.code))
   ), [query, category]);
 
   const selectedPermission = visiblePermissions.find((item) => item.code === selectedCode) ?? visiblePermissions[0];
@@ -541,7 +542,7 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
               <section className="rounded-xl border border-slate-300 bg-white p-4">
                 <div className="flex items-start justify-between gap-3"><div><h3 className="text-xs font-bold text-slate-900">{selectedPermission?.nameAr || 'اختر صلاحية'}</h3><p className="mt-1 text-2xs text-slate-500" dir="ltr">{selectedPermission?.code}</p></div>{selectedPermission && <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 text-2xs font-semibold text-slate-600">{kind === 'role' ? 'قرار الدور' : 'استثناء'}</span>}</div>
                 {selectedPermission && <div className="mt-3 space-y-3">
-                  <p className="text-xs leading-5 text-slate-700">{selectedPermission.description}</p>
+                  <p className="text-xs leading-5 text-slate-700">{permissionExplanation(selectedPermission)}</p>
                   <div className="flex flex-wrap items-center gap-2"><span className="text-2xs font-semibold text-slate-600">مستوى الحساسية</span><span className={`rounded-md px-2 py-1 text-2xs font-bold ${selectedPermission.riskLevel === 'CRITICAL' || selectedPermission.riskLevel === 'HIGH' ? 'border border-amber-300 bg-amber-50 text-amber-900' : 'border border-slate-300 bg-slate-100 text-slate-700'}`}>{riskLabels[selectedPermission.riskLevel]}</span><span className="text-2xs text-slate-600">{riskMeaning[selectedPermission.riskLevel]}</span></div>
                   {protectedRole ? <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-2xs leading-5 text-slate-700">
                     <p className="font-bold">هذه الصلاحية ممنوحة تلقائيًا لهذا الدور ولا يمكن إلغاؤها هنا.</p>
@@ -556,6 +557,10 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
                 </div>}
               </section>
 
+              {selectedPermission && accessKeywords(selectedPermission.code) && <PermissionAccessGuide
+                draft={draft} user={kind === 'user' ? selectedUser : undefined} role={kind === 'role' ? selectedRole : undefined}
+                settings={apiService.getSettings()} dirty={dirty}
+                canReadPolicy={resolvePermission(currentUser, 'system.settings', snapshot.roles, snapshot.departments).allowed} />}
               <section className="rounded-xl border border-slate-300 bg-white">
                 <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3"><div className="flex items-center gap-2"><Users className="h-4 w-4 text-slate-600" /><div><h3 className="text-xs font-bold text-slate-900">معاينة الصلاحية المحددة فقط</h3><p className="text-2xs text-slate-500">تأثير «{selectedPermission?.nameAr || '—'}»</p></div></div><span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-2xs tabular-nums text-slate-700">{previewUsers.length}</span></header>
                 {previewUsers.length ? <ul className="max-h-[40vh] divide-y divide-slate-100 overflow-y-auto">

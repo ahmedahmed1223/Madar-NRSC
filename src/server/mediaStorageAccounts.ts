@@ -59,6 +59,9 @@ export async function withStorageProvider<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); }
   catch (error) {
     if (error instanceof DriveError || error instanceof DropboxError) {
+      if (error instanceof DropboxError && error.status === 403 && error.summary === 'no_write_permission') {
+        throw new UploadError(403, error.message, 'STORAGE_FOLDER_WRITE_DENIED');
+      }
       throw new UploadError([400, 403, 404, 409, 422, 503].includes(error.status) ? error.status : 502, error.message);
     }
     if (error instanceof TypeError || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))) {
@@ -157,6 +160,34 @@ export async function verifyDropboxDestination(db: NewsroomDatabase, remote: str
     if (!path) return { accountType, write: 'scope' as const };
     await client.verifyFolderWriteAccess(path, signal);
     return { accountType, write: 'folder' as const };
+  });
+}
+
+/** Inspect only the existing part of the automatic path. Never create a test
+ * folder, upload a file, or probe above an administrator's configured root. */
+export async function inspectDropboxWrite(db: NewsroomDatabase, remote: string, root: string, dayFolder: string) {
+  const connection = nativeStorageClient(db, remote);
+  if (connection.provider !== 'dropbox') throw new UploadError(400, 'اختر وجهة Dropbox.');
+  const signal = AbortSignal.timeout(12_000);
+  const planned = [root, dayFolder].filter(Boolean).join('/');
+  return withStorageProvider(async () => {
+    const { client } = connection;
+    const account = await client.account(signal);
+    let checked = planned;
+    while (checked !== root) {
+      try {
+        if (!(await client.metadata('/' + checked, signal)).isFolder) throw new UploadError(409, 'يوجد ملف باسم مجلد الرفع المطلوب.');
+        break;
+      } catch (error) {
+        if (!(error instanceof DropboxError && error.status === 404 && /^path\/not_found(\/|$)/.test(error.summary || ''))) throw error;
+        checked = checked.split('/').slice(0, -1).join('/');
+      }
+    }
+    const result = await verifyDropboxDestination(db, remote, checked, 'write', []);
+    return {
+      space: account.teamSpace ? 'team' : account.memberHome || account.teamMemberId ? 'member' : 'account',
+      planned: '/' + planned, checked: '/' + checked, write: result.write,
+    };
   });
 }
 

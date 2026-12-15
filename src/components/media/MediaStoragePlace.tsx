@@ -18,7 +18,7 @@ export function defaultMediaPlace(status: StorageStatus | null | undefined): Med
 export function plannedDestinationPlace(destination: NamedMediaDestination, folder: string): MediaStoragePlace {
   return {
     provider: destination.provider, account: destination.account, destination: destination.label,
-    path: [destination.root, folder.trim()].filter(Boolean).join('/') || '/',
+    path: [destination.root, folder.trim() || destination.uploadBase].filter(Boolean).join('/') || '/',
   };
 }
 

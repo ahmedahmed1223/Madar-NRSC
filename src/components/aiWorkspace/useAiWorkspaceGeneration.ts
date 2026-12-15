@@ -62,6 +62,9 @@ export async function readEvents(response: Response, onEvent: (data: unknown) =>
 export function useAiWorkspaceGeneration(options: Target & { open: boolean; onArchiveRefresh: () => void }) {
   const { threadId, projectId, temporary, open, onArchiveRefresh } = options;
   const [availability, setAvailability] = useState(emptyAvailability);
+  const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [refreshId, setRefreshId] = useState(0);
+  const retryModels = () => setRefreshId(id => id + 1);
   const [review, setReview] = useState<{
     target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean, remember?: boolean) => void;
   } | null>(null);
@@ -76,17 +79,37 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
 
   useEffect(() => {
     if (!open) return;
-    const request = new AbortController();
+    let current: AbortController | undefined;
+    setAvailability(emptyAvailability);
+    setModelStatus('loading');
     const refresh = () => {
+      current?.abort();
+      const request = new AbortController();
+      current = request;
       void apiFetch<{ data: AiWorkspaceGenerationAvailability }>(base + '/generation' + projectQuery(temporary ? undefined : projectId), { signal: request.signal })
-        .then(result => { if (!request.signal.aborted) setAvailability(result.data); })
-        .catch(() => { if (!request.signal.aborted) setAvailability(emptyAvailability); });
+        .then(result => {
+          if (request.signal.aborted) return;
+          setAvailability(result.data);
+          setModelStatus('ready');
+        })
+        .catch(() => {
+          if (request.signal.aborted) return;
+          setAvailability(emptyAvailability);
+          setModelStatus('error');
+        });
     };
     refresh();
     const listener = () => { if (document.visibilityState === 'visible') refresh(); };
     window.addEventListener('focus', listener);
-    return () => { request.abort(); window.removeEventListener('focus', listener); };
-  }, [open, projectId, temporary]);
+    window.addEventListener('online', listener);
+    document.addEventListener('visibilitychange', listener);
+    return () => {
+      current?.abort();
+      window.removeEventListener('focus', listener);
+      window.removeEventListener('online', listener);
+      document.removeEventListener('visibilitychange', listener);
+    };
+  }, [open, projectId, temporary, refreshId]);
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -152,6 +175,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       // Get a fresh server-clock request key so a mobile clock in another time zone or drift cannot invalidate a new send.
       const { data } = await apiFetch<{ data: AiWorkspaceGenerationAvailability }>(base + '/generation' + projectQuery(temporary ? undefined : projectId), { signal: request.signal });
       setAvailability(data);
+      setModelStatus('ready');
       const permitted = remote ? data.remoteRoutes?.some(route => route.provider === remote.provider && route.model === model)
         : data.allowedModels.includes(model);
       if (!data.enabled || !permitted) throw new Error('لم يعد هذا النموذج متاحًا. اختر نموذجًا آخر.');
@@ -251,7 +275,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   }
 
   return {
-    availability, send, sending, stop, resetTemporary, error, review: review?.target === key && open ? review : null,
+    availability, modelStatus, retryModels, send, sending, stop, resetTemporary, error, review: review?.target === key && open ? review : null,
     messages: ongoing?.target === key ? displayTurn(ongoing.turn, sending) : [],
     temporaryMessages,
   };

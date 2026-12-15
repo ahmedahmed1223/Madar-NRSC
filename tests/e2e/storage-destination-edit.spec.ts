@@ -9,6 +9,38 @@ const item = { id: 'team', label: 'أرشيف الفريق', remote: account.rem
 const endpoint = '**/api/v1/storage/destinations/configuration';
 const title = 'حسابات التخزين والوجهات المتصلة';
 
+test('allows an administrator to choose a Dropbox upload folder without changing the browsing root', async ({ browser }) => {
+  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = session;
+  let uploadBase = '';
+  try {
+    await page.route(endpoint, route => route.fulfill({ json: { data: {
+      destinations: [{ ...item, canSetUploadBase: true, uploadBase }], accounts: [account], stations, roles,
+    } } }));
+    await page.route(endpoint + '/team', route => {
+      const payload = route.request().postDataJSON();
+      expect(payload).toEqual({ version: item.editVersion, label: item.label, writable: true, uploadBase: 'للرفع' });
+      uploadBase = payload.uploadBase;
+      return route.fulfill({ json: { data: { editVersion: 'opaque-ver-2' } } });
+    });
+    await page.goto('/settings');
+    await openSettingsSection(page, 'التخزين');
+    await page.getByText(title, { exact: true }).click();
+    const list = page.getByRole('region', { name: 'الوجهات المحفوظة' });
+    await list.getByRole('button', { name: 'تعديل الوجهة «أرشيف الفريق»' }).click();
+    const field = list.getByRole('textbox', { name: 'مجلد الرفع الافتراضي داخل الوجهة' });
+    await expect(field).toHaveValue('');
+    await field.fill('للرفع');
+    expect(uploadBase).toBe('');
+    await list.getByRole('button', { name: 'حفظ تعديل الوجهة' }).click();
+    await expect(list.getByText('للرفع', { exact: true })).toBeVisible();
+    await expect(list.getByText('/الفريق', { exact: true })).toBeVisible();
+    await list.getByRole('button', { name: 'تعديل الوجهة «أرشيف الفريق»' }).click();
+    await expect(field).toHaveValue('للرفع');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally { await session.close(); }
+});
+
 test('edits safe fields on a phone and shows the persisted destination', async ({ browser }) => {
   const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;

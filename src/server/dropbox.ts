@@ -27,7 +27,30 @@ interface DropboxAccount {
   teamMemberId?: string;
   rootNamespaceId?: string;
   teamSpace?: boolean;
+  memberHome?: boolean;
 }
+
+// The short error_summary can omit the nested path reason. Follow only Dropbox's
+// tagged unions, never echo provider messages, paths, request IDs or account data.
+function dropboxErrorTags(error: unknown): string[] {
+  const tags: string[] = [];
+  let current = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth++) {
+    const part = current as Record<string, unknown>;
+    const tag = part['.tag'];
+    if (typeof tag !== 'string' || !/^[a-z_]{1,48}$/.test(tag)) break;
+    tags.push(tag);
+    current = part[tag] ?? part.reason;
+  }
+  return tags;
+}
+
+const dropboxOperations: Record<string, string> = {
+  get_metadata: 'فحص المسار', create_folder_v2: 'إنشاء مجلد', upload: 'حفظ الملف',
+  start: 'بدء رفع الملف', append_v2: 'رفع جزء من الملف', finish: 'تأكيد حفظ الملف',
+  move_v2: 'نقل العنصر أو إعادة تسميته', copy_v2: 'نسخ العنصر', delete_v2: 'حذف العنصر',
+  get_temporary_upload_link: 'فحص إذن الكتابة', list_folder: 'قراءة المجلد',
+};
 
 type DropboxRequest = { headers?: Record<string, string>; body?: any; duplex?: 'half'; signal?: AbortSignal };
 type TeamMemberPage = { members: { id: string; name: string; email?: string }[]; cursor?: string };
@@ -50,6 +73,7 @@ export interface DropboxEntry {
   size: number;
   modifiedAt?: string;
   isFolder: boolean;
+  readOnly?: boolean;
 }
 
 export class DropboxError extends Error {
@@ -122,6 +146,7 @@ function toEntry(m: any): DropboxEntry {
     size: Number(m.size || 0),
     modifiedAt: m.server_modified || m.client_modified,
     isFolder: m['.tag'] === 'folder',
+    ...(m.sharing_info?.read_only === true && { readOnly: true }),
   };
 }
 
@@ -227,18 +252,39 @@ export class DropboxClient {
     if (!res.ok && res.status !== 206) {
       const text = await res.text().catch(() => '');
       let summary = text;
+      let scope = '';
       try {
         const body = JSON.parse(text);
         summary = typeof body.error_summary === 'string' ? body.error_summary : String(body.error?.['.tag'] || text);
+        const tags = dropboxErrorTags(body.error);
+        if (tags.length > 1 && tags.length >= summary.split('/').filter(part => part && part !== '...').length) {
+          summary = tags.join('/');
+        }
+        const required = body.error?.required_scope;
+        if (typeof required === 'string' && /^files\.(content|metadata)\.(read|write)$/.test(required)) scope = required;
       } catch {
-        // plain-text error
+        const required = text.match(/required scope\s+["'](files\.(?:content|metadata)\.(?:read|write))["']/i)?.[1];
+        if (required) { scope = required.toLowerCase(); summary = 'missing_scope'; }
       }
       if (/not_found/.test(summary)) throw new DropboxError(404, 'الملف غير موجود في Dropbox', summary);
       if (/insufficient_space/.test(summary)) throw new DropboxError(507, 'مساحة Dropbox ممتلئة', summary);
       if (/^invalid_root(\/|$)/.test(summary)) throw new DropboxError(409, 'تغيّر جذر مساحة Dropbox. تحقق من مسارات ملفات المكتبة ثم جدّد الربط.', 'invalid_root');
-      if (/^missing_scope(\/|$)/.test(summary)) throw new DropboxError(403, 'التفويض الحالي لا يمنح إذن العملية في Dropbox. جدّد التفويض ثم أعد المحاولة.', 'missing_scope');
+      if (/^missing_scope(\/|$)/.test(summary)) throw new DropboxError(403, scope
+        ? `فعّل إذن ${scope} في تطبيق Dropbox ثم جدّد تفويض حساب التخزين في مدار.`
+        : 'التفويض الحالي لا يمنح إذن العملية في Dropbox. جدّد التفويض ثم أعد المحاولة.', 'missing_scope');
+      // Dropbox can nest WriteError under path, path_write, from_write or to.
+      if (/(^|\/)no_write_permission(\/|$)/.test(summary)) {
+        throw new DropboxError(403, 'رفض Dropbox الكتابة في هذا المسار. اختر مجلدًا يملك حساب التخزين حق التعديل فيه، أو اطلب منح الحساب حق التعديل.', 'no_write_permission');
+      }
+      if (/(^|\/)(access_restricted|operation_suppressed)(\/|$)/.test(summary)) {
+        throw new DropboxError(403, 'منعت سياسة Dropbox هذه العملية في المجلد. راجع قيود المشاركة مع مسؤول الفريق.', 'access_restricted');
+      }
+      if (/(^|\/)team_folder(\/|$)/.test(summary)) {
+        throw new DropboxError(403, 'لا يسمح Dropbox بنقل مجلد الفريق نفسه أو حذفه من هنا. افتح المجلد لإدارة محتوياته.', 'team_folder');
+      }
       if (/^path\/no_permission(\/|$)/.test(summary)) throw new DropboxError(403, 'عضو Dropbox المختار لا يملك صلاحية العملية في المجلد المشترك.', 'path/no_permission');
-      throw new DropboxError(res.status, 'تعذر إكمال الطلب في Dropbox', summary);
+      const operation = dropboxOperations[url.split('/').at(-1) ?? ''];
+      throw new DropboxError(res.status, operation ? `تعذّر ${operation} في Dropbox (HTTP ${res.status}). افحص إذن الكتابة ومسار المجلد.` : 'تعذر إكمال الطلب في Dropbox', summary);
     }
     return res;
   }
@@ -248,7 +294,9 @@ export class DropboxClient {
     const res = await this.raw(`${this.hosts.api}/2/users/get_current_account`, { signal, headers });
     const body: any = await res.json();
     const name = String(body?.name?.display_name || body?.email || 'Dropbox');
-    if (!teamMemberId && !this.creds.useTeamSpace) return { name, id: body?.account_id };
+    if (!teamMemberId && !this.creds.useTeamSpace) {
+      return { name, id: body?.account_id, ...(body?.root_info?.['.tag'] === 'team' && { memberHome: true }) };
+    }
     if (body?.disabled || (teamMemberId && body?.team_member_id && body.team_member_id !== teamMemberId)) {
       throw new DropboxError(400, 'عضو Dropbox المحدد غير نشط أو غير متاح لهذا التفويض.', 'invalid_team_member');
     }
@@ -450,6 +498,7 @@ export class DropboxClient {
   async verifyFolderWriteAccess(path: string, signal: AbortSignal): Promise<void> {
     if (!path) return;
     const body = await this.call('files/get_metadata', { path }, signal);
+    if (body?.['.tag'] !== 'folder') throw new DropboxError(400, 'اختر مجلدًا موجودًا في Dropbox.');
     if (body?.sharing_info?.read_only === true) {
       throw new DropboxError(403, 'مجلد Dropbox للقراءة فقط بالنسبة للحساب المختار.', 'path/no_permission');
     }

@@ -1,6 +1,68 @@
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
+test('rechecks shared timeline permissions independently from creation and keeps pending edits on refusal', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const binding = 'd'.repeat(64);
+  const item = { id: '6ce714d1-c499-4288-ab07-0bf00d106654', title: 'مشروع مشترك تجريبي', description: '' };
+  let canRead = false;
+  let canEdit = false;
+  let writes = 0;
+  try {
+    await page.route('**/api/v1/media-archive/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/project-workspace')) return route.fulfill({ json: { binding } });
+      if (path.endsWith('/capabilities')) return route.fulfill({ json: {
+        binding, enabled: true, projects: canRead, projectCreate: false, projectTimeline: canRead,
+      } });
+      if (path.endsWith('/projects')) return route.fulfill({ json: { items: [item] } });
+      if (path.endsWith('/projects/' + item.id)) {
+        if (route.request().method() === 'PUT') {
+          writes++;
+          if (!canEdit) return route.fulfill({ status: 403, json: { code: 'ARCHIVE_FORBIDDEN' } });
+          return route.fulfill({ json: { ...route.request().postDataJSON(), id: item.id, revision: 'v2', editable: true } });
+        }
+        return route.fulfill({ json: { ...item, editable: canEdit, clips: [], revision: 'v1' } });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+    await page.goto('/media-projects');
+    const shared = page.getByRole('region', { name: 'مشاريع الأرشيف المشتركة' });
+    const refresh = shared.getByRole('button', { name: 'تحديث المشاريع والصلاحيات' });
+    await expect(shared).toContainText('إذن قراءة المشاريع');
+    canRead = true;
+    await refresh.click();
+    await expect(shared).toContainText('يتطلب الإنشاء إذن كتابة المشاريع');
+    await expect(shared.getByRole('button', { name: 'مشروع مشترك جديد' })).toHaveCount(0);
+    await shared.getByRole('button', { name: item.title }).click();
+    const timeline = page.getByRole('form', { name: 'محرر الخط الزمني' });
+    const title = timeline.getByRole('textbox', { name: 'اسم المشروع المشترك' });
+    const save = timeline.getByRole('button', { name: 'حفظ المشروع' });
+    await expect(title).not.toBeEditable();
+    await expect(save).toHaveCount(0);
+    canEdit = true;
+    await refresh.click();
+    await expect(title).toBeEditable();
+    await title.fill('تعديلات فريق المونتاج');
+    canEdit = false;
+    await save.click();
+    await expect(page.getByText(/لم يُحفظ المشروع. راجع إذن تعديل المشروع/)).toBeVisible();
+    await expect(title).toHaveValue('تعديلات فريق المونتاج');
+    await expect(save).toHaveCount(0);
+    canRead = false;
+    await refresh.click();
+    await expect(shared).toContainText('إذن قراءة المشاريع');
+    await expect(timeline).toHaveCount(0);
+    canRead = canEdit = true;
+    await refresh.click();
+    await expect(title).toHaveValue('تعديلات فريق المونتاج');
+    expect(writes).toBe(1);
+    await save.click();
+    await expect(page.getByText('حُفظ المشروع المشترك.', { exact: true })).toBeVisible();
+    expect(writes).toBe(2);
+  } finally { await close(); }
+});
+
 test('saves an ordered private rough cut and opens an authorized shared archive project', async ({ browser }, testInfo) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {

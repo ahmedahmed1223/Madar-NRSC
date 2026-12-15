@@ -33,7 +33,7 @@ export function checkFieldUploadOwner(req: Request, dbId: string): void {
   }
 }
 
-export interface ResumableDestination { id: string; folder: string; binding: string; requestedFolder?: string; stationId?: string }
+export interface ResumableDestination { id: string; folder: string; binding: string; requestedFolder?: string; stationId?: string; uploadBase?: string }
 
 interface Stage {
   id: string;
@@ -385,7 +385,7 @@ export function createResumableUploadRouter(
   const errors: ErrorRequestHandler = (error, req, res, _next) => {
     if (error instanceof UploadError) {
       sendErrorAfterDrain(req, res, error.status, {
-        error: error.message, ...(error instanceof UploadProgressChanged ? { code: 'UPLOAD_PROGRESS_CHANGED' } : {}),
+        error: error.message, code: error instanceof UploadProgressChanged ? 'UPLOAD_PROGRESS_CHANGED' : error.code,
       });
       return;
     }

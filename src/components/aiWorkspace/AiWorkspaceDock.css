@@ -504,6 +504,21 @@
 	color: var(--color-slate-600, #475569);
 	opacity: 1;
 }
+.aiw-model-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+}
+.aiw-composer-footer .aiw-model-actions button {
+	min-width: 0;
+	min-height: 40px;
+	padding-inline: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-blue-700, #1d4ed8);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
 
 /* A side Dock narrower than the history+composer split uses a collapsible history strip. */
 @container aiw-dock (max-width: 560px) {

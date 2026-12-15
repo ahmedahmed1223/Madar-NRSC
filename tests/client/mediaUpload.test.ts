@@ -1,7 +1,28 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { uploadMediaFile } from '../../src/services/mediaUpload';
+import { uploadDestinationFile, uploadMediaFile } from '../../src/services/mediaUpload';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('does not reuse a rejected Dropbox root upload after choosing an editable folder or another account', async () => {
+  const file = new File(['abc'], 'sample.png', { type: 'image/png' });
+  const started: unknown[] = [];
+  const resumed: string[] = [];
+  vi.stubGlobal('sessionStorage', undefined);
+  vi.stubGlobal('fetch', async (request: string, init: RequestInit) => {
+    if (request.endsWith('/complete')) return Response.json({ error: 'denied' }, { status: 403 });
+    if (init.method === 'POST') started.push(JSON.parse(String(init.body)).destination);
+    else resumed.push(request);
+    return Response.json({ data: { id: 'upl-' + started.length, offset: file.size, chunkBytes: 4096 } });
+  });
+  const root = { id: 'dropbox-a', folder: '', binding: 'a' };
+  const folder = { ...root, folder: 'Video' };
+  const other = { ...folder, id: 'dropbox-b', binding: 'b' };
+  for (const target of [root, root, folder, other]) {
+    await expect(uploadDestinationFile(file, target, 'user', new AbortController().signal, vi.fn(), 'catalog')).rejects.toThrow('denied');
+  }
+  expect(started).toEqual([root, folder, other]);
+  expect(resumed).toEqual(['/api/v1/media/resumable/upl-1']);
+});
 
 it('reports measured byte progress and finishes only after the authenticated upload response', async () => {
   const xhr = {

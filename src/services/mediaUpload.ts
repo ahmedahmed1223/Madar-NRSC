@@ -11,16 +11,15 @@ export interface UploadedFile {
   storageLocation?: MediaStoragePlace;
 }
 
-export interface UploadStorageChoice { id: string; folder: string; binding?: string }
+export interface UploadStorageChoice { id: string; folder: string; binding?: string; organizeByDate?: boolean }
 
 const RESUMABLE_ENDPOINT = '/api/v1/media/resumable';
 const RESUMABLE_MIN_BYTES = 8 * 1024 * 1024;
-const resumeIds = new WeakMap<ResumableMediaSource, string>();
-const destinationResumeKeys = new WeakMap<File, string>();
-function rememberResume(file: ResumableMediaSource, id?: string) {
-  if (id) resumeIds.set(file, id);
-  else resumeIds.delete(file);
-  const key = destinationResumeKeys.get(file as File);
+interface ResumeState { scope: string; key?: string; id?: string }
+const resumeStates = new WeakMap<ResumableMediaSource, ResumeState>();
+function rememberResume(state: ResumeState, id?: string) {
+  state.id = id;
+  const key = state.key;
   if (!key) return;
   try {
     if (id) sessionStorage.setItem(key, id);
@@ -29,9 +28,10 @@ function rememberResume(file: ResumableMediaSource, id?: string) {
 }
 
 export async function discardMediaUpload(file: File): Promise<void> {
-  const id = resumeIds.get(file);
-  if (!id) return;
-  rememberResume(file);
+  const state = resumeStates.get(file);
+  if (!state?.id) return;
+  const id = state.id;
+  rememberResume(state);
   try { await apiFetch(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
   catch { /* Interrupted staging expires automatically. */ }
 }
@@ -45,26 +45,36 @@ export interface ResumableMediaSource {
   slice(start: number, end: number): { arrayBuffer(): Promise<ArrayBuffer> };
 }
 
-async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: UploadStorageChoice, clientUploadId?: string, registerInLibrary?: boolean | 'catalog'): Promise<UploadedFile> {
+async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: UploadStorageChoice, clientUploadId?: string, registerInLibrary?: boolean | 'catalog', key?: string): Promise<UploadedFile> {
   let cursor: UploadCursor | undefined;
   const requestSignal = () => clientUploadId ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : signal;
-  const known = resumeIds.get(file);
+  // A server cursor owns a destination. Reusing the same File for another folder,
+  // account or upload mode must never complete the previous request there.
+  const scope = key ?? JSON.stringify([headers, destination, clientUploadId, registerInLibrary]);
+  const previous = resumeStates.get(file);
+  const state: ResumeState = previous?.scope === scope ? previous : { scope, key };
+  resumeStates.set(file, state);
+  if (key && !state.id) {
+    try { state.id = sessionStorage.getItem(key) ?? undefined; }
+    catch { /* The in-memory cursor is still usable in private browsing. */ }
+  }
+  const known = state.id;
   if (known) {
     try {
       cursor = (await apiFetch<{ data: UploadCursor }>(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(known)}`, { signal: requestSignal(), headers, cache: 'no-store' })).data;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error;
-      rememberResume(file);
+      rememberResume(state);
     }
   }
   if (!cursor) {
     cursor = (await apiFetch<{ data: UploadCursor }>(RESUMABLE_ENDPOINT, {
       method: 'POST', signal: requestSignal(), headers, json: { name: file.name, mimeType: file.type, size: file.size, destination, clientUploadId, registerInLibrary },
     })).data;
-    rememberResume(file, cursor.id);
+    rememberResume(state, cursor.id);
   }
   if (cursor.completed) {
-    rememberResume(file);
+    rememberResume(state);
     onProgress?.(100);
     return cursor.completed;
   }
@@ -87,7 +97,7 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
     onProgress?.(Math.min(99, Math.floor(offset * 100 / file.size)));
   }
   const { data } = await apiFetch<{ data: UploadedFile }>(`${target}/complete`, { method: 'POST', signal: requestSignal(), headers });
-  rememberResume(file);
+  rememberResume(state);
   onProgress?.(100);
   return data;
 }
@@ -115,12 +125,7 @@ export async function uploadDestinationFile(file: File, destination: UploadStora
     file.slice(0, 64 * 1024), file.slice(Math.max(0, file.size - 64 * 1024))]);
   const hash = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
   const key = 'madar.storage.upload.' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-  destinationResumeKeys.set(file, key);
-  try {
-    const known = sessionStorage.getItem(key);
-    if (known) resumeIds.set(file, known);
-  } catch { /* Browsers that block session storage support resume in the open dialog. */ }
-  return resumeMediaFile(file, signal, onProgress, undefined, destination, undefined, registerInLibrary);
+  return resumeMediaFile(file, signal, onProgress, undefined, destination, undefined, registerInLibrary, key);
 }
 
 export const ACCEPTED_UPLOAD_TYPES = [

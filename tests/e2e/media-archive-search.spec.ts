@@ -1,6 +1,46 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('archive distinguishes local access, the employee’s own grant and the optional achievements log', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    let access: 'local' | 'denied' | 'granted' = 'local';
+    const requested: string[] = [];
+    await page.route('**/api/v1/media-archive/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/capabilities')) {
+        if (access === 'local') return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } });
+        if (access === 'denied') return route.fulfill({ json: { enabled: false, reason: 'denied' } });
+        return route.fulfill({ json: { enabled: true, binding: 'gaza-archive', archiveAchievements: false, play: false } });
+      }
+      requested.push(path);
+      if (path.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
+      if (path.endsWith('/materials')) return route.fulfill({ json: {
+        items: [{ materialId: 'm1', title: 'مادة متاحة للمحرر', state: 'active', canPlay: false }], nextCursor: null,
+      } });
+      return route.fulfill({ status: 404, json: {} });
+    });
+    await page.goto('/media-archive');
+    const retry = page.getByRole('button', { name: 'إعادة فحص الوصول' });
+    const userId = page.getByLabel('معرّف حسابي في مدار');
+    await expect(page.getByText('تعذّر فتح الوسائط في مدار')).toBeVisible();
+    await expect(userId).toHaveCount(0);
+    access = 'denied';
+    await retry.click();
+    await expect(page.getByText('لم يسمح مَشهد بالوصول إلى الأرشيف لهذا الحساب')).toBeVisible();
+    await expect(userId).toHaveValue('usr-2');
+    expect(requested).toEqual([]);
+    access = 'granted';
+    await retry.click();
+    await expect(page.getByText('يمكنك البحث في مواد الأرشيف المتاحة لك.')).toBeVisible();
+    await expect(page.getByText('مادة متاحة للمحرر', { exact: true })).toBeVisible();
+    await expect(userId).toHaveCount(0);
+    expect(requested.some(path => path.endsWith('/achievements'))).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
 test('archive Arabic suggestions keep the active filter and only search after an explicit action', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
