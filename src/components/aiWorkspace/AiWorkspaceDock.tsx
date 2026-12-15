@@ -5,6 +5,7 @@ import {
 	ChevronUp,
 	Copy,
 	GitBranch,
+	Globe,
 	Maximize2,
 	MessageSquare,
 	MessageSquarePlus,
@@ -130,6 +131,7 @@ export interface AiWorkspaceDockProps {
 	onDraftChange?: (draft: string) => void;
 	onDirtyChange?: (dirty: boolean) => void;
 	onSend?: (draft: string, regenerateFrom?: string) => void | Promise<boolean>;
+	onWebSearch?: (draft: string) => Promise<boolean>;
 	onStop?: () => void;
 	onUseOutput?: (text: string) => void | Promise<void>;
 	onForkMessage?: (
@@ -219,6 +221,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		onDraftChange,
 		onDirtyChange,
 		onSend,
+		onWebSearch,
 		onStop,
 		onUseOutput,
 		onForkMessage,
@@ -681,11 +684,11 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const pane = messagePane.current;
 		if (pane && followLatest.current) pane.scrollTop = pane.scrollHeight;
 	}, [tail?.id, tail?.text, tail?.streaming, selectedThreadId, temporary, mobileHistoryOpen, presentation]);
-	const submit = () => {
-		if (!canDraft || !onSend || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
+	const submit = (send = onSend) => {
+		if (!canDraft || !send || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
 		const beforeSend = inputRevision.current;
 		followLatest.current = true;
-		void Promise.resolve(onSend(composerDraft)).then(completed => {
+		void Promise.resolve(send(composerDraft)).then(completed => {
 			if (!completed || beforeSend !== inputRevision.current) return;
 			if (temporary) setEphemeralDraft(value => value === composerDraft ? "" : value);
 			else if (list.clearSentInput(selectedThreadId ?? null, composerDraft)) onDraftChange?.("");
@@ -1360,6 +1363,13 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								</div>
 							)}
 							{composerDraft && (
+								<div className="aiw-draft-actions">
+								{onWebSearch && <button type="button" className="aiw-search-now"
+									disabled={!canDraft || !composerDraft.trim() || sending || (!temporary && !!list.incoming)}
+									title="البحث بالرسالة فقط دون السجل أو المرفقات"
+									onClick={() => submit(onWebSearch)}>
+									<Globe size={16} aria-hidden /> بحث الويب الآن
+								</button>}
 								<button
 									className="aiw-clear-draft"
 									type="button"
@@ -1367,6 +1377,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								>
 									مسح النص
 								</button>
+								</div>
 							)}
 							<div className="aiw-composer-footer">
 								<small>

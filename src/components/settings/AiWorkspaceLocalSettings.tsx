@@ -255,7 +255,8 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         {routes.some(route => route.provider === 'openai') && <p className="text-xs leading-5 text-slate-700">
           اختر نموذج OpenAI يدعم البحث. اضبط حدًا ماليًا وتعرفة أو اسمح بالفوترة وفق المزوّد في إعدادات الإنفاق. قد تُضاف رسوم بحث إلى تكلفة الرد.
           يبقى الحجز المالي معلّقًا إذا تعذّرت تسوية تكلفة البحث بدقة.
-          في الوضع الحر يراجع الموظف الرسالة قبل إرسالها دون سجلّ أو مرفقات، ويمكنه تعطيل البحث لكل رسالة.
+          يتاح البحث في جميع أوضاع المحادثة والمشاريع. تُراجع الرسالة وحدها قبل البحث دون سجلّ أو مرفقات.
+          لطلبات الأخبار الحديثة يطلب مدار البحث صراحةً، ويمكن للموظف تعطيله لكل رسالة.
         </p>}
         {routes.map((route, index) => <div key={index} className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 text-sm">المزوّد

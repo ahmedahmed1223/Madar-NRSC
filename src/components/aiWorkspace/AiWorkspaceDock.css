@@ -466,6 +466,26 @@
 	color: var(--color-slate-600, #475569);
 	font-size: 12px;
 }
+.aiw-draft-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .5rem;
+}
+.aiw-draft-actions .aiw-clear-draft {
+	margin-inline-start: auto;
+}
+.aiw-dock .aiw-draft-actions .aiw-search-now {
+	display: inline-flex;
+	align-items: center;
+	gap: .4rem;
+	min-block-size: 44px;
+	padding-inline: .75rem;
+	color: var(--color-blue-800, #1e40af);
+	background: var(--color-blue-50, #eff6ff);
+	border: 1px solid var(--color-blue-300, #93c5fd);
+	border-radius: .625rem;
+}
 .aiw-composer-footer {
 	position: sticky;
 	inset-block-end: 0;

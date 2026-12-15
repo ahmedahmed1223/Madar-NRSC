@@ -37,6 +37,7 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
   regenerateFrom: z.string().regex(/^ai-turn-[a-f0-9]{64}$/).optional(),
   disclosure: z.strictObject({
     webSearch: z.boolean().optional(),
+    requireWebSearch: z.literal(true).optional(),
     includeHistory: z.boolean(),
     includeInstructions: z.boolean(),
     confirmation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -59,6 +60,7 @@ export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationR
 
 export interface WorkspaceDisclosureReview {
   webSearch?: boolean;
+  requireWebSearch?: boolean;
   providerBilling?: boolean;
   confirmation: string;
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
