@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { sessionMiddleware } from '../../src/server/auth';
+import { readAiServicePreferences } from '../../src/server/aiServicePreferences';
 import { aiWorkspaceGenerationRouter } from '../../src/server/aiWorkspace/generation';
 import { aiWorkspaceThreadsRouter } from '../../src/server/aiWorkspace/threads';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
@@ -24,13 +25,21 @@ test('restores saved replies on another device and scopes history disclosure to 
   config.openai.apiKey = 'synthetic-fixture';
   config.aiUsage.roleLimits = {};
   config.aiUsage.dailyRequests = 50;
+  config.aiPersonalUsageSummaryEnabled = true;
+  config.aiUsage.requireKnownAttemptCost = false;
+  config.aiUsage.monetaryBudgets = {};
+  const { values } = readAiServicePreferences(db, config);
+  db.transaction(() => db.setMeta('integrations.aiGateway.servicePreferences.v1', JSON.stringify({
+    revision: randomUUID(), values: { ...values, finOps: { ...values.finOps, providerManagedWebSearch: true } },
+  })));
   db.transaction(() => db.setMeta('integrations.aiWorkspace.localPolicy.v1', JSON.stringify({
     revision: randomUUID(), values: {
       enabled: false, allowedModels: [], defaultModel: null,
-      remote: { allowContext: true, routes: [alpha, beta].map(model => ({ provider: 'openai', model })) },
+      remote: { allowContext: true, webSearchModels: [alpha], routes: [alpha, beta].map(model => ({ provider: 'openai', model })) },
     },
   })));
   const calls: { model: string; contents: string[] }[] = [];
+  const webCalls: string[][] = [];
   let finishReply!: () => void;
   const delayedReply = new Promise<void>(resolve => { finishReply = resolve; });
   // Exercise the real journal, authorization, disclosure binding and streaming handler.
@@ -43,6 +52,10 @@ test('restores saved replies on another device and scopes history disclosure to 
         calls.push({ model: input.model, contents: input.messages.map(message => message.content) });
         if (input.messages.at(-1)?.content === 'سؤال بطيء') await delayedReply;
         input.onText('الرد التجريبي ' + calls.length);
+        if (input.webSearch) {
+          if (input.requireWebSearch) webCalls.push(input.messages.map(m => m.content));
+          input.onWebResult?.({ searched: true, citations: [{ start: 0, end: 4, title: 'مصدر تجريبي', url: 'https://news.example/test' }] });
+        }
         input.observe({ usage: { input: 12, output: 3, total: 15 }, latencyMs: 1, cost: { kind: 'unknown' } });
       },
     }), aiWorkspaceThreadsRouter(db));
@@ -87,6 +100,7 @@ test('restores saved replies on another device and scopes history disclosure to 
     const first = await open(1440);
     await first.dock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
     await expect(first.model).toHaveValue('openai/' + alpha);
+    await expect(first.dock.getByRole('checkbox', { name: 'بحث الويب لهذه الرسالة' })).toBeChecked();
     await first.ask(firstText);
     expect(calls).toEqual([]);
     await first.approve(1);
@@ -173,6 +187,33 @@ test('restores saved replies on another device and scopes history disclosure to 
     await expect(other.dock.getByText('الرد التجريبي 6', { exact: true })).toBeVisible();
     await expect(other.model).toBeEnabled();
     await expect(other.composer).toHaveValue('متابعة كتبتها قبل اكتمال الرد');
+    await other.dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
+    await continuous.click();
+    for (const mode of ['الإعداد', 'الوضع الحر', 'الوضع الاستباقي']) {
+      if (mode !== 'الإعداد') await other.dock.getByRole('button', { name: mode, exact: true }).click();
+      await expect(other.dock.getByRole('button', { name: mode, exact: true })).toHaveAttribute('aria-pressed', 'true');
+      const question = 'ما آخر أخبار اليوم؟ ' + mode;
+      await other.ask(question);
+      await expect(other.review).toContainText('بحث الويب الآن');
+      await expect(other.review).not.toContainText('الرد التجريبي');
+      const before = calls.length;
+      await other.review.getByRole('button', { name: 'تأكيد الإرسال' }).click();
+      await expect(other.composer).toHaveValue('');
+      expect(calls).toHaveLength(before + 1);
+      expect(webCalls.at(-1)?.slice(1)).toEqual([question]);
+      await expect(other.dock.getByRole('link', { name: /مصدر تجريبي/ }).last()).toBeVisible();
+      await expect(continuous).toHaveAttribute('aria-pressed', 'true');
+    }
+    expect(webCalls).toHaveLength(3);
+    await other.composer.fill('موضوع أريد استقصاءه');
+    await other.dock.getByRole('button', { name: 'بحث الويب الآن' }).click();
+    await expect(other.review).toContainText('بحث الويب الآن');
+    await other.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(other.composer).toHaveValue('موضوع أريد استقصاءه');
+    await other.ask('اختصر الرد السابق');
+    await expect(other.review).toContainText('الرد التجريبي 9');
+    await other.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    expect(calls).toHaveLength(9);
   } finally {
     finishReply();
     await Promise.all(devices.map(device => device.close()));

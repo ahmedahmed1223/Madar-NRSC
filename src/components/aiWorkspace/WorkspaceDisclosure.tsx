@@ -28,9 +28,11 @@ export function WorkspaceDisclosure({ route, data, decide }: {
     </header>
     <div className="aiw-review-body">
       {data.webSearch && <p className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-900">
-        <strong>بحث الويب التلقائي</strong> · قد يستخدم OpenAI رسالتك للبحث عبر الإنترنت بتكلفة إضافية.
+        {data.requireWebSearch
+          ? <><strong>بحث الويب الآن</strong> · سيطلب مدار من OpenAI البحث عبر الإنترنت لهذه الرسالة فقط. قد تُضاف رسوم البحث. </>
+          : <><strong>بحث الويب التلقائي</strong> · قد يستخدم OpenAI رسالتك للبحث عبر الإنترنت بتكلفة إضافية. </>}
         {data.providerBilling && ' تطبّق تعرفة المزوّد، وقد تتجاوز التكلفة تقدير مدار. '}
-        لا تُرفق المحادثات السابقة أو الذاكرة أو الملفات. لا تكتب بيانات حساسة.
+        لن نرسل سجل المحادثة أو الذاكرة أو بيانات المشروع أو المرفقات. احذف أي بيانات حساسة من رسالتك قبل التأكيد.
       </p>}
       <strong>رسالتك</strong>
       <p dir="auto">{last?.content}</p>

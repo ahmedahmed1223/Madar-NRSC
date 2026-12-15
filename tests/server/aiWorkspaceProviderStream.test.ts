@@ -142,6 +142,16 @@ it('opts into one automatic OpenAI search and maps structured citations onto the
   }] });
 });
 
+it('forces the one authorised search for a live news request without adding retries', async () => {
+  const { chat, fake } = searchFixture([searchCall, answer(outputText('النص'))]);
+  await streamWorkspaceProvider({ ...chat, requireWebSearch: true }, 'test-only-credential');
+  expect(fake).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(fake.mock.calls[0][1].body))).toMatchObject({
+    store: false, tools: [{ type: 'web_search' }], tool_choice: 'required', max_tool_calls: 1,
+  });
+  expect(chat.onWebResult).toHaveBeenCalledExactlyOnceWith({ searched: true, citations: [] });
+});
+
 it('does not infer a search or source from text when auto did not call the tool', async () => {
   const text = 'بحثت في https://news.example';
   const { chat, run } = searchFixture([answer(outputText(text))], text);
