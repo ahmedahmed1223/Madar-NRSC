@@ -324,13 +324,15 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     let studioDestinationId = '';
     const teamRoot = (await admin.post(configuration).set(mutation)
       .send({ label: 'Team root', remote: b.remote, root: '', stationId: '*', writable: true }).expect(201)).body.data;
-    for (const [error, detail] of [['path/no_write_permission', 'مجلد'], ['path/access_restricted', 'سياسة'],
+    for (const [error, detail] of [['path/no_write_permission', 'مجلد'], ['path/no_permission', 'عضو'], ['path/access_restricted', 'سياسة'],
       ['missing_scope', 'files.content.write']]) {
       writeDenial = error;
       const refusal = await admin.post(destinationRoute + '/' + teamRoot.id + '/entry').set(mutation)
         .send({ operation: 'mkdir', folder: '', name: 'Daily' }).expect(403);
       expect(refusal.body.error).toContain(detail);
       expect(refusal.body.error).toContain('Dropbox');
+      if (error.startsWith('path/')) expect(refusal.body.code).toBe('STORAGE_FOLDER_WRITE_DENIED');
+      else expect(refusal.body.code).not.toBe('STORAGE_FOLDER_WRITE_DENIED');
     }
     writeDenial = '';
     for (const [linked, account] of [[a, first], [b, second]] as const) {
@@ -353,10 +355,12 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
       const transfer = resumable + '/' + upload.body.data.id;
       await admin.put(transfer).set(mutation).set('Content-Type', 'application/octet-stream')
         .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes).expect(200);
-      writeDenial = 'path/no_write_permission';
-      const refusal = await admin.post(transfer + '/complete').set(mutation).expect(403);
-      expect(refusal.body.error).toContain('Dropbox');
-      expect(refusal.body.code).toBe('STORAGE_FOLDER_WRITE_DENIED');
+      for (const reason of ['path/no_write_permission', 'path/no_permission', 'path/access_restricted']) {
+        writeDenial = reason;
+        const refusal = await admin.post(transfer + '/complete').set(mutation).expect(403);
+        expect(refusal.body.error).toContain('Dropbox');
+        expect(refusal.body.code).toBe('STORAGE_FOLDER_WRITE_DENIED');
+      }
       writeDenial = '';
       const completed = await admin.post(transfer + '/complete').set(mutation).expect(200);
       expect(completed.body.data.url).toContain(id + '/download?folder=Daily');

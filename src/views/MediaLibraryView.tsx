@@ -19,8 +19,7 @@ import { navigateTo } from '../services/uiEvents';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { AR, countLabel } from '../shared/arabicPlural';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
-import { ApiError } from '../services/http';
+import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMediaUpload, mediaTypeForMime, mediaUploadFolder, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
@@ -38,6 +37,15 @@ import { MediaAsset, MediaType, User } from '../types';
 function downloadHref(value: string | undefined) {
   if (!value) return value;
   return /^\/api\/v1\/media\/files\/[A-Za-z0-9_-]+$/.test(value) ? value + '?download=1' : value;
+}
+
+/** The cloud primary is also recorded in the copy queue. Only omit that exact receipt. */
+function additionalStorageCopies({ primary, copies }: StorageLocations) {
+  if (!primary || primary.account || primary.destination ||
+    (primary.provider !== 'dropbox' && primary.provider !== 'gdrive')) return copies;
+  const receipt = copies.findIndex(copy => copy.state === 'DONE' &&
+    copy.target === primary.provider && copy.path === primary.path);
+  return receipt < 0 ? copies : copies.filter((_, index) => index !== receipt);
 }
 
 /** «PDF», «MP3»… from a file name, for tiles without a picture. */
@@ -209,6 +217,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const namedDestinations = storageOptions?.choices ?? [];
   const destinationId = namedDestination.id ?? preferredMediaDestination(namedDestinations)?.id ?? '';
   const selectedStorageDestination = namedDestinations.find(item => item.id === destinationId);
+  const uploadFolder = mediaUploadFolder(namedDestination.folder.trim());
+  const unavailableDestination = Boolean(destinationId && (!selectedStorageDestination || uploadFolder === undefined));
   useEffect(() => {
     let active = true;
     storageClient.status().then((st) => active && setStorage(st)).catch(() => undefined);
@@ -354,7 +364,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   const handleFileSelected = async (file: File | undefined) => {
-    if (!file || activeUpload.current || !storageOptions || (destinationId && !selectedStorageDestination)) return;
+    if (!file || activeUpload.current || !storageOptions || unavailableDestination) return;
     if (retryFile && retryFile !== file) void discardMediaUpload(retryFile);
     setRetryFile(file);
     setCanRelocateUpload(false);
@@ -367,7 +377,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setDurationSeconds(0);
     const controller = new AbortController();
     const task = selectedStorageDestination ? {
-      promise: uploadDestinationFile(file, { id: selectedStorageDestination.id, binding: selectedStorageDestination.binding, folder: namedDestination.folder.trim(),
+      promise: uploadDestinationFile(file, { id: selectedStorageDestination.id, binding: selectedStorageDestination.binding, folder: uploadFolder ?? '',
         ...(organizeByDate && { organizeByDate: true }) },
         currentUser.id, controller.signal, setUploadProgress, true),
       abort: () => controller.abort(),
@@ -387,7 +397,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     } catch (err: any) {
       if (activeUpload.current === task) {
         setUploadError(err?.message || 'فشل رفع الملف');
-        setCanRelocateUpload(err instanceof ApiError && (err.code === 'STORAGE_FOLDER_WRITE_DENIED' || err.code === 'STORAGE_FOLDER_PREPARE_FAILED'));
+        setCanRelocateUpload(canCorrectUploadFolder(err));
       }
     } finally {
       if (activeUpload.current === task) {
@@ -930,13 +940,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           {!uploaded && <NamedMediaDestinationPicker choices={namedDestinations}
             id={destinationId} folder={namedDestination.folder} onChange={(id, folder) => {
               if (canRelocateUpload && retryFile) void discardMediaUpload(retryFile);
-              if (id !== destinationId || !folder.trim()) setOrganizeByDate(false);
+              if (id !== destinationId || !mediaUploadFolder(folder.trim())) setOrganizeByDate(false);
               setNamedDestination({ id, folder });
             }}
             disabled={uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
             loading={!storageOptions} failed={storageOptions?.failed}
             primary={destination === 'local' ? { provider: 'local' } : defaultMediaPlace(storage)} />}
-          {!uploaded && selectedStorageDestination?.provider === 'dropbox' && namedDestination.folder.trim() &&
+          {!uploaded && selectedStorageDestination?.provider === 'dropbox' && uploadFolder &&
             <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={organizeByDate} disabled={uploadProgress !== null || (!!retryFile && !canRelocateUpload)}
                 onChange={event => {
@@ -952,8 +962,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <input id="media-file-input" type="file" aria-describedby="media-file-types"
                 accept={ACCEPTED_UPLOAD_TYPES.join(',')}
-                disabled={!storageOptions || uploadProgress !== null || Boolean(destinationId && !selectedStorageDestination)}
-                onChange={(event) => void handleFileSelected(event.target.files?.[0])} className="peer sr-only" />
+                disabled={!storageOptions || uploadProgress !== null || !!retryFile || unavailableDestination}
+                onChange={event => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  void handleFileSelected(file);
+                }} className="peer sr-only" />
               <label htmlFor="media-file-input" className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-disabled:cursor-default peer-disabled:opacity-60">
                 <UploadCloud size={16} aria-hidden="true" /> اختر ملفًا من الجهاز
               </label>
@@ -976,7 +990,18 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               <p className="text-xs text-slate-800">مكان الحفظ الفعلي · <StoragePlaceLine place={(uploaded.storageLocation || confirmedStorage?.primary)!} /></p>
             )}
             {uploadError && <p role="alert" className="text-sm text-rose-800 font-semibold">{uploadError}</p>}
-            {uploadError && retryFile && <button type="button" className="min-h-11 px-3 bg-white border border-blue-300 rounded-lg text-sm font-bold text-blue-700 hover:bg-blue-50" onClick={() => void handleFileSelected(retryFile)}>إعادة محاولة رفع الملف</button>}
+            {canRelocateUpload && retryFile && <p role="status" className="text-sm text-slate-700">
+              احتفظنا بالملف <bdi className="break-all">{retryFile.name}</bdi> في هذه النافذة. اختر مجلدًا يسمح بالتعديل ثم أعد المحاولة.
+            </p>}
+            {uploadError && retryFile && <button type="button" disabled={unavailableDestination}
+              className="min-h-11 px-3 bg-white border border-blue-300 rounded-lg text-sm font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+              onClick={() => void handleFileSelected(retryFile)}>إعادة محاولة رفع الملف</button>}
+            {uploadError && retryFile && <button type="button" className="min-h-11 px-3 text-sm font-semibold text-slate-700" onClick={() => {
+              void discardMediaUpload(retryFile);
+              setRetryFile(null);
+              setCanRelocateUpload(false);
+              setUploadError(null);
+            }}>إلغاء المحاولة</button>}
             {externalSources.length > 0 && !uploaded && (
               <button type="button" onClick={() => setShowExternal((v) => !v)} aria-expanded={showExternal} className="min-h-10 text-xs font-bold text-blue-700 underline">
                 {showExternal ? 'إخفاء' : `أو أضف ملفاً موجوداً في ${externalSources.map((x) => TARGET_NAMES[x]).join(' أو ')}`}
@@ -1419,7 +1444,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       </li>}
                       {!previewLocations.data.primary && !previewLocations.data.local && !previewLocations.data.copies.length &&
                         <li className="text-slate-600">مكان الحفظ الخارجي غير متاح لهذا الحساب.</li>}
-                      {previewLocations.data.copies.map((c) => (
+                      {additionalStorageCopies(previewLocations.data).map((c) => (
                         <li key={c.target} className="flex flex-wrap items-center gap-2 text-slate-700">
                           <span className={`px-1.5 py-0.5 rounded-md text-2xs font-bold ${c.state === 'DONE' ? 'bg-emerald-50 text-emerald-800' : c.state === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-900'}`}>
                             {TARGET_NAMES[c.target]} · {c.state === 'DONE' ? 'نسخة مسجّلة' : c.state === 'FAILED' ? 'تعذّر النسخ' : 'بانتظار النسخ'}

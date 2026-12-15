@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DropboxClient } from '../../src/server/dropbox';
+import { DropboxClient, dropboxFileHash } from '../../src/server/dropbox';
 
 const creds = { appKey: 'demo-app', appSecret: 'demo-secret', refreshToken: 'demo-refresh' };
 const memberId = 'dbmid:member-1';
@@ -15,6 +15,18 @@ const dropboxContentHash = (bytes: Buffer) => {
   }
   return blocks.digest('hex');
 };
+it('matches Dropbox block boundaries for streamed file identity', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'madar-dbx-hash-'));
+  try {
+    for (const length of [0, 43, 4 * 1024 * 1024, 8 * 1024 * 1024 + 127]) {
+      const bytes = Buffer.alloc(length, 17);
+      const source = join(dir, 'clip');
+      await writeFile(source, bytes);
+      expect(await dropboxFileHash(source)).toBe(dropboxContentHash(bytes));
+    }
+  } finally { await rm(dir, { force: true, recursive: true }); }
+});
+
 const teamAccount = {
   account_id: 'dbid:member-1', name: { display_name: 'Newsroom Team' },
   root_info: { '.tag': 'team', root_namespace_id: '13', home_namespace_id: '7' },

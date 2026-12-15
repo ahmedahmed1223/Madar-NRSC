@@ -61,9 +61,18 @@ test('retries a refused Dropbox root upload only after the user selects a folder
     await page.goto('/media');
     await page.getByRole('button', { name: 'رفع مادة وسائط جديدة' }).click();
     await page.getByRole('combobox', { name: 'الحفظ في' }).selectOption('team');
+    await expect(page.getByText(/إذا كان هذا جذر مساحة فريق Dropbox/)).toBeVisible();
     await page.locator('#media-file-input').setInputFiles({ name: 'source.mp3', mimeType: 'audio/mpeg', buffer: mp3Fixture });
     await expect(page.getByText('رفض Dropbox الكتابة في هذا المسار.')).toBeVisible();
-    await page.getByLabel('مجلد فرعي داخل الوجهة (اختياري)').fill('تصوير');
+    await page.getByRole('button', { name: 'تصفّح مجلدات الوجهة' }).click();
+    await expect(page.getByRole('button', { name: 'فتح مجلد مكتبة' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'اختيار مجلد مكتبة' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'اختيار مجلد تصوير' }).click();
+    const folder = page.getByLabel('مجلد فرعي داخل الوجهة (اختياري)');
+    await expect(folder).toHaveValue('تصوير');
+    await folder.fill('تصوير/../خارج');
+    await expect(page.getByRole('button', { name: 'إعادة محاولة رفع الملف' })).toBeDisabled();
+    await folder.fill('/تصوير/');
     await expect(page.getByRole('checkbox', { name: /تنظيم الرفع داخل هذا المجلد/ })).not.toBeChecked();
     expect(folders).toEqual(['', 'تصوير', '']);
     await page.getByRole('button', { name: 'إعادة محاولة رفع الملف' }).click();
@@ -112,6 +121,27 @@ test('shows department and station upload choices and marks the actual saved ser
     await page.getByRole('button', { name: 'تسجيل في الأرشيف' }).click();
     const asset = page.getByRole('article').filter({ has: page.getByRole('button', { name: 'معاينة المادة: ملف التحقق من التخزين' }) });
     await expect(asset.getByText('خادم مدار', { exact: true })).toBeVisible();
+
+    // The remote primary is also reported in copies. Other locations must remain visible.
+    const path = '/QA/2026/12/15/actual-location.mp3';
+    let namedAccount: string | undefined;
+    await page.route('**/api/v1/storage/locations/*', route => route.fulfill({ json: { data: {
+      local: false, primary: { provider: 'dropbox', path, account: namedAccount },
+      copies: [{ target: 'dropbox', path, state: 'DONE' }, { target: 'gdrive', state: 'DONE' }, { target: 'share', state: 'PENDING' }],
+    } } }));
+    await asset.getByRole('button', { name: 'معاينة المادة: ملف التحقق من التخزين' }).click();
+    const preview = page.getByRole('dialog', { name: 'معاينة المادة: ملف التحقق من التخزين' });
+    const locations = preview.getByRole('listitem');
+    await expect(locations.filter({ hasText: /الحفظ الأساسي.*Dropbox/ })).toBeVisible();
+    await expect(locations.filter({ hasText: path })).toHaveCount(1);
+    await expect(locations.filter({ hasText: /Google Drive.*نسخة مسجّلة/ })).toBeVisible();
+    await expect(locations.filter({ hasText: /المجلد المشترك.*بانتظار النسخ/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
+    namedAccount = 'حساب ثانٍ';
+    await asset.getByRole('button', { name: 'معاينة المادة: ملف التحقق من التخزين' }).click();
+    await expect(locations.filter({ hasText: namedAccount })).toBeVisible();
+    await expect(locations.filter({ hasText: /Dropbox.*نسخة مسجّلة/ })).toBeVisible();
   } finally {
     await session.close();
   }

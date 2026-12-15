@@ -59,7 +59,8 @@ export async function withStorageProvider<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); }
   catch (error) {
     if (error instanceof DriveError || error instanceof DropboxError) {
-      if (error instanceof DropboxError && error.status === 403 && error.summary === 'no_write_permission') {
+      if (error instanceof DropboxError && error.status === 403 &&
+        ['no_write_permission', 'path/no_permission', 'access_restricted'].includes(error.summary ?? '')) {
         throw new UploadError(403, error.message, 'STORAGE_FOLDER_WRITE_DENIED');
       }
       throw new UploadError([400, 403, 404, 409, 422, 503].includes(error.status) ? error.status : 502, error.message);

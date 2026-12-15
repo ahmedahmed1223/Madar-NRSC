@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Cloud, HardDrive, Link2, Network } from 'lucide-react';
+import { ArrowUp, Cloud, FolderOpen, HardDrive, Link2, Network } from 'lucide-react';
 import { MEDIA_STORAGE_SERVICES, usesDatedDestinationFolder, type MediaStoragePlace, type NamedMediaDestination, type StorageLocations, type StorageStatus } from '../../shared/storage';
 import { apiFetch } from '../../services/http';
+import { mediaUploadFolder } from '../../services/mediaUpload';
 import { storageClient } from '../../services/storageClient';
 
 const destinationEndpoint = '/api/v1/storage/destinations';
@@ -82,7 +83,71 @@ export function StoragePlaceLine({ place }: { place: MediaStoragePlace }) {
   </span>;
 }
 
-export function NamedMediaDestinationPicker({ choices, id, folder, onChange, disabled, primary, loading, failed }: {
+export function DropboxRootHint({ destination, folder }: { destination: NamedMediaDestination; folder: string }) {
+  if (destination.provider !== 'dropbox' || destination.root || destination.uploadBase || folder) return null;
+  return <p className="text-xs leading-relaxed text-amber-800 sm:col-span-2">
+    إذا كان هذا جذر مساحة فريق Dropbox، اختر مجلدًا يسمح لك بالتعديل. قد يمنع الفريق إنشاء مجلدات في الجذر.
+  </p>;
+}
+
+interface FolderEntry { name: string; folder: boolean; readOnly?: boolean; ambiguous?: boolean }
+
+/** Browsing never changes the destination or starts a transfer. */
+function UploadFolderBrowser({ id, choose }: { id: string; choose: (folder: string) => void }) {
+  const [path, setPath] = useState<string>();
+  const [listing, setListing] = useState<{ folders?: FolderEntry[]; error?: string }>({});
+  const open = (next?: string) => { setListing({}); setPath(next); };
+  useEffect(() => {
+    if (path === undefined) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
+    void apiFetch<{ data: { entries: FolderEntry[] } }>(
+      destinationEndpoint + '/' + encodeURIComponent(id) + '?' + new URLSearchParams({ folder: path }),
+      { cache: 'no-store', signal },
+    ).then(({ data }) => {
+      if (!signal.aborted) setListing({ folders: data.entries.filter(entry => entry.folder) });
+    }).catch(() => {
+      if (!controller.signal.aborted) setListing({ error: 'تعذّر عرض المجلدات. راجع الاتصال أو اكتب المسار يدويًا.' });
+    });
+    return () => controller.abort();
+  }, [id, path]);
+  const action = 'inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-blue-800 disabled:opacity-50';
+  return <div className="min-w-0 sm:col-span-2">
+    <div className="flex flex-wrap items-center gap-x-3">
+      <button type="button" className={action} aria-expanded={path !== undefined}
+        onClick={() => open(path === undefined ? '' : undefined)}>
+        <FolderOpen size={16} aria-hidden />{path === undefined ? 'تصفّح مجلدات الوجهة' : 'إغلاق تصفّح المجلدات'}
+      </button>
+      {path && <button type="button" className={action} onClick={() => open(path.split('/').slice(0, -1).join('/'))}>
+        <ArrowUp size={16} aria-hidden />المجلد الأعلى
+      </button>}
+    </div>
+    {path !== undefined && <div className="rounded-md border border-slate-200 px-2 text-sm">
+      <div className="py-2 text-xs text-slate-600">التصفّح داخل <bdi className="break-all">{path || 'المجلد الرئيسي'}</bdi></div>
+      {!listing.folders?.length && <p role="status" className="pb-2">
+        {listing.error || (listing.folders ? 'لا توجد مجلدات فرعية.' : 'جارٍ عرض المجلدات…')}
+      </p>}
+      <ul className="max-h-52 divide-y divide-slate-200 overflow-y-auto">
+        {listing.folders?.map((entry, index) => {
+          const next = [path, entry.name].filter(Boolean).join('/');
+          const invalid = entry.ambiguous || !entry.name || entry.name.includes('/') || next.trim() !== next ||
+            next.length > 512 || mediaUploadFolder(next) !== next;
+          return <li key={index} className="flex min-w-0 items-center gap-2">
+            <button type="button" className={action + ' min-w-0 flex-1 text-start'} disabled={invalid}
+              aria-label={'فتح مجلد ' + entry.name} onClick={() => open(next)}>
+              <FolderOpen className="shrink-0" size={16} aria-hidden /><bdi className="break-all">{entry.name}</bdi>
+            </button>
+            {invalid || entry.readOnly ? <span className="text-xs text-slate-600">{invalid ? 'غير متاح' : 'للقراءة فقط'}</span>
+              : <button type="button" className={action} aria-label={'اختيار مجلد ' + entry.name}
+                onClick={() => { open(); choose(next); }}>اختيار</button>}
+          </li>;
+        })}
+      </ul>
+    </div>}
+  </div>;
+}
+
+export function NamedMediaDestinationPicker({ choices, id, folder, onChange, disabled, primary, loading, failed, browse = true }: {
   choices: NamedMediaDestination[];
   id: string;
   folder: string;
@@ -91,9 +156,11 @@ export function NamedMediaDestinationPicker({ choices, id, folder, onChange, dis
   primary?: MediaStoragePlace;
   loading?: boolean;
   failed?: boolean;
+  browse?: boolean;
 }) {
   const destination = choices.find(item => item.id === id);
-  const place = destination ? plannedDestinationPlace(destination, folder) : id ? undefined : primary;
+  const normalized = mediaUploadFolder(folder.trim());
+  const place = destination && normalized !== undefined ? plannedDestinationPlace(destination, normalized) : id ? undefined : primary;
   const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900';
   const rank = { department: 0, station: 1, other: 2 };
   const ordered = [...choices].sort((a, b) => rank[a.recommended ?? 'other'] - rank[b.recommended ?? 'other']);
@@ -111,13 +178,18 @@ export function NamedMediaDestinationPicker({ choices, id, folder, onChange, dis
     </label>
     {destination && <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
       مجلد فرعي داخل الوجهة (اختياري)
-      <input className={input} dir="auto" maxLength={512} value={folder} onChange={event => onChange(id, event.target.value)} />
+      <input className={input} dir="auto" maxLength={512} value={folder} aria-invalid={normalized === undefined}
+        placeholder="مثال · تصوير/تقارير" onChange={event => onChange(id, event.target.value)} />
     </label>}
+    {destination && browse && <UploadFolderBrowser key={id + ':' + destination.binding} id={id}
+      choose={value => onChange(id, value)} />}
     <p className="min-w-0 text-sm text-slate-700 sm:col-span-2">
       {loading ? 'جارٍ تحديد أماكن الحفظ…' : failed ? 'تعذّر جلب وجهات القسم والمحطة. يمكنك حفظ الملف في المكان الرئيسي.' :
+        destination && normalized === undefined ? <span role="alert">راجع المسار. افصل أسماء المجلدات بشرطة واحدة / دون نقاط للتنقّل.</span> :
         place ? <StoragePlaceLine place={{ ...place, destination: undefined }} /> : id ? 'اختر وجهة متاحة' : 'يحدّد الخادم مكان الحفظ الرئيسي عند الاتصال'}
     </p>
-    {destination && usesDatedDestinationFolder(destination.provider, folder.trim()) && (
+    {destination && normalized === '' && <DropboxRootHint destination={destination} folder={normalized} />}
+    {destination && normalized !== undefined && usesDatedDestinationFolder(destination.provider, normalized) && (
       <p className="text-xs text-slate-700 sm:col-span-2">يحدّد مدار مجلد المحطة والسنة والشهر واليوم بتوقيت المحطة عند بدء الرفع. لاختيار مسار آخر، اكتب المجلد الفرعي.</p>
     )}
   </fieldset>;

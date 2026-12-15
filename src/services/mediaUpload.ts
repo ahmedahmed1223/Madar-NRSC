@@ -13,16 +13,33 @@ export interface UploadedFile {
 
 export interface UploadStorageChoice { id: string; folder: string; binding?: string; organizeByDate?: boolean }
 
+/** A destination-relative path. Only the optional outer separators are cosmetic. */
+export function mediaUploadFolder(value: string): string | undefined {
+  if (!value || value === '/') return '';
+  const folder = value.replace(/^\//, '').replace(/\/$/, '');
+  if (folder.length > 1024 || /[\\:\u0000-\u001f]/.test(folder) ||
+      folder.split('/').some(part => !part || part === '.' || part === '..')) return;
+  return folder;
+}
+
+/** Only an explicit refusal before storage lets the user switch destinations with the same file. */
+export function canCorrectUploadFolder(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === 'STORAGE_FOLDER_WRITE_DENIED' ||
+    error.code === 'STORAGE_FOLDER_PREPARE_FAILED' || error.code === 'UPLOAD_FOLDER_INVALID');
+}
+
 const RESUMABLE_ENDPOINT = '/api/v1/media/resumable';
 const RESUMABLE_MIN_BYTES = 8 * 1024 * 1024;
-interface ResumeState { scope: string; key?: string; id?: string }
+interface ResumeState { scope: string; key?: string; id?: string; awaitingReceipt?: boolean }
 const resumeStates = new WeakMap<ResumableMediaSource, ResumeState>();
-function rememberResume(state: ResumeState, id?: string) {
+const receiptPrefix = 'receipt:';
+function rememberResume(state: ResumeState, id?: string, awaitingReceipt = false) {
   state.id = id;
+  state.awaitingReceipt = awaitingReceipt;
   const key = state.key;
   if (!key) return;
   try {
-    if (id) sessionStorage.setItem(key, id);
+    if (id) sessionStorage.setItem(key, awaitingReceipt ? receiptPrefix + id : id);
     else sessionStorage.removeItem(key);
   } catch { /* The upload can still resume while the file is open. */ }
 }
@@ -55,7 +72,11 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
   const state: ResumeState = previous?.scope === scope ? previous : { scope, key };
   resumeStates.set(file, state);
   if (key && !state.id) {
-    try { state.id = sessionStorage.getItem(key) ?? undefined; }
+    try {
+      const saved = sessionStorage.getItem(key) ?? undefined;
+      state.awaitingReceipt = saved?.startsWith(receiptPrefix) === true;
+      state.id = state.awaitingReceipt ? saved?.slice(receiptPrefix.length) : saved;
+    }
     catch { /* The in-memory cursor is still usable in private browsing. */ }
   }
   const known = state.id;
@@ -64,6 +85,9 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
       cursor = (await apiFetch<{ data: UploadCursor }>(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(known)}`, { signal: requestSignal(), headers, cache: 'no-store' })).data;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      // A missing receipt can mean that access changed after the provider saved
+      // the file. Do not silently allocate a new upload for the same transfer.
+      if (state.awaitingReceipt) throw new Error('لم يتأكّد حفظ الملف. راجع مجلد الوجهة قبل إلغاء المحاولة وبدء رفع جديد.');
       rememberResume(state);
     }
   }
@@ -96,7 +120,13 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
     offset = end;
     onProgress?.(Math.min(99, Math.floor(offset * 100 / file.size)));
   }
-  const { data } = await apiFetch<{ data: UploadedFile }>(`${target}/complete`, { method: 'POST', signal: requestSignal(), headers });
+  // Queued field transfers already have a stable server identity (clientUploadId).
+  if (!clientUploadId) rememberResume(state, id, true);
+  const { data } = await apiFetch<{ data: UploadedFile }>(`${target}/complete`, { method: 'POST', signal: requestSignal(), headers })
+    .catch(error => {
+      if (canCorrectUploadFolder(error)) rememberResume(state, id);
+      throw error;
+    });
   rememberResume(state);
   onProgress?.(100);
   return data;
@@ -121,6 +151,9 @@ export async function discardQueuedMedia(scope: { queueId: string; userId: strin
 
 export async function uploadDestinationFile(file: File, destination: UploadStorageChoice, userId: string, signal: AbortSignal, onProgress: (percent: number) => void, registerInLibrary: boolean | 'catalog' = false) {
   if (!globalThis.crypto?.subtle) throw new Error('استخدم اتصال HTTPS لاستكمال رفع الملفات');
+  const folder = mediaUploadFolder(destination.folder);
+  if (folder === undefined) throw new ApiError(400, 'راجع مسار المجلد داخل الوجهة.', 'UPLOAD_FOLDER_INVALID');
+  destination = { ...destination, folder };
   const input = new Blob([JSON.stringify([userId, destination, file.name, file.type, file.size, file.lastModified, ...(registerInLibrary ? [registerInLibrary === 'catalog' ? 'catalog' : 'library'] : [])]),
     file.slice(0, 64 * 1024), file.slice(Math.max(0, file.size - 64 * 1024))]);
   const hash = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
