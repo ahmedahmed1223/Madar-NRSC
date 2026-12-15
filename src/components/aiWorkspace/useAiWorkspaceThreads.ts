@@ -75,6 +75,7 @@ export interface UseAiWorkspaceThreadsResult {
 	draft: string;
 	draftThreadId: string | null;
 	setDraft: (text: string) => void;
+	clearSentInput: (threadId: string | null, text: string) => boolean;
 	discardDraft: () => void;
 	draftVersion: number;
 	draftDirty: boolean;
@@ -493,6 +494,15 @@ export function useAiWorkspaceThreads(
 		draft,
 		draftThreadId,
 		setDraft: changeDraft,
+		clearSentInput: (threadId: string | null, text: string) => {
+			const base = draftRef.current;
+			// A saved draft has its own lifecycle. Never erase it, a concurrent
+			// incoming version or a question typed while the answer was streaming.
+			if (!threadId || base.threadId !== threadId || base.text || base.version !== draftVersion ||
+				!draftHydratedRef.current || draftSavingRef.current || draftTextRef.current !== text) return false;
+			changeDraft("");
+			return true;
+		},
 		discardDraft,
 		incoming,
 		checkDraft,
