@@ -214,7 +214,8 @@ async function measure(seed: 'legacy' | 'aligned') {
       expect(candidate.save.n).toBe(rounds);
       expect(control.n).toBe(rounds);
       expect(phases['save-only'].minReadersAtIngress).toBe(0);
-      expect(phases.indexed.minReadersAtIngress).toBeGreaterThan(0);
+      expect(phases.indexed.minReadersAtIngress).toBe(ownerCount);
+      expect(phases.indexed.fullBursts).toBe(rounds);
       if (seed === 'aligned') {
         // All 302 actual HTTP saves must now have advanced past the seed.
         const newer = await sql.query(`SELECT COUNT(*)::int AS count, MAX(rev) AS latest

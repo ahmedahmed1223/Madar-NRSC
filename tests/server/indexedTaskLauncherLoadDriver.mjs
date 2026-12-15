@@ -18,11 +18,13 @@ const searchPath = '/api/v1/data/task-launcher-search';
 const transports = new Map(actors.map(actor => [actor.id, new Agent({keepAlive: true, maxSockets: 1})]));
 const ports = new Map([baselineUrl, candidateUrl].map(endpoint => [endpoint, Number(new URL(endpoint).port)]));
 
-function sendSearch(url, actor, query) {
+function sendSearch(url, actor, query, dispatched) {
   const body = JSON.stringify({ query, scope: { userId: actor.id, dbId: scopeId } });
   const auth = { ...headers, Cookie: actor.cookie };
   if (process.env.MADAR_SEARCH_SHARED_FETCH === '1') {
-    return fetch(url + searchPath, { method: 'POST', headers: auth, body })
+    const response = fetch(url + searchPath, { method: 'POST', headers: auth, body });
+    dispatched?.();
+    return response
       .then(async response => ({status: response.status, hits: (await response.json()).hits}));
   }
   return new Promise((resolve, reject) => {
@@ -40,6 +42,7 @@ function sendSearch(url, actor, query) {
       });
     });
     outgoing.on('error', reject);
+    if (dispatched) outgoing.once('finish', dispatched);
     outgoing.end(body);
   });
 }
@@ -50,11 +53,11 @@ function distribution(samples) {
   return { n: sorted.length, p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) };
 }
 
-async function search(url, actor, query) {
+async function search(url, actor, query, dispatched) {
   const start = performance.now();
   const path = url === candidateUrl ? 'indexed' : 'incumbent';
   try {
-    const result = await sendSearch(url, actor, query);
+    const result = await sendSearch(url, actor, query, dispatched);
     return { ...result, ms: performance.now() - start };
   } catch (cause) {
     throw new Error(`The ${path} HTTP search could not be measured`, { cause });
@@ -90,21 +93,32 @@ await save('prime', 0);
 const measuredStart = performance.now();
 
 const saveOnly = [];
-const trial = () => ({ reads: [], writes: [], matched: 0, wrong: 0, unavailable: 0 });
+const trial = () => ({ reads: [], writes: [], dispatch: [], matched: 0, wrong: 0, unavailable: 0 });
 const baseline = trial();
 const candidate = trial();
 
 async function mixedRound(sample, phase, url, round) {
   const queryIndex = round % queries.length;
+  // Writer-last means *sent*, not waiting in another actor's socket queue.
+  // Fire the save synchronously on the last HTTP upload, without waiting for
+  // any response. The server independently verifies concurrent HTTP readers.
+  const started = performance.now();
+  const write = Promise.withResolvers();
+  let remaining = actors.length;
+  function dispatched() {
+    if (--remaining !== 0) return;
+    sample.dispatch.push(performance.now() - started);
+    save(phase, round, url).then(ms => { sample.writes.push(ms); write.resolve(); }, write.reject);
+  }
   await Promise.all([
     ...actors.map(async (actor, i) => {
-      const result = await search(url, actor, queries[queryIndex]);
+      const result = await search(url, actor, queries[queryIndex], dispatched);
       sample.reads.push(result.ms);
       if (result.status !== 200) sample.unavailable++;
       else if (JSON.stringify(result.hits) !== JSON.stringify(references[queryIndex][i])) sample.wrong++;
       else sample.matched++;
     }),
-    save(phase, round, url).then(ms => { sample.writes.push(ms); }),
+    write.promise,
   ]);
 }
 
@@ -122,8 +136,8 @@ for (let round = 0; round < rounds; round++) {
     await compareBaseline();
   }
 }
-function summarize({ reads, writes, ...counts }) {
-  return { search: distribution(reads), save: distribution(writes), ...counts };
+function summarize({ reads, writes, dispatch, ...counts }) {
+  return { search: distribution(reads), save: distribution(writes), burstDispatch: distribution(dispatch), ...counts };
 }
 const measuredMs = Math.round(performance.now() - measuredStart);
 // Diagnostic only. Keep all 60 original writer-last rounds and their strict
