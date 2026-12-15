@@ -95,7 +95,8 @@ test('creates nested folders, selects media and moves them without changing the 
 });
 
 test('browses Dropbox folders and fills a library draft with the selected file', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv');
+  // These provider responses must be served by page.route, including after navigation.
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   const root = '/مدار';
   const folder = root + '/النشرات';
   const ref = folder + '/مادة.mp4';
