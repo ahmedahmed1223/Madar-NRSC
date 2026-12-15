@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('a programme writer resubmits work returned by the reviewer with a new deadline', async ({ browser }) => {
-  const editor = await signIn(browser, 'editor@akhbar.tv');
-  const writer = await signIn(browser, 'journalist@akhbar.tv');
+  const editor = await signIn(browser, 'editor@akhbar.tv', { timezoneId: 'America/New_York' });
+  const writer = await signIn(browser, 'journalist@akhbar.tv', { timezoneId: 'Asia/Tokyo' });
   const id = 'browser-programme-review';
   const url = '/cards/' + id;
   const card = {
@@ -32,10 +32,22 @@ test('a programme writer resubmits work returned by the reviewer with a new dead
     await expect(editor.page.getByRole('button', { name: 'إغلاق بعد البث' })).toBeDisabled();
     await editor.page.getByRole('button', { name: 'إعادة الخطوة للتعديل' }).click();
     await editor.page.getByLabel('سبب الإعادة', { exact: true }).fill('أضف سؤال المتابعة');
-    await editor.page.getByLabel('الموعد الجديد', { exact: true }).fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
+    const due = editor.page.getByLabel('الموعد الجديد', { exact: true });
+    await expect(due).toHaveAccessibleDescription(/بتوقيت المحطة.*Asia\/Riyadh/);
+    await due.fill('2031-01-01T01:42');
     await editor.page.getByRole('button', { name: 'تأكيد الإعادة' }).click();
     await expect(editor.page.getByText('أُعيدت الخطوة للتعديل بالموعد الجديد', { exact: true })).toBeVisible();
+    const stamp = '2030-12-31T22:42:00.000Z';
+    const stored = (await (await editor.page.request.get('/api/v1/data')).json()).collections.productionCards.find(row => row.id === id).d;
+    expect(stored.steps[0].dueAt).toBe(stamp);
+    expect(stored.log.some(entry => entry.text.endsWith(' · الموعد الجديد ' + stamp))).toBe(true);
+    const editorEntry = editor.page.locator('li[id^="card-output-"]').filter({ hasText: 'الموعد الجديد' });
+    await expect(editorEntry.locator('time')).toHaveAttribute('datetime', stamp);
+    await expect(editorEntry).toContainText('01:42 بتوقيت المحطة');
+    await expect(editorEntry).not.toContainText(stamp);
     await submit('أضفت سؤال المتابعة إلى المحاور');
+    await expect(writer.page.getByTestId('card-step-copy').locator('time').first()).toContainText('01:42 بتوقيت المحطة');
+    await expect(writer.page.locator('li[id^="card-output-"] time')).toContainText('01:42 بتوقيت المحطة');
     await editor.page.goto(url);
     await expect(editor.page.getByText('محاور المقابلة الأولى', { exact: true })).toBeVisible();
     await expect(editor.page.getByText('أضفت سؤال المتابعة إلى المحاور', { exact: true })).toBeVisible();
@@ -44,5 +56,32 @@ test('a programme writer resubmits work returned by the reviewer with a new dead
     expect([...editor.errors, ...writer.errors]).toEqual([]);
   } finally {
     await Promise.all([editor.close(), writer.close()]);
+  }
+});
+
+test('completed assignment steps and script approval remain distinct', async ({ browser }) => {
+  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const id = 'browser-card-script-approval';
+  const card = {
+    id, kind: 'REPORT', title: 'مراجعة نص التقرير', ownerId: 'usr-2', status: 'OPEN', priority: 'NORMAL', script: 'نص للمراجعة',
+    steps: [{ id: 'copy', type: 'edit', status: 'DONE', complexity: 1, assigneeId: 'usr-3' }],
+  };
+  try {
+    const { page } = editor;
+    const saved = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: [{ c: 'productionCards', op: 'upsert', d: card, id }] },
+    });
+    expect((await saved.json()).results[0]).toMatchObject({ ok: true });
+    await page.goto('/cards/' + id);
+    await expect(page.getByText('المهام مكتملة', { exact: true })).toBeVisible();
+    await expect(page.getByText('النص غير معتمد', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'اعتماد النص', exact: true }).click();
+    await expect(page.getByText('النص معتمد', { exact: true })).toBeVisible();
+    await expect(page.getByText('النص غير معتمد', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('المهام مكتملة', { exact: true })).toBeVisible();
+    expect(editor.errors).toEqual([]);
+  } finally {
+    await editor.close();
   }
 });

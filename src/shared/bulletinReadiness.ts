@@ -70,6 +70,9 @@ export interface TimingDelta {
   state: 'ON_TIME' | 'SHORT' | 'OVER';
 }
 
+/** Use the same tolerance at the editing desk and in the pre-air check. */
+export const RUNDOWN_TOLERANCE_SECONDS = 10;
+
 /**
  * The gap between what the stories add up to and the planned length, read as a duration
  * (never as a clock time): «ناقص 20 د 36 ث» means 20 minutes 36 seconds short of the plan.

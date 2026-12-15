@@ -139,6 +139,28 @@ test('restores saved replies on another device and scopes history disclosure to 
     const turns = await (await first.page.request.get(base + '/threads/' + id + '/turns')).json();
     expect(turns.data.map((turn: { input: string }) => turn.input)).toEqual([firstText, secondText, thirdText]);
     expect(calls).toHaveLength(3);
+    // A follow-up must reach the model with its antecedent, not just be visible in the UI.
+    const continuous = other.dock.getByRole('button', { name: 'متابعة سياق المحادثة', exact: true });
+    await expect(continuous).toHaveAttribute('aria-pressed', 'false');
+    await continuous.click();
+    const followUp = 'اختصر ردك الأخير إلى جملة';
+    await other.ask(followUp);
+    await expect(other.review).toContainText('الرد التجريبي 3');
+    expect(calls).toHaveLength(3);
+    await other.approve(4);
+    expect(calls[3].contents.slice(-3)).toEqual([thirdText, 'الرد التجريبي 3', followUp]);
+    await expect(continuous).toHaveAttribute('aria-pressed', 'true');
+    await other.ask('حوّلها إلى عنوان');
+    await expect(other.review).toContainText('الرد التجريبي 4');
+    expect(calls).toHaveLength(4);
+    await other.approve(5);
+    expect(calls[4].contents.slice(-3)).toEqual([followUp, 'الرد التجريبي 4', 'حوّلها إلى عنوان']);
+    await other.model.selectOption('openai/' + alpha);
+    await expect(continuous).toHaveAttribute('aria-pressed', 'false');
+    await other.ask('رسالة بلا سياق');
+    await expect(other.review).not.toContainText('الرد التجريبي 5');
+    await other.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    expect(calls).toHaveLength(5);
   } finally {
     await Promise.all(devices.map(device => device.close()));
     await server.close();

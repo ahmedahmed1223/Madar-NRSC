@@ -16,12 +16,13 @@ import { CardConsolidationControl } from './CardConsolidationControl';
 import { PartialOutputDialog } from './PartialOutputDialog';
 import { PartialReviewActions } from './PartialReviewActions';
 import { CardTimingValues } from './CardTimingValues';
+import { CardLogText, ScriptApprovalBadge, cardStateLabel, scriptApprovalLabel } from './CardReview';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { CommentThread } from '../comments/CommentThread';
 import { claimCardStep, pendingStepDependencies, stepReceiptDeadline, stepReceiptPending, stepStartError } from '../../shared/cardExecution';
 import { matchesQuery } from '../../shared/search';
 import { newId } from '../../shared/ids';
-import { fromLocalInputValue } from '../../shared/dates';
+import { fromLocalInputValue, stationTimeZone } from '../../shared/dates';
 import { stepLaborMinutes } from '../../shared/cardExecutionTiming';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { confirmSaved } from '../../services/confirmSave';
@@ -63,7 +64,7 @@ import { stationName, stationScope, stationsOf } from '../../shared/stations';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { minutesLabel } from '../../shared/workload';
 import { AR, countLabel } from '../../shared/arabicPlural';
-import { CARD_STATE_STYLE, INPUT, LABEL, STEP_STATUS_STYLE, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
+import { CARD_STATE_STYLE, INPUT, LABEL, STEP_STATUS_STYLE, candidateLabel, cardCandidates, stepDeadline, when, useCardAssigneeDuty } from './cardUi';
 import { buildCardWorkflowGraph, type WorkflowGraphNode } from '../../shared/workflowGraph';
 import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
 
@@ -98,6 +99,7 @@ type Panel = { stepId: string; kind: 'done' | 'block' | 'back' | 'reviewBack' | 
 export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, onOpenTarget, onSaveAsTemplate, now = Date.now() }) => {
   const duty = useCardAssigneeDuty();
   const settings = apiService.getSettings();
+  const zone = useMemo(() => stationTimeZone(settings.defaultTimezone), [settings.defaultTimezone]);
   const labelDepartment = useMemo(createDepartmentLabeler, [settings]);
   const stations = stationsOf(settings);
   const stepTypes = stepTypesOf(settings);
@@ -346,10 +348,11 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     const text = [
       card.title,
       card.brief,
-      `الحالة: ${CARD_STATE_NAMES[state]}`,
+      `الحالة: ${cardStateLabel(state)}`,
+      state === 'READY' && scriptApprovalLabel(card),
       `الأولوية: ${card.priority === 'URGENT' ? 'عاجل' : 'عادي'}`,
       card.dueAt ? `موعد التسليم: ${when(card.dueAt)}` : '',
-      ...card.steps.map((step, index) => `${index + 1}. ${stepTypeName(stepTypes, step.type)} — ${stepAssigneeLabel(step, stations, labelDepartment)} — ${stepStatusName(step.status)}${step.dueAt ? ` — ${when(step.dueAt)}` : ''}`),
+      ...card.steps.map((step, index) => `${index + 1}. ${stepTypeName(stepTypes, step.type)} — ${stepAssigneeLabel(step, stations, labelDepartment)} — ${stepStatusName(step.status)}${step.dueAt ? ` — ${stepDeadline(step, zone)}` : ''}`),
     ].filter(Boolean).join('\n');
     void copy(text, 'نُسخ نص التكليف.');
   };
@@ -369,7 +372,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   };
 
   const returnReviewedStep = async (step: CardStep) => {
-    const due = new Date(fromLocalInputValue(reviewDueAt));
+    const due = new Date(fromLocalInputValue(reviewDueAt, zone));
     if (!reason.trim() || !Number.isFinite(due.getTime())) return;
     if (await act(() => apiService.sendBackCardStep(card.id, step.id, reason, undefined, due.toISOString()), 'أُعيدت الخطوة للتعديل بالموعد الجديد', step.id)) setPanel(null);
   };
@@ -473,7 +476,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       <WorkFocusRecordLinks kind="productionCards" recordId={card.id} />
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{CARD_STATE_NAMES[state]}</span>
+          <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{cardStateLabel(state)}</span>
+          {state === 'READY' && <ScriptApprovalBadge card={card} />}
           {state === 'BLOCKED' && late && <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE.LATE}`}>{CARD_STATE_NAMES.LATE}</span>}
           {card.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
           <span className="text-slate-600">أُنجز {progress.done} من {progress.total}</span>
@@ -609,7 +613,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     <span>المكلف: {stepAssigneeLabel(step, stations, labelDepartment)}</span>
                     {step.reviewerId && <span>المراجع: {step.reviewerName || 'المراجع المحدد'}</span>}
                     {step.assigneeId && step.stationId && <span>المحطة: {stationName(stations, step.stationId)}</span>}
-                    {step.dueAt && <span>التسليم: {when(step.dueAt)}</span>}
+                    {step.dueAt && <span>التسليم: <time dateTime={step.dueAt}><bdi>{stepDeadline(step, zone)}</bdi></time></span>}
                     <span>التعقيد: {complexityName(step.complexity)}</span>
                     {step.estimateMinutes ? <span>المقدر: {minutesLabel(step.estimateMinutes)}</span> : null}
                     {labor !== null && <span>العمل المسجل {labor === 0 ? '0 د' : minutesLabel(labor)}</span>}
@@ -810,7 +814,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/60 p-3">
                       {reasonField(`review-reason-${step.id}`, 'سبب الإعادة', 'ما التعديل المطلوب؟')}
                       <label className={LABEL} htmlFor={`review-due-${step.id}`}>الموعد الجديد</label>
-                      <input id={`review-due-${step.id}`} type="datetime-local" className={INPUT} value={reviewDueAt} onChange={event => setReviewDueAt(event.target.value)} />
+                      <p id={`review-zone-${step.id}`}>{zone ? <>بتوقيت المحطة <bdi>{zone}</bdi></> : 'بتوقيت الجهاز'}</p>
+                      <input id={`review-due-${step.id}`} aria-describedby={`review-zone-${step.id}`} type="datetime-local" className={INPUT} value={reviewDueAt} onChange={event => setReviewDueAt(event.target.value)} />
                       <div className="flex flex-wrap gap-2">
                         <button type="button" disabled={!reason.trim() || !reviewDueAt} onClick={() => returnReviewedStep(step)} className={`${BTN} bg-violet-700 text-white disabled:opacity-50`}>تأكيد الإعادة</button>
                         {cancelButton}
@@ -1050,7 +1055,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   {entry.decision && <span className="px-1.5 py-0.5 ml-1 rounded-md bg-blue-600 text-white font-bold text-2xs">قرار</span>}
                   {entry.delivery && <span className="me-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-2xs font-bold text-violet-800">{entry.delivery === 'FINAL' ? 'تسليم نهائي' : entry.partial?.reviseOutputId && !entry.partial.revision ? 'إصدار جزئي بانتظار تأكيد الحفظ' : `تسليم جزئي · إصدار ${entry.partial?.revision ?? 1}`}</span>}
                   {entry.partialReview?.outcome === 'RETURNED' && <strong>سبب إرجاع التسليم: </strong>}
-                  <span>{entry.text}</span>
+                  <CardLogText entry={entry} zone={zone} />
                 </p>
                 {reviewSource && <a href={`#card-output-${reviewSource.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 underline">عرض الإصدار الذي رُوجع</a>}
                 {entry.partial?.reviseOutputId && <a href={`#card-output-${entry.partial.reviseOutputId}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 underline">عرض الإصدار السابق</a>}

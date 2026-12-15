@@ -70,6 +70,7 @@ export interface AiWorkspaceGenerationAvailability {
   allowedModels: readonly string[];
   remoteRoutes?: readonly (AiServiceTextRoute & { webSearch?: boolean; providerBilling?: boolean; webSearchUnavailable?: 'budget' | 'tariff' })[];
   remoteContext?: boolean;
+  remoteHistory?: boolean;
   capabilities?: WorkspaceGenerationCapabilities;
   defaultModel: string | null;
   requestKey: string;

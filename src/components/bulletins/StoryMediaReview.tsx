@@ -35,16 +35,16 @@ export function StoryMediaReview(props: Props) {
 
 function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & { review: BulletinMediaReview; url?: string }) {
   const [accepted, setAccepted] = useState<BulletinMediaReview>();
-  const [preview, setPreview] = useState(false);
-  const [playable, setPlayable] = useState(false);
-  const [previewError, setPreviewError] = useState(false);
+  const [preview, setPreview] = useState<'closed' | 'open' | 'played' | 'unsupported' | 'failed'>('closed');
+  const showingVideo = preview === 'open' || preview === 'played';
+  const failed = preview === 'unsupported' || preview === 'failed';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
   const current = review.state === 'PREVIEW' || review.state === 'REPLACEMENT' ? accepted ?? review : review;
   const mayDecide = allowed && (current.state === 'PREVIEW' || current.state === 'REPLACEMENT');
   const decide = async (action: BulletinMediaAction) => {
-    if (pending.current || !mayDecide) return;
+    if (pending.current || !mayDecide || (action === 'APPROVE' && preview !== 'played')) return;
     pending.current = true;
     setBusy(true); setError('');
     try {
@@ -52,6 +52,7 @@ function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & {
         method: 'POST', json: { action, reviewId: review.id },
       });
       setAccepted(result.data);
+      if (result.data.state === 'REJECTED') setPreview('closed');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'تعذر حفظ قرار المعاينة');
     } finally {
@@ -69,16 +70,26 @@ function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & {
       <span role="status" className="font-semibold">{label}</span>
       {current.state === 'PREVIEW' && current.deadlineAt && <PreviewCountdown until={current.deadlineAt} />}
     </div>
-    {url && <button type="button" aria-expanded={preview} onClick={() => setPreview(open => !open)} className="min-h-11 px-2 font-semibold text-blue-700">
-      {preview ? 'إخفاء المعاينة' : 'معاينة الفيديو'}
+    {url && <button type="button" aria-expanded={showingVideo} onClick={() => setPreview(showingVideo ? 'closed' : 'open')} className="min-h-11 px-2 font-semibold text-blue-700">
+      {failed ? 'إعادة محاولة التشغيل' : showingVideo ? 'إخفاء المعاينة' : 'معاينة الفيديو'}
     </button>}
-    {preview && url && <video key={url} src={url} controls preload="metadata" playsInline aria-label="فيديو مادة النشرة"
-      onLoadedData={() => { setPlayable(true); setPreviewError(false); }}
-      onError={() => { setPlayable(false); setPreviewError(true); }}
+    {showingVideo && url && <video key={url} src={url} controls preload="metadata" playsInline aria-label="فيديو مادة النشرة"
+      onPlaying={() => setPreview(state => state === 'open' ? 'played' : state)}
+      onError={event => {
+        const code = event.currentTarget.error?.code;
+        setPreview(code === 3 || code === 4 ? 'unsupported' : 'failed');
+      }}
       className="theme-fixed w-full max-h-72 rounded-lg bg-slate-950" />}
-    {preview && previewError && <p role="alert" className="text-rose-700">تعذر تشغيل الفيديو على هذا الجهاز.</p>}
+    {failed && <p role="alert" className="text-rose-700">
+      {preview === 'unsupported'
+        ? 'تعذّر تشغيل الفيديو. قد لا يدعم المتصفح صيغة الملف أو ترميزه.'
+        : 'تعذّر تشغيل الفيديو. تحقّق من الاتصال وأعد المحاولة.'}
+      {current.state === 'PREVIEW' && ' تستمر مهلة الاعتماد التلقائي رغم تعذّر التشغيل.'}
+      {mayDecide && ' يمكنك إيقاف المعاينة وطلب بديل.'}
+    </p>}
+    {mayDecide && !failed && preview !== 'played' && <p className="text-xs text-slate-700">شغّل الفيديو قبل اعتماد المادة يدويًا.</p>}
     {mayDecide && <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={busy || !playable} onClick={() => void decide('APPROVE')} className="min-h-11 rounded-lg bg-emerald-700 px-3 font-semibold text-white disabled:opacity-50">اعتماد المادة</button>
+      <button type="button" disabled={busy || preview !== 'played'} onClick={() => void decide('APPROVE')} className="min-h-11 rounded-lg bg-emerald-700 px-3 font-semibold text-white disabled:opacity-50">اعتماد المادة</button>
       <button type="button" disabled={busy} onClick={() => void decide('REQUEST_REPLACEMENT')} className="min-h-11 rounded-lg border border-rose-300 px-3 font-semibold text-rose-700 disabled:opacity-50">إيقاف المعاينة وطلب بديل</button>
     </div>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}

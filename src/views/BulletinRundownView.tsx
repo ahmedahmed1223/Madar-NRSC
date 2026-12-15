@@ -3,7 +3,7 @@ import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { useEditLock } from '../hooks/useNewsEditLock';
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
-import { evaluateBulletinReadiness, stationClock, storyPresenter, timingDelta } from '../shared/bulletinReadiness';
+import { evaluateBulletinReadiness, RUNDOWN_TOLERANCE_SECONDS, stationClock, storyPresenter, timingDelta } from '../shared/bulletinReadiness';
 import { usePresenterPaces } from '../hooks/usePresenterPaces';
 import { presenterKey } from '../shared/presenterTiming';
 import { AR, countLabel } from '../shared/arabicPlural';
@@ -553,7 +553,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   const staffStation = (userId?: string) => stations.find(station => station.id === directory.find(user => user.id === userId)?.stationId)?.name;
   const editorStation = staffStation(bulletin.editorId);
   const show = bulletinAsShow(bulletin, all, liveId || undefined, settings);
-  const delta = timingDelta(timing.overUnder, 10);
+  const delta = timingDelta(timing.overUnder, RUNDOWN_TOLERANCE_SECONDS);
 
   return (
     <div className="space-y-3 lg:space-y-2" data-testid="bulletin-rundown">
@@ -816,7 +816,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       )}
 
       {/* Rundown */}
-      <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
+      <div className="grid min-w-0 items-start gap-3 min-[112rem]:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto px-px">
         <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="workspace-dense-table w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
@@ -827,7 +827,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   disabled={batchApproval.busy} onChange={checked => batchApproval.select(visibleApprovalIds, checked)} />
               </th>}
               <th className="p-2 text-start w-8">#</th>
-              <th className="p-2 text-start" aria-label="القصة">القصة<TableSizeGrip axis="column" id="title" label="القصة" min={144} compactTouch /></th>
+              <th className="p-2 text-start lg:min-w-52" aria-label="القصة">القصة<TableSizeGrip axis="column" id="title" label="القصة" min={144} compactTouch /></th>
               <th className="p-2 text-center hidden sm:table-cell" aria-label="النوع">النوع<TableColumnFilter label="نوع القصة" value={storyKind} allLabel="كل الأنواع"
                 options={kindOptions} onChange={setStoryKind} />
                 <TableSizeGrip axis="column" id="kind" label="النوع" /></th>
@@ -900,7 +900,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   <td className="p-2">
                     <TableSizeGrip axis="row" id={s.id} label={s.slug} />
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
-                      className="text-start font-bold text-slate-800 hover:text-blue-700">
+                      className="max-w-full text-start font-bold text-slate-800 lg:[overflow-wrap:anywhere] hover:text-blue-700">
                       {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
                       {s.slug}
                     </button>
@@ -1030,7 +1030,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         <div className="min-w-0">
           <ReadinessPanel issues={readinessIssues} stories={all} users={directory} stations={stations}
             onOpen={(story, issue) => { setEditorFocus(issue.code); setEditing(story); }}
-            airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
+            airStoryCount={air.length} timing={timing} />
         </div>
       </div>
 

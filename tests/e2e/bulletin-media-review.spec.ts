@@ -1,15 +1,19 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 
 // A generated 16x16 VP8 clip, independent of network media and system ffmpeg at test time.
 const video = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHLTbuMU6uEElTDZ1OsggEY7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmpSrXsYMPQkBNgIxMYXZmNjEuOS4xMDZXQYxMYXZmNjEuOS4xMDYWVK5ryK4BAAAAAAAAP9eBAXPFiGvTcnZqSzWonIEAIrWcg3VuZIiBAIaFVl9WUDiDgQEj44OEAmJaAOCQsIEQuoEQmoECVbCEVbmBARJUw2fXc3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS45LjEwNnNzsmPAi2PFiGvTcnZqSzWoZ8ihRaOHRU5DT0RFUkSHlExhdmM2MS4zMS4xMDEgbGlidnB4H0O2dUCb54EAo6OBAACAEAIAnQEqEAAQAABHCIWFiIWEiAICAAwNYAD+/6tQgKOVgQAoALEBAAUQrAAYABhYL/QACAAAo5WBAFAAsQEABRCsABgAGFgv9AAIAACjlYEAeACxAQAFEKwAGAAYWC/0AAgAAKOVgQCgALEBAAUQrAAYABhYL/QACAAAo5WBAMgAsQEABRCsABgAGFgv9AAIAAA=', 'base64');
 const headers = { 'X-NRCS-Client': 'web' };
 
-test('the bulletin editor can stop the initial preview and manually review a replacement', async ({ browser }) => {
+async function withReview(browser: Browser, playback: 'native' | 'simulated', exercise: (args: {
+  page: Page; form: Locator; review: Locator; openStory: () => Promise<void>; storyId: string; alternativeId: string;
+}) => Promise<void>) {
   const admin = await signIn(browser, 'admin@akhbar.tv');
   let editor: Awaited<ReturnType<typeof signIn>> | undefined;
   try {
-    test.skip(!await admin.page.evaluate(() => Boolean(document.createElement('video').canPlayType('video/webm; codecs="vp8"'))), 'This browser cannot preview the VP8 fixture');
+    if (playback === 'native') {
+      test.skip(!await admin.page.evaluate(() => Boolean(document.createElement('video').canPlayType('video/webm; codecs="vp8"'))), 'This browser cannot preview the VP8 fixture');
+    }
     const id = `media-preview-${Date.now()}`;
     const initial = await (await admin.page.request.get('/api/v1/data')).json();
     const upload = async (label: string, suffix: string) => {
@@ -39,6 +43,25 @@ test('the bulletin editor can stop the initial preview and manually review a rep
     await openStory();
     const form = page.getByTestId('story-editor');
     const review = form.getByRole('region', { name: 'معاينة مادة القصة' });
+    // Ignore native decoder events for this player only in the simulated cases.
+    // The file, review and decision still use the real server.
+    if (playback === 'simulated') await page.evaluate(() => {
+      for (const type of ['loadeddata', 'playing', 'error']) {
+        window.addEventListener(type, event => {
+          if (event.isTrusted && event.target instanceof HTMLVideoElement &&
+              event.target.getAttribute('aria-label') === 'فيديو مادة النشرة') event.stopImmediatePropagation();
+        }, true);
+      }
+    });
+    await exercise({ page, form, review, openStory, storyId, alternativeId: alternative.id });
+  } finally {
+    await editor?.close();
+    await admin.close();
+  }
+}
+
+test('the bulletin editor can stop the initial preview and manually review a replacement', async ({ browser }) => {
+  await withReview(browser, 'native', async ({ page, form, review, openStory, storyId, alternativeId }) => {
     await expect(review.getByLabel('الوقت المتبقي للمعاينة')).toBeVisible();
     await expect(review.getByRole('button', { name: 'اعتماد المادة', exact: true })).toBeDisabled();
     await review.getByRole('button', { name: 'إيقاف المعاينة وطلب بديل', exact: true }).click();
@@ -60,9 +83,46 @@ test('the bulletin editor can stop the initial preview and manually review a rep
     await expect(review.getByRole('status')).toContainText('اعتُمدت المادة يدويًا');
     const state = await (await page.request.get('/api/v1/data')).json();
     expect(state.collections.bulletinStories.find((row: { id: string }) => row.id === storyId)?.d)
-      .toMatchObject({ rank: 1500, floated: true, status: 'DRAFT', mediaReview: { mediaId: alternative.id, decision: 'MANUAL' } });
-  } finally {
-    await editor?.close();
-    await admin.close();
-  }
+      .toMatchObject({ rank: 1500, floated: true, status: 'DRAFT', mediaReview: { mediaId: alternativeId, decision: 'MANUAL' } });
+  });
+});
+
+test('a simulated decoder failure blocks manual approval and keeps replacement available', async ({ browser }) => {
+  await withReview(browser, 'simulated', async ({ review }) => {
+    await review.getByRole('button', { name: 'معاينة الفيديو' }).click();
+    const player = review.locator('video');
+    const approve = review.getByRole('button', { name: 'اعتماد المادة' });
+    await player.dispatchEvent('loadeddata');
+    await expect(approve).toBeDisabled();
+    await player.evaluate(video => {
+      Object.defineProperty(video, 'error', { value: { code: 4 } });
+      video.dispatchEvent(new Event('error'));
+    });
+    await expect(review.getByRole('alert')).toContainText('صيغة');
+    await expect(review.getByRole('alert')).toContainText('الاعتماد التلقائي');
+    await expect(review.getByLabel('الوقت المتبقي للمعاينة')).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await review.getByRole('button', { name: 'إيقاف المعاينة وطلب بديل' }).click();
+    await expect(review.getByRole('status')).toContainText('أُوقفت المادة وطُلب بديل');
+    await expect(review.getByLabel('الوقت المتبقي للمعاينة')).toHaveCount(0);
+  });
+});
+
+test('a simulated successful retry requires fresh playback before manual approval', async ({ browser }) => {
+  await withReview(browser, 'simulated', async ({ review }) => {
+    await review.getByRole('button', { name: 'معاينة الفيديو' }).click();
+    const player = review.locator('video');
+    const approve = review.getByRole('button', { name: 'اعتماد المادة' });
+    await player.dispatchEvent('playing');
+    await expect(approve).toBeEnabled();
+    await player.dispatchEvent('error');
+    await expect(approve).toBeDisabled();
+    await review.getByRole('button', { name: 'إعادة محاولة التشغيل' }).click();
+    await expect(review.getByRole('alert')).toHaveCount(0);
+    await player.dispatchEvent('loadeddata');
+    await expect(approve).toBeDisabled();
+    await player.dispatchEvent('playing');
+    await approve.click();
+    await expect(review.getByRole('status')).toContainText('اعتُمدت المادة يدويًا');
+  });
 });

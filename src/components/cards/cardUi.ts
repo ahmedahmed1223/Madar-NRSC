@@ -2,7 +2,8 @@ import { useLiveData } from '../../hooks/useLiveData';
 import { rosterAvailability } from '../../shared/roster';
 import { stationTimeZone } from '../../shared/dates';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import type { CardState, StepStatus } from '../../shared/productionCards';
+import type { CardState, CardStep, StepStatus } from '../../shared/productionCards';
+import { reviewDeadline } from './CardReview';
 import { openStepLoad, type Candidate } from '../../shared/workflowTemplates';
 import { stationName, type Station } from '../../shared/stations';
 import { findDepartmentId } from '../../shared/departments';
@@ -13,6 +14,8 @@ import type { User } from '../../types';
 
 /** Day and time in the station's format, e.g. «19 نوفمبر 21:15». */
 export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+
+export const stepDeadline = (step: CardStep, zone?: string) => step.dueAt && step.reviewerId ? reviewDeadline(step.dueAt, zone) : when(step.dueAt);
 
 export const timeOnly = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' }) : '');
 
