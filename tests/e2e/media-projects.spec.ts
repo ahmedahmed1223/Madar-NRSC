@@ -313,8 +313,8 @@ test('recovers a shared project from an older archive response and opens its all
       reads++;
       if (reads === 1) return route.fulfill({ status: 422, json: { code: 'PROJECT_CLIP_UNAVAILABLE' } });
       return route.fulfill({ json: {
-        id: projectId, title, description: '', revision: 'rev-preview', editable: false, lockedReason,
-        clips: [{ id: 'clip-scope', mediaId: 'id:allowed', label: 'لقطة متاحة', startMs: 0, endMs: 4000 }],
+        id: projectId, title, description: '', revision: 'rev-preview-' + reads, editable: false, lockedReason,
+        clips: reads === 3 ? [] : [{ id: 'clip-scope', mediaId: 'id:allowed', label: 'لقطة متاحة', startMs: 0, endMs: 4000 }],
       } });
     });
     await page.goto('/media-projects');
@@ -329,5 +329,13 @@ test('recovers a shared project from an older archive response and opens its all
     await expect(editor.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText('لقطة متاحة');
     await expect(editor.getByRole('button', { name: 'حفظ المشروع' })).toHaveCount(0);
     expect(reads).toBe(2);
+    const refresh = shared.getByRole('button', { name: 'تحديث المشاريع والصلاحيات' });
+    await refresh.click();
+    await expect(editor.getByText(/لم يُرجع مَشهد مقاطع قابلة للمعاينة/)).toBeVisible();
+    await expect(editor.getByText('لقطة متاحة')).toHaveCount(0);
+    await refresh.click();
+    await expect(editor.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText('لقطة متاحة');
+    await expect(editor.getByRole('button', { name: 'حفظ المشروع' })).toHaveCount(0);
+    expect(reads).toBe(4);
   } finally { await close(); }
 });

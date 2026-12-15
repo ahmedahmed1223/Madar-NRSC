@@ -51,6 +51,10 @@ for (const identityMode of ['linked', 'service'] as const) {
         }
         if (path.endsWith('/text')) {
           if (body && body.action !== 'inspect') requests.push(body);
+          if (body?.action === 'apply') {
+            fields[0].lastKnownValue = (body.values as Record<string, string>).Title;
+            return route.fulfill({ json: { accepted: true, plan: null } });
+          }
           if (rejectInspection && body?.action === 'inspect') return route.fulfill({
             status: 409, json: { code: 'live_text_unverified', error: 'المشهد غير مؤكد' },
           });
@@ -79,7 +83,7 @@ for (const identityMode of ['linked', 'service'] as const) {
       await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
       const text = page.getByRole('dialog', { name: 'تصحيح النص على الهواء' });
       await expect(text.getByText('الطبقة 7 · قالب البث', { exact: true })).toBeVisible();
-      await expect(text.getByText('نص الجسر الأول', { exact: true })).toBeVisible();
+      await expect(text.getByRole('paragraph').filter({ hasText: /^نص الجسر الأول$/ })).toBeVisible();
       await expect(text.getByRole('textbox', { name: 'عنوان القالب', exact: true })).toHaveValue('نص الجسر الأول');
       await text.getByRole('textbox', { name: 'عنوان القالب', exact: true }).fill('نص مصحح');
       await text.getByRole('button', { name: 'مراجعة التصحيح' }).click();
@@ -136,6 +140,7 @@ for (const identityMode of ['linked', 'service'] as const) {
       ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
       onlyManual = true;
+      fields[0].lastKnownValue = 'نص الجسر الأول';
       await air.getByRole('button', { name: 'تحديث حالة العرض' }).click();
       await expect(air.getByText('اسم محرر في الجدول', { exact: true })).toBeVisible();
       rejectInspection = false;

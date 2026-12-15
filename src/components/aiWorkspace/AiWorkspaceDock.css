@@ -86,7 +86,7 @@
 }
 .aiw-heading div > span,
 .aiw-conversation-title > div > span {
-	color: var(--color-slate-500, #64748b);
+	color: var(--color-slate-600, #475569);
 	font-size: 12px;
 }
 .aiw-head-actions {
@@ -110,7 +110,7 @@
 	outline: 2px solid var(--color-blue-600, #2563eb);
 	outline-offset: 2px;
 }
-.aiw-dock button:hover {
+.aiw-dock button:where(:enabled):hover {
 	background: var(--color-slate-100, #f1f5f9);
 }
 .aiw-dock :is(input, textarea)::placeholder {
@@ -201,9 +201,13 @@
 	gap: 8px;
 	margin: 7px 0;
 	padding: 0 10px;
-	border: 1px solid var(--color-slate-300, #cbd5e1);
+	border: 1px solid var(--color-slate-400, #94a3b8);
 	border-radius: 6px;
-	color: var(--color-slate-500, #64748b);
+	color: var(--color-slate-600, #475569);
+	background: var(--color-slate-50, #f8fafc);
+}
+.aiw-search:focus-within {
+	border-color: var(--color-blue-600, #2563eb);
 }
 .aiw-search input {
 	width: 100%;
@@ -212,7 +216,7 @@
 	border: 0;
 	outline: 0;
 	background: transparent;
-	color: inherit;
+	color: var(--color-slate-900, #172b3a);
 	font: inherit;
 }
 .aiw-history-filters {
@@ -282,7 +286,7 @@
 .aiw-empty,
 .aiw-muted {
 	padding: 8px;
-	color: var(--color-slate-500, #64748b);
+	color: var(--color-slate-600, #475569);
 	font-size: 13px;
 }
 .aiw-error {
@@ -366,11 +370,13 @@
 .aiw-message-user {
 	align-self: flex-start;
 	background: var(--color-blue-50, #eff6ff);
-	border-color: var(--color-blue-100, #dbeafe);
+	border-color: var(--color-blue-200, #bfdbfe);
+	color: var(--color-blue-950, #172554);
 }
 .aiw-message-assistant {
 	align-self: flex-end;
 	background: var(--color-slate-50, #f8fafc);
+	color: var(--color-slate-900, #172b3a);
 }
 .aiw-message-actions {
 	display: flex;
@@ -388,29 +394,14 @@
 	color: var(--color-slate-700, #334155);
 	font-size: 12px;
 }
-.aiw-message-actions button:hover {
+.aiw-message-actions button:enabled:hover {
 	background: var(--color-slate-100, #f1f5f9);
+	color: var(--color-blue-900, #1e3a8a);
+	border-color: var(--color-blue-400, #60a5fa);
 }
 .aiw-message-actions button:focus-visible {
 	outline: 2px solid var(--color-blue-600, #2563eb);
 	outline-offset: 2px;
-}
-:root.dark .aiw-message-user {
-	background: var(--color-blue-950, #172554);
-	border-color: var(--color-blue-800, #1e40af);
-	color: var(--color-blue-50, #eff6ff);
-}
-:root.dark .aiw-message-assistant {
-	background: var(--color-slate-800, #1e293b);
-	border-color: var(--color-slate-700, #334155);
-	color: var(--color-slate-100, #f1f5f9);
-}
-:root.dark .aiw-message-actions {
-	border-color: var(--color-slate-700, #334155);
-}
-:root.dark .aiw-message-actions button {
-	color: var(--color-slate-100, #f1f5f9);
-	border-color: var(--color-slate-600, #475569);
 }
 .aiw-composer {
 	display: grid;
@@ -432,10 +423,10 @@
 	width: 100%;
 	min-height: 72px;
 	padding: 10px;
-	border: 1px solid var(--color-slate-300, #cbd5e1);
+	border: 1px solid var(--color-slate-400, #94a3b8);
 	border-radius: 6px;
-	background: transparent;
-	color: inherit;
+	background: var(--color-slate-50, #f8fafc);
+	color: var(--color-slate-900, #172b3a);
 	font: inherit;
 	line-height: 1.7;
 }
@@ -487,16 +478,16 @@
 }
 .aiw-composer-footer small {
 	min-width: 0;
-	color: var(--color-slate-500, #64748b);
+	color: var(--color-slate-600, #475569);
 	line-height: 1.6;
 	overflow-wrap: anywhere;
 }
-.aiw-composer-footer button {
+.aiw-composer-footer > button {
 	min-width: 96px;
 	flex: 0 0 auto;
 	padding-inline: 10px;
-	background: #102a43;
-	color: #fff;
+	background: var(--color-blue-700, #1d4ed8);
+	color: var(--color-white, #fff);
 }
 .aiw-composer-footer button:disabled {
 	border-color: var(--color-slate-300, #cbd5e1);
@@ -576,8 +567,13 @@
 		background: var(--color-white, #fff);
 	}
 }
-.aiw-composer-footer button:hover {
+.aiw-composer-footer > button:enabled:hover,
+.aiw-launcher:hover {
 	background: var(--color-blue-800, #1e40af);
+}
+.aiw-composer-footer .aiw-model-actions button:hover {
+	background: transparent;
+	color: var(--color-blue-800, #1e40af);
 }
 .aiw-launcher {
 	position: fixed;
@@ -591,14 +587,15 @@
 	padding: 0 16px;
 	border: 1px solid var(--color-blue-900, #102a43);
 	border-radius: 8px;
-	background: #102a43;
-	color: #fff;
+	background: var(--color-blue-700, #1d4ed8);
+	color: var(--color-white, #fff);
 	font: 600 14px var(--font-sans);
 	cursor: pointer;
 	box-shadow: 0 2px 8px rgb(15 23 42 / 0.18);
 }
-.aiw-launcher:hover {
-	background: #173b5c;
+.aiw-launcher:focus-visible {
+	outline: 2px solid var(--color-blue-600, #2563eb);
+	outline-offset: 3px;
 }
 /* Keep the draggable control out of modal actions, menus and the printed page. */
 body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer]) .aiw-launcher {

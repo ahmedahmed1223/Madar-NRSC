@@ -33,6 +33,7 @@ test('media permissions explain central scope, inherited decisions and external 
     await guide.getByText('أين أضبط الوصول إلى الملفات والمشاريع؟').click();
     await expect(guide.getByText(/الحسابات والوجهات/)).toBeVisible();
     await expect(guide.getByText(/بحسابه النشط في مَشهد/)).toBeVisible();
+    await expect(guide.getByText('staff-media', { exact: true })).toBeVisible();
     await search.fill('مشاريع المونتاج');
     await page.getByRole('button', { name: /استعراض مكتبة الوسائط/ }).click();
     await page.getByRole('button', { name: 'منع', exact: true }).click();

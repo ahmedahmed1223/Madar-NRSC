@@ -293,6 +293,92 @@ it('uses linked station identities and isolates capture files and uncertain air 
   }
 });
 
+it('routes urgent text correction through the same linked operator and only records explicit air acceptance', async () => {
+  const fixture = await createTestServer();
+  try {
+    const { db } = fixture;
+    const admin = db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!.d;
+    const operator = { ...db.getRow('users', 'usr-2')!.d, stationId: 'gaza', customPermissions: ['cg.edit', 'cg.air'] };
+    let actor = admin;
+    const reply = (status: number, data?: object) => ({
+      status, contentType: data ? 'application/json' : '', body: Buffer.from(data ? JSON.stringify(data) : ''),
+    });
+    const transport = vi.fn<typeof import('../../src/server/cgBridgeHttp').cgRequest>();
+    const audit = vi.fn();
+    const app = express();
+    app.use(express.json(), (req, _res, next) => {
+      req.auth = buildAuthContext(db, actor, 'cg-text-test');
+      next();
+    });
+    app.use('/api/v1/cg', cgBridgeRouter(db, audit, transport));
+    const client = supertest(app);
+    const station = '/api/v1/cg/gaza';
+    const route = '/urgent/layers/7/text';
+    const path = station + route;
+    const token = 'b'.repeat(64);
+    await client.put(station + '/settings').send({
+      url: 'https://bridge.example.net', token, allowAir: true, modules: ['urgent'], identityMode: 'linked',
+    }).expect(200);
+    actor = operator;
+    const subject = 'madar:' + operator.id;
+    const values = { Headline: 'افتتاح معرض الكتاب في غزة', Caption: '' };
+    const plan = { layer: 7, templateKey: 'urgent', fields: [
+      { name: 'Headline', label: 'الخبر', required: true, maxLength: 200, lastKnownValue: 'خبر سابق' },
+      { name: 'Caption', label: 'المصدر', required: false, maxLength: null, lastKnownValue: 'الوكالة' },
+    ] };
+    const preview = { ...plan, review: 'fixture-air-text-review', changes: plan.fields.map(({ name, label }) =>
+      ({ name, label, value: values[name as keyof typeof values] })) };
+    const apply = { action: 'apply', review: preview.review, values };
+    transport.mockResolvedValueOnce(reply(200, { plan }));
+    await client.post(path).send({ action: 'inspect' }).expect(200, { plan });
+    transport.mockResolvedValueOnce(reply(200, { plan: preview }));
+    await client.post(path).send({ action: 'preview', values }).expect(200, { plan: preview });
+    actor = { ...operator, customPermissions: ['cg.edit', '!cg.air'] };
+    await client.post(path).send(apply).expect(403);
+    actor = operator;
+    expect(transport).toHaveBeenCalledTimes(2);
+    transport.mockResolvedValueOnce(reply(200, { accepted: true }));
+    const before = Date.now();
+    await client.post(path).set('X-Command-Expires-At', '1').set('X-Newsroom-Subject', 'other')
+      .send(apply).expect(200, { accepted: true });
+    const calls = transport.mock.calls;
+    expect(calls.map(args => args[2])).toEqual([route, route, route]);
+    expect(calls.map(args => JSON.parse(args[4]!.toString()))).toEqual([{ action: 'inspect' }, { action: 'preview', values }, apply]);
+    expect(calls.map(args => args[7]?.subject)).toEqual([subject, subject, subject]);
+    expect(calls[0][6]).toBeUndefined();
+    expect(calls[1][6]).toBeUndefined();
+    expect(calls[2][6]).toBeGreaterThanOrEqual(before + 10_000);
+    expect(calls[2][6]).toBeLessThanOrEqual(Date.now() + 10_000);
+    expect(calls[2][7]?.operatorDisplayName).toBe(cgOperatorLabel(operator.fullName));
+    expect(audit.mock.calls.at(-1)?.[7]).toMatchObject({ action: 'apply', category: 'send', outcome: 'accepted' });
+    for (const response of [reply(204), reply(200, { accepted: null }), reply(200, { accepted: false })]) {
+      transport.mockResolvedValueOnce(response);
+      const result = await client.post(path).send(apply).expect(502);
+      expect(result.body.outcome).toBe('uncertain');
+      expect(audit.mock.calls.at(-1)?.[7].outcome).toBe('uncertain');
+      await client.post(path).send(apply).expect(409);
+      transport.mockResolvedValueOnce(reply(200, { tracked: null }));
+      await client.get(station + '/urgent/on-air').expect(200);
+    }
+    const sent = calls.length;
+    await client.post(path).send({ action: 'apply', values }).expect(400);
+    await client.post(path).send({ action: 'preview', values: {} }).expect(400);
+    await client.post(path).send({ ...apply, values: { Headline: 7 } }).expect(400);
+    expect(calls).toHaveLength(sent);
+    for (const [status, code, phrase] of [
+      [400, 'live_text_required', 'إلزامي'], [400, 'live_text_too_long', 'الطول'],
+      [409, 'live_text_conflict', 'عزل'], [409, 'live_text_busy', 'مشغولة'],
+      [409, 'live_text_stale', 'تغيّر'], [409, 'live_text_refused', 'رفض'],
+      [403, 'integration_key_scope', 'صلاحية'],
+    ] as const) {
+      transport.mockResolvedValueOnce(reply(status, { error: code }));
+      const result = await client.post(path).send(apply).expect(status);
+      expect(result.body).toMatchObject({ code, error: expect.stringContaining(phrase) });
+    }
+    expect(JSON.stringify(audit.mock.calls)).not.toMatch(new RegExp([token, preview.review, values.Headline].join('|')));
+  } finally { fixture.close(); }
+});
+
 it('keeps the Cinegy exit timer refusal code from its ErrorResponse payload', async () => {
   const fixture = await createTestServer();
   try {

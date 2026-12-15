@@ -146,10 +146,18 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       // not describe edit rights on this timeline. Keep unsaved edits untouched.
       if (draft?.shared && caps.enabled !== false && caps.projects && caps.projectTimeline && workspace.binding === draft.shared.binding) {
         try {
-          const { id, editable, lockedReason } = await apiFetch<SharedMediaTimeline>(sharedPath(draft.id, workspace.binding), { signal, cache: 'no-store' });
-          if (!signal?.aborted) {
-            setProjectAccess({ id, editable, lockedReason });
-            if (editable) setFailure('');
+          const timeline = await apiFetch<SharedMediaTimeline>(sharedPath(draft.id, workspace.binding), { signal, cache: 'no-store' });
+          if (!signal?.aborted && session.current?.ownerId === ownerId && session.current.draft === draft) {
+            const { id, editable, lockedReason } = timeline;
+            if (!draftDirty && (timeline.revision !== draft.shared.revision || !editable || !draft.shared.editable)) {
+              // A preview can gain or lose clips after edits in Mashhad.
+              // Never replace a local draft or revive an editor the user closed.
+              activate(sharedDraft(timeline, workspace.binding));
+              setTransportPlaying(false);
+            } else {
+              setProjectAccess({ id, editable, lockedReason });
+              if (editable) setFailure('');
+            }
           }
         } catch (error) {
           if (!signal?.aborted) { setProjectAccess(undefined); setSharedFailure(message(error)); }
@@ -571,7 +579,10 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
         }}>
         <h2 className="font-bold">{draft.shared ? 'مونتاج مشروع مشترك' : 'مونتاج مشروع خاص'}</h2>
         {readOnly && <div className="flex flex-wrap items-center gap-2">
-          <p role="status">{refreshingShared ? 'جارٍ التحقق من الصلاحيات…' : projectAccess?.lockedReason || 'هذا المشروع متاح للمعاينة فقط.'}</p>
+          <div className="min-w-0 space-y-1 text-sm leading-6">
+            <p role="status">{refreshingShared ? 'جارٍ التحقق من الصلاحيات…' : projectAccess?.lockedReason || 'هذا المشروع متاح للمعاينة فقط.'}</p>
+            {!refreshingShared && !draftDirty && <p>يعرض مدار عدد المقاطع المتاحة ومدتها فقط. قد يضمّ الأصل مواد أخرى. حدّد نهاية القص في مَشهد ثم اضغط «تحديث المشاريع والصلاحيات».</p>}
+          </div>
           {shared?.href && <a className={button} href={shared.href.replace(/\/$/, '') + '/' + encodeURIComponent(draft.id)}
             target="_blank" rel="noopener noreferrer">فتح المصدر في الأرشيف</a>}
         </div>}
@@ -634,7 +645,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                   </button>}
                 </div>}
               </> : <p className="text-sm text-slate-700">{draft.clips.length ? 'اختر مقطعًا أو شغّل التسلسل.' :
-                readOnly ? 'لا توجد مقاطع في الخط الزمني.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
+                readOnly ? 'لم يُرجع مَشهد مقاطع قابلة للمعاينة.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
             </section>
           <MontageTimeline segments={segments} position={position} activeId={preview?.id} readOnly={readOnly}
             canUndo={history.before.length > 0} canRedo={history.after.length > 0}

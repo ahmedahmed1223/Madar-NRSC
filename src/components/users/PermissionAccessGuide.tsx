@@ -63,6 +63,7 @@ export function PermissionAccessGuide({ draft, settings, user, role, canReadPoli
       {!roleShowsMedia && <p className="font-semibold text-amber-800">صفحة «مكتبة الوسائط» مخفية في الدور. راجع «تعديل بيانات الدور» ثم «الصفحات التي يفتحها هذا الدور».</p>}
       {user && <div className="rounded-lg bg-slate-50 p-2.5">
         <p className="font-semibold">{user.stationId ? stationPlacementLabel(user.stationId, stations) : 'حساب مركزي بلا محطة معيّنة'}</p>
+        <p>معرّف مدار للربط مع مَشهد · <bdi dir="ltr" className="select-all break-all font-mono">{user.id}</bdi></p>
         {!moduleVisible ? <p>وحدة مكتبة الوسائط غير متاحة لهذا الحساب. راجع «وحدات النظام».</p> : <>
           <p>{subject ? 'نطاق المحطات بعد إتاحة الوحدة' : 'نطاق المحطات قبل فحص إتاحة الوحدة'} · {eligible.map(station => station.name).join('، ') || 'لا توجد محطة ضمن النطاق'}</p>
           {!user.stationId && <p>تُفحص الوجهة المشتركة ضمن هذا النطاق بعد استثناء المحطات والأدوار. لا تمنح صفة الحساب المركزي حق الكتابة.</p>}

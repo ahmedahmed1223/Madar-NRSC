@@ -2,15 +2,21 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
+import { localPlaybackServer } from './archivePlaybackFixture';
 
-test('browses archive materials and attaches a timed reference without leaving the editor', async ({ browser }, testInfo) => {
+test('browses archive materials and attaches a timed reference without leaving the editor', async ({ browser, browserName, baseURL }, testInfo) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-  const video = readFileSync(resolve('tests/fixtures/archive-timing.webm'));
+  const nativeMedia = process.platform === 'win32' && browserName === 'webkit';
+  const video = readFileSync(resolve('tests/fixtures/archive-timing.' + (nativeMedia ? 'mp4' : 'webm')));
   const title = 'مقابلة من أرشيف الاختبار';
   const material = { materialId: 'id:fixture', title, state: 'archived', canPlay: true };
   const reference = { id: 'archive-reference', startMs: 1250, endMs: 4000, removable: true };
   let saved = false;
   let outage = true;
+  const proxy = nativeMedia ? await localPlaybackServer(baseURL!, video, path =>
+    path === '/api/v1/media-archive/materials/id:fixture/stream' ||
+    (saved && /^\/api\/v1\/media-archive\/attachments\/news\/[^/]+\/archive-reference\/stream$/.test(path))) : undefined;
+  const base = proxy?.url ?? '';
   try {
     await page.route('**/api/v1/media-archive/**', async route => {
       const pathname = new URL(route.request().url()).pathname;
@@ -26,6 +32,7 @@ test('browses archive materials and attaches a timed reference without leaving t
       if (pathname.endsWith('/materials')) return route.fulfill({ json: { items: [material], total: 1, nextCursor: null } });
       if (pathname.endsWith('/thumbnail')) return route.fulfill({ status: 404, body: '' });
       if (pathname.endsWith('/stream')) {
+        if (nativeMedia) return route.continue();
         const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
         if (!range) return route.fulfill({
           body: route.request().method() === 'HEAD' ? undefined : video, contentType: 'video/webm',
@@ -48,7 +55,7 @@ test('browses archive materials and attaches a timed reference without leaving t
       return route.fulfill({ status: 404, json: {} });
     });
 
-    await page.goto('/media');
+    await page.goto(base + '/media');
     const libraryHeading = page.getByRole('heading', { name: 'مكتبة الوسائط', level: 1 });
     const librarySearch = page.getByRole('searchbox', { name: 'البحث في مكتبة الوسائط' });
     const switcher = page.getByRole('navigation', { name: 'مساحات الوسائط' });
@@ -97,14 +104,14 @@ test('browses archive materials and attaches a timed reference without leaving t
     await openNav(page, 'مكتبة الوسائط');
     await expect(librarySearch).toBeVisible();
     await expect(archive).toHaveCount(0);
-    await page.goto('/media-archive');
+    await page.goto(base + '/media-archive');
     await archive.getByRole('button', { name: 'داخل التفريغ' }).click();
     await archive.getByRole('searchbox', { name: 'عبارة البحث' }).fill('تفريغ');
     await archive.getByRole('button', { name: 'بحث', exact: true }).click();
     await expect(archive.getByText('التوقيت غير متاح', { exact: true })).toBeVisible();
     await expect(archive.getByRole('button', { name: /^تشغيل من/ })).toHaveCount(0);
     const { collections } = await (await page.request.get('/api/v1/data')).json();
-    await page.goto('/news/' + collections.news[0].id);
+    await page.goto(base + '/news/' + collections.news[0].id);
     const attachments = page.getByRole('region', { name: 'مرفقات الأرشيف' });
     await attachments.getByRole('button', { name: 'إرفاق من الأرشيف' }).click();
     const picker = page.getByRole('dialog', { name: 'إرفاق من أرشيف MediaDB' });
@@ -133,7 +140,7 @@ test('browses archive materials and attaches a timed reference without leaving t
     await expect(page.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText(title);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(errors).toEqual([]);
-  } finally { await close(); }
+  } finally { proxy?.close(); await close(); }
 });
 
 test('uses the archive source alias and previews archive images with read-only access', async ({ browser }) => {

@@ -96,8 +96,15 @@ const errorMessages: Record<string, string> = {
   live_timer_managed: 'الطبقة ضمن تشغيل يديره الجسر ولا تقبل مؤقّت خروج فرديًا.',
   live_timer_invalid: 'طلب مؤقّت الخروج غير صالح. أعد مراجعة المدة.',
   live_text_stale: 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وأعد مراجعة النص.',
-  live_text_conflict: 'تغيّر نص المشهد منذ المراجعة. اقرأ النص الحالي وأعد المراجعة.',
+  live_text_conflict: 'تعذّر عزل حقول النص عن المشاهد الأخرى. راجع الطبقات النشطة قبل إعادة المحاولة.',
   live_text_unverified: 'تعذّر التحقق من المشهد الحالي لتعديل نصه.',
+  live_text_invalid: 'راجع حقول النص وقيمها ثم أعد معاينة التعديل.',
+  live_text_required: 'أحد حقول النص إلزامي. أكمله ثم أعد المعاينة.',
+  live_text_too_long: 'تجاوز أحد الحقول الطول المسموح في القالب. اختصره ثم أعد المعاينة.',
+  live_text_managed: 'المشهد ضمن تشغيل يديره الجسر ولا يقبل تصحيحًا فرديًا الآن.',
+  live_text_busy: 'الطبقة مشغولة بعملية أخرى. انتظر ثم أعد فحص النص.',
+  live_text_no_fields: 'لا يحتوي المشهد على حقول نصية قابلة للتصحيح.',
+  live_text_refused: 'رفض محرك العرض تعديل النص. تحقّق من المشهد ثم أعد المراجعة.',
   layer_removal_stale: 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وأعد مراجعة الإجراء.',
   layer_removal_unverified: 'تعذّر التحقق من المشهد الحالي.',
   layer_removal_ambiguous: 'تعذّر تحديد المشهد المقصود. راجع حالة العرض.',
@@ -303,6 +310,19 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     if ((command === 'edit' && !access.canEdit) || (command === 'air' && (!access.canAir || !config.allowAir))) {
       res.status(403).json({ code: 'cg_air_disabled', error: command === 'air' ? 'أوامر البث غير متاحة لهذا الحساب أو المحطة.' : 'صلاحية تحرير الجسر مطلوبة.' }); return;
     }
+    const airText = route.startsWith('/urgent/layers/') && route.endsWith('/text');
+    if (airText && body.action !== 'inspect') {
+      // Cinegy fingerprints the exact field names and values. An optional field
+      // may be deliberately cleared, so never trim or drop empty strings here.
+      const values = body.values && typeof body.values === 'object' && !Array.isArray(body.values)
+        ? Object.values(body.values) : [];
+      if (!values.length || values.length > 40 || values.some(value => typeof value !== 'string')) {
+        res.status(400).json({ code: 'live_text_invalid', error: errorMessages.live_text_invalid }); return;
+      }
+      if (body.action === 'apply' && (typeof body.review !== 'string' || !body.review.trim())) {
+        res.status(400).json({ code: 'live_text_stale', error: 'أعد معاينة النص للحصول على مراجعة صالحة.' }); return;
+      }
+    }
     const upload = cgUploads.has(route);
     const type = req.get('content-type') ?? '';
     if (upload && (!Buffer.isBuffer(req.body) || !uploadType.test(type))) {
@@ -357,7 +377,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         if (command !== 'read' || file) detail('rejected');
         res.status(424).json(linkedIdentityError); return;
       }
-      if (!identity && !capture && reply.status === 204) {
+      if (!identity && !capture && !airText && reply.status === 204) {
         if (command !== 'read') detail('accepted');
         res.sendStatus(204); return;
       }
@@ -377,14 +397,15 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         res.send(reply.body); return;
       }
       const json = /application\/json/i.test(reply.contentType) ? JSON.parse(reply.body.toString('utf8')) : null;
-      if (!successful || !json) {
+      const unconfirmedText = airText && command === 'air' && json?.accepted !== true;
+      if (!successful || !json || unconfirmedText) {
         // Cinegy's ErrorResponse carries the machine code in "error". Older adapters use "code".
         const upstreamCode = [json?.code, json?.error].find((value): value is string =>
           typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(value));
         const timerUnavailable = route.endsWith('/exit-timer') && [404, 405].includes(reply.status) && !upstreamCode;
         const code = upstreamCode ?? (timerUnavailable ? 'cg_exit_timer_unavailable' : 'cg_bridge_error');
         const translated = Object.hasOwn(errorMessages, code) ? errorMessages[code] : undefined;
-        const ambiguous = command !== 'read' && ((successful && !json) ||
+        const ambiguous = command !== 'read' && ((successful && (!json || unconfirmedText)) ||
           (reply.status >= 500 && (command !== 'capture' || !translated)));
         if (ambiguous && command === 'air') markUncertain(commandKey);
         if (command !== 'read' || file) detail(ambiguous ? 'uncertain' : 'rejected');

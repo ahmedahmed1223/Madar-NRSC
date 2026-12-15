@@ -1,29 +1,25 @@
 .ai-setup-wizard {
-  --rule-panel: #888888;
-  --ink-white: #fff;
-  --ink-dark: #111111;
-  --sage-panel: #b8c4be;
-  --sage-border: #56615b;
-  --sage-bar-border: #59635e;
-  --state-pending: #727d76;
-  --state-active-bg: #d8eee2;
-  --state-active-dot: #345344;
-  --radius-panel: 20px;
+  --rule-panel: var(--color-slate-200);
+  --ink-white: var(--color-white);
+  --ink-dark: var(--color-slate-900);
+  --sage-bar-border: var(--color-slate-300);
+  --state-pending: var(--color-slate-600);
+  --state-active-bg: var(--color-emerald-50);
+  --state-active-dot: var(--color-emerald-700);
+  --radius-panel: 16px;
   --radius-card: 12px;
   --radius-pill: 99px;
-  --font-ar: 'IBM Plex Sans Arabic', 'Inter', system-ui, sans-serif;
-  font-family: var(--font-ar);
 }
 
 .ai-setup-wizard :focus-visible {
-  outline: 2px solid var(--ink-dark);
+  outline: 2px solid var(--color-blue-700);
   outline-offset: 2px;
 }
 
 .ai-setup-wizard {
-  background-color: var(--sage-panel);
+  background-color: var(--color-white);
   color: var(--ink-dark);
-  border: 1px solid var(--sage-border);
+  border: 1px solid var(--rule-panel);
   border-radius: var(--radius-panel);
   padding: 24px 28px;
 }
@@ -37,10 +33,9 @@
 }
 
 .ai-setup-wizard .sage-title {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.4px;
   color: var(--ink-dark);
 }
 
@@ -50,7 +45,7 @@
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
-  color: #2f3833;
+  color: var(--color-slate-700);
   padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--sage-bar-border);
@@ -58,7 +53,7 @@
 }
 
 .ai-setup-wizard .sage-toggle-btn:hover {
-  background-color: rgba(216, 238, 226, 0.45);
+  background-color: var(--color-slate-50);
 }
 
 .ai-setup-wizard .checklist {
@@ -93,11 +88,12 @@
 }
 
 .ai-setup-wizard .checklist-row:hover {
-  background-color: rgba(216, 238, 226, 0.4);
+  background-color: var(--color-slate-50);
 }
 
 .ai-setup-wizard .checklist-row.is-selected {
-  background-color: rgba(216, 238, 226, 0.55);
+  background-color: var(--color-blue-50);
+  box-shadow: inset -3px 0 var(--color-blue-600);
 }
 
 .ai-setup-wizard .row-main {
@@ -154,15 +150,15 @@
 }
 
 .ai-setup-wizard .status-chip.is-pending {
-  color: #3d4741;
-  background-color: rgba(114, 125, 118, 0.18);
-  border: 1px solid rgba(86, 97, 91, 0.35);
+  color: var(--color-slate-700);
+  background-color: var(--color-slate-100);
+  border: 1px solid var(--rule-panel);
 }
 
 .ai-setup-wizard .status-chip.is-available {
-  color: var(--ink-dark);
+  color: var(--color-emerald-800);
   background-color: var(--state-active-bg);
-  border: 1px solid rgba(52, 83, 68, 0.25);
+  border: 1px solid var(--color-emerald-200);
 }
 
 .ai-setup-wizard .status-dot {
@@ -175,7 +171,7 @@
 .ai-setup-wizard .row-arrow {
   width: 18px;
   height: 18px;
-  color: #3d4741;
+  color: var(--color-slate-600);
   transition: transform 180ms ease;
 }
 
@@ -205,12 +201,12 @@
   border-radius: var(--radius-card);
   font-size: 15px;
   font-weight: 500;
-  color: var(--ink-dark);
+  color: var(--color-blue-800);
   transition: background-color 160ms ease;
 }
 
 .ai-setup-wizard .sage-action-bar:hover {
-  background-color: rgba(216, 238, 226, 0.5);
+  background-color: var(--color-blue-50);
 }
 
 .ai-setup-wizard .sage-action-bar svg {
@@ -243,6 +239,7 @@
 
   .ai-setup-wizard .checklist-row {
     align-items: flex-start;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 12px 8px;
   }
@@ -266,10 +263,6 @@
     min-width: 0;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-
-  .ai-setup-wizard .sage-title {
-    font-size: 20px;
   }
 
   .ai-setup-wizard .sage-header {
