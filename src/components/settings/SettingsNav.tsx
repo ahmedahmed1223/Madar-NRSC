@@ -28,7 +28,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'airDisplay', group: 'news', label: 'عرض الهواء', hint: 'العرض التشغيلي ونص المذيع', icon: Tv },
   { id: 'datetime', group: 'news', label: 'التاريخ والوقت', hint: 'التوقيت الموحد والتقويم والساعة', icon: CalendarClock },
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
-  { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', icon: Settings },
+  { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', keywords: 'وضع الهواء قفل البث المباشر', icon: Settings },
   { id: 'cg', group: 'system', label: 'إدارة الجرافيك', hint: 'اتصال محطات الجرافيك ورمز API واختبار الاتصال وإتاحة البث', icon: Tv },
   { id: 'ai', group: 'system', label: 'الذكاء الاصطناعي', hint: 'المزوّدون ومفاتيح API والنماذج وحصص الاستخدام', keywords: 'إعدادات خدمة الذكاء الاصطناعي اتصال مفتاح مفاتيح API OpenAI Gemini OpenRouter ChatGPT', icon: BrainCircuit },
   { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الأمان والنسخ الاحتياطي والمراسلات', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج سياسة المراسلات تعديل حذف الرسائل', icon: Settings },

@@ -265,6 +265,9 @@ export const POSTGRES_MIGRATIONS = [
   PUSH_DIGEST_SCHEMA,
   AI_USAGE_SCHEMA,
   AI_USAGE_RETENTION_POSTGRES_SCHEMA,
+  `CREATE INDEX idx_notification_action_link ON entities ((data::json ->> 'linkUrl'))
+    WHERE collection = 'notifications' AND deleted = 0
+    AND (data::json ->> 'actionKind') <> 'task-completed' AND (data::json ->> 'resolvedAt') IS NULL;`,
 ];
 
 export const POSTGRES_SCHEMA_VERSION = POSTGRES_MIGRATIONS.length;

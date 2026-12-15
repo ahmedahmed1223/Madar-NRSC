@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn, openNav } from './helpers';
+import { openBulletinTools, signIn, openNav } from './helpers';
 test.use({ actionTimeout: 15_000 });
 
 test('global shortcuts respect text entry and dialogs, and Escape restores focus', async ({ browser }) => {
@@ -69,6 +69,7 @@ test('tabs support arrow navigation and forms keep shortcuts away from confirmat
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'مساحة عمل مدير النشرة' })).toBeVisible();
   await page.goto('/bulletins/bul-demo-main');
+  await openBulletinTools(page);
   await page.getByRole('button', { name: 'تكليف إعداد النشرة', exact: true }).click();
   const form = page.locator('#form-page-root');
   await form.getByLabel('عنوان التكليف', { exact: true }).fill('مسودة تكليف');

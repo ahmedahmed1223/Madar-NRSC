@@ -45,7 +45,7 @@ export function TurnContext(props: {
   const refs = evidence.filter(item => (item.kind === 'news' || item.kind === 'wire') && item.publishedExcerpt);
   const totalRefs = refs.length + (transcriptCount ?? 0);
   const summary = [
-    temporary && 'مؤقتة', !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
+    temporary && (!memory.length ? 'مؤقتة دون ذاكرة' : 'مؤقتة'), !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
     model && memory.length && 'ذاكرة ' + memory.join('، '),
     props.webEnabled && 'بحث تلقائي',
     props.include && props.agent, remote && props.history && !props.following && 'آخر الرسائل',

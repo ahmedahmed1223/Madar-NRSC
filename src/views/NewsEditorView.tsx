@@ -1,4 +1,5 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
+import { NewsRundownAction } from '../components/news/NewsRundownAction';
 import { notify } from '../services/notify';
 import { authClient } from '../services/authClient';
 import { ReviewThreads, type ReviewSeed } from '../components/editor/ReviewThreads';
@@ -1982,6 +1983,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         }
       />
 
+      {newsItem?.id && <NewsRundownAction news={newsItem} user={currentUser} dirty={isDirty || pendingWrite} />}
       {newsItem?.id && <NewsCorrectionsPanel newsId={newsItem.id} dirty={isDirty} canRegister={can('news.review') || can('news.edit_any')} />}
       <RequestFormPage
         isOpen={!!requestDraft}

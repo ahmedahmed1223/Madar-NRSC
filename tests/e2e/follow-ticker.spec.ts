@@ -1,6 +1,41 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('broadcast lock preserves the internal ticker outside graphics and on-air screens', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 1366, height: 768 }, serviceWorkers: 'block',
+    beforeNavigate: async page => {
+      await page.route('**/api/v1/data', async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        data.collections.broadcastState = [{ c: 'broadcastState', id: 'singleton', v: 1, p: 0, d: { liveLock: true } }];
+        data.collections.notifications = [];
+        data.collections.news = [];
+        const at = new Date(Date.now() - 60000).toISOString();
+        data.collections.wires = [{ c: 'wires', id: 'wire-lock', v: 1, p: 0, d: {
+          id: 'wire-lock', title: 'موجز داخلي للمحرر', sourceId: 'source-lock', sourceName: 'المصدر التجريبي',
+          summary: '', publishedAt: at, fetchedAt: at,
+        } }];
+        await route.fulfill({ response, json: data });
+      });
+      await page.route('**/api/v1/announcements', route => route.fulfill({ json: { rows: [] } }));
+    },
+  });
+  try {
+    const strip = page.getByRole('region', { name: 'شريط المتابعة' });
+    const lock = page.getByRole('button', { name: 'قفل البث المباشر مفعّل', pressed: true });
+    await expect(lock).toBeVisible();
+    await expect(strip).toContainText('موجز داخلي للمحرر');
+    for (const path of ['/breaking', '/on-air', '/wires']) {
+      await page.goto(path);
+      await expect(lock).toBeVisible();
+      if (path === '/wires') await expect(strip).toContainText('موجز داخلي للمحرر');
+      else await expect(strip).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+  } finally { await page.goto('/'); await close(); }
+});
+
 test('ticker rotates five headlines per source, retains a place across an alert and respects personal visibility', async ({browser}, info) => {
   let incoming = false;
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {

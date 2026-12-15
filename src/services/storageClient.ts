@@ -14,6 +14,14 @@ export interface ExternalFile {
 
 export type ExternalSource = CloudProviderId | 'share';
 
+export interface LibraryRoot {
+  id: string;
+  label: string;
+  provider: string;
+  path: string;
+  binding: string;
+}
+
 export interface ImportedFile {
   id: string;
   url: string;
@@ -23,6 +31,15 @@ export interface ImportedFile {
 }
 
 export const storageClient = {
+  async libraryRoots(signal?: AbortSignal): Promise<LibraryRoot[]> {
+    return (await apiFetch<{ data: LibraryRoot[] }>('/api/v1/storage/library/roots', { signal })).data;
+  },
+  async libraryFiles(root: LibraryRoot, segments: string[], signal?: AbortSignal) {
+    const query = new URLSearchParams({ root: root.id, binding: root.binding, segments: JSON.stringify(segments) });
+    return (await apiFetch<{ data: { items: ExternalFile[]; hasMore: boolean } }>(
+      '/api/v1/storage/library/files?' + query, { signal },
+    )).data;
+  },
   async status(signal?: AbortSignal): Promise<StorageStatus> {
     return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/status', { signal })).data;
   },

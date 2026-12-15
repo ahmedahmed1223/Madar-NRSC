@@ -1,5 +1,8 @@
 import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
+import { PULLABLE_NEWS } from '../shared/newsRundown';
+import { coverageRecordAccess } from './coverageAccess';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
+import { checkEpisodeNewsLinks } from './episodeNewsLinks';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
 import { recordWorkLogCompletion } from './workLogCompletions';
@@ -424,6 +427,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             after = { ...after, addressedToName: member.fullName };
           }
         }
+        if (collection === 'episodes' && !after.deletedAt) checkEpisodeNewsLinks(context.db, auth, before, after);
         if (collection === 'onAir') after = stampOnAir(before, after, auth, findShow(String(after.episodeId), context.listData));
         if (collection === 'bulletins' && !after.deletedAt) {
           // The editor's name comes from the directory, never from the client.
@@ -432,9 +436,33 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
         }
         if (collection === 'bulletinStories' && !after.deletedAt) {
+          const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
           const introducingNews = !before || before.bulletinId !== after.bulletinId ||
             before.newsId !== after.newsId || before.deletedAt || before.killed;
+          if (introducingNews && after.newsId != null && after.newsId !== '' &&
+            (typeof after.newsId !== 'string' || !ENTITY_ID_PATTERN.test(after.newsId))) {
+            throw new SyncReject('INVALID', 'مرجع الخبر غير صالح');
+          }
           if (introducingNews && !after.killed && typeof after.newsId === 'string' && after.newsId) {
+            // Recheck both ends inside the write transaction. A picker may have been
+            // left open while a station grant was revoked or the show went live.
+            const sourceNews = context.db.getRow('news', after.newsId);
+            const access = coverageRecordAccess(context.db, auth);
+            if (!access.canRead('news', sourceNews)
+              || !stationBindingVisible(auth, sourceNews.d.ownerStationId, access.settings)
+              || !stationBindingVisible(auth, bulletin?.stationId, access.settings)
+              || !stationBindingVisible(auth, bulletin?.ownerStationId, access.settings)) {
+              throw new SyncReject('FORBIDDEN', 'لا يمكن إتاحة الخبر أو النشرة ضمن صلاحياتك الحالية.');
+            }
+            if (!before || before.newsId !== after.newsId) {
+              if (!bulletin || bulletin.deletedAt || bulletin.status !== 'PLANNING'
+                || context.db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') {
+                throw new SyncReject('INVALID', 'اختر نشرة قيد الإعداد لإضافة الخبر.');
+              }
+              if (!PULLABLE_NEWS.includes(sourceNews.d.status)) {
+                throw new SyncReject('INVALID', 'تغيّرت حالة الخبر. يلزم إرساله للمراجعة قبل إضافته إلى النشرة.');
+              }
+            }
             // Check in the same canonical transaction as the upsert. PostgreSQL's outer transaction
             // takes the shared writer lock before policy/entity reads; a stale tab cannot race this check.
             const matching = context.db.listBulletinStories(String(after.bulletinId)).filter(row =>
@@ -450,7 +478,6 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
                 message: 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.' } as SyncOpResult;
             }
           }
-          const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
         if (collection === 'cues') after = stampCue(before, after, auth);

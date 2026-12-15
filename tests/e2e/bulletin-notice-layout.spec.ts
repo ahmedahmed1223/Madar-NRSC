@@ -65,7 +65,8 @@ test('an urgent inbox action stays reachable and opens its precise rundown story
     await expect(form.getByRole('heading', { name: 'قصة: إعادة العناوين والختام', exact: true })).toBeVisible();
     await form.getByRole('button', { name: 'رجوع', exact: true }).click();
     await expect(page).toHaveURL(url => url.pathname === path && !url.search);
-    await expect(launcher).toBeVisible();
+    await expect(launcher).toBeHidden();
+    await expect(page.getByRole('button', { name: 'فتح مساعد مدار للنشرة' })).toBeVisible();
     const table = page.getByTestId('bulletin-rundown').locator('table').first();
     await expect(table.locator('tbody tr').first()).toContainText('فقرة 1');
     await expect(table.locator('tbody tr').nth(1)).toBeInViewport({ ratio: 0.7 });
@@ -81,6 +82,9 @@ test('an urgent inbox action stays reachable and opens its precise rundown story
     await expect(page.getByTestId('story-editor')).toHaveCount(0);
     await page.getByRole('button', { name: 'عرض النشرة', exact: true }).click();
     await expect(page).toHaveURL(url => url.pathname === path && !url.search);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'فتح مساعد مدار للنشرة' }).click();
+    await expect(page.getByLabel('مساحة مساعد مدار', { exact: true })).toBeVisible();
   } finally {
     await close();
   }

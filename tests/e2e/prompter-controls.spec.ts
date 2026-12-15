@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openBulletinTools, signIn } from './helpers';
 import { createRequire } from 'module';
 import fs from 'fs';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -25,7 +25,7 @@ for (const width of [390, 1440]) test(`prompter controls and keyboard at ${width
       await page.getByTestId('story-editor').getByRole('button', { name: /حفظ واعتماد للهواء|اعتمادي/ }).click();
       await expect(page.getByTestId('story-editor')).not.toBeVisible();
     }
-    if (width < 1024) await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
+    await openBulletinTools(page);
     await page.getByRole('button', { name: 'الملقن', exact: true }).click();
     const modal = page.getByRole('dialog', { name: 'الملقّن', exact: true });
     await expect(modal).toBeVisible();
@@ -77,7 +77,7 @@ for (const width of [390, 1440]) test(`prompter controls and keyboard at ${width
     await reader.focus(); await page.keyboard.press('Escape');
     await expect(modal).not.toBeVisible();
     await page.reload();
-    if (width < 1024) await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
+    await openBulletinTools(page);
     await page.getByRole('button', { name: 'الملقن', exact: true }).click();
     await expect(modal.getByLabel('سرعة التمرير', { exact: true })).toHaveValue('54');
     await expect(modal.getByLabel('حجم الخط', { exact: true })).toHaveText('38');

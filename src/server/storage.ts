@@ -1,5 +1,6 @@
 import { isNasBackupPath } from './primaryBackupStorage';
 import { requireModule } from './moduleAccess';
+import { libraryFolders, readLibraryFolder } from './libraryFolders';
 import { downloadableMediaUpload } from './linkedMedia';
 import { accessManagedMedia, managedMediaPlace, managedMediaReference } from './managedMediaDestination';
 import crypto from 'crypto';
@@ -207,7 +208,7 @@ export function activeClouds(db: NewsroomDatabase): CloudProviderId[] {
   return out;
 }
 
-function shareMode(db: NewsroomDatabase): 'direct' | 'bridge' | 'none' {
+export function shareMode(db: NewsroomDatabase): 'direct' | 'bridge' | 'none' {
   if (process.env.SHARE_DIRECTORY) return 'direct';
   if (db.getMeta('storage.bridge.tokenHash')) return 'bridge';
   return 'none';
@@ -259,7 +260,7 @@ function withinDirectory(root: string, candidate: string) {
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-async function mountedShareRoot() {
+export async function mountedShareRoot() {
   const configured = process.env.SHARE_DIRECTORY;
   if (!configured) throw new Error('المجلد المشترك غير مركّب على الخادم');
   const root = await fs.promises.realpath(configured);
@@ -898,6 +899,20 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
     if (err instanceof DropboxError || err instanceof DriveError) throw new HttpError([403, 404, 422].includes(err.status) ? err.status : 502, err.message);
     throw err;
   };
+
+  app.get('/api/v1/storage/library/roots', requirePermission('media.view'), requireModule('media'), (req, res) => {
+    res.set('Cache-Control', 'private, no-store').json({ data: libraryFolders(db, req.auth!).map(r => r.info) });
+  });
+  app.get('/api/v1/storage/library/files', requirePermission('media.view'), requireModule('media'),
+    wrap(async (req: Request, res: Response) => {
+      try {
+        const data = await readLibraryFolder(db, req.auth!, req.query, { dropboxClient, driveClient });
+        res.set('Cache-Control', 'private, no-store').json({ data });
+      } catch (error) {
+        if (error instanceof UploadError) throw new HttpError(error.status, error.message);
+        cloudError(error);
+      }
+    }));
 
   async function searchDrive(query: string) {
     const client = driveClient(db)!;

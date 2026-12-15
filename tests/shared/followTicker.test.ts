@@ -50,6 +50,7 @@ describe('internal follow ticker', () => {
       notice('arrival', '/media/storage/store1'), notice('follow-external', 'https://example.org'), notice('follow-fake', '//example.org'),
       notice('follow-invalid', '/wires/../messages'), notice('follow-read', '/news/n', { isRead: true }),
       notice('follow-other', '/news/n', { userId: 'other' }), notice('chat', '/messages/dm'),
+      notice('follow-complete', '/tasks/done', { resolvedAt: ago(1) }),
       notice('follow-future', '/wires/w1', { createdAt: ago(-1) }), { ...notice('follow-archived', '/news/n'), archivedAt: ago(1) }];
     const result = tickerItems({ ...input, notices });
     expect(result.map(e => e.link).sort()).toEqual(['/announcements', '/media/storage/store1', '/wires/w1']);

@@ -367,4 +367,9 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 21, sql: PUSH_DIGEST_SCHEMA },
   { version: 22, sql: AI_USAGE_SCHEMA },
   { version: 23, sql: AI_USAGE_RETENTION_SQLITE_SCHEMA },
+  { version: 24, sql: `
+    CREATE INDEX IF NOT EXISTS idx_notification_action_link ON entities (json_extract(data, '$.linkUrl'))
+      WHERE collection = 'notifications' AND deleted = 0
+      AND json_extract(data, '$.actionKind') <> 'task-completed' AND json_extract(data, '$.resolvedAt') IS NULL;
+  ` },
 ];

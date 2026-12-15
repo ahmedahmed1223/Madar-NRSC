@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { openBulletinTools, signIn } from './helpers';
 
 async function trackCueTones(page: Page) {
   await page.addInitScript(() => {
@@ -43,6 +43,7 @@ test('director instructions reach fullscreen prompter and studio independently',
     expect((await created.json()).results[0].ok).toBe(true);
 
     await presenter.page.goto(`/bulletins/${id}`);
+    await openBulletinTools(presenter.page);
     await presenter.page.getByRole('button', { name: 'الملقن', exact: true }).click();
     const modal = presenter.page.getByRole('dialog', { name: 'الملقّن', exact: true });
     await modal.getByRole('button', { name: 'ملء الشاشة (F)', exact: true }).click();

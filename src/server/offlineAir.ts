@@ -3,6 +3,7 @@ import { matchingPronunciations } from '../shared/pronunciation';
 import type { NewsroomDatabase } from './db';
 import type { AuthContext } from './auth';
 import { canRead } from './policy';
+import { moduleAllowed } from './moduleAccess';
 import { findShow, approvalProgress } from '../shared/bulletins';
 import { canControlOnAir } from '../shared/onair';
 import { offlineAirPacketSchema, offlineEpisodeBriefSchema, type OfflineAirPacket } from '../shared/offlineAir';
@@ -34,6 +35,7 @@ export function episodeBriefIsOnAir(db: NewsroomDatabase, episode: { id: string;
 }
 
 export function prepareOfflinePacket(db: NewsroomDatabase, auth: AuthContext, showId: string, shellVersion: string): OfflineAirPacket {
+  if (!moduleAllowed(auth, 'air')) return fail(403, 'وضع الهواء غير متاح لهذا الحساب');
   const episode = db.getRow('episodes', showId);
   const bulletin = episode ? null : db.getRow('bulletins', showId);
   const parent = episode || bulletin;

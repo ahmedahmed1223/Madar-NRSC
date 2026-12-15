@@ -4,6 +4,7 @@ import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
 import { ContextualAssignmentButton } from '../tasks/ContextualAssignmentButton';
 import { NewsVideosList } from './NewsVideosEditor';
+import { NewsRundownAction } from './NewsRundownAction';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { videosOf } from '../../shared/newsVideos';
 import { newsWorkflowLogLabel } from '../../shared/newsWorkflow';
@@ -38,6 +39,7 @@ export function NewsPreview({ news, user, statusLabel, statusVariant, activeEdit
         {canEdit ? 'فتح في المحرر' : 'فتح الخبر للقراءة'}
       </button>
       <ContextualAssignmentButton user={user} kind="NEWS" id={news.id} onNavigate={onClose} />
+      <NewsRundownAction news={news} user={user} onNavigate={onClose} />
     </div>
   );
   const content = (

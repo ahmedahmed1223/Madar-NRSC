@@ -79,9 +79,11 @@ test('a director reaches the first bulletin blocker on mobile and from air prefl
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByTestId('bulletin-rundown').getByRole('button', { name: 'وضع الهواء', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'فتح وضع الهواء' }).click();
     await expect(page.getByRole('button', { name: 'بدء البث', exact: true })).toBeDisabled();
     await expect(page.getByText('خادم مدار', { exact: true })).toBeVisible();
     await openBlocker.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'العودة إلى التطبيق' }).click();
     await expect(page).toHaveURL(path => path.pathname === `/bulletins/${bulletinId}`);
     await expect(page.locator('#form-page-root .form-page')).toBeVisible();
     expect(errors).toEqual([]);

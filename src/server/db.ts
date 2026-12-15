@@ -1941,6 +1941,20 @@ export class NewsroomDatabase {
       .run(uploadId, target, state, remotePath ?? null, new Date().toISOString());
   }
 
+  /** Resolve only the current directory page, including records the viewer cannot open. */
+  managedCopyPaths(target: UploadCopyRow['target'], paths: string[]) {
+    const known = new Set<string>();
+    const column = target === 'dropbox' ? 'LOWER(remote_path)' : 'remote_path';
+    for (let i = 0; i < paths.length; i += 400) {
+      const slice = paths.slice(i, i + 400);
+      const rows = this.db.prepare(
+        `SELECT ${column} AS p FROM upload_copies WHERE target = ? AND ${column} IN (${slice.map(() => '?').join(',')})`,
+      ).all(target, ...slice) as { p: string }[];
+      for (const row of rows) known.add(row.p);
+    }
+    return known;
+  }
+
   copiesOf(uploadId: string): UploadCopyRow[] {
     return (this.db.prepare('SELECT * FROM upload_copies WHERE upload_id = ? ORDER BY target').all(uploadId) as any[]).map((r) => this.mapCopy(r));
   }
@@ -2036,6 +2050,21 @@ export class NewsroomDatabase {
     });
   }
 
+  shareChildren(prefix: string, limit: number) {
+    const offset = Array.from(prefix).length + 1;
+    const pattern = prefix.replace(/[\\%_]/g, c => '\\' + c) + '%';
+    const slash = this.engine === 'postgresql' ? 'strpos' : 'instr';
+    return this.db.prepare(`
+      WITH relatives AS (SELECT substr(path, ?) AS rel, size_bytes, modified_at FROM share_index
+        WHERE path LIKE ? ESCAPE '\\' AND substr(path, 1, ?) = ?),
+      children AS (SELECT CASE WHEN ${slash}(rel, '/') > 0 THEN substr(rel, 1, ${slash}(rel, '/') - 1)
+        ELSE rel END AS name, CASE WHEN ${slash}(rel, '/') > 0 THEN 1 ELSE 0 END AS dir,
+        size_bytes, modified_at FROM relatives)
+      SELECT name, dir, MAX(size_bytes) AS bytes, MAX(modified_at) AS modified
+      FROM children GROUP BY name, dir ORDER BY dir DESC, name LIMIT ?
+    `).all(offset, pattern, offset - 1, prefix, limit) as { name: string; dir: number; bytes: number; modified: string }[];
+  }
+
   searchShareIndex(query: string, limit = 50): ShareIndexRow[] {
     const words = query.trim().split(/\s+/).filter(Boolean).slice(0, 5);
     if (!words.length) return [];
@@ -2116,8 +2145,9 @@ export class NewsroomDatabase {
 
   /** Restrict workflow settlement to the exact target, including the story query string. */
   openActionNotices(link: string): EntityRow[] {
-    const rows = this.db.prepare("SELECT * FROM entities WHERE collection = 'notifications' AND deleted = 0 " +
-      "AND json_extract(data, '$.actionKind') IS NOT NULL AND json_extract(data, '$.resolvedAt') IS NULL " +
+    // SQLite otherwise favours the general collection index until ANALYZE has run.
+    const rows = this.db.prepare("SELECT * FROM entities INDEXED BY idx_notification_action_link WHERE collection = 'notifications' AND deleted = 0 " +
+      "AND json_extract(data, '$.actionKind') <> 'task-completed' AND json_extract(data, '$.resolvedAt') IS NULL " +
       "AND json_extract(data, '$.linkUrl') = ?").all(link) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }

@@ -4,6 +4,32 @@ import { createTestServer } from '../helpers';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
 import { initializePostgresSchema, POSTGRES_MIGRATIONS } from '../../src/server/postgres/schema';
 
+it('indexes pending actions by exact target and removes processed steps without deleting their history', async () => {
+  const { db, close } = await createTestServer();
+  try {
+    const raw = (db as any).db;
+    const index = db.engine === 'postgresql'
+      ? raw.query("SELECT to_regclass('idx_notification_action_link')::text AS name").rows[0]
+      : raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_notification_action_link'").get();
+    expect(index.name).toBe('idx_notification_action_link');
+    const url = '/bulletins/edition?story=';
+    for (let i = 0; i < 32; i++) {
+      const id = 'review-' + i;
+      db.writeRow('notifications', id, { id, actionKind: 'story-review', linkUrl: url + i, isRead: false }, i, null);
+    }
+    db.writeRow('notifications', 'historical', { id: 'historical', linkUrl: url + 1 }, 32, null);
+    db.writeRow('notifications', 'receipt', { id: 'receipt', actionKind: 'task-completed', linkUrl: url + 1 }, 33, null);
+    for (let i = 0; i < 32; i++) {
+      const rows = db.openActionNotices(url + i);
+      expect(rows.map(r => r.id)).toEqual(['review-' + i]);
+      const [row] = rows;
+      db.writeRow('notifications', row.id, { ...row.d, resolvedAt: '2026-12-15T18:10:00Z' }, row.p, null);
+      expect(db.openActionNotices(url + i)).toEqual([]);
+      expect(db.getRow('notifications', row.id)?.d.isRead).toBe(false);
+    }
+  } finally { close(); }
+});
+
 it('derives one deletion marker for trash, restores and tombstones without losing payloads', async () => {
   const server = await createTestServer();
   try {
@@ -72,6 +98,7 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('adds rundown and activity indexes to 
     expect(db.query("SELECT to_regclass('idx_bulletin_story_context') AS existing").rows[0]).toEqual({ existing: null });
     initializePostgresSchema(db);
     expect(readExisting()).toEqual(before);
+    expect(db.query("SELECT to_regclass('idx_notification_action_link')::text AS name").rows[0]).toEqual({ name: 'idx_notification_action_link' });
     expect(db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('idx_bulletin_story_context', 'idx_audit_target_activity') ORDER BY indexname", [schema]).rows)
       .toEqual([{ indexname: 'idx_audit_target_activity' }, { indexname: 'idx_bulletin_story_context' }]);
   } finally {

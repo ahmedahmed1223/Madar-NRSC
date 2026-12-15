@@ -1,4 +1,4 @@
-import { Clock, Lock, Radio } from 'lucide-react';
+import { Clock, Lock, LockOpen } from 'lucide-react';
 import { longToday, useStationNow } from '../common/StationClock';
 import { appLocale, basisZone } from '../../shared/dateFormat';
 import { deviceDiffersFromStation, stationTimeZone } from '../../shared/dates';
@@ -18,18 +18,19 @@ export function TopbarClock({ timezone, locked, canToggle, onToggle }: {
 
   return (
     <div className="hidden sm:flex items-center gap-2 shrink-0 border-e border-slate-200 pe-3 text-slate-800">
-      <button
+      {(canToggle || locked) && <button
         type="button"
         onClick={onToggle}
         disabled={!canToggle}
+        aria-haspopup={canToggle ? 'dialog' : undefined}
         aria-pressed={locked}
         aria-label={locked ? 'قفل البث المباشر مفعّل' : 'قفل البث المباشر غير مفعّل'}
-        title={locked ? 'قفل البث المباشر مفعّل لكل المستخدمين (Ctrl+Alt+L لرفعه)' : 'تفعيل قفل البث المباشر (Ctrl+Alt+L)'}
+        title={!canToggle ? 'قفل البث المباشر مفعّل لكل المستخدمين' : locked ? 'مراجعة رفع قفل البث المشترك (Ctrl+Alt+L)' : 'مراجعة تفعيل قفل البث المشترك (Ctrl+Alt+L)'}
         className={`min-h-9 flex items-center gap-1.5 rounded-lg px-1.5 text-2xs font-semibold ${locked ? 'text-red-700' : 'text-slate-600 enabled:hover:bg-slate-100'}`}
       >
-        {locked ? <Lock className="size-4" aria-hidden="true" /> : <Radio className="size-4" aria-hidden="true" />}
+        {locked ? <Lock className="size-4" aria-hidden="true" /> : <LockOpen className="size-4" aria-hidden="true" />}
         {locked && <span className="hidden 2xl:inline">قفل البث مفعّل</span>}
-      </button>
+      </button>}
       <div className="flex items-center gap-1.5" title={unified ? 'الساعة بتوقيت المحطة' : 'الساعة بتوقيت جهازك'}>
         <Clock className="size-3.5 text-slate-500" aria-hidden="true" />
         <bdi className="font-mono text-xs font-semibold tabular-nums whitespace-nowrap">{format(unified, settings.clockSeconds)}</bdi>

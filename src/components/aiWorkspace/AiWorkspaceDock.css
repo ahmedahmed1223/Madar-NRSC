@@ -619,7 +619,7 @@
 }
 /* Keep acknowledgement actions accessible even with a custom launcher position.
    Sidebar and keyboard access remain available while the inbox is open. */
-body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer], #notification-history, #notification-inbox) .aiw-launcher {
+body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-intercom-drawer], #notification-history, #notification-inbox, [data-rundown-assistant]) .aiw-launcher {
 	display: none;
 }
 @media print {

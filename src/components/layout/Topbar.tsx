@@ -209,7 +209,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     });
   }, [userId]);
 
-  const canToggleLock = RbacService.hasPermission(currentUser, 'rundown.lock_override');
+  const canToggleLock = RbacService.canUseModule(currentUser, 'air') && RbacService.hasPermission(currentUser, 'rundown.lock_override');
   const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
 

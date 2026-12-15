@@ -90,7 +90,7 @@ export function tickerItems({ items, wires, notices, userId, preferences, announ
     }
   }
   for (const row of notices) {
-    if (row.isRead !== false || (row.userId !== userId && row.userId !== 'all') || !active(row, now)) continue;
+    if (row.resolvedAt || row.isRead !== false || (row.userId !== userId && row.userId !== 'all') || !active(row, now)) continue;
     const automation = row.id.startsWith('follow-');
     if (automation ? !preferences.automations : !preferences.notices) continue;
     const arrival = row.linkUrl?.startsWith('/media/storage/');

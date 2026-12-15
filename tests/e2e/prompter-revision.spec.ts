@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openBulletinTools, signIn } from './helpers';
 
 test.use({ actionTimeout: 10_000 });
 
@@ -35,6 +35,7 @@ test('an earlier correction keeps the same line visible in the prompter', async 
       await expect(story).not.toBeVisible();
     };
     await approve(await openStory(page));
+    await openBulletinTools(page);
     await page.getByRole('button', { name: 'الملقن', exact: true }).click();
     const prompter = page.getByRole('dialog', { name: 'الملقّن', exact: true });
     const reader = prompter.getByRole('region', { name: 'نص الملقّن' });

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openNav, signIn } from './helpers';
+import { openBulletinTools, openNav, signIn } from './helpers';
 
 test('rejected story save keeps script open', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'producer@akhbar.tv', { serviceWorkers: 'block' });
@@ -34,6 +34,7 @@ test('rejected bulletin metadata keeps fields open and retry saves on the server
   await openNav(page, 'النشرات');
   await page.getByLabel('التاريخ', { exact: true }).fill(row.d.date);
   await page.locator('button[aria-label^="فتح نشرة الثامنة"]').first().click();
+  await openBulletinTools(page);
   await page.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
   const form = page.locator('#form-page-root');
   const title = `${row.d.title} (تعديل محفوظ بعد إعادة المحاولة)`;
@@ -90,6 +91,7 @@ for (const collection of ['bulletinFormats', 'bulletinStories']) {
       await route.fulfill({ json: { rev: data.rev, results: body.ops.map((op: any) => ({ c: op.c, id: op.id, ok: false, code: 'FORBIDDEN', message: 'رفض الحفظ للاختبار' })) } });
     });
     if (collection === 'bulletinFormats') {
+      await openBulletinTools(page);
       await page.getByRole('button', { name: 'حفظ كقالب', exact: true }).click();
       await page.getByLabel('اسم القالب', { exact: true }).fill('قالب رفض اختباري');
       await page.getByRole('dialog').getByRole('button', { name: 'موافق', exact: true }).click();

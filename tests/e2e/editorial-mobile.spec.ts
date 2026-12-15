@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { openNav, signIn } from './helpers';
+import { openBulletinTools, openNav, signIn } from './helpers';
 
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 test.use({ actionTimeout: 15_000 });
@@ -53,6 +53,7 @@ test('review and assignment surfaces pass axe in light and dark', async ({ brows
   await page.click('button[type=submit]');
   await expect(page.locator('main')).toBeVisible();
   await page.goto('/bulletins/bul-demo-main');
+  await openBulletinTools(page);
   await page.getByRole('button', { name: 'تكليف إعداد النشرة', exact: true }).click();
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);

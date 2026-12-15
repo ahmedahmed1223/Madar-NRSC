@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openNav, signIn } from './helpers';
+import { openBulletinTools, openNav, signIn } from './helpers';
 import { airProgram, prepareProgram } from './program-shift';
 test.use({ actionTimeout: 15_000 });
 
@@ -71,6 +71,7 @@ test('a team prepares a program and a bulletin in parallel, supervises a handoff
     await expect(manager.page.getByTestId('bulletin-rundown')).toBeVisible();
     await expect.poll(async () => (await data(manager.page)).collections.bulletins.find((r: any) => r.d.title === headline)?.id).toBeTruthy();
     bulletinId = (await data(manager.page)).collections.bulletins.find((r: any) => r.d.title === headline).id;
+    await openBulletinTools(manager.page);
     await manager.page.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
     await manager.page.locator('#form-page-root').getByRole('button', { name: 'محرر النشرة ثم مدير التحرير', exact: true }).click();
     await manager.page.locator('#form-page-root').getByRole('button', { name: 'حفظ', exact: true }).click();

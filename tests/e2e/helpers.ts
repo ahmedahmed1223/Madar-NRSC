@@ -11,6 +11,16 @@ export async function stationDay(page: Page): Promise<string> {
 
 export const DEMO_PASSWORD = 'Madar@Demo2026';
 
+/** The compact laptop and mobile rundowns hide actions until the operator expands them. */
+export async function openBulletinTools(page: Page) {
+  const rundown = page.getByTestId('bulletin-rundown');
+  const toggle = rundown.getByRole('button', { name: /^(أدوات النشرة( والبحث.*)?|طيّ الأدوات)$/ });
+  await expect(toggle).toBeVisible();
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(rundown.locator('#rundown-actions')).toBeVisible();
+}
+
 export async function openSettingsSection(page: Page, label: string) {
   const nav = page.getByRole('navigation', { name: 'أقسام الإعدادات' });
   await expect(nav).toBeVisible();
@@ -85,6 +95,16 @@ export async function leaveEditors(page: Page) {
 
 /** Opens a screen from the sidebar by its label. */
 export async function openNav(page: Page, label: string) {
+  await clickNav(page, label);
+  const transition = page.getByRole('alertdialog', { name: /الانتقال إلى وضع الهواء؟|العودة إلى التطبيق؟/ });
+  if (await transition.isVisible()) {
+    await transition.getByRole('button', { name: /^(فتح وضع الهواء|العودة إلى التطبيق)$/ }).click();
+    await expect(transition).toBeHidden();
+  }
+}
+
+/** Click only, for testing navigation confirmation and cancellation. */
+export async function clickNav(page: Page, label: string) {
   if (await page.locator('#workspace-navigation').getAttribute('aria-hidden') === 'true') {
     await page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
   }

@@ -27,6 +27,7 @@ import type { User } from '../../types';
 import { apiService } from '../../services/api';
 import { ProductionNameField } from '../common/ProductionNameField';
 import { RbacService } from '../../services/rbacService';
+import { anchorCopyFromNews } from '../../services/newsRundown';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { FormPage } from '../common/FormPage';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -82,13 +83,6 @@ const STATUS_TONE: Record<string, string> = {
   DRAFT: 'bg-slate-100 text-slate-600',
   READY: 'bg-amber-100 text-amber-800',
   APPROVED: 'bg-emerald-100 text-emerald-800',
-};
-
-/** Newsroom text for the anchor: the lead (summary) or the first paragraph of the story. */
-export const anchorCopyFromNews = (n: { summary?: string; content?: string }) => {
-  const lead = (n.summary || '').trim();
-  if (lead) return lead;
-  return plainText(n.content || '').split('\n').find((l) => l.trim()) || '';
 };
 
 async function confirmStoryWrite(id: string): Promise<EntityRow> {

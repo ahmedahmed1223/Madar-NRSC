@@ -1063,7 +1063,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   },
   settings: settingsPolicy,
   notifications: notificationsPolicy,
-  broadcastState: require('rundown.lock_override'),
+  broadcastState: input => moduleAllowed(input.auth, 'air') ? require('rundown.lock_override')(input) : MODULE_UNAVAILABLE,
   reviewThreads: ({ auth, kind, before, after, list }) => {
     if (kind === 'delete' || after?.deletedAt) return 'لا تحذف مراجعات النص';
     const invalid = reviewThreadError(after);
@@ -1144,6 +1144,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   bulletinStories: bulletinStoriesPolicy,
   bulletinFormats: (input) => require('bulletins.manage')(input) || (input.after && !input.after.deletedAt ? formatError(input.after, input.list?.('settings')[0]) : null),
   onAir: ({ auth, kind, before, after, list }) => {
+    if (!moduleAllowed(auth, 'air')) return MODULE_UNAVAILABLE;
     if (!canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
     if (kind === 'delete') return auth.can('onair.delete_records') ? null : DENIED;
     if (!['LIVE', 'ENDED'].includes(after?.status)) return 'حالة البث غير صالحة';
