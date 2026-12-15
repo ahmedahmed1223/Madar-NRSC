@@ -6,7 +6,7 @@ import { FormSaveBar } from '../common/FormSaveBar';
 import { AiFeaturePolicyFields } from './AiFeaturePolicyFields';
 import { AiProviderModelDirectory } from './AiProviderModelDirectory';
 import { AiMonetaryBudgetFields, AiTextTariffFields, type AiSpendSnapshot } from './AiSpendPolicyFields';
-import { AiFinOpsFields } from './AiFinOpsFields';
+import { AiEstimateFields, AiFinOpsFields, estimateError, webSearchNotice } from './AiFinOpsFields';
 import type { AiFinOpsDashboard } from '../../shared/aiFinOps';
 
 type QualitySummary = { totals: { applied: number; edited: number; dismissed: number; acceptanceRate: number } };
@@ -67,11 +67,11 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
       catalogEnabled: snapshot.values.catalogEnabled,
     });
   }, [snapshot, onReadiness]);
-  const change = (next: Preferences) => { setDraft(next); setReview(false); setNotice(''); };
+  const change = (next: Preferences) => { setDraft(next); setReview(false); setNotice(''); setError(''); };
   const save = async () => {
     if (!snapshot || !draft || !review || busy) return;
     const result = aiServicePreferencesSchema.safeParse(draft);
-    if (!result.success) { setError('تحقق من معرّفات النماذج والحصص. يتطلب التقرير الإداري تسجيل الاستهلاك.'); setReview(false); return; }
+    if (!result.success) { setError(estimateError(draft) || 'تحقق من معرّفات النماذج والحصص. يتطلب التقرير الإداري تسجيل الاستهلاك.'); setReview(false); return; }
     setBusy(true); setError('');
     try {
       const { data } = await apiFetch<{ data: Snapshot }>(url, {
@@ -87,8 +87,9 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
   const dirty = !!snapshot && !!draft && JSON.stringify(snapshot.values) !== JSON.stringify(draft);
   const canReview = !!snapshot && !!draft && (dirty || !snapshot.saved);
   const beginReview = () => {
-    if (!draft || !aiServicePreferencesSchema.safeParse(draft).success) {
-      setError('تحقق من النماذج والحصص وإعدادات التقارير.');
+    if (!draft) return;
+    if (!aiServicePreferencesSchema.safeParse(draft).success) {
+      setError(estimateError(draft) || 'تحقق من النماذج والحصص وإعدادات التقارير.');
       setReview(false);
     } else {
       setError('');
@@ -165,7 +166,8 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
           </div>
           <div className="grid gap-2 md:grid-cols-2">
             {toggles.map(([key, label]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold">
-              <input type="checkbox" checked={draft[key]} disabled={key === 'reportsEnabled' && !draft.meteringEnabled}
+              <input type="checkbox" id={key === 'meteringEnabled' ? 'ai-settings-metering' : undefined}
+                className="scroll-mt-24" checked={draft[key]} disabled={key === 'reportsEnabled' && !draft.meteringEnabled}
                 onChange={event => change({ ...draft, [key]: event.target.checked, ...(key === 'meteringEnabled' && !event.target.checked ? { reportsEnabled: false } : {}) })} />
               {label}
             </label>)}
@@ -230,6 +232,7 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
         </div>
         <div id="ai-settings-spend" className="scroll-mt-24 space-y-3">
           <h3 className="border-t border-slate-200 pt-4 text-sm font-bold text-slate-900">الإنفاق والتكاليف</h3>
+          <AiEstimateFields preferences={draft} dashboard={snapshot.finOps} onChange={finOps => change({ ...draft, finOps })} />
           <AiMonetaryBudgetFields value={draft.monetaryBudgets} spend={snapshot.spend}
             onChange={monetaryBudgets => change({ ...draft, monetaryBudgets })} />
           <AiTextTariffFields value={draft.textTariffs} inherited={snapshot.inheritedTextTariffs}
@@ -280,6 +283,8 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
     {snapshot && draft && <FormSaveBar className="px-7 md:px-0" saving={busy} error={error} status={status}>
       {review ? <div role="group" aria-label="تأكيد إعدادات الخدمة" className="flex flex-wrap items-center gap-2">
         <p className="w-full text-xs text-slate-700">تُطبّق السياسة بعد الحفظ على الطلبات الجديدة للمستخدمين المخوّلين. يبدأ فحص الاتصال أو التوليد عند طلبه.</p>
+        {draft.finOps.monthlyEstimateUsd && <p className="w-full text-xs text-slate-700">التقدير الشهري للتنبيه فقط <bdi>{draft.finOps.monthlyEstimateUsd} USD</bdi>.</p>}
+        {draft.finOps.providerManagedWebSearch && <p className="w-full text-xs font-semibold text-amber-900">{webSearchNotice(draft)}</p>}
         <button type="button" className={button} disabled={busy} onClick={() => setReview(false)}>إلغاء المراجعة</button>
         <button type="button" className={primary} disabled={busy} onClick={() => void save()}>تأكيد حفظ إعدادات الخدمة</button>
       </div> : <>

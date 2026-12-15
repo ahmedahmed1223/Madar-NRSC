@@ -177,8 +177,8 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
         <AttachmentsPanel mediaIds={mediaIds} onChange={onMediaChange} currentUser={currentUser} title="وسائط (اختيارية)" directUpload readOnly={sending} />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button type="submit" disabled={sending || Boolean(pending) || alreadySent} className="min-h-12 flex-1 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-base font-bold disabled:opacity-50">
+      <div className="field-breaking-actions flex flex-wrap items-center gap-2 pt-1">
+        <button type="submit" disabled={sending || Boolean(pending) || alreadySent} className="min-h-12 flex-1 basis-full sm:basis-0 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-base font-bold disabled:opacity-50">
           <Send className="w-5 h-5" />
           {sending ? 'جارٍ الإرسال...' : pending ? 'بانتظار التأكيد' : alreadySent ? 'حُفظ الخبر' : 'إرسال العاجل للمراجعة'}
         </button>

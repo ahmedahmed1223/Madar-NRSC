@@ -626,6 +626,10 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 	inset: auto;
 }
 @media (max-width: 1023px) {
+	/* Keep the entire mobile action row clear of the default floating assistant. */
+	body:has(.aiw-launcher:not(.aiw-launcher-positioned)) .field-breaking-actions {
+		padding-left: max(3.75rem, calc(3rem + env(safe-area-inset-left, 0px)));
+	}
 	.aiw-launcher:not(.aiw-launcher-positioned) {
 		left: max(12px, env(safe-area-inset-left, 0px));
 		bottom: max(calc(4.5rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));

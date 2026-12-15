@@ -121,7 +121,7 @@ function totals(rows: readonly AiUsageAttempt[]) {
   const outcomes = { success: 0, failure: 0, unknown: 0 };
   const responseTimes: number[] = [];
   const counts: AiUsageClassifications['counts'] = {
-    completed: 0, 'valid-empty': 0, 'rate-limited': 0, 'upstream-timeout': 0,
+    completed: 0, 'valid-empty': 0, 'rate-limited': 0, 'insufficient-credit': 0, 'upstream-timeout': 0,
     'provider-failure': 0, 'provider-invalid': 0, 'delivery-unknown': 0,
   };
   let classified = 0;

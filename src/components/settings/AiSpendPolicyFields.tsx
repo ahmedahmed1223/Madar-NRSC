@@ -33,7 +33,7 @@ export function AiMonetaryBudgetFields({ value, spend, onChange }: {
   };
   return <section className="space-y-3 border-t border-slate-200 pt-4" aria-labelledby={heading}>
     <h3 id={heading} className="text-sm font-bold">ميزانية الإنفاق بالدولار</h3>
-    <p className="text-xs leading-relaxed text-slate-700">الحدود للمؤسسة وتجدد بتوقيت UTC. الصفر يوقف الطلبات. عند تفعيل سقف مالي، يتطلب الإرسال تعرفة سارية وحدًا أعلى مثبتًا لتكلفة المحاولة.</p>
+    <p className="text-xs leading-relaxed text-slate-700"><strong>يُلزم مدار المؤسسة بأي حدّ تدخله هنا.</strong> اترك الحقلين فارغين للاكتفاء بالتنبيه. الصفر يوقف الطلبات. يتطلب ضبط سقف مالي تعرفة سارية وحدًا أعلى مثبتًا لتكلفة المحاولة. تتجدّد الحدود بتوقيت UTC.</p>
     <div className="grid gap-2 sm:grid-cols-2">
       {(['daily', 'monthly'] as const).map(period => <label key={period} className="grid gap-1 text-sm font-semibold">
         الحد {periodNames[period] === 'يومي' ? 'اليومي' : 'الشهري'}

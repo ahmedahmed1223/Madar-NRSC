@@ -51,6 +51,52 @@ const input = () => ({
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it.each([
+  [402, {}, 'insufficient-credit'],
+  [200, { error: { code: 402 } }, 'insufficient-credit'],
+  [429, { error: { code: 'insufficient_quota' } }, 'insufficient-credit'],
+  [429, { error: { code: 'credit_balance_exhausted' } }, 'insufficient-credit'],
+  [400, { error: { message: 'Your credit balance is too low to access this API.' } }, 'insufficient-credit'],
+  [429, { error: { type: 'rate_limit_error' } }, 'rate-limited'],
+  [429, { error: { status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for requests per minute' } }, 'rate-limited'],
+] as const)('distinguishes HTTP %i provider errors without retrying (%o)', async (status, body, classification) => {
+  const fetch = vi.fn(async () => Response.json(body, { status }));
+  vi.stubGlobal('fetch', fetch);
+  const chat = input();
+  await expect(streamWorkspaceProvider({ provider: 'openrouter', ...chat }, 'test-only-credential'))
+    .rejects.toMatchObject({ classification });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(chat.onText).not.toHaveBeenCalled();
+});
+
+it('bounds reading provider diagnostics and preserves HTTP classification when they are unusable', async () => {
+  const cancel = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ error: {
+        code: 'credit_balance_exhausted', message: 'x'.repeat(20_000),
+      } })));
+    },
+    cancel,
+  }), { status: 429 })));
+  await expect(streamWorkspaceProvider({ provider: 'openai', ...input() }, 'test-only-credential'))
+    .rejects.toMatchObject({ classification: 'rate-limited' });
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['openai', { type: 'response.failed', response: { error: { code: 'insufficient_quota' } } }, 'insufficient-credit'],
+  ['openrouter', { error: { code: 402, message: 'private' } }, 'insufficient-credit'],
+  ['anthropic', { type: 'error', error: { type: 'rate_limit_error' } }, 'rate-limited'],
+] as const)('classifies embedded %s errors without forwarding their text', async (provider, event, classification) => {
+  const fetch = fixture([event]);
+  const chat = input();
+  await expect(streamWorkspaceProvider({ provider, ...chat }, 'test-only-credential'))
+    .rejects.toMatchObject({ classification, message: 'AI_UPSTREAM_ERROR' });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(chat.onText).not.toHaveBeenCalled();
+});
+
 it.each(Object.keys(cases) as (keyof typeof cases)[])('streams %s, decoding split Arabic and preserving usage', async provider => {
   const fake = fixture(cases[provider]);
   const chat = input();

@@ -54,6 +54,13 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
       target.print();
     } catch {
       setError('تعذّر فتح نافذة الطباعة في هذا المتصفح. أعد المحاولة.');
+    } finally {
+      // WebKit blocks key handlers inside the sandboxed print document. Return
+      // focus once the authorization render has re-enabled the dialog action.
+      const printedFrame = frame.current;
+      requestAnimationFrame(() => {
+        if (printedFrame && document.activeElement === printedFrame) action.current?.focus({ preventScroll: true });
+      });
     }
   }, [ready, preview, closePreview]);
 

@@ -118,6 +118,12 @@ it('probes a root destination without writing and uploads a 68-byte image to an 
     const saved = await nested('للرفع');
     expect(saved.status).toBe(200);
     expect(files.has(preview.planned + '/' + saved.body.data.id + '-nested.png')).toBe(true);
+    const currentDay = preview.planned.slice(1);
+    const todayProbe = await admin.post(probe).set(mutation).send({ folder: currentDay, organizeByDate: true }).expect(200);
+    expect(todayProbe.body.data).toMatchObject({ planned: preview.planned, checked: preview.planned });
+    const todayUpload = await nested(currentDay);
+    expect(todayUpload.status).toBe(200);
+    expect(files.has(preview.planned + '/' + todayUpload.body.data.id + '-nested.png')).toBe(true);
 
     const endpoint = configuration + '/' + id;
     const current = (await admin.get(configuration).expect(200)).body.data.destinations[0];

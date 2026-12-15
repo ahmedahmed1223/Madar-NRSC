@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { readAiMonetaryBudget, type AiMonetaryBudgets } from '../../src/server/aiMonetaryBudget';
 import type { AiTokenTariff } from '../../src/server/aiUsagePricing';
-import { openAiWebSearchCeiling } from '../../src/server/aiWebSearchPricing';
+import { estimateOpenAiWebSearchCost, openAiWebSearchCeiling } from '../../src/server/aiWebSearchPricing';
 import { prepareAiAttemptRuntime } from '../../src/server/aiWorkspace/attemptGateway';
 import { createTestServer } from '../helpers';
 
@@ -30,6 +30,17 @@ async function fixture() {
 }
 
 describe('OpenAI web search monetary admission', () => {
+  it('estimates priced usage without a hard ceiling and does not invent a missing or expired price', () => {
+    const rate = { ...tariff, maxChargePerAttempt: undefined };
+    const row = { ...identity, requestId: randomUUID(), attemptId: randomUUID(), at: Date.now(), outcome: 'success' as const,
+      usage: { input: 10, output: 5, total: 15 }, cost: { kind: 'unknown' as const } };
+    expect(openAiWebSearchCeiling(rate)).toBeUndefined();
+    expect(estimateOpenAiWebSearchCost(row, rate, 0)).toMatchObject({ kind: 'estimated', amount: '0.00006' });
+    expect(estimateOpenAiWebSearchCost(row, rate, 1)).toMatchObject({ kind: 'estimated', amount: '0.02606' });
+    for (const price of [undefined, { ...rate, validUntil: row.at }, { ...rate, modelId: 'different' }]) {
+      expect(estimateOpenAiWebSearchCost(row, price, 1)).toEqual({ kind: 'unknown' });
+    }
+  });
   it('reserves one fee and a fixed input block only for the exact mini models, otherwise a conservative context', () => {
     for (const modelId of ['gpt-4.1-mini', 'gpt-4o-mini', 'gpt-4o-mini-2024-07-18']) {
       expect(openAiWebSearchCeiling({ ...tariff, modelId })?.maximum).toBe('0.426');

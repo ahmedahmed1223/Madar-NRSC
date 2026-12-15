@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { workspaceWebResultSchema, type WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
 import { postProvisionedAiEndpoint } from '../aiProvisionedEndpoint';
 import { managedGeminiModelId, type AiProvider } from '../config';
-import { CopilotConnectorError, copilotHttpError, copilotTransportError } from '../copilotConnectorResult';
+import { CopilotConnectorError, copilotHttpError, copilotResponseError, copilotTransportError } from '../copilotConnectorResult';
 import { copilotMeasurement, type CopilotMeasurement } from '../copilotMeasurement';
 import { isPublicNetworkAddress } from '../networkDestinations';
 import type { LocalChatMessage } from './localChat';
@@ -170,10 +170,10 @@ export async function streamWorkspaceProvider(input: Input, secret: string) {
         break;
       }
       const event = record(JSON.parse(frame));
-      if (event.error || event.type === 'error') throw invalid();
+      if (event.error || event.type === 'error') throw copilotHttpError(200, event);
       if (provider === 'openai') {
         if (event.type === 'response.output_text.delta') append(event.delta);
-        if (event.type === 'response.incomplete' || event.type === 'response.failed') throw invalid();
+        if (event.type === 'response.incomplete' || event.type === 'response.failed') throw copilotHttpError(200, event.response);
         if (event.type === 'response.completed') {
           const response = record(event.response);
           if (response.status !== 'completed') throw invalid();
@@ -222,9 +222,12 @@ export async function streamWorkspaceProvider(input: Input, secret: string) {
     response = await fetch(endpoint, { method: 'POST', redirect: 'error', signal,
       headers: { ...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(payload) });
   } catch (error) { throw copilotTransportError(error, signal, true); }
-  if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+  if (!response.ok || response.headers.get('content-type')?.startsWith('application/json')) {
+    throw await copilotResponseError(response.status, response.body);
+  }
+  if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     await response.body?.cancel().catch(() => {});
-    throw response.ok ? invalid() : copilotHttpError(response.status);
+    throw invalid();
   }
   await receive(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]));
 }

@@ -59,6 +59,7 @@ export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationR
 
 export interface WorkspaceDisclosureReview {
   webSearch?: boolean;
+  providerBilling?: boolean;
   confirmation: string;
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
   instructionLabels: string[];
@@ -67,7 +68,7 @@ export interface WorkspaceDisclosureReview {
 export interface AiWorkspaceGenerationAvailability {
   enabled: boolean;
   allowedModels: readonly string[];
-  remoteRoutes?: readonly (AiServiceTextRoute & { webSearch?: boolean; webSearchUnavailable?: 'budget' | 'tariff' })[];
+  remoteRoutes?: readonly (AiServiceTextRoute & { webSearch?: boolean; providerBilling?: boolean; webSearchUnavailable?: 'budget' | 'tariff' })[];
   remoteContext?: boolean;
   capabilities?: WorkspaceGenerationCapabilities;
   defaultModel: string | null;

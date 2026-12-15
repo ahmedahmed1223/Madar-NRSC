@@ -40,7 +40,7 @@ test('shows exact scoped amounts and missing data on desktop and phone and clear
       requests: 2, attempts: 3, outcomes: { success: 1, failure: 1, unknown: 1 },
       latency: { measured: 2, unmeasured: 1, p50Ms: 75, p95Ms: 1200 },
       classifications: { classified: 2, unclassified: 1, counts: {
-        completed: 0, 'valid-empty': 1, 'rate-limited': 1, 'upstream-timeout': 0,
+        completed: 0, 'valid-empty': 1, 'rate-limited': 1, 'insufficient-credit': 0, 'upstream-timeout': 0,
         'provider-failure': 0, 'provider-invalid': 0, 'delivery-unknown': 0,
       } },
       tokens: { input: { sum: '20', known: 1, unknown: 2 }, output: { sum: null, known: 0, unknown: 3 },
@@ -248,16 +248,25 @@ test('exports the current scoped CSV and PDF and refuses both after revocation',
     expect(html).toContain('المحاولات المسجّلة');
     expect(html).not.toContain(report.exportFingerprint);
 
+    await expect(save).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
     // The authentic desktop Save As dialog is outside headless Chromium.
     const renderer = await page.context().newPage();
     try {
       await renderer.setContent('<!doctype html>' + html);
       await renderer.evaluate(() => document.fonts.ready.then(() => undefined));
-      const pdf = await renderer.pdf({ path: info.outputPath('ai-usage.pdf'), preferCSSPageSize: true, printBackground: true });
-      expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+      await renderer.emulateMedia({ media: 'print' });
+      await expect(renderer.locator('body')).toContainText('المحاولات المسجّلة');
+      // Playwright only exposes native PDF bytes on Chromium. Other engines
+      // still exercise the print document, print action and revocation below.
+      if (browser.browserType().name() === 'chromium') {
+        const pdf = await renderer.pdf({ path: info.outputPath('ai-usage.pdf'), preferCSSPageSize: true, printBackground: true });
+        expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+      }
     } finally { await renderer.close(); }
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await page.bringToFront();
 
     await openPdf();
     await page.route('**' + AI_USAGE_PDF_CHECK_ENDPOINT, async route => {

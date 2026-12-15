@@ -29,7 +29,9 @@ export function estimateOpenAiWebSearchCost(row: AiUsageAttempt, tariff: AiToken
   calls: number | undefined,
 ): AiUsageAttempt['cost'] {
   const { input, output, total } = row.usage;
-  if (!tariff || !openAiWebSearchCeiling(tariff, row.at) || (calls !== 0 && calls !== 1) ||
+  // An advisory estimate needs valid prices, not the separate maximum used for hard reservations.
+  if (tariff?.provider !== 'openai' || tariff.currency !== 'USD' ||
+      !parseAiMoney(tariff.inputPerMillion) || !parseAiMoney(tariff.outputPerMillion) || (calls !== 0 && calls !== 1) ||
       input === undefined || output === undefined || total === undefined ||
       !Number.isSafeInteger(total) || total - input !== output) return unknown;
   const base = estimateAiUsageCost(row, tariff);

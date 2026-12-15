@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { aiFinOpsPolicySchema, defaultAiFinOpsPolicy } from './aiFinOps';
+import { aiFinOpsPolicySchema, aiMoneySchema as money, defaultAiFinOpsPolicy } from './aiFinOps';
 
 export const aiHostedServiceProviders = ['gemini', 'openai', 'openrouter', 'anthropic', 'deepseek'] as const;
 export const aiServiceProviders = [...aiHostedServiceProviders, 'ollama', 'custom'] as const;
@@ -42,7 +42,6 @@ export const textRoute = z.discriminatedUnion('provider', [
 export type AiServiceTextRoute = z.infer<typeof textRoute>;
 export type AiServiceFeatureStatus = Partial<Record<(typeof aiServiceFeatureModes.newsroom)[number], AiServiceTextRoute | null>>;
 
-const money = z.string().regex(/^(0|[1-9][0-9]{0,17})(?:\.[0-9]{1,12})?$/);
 const date = z.iso.datetime().refine(value => Number.isFinite(Date.parse(value)));
 const textTariff = z.strictObject({
   provider: aiServiceProvider,
@@ -109,5 +108,6 @@ export const aiServicePreferencesSchema = z.strictObject({
     role: quotaWindow.optional(), feature: quotaWindow.optional(),
   }),
   requireKnownAttemptCost: z.boolean(),
-}).refine(value => !value.reportsEnabled || value.meteringEnabled);
+}).refine(value => value.meteringEnabled ||
+  !(value.reportsEnabled || value.finOps.monthlyEstimateUsd || value.finOps.providerManagedWebSearch));
 export type AiServicePreferences = z.infer<typeof aiServicePreferencesSchema>;

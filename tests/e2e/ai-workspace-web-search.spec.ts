@@ -69,7 +69,7 @@ test('free chat reviews web search for each turn, never reuses consent or includ
       const body = route.request().postDataJSON();
       reviews.push(body);
       return route.fulfill({ json: { data: {
-        confirmation, instructionLabels: ['سياسة المؤسسة'], webSearch: body.disclosure.webSearch,
+        confirmation, instructionLabels: ['سياسة المؤسسة'], webSearch: body.disclosure.webSearch, providerBilling: body.disclosure.webSearch,
         messages: [{ role: 'system', content: 'سياسة الاختبار' }, { role: 'user', content: body.text }],
       } } });
     });
@@ -124,6 +124,7 @@ test('free chat reviews web search for each turn, never reuses consent or includ
     await composer.fill('سؤال عام جديد');
     await send.click();
     await expect(dialog).toContainText('بحث الويب');
+    await expect(dialog).toContainText('تطبّق تعرفة المزوّد');
     await expect(remember).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(composer).toHaveValue('سؤال عام جديد');

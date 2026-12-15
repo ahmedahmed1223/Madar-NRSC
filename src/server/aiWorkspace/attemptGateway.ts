@@ -32,11 +32,20 @@ export async function withAiAttemptSettlement<T>(
 type AdmissionOptions = Omit<NonNullable<Parameters<ReturnType<typeof createAiBudget>['take']>[2]>,
   'recordAdmission' | 'reserveMonetary'>;
 
+/** Provider billing is an explicit exception to web's default price requirement only.
+ * Neither an enforced zero limit nor a requirement for known prices may be weakened. */
+export function providerManagedWebSearch(config: AppConfig) {
+  const { aiUsage } = config;
+  return config.aiProviderManagedWebSearch === true && config.aiPersonalUsageSummaryEnabled &&
+    !aiUsage.requireKnownAttemptCost && !hasAiMonetaryBudgets(aiUsage.monetaryBudgets);
+}
+
 /** A shared admission and accounting path for editor actions and the general assistant. */
 export function prepareAiAttemptRuntime(db: NewsroomDatabase, config: AppConfig,
   identity: Parameters<typeof prepareCopilotAccounting>[1], options: { webSearch?: boolean } = {},
 ) {
-  const usage = options.webSearch ? { ...config.aiUsage, requireKnownAttemptCost: true } : config.aiUsage;
+  const usage = options.webSearch && !providerManagedWebSearch(config)
+    ? { ...config.aiUsage, requireKnownAttemptCost: true } : config.aiUsage;
   const requiresCostBound = usage.requireKnownAttemptCost || hasAiMonetaryBudgets(usage.monetaryBudgets);
   const accounting = config.aiPersonalUsageSummaryEnabled || requiresCostBound
     ? prepareCopilotAccounting(db, identity, config.aiUsageTextTariffs, usage.monetaryBudgets, options)
