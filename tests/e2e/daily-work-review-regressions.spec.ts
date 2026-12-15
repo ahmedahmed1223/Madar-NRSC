@@ -157,7 +157,9 @@ test('a linked broadcast deadline takes priority in the single review queue', as
     const send = async (ops: object[]) => {
       const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops } });
       const { results } = await response.json();
-      expect(results.map((result: { ok: boolean }) => result.ok)).toEqual(ops.map(() => true));
+      const failures = results.filter((result: { ok: boolean }) => !result.ok)
+        .map(({ code, message }: { code?: string; message?: string }) => ({ code, message }));
+      expect(results.map((result: { ok: boolean }) => result.ok), JSON.stringify(failures)).toEqual(ops.map(() => true));
     };
     const sample = collections.news[0].d;
     const ids = ['deadline-review-known', 'deadline-review-unknown'];
@@ -166,7 +168,7 @@ test('a linked broadcast deadline takes priority in the single review queue', as
       d: { ...sample, id, title: `Deadline queue ${index + 1}`, status: 'UNDER_REVIEW', priority: index === 0 ? 'LOW' : 'URGENT', workflowLogs: [], deletedAt: undefined, embargoUntil: undefined },
     })));
     await send([{ c: 'bulletins', op: 'upsert', id: 'deadline-review-bulletin', d: {
-      title: 'Review deadline bulletin', date: '2099-01-01', startTime: '18:00', plannedSeconds: 600, kind: 'MAIN', status: 'DRAFT', anchors: [],
+      title: 'Review deadline bulletin', date: '2099-01-01', startTime: '18:00', plannedSeconds: 600, kind: 'MAIN', status: 'PLANNING', anchors: [],
     } }]);
     await send([{ c: 'bulletinStories', op: 'upsert', id: 'deadline-review-story', d: {
       bulletinId: 'deadline-review-bulletin', newsId: ids[0], slug: 'Linked review story', type: 'READER', status: 'DRAFT', rank: 0, script: 'Linked copy',

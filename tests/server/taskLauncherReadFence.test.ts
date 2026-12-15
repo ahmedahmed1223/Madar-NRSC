@@ -90,7 +90,7 @@ it('restarts a discarded proof when a commit advances between reads without rele
 });
 
 
-it('gives a save arriving between batches priority before the rest of the queued readers', async () => {
+it.each([0, 2])('prioritizes a save arriving immediately after queued reader %i', async after => {
   const gate = createTaskSearchSaveGate();
   const ingress = createSearchIngress(gate, 1000);
   const order: number[] = [];
@@ -98,7 +98,7 @@ it('gives a save arriving between batches priority before the rest of the queued
     for (let index = 0; index < 6; index++) {
       ingress.schedule({method:'POST',url:'/api/v1/data/task-launcher-search',aborted:false}, {destroyed:false}, () => {
         order.push(index);
-        if (index === 2) {
+        if (index === after) {
           const finish = gate.startWrite();
           setImmediate(() => {
             order.push(99);
@@ -109,7 +109,9 @@ it('gives a save arriving between batches priority before the rest of the queued
       });
     }
   });
-  assert.deepEqual(order,[0,1,2,99,3,4,5]);
+  const expected = [0,1,2,3,4,5];
+  expected.splice(after + 1, 0, 99);
+  assert.deepEqual(order, expected);
 });
 
 it('defers raw search requests while allowing a sync to enter first with bounded backlog', async () => {

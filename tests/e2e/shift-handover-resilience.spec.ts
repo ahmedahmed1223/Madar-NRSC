@@ -236,6 +236,8 @@ test('source-only author can confirm a lost publication response without resendi
     await page.getByLabel('عنوان التسليم').fill('Source-only confirmation');
     await page.getByLabel('القسم', { exact: true }).selectOption('graphics');
     await page.getByRole('combobox', { name: 'الوردية الصادرة' }).selectOption('MORNING');
+    // At night the suggested recipient can be MORNING, which would give this author recipient access.
+    await page.getByRole('combobox', { name: 'الوردية المستلمة', exact: true }).selectOption('EVENING');
     await page.getByLabel('تاريخ الوردية الصادرة').fill(date);
     await page.getByLabel('تاريخ الوردية المستلمة').fill(date);
     await page.getByRole('button', { name: 'حفظ المسودة', exact: true }).click();
@@ -255,7 +257,9 @@ test('source-only author can confirm a lost publication response without resendi
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(writes).toBe(1);
     const { rows } = await (await admin.page.request.get('/api/v1/shift-handovers')).json();
-    expect(rows.filter((row: any) => row.d.title === 'Source-only confirmation' && row.d.state === 'PUBLISHED')).toHaveLength(1);
+    const published = rows.filter((row: any) => row.d.title === 'Source-only confirmation');
+    expect(published).toHaveLength(1);
+    expect(published[0].d).toMatchObject({ state: 'PUBLISHED', sourceShift: 'MORNING', recipientShift: 'EVENING' });
     await expect(page.getByRole('button', { name: 'Source-only confirmation', exact: true })).toHaveCount(0);
   } finally { await author.close(); await admin.close(); }
 });
