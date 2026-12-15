@@ -27,6 +27,10 @@ export function WorkspaceDisclosure({ route, data, decide }: {
       <p className="mt-2 text-sm">سيغادر النص المعروض مدار لهذه المحاولة فقط. للمواد الحساسة اختر نموذجًا محليًا.</p>
     </header>
     <div className="aiw-review-body">
+      {data.webSearch && <p className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-900">
+        <strong>بحث الويب التلقائي</strong> · قد يستخدم OpenAI رسالتك للبحث عبر الإنترنت بتكلفة إضافية.
+        لا تُرفق المحادثات السابقة أو الذاكرة أو الملفات. لا تكتب بيانات حساسة.
+      </p>}
       <strong>رسالتك</strong>
       <p dir="auto">{last?.content}</p>
       {data.messages.length > 2 && <details open>
@@ -40,10 +44,10 @@ export function WorkspaceDisclosure({ route, data, decide }: {
         <summary>{data.instructionLabels.join('، ')}</summary>
         <p dir="auto">{data.messages[0].content}</p>
       </details>
-      <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs text-slate-700">
+      {!data.webSearch && <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs text-slate-700">
         <input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />
         تثبيت الموافقة لهذه المحادثة طالما لم يتغيّر السياق أو المزوّد
-      </label>
+      </label>}
     </div>
     <footer>
       <button className="border border-slate-300" type="button" onClick={() => decide(false, false)}>إلغاء</button>

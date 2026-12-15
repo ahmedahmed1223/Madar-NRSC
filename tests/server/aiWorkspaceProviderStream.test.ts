@@ -62,7 +62,93 @@ it.each(Object.keys(cases) as (keyof typeof cases)[])('streams %s, decoding spli
     expect(body).toContain('توجيه');
     expect(body).toContain('طلب');
     expect(body).not.toContain('test-only-credential');
+    expect(JSON.parse(body)).not.toHaveProperty('tools');
+    expect(chat.observe.mock.calls[0][0]).not.toHaveProperty('webSearchCalls');
   }
+});
+
+const searchCall = { type: 'web_search_call', id: 'ws_1', status: 'completed', action: { type: 'search' } };
+const citation = { type: 'url_citation', title: 'عنوان المصدر', url: 'https://news.example/edition', start_index: 2, end_index: 7 };
+const outputText = (text: string, annotations: unknown[] = []) => ({ type: 'output_text', text, annotations });
+const answer = (...content: unknown[]) => ({ type: 'message', role: 'assistant', status: 'completed', content });
+function searchFixture(output: unknown, delta = 'النص') {
+  const fake = fixture([
+    { type: 'response.output_text.delta', delta },
+    { type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 8, output_tokens: 2, total_tokens: 10 }, output } },
+  ]);
+  const chat = { ...input(), provider: 'openai' as const, webSearch: true, onWebResult: vi.fn() };
+  return { chat, fake, run: () => streamWorkspaceProvider(chat, 'test-only-credential') };
+}
+
+it('opts into one automatic OpenAI search and maps structured citations onto the whole UTF-16 answer', async () => {
+  const prefix = '🗞 مقدمة ';
+  const body = '🌐 الخبر';
+  const { chat, fake, run } = searchFixture([
+    { type: 'reasoning' }, searchCall, answer(outputText(prefix), outputText(body, [citation])),
+  ], prefix + body);
+  await run();
+  expect(JSON.parse(String(fake.mock.calls[0][1].body))).toMatchObject({
+    store: false, tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: 'auto', max_tool_calls: 1,
+  });
+  expect(chat.observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ webSearchCalls: 1, usage: { input: 8, output: 2, total: 10 } }));
+  expect(chat.onWebResult).toHaveBeenCalledExactlyOnceWith({ searched: true, citations: [{
+    title: citation.title, url: citation.url, start: prefix.length + '🌐 '.length, end: (prefix + body).length,
+  }] });
+});
+
+it('does not infer a search or source from text when auto did not call the tool', async () => {
+  const text = 'بحثت في https://news.example';
+  const { chat, run } = searchFixture([answer(outputText(text))], text);
+  await run();
+  expect(chat.onWebResult).toHaveBeenCalledExactlyOnceWith({ searched: false, citations: [] });
+  expect(chat.observe.mock.calls[0][0].webSearchCalls).toBe(0);
+});
+
+it('does not disclose unsafe links, echoed credentials, arbitrary annotations or invalid text ranges', async () => {
+  const text = 'اقرأ الخبر https://news.example';
+  const links = ['http://news.example', 'https://user:pass@news.example', 'https://news.example/?token=private',
+    'https://news.example/test-only-credential', 'https://news.example/%74est-only-credential', 'https://127.0.0.1/private',
+    'javascript:alert(0)', 'https://news.example/' + 'a'.repeat(2048)];
+  const unsafe = [...links.map(url => ({ ...citation, url })), { ...citation, title: 'test-only-credential' },
+    { ...citation, start_index: -1 }, { ...citation, start_index: 7 }, { ...citation, end_index: 200 },
+    { ...citation, type: 'text' }, null];
+  const { chat, run } = searchFixture([searchCall, answer(outputText(text, unsafe))], text);
+  await run();
+  expect(chat.onWebResult).toHaveBeenCalledExactlyOnceWith({ searched: true, citations: [] });
+});
+
+it('keeps missing, unfinished and inconsistent search evidence unmeasured instead of billing zero', async () => {
+  for (const output of [undefined, [], [null], [{ ...searchCall, status: 'failed' }, answer(outputText('النص'))],
+    [answer(outputText('النص', [{ ...citation, start_index: 0, end_index: 4 }]))],
+    [searchCall, searchCall, answer(outputText('النص'))], [searchCall, { ...answer(outputText('النص')), status: 'incomplete' }],
+    [answer(outputText('مختلف'))]]) {
+    const { chat, run } = searchFixture(output);
+    await run();
+    expect(chat.observe.mock.calls[0][0].webSearchCalls).toBeUndefined();
+    expect(chat.onWebResult).toHaveBeenCalledExactlyOnceWith({ searched: false, citations: [] });
+  }
+});
+
+it('bounds structured citations and rejects metadata over the title limit across messages', async () => {
+  const valid = Array.from({ length: 35 }, (_, i) => ({ ...citation, url: citation.url + '/' + i }));
+  const { chat, run } = searchFixture([
+    searchCall, answer(outputText('مقدمة ')), answer(outputText('أ الخبر', [{ ...citation, title: 'أ'.repeat(301) }, ...valid])),
+  ], 'مقدمة أ الخبر');
+  await run();
+  const { citations } = chat.onWebResult.mock.calls[0][0];
+  expect(citations).toHaveLength(32);
+  expect(citations[0]).toEqual({ title: citation.title, url: valid[0].url, start: 8, end: 13 });
+  expect(citations.at(-1).url).toBe(valid[31].url);
+});
+
+it('never requests web search from a different adapter or trusts partial stream events', async () => {
+  const fake = fixture([{ type: 'response.web_search_call.completed' }, { type: 'response.output_text.delta', delta: 'خبر' }]);
+  const chat = { ...input(), webSearch: true, onWebResult: vi.fn() };
+  await expect(streamWorkspaceProvider({ provider: 'openrouter', ...chat }, 'test-only-credential')).rejects.toThrow();
+  expect(fake).not.toHaveBeenCalled();
+  await expect(streamWorkspaceProvider({ provider: 'openai', ...chat }, 'test-only-credential')).rejects.toThrow();
+  expect(chat.observe).not.toHaveBeenCalled();
+  expect(chat.onWebResult).not.toHaveBeenCalled();
 });
 
 it('keeps OpenRouter routing fixed and accounts for the reported final cost exactly once', async () => {

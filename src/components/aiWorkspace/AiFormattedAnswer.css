@@ -1,0 +1,82 @@
+.aiw-answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .7em;
+  min-width: 0;
+  line-height: 1.85;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.aiw-answer :is(p, ul, ol, h2, h3, h4, pre) { margin: 0; }
+.aiw-answer :is(p, li) { white-space: pre-wrap; text-align: start; }
+.aiw-answer :is(h2, h3, h4) { font-weight: 700; line-height: 1.5; text-align: start; }
+.aiw-answer h2 { font-size: 1.2em; }
+.aiw-answer h3 { font-size: 1.1em; }
+.aiw-answer h4 { font-size: 1em; }
+.aiw-answer :not(:first-child):is(h2, h3, h4) { margin-block-start: .35em; }
+.aiw-answer ul { list-style: disc; }
+.aiw-answer ol { list-style: decimal; }
+.aiw-answer :is(ul, ol) { padding: 0; }
+.aiw-answer li { margin-inline-start: 1.65em; padding-inline-start: .15em; }
+.aiw-answer li + li { margin-block-start: .28em; }
+.aiw-answer li::marker { color: var(--color-blue-700); font-weight: 700; }
+.aiw-answer code { font-family: var(--font-mono, monospace); }
+.aiw-answer :not(pre) > code {
+  unicode-bidi: isolate;
+  background: var(--color-slate-100);
+  border-radius: .25rem;
+  padding: .05em .3em;
+  font-size: .93em;
+}
+.aiw-answer-code,
+.aiw-answer-table {
+  min-width: 0;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 8px;
+  background: var(--color-white);
+  color: var(--color-slate-900);
+}
+.aiw-answer-table { overflow-x: auto; }
+.aiw-answer-table table { border-collapse: collapse; width: 100%; font-size: .93em; }
+.aiw-answer-table :is(th, td) {
+  min-width: 6rem;
+  text-align: start;
+  vertical-align: top;
+  white-space: normal;
+  padding: .4rem .65rem;
+}
+.aiw-answer-table td { border-top: 1px solid var(--color-slate-200); }
+.aiw-answer-table th { font-weight: 700; background: var(--color-slate-100); }
+.aiw-answer-code > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  padding-inline: .65rem .25rem;
+  color: var(--color-slate-700);
+  border-bottom: 1px solid var(--color-slate-200);
+  font-size: .85em;
+}
+.aiw-answer-code button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding-inline: .5rem;
+  border-radius: 6px;
+  color: var(--color-blue-800);
+}
+.aiw-answer-code button:enabled:hover { background: var(--color-blue-50); }
+.aiw-answer-code pre {
+  overflow-x: auto;
+  padding: .7rem;
+  font-size: .9em;
+  white-space: pre;
+  line-height: 1.65;
+  text-align: left;
+  tab-size: 2;
+}
+.aiw-answer :is(button, pre, .aiw-answer-table):focus-visible {
+  outline: 2px solid var(--color-blue-600);
+  outline-offset: -2px;
+}

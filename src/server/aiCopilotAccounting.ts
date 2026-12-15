@@ -6,8 +6,10 @@ import type { AiUsageAttempt } from './aiUsageRollup';
 import type { NewsroomDatabase } from './db';
 import { logger } from './logger';
 import { aiAttemptCostCeiling, estimateAiUsageCost, type AiTokenTariff } from './aiUsagePricing';
+import { openAiWebSearchCeiling, estimateOpenAiWebSearchCost } from './aiWebSearchPricing';
 import {
-  AiMonetaryLimitError, canDispatchAiMonetaryReservation, reserveAiMonetaryBudget, settleAiMonetaryBudget, type AiMonetaryBudgets,
+  AiMonetaryLimitError, canDispatchAiMonetaryReservation, hasAiMonetaryBudgets,
+  reserveAiMonetaryBudget, settleAiMonetaryBudget, type AiMonetaryBudgets,
 } from './aiMonetaryBudget';
 
 type Identity = Pick<AiUsageAttempt, 'actorId' | 'stationId' | 'departmentId' | 'provider' | 'modelId' | 'feature'>;
@@ -15,6 +17,7 @@ type Identity = Pick<AiUsageAttempt, 'actorId' | 'stationId' | 'departmentId' | 
 /** Start with an unknown fact. A process loss or missing reply cannot become free usage. */
 export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identity, tariffs: readonly AiTokenTariff[],
   monetaryBudgets: AiMonetaryBudgets = {},
+  { webSearch = false }: { webSearch?: boolean } = {},
 ) {
   const reserved: AiUsageAttempt = {
     ...identity,
@@ -27,6 +30,10 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
   };
   const tariff = tariffs.find(rate => rate.provider === reserved.provider && rate.modelId === reserved.modelId &&
     rate.pricedAt <= reserved.at && rate.validUntil > reserved.at);
+  const ceilingAt = (now: number) => {
+    if (!webSearch) return aiAttemptCostCeiling(tariff, now);
+    if (hasAiMonetaryBudgets({ USD: monetaryBudgets.USD })) return openAiWebSearchCeiling(tariff, now);
+  };
   let measurement: CopilotMeasurement | undefined;
   let fence: ReturnType<NewsroomDatabase['reserveAiUsageAttempt']> | undefined;
   let monetary: (NonNullable<ReturnType<typeof aiAttemptCostCeiling>> & { at: number }) | undefined;
@@ -34,7 +41,7 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
   return {
     reserveMonetary: () => {
       const now = Date.now();
-      const ceiling = aiAttemptCostCeiling(tariff, now);
+      const ceiling = ceilingAt(now);
       if (!ceiling) throw new AiMonetaryLimitError('unverified-cost');
       const pin = { ...ceiling, at: reserved.at };
       reserveAiMonetaryBudget(db, monetaryBudgets, pin, now);
@@ -44,7 +51,7 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
     markDispatched: () => { dispatched = true; },
     canDispatchMonetary: () => {
       const now = Date.now();
-      return !!(fence && monetary && aiAttemptCostCeiling(tariff, now) && canDispatchAiMonetaryReservation(db, monetary, now));
+      return !!(fence && monetary && ceilingAt(now) && canDispatchAiMonetaryReservation(db, monetary, now));
     },
     observe: (report: CopilotMeasurement) => { measurement = report; },
     async finish(result: { success: true; empty: boolean } | { success: false; error: unknown }) {
@@ -70,7 +77,7 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
       const classification: AiUsageAttempt['classification'] = result.success === true
         ? (result.empty ? 'valid-empty' : 'completed')
         : result.error instanceof CopilotConnectorError ? result.error.classification : undefined;
-      if (!classification && !measurement) return;
+      if (!classification && !measurement && !webSearch) return;
       try {
         const outcome = {
           ...reserved,
@@ -80,7 +87,9 @@ export function prepareCopilotAccounting(db: NewsroomDatabase, identity: Identit
           latencyMs: measurement?.latencyMs,
           cost: measurement?.cost ?? { kind: 'unknown' as const },
         };
-        const cost = estimateAiUsageCost(outcome, tariff);
+        const cost = webSearch
+          ? estimateOpenAiWebSearchCost(outcome, tariff, measurement?.webSearchCalls)
+          : estimateAiUsageCost(outcome, tariff);
         const pin = monetary;
         const { input, output, total } = outcome.usage;
         // A model can report billable categories the flat tariff cannot price. Keep the full hold

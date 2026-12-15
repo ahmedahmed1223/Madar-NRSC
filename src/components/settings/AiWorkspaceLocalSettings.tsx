@@ -48,20 +48,52 @@ const capabilityLabels: Record<keyof WorkspaceGenerationCapabilities, string> = 
   evidence: 'المصادر والأدلة',
   agents: 'الوكلاء المتخصصون',
   editorialInstructions: 'تعليمات التحرير والمشروع ودليل الأسلوب',
+  temporaryChat: 'المحادثة المؤقتة',
+  regeneration: 'إعادة توليد الرد',
+  branching: 'التفرّع لتعديل الرسالة',
+  formattedAnswers: 'تنسيق الردود',
 };
 const capabilityKeys = Object.keys(capabilityLabels) as (keyof WorkspaceGenerationCapabilities)[];
-
-export function AiWorkspaceCapabilities({ values, disabled, onChange }: {
+const contextGroups = [
+  { title: 'السياق والتحرير', keys: ['history', 'editorialInstructions', 'evidence', 'agents'] },
+  { title: 'الذاكرة', keys: ['personalMemory', 'sharedMemory', 'projectMemory'] },
+] as const;
+const chatFeatures = [
+  ['temporaryChat', 'السماح بمحادثة لا تُضاف إلى السجل. إيقافها ينهي الجلسات المؤقتة عند تحديث السياسة.'],
+  ['regeneration', 'طلب رد جديد بالنموذج المختار مع احتساب استهلاك المحاولة.'],
+  ['branching', 'بدء مسار مستقل من رسالة سابقة دون المساس بالأصل.'],
+  ['formattedAnswers', 'عرض العناوين والقوائم في الردود مع الاحتفاظ بالنص الأصلي.'],
+] as const;
+type CapabilityProps = {
   values: WorkspaceGenerationCapabilities; disabled: boolean; onChange: (values: WorkspaceGenerationCapabilities) => void;
-}) {
+};
+
+function ChatFeatures({ values, disabled, onChange }: CapabilityProps) {
+  return <fieldset disabled={disabled} className="space-y-2 border-b border-slate-200 pb-4">
+    <legend className="text-sm font-bold">المحادثة والعرض</legend>
+    <div className="grid gap-x-5 gap-y-2 sm:grid-cols-2">
+      {chatFeatures.map(([key, hint]) => <label key={key} className="flex min-h-11 items-start gap-2 text-sm">
+        <input className="mt-1" type="checkbox" aria-label={capabilityLabels[key]} checked={values[key] !== false}
+          onChange={event => onChange({ ...values, [key]: event.target.checked })} />
+        <span><strong className="block">{capabilityLabels[key]}</strong>
+          <span className="text-xs leading-5 text-slate-600">{hint}</span></span>
+      </label>)}
+    </div>
+  </fieldset>;
+}
+
+export function AiWorkspaceCapabilities({ values, disabled, onChange }: CapabilityProps) {
   return <fieldset disabled={disabled} className="space-y-2 border-b border-slate-200 pb-4">
     <legend className="text-sm font-bold">قدرات النماذج المحلية والخارجية</legend>
     <p className="text-sm leading-6 text-slate-700">حدّد ما يمكن للنموذج استخدامه ضمن صلاحيات الموظف. يتطلب إرفاق السياق بنموذج خارجي السماح به أدناه ومراجعة الموظف لكل إرسال. تظل سياسة المؤسسة الأساسية سارية.</p>
     <div className="grid gap-x-4 sm:grid-cols-2">
-      {capabilityKeys.map(key => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-900">
+      {contextGroups.map(group => <div key={group.title}>
+      <strong className="text-xs text-slate-600">{group.title}</strong>
+      {group.keys.map(key => <label key={key} className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-900">
         <input type="checkbox" checked={values[key]} onChange={event => onChange({ ...values, [key]: event.target.checked })} />
         {capabilityLabels[key]}
       </label>)}
+      </div>)}
     </div>
     <p className="text-xs leading-5 text-slate-600">إيقاف السجل يمنع إرفاق الرسائل السابقة، وتبقى المحادثات المحفوظة متاحة للقراءة.</p>
   </fieldset>;
@@ -163,11 +195,16 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   }
 
   const [suggestions, setSuggestions] = useState<AiServicePreferences>();
-  const remote = draft.remote ?? { routes: [], allowContext: false };
+  const remote: NonNullable<Draft['remote']> = draft.remote ?? { routes: [], allowContext: false };
   const routes = remote.routes;
-  const changeRoutes = (next: typeof routes) => setDraft(current => ({
-    ...current, remote: next.length ? { ...remote, routes: next } : undefined,
-  }));
+  const webModels = remote.webSearchModels ?? [];
+  function changeRoutes(next: typeof routes, selected = webModels) {
+    const remaining = selected.filter(model => next.some(route => route.provider === 'openai' && route.model.trim() === model));
+    const updated = { ...remote, routes: next };
+    if (remaining.length) updated.webSearchModels = remaining;
+    else delete updated.webSearchModels;
+    setDraft(current => ({ ...current, remote: next.length ? updated : undefined }));
+  }
   const modelList = modelsFrom(draft);
   const activateDisabled = !snapshot?.serviceCloudDisabled;
   const editorial = editorialModels?.find(item => routeKey(item) === selectedEditorial) ?? editorialModels?.[0];
@@ -208,11 +245,18 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
           {isLocal && !draft.enabled && ' التوليد المحلي متوقف ويتطلب تفعيله من إعدادات Ollama أدناه.'}
         </p>
       </fieldset>}
+      <ChatFeatures values={draft.capabilities} disabled={busy || review}
+        onChange={capabilities => setDraft(current => ({ ...current, capabilities }))} />
       <AiWorkspaceCapabilities values={draft.capabilities} disabled={busy || review}
         onChange={capabilities => setDraft(current => ({ ...current, capabilities }))} />
       <fieldset disabled={busy || review} className="space-y-3 border-b border-slate-200 pb-4">
         <legend className="text-sm font-bold">المزوّدون الخارجيون ({routes.length})</legend>
         <p className="text-sm text-slate-700">يظهر النموذج للموظف عند تفعيل اتصاله وتوفر الإذن. يراجع الموظف كل رسالة قبل إرسالها.</p>
+        {routes.some(route => route.provider === 'openai') && <p className="text-xs leading-5 text-slate-700">
+          يتطلب بحث الويب نموذج OpenAI يدعم البحث وتسعيرًا للنموذج وحدًا ماليًا. قد تُضاف رسوم بحث إلى تكلفة الرد.
+          يبقى الحجز المالي معلّقًا إذا تعذّرت تسوية تكلفة البحث بدقة.
+          في الوضع الحر يراجع الموظف الرسالة قبل إرسالها دون سجلّ أو مرفقات، ويمكنه تعطيل البحث لكل رسالة.
+        </p>}
         {routes.map((route, index) => <div key={index} className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 text-sm">المزوّد
             <select className={field} value={route.provider} onChange={event => {
@@ -229,6 +273,12 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
           </label>
           <button type="button" className={button} aria-label={'إزالة ' + providerName[route.provider] + ' ' + route.model}
             onClick={() => changeRoutes(routes.filter((_, i) => i !== index))}>إزالة</button>
+          {route.provider === 'openai' && <label className="flex min-h-11 basis-full items-center gap-2 text-sm">
+            <input type="checkbox" disabled={!route.model.trim()} checked={webModels.includes(route.model.trim())}
+              onChange={event => changeRoutes(routes, event.target.checked
+                ? [...webModels, route.model.trim()] : webModels.filter(model => model !== route.model.trim()))} />
+            بحث الويب تلقائيًا <bdi className="truncate">{route.model.trim()}</bdi>
+          </label>}
         </div>)}
         <button type="button" disabled={routes.length >= 32} className={button} onClick={() => {
           changeRoutes([...routes, { provider: 'openai', model: suggestions?.models.openai ?? '' }]);
@@ -279,9 +329,11 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
       {notice && <p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {review ? <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
         <p className="text-sm font-bold">راجع التغيير قبل الحفظ</p>
-        <p className="mt-1 text-sm">القدرات المسموح بها · {capabilityKeys.filter(key => draft.capabilities[key]).map(key => capabilityLabels[key]).join('، ') || 'لا توجد'}</p>
+        <p className="mt-1 text-sm">القدرات المسموح بها · {capabilityKeys.filter(key => draft.capabilities[key] !== false).map(key => capabilityLabels[key]).join('، ') || 'لا توجد'}</p>
         <p className="mt-1 text-sm">{draft.enabled ? 'التوليد المحلي متاح' : 'التوليد المحلي متوقف'} · {modelList.length} نموذج محلي · الافتراضي: <bdi>{draft.defaultModel || 'غير محدد'}</bdi></p>
         <p className="mt-1 text-sm">النماذج الخارجية · {routes.map(r => providerName[r.provider] + ' / ' + r.model).join('، ') || 'معطّلة'}</p>
+        {(webModels.length > 0 || !!snapshot.policy.remote?.webSearchModels?.length) &&
+          <p className="mt-1 text-sm">بحث الويب التلقائي · <bdi>{webModels.join('، ') || 'معطّل'}</bdi></p>}
         {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري بعد المراجعة' : 'الرسالة الحالية فقط'}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void save()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد الحفظ'}</button>

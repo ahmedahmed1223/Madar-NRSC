@@ -5,6 +5,7 @@ import {
   type AiWorkspaceActiveRecordReference,
   type AiWorkspaceGenerationAvailability,
   type AiWorkspaceEvidenceReference,
+  type WorkspaceWebResult,
 } from '../../shared/aiWorkspaceGeneration';
 import type { AiServiceTextRoute } from '../../shared/aiServicePreferences';
 import type { WorkspaceDisclosureReview } from '../../shared/aiWorkspaceGeneration';
@@ -23,7 +24,7 @@ function hashSystemContent(value: string): string {
   return `${(hash >>> 0).toString(16)}:${value.length}`;
 }
 
-type TurnEvent = { interrupted?: boolean; model: string; instructions?: string[]; id: string; text: string; output: string; createdAt: string };
+type TurnEvent = { interrupted?: boolean; model: string; instructions?: string[]; id: string; text: string; output: string; createdAt: string; webResult?: WorkspaceWebResult };
 type Target = { threadId?: string; projectId?: string; temporary: boolean };
 type RequestIdentity = { key: string; target: string; model: string; text: string; useMemory: boolean; evidenceKey: string };
 
@@ -119,7 +120,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
 
   const stop = useCallback(() => controller.current?.abort(), []);
 
-  function resetTemporary() {
+  const resetTemporary = useCallback(() => {
     stop();
     attempt.current = null;
     for (const item of pinnedApprovals.current) {
@@ -128,13 +129,14 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     setTemporaryMessages([]);
     setOngoing(null);
     setError(null);
-  }
+  }, [stop]);
 
   async function send(text: string, model: string, memory: boolean, options: {
     regenerateFrom?: string;
     remote?: AiServiceTextRoute;
     includeHistory?: boolean;
     includeInstructions?: boolean;
+    webSearch?: boolean;
     useSharedMemory?: boolean;
     useProjectMemory?: boolean;
     evidence?: readonly AiWorkspaceEvidenceReference[];
@@ -147,6 +149,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     const request = new AbortController();
     controller.current = request;
     const remote = options.remote;
+    const webSearch = options.webSearch === true;
     const instructions = !remote || options.includeInstructions === true;
     const useMemory = instructions && memory && !temporary;
     const useSharedMemory = instructions && options.useSharedMemory === true && !temporary;
@@ -163,7 +166,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       availableHistory -= content.length;
       return content ? [{ role: item.role, text: content }] : [];
     }).reverse() : [];
-    const evidenceKey = JSON.stringify([options.regenerateFrom, remote?.provider, options.includeHistory, instructions, editorialDomain, evidence, temporaryHistory, agent, activeRecord, useTools, useSharedMemory, useProjectMemory]);
+    const evidenceKey = JSON.stringify([options.regenerateFrom, remote?.provider, options.includeHistory, instructions, editorialDomain, evidence, temporaryHistory, agent, activeRecord, useTools, useSharedMemory, useProjectMemory, webSearch]);
     const previous = attempt.current;
     const reusable = previous?.text === text && previous.model === model && previous.target === key && previous.useMemory === useMemory && previous.evidenceKey === evidenceKey;
     let turn: TurnEvent | null = null;
@@ -176,9 +179,16 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       const { data } = await apiFetch<{ data: AiWorkspaceGenerationAvailability }>(base + '/generation' + projectQuery(temporary ? undefined : projectId), { signal: request.signal });
       setAvailability(data);
       setModelStatus('ready');
-      const permitted = remote ? data.remoteRoutes?.some(route => route.provider === remote.provider && route.model === model)
-        : data.allowedModels.includes(model);
+      if (temporary && data.capabilities?.temporaryChat === false) throw new Error('أوقفت الإدارة المحادثة المؤقتة.');
+      if (options.regenerateFrom && data.capabilities?.regeneration === false) throw new Error('أوقفت الإدارة إعادة توليد الردود.');
+      const currentRoute = data.remoteRoutes?.find(route => route.provider === remote?.provider && route.model === model);
+      const permitted = remote ? !!currentRoute : data.allowedModels.includes(model);
       if (!data.enabled || !permitted) throw new Error('لم يعد هذا النموذج متاحًا. اختر نموذجًا آخر.');
+      if (webSearch && (currentRoute?.provider !== 'openai' || !currentRoute.webSearch || projectId || options.regenerateFrom ||
+        options.includeHistory || instructions || memory || useSharedMemory || useProjectMemory || evidence.length ||
+        temporaryHistory.length || agent || activeRecord || editorialDomain || useTools)) {
+        throw new Error('لم يعد بحث الويب متاحًا لهذه الرسالة. راجع النموذج والسياق قبل إعادة الإرسال.');
+      }
       const requestKey = reusable && previous ? previous.key : data.requestKey;
       attempt.current = { key: requestKey, target: key, model, text, useMemory, evidenceKey };
       const path = temporary ? '/temporary/generate' : '/threads/' + encodeURIComponent(threadId!) + '/generate' + projectQuery(projectId);
@@ -199,14 +209,18 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       };
       let approval;
       if (remote) {
-        const disclosure = { includeHistory: !!options.includeHistory, includeInstructions: instructions };
+        const disclosure = { includeHistory: !!options.includeHistory, includeInstructions: instructions, ...(webSearch && { webSearch: true }) };
         const preview = await apiFetch<{ data: WorkspaceDisclosureReview }>(base + path.replace('/generate', '/review'), {
           method: 'POST', signal: request.signal, json: { ...fields, provider: remote.provider, disclosure },
         });
         if (request.signal.aborted) return false;
+        if (!!preview.data.webSearch !== webSearch || webSearch && (preview.data.messages.length !== 2 ||
+          preview.data.messages[1].role !== 'user' || preview.data.messages[1].content !== text)) {
+          throw new Error('تغيّرت بيانات بحث الويب. راجع الرسالة قبل إعادة الإرسال.');
+        }
         const systemHash = hashSystemContent(preview.data.messages[0]?.content ?? '');
         const pinKey = JSON.stringify([threadId ?? 'temporary', remote.provider, model, systemHash, !!options.includeHistory, instructions]);
-        let approved = pinnedApprovals.current.has(pinKey);
+        let approved = !webSearch && pinnedApprovals.current.has(pinKey);
         if (!approved) {
           approved = await new Promise<boolean>(resolve => {
             let settled = false;
@@ -215,7 +229,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
               if (settled) return;
               settled = true;
               request.signal.removeEventListener('abort', cancel);
-              if (accepted && remember) pinnedApprovals.current.add(pinKey);
+              if (!webSearch && accepted && remember) pinnedApprovals.current.add(pinKey);
               setReview(null);
               resolve(accepted);
             };
@@ -248,9 +262,14 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
             setOngoing({ target: key, turn: { ...turn, interrupted: true } });
             throw new Error(event.message);
           }
+          if (event.webResult) {
+            turn = { ...turn, webResult: event.webResult };
+            setOngoing({ target: key, turn });
+          }
         }
       });
       if (!terminal) throw new Error('انقطع الاتصال قبل تأكيد الرد.');
+      if (request.signal.aborted) return false;
       if (temporary && turn) {
         setTemporaryMessages(items => [...items, ...displayTurn(turn!)].slice(-50));
         setOngoing(null);
@@ -284,6 +303,6 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
 function displayTurn(turn: TurnEvent, streaming = false): AiWorkspaceMessage[] {
   return [
     { id: turn.id + '-input', role: 'user', text: turn.text, createdAt: turn.createdAt },
-    ...(turn.output ? [{ id: turn.id + '-output', role: 'assistant' as const, streaming, interrupted: turn.interrupted, model: turn.model, instructions: turn.instructions, text: turn.output, createdAt: turn.createdAt }] : []),
+    ...(turn.output ? [{ id: turn.id + '-output', role: 'assistant' as const, streaming, interrupted: turn.interrupted, model: turn.model, instructions: turn.instructions, webResult: turn.webResult, text: turn.output, createdAt: turn.createdAt }] : []),
   ];
 }

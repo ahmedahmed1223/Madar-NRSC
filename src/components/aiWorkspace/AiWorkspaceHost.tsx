@@ -2,14 +2,14 @@ import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSetti
 import { isAssistantBlocked } from '../../shared/assistantSurfaces';
 import type { AssistantMode } from './AssistantEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EyeOff } from 'lucide-react';
+import { EyeOff, Globe } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { askWorkspaceAssistant, type WorkspaceAnswer } from '../../services/workspaceAssistant';
 import { workspacePreferenceSuggestion } from '../../shared/aiWorkspaceMemory';
-import type { AiWorkspaceEvidenceReference } from '../../shared/aiWorkspaceGeneration';
+import type { AiWorkspaceEvidenceReference, WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId } from '../../shared/aiWorkspaceAgents';
 import { copyTextToClipboard } from '../../services/clipboard';
 import type { AiWorkspaceProject } from '../../shared/aiWorkspaceProjects';
@@ -81,6 +81,7 @@ interface Props {
 }
 
 interface JournalEntry {
+  webResult?: WorkspaceWebResult;
   model?: string;
   provider?: string;
   instructions?: string[];
@@ -154,6 +155,17 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const generation = useAiWorkspaceGeneration({ threadId, projectId, temporary: isTemporary, open: conversationOpen, onArchiveRefresh: refreshHistory });
   const { enabled, allowedModels, defaultModel, allowedAgentIds = [] } = generation.availability;
   const capabilities = generation.availability.capabilities ?? defaultWorkspaceCapabilities;
+  const temporaryAllowed = capabilities.temporaryChat !== false;
+  const allowRegeneration = capabilities.regeneration !== false;
+  const allowBranching = capabilities.branching !== false;
+  const formattedAnswers = capabilities.formattedAnswers !== false;
+  useEffect(() => {
+    if (temporary && !temporaryAllowed) {
+      generation.resetTemporary();
+      setTemporary(false);
+      notify({ type: 'warning', message: 'أوقفت الإدارة المحادثة المؤقتة. أُغلقت الجلسة دون حفظ محتواها.' });
+    }
+  }, [temporary, temporaryAllowed, generation.resetTemporary]);
   const useProjectMemory = capabilities.projectMemory && projectMemoryScope !== null && projectMemoryChoice === projectMemoryScope;
   const selectedAgent = capabilities.agents && !freeMode && !projectOpen && !isTemporary && agentId && allowedAgentIds.includes(agentId) ? getAiWorkspaceAgentProfile(agentId) : undefined;
   const remoteRoutes = generation.availability.remoteRoutes ?? [];
@@ -187,6 +199,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   useEffect(() => { setConsent(null); }, [contextKey, canInclude, conversationOpen]);
   const includeHistory = capabilities.history && canInclude && consent?.key === contextKey && consent.history;
   const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
+  const [skipWebFor, setSkipWebFor] = useState<string | null>(null);
+  const webScope = JSON.stringify([userId, entryScope, isTemporary ? 'temporary' : threadId]);
+  const webAvailable = freeMode && (isTemporary || !!threadId) && remote?.provider === 'openai' && remote.webSearch === true;
+  const webSearch = webAvailable && skipWebFor !== webScope && !includeHistory && !includeInstructions;
 
   const changeHidden = useCallback((next: boolean) => {
     setHidden(next);
@@ -205,12 +221,12 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     void apiFetch<{ data: JournalEntry[] }>('/api/v1/ai-workspace/threads/' + encodeURIComponent(threadId) + '/turns' + query, { signal: controller.signal })
       .then(({ data }) => {
         if (controller.signal.aborted) return;
-        const messages = data.flatMap(({ id, input, output, createdAt, model, provider, instructions, state }) => {
+        const messages = data.flatMap(({ id, input, output, createdAt, model, provider, instructions, state, webResult }) => {
           const timestamp = new Date(createdAt).toISOString();
           return [
             { id: id + '-input', role: 'user' as const, text: input, createdAt: timestamp },
             ...(output ? [{ id: id + '-output', role: 'assistant' as const, text: output, model: model && [provider, model].filter(Boolean).join(' · '),
-              instructions, streaming: state === 'pending', interrupted: state === 'interrupted', createdAt: timestamp }] : []),
+              instructions, webResult, streaming: state === 'pending', interrupted: state === 'interrupted', createdAt: timestamp }] : []),
           ];
         });
         setHistory({ threadId, messages });
@@ -469,6 +485,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   </div>;
 
   const send = async (text: string, regenerateFrom?: string) => {
+    if ((isTemporary && !temporaryAllowed) || (regenerateFrom && !allowRegeneration)) return false;
     const docRefs = evidence.flatMap((item): AiWorkspaceEvidenceReference[] =>
       item.kind === 'news' && item.publishedExcerpt
         ? [{ kind: 'news', id: item.id, version: item.version }]
@@ -489,10 +506,12 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     if (remote) setConsent(null);
     const sent = await generation.send(text, model, useMemory, {
       regenerateFrom, remote, includeHistory, includeInstructions,
+      webSearch: webSearch && !regenerateFrom,
       useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
       evidence: references, editorialDomain, agent: selectedAgent?.id,
       activeRecord: effectiveActiveRecord, useTools: effectiveUseTools,
     });
+    if (sent && !regenerateFrom) setSkipWebFor(scope => scope === webScope ? null : scope);
     if (sent && references.length) {
       setEvidenceSelection(null);
       setAttachedTranscripts(null);
@@ -505,7 +524,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   };
 
   const forkMessage = async (message: AiWorkspaceMessage) => {
-    if (!threadId || isTemporary || forkInFlight.current || generation.sending) return null;
+    if (!allowBranching || !threadId || isTemporary || forkInFlight.current || generation.sending) return null;
     const turnId = message.id.replace(/-input$/, '');
     if (!/^ai-turn-[a-f0-9]{64}$/.test(turnId)) return null;
     const previous = pendingFork.current;
@@ -547,7 +566,12 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         {remoteRoutes.map(route => <option key={routeKey(route)} value={routeKey(route)}>{providerName[route.provider]} · {route.model}</option>)}
       </select>
     </label>
-    {!projectOpen && <label className="aiw-option-check">
+    {remote?.webSearchUnavailable && <small role="status" className="basis-full text-amber-900">
+      {remote.webSearchUnavailable === 'tariff'
+        ? 'بحث الويب متوقف إلى حين إعداد تسعير النموذج.'
+        : 'بحث الويب متوقف إلى حين إعداد حد مالي.'} يمكنك متابعة المحادثة دون بحث.
+    </small>}
+    {!projectOpen && temporaryAllowed && <label className="aiw-option-check">
       <input type="checkbox" checked={isTemporary} disabled={generation.sending} onChange={event => {
         generation.resetTemporary();
         setTemporary(event.target.checked);
@@ -568,6 +592,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       قيّدت الإدارة استخدام {[!capabilities.history && 'السجل', !capabilities.personalMemory && 'الذاكرة الشخصية',
         !capabilities.sharedMemory && 'الذاكرة المشتركة', !capabilities.projectMemory && 'ذاكرة المشروع',
         !capabilities.evidence && 'المصادر', !capabilities.agents && 'الوكلاء',
+        !temporaryAllowed && 'المحادثة المؤقتة', !allowRegeneration && 'إعادة التوليد',
+        !allowBranching && 'التفرّع', !formattedAnswers && 'تنسيق الردود',
         !capabilities.editorialInstructions && 'التعليمات التحريرية'].filter(Boolean).join('، ')}.
     </small>}
     {(!remote || includeInstructions) && <>
@@ -607,6 +633,13 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     </label>}
     {hideLauncherButton}
   </fieldset>}
+    {webAvailable && <label className="flex min-h-11 flex-wrap items-center gap-x-2 text-sm font-medium text-blue-900">
+      <input type="checkbox" checked={webSearch} aria-label="بحث الويب لهذه الرسالة"
+        disabled={generation.sending || !!includeHistory}
+        onChange={event => setSkipWebFor(event.target.checked ? null : webScope)} />
+      <Globe size={16} aria-hidden /> بحث الويب لهذه الرسالة
+      <small className="text-slate-700">{includeHistory ? 'متوقف لإرفاق السجل' : webSearch ? 'تلقائي بعد موافقتك' : 'متوقف'}</small>
+    </label>}
     {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
       <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
       <p className="text-slate-700 wrap-anywhere">{activeProposal.note.text}</p>
@@ -738,8 +771,9 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onPresentationChange={setPresentation} onHide={() => setPresentation('quick')}
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || projectOpen}
       selectedThreadId={thread?.id} onSelectThread={setThread}
-      messages={!projectOpen ? messages : undefined} temporary={isTemporary} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
-      onForkMessage={!isTemporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
+      messages={!projectOpen ? messages : undefined} temporary={temporary} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
+      allowRegeneration={allowRegeneration} formattedAnswers={formattedAnswers}
+      onForkMessage={allowBranching && !temporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
       modelHint={modelHint}
@@ -761,7 +795,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       selectedThreadId={projectThread?.id} onSelectThread={setProjectThread}
       onDirtyChange={dirty => { projectDirty.current = dirty; }} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
       messages={projectOpen ? messages : undefined}
-      onForkMessage={projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
+      allowRegeneration={allowRegeneration} formattedAnswers={formattedAnswers}
+      onForkMessage={allowBranching && projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
       modelHint={modelHint}

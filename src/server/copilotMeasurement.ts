@@ -2,7 +2,10 @@ import { parseAiMoney, formatAiMoney } from './aiUsageMoney';
 import type { AiUsageAttempt } from './aiUsageRollup';
 import type { AiProvider } from './config';
 
-export type CopilotMeasurement = Pick<AiUsageAttempt, 'usage' | 'cost' | 'latencyMs'>;
+export type CopilotMeasurement = Pick<AiUsageAttempt, 'usage' | 'cost' | 'latencyMs'> & {
+  /** Counted only in a complete provider response. Missing does not mean zero. */
+  webSearchCalls?: number;
+};
 
 /** Time a connector's completed response on the server's monotonic clock. A rejected operation supplies no sample. */
 export async function measureCopilotResponse<T>(receive: () => Promise<T>) {

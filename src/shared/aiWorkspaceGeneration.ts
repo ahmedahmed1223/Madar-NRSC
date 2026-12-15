@@ -36,6 +36,7 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
   provider: aiServiceProvider.optional(),
   regenerateFrom: z.string().regex(/^ai-turn-[a-f0-9]{64}$/).optional(),
   disclosure: z.strictObject({
+    webSearch: z.boolean().optional(),
     includeHistory: z.boolean(),
     includeInstructions: z.boolean(),
     confirmation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -57,6 +58,7 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
 export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationRequest>;
 
 export interface WorkspaceDisclosureReview {
+  webSearch?: boolean;
   confirmation: string;
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
   instructionLabels: string[];
@@ -65,7 +67,7 @@ export interface WorkspaceDisclosureReview {
 export interface AiWorkspaceGenerationAvailability {
   enabled: boolean;
   allowedModels: readonly string[];
-  remoteRoutes?: readonly AiServiceTextRoute[];
+  remoteRoutes?: readonly (AiServiceTextRoute & { webSearch?: boolean; webSearchUnavailable?: 'budget' | 'tariff' })[];
   remoteContext?: boolean;
   capabilities?: WorkspaceGenerationCapabilities;
   defaultModel: string | null;
@@ -73,10 +75,28 @@ export interface AiWorkspaceGenerationAvailability {
   allowedAgentIds?: readonly AiWorkspaceAgentId[];
 }
 
+export const workspaceWebResultSchema = z.strictObject({
+  searched: z.boolean(),
+  citations: z.array(z.strictObject({
+    title: z.string().trim().min(1).max(300),
+    url: z.string().max(2048).refine(value => {
+      try {
+        const link = new URL(value);
+        if (link.protocol !== 'https:' || link.username || link.password || /[\s\\]/.test(value)) return false;
+        const sensitive = /(?:^|[-_])(?:access_token|token|apikey|api_key|key|authorization|auth|signature|sig|secret|password|credential|session|code)(?:$|[-_])/i;
+        return ![...link.searchParams.keys(), ...new URLSearchParams(link.hash.slice(1)).keys()].some(key => sensitive.test(key));
+      } catch { return false; }
+    }),
+    start: z.int().nonnegative().max(24_000),
+    end: z.int().positive().max(24_000),
+  }).refine(item => item.end > item.start)).max(32),
+}).refine(result => result.searched || !result.citations.length);
+export type WorkspaceWebResult = z.infer<typeof workspaceWebResultSchema>;
+
 export const aiWorkspaceGenerationEvent = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('accepted'), id: z.string(), createdAt: z.int().nonnegative(), model: z.string(), instructions: z.array(z.string()).max(16).optional() }),
   z.strictObject({ type: z.literal('delta'), text: z.string().max(24_000) }),
-  z.strictObject({ type: z.literal('complete') }),
+  z.strictObject({ type: z.literal('complete'), webResult: workspaceWebResultSchema.optional() }),
   z.strictObject({ type: z.literal('interrupted'), message: z.string() }),
 ]);
 export type AiWorkspaceGenerationEvent = z.infer<typeof aiWorkspaceGenerationEvent>;

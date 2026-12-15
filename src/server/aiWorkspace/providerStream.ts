@@ -1,22 +1,27 @@
+import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
+import { workspaceWebResultSchema, type WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
 import { postProvisionedAiEndpoint } from '../aiProvisionedEndpoint';
 import { managedGeminiModelId, type AiProvider } from '../config';
 import { CopilotConnectorError, copilotHttpError, copilotTransportError } from '../copilotConnectorResult';
 import { copilotMeasurement, type CopilotMeasurement } from '../copilotMeasurement';
+import { isPublicNetworkAddress } from '../networkDestinations';
 import type { LocalChatMessage } from './localChat';
 
 type Remote = Exclude<AiProvider, 'ollama'>;
 type Input = {
   provider: Remote; model: string; messages: LocalChatMessage[]; signal: AbortSignal;
   customOrigin?: string; onText: (text: string) => void; observe: (usage: CopilotMeasurement) => void;
+  webSearch?: boolean; onWebResult?: (result: WorkspaceWebResult) => void;
 };
 const invalid = () => new CopilotConnectorError('provider-invalid');
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
-function requestFor({ provider, model, messages }: Input, secret: string): {
+function requestFor({ provider, model, messages, webSearch }: Input, secret: string): {
   endpoint: string; headers: Record<string, string>; payload: object;
 } {
+  if (webSearch && provider !== 'openai') throw invalid();
   const system = messages[0].content;
   const input = messages.slice(1);
   const bearer = { Authorization: 'Bearer ' + secret };
@@ -24,7 +29,10 @@ function requestFor({ provider, model, messages }: Input, secret: string): {
   switch (provider) {
     case 'openai':
       return { endpoint: 'https://api.openai.com/v1/responses', headers: bearer,
-        payload: { ...common, store: false, instructions: system, input, max_output_tokens: 5000 } };
+        payload: { ...common, store: false, instructions: system, input, max_output_tokens: 5000,
+          ...(webSearch === true && {
+            tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: 'auto', max_tool_calls: 1,
+          }) } };
     case 'gemini': {
       const id = managedGeminiModelId(model);
       if (!id) throw invalid();
@@ -46,6 +54,61 @@ function requestFor({ provider, model, messages }: Input, secret: string): {
     case 'custom':
       return { endpoint: '', headers: {}, payload: { ...common, messages, max_tokens: 5000, stream_options: { include_usage: true } } };
   }
+}
+
+const citationSchema = workspaceWebResultSchema.shape.citations.element;
+
+function publicCitation(title: string, url: string, forbidden: string[]) {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$|\.$/g, '');
+    if (isIP(host) ? !isPublicNetworkAddress(host) : !host.includes('.') || /\.(?:local|internal|localhost|lan|home\.arpa)$/.test(host)) return false;
+    const decoded = decodeURIComponent(url);
+    return !forbidden.some(key => title.includes(key) || url.includes(key) || decoded.includes(key) || host.includes(key.toLowerCase()));
+  } catch { return false; }
+}
+
+// Only the final Responses output can prove that the optional tool actually ran.
+// Absent or inconsistent evidence must not settle a reserved call at zero cost.
+function completedSearch(output: unknown, streamed: string, forbidden: string[]): {
+  calls?: number; result: WorkspaceWebResult;
+} {
+  const unverified = { result: { searched: false, citations: [] } };
+  if (!Array.isArray(output)) return unverified;
+  const citations: WorkspaceWebResult['citations'] = [];
+  let offset = 0;
+  let calls = 0;
+  let cited = false;
+  for (const raw of output) {
+    const item = record(raw);
+    if (item.type === 'reasoning') continue;
+    if (item.type === 'web_search_call') {
+      if (item.status !== 'completed' || calls > 0) return unverified;
+      calls++;
+      continue;
+    }
+    if (item.type !== 'message' || !Array.isArray(item.content) || (item.role && item.role !== 'assistant')
+      || (item.status && item.status !== 'completed')) return unverified;
+    for (const value of item.content) {
+      const part = record(value);
+      if (part.type !== 'output_text' || typeof part.text !== 'string' || !streamed.startsWith(part.text, offset)) return unverified;
+      if (Array.isArray(part.annotations) && part.annotations.length) {
+        // Provider offsets are local character positions. JS slices use UTF-16 offsets.
+        const positions = [offset];
+        for (const point of part.text) positions.push(positions[positions.length - 1] + point.length);
+        for (const annotation of part.annotations) {
+          if (citations.length >= 32) break;
+          const { type, title, url, start_index: start, end_index: end } = record(annotation);
+          if (type === 'url_citation') cited = true;
+          if (type !== 'url_citation' || typeof start !== 'number' || typeof end !== 'number') continue;
+          const parsed = citationSchema.safeParse({ title, url, start: positions[start], end: positions[end] });
+          if (parsed.success && publicCitation(parsed.data.title, parsed.data.url, forbidden)) citations.push(parsed.data);
+        }
+      }
+      offset += part.text.length;
+    }
+  }
+  if (!offset || offset !== streamed.length || (cited && !calls)) return unverified;
+  return { calls, result: { searched: calls > 0, citations: calls ? citations : [] } };
 }
 
 // Bound both a single SSE frame and the full response, including ignored metadata.
@@ -80,10 +143,13 @@ export async function streamWorkspaceProvider(input: Input, secret: string) {
     let terminal = false;
     let pending = '';
     let size = 0;
+    let streamed = '';
+    let search: ReturnType<typeof completedSearch> | undefined;
     const forbidden = [secret, JSON.stringify(secret).slice(1, -1)].filter(Boolean);
     const append = (text: unknown) => {
       if (text == null || text === '') return;
       if (typeof text !== 'string' || finished || (size += text.length) > 24_000) throw invalid();
+      if (input.webSearch === true) streamed += text;
       pending += text;
       if (forbidden.some(key => pending.includes(key))) throw invalid();
       // Do not emit a possible key prefix split across stream chunks.
@@ -112,6 +178,7 @@ export async function streamWorkspaceProvider(input: Input, secret: string) {
           const response = record(event.response);
           if (response.status !== 'completed') throw invalid();
           usage = record(response.usage);
+          if (input.webSearch === true) search = completedSearch(response.output, streamed, forbidden);
           terminal = finished = true;
           break;
         }
@@ -141,7 +208,9 @@ export async function streamWorkspaceProvider(input: Input, secret: string) {
     }
     if (!finished || !terminal || size === 0) throw invalid();
     if (pending) onText(pending);
-    observe(copilotMeasurement(provider, usage, Math.round(performance.now() - started)));
+    const measurement = copilotMeasurement(provider, usage, Math.round(performance.now() - started));
+    observe(search?.calls === undefined ? measurement : { ...measurement, webSearchCalls: search.calls });
+    if (search) input.onWebResult?.(search.result);
   };
   if (!secret || signal.aborted) throw invalid();
   if (provider === 'custom') {

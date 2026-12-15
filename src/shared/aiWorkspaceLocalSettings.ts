@@ -9,6 +9,11 @@ export const workspaceGenerationCapabilities = z.strictObject({
   evidence: z.boolean(),
   agents: z.boolean(),
   editorialInstructions: z.boolean(),
+  // Missing on earlier policies means enabled. Preserve their serialized shape on reads.
+  temporaryChat: z.boolean().optional(),
+  regeneration: z.boolean().optional(),
+  branching: z.boolean().optional(),
+  formattedAnswers: z.boolean().optional(),
 });
 export type WorkspaceGenerationCapabilities = z.infer<typeof workspaceGenerationCapabilities>;
 
@@ -22,7 +27,10 @@ export const workspaceRemotePolicy = z.strictObject({
   routes: z.array(textRoute.refine(route => route.provider !== 'ollama')).max(32)
     .refine(items => new Set(items.map(item => item.provider + ':' + item.model)).size === items.length),
   allowContext: z.boolean(),
-});
+  webSearchModels: z.array(z.string().min(1).max(120)).max(32).optional(),
+}).refine(({ routes, webSearchModels: models }) => !models ||
+  (new Set(models).size === models.length && models.every(id => routes.some(r => r.provider === 'openai' && r.model === id))),
+  'اختر بحث الويب لنموذج OpenAI متاح في المحادثة.');
 export type WorkspaceRemotePolicy = z.infer<typeof workspaceRemotePolicy>;
 
 /** Ollama-style exact local aliases only: no URL, hostname, slash, or remote repository namespace. */
