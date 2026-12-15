@@ -354,9 +354,9 @@ async function runScenario(server: Fixture) {
   expect(chatStarts).toBe(startsBeforeRevokedDispatch);
 
   const route = { provider: 'openai', model: 'test-alpha' };
-  const configureRemote = (allowContext = false, webSearchModels?: string[]) => {
+  const configureRemote = (allowContext = false, webSearchModels?: string[], allowHistoryOnly = false) => {
     server.db.transaction(() => server.db.setMeta(policyKey, JSON.stringify({ revision: randomUUID(), values: {
-      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext, webSearchModels },
+      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext, webSearchModels, allowHistoryOnly },
     } })));
   };
   server.config.openai.apiKey = 'synthetic-fixture';
@@ -386,6 +386,19 @@ async function runScenario(server: Fixture) {
   expect(remoteCalls).toHaveLength(1);
   const history = await owner.get(remotePath + '/turns' + projectQuery);
   expect(history.body.data[0]).toMatchObject({ ...route, instructions: ['سياسة مؤسسة مدار'] });
+  const follow = { ...route, requestKey: requestKey(), text: 'اختصر ردك', disclosure: { ...disclosure, includeHistory: true } };
+  expect((await owner.post(review).send(follow)).status).toBe(403);
+  configureRemote(false, undefined, true);
+  expect((await owner.get(base + '/generation')).body.data).toMatchObject({ remoteHistory: true, remoteContext: false });
+  const followPreview = await owner.post(review).send(follow);
+  expect(followPreview.body.data.messages.slice(1).map((m: {content: string}) => m.content))
+    .toEqual([remoteFirst.text, 'رد تجريبي', follow.text]);
+  expect(JSON.stringify(followPreview.body)).not.toContain(sharedText);
+  expect((await owner.post(review).send({ ...follow, disclosure: { ...follow.disclosure, includeInstructions: true } })).status).toBe(403);
+  expect((await owner.post(review).send({ ...follow, useSharedMemory: true })).status).toBe(403);
+  configureRemote();
+  expect((await owner.post(send).send({ ...follow, disclosure: { ...follow.disclosure, confirmation: followPreview.body.data.confirmation } })).status).toBe(403);
+  expect(remoteCalls).toHaveLength(1);
   configureRemote(true);
   const remoteSecond = { ...remoteFirst, requestKey: requestKey(), useSharedMemory: true, disclosure: { includeHistory: true, includeInstructions: true } };
   const contextual = await owner.post(review).send(remoteSecond);

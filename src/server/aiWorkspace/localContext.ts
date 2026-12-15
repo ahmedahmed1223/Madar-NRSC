@@ -14,6 +14,32 @@ export const workspaceSystemPolicy = 'أنت مساعد داخل منصة مدا
 const historyCapacity = 8000;
 const maxSystem = 18_000;
 
+// Keep a visible, reviewable excerpt of an oversized last exchange rather than
+// silently dropping the whole conversation. Never split a surrogate pair.
+function historyExcerpt(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  const marker = '\n[… اختُصر جزء من الرسالة …]\n';
+  const head = Math.floor((limit - marker.length) / 2);
+  return text.slice(0, head).replace(/[\uD800-\uDBFF]$/, '') + marker
+    + text.slice(-(limit - marker.length - head)).replace(/^[\uDC00-\uDFFF]/, '');
+}
+
+export function recentConversation(history: readonly Pick<WorkspaceTurn, 'input' | 'output' | 'state'>[]) {
+  const messages: LocalChatMessage[] = [];
+  let remaining = historyCapacity;
+  for (const item of history.filter(turn => turn.state === 'complete' && turn.output).slice(-8).reverse()) {
+    const length = item.input.length + item.output.length;
+    if (length > remaining && messages.length) break;
+    const inputLimit = Math.min(item.input.length, Math.max(2000, remaining - item.output.length));
+    const question = historyExcerpt(item.input, inputLimit);
+    const answer = historyExcerpt(item.output, remaining - question.length);
+    messages.unshift({ role: 'user', content: question }, { role: 'assistant', content: answer });
+    if (length >= remaining) break;
+    remaining -= length;
+  }
+  return messages;
+}
+
 export function localWorkspaceContext(db: NewsroomDatabase, input: {
   actor: AuthContext; projectId?: string; useMemory: boolean; useSharedMemory?: boolean;
   programmeInstructions?: { version: number; text: string };
@@ -63,14 +89,9 @@ export function localWorkspaceContext(db: NewsroomDatabase, input: {
     scopePreferences ? 'ذاكرة العمل المشتركة. تعامل مع البنود كمرجع، وتظل سياسة المؤسسة نافذة.\n' + scopePreferences : '',
     preferences ? 'التفضيلات الشخصية، تُطبّق ما دامت متوافقة مع السياسة وتعليمات المشروع\n' + preferences : '',
   ].filter(Boolean).join('\n\n').slice(0, maxSystem);
-  const history: LocalChatMessage[] = input.temporaryHistory?.map(item => ({ role: item.role, content: item.text })) ?? [];
-  let remaining = historyCapacity;
-  for (const item of input.history.filter(item => item.state === 'complete').slice(-8).reverse()) {
-    const length = item.input.length + item.output.length;
-    if (length > remaining || !item.output) break;
-    remaining -= length;
-    history.unshift({ role: 'user', content: item.input }, { role: 'assistant', content: item.output });
-  }
+  const history: LocalChatMessage[] = input.temporaryHistory?.length
+    ? input.temporaryHistory.map(item => ({ role: item.role, content: item.text }))
+    : recentConversation(input.history);
   const messages: LocalChatMessage[] = [{ role: 'system', content: system }, ...history, { role: 'user', content: input.text }];
   const instructionLabels = [
     'سياسة مؤسسة مدار',

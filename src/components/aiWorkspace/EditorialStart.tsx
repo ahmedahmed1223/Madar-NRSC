@@ -1,4 +1,4 @@
-import { BookOpenCheck, ClipboardCheck, FolderOpen, Newspaper, Radio, Settings } from 'lucide-react';
+import { BookOpenCheck, ClipboardCheck, FolderOpen, MessagesSquare, Newspaper, Radio, Settings } from 'lucide-react';
 import type { AiWorkspaceArea } from './AiWorkspaceDock';
 import type { StudioEvidenceHit } from '../../shared/studioEvidence';
 import './EditorialStart.css';
@@ -35,6 +35,7 @@ export function TurnContext(props: {
   free: boolean; proactive: boolean; selectMode?: (mode: AssistantMode) => void; sending: boolean;
   optionsOpen: boolean; toggleOptions: () => void;
   model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
+  onFollow?: () => void; following?: boolean; localHistory?: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
   activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
   evidence: readonly StudioEvidenceHit[];
@@ -45,8 +46,9 @@ export function TurnContext(props: {
   const totalRefs = refs.length + (transcriptCount ?? 0);
   const summary = [
     temporary && 'مؤقتة', !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
-    model && (memory.length ? 'ذاكرة ' + memory.join('، ') : 'دون ذاكرة'),
-    props.include && props.agent, remote && props.history && 'آخر الرسائل',
+    model && (memory.length ? 'ذاكرة ' + memory.join('، ') : 'دون ذاكرة شخصية'),
+    props.include && props.agent, remote && props.history && !props.following && 'آخر الرسائل',
+    model && !props.onFollow && (props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط'),
     props.include && activeRecordAttached && 'السجل المفتوح',
     props.include && useTools && 'أدوات مدار',
     totalRefs > 0 && (props.include ? totalRefs + ' مصادر' : 'المصادر غير مرفقة'),
@@ -60,6 +62,11 @@ export function TurnContext(props: {
           onClick={() => { if (mode !== active || mode !== 'editorial') props.selectMode?.(mode === active ? 'editorial' : mode); }}>{label}</button>)}
     </div>}
     <span title={model}>{summary}</span>
+    {props.onFollow && <button type="button" aria-label="متابعة سياق المحادثة" aria-pressed={props.following}
+      title={props.following ? 'إيقاف متابعة السياق' : 'راجع آخر الرسائل مع كل سؤال متابعة. يتوقف بحث الويب أثناء المتابعة.'}
+      disabled={props.sending} onClick={props.onFollow}>
+      <MessagesSquare size={16} aria-hidden/>{props.following ? 'متابعة مفعّلة' : 'متابعة السياق'}
+    </button>}
     <button type="button" title={model ? 'خيارات المحادثة · ' + model : 'خيارات المحادثة'} aria-label="خيارات المحادثة"
       aria-expanded={props.optionsOpen} onClick={props.toggleOptions}>
       <Settings size={18} aria-hidden/>{model && <bdi>{model}</bdi>}

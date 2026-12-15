@@ -669,9 +669,27 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		await performFork(message);
 	};
 	const orderedMessages = useMemo(() => messages, [messages]);
+	const messagePane = useRef<HTMLDivElement>(null);
+	const followLatest = useRef(true);
+	const inputRevision = useRef(0);
+	useEffect(() => {
+		followLatest.current = true;
+		inputRevision.current++;
+	}, [selectedThreadId, temporary]);
+	const tail = orderedMessages.at(-1);
+	useEffect(() => {
+		const pane = messagePane.current;
+		if (pane && followLatest.current) pane.scrollTop = pane.scrollHeight;
+	}, [tail?.id, tail?.text, tail?.streaming, selectedThreadId, temporary, mobileHistoryOpen, presentation]);
 	const submit = () => {
 		if (!canDraft || !onSend || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
-		void onSend(composerDraft);
+		const beforeSend = inputRevision.current;
+		followLatest.current = true;
+		void Promise.resolve(onSend(composerDraft)).then(completed => {
+			if (!completed || beforeSend !== inputRevision.current) return;
+			if (temporary) setEphemeralDraft(value => value === composerDraft ? "" : value);
+			else if (list.clearSentInput(selectedThreadId ?? null, composerDraft)) onDraftChange?.("");
+		});
 	};
 	const copyOutput = async (text: string, trigger: HTMLButtonElement) => {
 		const copied = await copyTextToClipboard(text, trigger);
@@ -1050,7 +1068,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								)}
 							</div>
 						) : (
-							<div className="aiw-messages" aria-live="off">
+							<div className="aiw-messages" aria-live="off" ref={messagePane}
+								onScroll={({ currentTarget: pane }) => {
+									followLatest.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
+								}}>
 								<span className="aiw-sr-only" aria-live="polite">
 									{copyAnnouncement}
 								</span>
@@ -1224,7 +1245,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								key={temporary ? "temporary" : "saved"}
 								id="aiw-draft"
 								value={composerDraft}
-								onChange={(event) => changeComposerDraft(event.target.value)}
+								onChange={(event) => { inputRevision.current++; changeComposerDraft(event.target.value); }}
 								placeholder={freeMode ? "اسأل عن أي موضوع…" : "ما الذي تريد العمل عليه؟"}
 								onKeyDown={event => {
 									if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.repeat) return;

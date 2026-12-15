@@ -15,6 +15,8 @@ import { FilterTabs } from '../components/common/FilterTabs';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { CollectionPager } from '../components/common/CollectionPager';
 import { CardDetail } from '../components/cards/CardDetail';
+import { ScriptApprovalBadge, cardStateLabel } from '../components/cards/CardReview';
+import { stationTimeZone } from '../shared/dates';
 import { CardTimingValues } from '../components/cards/CardTimingValues';
 import { CardFormPage } from '../components/cards/CardFormPage';
 import { TemplatesPanel } from '../components/cards/TemplatesPanel';
@@ -30,7 +32,7 @@ import { navigateTo } from '../services/uiEvents';
 import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
 import { takeTaskPromotion, type TaskPromotionDraft } from '../services/taskPromotion';
 import { canOpenWorkTarget, cardTargetPath } from '../services/workTargetAccess';
-import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, timeOnly, when } from '../components/cards/cardUi';
+import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, stepDeadline, timeOnly, when } from '../components/cards/cardUi';
 import { matchesQuery } from '../shared/search';
 import { SearchableSelect } from '../components/common/SearchableSelect';
 import {
@@ -93,6 +95,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
   const [templateForm, setTemplateForm] = useState<{ open: boolean; template: WorkflowTemplate | null }>({ open: false, template: null });
   const [assignForm, setAssignForm] = useState<{ open: boolean; templateId: string | null }>({ open: false, templateId: null });
   const [settings, setSettings] = useState(() => apiService.getSettings());
+  const zone = useMemo(() => stationTimeZone(settings.defaultTimezone), [settings.defaultTimezone]);
   const labelDepartment = useMemo(createDepartmentLabeler, [settings, users]);
   const stations = stationsOf(settings);
   const stepTypes = stepTypesOf(settings);
@@ -269,8 +272,9 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           <span className="flex flex-wrap items-center gap-2 text-2xs">
             <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold">{cardKindName(card.kind, settings.cardKinds)}</span>
             {states.map((state) => (
-              <span key={state} className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{CARD_STATE_NAMES[state]}</span>
+              <span key={state} className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{cardStateLabel(state)}</span>
             ))}
+            {states.includes('READY') && <ScriptApprovalBadge card={card} />}
             {card.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
             {card.ownerStationId && <span className="px-2 py-0.5 rounded-md border border-slate-200 text-slate-700">محطة {stationName(stations, card.ownerStationId)}</span>}
             <span className="text-slate-600 tabular-nums" title={`أُنجز ${progress.done} من ${progress.total}`}>المهام {progress.done}/{progress.total}</span>
@@ -283,7 +287,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
                  الخطوة التالية: {stepTypeName(stepTypes, waiting.type)} · {stepAssigneeLabel(waiting, stations, labelDepartment)}
               </span>
             )}
-             {card.status === 'OPEN' && (waiting?.dueAt || card.dueAt) && <span>{waiting?.dueAt ? 'تسليم الخطوة' : 'تسليم التكليف'} · {when(waiting?.dueAt || card.dueAt)}</span>}
+             {card.status === 'OPEN' && (waiting?.dueAt || card.dueAt) && <span>{waiting?.dueAt ? 'تسليم الخطوة' : 'تسليم التكليف'} · {waiting?.dueAt ? stepDeadline(waiting, zone) : when(card.dueAt)}</span>}
              {card.target?.title && <span className="break-words">مادة البث: {card.target.title}</span>}
             <span>القرار: {card.ownerName || '—'}</span>
             {card.templateName && <span>القالب: {card.templateName}</span>}
@@ -524,7 +528,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
                     {step.returnedReason && !claimable && <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-800 border border-violet-200 font-bold">معادة للتعديل</span>}
                     {isStepOwnLate(card, step, now) && <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold">متأخرة</span>}
                     {card.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
-                    {step.dueAt && <span className="text-slate-600 mr-auto">التسليم {when(step.dueAt)}</span>}
+                    {step.dueAt && <span className="text-slate-600 mr-auto">التسليم {stepDeadline(step, zone)}</span>}
                   </span>
                   <span className="block text-sm font-bold text-slate-900">{card.title}</span>
                   {step.title && <span className="block text-xs text-slate-600">{step.title}</span>}
@@ -554,7 +558,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
             {[
               { label: 'متعطلة', value: board.blocked, tone: 'text-rose-700' },
               { label: 'متأخرة', value: board.late, tone: 'text-amber-700' },
-              { label: 'جاهزة', value: board.ready, tone: 'text-emerald-700' },
+              { label: cardStateLabel('READY'), value: board.ready, tone: 'text-emerald-700' },
               { label: 'قيد العمل', value: board.working, tone: 'text-slate-900' },
             ].map((stat) => (
               <div key={stat.label} className="min-w-0 bg-white px-2 py-2.5 sm:px-4 sm:py-3">
@@ -613,8 +617,9 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
                           <td role="cell" className="max-sm:col-span-full sm:p-3">
                             <span className="flex flex-wrap gap-1">
                               {states.map((state) => (
-                                <span key={state} className={`px-2 py-0.5 rounded-md border font-bold whitespace-nowrap ${CARD_STATE_STYLE[state]}`}>{CARD_STATE_NAMES[state]}</span>
+                                <span key={state} className={`px-2 py-0.5 rounded-md border font-bold whitespace-nowrap ${CARD_STATE_STYLE[state]}`}>{cardStateLabel(state)}</span>
                               ))}
+                              {states.includes('READY') && <ScriptApprovalBadge card={card} />}
                             </span>
                           </td>
                           <td role="cell" className="max-sm:col-span-full sm:p-3 text-slate-700 [overflow-wrap:anywhere]">
@@ -643,7 +648,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
               <option value="OPEN">كل الجارية</option>
               <option value="ALL">كل الحالات</option>
               {(Object.keys(CARD_STATE_NAMES) as CardState[]).map((s) => (
-                <option key={s} value={s}>{CARD_STATE_NAMES[s]}</option>
+                <option key={s} value={s}>{cardStateLabel(s)}</option>
               ))}
             </select>
             <select aria-label="المحطة" value={station} onChange={(e) => setStation(e.target.value)} className={SELECT}>

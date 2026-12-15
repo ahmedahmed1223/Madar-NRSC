@@ -1,6 +1,43 @@
 import { expect, test } from '@playwright/test';
 import { DEMO_PASSWORD, enterWorkspace, signIn } from './helpers';
 
+test('long Arabic headlines stay legible alongside timing and keyboard controls', async ({ browser }, info) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1580, height: 1000 } });
+  try {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const id = 'bulletin-long-headline';
+    const slug = 'منخفض مرتقب الخميس وتحذير من غرق خيام النازحين في غزة';
+    const response = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
+        { c: 'bulletins', id, op: 'upsert', d: { ...collections.bulletins[0].d, id, title: 'نشرة المساء التجريبية', status: 'PLANNING' } },
+        { c: 'bulletinStories', id: id + '-story', op: 'upsert', d: { id: id + '-story', bulletinId: id,
+          slug, type: 'VO', script: 'نص تجريبي لمراجعة النشرة', status: 'READY', rank: 1000 } },
+      ] },
+    });
+    expect((await response.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
+    await page.goto('/bulletins/' + id);
+    const table = page.getByRole('table', { name: 'رانداون النشرة' });
+    const headline = table.getByRole('button', { name: 'فتح ' + slug, exact: true });
+    const actions = table.getByRole('button', { name: 'إجراءات القصة: ' + slug, exact: true });
+    await expect(headline).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1580, 1920]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.screenshot({ path: info.outputPath('long-headline-' + width + '.png') });
+      expect(await headline.evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(3.1);
+      await expect(table.getByRole('columnheader', { name: 'التوقيت العكسي' })).toBeInViewport();
+      await actions.focus();
+      await expect(actions).toBeInViewport();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('dialog', { name: /^إجراءات القصة:/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(actions).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
 test('bulletin title resize supports compact RTL touch and keyboard reset without trapping focus', async ({ browser }, info) => {
   test.skip((info.project.use.browserName ?? 'chromium') !== 'chromium', 'Chrome touch protocol');
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

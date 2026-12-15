@@ -1,5 +1,53 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import type { EntityRow } from '../../src/shared/collections';
+import { openNav, signIn, stationDay } from './helpers';
+
+test('air preflight reports the rundown timing gap without blocking an approved bulletin', async ({ browser }, info) => {
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    const read = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
+    const before = await read();
+    const date = await stationDay(page);
+    const cases = [
+      { seconds: 77, duration: '01:17', delta: 'ناقص 43 ث' },
+      { seconds: 131, duration: '02:11', delta: 'زائد 11 ث' },
+      { seconds: 110, duration: '01:50', delta: 'في الوقت' },
+      { seconds: 120, duration: '02:00', delta: 'في الوقت' },
+    ].map(row => ({ ...row, id: 'preflight-time-' + row.seconds }));
+    const ops = cases.flatMap(({ seconds, id }) => [
+      { c: 'bulletins', op: 'upsert', id, d: { ...before.bulletins[0].d, id, title: 'نشرة التوقيت ' + seconds,
+        date, plannedSeconds: 120, status: 'PLANNING', approvalSteps: [] } },
+      ...[false, true].map(floated => {
+        const storyId = id + (floated ? '-floated' : '-active');
+        return { c: 'bulletinStories', op: 'upsert', id: storyId,
+          d: { id: storyId, bulletinId: id, rank: floated ? 2 : 1, type: 'BREAK', slug: 'فاصل تجريبي', script: '', manualSeconds: seconds, floated, status: 'READY' } };
+      }),
+    ]);
+    const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops } });
+    expect((await response.json()).results).toEqual(ops.map(() => expect.objectContaining({ ok: true })));
+    const active = (await read()).bulletinStories.filter((row: EntityRow) => cases.some(item => row.id === item.id + '-active'));
+    const approved = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
+      ops: active.map(({ id, d, v }: EntityRow) => ({ c: 'bulletinStories', op: 'upsert', id, baseV: v, d: { ...d, status: 'APPROVED' } })),
+    } });
+    expect((await approved.json()).results).toMatchObject(cases.map(() => ({ ok: true, row: { d: { status: 'APPROVED' } } })));
+    for (const style of ['modern', 'classic']) {
+      await page.evaluate(value => localStorage.setItem('nrcs-ui-style', value), style);
+      await page.goto('/');
+      await openNav(page, 'وضع الهواء');
+      const panel = page.getByRole('region', { name: 'جاهزية النشرة' });
+      for (const { id, seconds, duration, delta } of cases) {
+        await page.getByLabel('الحلقة أو النشرة', { exact: true }).selectOption(id);
+        await expect(panel).toContainText('مدة القصص ' + duration + ' من 02:00');
+        await expect(panel).toContainText(delta);
+        await expect(panel.getByText(/تنبيه التوقيت/)).toHaveCount(delta === 'في الوقت' ? 0 : 1);
+        await expect(page.getByRole('button', { name: 'بدء البث', exact: true })).toBeEnabled();
+        if (seconds === 77) await page.screenshot({ path: info.outputPath('preflight-' + style + '.png') });
+      }
+    }
+    expect((await read()).onAir).toEqual(before.onAir);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
 
 test('a director reaches the first bulletin blocker on mobile and from air preflight', async ({ browser }) => {
   const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 375, height: 812 } });

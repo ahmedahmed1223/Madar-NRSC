@@ -195,9 +195,16 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   useEffect(() => { setUseTools(false); }, [freeMode, isTemporary, projectOpen, capabilities.agents, capabilities.evidence]);
   const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
   const canInclude = !!remote && generation.availability.remoteContext;
+  const historyAllowed = capabilities.history && !!remote && !!(canInclude || generation.availability.remoteHistory);
+  // This is a preference for what to preview, never a reusable approval to send.
+  const [followScope, setFollowScope] = useState<string | null>(null);
+  const followKey = historyAllowed && conversationOpen && (threadId || isTemporary)
+    ? JSON.stringify([userId, entryScope, threadId, projectId, isTemporary, remote.provider, model, !!canInclude]) : null;
+  const following = followKey !== null && followKey === followScope;
+  useEffect(() => { setFollowScope(null); }, [followKey]);
   // Leaving and returning to a model or conversation must not revive an old choice.
-  useEffect(() => { setConsent(null); }, [contextKey, canInclude, conversationOpen]);
-  const includeHistory = capabilities.history && canInclude && consent?.key === contextKey && consent.history;
+  useEffect(() => { setConsent(null); }, [contextKey, canInclude, conversationOpen, historyAllowed]);
+  const includeHistory = historyAllowed && (following || (consent?.key === contextKey && consent.history));
   const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
   const [skipWebFor, setSkipWebFor] = useState<string | null>(null);
   const webScope = JSON.stringify([userId, entryScope, isTemporary ? 'temporary' : threadId]);
@@ -580,14 +587,15 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     </label>}
     {remote && <div className="aiw-remote-context">
       <span>{includeHistory || includeInstructions ? 'ستراجع البيانات المختارة قبل الإرسال.' : 'خارج مدار · الرسالة الحالية فقط بعد المراجعة'}</span>
-      {canInclude && capabilities.history && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
+      {historyAllowed && !following && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
         إرفاق آخر الرسائل لهذه المحاولة</label>}
+      {following && <small>تظهر الرسائل الأخيرة للمراجعة قبل كل إرسال إلى هذا النموذج. تتوقف المتابعة بتغيير النموذج أو المحادثة أو إغلاقها. بحث الويب منفصل عن السجل.</small>}
       {canInclude && !isTemporary && !freeMode && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         السياق المسموح والمصادر المختارة</label>}
     </div>}
-    {remote && !canInclude && !freeMode && <small>تسمح الإدارة بالرسالة وحدها لهذا الاتصال.</small>}
+    {remote && !canInclude && !historyAllowed && <small>تسمح الإدارة بالرسالة وحدها لهذا الاتصال.</small>}
     {!freeMode && Object.values(capabilities).includes(false) && <small className="basis-full text-slate-600">
       قيّدت الإدارة استخدام {[!capabilities.history && 'السجل', !capabilities.personalMemory && 'الذاكرة الشخصية',
         !capabilities.sharedMemory && 'الذاكرة المشتركة', !capabilities.projectMemory && 'ذاكرة المشروع',
@@ -673,6 +681,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
   const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
+    following={following} localHistory={!remote && capabilities.history}
+    onFollow={followKey ? () => {
+      setFollowScope(following ? null : followKey);
+      setConsent({ key: contextKey, history: false, instructions: !!includeInstructions });
+    } : undefined}
     optionsOpen={optionsOpen} toggleOptions={() => setOptionsOpen(value => !value)} sending={generation.sending}
     model={enabled ? model : ''} remote={!!remote}
     personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}

@@ -82,6 +82,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       return {
         enabled: enabled || routes.length > 0,
         ...(routes.length && { remoteRoutes: routes, remoteContext: policy.remote?.allowContext === true }),
+        ...(routes.length && policy.remote?.allowHistoryOnly && { remoteHistory: true }),
         allowedModels: enabled ? policy.allowedModels : [], defaultModel: enabled ? policy.defaultModel : null,
         requestKey: Date.now() + '.' + randomUUID(),
         capabilities,
@@ -134,7 +135,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         ? permittedChatRoutes(db, req, actor, projectId, runtime.service.config, runtime.policy.remote)
           .find(item => item.route.provider === provider && item.route.model === model) : undefined;
       if (remote && (!connection || !disclosure || !runtime.policy.remote?.allowContext &&
-          (contextSelected || disclosure.includeInstructions || disclosure.includeHistory) ||
+          (contextSelected || disclosure.includeInstructions || (disclosure.includeHistory && !runtime.policy.remote?.allowHistoryOnly)) ||
           contextSelected && !disclosure.includeInstructions || temporaryHistory.length && !disclosure.includeHistory)) {
         throw new BusinessWriteError(403, 'النموذج أو السياق غير مسموح به. راجع إعدادات المحادثة.');
       }

@@ -287,8 +287,13 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         }}>إضافة نموذج خارجي</button>
         {!!routes.length && <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={remote.allowContext}
-            onChange={event => setDraft({ ...draft, remote: { ...remote, allowContext: event.target.checked } })} />
+            onChange={event => setDraft({ ...draft, remote: { ...remote, allowContext: event.target.checked, allowHistoryOnly: undefined } })} />
           السماح بإرفاق سجل المحادثة والتعليمات والذاكرة بعد اختيار الموظف ومراجعته لكل إرسال
+        </label>}
+        {!!routes.length && !remote.allowContext && <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={!!remote.allowHistoryOnly}
+            onChange={event => setDraft({ ...draft, remote: { ...remote, allowHistoryOnly: event.target.checked || undefined } })} />
+          السماح بمتابعة سياق المحادثة فقط بعد مراجعة كل إرسال، دون إضافة ذاكرة المؤسسة أو ملفاتها
         </label>}
       </fieldset>
       <details open className="space-y-3 rounded-xl border border-slate-200 p-4">
@@ -334,7 +339,7 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         <p className="mt-1 text-sm">النماذج الخارجية · {routes.map(r => providerName[r.provider] + ' / ' + r.model).join('، ') || 'معطّلة'}</p>
         {(webModels.length > 0 || !!snapshot.policy.remote?.webSearchModels?.length) &&
           <p className="mt-1 text-sm">بحث الويب التلقائي · <bdi>{webModels.join('، ') || 'معطّل'}</bdi></p>}
-        {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري بعد المراجعة' : 'الرسالة الحالية فقط'}</p>}
+        {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري بعد المراجعة' : remote.allowHistoryOnly ? 'آخر الرسائل بعد المراجعة دون سياق المؤسسة' : 'الرسالة الحالية فقط'}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void save()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد الحفظ'}</button>
           <button type="button" className={button} disabled={busy} onClick={() => setReview(false)}>العودة إلى التحرير</button>

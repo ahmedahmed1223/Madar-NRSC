@@ -8,7 +8,7 @@ import { matchesQuery } from '../shared/search';
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { OfflineAirPreparation } from '../components/onair/OfflineAirPreparation';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
-import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
+import { evaluateBulletinReadiness, storyPresenter } from '../shared/bulletinReadiness';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { PrompterCorrectionCue } from '../components/onair/PrompterCorrectionCue';
@@ -208,9 +208,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const bulletinStories = bulletin ? apiService.getBulletinStories(bulletin.id) : [];
   const showLength = bulletin?.plannedSeconds || programmeSeconds(episode);
   const paces = usePresenterPaces();
-  const bulletinPace = (story: (typeof bulletinStories)[number]) => paces.get(presenterKey(story.anchorName || bulletin?.anchors[0]))?.wpm;
-  const bulletinForecast = bulletin && bulletinStories.some(story => bulletinPace(story) && storyTiming(story).read)
-    ? bulletinTiming(bulletin, bulletinStories, bulletinPace).rows : undefined;
+  const bulletinPace = (story: (typeof bulletinStories)[number]) => paces.get(presenterKey(bulletin ? storyPresenter(bulletin, story) : story.anchorName))?.wpm;
+  const bulletinPlan = bulletin && bulletinTiming(bulletin, bulletinStories, bulletinPace);
+  const bulletinForecast = bulletinPlan && bulletinStories.some(story => bulletinPace(story) && storyTiming(story).read)
+    ? bulletinPlan.rows : undefined;
   const programmeForecast = !isBulletin && episode?.startTime && showLength > 0 && rundown.some(segment => estimatedSegmentRead(segment, paces, episode.presenterName) !== null)
     ? rundownBackTimes(rundown, minutesOfDay(episode.startTime) * 60 + showLength, paces, episode.presenterName) : undefined;
   const currentOrFirst = timing?.current || rundown[0];
@@ -229,6 +230,13 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const issues = bulletin ? evaluateBulletinReadiness(bulletin, bulletinStories, apiService.getNews(), apiService.getMedia(), new Date(nowMs), stationZone, activeSession) : [];
   const bulletinBlocked = isBulletin && (!bulletin || rundown.length === 0 || issues.some(issue => issue.severity === 'blocker'));
   const canOpenBulletin = RbacService.canOpenScreen(currentUser, 'bulletins');
+  const bulletinPreflight = !live && bulletin && bulletinPlan && (
+    <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} stations={stationsOf(settings)}
+      timing={bulletinPlan} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
+        try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
+        navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
+      } : undefined} />
+  );
   const canOpenEpisode = RbacService.canOpenScreen(currentUser, 'episode-workspace');
   const offlineSources: { collection: OfflineAirSourceVersion[0]; id: string }[] = episode ? [
     { collection: isBulletin ? 'bulletins' : 'episodes', id: episode.id },
@@ -376,10 +384,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
         <AirSourceStatus connected={connected} control={canControl} />
         {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
         {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
-        {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} stations={stationsOf(settings)} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
-          try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
-          navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
-        } : undefined} />}
+        {bulletinPreflight}
         {!live && readiness && !readiness.ready && episode && <section aria-label="جاهزية الحلقة" className="border-y border-slate-200 py-2 space-y-1">
           <h2 className="text-sm font-bold text-slate-900">جاهزية الحلقة</h2>
           {readiness.blockers[0] ? <p className="text-sm text-amber-800 break-words">{readiness.blockers[0].segmentTitle} · {readiness.blockers[0].detail} · {departmentName(readiness.blockers[0].departmentId)}</p> : <p className="text-sm text-amber-800">أضف فقرة إلى الرانداون.</p>}
@@ -715,10 +720,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
 
       {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
       {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
-      {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} stations={stationsOf(settings)} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
-        try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
-        navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
-      } : undefined} />}
+      {bulletinPreflight}
       {!live && readiness && !readiness.ready && episode && (
         <section aria-label="جاهزية الحلقة" className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0 flex-1">
