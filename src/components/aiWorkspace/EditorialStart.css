@@ -64,7 +64,26 @@
 .aiw-dock .aiw-conversation-title { padding-block: .4rem; }
 .aiw-start-actions button { flex: 1 1 9rem; }
 .aiw-dock .aiw-composer > label { position: absolute; clip-path: inset(50%); block-size: 1px; overflow: hidden; }
-.aiw-dock .aiw-composer textarea { min-height: 66px; height: 76px; resize: vertical; }
+.aiw-dock .aiw-composer textarea {
+  min-height: 3.75rem;
+  max-height: min(28dvh, 16rem);
+  padding: .75rem .875rem;
+  border-radius: .875rem;
+  font-size: 1rem;
+  line-height: 1.65;
+  overflow-y: auto;
+  resize: vertical;
+}
+@supports (field-sizing: content) {
+  .aiw-dock .aiw-composer textarea { field-sizing: content; height: auto; }
+}
+.aiw-dock .aiw-composer textarea:focus-visible {
+  outline: 2px solid var(--color-blue-600, #2563eb);
+  outline-offset: 2px;
+}
+@media (max-height: 540px) {
+  .aiw-dock .aiw-composer textarea { min-height: 3rem; max-height: 22dvh; }
+}
 .aiw-dock .aiw-composer-options:empty, .aiw-dock .aiw-composer-tools:empty { display: none; }
 .aiw-dock .aiw-composer .aiw-generation-options {
   border-radius: .625rem; background: var(--color-slate-50); border: 1px solid var(--color-slate-200);

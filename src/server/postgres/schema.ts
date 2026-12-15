@@ -283,6 +283,10 @@ export function initializePostgresSchema(db: PostgresDatabase): void {
       db.exec(POSTGRES_MIGRATIONS[index]);
       db.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [index + 1, new Date().toISOString()]);
     }
+    // An additive, rebuildable optimization. Keep the migration history compatible with 7.11.0.
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_notification_action_link ON entities ((data::json ->> 'linkUrl'))
+      WHERE collection = 'notifications' AND deleted = 0
+      AND (data::json ->> 'actionKind') <> 'task-completed' AND (data::json ->> 'resolvedAt') IS NULL`);
     const operator = db.query<{ operator_class: string }>(`
       SELECT pg_catalog.format('%I.gin_trgm_ops', n.nspname) AS operator_class
       FROM pg_catalog.pg_extension AS e JOIN pg_catalog.pg_namespace AS n ON n.oid = e.extnamespace

@@ -470,7 +470,8 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
           )) : (
             <div aria-label="نتائج النشرات" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {visibleBulletins.map((b) => {
-                const stories = apiService.getBulletinStories(b.id);
+                const complete = dataStore.collectionContextComplete('bulletins', b.id);
+                const stories = complete ? apiService.getBulletinStories(b.id) : [];
                 const timing = bulletinTiming(b, stories);
                 const live = stories.filter((s) => !s.floated && !s.killed);
                 const approved = live.filter((s) => s.status === 'APPROVED').length;
@@ -524,20 +525,24 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                         </span>
                       </div>
                     )}
-                    <div className="flex flex-wrap items-center gap-2 text-2xs">
-                      <span className="font-bold text-slate-700">{countLabel(live.length, { ...AR.story, zero: 'لا قصص' })}</span>
-                      <span className="text-emerald-700 font-bold">{approved} معتمدة</span>
-                      {ready > 0 && <span className="text-amber-700 font-bold">{ready} بانتظار الاعتماد</span>}
-                      <span
-                        className={`font-bold ms-auto ${delta.state === 'OVER' ? 'text-rose-700' : delta.state === 'SHORT' ? 'text-amber-700' : 'text-emerald-700'}`}
-                        title={`مجموع زمن القصص مقارنة بمدة النشرة المخططة (${mmss(timing.planned)})`}
-                      >
-                        <bdi>{delta.text}</bdi>
-                      </span>
-                    </div>
-                    <div className={isClassic ? 'h-1.5 rounded-full bg-slate-100 overflow-hidden' : 'h-2 rounded-full bg-slate-100 overflow-hidden'} aria-hidden>
-                      <div className={`h-full transition-[width,background-color] ${isClassic ? 'bg-emerald-500' : approved === live.length && live.length > 0 ? 'bg-emerald-600' : 'bg-blue-600'}`} style={{ width: `${pct}%` }} />
-                    </div>
+                    {!complete ? (
+                      <p className="text-xs text-slate-600">المخطط <bdi>{mmss(b.plannedSeconds)}</bdi> · افتح النشرة للتحقق من القصص والمدة</p>
+                    ) : <>
+                      <div className="flex flex-wrap items-center gap-2 text-2xs">
+                        <span className="font-bold text-slate-700">{countLabel(live.length, { ...AR.story, zero: 'لا قصص' })}</span>
+                        <span className="text-emerald-700 font-bold">{approved} معتمدة</span>
+                        {ready > 0 && <span className="text-amber-700 font-bold">{ready} بانتظار الاعتماد</span>}
+                        <span
+                          className={`font-bold ms-auto ${delta.state === 'OVER' ? 'text-rose-700' : delta.state === 'SHORT' ? 'text-amber-700' : 'text-emerald-700'}`}
+                          title={`مجموع زمن القصص مقارنة بمدة النشرة المخططة (${mmss(timing.planned)})`}
+                        >
+                          <bdi>{delta.text}</bdi>
+                        </span>
+                      </div>
+                      <div className={isClassic ? 'h-1.5 rounded-full bg-slate-100 overflow-hidden' : 'h-2 rounded-full bg-slate-100 overflow-hidden'} aria-hidden>
+                        <div className={`h-full transition-[width,background-color] ${isClassic ? 'bg-emerald-500' : approved === live.length && live.length > 0 ? 'bg-emerald-600' : 'bg-blue-600'}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </>}
                     {!isClassic && <span aria-hidden="true" className="flex items-center justify-end gap-1 text-xs font-bold text-blue-700">
                       فتح الرانداون <ChevronLeft size={15} />
                     </span>}

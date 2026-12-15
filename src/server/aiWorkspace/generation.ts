@@ -70,7 +70,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const { policy, service, enabled, capabilities } = readRuntime();
       const routes = service.generationEnabled
         ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(({ route }) => {
-          if (projectId || route.provider !== 'openai' || !policy.remote?.webSearchModels?.includes(route.model)) return route;
+          if (route.provider !== 'openai' || !policy.remote?.webSearchModels?.includes(route.model)) return route;
           if (providerManagedWebSearch(service.config)) return { ...route, webSearch: true, providerBilling: true };
           const { aiUsage, aiUsageTextTariffs } = service.config;
           if (!hasAiMonetaryBudgets({ USD: aiUsage.monetaryBudgets.USD })) return { ...route, webSearchUnavailable: 'budget' };
@@ -118,6 +118,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const { requestKey, model, text, useMemory, useSharedMemory, useProjectMemory, editorialDomain, agent: agentId, temporaryHistory, evidence: references, activeRecord: activeRecordRef, useTools } = input.data;
     const { provider = 'ollama', disclosure, regenerateFrom } = input.data;
     const webSearch = disclosure?.webSearch === true;
+    const requireWebSearch = disclosure?.requireWebSearch === true;
+    if (requireWebSearch && !webSearch) throw new BusinessWriteError(400, 'راجع اختيار بحث الويب قبل الإرسال.');
+    const webMode = requireWebSearch ? 'web-search-required-v1' : 'web-search-v1';
     const remote = provider !== 'ollama';
     const reviewOnly = req.path.endsWith('/review');
     if (remote !== Boolean(disclosure) || reviewOnly && (!remote || disclosure?.confirmation)) {
@@ -128,8 +131,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);
       if (webSearch && (provider !== 'openai' || !runtime.policy.remote?.webSearchModels?.includes(model) ||
-        projectId || target || regenerateFrom || contextSelected || disclosure.includeInstructions || disclosure.includeHistory || temporaryHistory.length)) {
-        throw new BusinessWriteError(403, 'بحث الويب متاح للرسالة الحالية فقط في المحادثة الحرة بنموذج تسمح به الإدارة.');
+        target || regenerateFrom || contextSelected || disclosure.includeInstructions || disclosure.includeHistory || temporaryHistory.length)) {
+        throw new BusinessWriteError(403, 'بحث الويب متاح للرسالة الحالية فقط بنموذج تسمح به الإدارة، دون سجل أو مرفقات أو ذاكرة.');
       }
       const connection = remote && runtime.service.generationEnabled
         ? permittedChatRoutes(db, req, actor, projectId, runtime.service.config, runtime.policy.remote)
@@ -180,7 +183,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (toolResults.length) options.push(toolResults);
       if (regenerateFrom) options.push(regenerateFrom);
       if (remote) options.push(disclosure?.confirmation);
-      if (webSearch) options.push('web-search-v1');
+      if (webSearch) options.push(webMode);
       const generationOptions = createHash('sha256')
         .update(JSON.stringify(useProjectMemory ? [...options, 'project-memory-v1'] : options)).digest('hex');
       const creation = reviewOnly ? undefined : journal?.begin(requestKey, { provider, model, input: text, options: generationOptions });
@@ -201,10 +204,10 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const context = localWorkspaceContext(db, contextOptions, true);
       const binding = [scope, req.auth!.sessionId, threadId, target ? { stageId: target.id, stageRevision: target.revision } : null, requestKey, provider, model, connection?.pin,
         runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5),
-        activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom, ...(webSearch ? ['web-search-v1'] : [])];
-      const review = disclosure && disclosureReview(context, binding, disclosure.includeInstructions, disclosure.includeHistory);
+        activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom, ...(webSearch ? [webMode] : [])];
+      const review = disclosure && disclosureReview(context, binding, disclosure.includeInstructions, disclosure.includeHistory, requireWebSearch);
       if (reviewOnly && review) return { kind: 'review' as const, review: webSearch
-        ? { ...review, webSearch, ...(providerManagedWebSearch(runtime.service.config) && { providerBilling: true }) }
+        ? { ...review, webSearch, ...(requireWebSearch && { requireWebSearch }), ...(providerManagedWebSearch(runtime.service.config) && { providerBilling: true }) }
         : review };
       if (review && review.confirmation !== disclosure?.confirmation) throw new BusinessWriteError(409, 'تغيّر محتوى الإرسال. راجع النص مجددًا.');
       const identity = {
@@ -297,7 +300,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       const current = localWorkspaceContext(db, { ...start.contextOptions, actor, projectMemory }, true);
       if (disclosure && start.review) {
-        if (disclosureReview(current, start.binding, disclosure.includeInstructions, disclosure.includeHistory).confirmation !== start.review.confirmation) throw changed();
+        if (disclosureReview(current, start.binding, disclosure.includeInstructions, disclosure.includeHistory, requireWebSearch).confirmation !== start.review.confirmation) throw changed();
       } else if (current.revision !== start.context.revision) throw changed();
       return actor;
     });
@@ -329,11 +332,11 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
             await dispatchChat(db, config, start.connection.route, start.connection.pin, start.role, beforeChat,
               start.attempt.canDispatchMonetary, secret => {
                 recordAuditEntry(db, start.contextOptions.actor.user, 'AI_WORKSPACE_DISCLOSURE', 'aiWorkspace', start.turn.id,
-                  'INFO', [provider, model, webSearch ? 'web-search-auto' : '', webSearch && providerManagedWebSearch(config) ? 'provider-billing' : '',
+                  'INFO', [provider, model, requireWebSearch ? 'web-search-required' : webSearch ? 'web-search-auto' : '', webSearch && providerManagedWebSearch(config) ? 'provider-billing' : '',
                     disclosure?.includeInstructions ? 'context' : '', disclosure?.includeHistory ? 'history' : ''].filter(Boolean).join(' · '), req.ip);
                 return (options.remoteTransport ?? streamWorkspaceProvider)({
                   model, provider, messages, customOrigin: config.custom.origin, signal: controller.signal,
-                  ...(webSearch && { webSearch, onWebResult: (result: WorkspaceWebResult) => {
+                  ...(webSearch && { webSearch, requireWebSearch, onWebResult: (result: WorkspaceWebResult) => {
                     webResult = workspaceWebResultSchema.parse(result);
                   } }),
                   onText: append, observe: usage => {
@@ -357,6 +360,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
                 });
               } else completed = true;
             }
+          }
+          if (requireWebSearch && !webResult?.searched) {
+            throw new BusinessWriteError(502, 'لم يؤكد المزوّد إجراء بحث الويب. لا تعتمد على هذا الرد للأخبار الحية. لم تُعَد المحاولة تلقائيًا.');
           }
           if (!completed || !output.trim() || webSearch && (!webResult || webResult.citations.some(c => c.end > output.length))) {
             throw new CopilotConnectorError('provider-invalid');

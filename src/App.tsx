@@ -115,12 +115,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   activeNavRef.current = activeNav;
   const permissionDirty = useRef(false);
   const permissionNavigationPending = useRef(false);
-  const confirmPermissionNavigation = (navigate: () => void) => {
+  const confirmPermissionNavigation = (navigate: () => void, enteringAir = false) => {
     if (permissionNavigationPending.current) return;
     permissionNavigationPending.current = true;
     void confirmDialog({
       title: 'تغييرات صلاحيات غير محفوظة',
-      message: 'هل تريد مغادرة الصفحة وإلغاء مسودة الصلاحيات؟',
+      message: enteringAir ? 'هل تريد إلغاء مسودة الصلاحيات والانتقال إلى وضع الهواء؟ فتح الشاشة لا يبدأ البث.' : 'هل تريد مغادرة الصفحة وإلغاء مسودة الصلاحيات؟',
       confirmLabel: 'مغادرة وإلغاء المسودة',
       cancelLabel: 'متابعة التحرير',
       danger: true,
@@ -129,7 +129,36 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       else writeBrowserHistory('replace', { nrcsRoute: '/users' }, '/users');
     }).finally(() => { permissionNavigationPending.current = false; });
   };
+  const airPrompt = useRef(false);
+  const airApproved = useRef(false);
+  const guardAirSwitch = (target: string, proceed: () => void) => {
+    const from = activeNavRef.current;
+    const entering = target === 'on-air';
+    if (airApproved.current || entering === (from === 'on-air') || !RbacService.canOpenScreen(currentUser, 'on-air')) return false;
+    if (airPrompt.current) return true;
+    airPrompt.current = true;
+    const scope = dataStore.workspaceEntryScope(currentUser.id);
+    void confirmDialog({
+      title: entering ? 'الانتقال إلى وضع الهواء؟' : 'العودة إلى التطبيق؟',
+      message: entering
+        ? 'ستفتح شاشة المتابعة. لن يبدأ البث ولن يتغيّر قفل البث المشترك.'
+        : 'ستغادر شاشة المتابعة فقط. يستمر أي بث قائم ويبقى قفل البث كما هو.',
+      confirmLabel: entering ? 'فتح وضع الهواء' : 'العودة إلى التطبيق',
+      cancelLabel: 'البقاء هنا',
+      focusCancel: true,
+    }).then(accepted => {
+      if (activeNavRef.current !== from || dataStore.workspaceEntryScope(currentUser.id) !== scope) return;
+      if (accepted) {
+        airApproved.current = true;
+        try { proceed(); } finally { airApproved.current = false; }
+      } else if (!sameScreenAddress(browserAddress(), routePathRef.current)) {
+        writeBrowserHistory('replace', { nrcsRoute: routePathRef.current }, routePathRef.current);
+      }
+    }).finally(() => { airPrompt.current = false; });
+    return true;
+  };
   const setActiveNav = (target: string) => {
+    if (activeNavRef.current === 'on-air' && guardAirSwitch(target, () => setActiveNavState(target))) return;
     if (target === activeNavRef.current || !permissionDirty.current) { setActiveNavState(target); return; }
     confirmPermissionNavigation(() => setActiveNavState(target));
   };
@@ -176,12 +205,23 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setToasts((prev) => [...prev, { ...toast, id }]);
   };
 
-  const handleToggleLiveLock = () => {
-    // Reads the current shared state (this also runs from a keyboard listener registered once).
-    const next = !apiService.getBroadcastState().liveLock;
+  const canToggleLiveLock = RbacService.canUseModule(currentUser, 'air') && RbacService.hasPermission(currentUser, 'rundown.lock_override');
+  const liveLockBusy = useRef(false);
+  const handleToggleLiveLock = async () => {
+    if (liveLockBusy.current || !canToggleLiveLock) return;
+    liveLockBusy.current = true;
     try {
-      apiService.setLiveLock(next);
-      setIsLiveLockActive(next);
+      const review = apiService.reviewLiveLock(currentUser.id);
+      const next = !review.locked;
+      if (!await confirmDialog({
+        title: next ? 'تفعيل قفل البث المشترك؟' : 'رفع قفل البث المشترك؟',
+        message: next
+          ? 'سيُمنع حذف البرامج والحلقات في جميع المحطات حتى رفع القفل. لا يبدأ هذا الإجراء البث.'
+          : 'سيتاح حذف البرامج والحلقات حسب الصلاحيات في جميع المحطات. لا يتوقف البث برفع القفل.',
+        confirmLabel: next ? 'تفعيل القفل' : 'رفع القفل',
+        cancelLabel: 'إلغاء', danger: !next, focusCancel: true,
+      })) return;
+      await apiService.setLiveLock(review);
       addToast(
         next
           ? {
@@ -193,6 +233,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       );
     } catch (err: any) {
       addToast({ type: 'error', title: 'قفل البث المباشر', message: err.message });
+    } finally {
+      liveLockBusy.current = false;
     }
   };
 
@@ -430,10 +472,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string): Promise<boolean | 'queued'> => {
+  const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string, decision?: import('./shared/newsApproval').NewsDecisionOptions): Promise<boolean | 'queued'> => {
     try {
       const session = authClient.getSession();
-      apiService.updateNewsStatus(newsId, toStatus, currentUser, comment, { scheduledDate });
+      apiService.updateNewsStatus(newsId, toStatus, currentUser, comment, { ...decision, scheduledDate });
       const outcome = await dataStore.awaitWrite('news', newsId);
       if (!session || session !== authClient.getSession()) return false;
       if (outcome.ok) {
@@ -518,9 +560,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
 
   /** Opens a notification/deep link path ("/tasks", "/episodes/<id>", "/wires/<id>", ...). */
-  const openLink = (nav: string) => {
+  const openLink = (nav: string, skipAirPrompt = false) => {
     const route = parsePath(nav);
     const { view, id } = route;
+    if (!skipAirPrompt && !permissionDirty.current && guardAirSwitch(view, () => openLinkRef.current(nav, true))) return;
     const sameNews = view === 'news' && id === selectedNewsItem?.id;
     if (!sameNews && recordEditor.current && !recordEditor.current.prepareSwitch()) {
       if (!sameScreenAddress(browserAddress(), routePathRef.current)) {
@@ -532,7 +575,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     const userSessionsTarget = view === 'users' && id === 'sessions' && RbacService.canViewUserSessions(currentUser);
     // Confirm before changing selected-record context, which can remount a page.
     if (permissionDirty.current && (view !== activeNavRef.current || userSessionsTarget)) {
-      confirmPermissionNavigation(() => openLinkRef.current(nav));
+      confirmPermissionNavigation(() => openLinkRef.current(nav, true), view === 'on-air');
       return;
     }
     if (activeNavRef.current === 'tasks' && view === 'tasks' && taskWorkspaceId && id !== taskWorkspaceId) {
@@ -576,7 +619,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     let canonicalize: number | undefined;
     if (!sameScreenAddress(deep, '/')) {
       replaceNextRoute.current = true;
-      openLinkRef.current(deep);
+      openLinkRef.current(deep, true);
       // A link to something gone or not allowed stays on the current screen: fix the address.
       canonicalize = window.setTimeout(() => {
         if (!replaceNextRoute.current) return;
@@ -664,7 +707,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       }
 
       // Live Lock Toggle (Ctrl+Alt+L)
-      if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'l')) {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && matchesShortcutKey(e, 'l')) {
         e.preventDefault();
         shortcuts.current.toggleLiveLock();
         return;
@@ -1303,7 +1346,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
       <BreakingNewsTicker key={workspaceScope || currentUser.id} account={currentUser}
         database={draftDatabase} items={breakingNewsItems} wires={wires} sources={sources}
-        hidden={isAssistantBlocked(activeNav) || activeNav === 'breaking' || isLiveLockActive}
+        hidden={isAssistantBlocked(activeNav) || activeNav === 'breaking'}
         onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)}
         readingDetail={activeNav === 'announcements' && !!focusId}
         onOpen={openLink} settingsOpen={tickerSettings} setSettingsOpen={setTickerSettings}
@@ -1843,6 +1886,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   key={activeBulletinId}
                   bulletinId={activeBulletinId}
                   focusStoryId={bulletinStoryId}
+                  onOpenAssistant={assistantAvailable && !isAssistantBlocked(activeNav)
+                    ? () => requestAssistant(crypto.randomUUID()) : undefined}
                   onClearFocusStory={() => {
                     if (!bulletinStoryId) return;
                     const bulletinPath = routeToPath({ nav: 'bulletins', bulletinId: activeBulletinId });
@@ -1855,10 +1900,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   currentUser={currentUser}
                   onBack={() => openBulletin(null)}
                   onOpenNews={(id) => handleEditNewsClick(id)}
-                  onOpenOnAir={(id) => {
-                    setOnAirShowId(id);
-                    setActiveNav('on-air');
-                  }}
+                  onOpenOnAir={(id) => openLink('/on-air/' + encodeURIComponent(id))}
                 />
               ) : (
                 <BulletinsView trashLink={!isClassic ? inlineTrash : undefined} currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); openBulletin(id); }} />
@@ -1870,10 +1912,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 selectedShowId={onAirShowId}
                 onSelectShow={setOnAirShowId}
-                onOpenStudioScreen={(id) => {
-                  setStudioEpisodeId(id);
-                  setActiveNav('studio-screen');
-                }}
+                onOpenStudioScreen={(id) => openLink('/studio-screen/' + encodeURIComponent(id))}
               />
             )}
 
@@ -2002,6 +2041,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         onClose={() => setIsKeyboardShortcutsOpen(false)}
         bindings={keyboard.bindings}
         canCreateNews={canUseNewsWorkspace}
+        canToggleLiveLock={canToggleLiveLock}
       />
 
       {/* Global Newsroom Intercom & Audio Production Drawer */}

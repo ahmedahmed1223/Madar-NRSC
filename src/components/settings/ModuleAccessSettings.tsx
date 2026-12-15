@@ -222,6 +222,7 @@ export function ModuleAccessSettings() {
               <div key={id} className="space-y-3 rounded-xl border border-slate-200 p-3">
                 <label htmlFor={`module-access-${id}`} className="block text-sm font-bold text-slate-900">{MODULE_LABELS[id]}</label>
                 {parent && <p className="text-xs text-slate-600">ميزة ضمن {MODULE_LABELS[parent]}</p>}
+                {id === 'air' && <p className="text-xs text-slate-600">يخفي التعطيل شاشة الهواء وأداة تغيير القفل عن النطاق المحدد. يبقى القفل المشترك ساريًا ولا يتوقف أي بث قائم.</p>}
                 <select
                   id={`module-access-${id}`}
                   value={rule.mode}

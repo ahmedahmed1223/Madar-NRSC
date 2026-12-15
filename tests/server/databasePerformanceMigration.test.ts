@@ -1,8 +1,35 @@
 import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createTestServer } from '../helpers';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
 import { initializePostgresSchema, POSTGRES_MIGRATIONS } from '../../src/server/postgres/schema';
+
+it('indexes pending actions by exact target and removes processed steps without deleting their history', async () => {
+  const { db, close } = await createTestServer();
+  try {
+    const raw = (db as any).db;
+    const index = db.engine === 'postgresql'
+      ? raw.query("SELECT to_regclass('idx_notification_action_link')::text AS name").rows[0]
+      : raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_notification_action_link'").get();
+    expect(index.name).toBe('idx_notification_action_link');
+    const url = '/bulletins/edition?story=';
+    for (let i = 0; i < 32; i++) {
+      const id = 'review-' + i;
+      db.writeRow('notifications', id, { id, actionKind: 'story-review', linkUrl: url + i, isRead: false }, i, null);
+    }
+    db.writeRow('notifications', 'historical', { id: 'historical', linkUrl: url + 1 }, 32, null);
+    db.writeRow('notifications', 'receipt', { id: 'receipt', actionKind: 'task-completed', linkUrl: url + 1 }, 33, null);
+    for (let i = 0; i < 32; i++) {
+      const rows = db.openActionNotices(url + i);
+      expect(rows.map(r => r.id)).toEqual(['review-' + i]);
+      const [row] = rows;
+      db.writeRow('notifications', row.id, { ...row.d, resolvedAt: '2026-12-15T18:10:00Z' }, row.p, null);
+      expect(db.openActionNotices(url + i)).toEqual([]);
+      expect(db.getRow('notifications', row.id)?.d.isRead).toBe(false);
+    }
+  } finally { close(); }
+});
 
 it('derives one deletion marker for trash, restores and tombstones without losing payloads', async () => {
   const server = await createTestServer();
@@ -52,6 +79,50 @@ it('reads only the requested rundown and audit target, in stable order', async (
 });
 
 
+it.skipIf(!process.env.POSTGRES_TEST_URL)('rolls back only the 8.3.0 notification index and retains writes and 7.11.0 migration history', () => {
+  const schema = 'madar_rollback_' + randomBytes(6).toString('hex');
+  const db = new PostgresDatabase(process.env.POSTGRES_TEST_URL!, { schema });
+  const rollback = readFileSync('scripts/rollback-notification-index.sql', 'utf8').replace(":'madar_schema'", "'" + schema + "'");
+  try {
+    initializePostgresSchema(db);
+    const index = () => db.query("SELECT to_regclass('idx_notification_action_link')::text AS name").rows[0].name;
+    const history = () => db.query('SELECT * FROM schema_migrations ORDER BY version').rows;
+    const before = history();
+    expect(before.map(row => row.version)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+    const write = (id: string) => db.query("INSERT INTO entities(collection,id,data,position,rev,created_at,updated_at) VALUES ('notifications',$1,$2,5,42,'2026-12-01','2026-12-02')",
+      [id, JSON.stringify({ id, actionKind: 'story-review', linkUrl: '/bulletins/edition?story=' + id })]);
+    const rows = () => db.query('SELECT * FROM entities ORDER BY id').rows;
+    write('before');
+    const original = rows();
+    expect(index()).toBe('idx_notification_action_link');
+    db.exec(rollback);
+    db.exec(rollback);
+    expect(index()).toBeNull();
+    expect(history()).toEqual(before);
+    expect(rows()).toEqual(original);
+    write('during');
+    const both = rows();
+    initializePostgresSchema(db);
+    initializePostgresSchema(db);
+    expect(index()).toBe('idx_notification_action_link');
+    expect(history()).toEqual(before);
+    expect(rows()).toEqual(both);
+    db.exec('DROP INDEX idx_notification_action_link; CREATE INDEX idx_notification_action_link ON entities (rev)');
+    expect(() => db.exec(rollback)).toThrow(/P8302/);
+    db.exec('ROLLBACK');
+    expect(index()).toBe('idx_notification_action_link');
+    db.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (16, 'future')");
+    expect(() => db.exec(rollback)).toThrow(/P8301/);
+    db.exec('ROLLBACK');
+    expect(history()).toHaveLength(16);
+    expect(rows()).toEqual(both);
+  } finally {
+    db.exec('ROLLBACK');
+    db.exec('DROP SCHEMA "' + schema + '" CASCADE');
+    db.close();
+  }
+});
+
 it.skipIf(!process.env.POSTGRES_TEST_URL)('adds rundown and activity indexes to an existing PostgreSQL schema without rewriting work', () => {
   const schema = 'madar_upgrade_' + randomBytes(6).toString('hex');
   const db = new PostgresDatabase(process.env.POSTGRES_TEST_URL!, { schema });
@@ -72,6 +143,7 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('adds rundown and activity indexes to 
     expect(db.query("SELECT to_regclass('idx_bulletin_story_context') AS existing").rows[0]).toEqual({ existing: null });
     initializePostgresSchema(db);
     expect(readExisting()).toEqual(before);
+    expect(db.query("SELECT to_regclass('idx_notification_action_link')::text AS name").rows[0]).toEqual({ name: 'idx_notification_action_link' });
     expect(db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('idx_bulletin_story_context', 'idx_audit_target_activity') ORDER BY indexname", [schema]).rows)
       .toEqual([{ indexname: 'idx_audit_target_activity' }, { indexname: 'idx_bulletin_story_context' }]);
   } finally {

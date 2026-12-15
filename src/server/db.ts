@@ -10,7 +10,7 @@ import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
-import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth } from './postgres/assignedTaskSearchCandidate';
+import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth, taskLauncherIdentityStatements } from './postgres/assignedTaskSearchCandidate';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
@@ -1032,7 +1032,8 @@ export class NewsroomDatabase {
     if (!this.readPool || !this.postgresUrl || !schema || this.maintenance.paused) return;
     // Keep the ordinary archive/report read pool available during search bursts.
     return this.indexedTaskPool ??= new PostgresReadPool(
-      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency, { reuseSql: true, batchSetup: true },
+      this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
+      { reuseSql: true, batchSetup: true, prepare: taskLauncherIdentityStatements },
     );
   }
 
@@ -1941,6 +1942,20 @@ export class NewsroomDatabase {
       .run(uploadId, target, state, remotePath ?? null, new Date().toISOString());
   }
 
+  /** Resolve only the current directory page, including records the viewer cannot open. */
+  managedCopyPaths(target: UploadCopyRow['target'], paths: string[]) {
+    const known = new Set<string>();
+    const column = target === 'dropbox' ? 'LOWER(remote_path)' : 'remote_path';
+    for (let i = 0; i < paths.length; i += 400) {
+      const slice = paths.slice(i, i + 400);
+      const rows = this.db.prepare(
+        `SELECT ${column} AS p FROM upload_copies WHERE target = ? AND ${column} IN (${slice.map(() => '?').join(',')})`,
+      ).all(target, ...slice) as { p: string }[];
+      for (const row of rows) known.add(row.p);
+    }
+    return known;
+  }
+
   copiesOf(uploadId: string): UploadCopyRow[] {
     return (this.db.prepare('SELECT * FROM upload_copies WHERE upload_id = ? ORDER BY target').all(uploadId) as any[]).map((r) => this.mapCopy(r));
   }
@@ -2036,6 +2051,21 @@ export class NewsroomDatabase {
     });
   }
 
+  shareChildren(prefix: string, limit: number) {
+    const offset = Array.from(prefix).length + 1;
+    const pattern = prefix.replace(/[\\%_]/g, c => '\\' + c) + '%';
+    const slash = this.engine === 'postgresql' ? 'strpos' : 'instr';
+    return this.db.prepare(`
+      WITH relatives AS (SELECT substr(path, ?) AS rel, size_bytes, modified_at FROM share_index
+        WHERE path LIKE ? ESCAPE '\\' AND substr(path, 1, ?) = ?),
+      children AS (SELECT CASE WHEN ${slash}(rel, '/') > 0 THEN substr(rel, 1, ${slash}(rel, '/') - 1)
+        ELSE rel END AS name, CASE WHEN ${slash}(rel, '/') > 0 THEN 1 ELSE 0 END AS dir,
+        size_bytes, modified_at FROM relatives)
+      SELECT name, dir, MAX(size_bytes) AS bytes, MAX(modified_at) AS modified
+      FROM children GROUP BY name, dir ORDER BY dir DESC, name LIMIT ?
+    `).all(offset, pattern, offset - 1, prefix, limit) as { name: string; dir: number; bytes: number; modified: string }[];
+  }
+
   searchShareIndex(query: string, limit = 50): ShareIndexRow[] {
     const words = query.trim().split(/\s+/).filter(Boolean).slice(0, 5);
     if (!words.length) return [];
@@ -2112,6 +2142,15 @@ export class NewsroomDatabase {
         : `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND EXISTS (SELECT 1 FROM json_each(data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = ?) LIMIT 20`)
       .all(uploadId) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
+  }
+
+  /** Restrict workflow settlement to the exact target, including the story query string. */
+  openActionNotices(link: string): EntityRow[] {
+    // SQLite otherwise favours the general collection index until ANALYZE has run.
+    const rows = this.db.prepare("SELECT * FROM entities INDEXED BY idx_notification_action_link WHERE collection = 'notifications' AND deleted = 0 " +
+      "AND json_extract(data, '$.actionKind') <> 'task-completed' AND json_extract(data, '$.resolvedAt') IS NULL " +
+      "AND json_extract(data, '$.linkUrl') = ?").all(link) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
   }
 
   chatEntryNotifications(links: string[]): EntityRow[] {

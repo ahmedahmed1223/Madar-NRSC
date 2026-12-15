@@ -4,7 +4,7 @@ import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Tra
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { canDeleteNotification, categoryName, requiresAssignmentReceipt, requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { NotificationKind } from './NotificationKind';
-import { groupNoticeTargets, type groupNotifications } from '../../shared/notificationInbox';
+import { groupNoticeTargets, type groupNotifications, workflowHistoryTitle } from '../../shared/notificationInbox';
 import type { AppNotification } from '../../types';
 import { parsePath } from '../../services/router';
 import { apiService } from '../../services/api';
@@ -64,22 +64,22 @@ export function NotificationInbox({
   const sectionId = onClose ? 'notification-inbox' : 'notification-history';
   const titleId = sectionId + '-title';
   const needsAttention = (notice: AppNotification) =>
-    !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice);
+    !notice.resolvedAt && !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice);
   const unacknowledged = inbox.groups.flatMap(group => group.items).filter(needsAttention).length;
   const visibleGroups = onlyUnacknowledged
     ? inbox.groups.map(group => ({ ...group, items: group.items.filter(needsAttention) })).filter(group => group.items.length)
     : inbox.groups;
   const snoozed = onlyUnacknowledged ? inbox.snoozed.filter(needsAttention) : inbox.snoozed;
   const visibleNotices = visibleGroups.flatMap(group => group.items);
-  const hasUnread = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && !requiresNotificationAcknowledgment(notice));
-  const hasUnacknowledged = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice));
+  const hasUnread = visibleNotices.some(notice => !notice.resolvedAt && !notice.isRead && notice.userId === userId && !requiresNotificationAcknowledgment(notice));
+  const hasUnacknowledged = visibleNotices.some(notice => !notice.resolvedAt && !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice));
   const canDelete = (notice: AppNotification) => canDeleteNotification(notice, userId) &&
     (!requiresNotificationAcknowledgment(notice) || !dataStore.hasPendingWrite('notifications', notice.id));
   const selectable = visibleNotices.filter(canDelete);
   const selectableSnoozed = snoozed.filter(canDelete);
   const selectedNotices = [...selectable, ...selectableSnoozed].filter(notice => selected.has(notice.id));
-  const selectedUnread = selectedNotices.filter(notice => !notice.isRead && !requiresNotificationAcknowledgment(notice));
-  const selectedToSnooze = selectedNotices.filter(notice => !notice.urgent && !inbox.snoozed.includes(notice));
+  const selectedUnread = selectedNotices.filter(notice => !notice.resolvedAt && !notice.isRead && !requiresNotificationAcknowledgment(notice));
+  const selectedToSnooze = selectedNotices.filter(notice => !notice.resolvedAt && !notice.urgent && !inbox.snoozed.includes(notice));
   const selectedToRestore = selectedNotices.filter(notice => inbox.snoozed.includes(notice));
   const selectedShown = selectable.filter(notice => selected.has(notice.id)).length;
 
@@ -99,7 +99,7 @@ export function NotificationInbox({
       if (!await confirmDialog({
         title: 'حذف الإشعارات',
         message: notices.length === 1
-          ? `حذف «${taskNoticeSnapshot(notices[0])?.title ?? notices[0].title}» من صندوق إشعاراتك؟`
+          ? `حذف «${taskNoticeSnapshot(notices[0])?.title ?? workflowHistoryTitle(notices[0])}» من صندوق إشعاراتك؟`
           : `حذف الإشعارات المحددة من صندوقك؟ العدد ${notices.length}.`,
         confirmLabel: 'حذف',
         danger: true,
@@ -162,11 +162,11 @@ export function NotificationInbox({
   };
 
   const selectionControl = (notice: AppNotification) => managing && canDelete(notice) && (
-    <SelectionCheckbox label={'تحديد الإشعار ' + (taskNoticeSnapshot(notice)?.title ?? notice.title)} disabled={working}
+    <SelectionCheckbox label={'تحديد الإشعار ' + (taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice))} disabled={working}
       checked={selected.has(notice.id)} onChange={checked => changeSelection([notice.id], checked)} />
   );
   const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
-    <button type="button" aria-label={`حذف الإشعار ${taskNoticeSnapshot(notice)?.title ?? notice.title}`} title="حذف الإشعار"
+    <button type="button" aria-label={`حذف الإشعار ${taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}`} title="حذف الإشعار"
       className="grid size-11 shrink-0 place-items-center rounded-md text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
       disabled={working} onClick={() => void deleteNotices([notice])}>
       <Trash2 className="size-4" aria-hidden="true" />
@@ -280,19 +280,19 @@ export function NotificationInbox({
           {visibleGroups.map(({ id, items }) => (
             <div key={id}>
               <h3 className={`px-4 py-2 text-xs font-bold ${id === 'urgent' ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>
-                {id === 'urgent' ? 'إشعارات عاجلة' : id === 'other' ? 'إشعارات أخرى' : categoryName(id)}
+                {id === 'urgent' ? 'إشعارات عاجلة' : id === 'resolved' ? 'تمت المعالجة' : id === 'other' ? 'إشعارات أخرى' : categoryName(id)}
               </h3>
               <ul className="divide-y divide-slate-100">
                 {groupNoticeTargets(items, pathFor).flatMap(entries => entries.map((notice, index) => {
                   const path = pathFor(notice);
-                  const markable = !notice.isRead && notice.userId === userId;
+                  const markable = !notice.resolvedAt && !notice.isRead && notice.userId === userId;
                   const needsAck = notice.userId === userId && requiresNotificationAcknowledgment(notice);
                   const noticeTitleId = `${sectionId}-title-${notice.id}`;
                   const privateTask = taskNoticeSnapshot(notice);
                   const taskId = privateTask && notice.userId === userId ? taskNoticeTarget(path) : null;
-                  const action = privateTask ? null : noticeAction(path, userId);
+                  const action = privateTask || notice.resolvedAt ? null : noticeAction(path, userId);
                   return (
-                    <li key={notice.id} className={`px-3 py-2 ${notice.isRead ? '' : 'bg-blue-50/40'}`}>
+                    <li key={notice.id} className={`px-3 py-2 ${notice.isRead || notice.resolvedAt ? '' : 'bg-blue-50/40'}`}>
                       {index === 0 && entries.length > 1 && <p className="pb-1 text-xs font-semibold text-slate-700">إشعارات عن المادة نفسها ({entries.length})</p>}
                       <div className="flex items-center gap-2">
                         {selectionControl(notice)}
@@ -300,11 +300,11 @@ export function NotificationInbox({
                           if (markable && !needsAck) onMarkRead(notice.id);
                           onNavigate(path);
                         }}>
-                          <span id={noticeTitleId} className="min-w-0 break-words">{notice.title}</span>
+                          <span id={noticeTitleId} className="min-w-0 break-words">{workflowHistoryTitle(notice)}</span>
                           <ChevronLeft className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        </button> : <span id={noticeTitleId} className={`min-w-0 break-words text-xs font-bold ${notice.urgent ? 'text-rose-800' : 'text-slate-800'}`}>{privateTask?.title ?? notice.title}</span>}
+                        </button> : <span id={noticeTitleId} className={`min-w-0 break-words text-xs font-bold ${notice.urgent ? 'text-rose-800' : 'text-slate-800'}`}>{privateTask?.title ?? workflowHistoryTitle(notice)}</span>}
                         <div className="ms-auto flex shrink-0 items-center gap-2">
-                          {!notice.isRead && <span className="size-2 rounded-full bg-blue-600"><span className="sr-only">غير مقروء</span></span>}
+                          {!notice.resolvedAt && !notice.isRead && <span className="size-2 rounded-full bg-blue-600"><span className="sr-only">غير مقروء</span></span>}
                           {deleteControl(notice)}
                         </div>
                       </div>
@@ -312,7 +312,7 @@ export function NotificationInbox({
                         <NotificationKind notice={notice} />
                         {needsAck && markable && <span className="text-xs font-semibold text-rose-800">يتطلب إقرار القراءة</span>}
                       </div>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{privateTask?.message ?? notice.message}</p>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{privateTask?.message ?? (notice.resolvedAt ? notice.message.replace('، بانتظارك الآن', '') : notice.message)}</p>
                       {taskId && path && <TaskNotificationPeek key={taskId} taskId={taskId} userId={userId} onOpen={() => onNavigate(path)} />}
                       {action && <p className="mt-1 break-words text-xs font-semibold text-blue-700">
                         يتطلب إجراءً{action.owner ? ` · ${action.owner}` : ''}
@@ -329,7 +329,7 @@ export function NotificationInbox({
                             list.current?.focus({ preventScroll: true });
                             onMarkRead(notice.id);
                           }}>{needsAck ? 'إقرار القراءة' : 'تحديد كمقروء'}</button>}
-                          {!notice.urgent && onSnooze && <button type="button" aria-describedby={noticeTitleId} className={actionClass} onClick={() => snooze(notice.id, true)}>
+                          {!notice.resolvedAt && !notice.urgent && onSnooze && <button type="button" aria-describedby={noticeTitleId} className={actionClass} onClick={() => snooze(notice.id, true)}>
                             <Clock className="w-3 h-3" aria-hidden="true" /> تأجيل لساعة
                           </button>}
                         </div>
@@ -347,11 +347,11 @@ export function NotificationInbox({
                 <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">
                   {selectionControl(notice)}
                   <span className="min-w-0 flex-1 break-words">
-                    <span className="mb-1 block font-semibold">{taskNoticeSnapshot(notice)?.title ?? notice.title}</span>
+                    <span className="mb-1 block font-semibold">{taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}</span>
                     <NotificationKind notice={notice} />
                   </span>
                   {deleteControl(notice)}
-                  <button type="button" aria-label={`إلغاء التأجيل: ${taskNoticeSnapshot(notice)?.title ?? notice.title}`} className={`${actionClass} shrink-0`} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>
+                  <button type="button" aria-label={`إلغاء التأجيل: ${taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}`} className={`${actionClass} shrink-0`} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>
                 </li>
               ))}
             </ul>

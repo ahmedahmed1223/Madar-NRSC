@@ -1,13 +1,22 @@
 import { useState } from 'react';
+import { newsApprovalLabels } from '../../shared/newsApproval';
 import { RotateCcw, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
+import { RbacService } from '../../services/rbacService';
 import { stationPlacementLabel, type Station } from '../../shared/stations';
-import type { StationEditorialDefaults } from '../../types';
+import type { StationEditorialDefaults, User } from '../../types';
 import { GENERAL_INPUT } from './SettingsNav';
-import { editorialKeys, editorialLabels, priorityLabels, type EditorialKey, type Overrides } from './editorialScope';
+import { deskDutyLabels, editorialKeys, editorialLabels, priorityLabels, type EditorialKey, type Overrides } from './editorialScope';
 
 const filters = { all: 'الكل', inherited: 'موروث', custom: 'مخصّص', edited: 'معدّل' } as const;
 const descriptions: Record<EditorialKey, string> = {
+  newsApprovalPolicy: 'اختر إن كان الاعتماد يتطلّب تدقيق النص، وإن كان القرار النهائي لموظف آخر. تعديل النص أو المصدر أو الوسائط يتطلب تدقيقًا جديدًا.',
+  urgentApprovalException: 'يسمح للمخوّل بالاعتماد بتجاوز التدقيق لأولوية عاجلة أو حرجة فقط بعد تسجيل السبب. لا يغيّر شروط النشر.',
+  deskDutyPolicy: 'عند وجود جدول يقتصر التنبيه على المناوبين الآن. اختر «المناوبون فقط» لمنع الإرسال عند غياب الجدول.',
+  deskBackupId: 'يصل التصعيد إلى البديل المخوّل بالعاجل إذا لم يؤكد أحد الاستلام.',
+  deskChiefId: 'يصل التصعيد إلى رئيس التحرير المخوّل بالاعتماد إذا استمر الانتظار. لا يتكرر التنبيه للمستلم نفسه.',
+  deskBackupMinutes: 'من لحظة تسجيل العاجل على الخادم. اترك البديل دون اختيار لإيقاف هذه المرحلة.',
+  deskChiefMinutes: 'من لحظة تسجيل العاجل على الخادم. اترك الرئيس دون اختيار لإيقاف هذه المرحلة.',
   defaultNewsPriority: 'القيمة الأولية عند إنشاء خبر.',
   defaultSegmentDurationSeconds: 'المدة المقترحة للفقرة الجديدة.',
   breakingDurationHours: 'مدة بقاء الخبر عاجلًا عند تشغيله.',
@@ -15,6 +24,10 @@ const descriptions: Record<EditorialKey, string> = {
   editorAssistantEnabled: 'يبقى استخدامه اختياريًا وضمن صلاحيات الموظف وسياسة المؤسسة.',
 };
 const ids: Record<EditorialKey, string> = {
+  newsApprovalPolicy: 'station-approval-policy',
+  urgentApprovalException: 'station-urgent-exception',
+  deskDutyPolicy: 'desk-duty-policy', deskBackupId: 'desk-backup-user', deskChiefId: 'desk-chief-user',
+  deskBackupMinutes: 'desk-backup-minutes', deskChiefMinutes: 'desk-chief-minutes',
   defaultNewsPriority: 'station-priority-select', defaultSegmentDurationSeconds: 'station-duration-input',
   editorAssistantEnabled: 'station-assistant-checkbox', breakingDurationHours: 'station-breaking-input',
   fieldBreakingLineLimit: 'station-field-line-limit',
@@ -22,6 +35,7 @@ const ids: Record<EditorialKey, string> = {
 
 interface Props {
   stations: Station[];
+  members: User[];
   defaults: Required<StationEditorialDefaults>;
   baseline: Required<StationEditorialDefaults>;
   overrides: Overrides;
@@ -29,7 +43,7 @@ interface Props {
   onChange: <K extends EditorialKey>(id: string, key: K, value: StationEditorialDefaults[K]) => void;
 }
 
-export function EditorialDefaultsPanel({ stations, defaults, baseline, overrides, previous, onChange }: Props) {
+export function EditorialDefaultsPanel({ stations, members, defaults, baseline, overrides, previous, onChange }: Props) {
   const [scope, setScope] = useState('');
   const [filter, setFilter] = useState<keyof typeof filters>('all');
   const [query, setQuery] = useState('');
@@ -41,7 +55,29 @@ export function EditorialDefaultsPanel({ stations, defaults, baseline, overrides
   const control = (key: EditorialKey) => {
     const id = ids[key];
     const described = id + '-description';
-    if (key === 'editorAssistantEnabled') return <input id={id} type="checkbox" className="size-5 cursor-pointer accent-blue-700"
+    if (key === 'deskDutyPolicy') return <select id={id} aria-describedby={described} value={values[key]}
+      className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as keyof typeof deskDutyLabels)}>
+      {Object.entries(deskDutyLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>;
+    if (key === 'deskBackupId' || key === 'deskChiefId') {
+      const users = members.filter(user => user.isActive !== false && !user.deletedAt &&
+        (!scope || user.stationId === scope) && RbacService.hasPermission(user, 'news.view') &&
+        RbacService.hasPermission(user, key === 'deskChiefId' ? 'news.approve' : 'news.breaking_push'));
+      return <select id={id} aria-describedby={described} value={values[key]}
+        className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value)}>
+        <option value="">بلا تصعيد</option>
+        {values[key] && !users.some(user => user.id === values[key]) && <option disabled value={values[key]}>غير متاح لهذه المحطة</option>}
+        {users.map(user => <option key={user.id} value={user.id}>{user.fullName} · {stations.find(s => s.id === user.stationId)?.name ?? 'بلا محطة'}</option>)}
+      </select>;
+    }
+    if (key === 'deskBackupMinutes' || key === 'deskChiefMinutes') return <input id={id} aria-describedby={described}
+      type="number" min={1} max={120} required step={1} inputMode="numeric" value={values[key] || ''}
+      onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;
+    if (key === 'newsApprovalPolicy') return <select id={id} aria-describedby={described} value={values[key]}
+      className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as typeof values.newsApprovalPolicy)}>
+      {Object.entries(newsApprovalLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>;
+    if (key === 'editorAssistantEnabled' || key === 'urgentApprovalException') return <input id={id} type="checkbox" className="size-5 cursor-pointer accent-blue-700"
       aria-describedby={described} checked={values[key]} onChange={event => onChange(scope, key, event.target.checked)} />;
     if (key === 'defaultNewsPriority') return <select id={id} aria-describedby={described} value={values[key]}
       className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as typeof values.defaultNewsPriority)}>

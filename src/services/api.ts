@@ -55,7 +55,7 @@ import type { Bulletin, BulletinFormat, BulletinStory } from '../shared/bulletin
 import { CommentTarget, commentError, TeamComment } from '../shared/comments';
 import { canDeleteNotification, defaultPrefs, NotificationPrefs, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
 import type { Booking, DiaryEntry, Resource } from '../shared/planning';
-import { COLLECTIONS, BroadcastState, ChatMessage, EditLock, EditLockTarget, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
+import { COLLECTIONS, SINGLETON_ID, BroadcastState, ChatMessage, EditLock, EditLockTarget, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
 import { RbacService } from './rbacService';
 export { formatSecondsToTime, parseTimeToSeconds, recalculateRundown } from '../shared/rundown';
 import { selfHealingService } from './selfHealingService';
@@ -250,7 +250,7 @@ export class ApiService {
   static getNews(): NewsItem[] { return newsApi.getNews(); }
   static getNewsById(id: string): NewsItem | undefined { return newsApi.getNewsById(id); }
   static saveNews(newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }, user?: User): NewsItem { return newsApi.saveNews(newsData, user); }
-  static updateNewsStatus(newsId: string, toStatus: NewsStatus, userOrComment?: User | string, optionalComment?: string, opts: { scheduledDate?: string } = {}): NewsItem {
+  static updateNewsStatus(newsId: string, toStatus: NewsStatus, userOrComment?: User | string, optionalComment?: string, opts: import('../shared/newsApproval').NewsDecisionOptions = {}): NewsItem {
     return newsApi.updateNewsStatus(newsId, toStatus, userOrComment, optionalComment, opts);
   }
   static deleteNews(newsId: string, user?: User): Promise<void> { return newsApi.deleteNews(newsId, user); }
@@ -506,13 +506,14 @@ export class ApiService {
   static setReviewThreadResolved(id: string, resolved: boolean): void {
     setStored(COLLECTIONS.reviewThreads.storageKey, getStored<ReviewThread[]>(COLLECTIONS.reviewThreads.storageKey, []).map(t => t.id === id ? { ...t, resolved } : t));
   }
-  static addComment(target: CommentTarget, text: string, mentions: string[], threadId?: string, id = newId('cmt')): TeamComment {
+  static addComment(target: CommentTarget, text: string, mentions: string[], threadId?: string, id = newId('cmt'), fieldUpdate?: TeamComment['fieldUpdate']): TeamComment {
     const existing = getStored<TeamComment[]>(COLLECTIONS.comments.storageKey, []).find(c => c.id === id);
     if (existing) return existing;
     const me = this.getCurrentUser();
     const comment: TeamComment = {
       id,
         ...(threadId ? { threadId } : {}),
+      ...(fieldUpdate ? { fieldUpdate } : {}),
       target,
       text: text.trim(),
       mentions: [...new Set(mentions.filter((id) => id !== me.id))],
@@ -864,18 +865,46 @@ export class ApiService {
     return getSnapshot<BroadcastState>(COLLECTIONS.broadcastState.storageKey, { liveLock: false });
   }
 
-  /** On-air lock shared by all workstations; the server blocks deleting programs/episodes while set. */
-  static setLiveLock(locked: boolean): BroadcastState {
+  static reviewLiveLock(userId: string) {
     const user = this.getCurrentUser();
-    if (!RbacService.hasPermission(user, 'rundown.lock_override')) {
+    if (user.id !== userId || !RbacService.hasPermission(user, 'rundown.lock_override') || !RbacService.canUseModule(user, 'air')) {
       throw new Error('صلاحياتك لا تسمح بتغيير قفل البث المباشر');
     }
+    const target = { collection: 'broadcastState' as const, id: SINGLETON_ID };
+    const record = dataStore.synchronizedVersions(userId, [target], target);
+    const scope = dataStore.workspaceEntryScope(userId);
+    if (!record || !scope) throw new Error('يتطلب تغيير القفل اتصالًا بالخادم وحالة متزامنة. حدّث الصفحة ثم أعد المحاولة.');
+    return { userId, dbId: record.dbId, scope, version: record.versions[0], locked: this.getBroadcastState().liveLock };
+  }
+
+  /** Send once against exactly the reviewed state. Never queue or replay a lock change offline. */
+  static async setLiveLock(review: ReturnType<typeof ApiService.reviewLiveLock>): Promise<void> {
+    const { userId, dbId, scope, version } = review;
+    const current = this.reviewLiveLock(userId);
+    const stale = 'تغيّر قفل البث أثناء التأكيد. راجع حالته الحالية قبل المحاولة من جديد.';
+    if (current.scope !== scope || current.version !== version || review.locked !== current.locked) throw new Error(stale);
+    const user = this.getCurrentUser();
+    const locked = !review.locked;
     const next: BroadcastState = locked
       ? { liveLock: true, lockedById: user.id, lockedByName: user.fullName, lockedAt: new Date().toISOString() }
       : { liveLock: false };
-    setStored(COLLECTIONS.broadcastState.storageKey, next);
-    // Audited by the server once the change is accepted (BROADCAST_LOCK / BROADCAST_UNLOCK).
-    return next;
+    const unconfirmed = 'لم يؤكد الخادم تغيير القفل. تحقّق من الحالة قبل إعادة المحاولة.';
+    try {
+      const reply = await apiFetch<{ dbId: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+        method: 'POST', signal: AbortSignal.timeout(10_000), cache: 'no-store',
+        json: { syncScope: { userId, dbId }, ops: [{ c: 'broadcastState', id: SINGLETON_ID, op: 'upsert', d: next, baseV: version }] },
+      }).catch(() => { throw new Error(unconfirmed); });
+      if (dataStore.workspaceEntryScope(userId) !== scope || reply?.dbId !== dbId || reply.results?.length !== 1) throw new Error(unconfirmed);
+      const result = reply.results[0];
+      if (result.ok === false) throw new Error(result.code === 'CONFLICT' ? stale : result.message || unconfirmed);
+      const row = result.row;
+      if (row?.c !== 'broadcastState' || row.id !== SINGLETON_ID || row.deleted || row.v !== version + 1 || row.d?.liveLock !== locked) throw new Error(unconfirmed);
+      dataStore.mergeSearchRows([row]);
+      if (dataStore.confirmedRow('broadcastState', SINGLETON_ID)?.v !== row.v) throw new Error(stale);
+    } catch (error) {
+      if (dataStore.workspaceEntryScope(userId) === scope) void dataStore.pull();
+      throw error;
+    }
   }
 
   // --- INTERNAL CHAT ---
@@ -922,7 +951,7 @@ export class ApiService {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
     const target = all.find((n) => n.id === id && n.userId === me);
-    if (!target || target.isRead) return;
+    if (!target || target.resolvedAt || target.isRead) return;
     target.isRead = true;
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
   }
@@ -937,7 +966,7 @@ export class ApiService {
   static markNotificationsReadFor(target: string | ((notice: AppNotification) => boolean)): void {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
-    const mine = all.filter((n) => n.userId === me && !n.isRead && (typeof target === 'string' ? n.linkUrl === target : target(n)) && !requiresNotificationAcknowledgment(n));
+    const mine = all.filter((n) => n.userId === me && !n.resolvedAt && !n.isRead && (typeof target === 'string' ? n.linkUrl === target : target(n)) && !requiresNotificationAcknowledgment(n));
     if (!mine.length) return;
     mine.forEach((n) => (n.isRead = true));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
@@ -948,7 +977,7 @@ export class ApiService {
     const all = this.getNotifications();
     const requested = new Set(ids);
     const matches = all.filter(notice => requested.has(notice.id) && notice.userId === userId &&
-      notice.userId !== 'all' && !notice.isRead && !requiresNotificationAcknowledgment(notice));
+      notice.userId !== 'all' && !notice.resolvedAt && !notice.isRead && !requiresNotificationAcknowledgment(notice));
     if (!matches.length) return [];
     const matchingIds = new Set(matches.map(notice => notice.id));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all.map(notice => matchingIds.has(notice.id) ? { ...notice, isRead: true } : notice));
@@ -973,7 +1002,7 @@ export class ApiService {
     const all = this.getNotifications();
     const me = this.getCurrentUser().id;
     all.forEach((n) => {
-      if (n.userId === me && !requiresNotificationAcknowledgment(n)) n.isRead = true;
+      if (n.userId === me && !n.resolvedAt && !requiresNotificationAcknowledgment(n)) n.isRead = true;
     });
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
   }

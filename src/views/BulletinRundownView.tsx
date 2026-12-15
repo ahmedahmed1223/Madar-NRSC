@@ -1,4 +1,5 @@
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
+import { RowHighlightToggle, useRowHighlight } from '../components/common/RowHighlightToggle';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { useEditLock } from '../hooks/useNewsEditLock';
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
@@ -14,7 +15,7 @@ import { WorkspaceAssistant } from '../components/workspace/WorkspaceAssistant';
 import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { AssignmentForm } from '../components/bulletins/AssignmentForm';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
-import { totalVideoSeconds, videoLines, videosOf } from '../shared/newsVideos';
+import { PULLABLE_NEWS, pullNewsIntoBulletin } from '../services/newsRundown';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { BulletinApprovalBreakdown } from '../components/bulletins/BulletinApprovalBreakdown';
@@ -50,18 +51,19 @@ import {
   Type,
   Copy,
 } from 'lucide-react';
-import type { NewsItem, RundownSegment, User } from '../types';
+import type { RundownSegment, User } from '../types';
 import { apiService } from '../services/api';
 import { saveConfirmedBulletinFormat } from '../services/bulletinFormatSave';
 import { newId } from '../shared/ids';
 import { navigateTo } from '../services/uiEvents';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
+import { editorialDefaults } from '../shared/editorialDefaults';
 import { useLiveData } from '../hooks/useLiveData';
 import { Modal } from '../components/common/Modal';
 import { FormPage } from '../components/common/FormPage';
 import { TeleprompterModal } from '../components/rundown/TeleprompterModal';
-import { StoryEditor, anchorCopyFromNews } from '../components/bulletins/StoryEditor';
+import { StoryEditor } from '../components/bulletins/StoryEditor';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { DropEvent, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
 import { notify } from '../services/notify';
@@ -101,6 +103,7 @@ import {
 interface Props {
   bulletinId: string;
   focusStoryId?: string | null;
+  onOpenAssistant?: () => void;
   onClearFocusStory?: () => void;
   currentUser: User;
   onBack: () => void;
@@ -116,15 +119,48 @@ const STATUS_TONE: Record<string, string> = {
   APPROVED: 'bg-emerald-100 text-emerald-800',
 };
 
-const PULLABLE = ['APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNDER_REVIEW'];
+const SHORT_DESKTOP = '(min-width: 64rem) and (max-height: 51rem)';
 const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED: 'مجدول', PUBLISHED: 'منشور', UNDER_REVIEW: 'قيد المراجعة' };
 
-export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFocusStory, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
+// Reloading a URL or following a notification bypasses the bulletin list's context fetch.
+// Never calculate timing, approvals or a missing story from a partial bootstrap page.
+export const BulletinRundownView: React.FC<Props> = props => {
+  const { bulletinId, onBack } = props;
   useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings', 'roles', 'users'], 1000);
+  const complete = dataStore.collectionContextComplete('bulletins', bulletinId);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (complete) { setFailed(false); return; }
+    if (failed) return;
+    let active = true;
+    void dataStore.loadCollectionContext('bulletins', bulletinId).then(() => {
+      if (active && !dataStore.collectionContextComplete('bulletins', bulletinId)) setFailed(true);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [bulletinId, complete, failed]);
+  if (complete) return <BulletinRundown {...props} />;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+      <span role="status">{failed ? 'تعذّر تحميل النشرة كاملة. تحقّق من الاتصال وصلاحية الوصول.' : 'جارٍ تحميل فقرات النشرة…'}</span>
+      {failed && <button type="button" onClick={() => setFailed(false)} className="min-h-11 font-bold text-blue-700">إعادة المحاولة</button>}
+      <button type="button" onClick={onBack} className="min-h-11 font-bold text-blue-700">العودة للنشرات</button>
+    </div>
+  );
+};
+
+const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFocusStory, onOpenAssistant, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
   const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [highlightApproved, setHighlightApproved] = useRowHighlight(currentUser.id, 'bulletins');
+  const [compact, setCompact] = useState(() => window.matchMedia(SHORT_DESKTOP).matches);
+  useEffect(() => {
+    const query = window.matchMedia(SHORT_DESKTOP);
+    const resize = () => setCompact(query.matches);
+    query.addEventListener('change', resize);
+    return () => query.removeEventListener('change', resize);
+  }, []);
   const [detailedTiming, setDetailedTiming] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const actionStory = all.find(story => story.id === actionId);
@@ -147,6 +183,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     if (!focusStoryId) openedFocusStory.current = null;
     if (!focusedStory || openedFocusStory.current === focusedStory.id) return;
     openedFocusStory.current = focusedStory.id;
+    setEditorFocus(undefined);
+    setInsertBeforeStory(undefined);
     setEditing(focusedStory);
   }, [focusStoryId, focusedStory]);
   useEffect(() => {
@@ -244,8 +282,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   const actor = { id: currentUser.id, canApprove: can('bulletins.approve'), canEdit: can('bulletins.edit'), role: currentUser.role };
   const approver = isApprover(bulletin, actor);
   const canEdit = actor.canEdit || approver;
+  const storyAssistant = canEdit && RbacService.canUseModule(currentUser, 'editorialAi') &&
+    editorialDefaults(settings, currentUser.stationId).editorAssistantEnabled;
   const canManage = can('bulletins.manage') || (!!bulletin?.editorId && bulletin.editorId === currentUser.id);
-  const canRunAir = canControlOnAir(currentUser, can);
+  const canRunAir = canControlOnAir(currentUser, can) && RbacService.canOpenScreen(currentUser, 'on-air');
 
   const paces = usePresenterPaces();
   const paceFor = (story: BulletinStory) => paces.get(presenterKey(bulletin ? storyPresenter(bulletin, story) : story.anchorName));
@@ -296,7 +336,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   );
   const air = all.filter((s) => !s.floated && !s.killed);
   const readinessIssues = evaluateBulletinReadiness(bulletin, all, apiService.getNews(), apiService.getMedia(), new Date());
-  const canExportAir = air.length > 0 && !readinessIssues.some(issue => issue.severity === 'blocker');
+  const blockedStories = new Set(readinessIssues.filter(issue => issue.severity === 'blocker').map(issue => issue.storyId));
+  const canExportAir = air.length > 0 && !blockedStories.size;
   const approvedCount = air.filter((s) => s.status === 'APPROVED').length;
   const readyCount = air.filter((s) => s.status === 'READY').length;
   const myApprovals = air.filter((s) => s.status === 'READY' && isApprover(bulletin, actor, s)).length;
@@ -390,7 +431,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   // --- Pull from sources -------------------------------------------------------
   const news = apiService
     .getNews()
-    .filter((n) => PULLABLE.includes(n.status) && !(n as any).deletedAt)
+    .filter((n) => PULLABLE_NEWS.includes(n.status) && !(n as any).deletedAt)
     .filter((n) => matchesQuery(query, n.title, n.shortTitle, n.summary, n.keywords || []))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const wires = apiService
@@ -418,34 +459,6 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   }
   const inBulletin = new Set(all.filter(s => !s.killed).map(s => s.newsId).filter(Boolean));
 
-  const pullNews = (n: NewsItem) => {
-    const media = apiService.getMedia();
-    const clips = videosOf(n);
-    // The story's own clips (in order) come first; otherwise a video attached to it.
-    const firstLibrary = clips.find((v) => v.kind === 'library' && v.mediaId);
-    const attached = (n.mediaIds || []).map((id) => media.find((m) => m.id === id)).find((m) => m?.mediaType === 'VIDEO');
-    const video = firstLibrary ? media.find((m) => m.id === firstLibrary.mediaId) : attached;
-    const clipTotal = totalVideoSeconds(clips);
-    const notes = clips.length
-      ? `مقاطع الفيديو بالترتيب:\n${videoLines(clips, (id) => {
-          const m: any = media.find((x) => x.id === id);
-          return m ? m.title || m.fileName : undefined;
-        }).join('\n')}`.slice(0, 1900)
-      : undefined;
-    return apiService.saveBulletinStory({
-      bulletinId: bulletin.id,
-      slug: n.shortTitle || n.title,
-      type: video || clips.length ? 'VO' : 'READER',
-      script: anchorCopyFromNews(n as any),
-      newsId: n.id,
-      newsUpdatedAt: n.updatedAt,
-      newsSourceSnapshot: anchorCopyFromNews(n),
-      clipMediaId: video?.id,
-      clipSeconds: clipTotal || (video?.durationSeconds ? Math.round(video.durationSeconds) : undefined),
-      directorNotes: notes,
-      status: 'DRAFT',
-    });
-  };
 
   /** Adds the picked items; with `approve`, an approver signs the new stories off at once (news already approved upstream). */
   const addPicked = async (approve = false) => {
@@ -465,7 +478,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
             }
             const newsItem = apiService.getNews().find(item => item.id === id);
             if (!newsItem) throw new Error('الخبر المصدر لم يعد متاحًا.');
-            storyId = pullNews(newsItem).id;
+            storyId = pullNewsIntoBulletin(newsItem, bulletin.id).id;
           }
           else if (source === 'WIRES') {
             const w = apiService.getWires().find(x => x.id === id)!;
@@ -556,10 +569,16 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   const delta = timingDelta(timing.overUnder, RUNDOWN_TOLERANCE_SECONDS);
 
   return (
-    <div className="space-y-3 lg:space-y-2" data-testid="bulletin-rundown">
+    <div className="space-y-1.5" data-testid="bulletin-rundown">
+      {focusStoryId && !focusedStory && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 text-sm text-amber-900">
+          القصة المطلوبة لم تعد متاحة لك في هذه النشرة.
+          <button type="button" onClick={onClearFocusStory} className="min-h-11 font-bold underline">عرض النشرة</button>
+        </div>
+      )}
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 lg:p-3 lg:space-y-2">
-        <div className="flex flex-wrap items-start gap-3 lg:items-center">
+      <div className="bg-white border border-slate-200 rounded-2xl px-2 py-1 space-y-1 sm:px-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <div className="flex items-start gap-3 min-w-0 basis-full lg:flex-1 [overflow-wrap:anywhere]">
             <button type="button" onClick={onBack} aria-label="العودة للنشرات" className="min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-xl">
               <ArrowRight className="w-5 h-5" />
@@ -579,15 +598,28 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           </div>
           <button type="button" onClick={openReadiness} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue-700 hover:underline">
             <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
-            <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
+            <span className="sr-only sm:not-sr-only text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
           </button>
+          <RowHighlightToggle label="تمييز المعتمد" enabled={highlightApproved} onChange={setHighlightApproved} />
+          {onOpenAssistant && (
+            <button type="button" onClick={onOpenAssistant} data-rundown-assistant=""
+              aria-label="فتح مساعد مدار للنشرة" title="فتح مساعد مدار للنشرة"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-100">
+              <Sparkles aria-hidden className="size-4" /> مساعد النشرة <bdi>AI</bdi>
+            </button>
+          )}
           <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-links rundown-tools"
             onClick={() => setToolsOpen(!toolsOpen)}
             className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
             <SlidersHorizontal className="size-4" aria-hidden /> أدوات النشرة والبحث
             {filtersActive && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
           </button>
-          <div id="rundown-links" className={`w-full lg:w-56 lg:has-[[aria-expanded=true]]:w-full ${toolsOpen ? '' : 'hidden lg:block'}`}>
+          <button type="button" aria-expanded={!compact} aria-controls="rundown-links rundown-actions"
+            onClick={() => setCompact(value => !value)}
+            className="hidden min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50 lg:inline-flex">
+            <SlidersHorizontal className="size-4" aria-hidden /> {compact ? 'أدوات النشرة' : 'طيّ الأدوات'}
+          </button>
+          <div id="rundown-links" className={`w-full lg:w-56 lg:has-[[aria-expanded=true]]:w-full ${toolsOpen ? '' : 'hidden'} ${compact ? 'lg:hidden' : 'lg:block'}`}>
             <WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} />
           </div>
         </div>
@@ -596,8 +628,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
             if (path === `/bulletins/${encodeURIComponent(bulletin.id)}#bulletin-readiness`) openReadiness();
             else navigateTo.emit(path);
           }} />
-        <div id="rundown-tools" className={`space-y-3 lg:space-y-2 ${toolsOpen ? '' : 'hidden lg:block'}`}>
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div id="rundown-tools" className={`space-y-3 lg:space-y-1 ${toolsOpen ? '' : 'hidden lg:block'}`}>
+          <div id="rundown-actions" className={`flex flex-wrap items-center gap-1.5 ${compact ? 'lg:hidden' : ''}`}>
             {canManage && onAir?.status !== 'LIVE' && (
               <button
                 type="button"
@@ -645,7 +677,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           إظهار أعمدة القراءة واللقطة والتوقيت العكسي
         </label>
         {/* Timing strip */}
-        <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 lg:gap-y-1 bg-white border border-slate-200/90 text-slate-900 rounded-2xl p-3.5 lg:py-2 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
+        <div className="grid grid-cols-3 lg:grid-cols-6 gap-x-2 gap-y-1 bg-white border border-slate-200/90 text-slate-900 rounded-2xl px-2 py-1 shadow-2xs font-mono text-center" aria-label="توقيت النشرة">
           {[
             { label: 'البداية', value: clockOf(timing.start) },
             { label: 'النهاية المحددة', value: clockOf(timing.hardOut) },
@@ -654,15 +686,15 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
             { label: delta.state === 'ON_TIME' ? 'في الوقت' : `${delta.verdict} عن المخطط`, value: delta.amount || '—', rtl: true, tone: delta.state === 'ON_TIME' ? 'text-emerald-700' : delta.state === 'OVER' ? 'text-rose-600' : 'text-amber-700' },
             { label: 'حتى الهواء', value: toAir === null ? '—' : toAir > 0 ? clockOf(toAir) : onAir?.status === 'LIVE' ? 'على الهواء' : '—', tone: toAir !== null && toAir > 0 && toAir < 900 ? 'text-amber-700' : '' },
           ].map((c) => (
-            <div key={c.label}>
+            <div key={c.label} className={compact ? 'lg:flex lg:flex-wrap lg:items-center lg:justify-center lg:gap-x-2' : ''}>
               <div className="text-2xs text-slate-500 font-sans">{c.label}</div>
-              <div className={`text-sm sm:text-lg font-bold ${c.rtl ? 'font-sans' : ''} ${c.tone || ''}`} dir={c.rtl ? 'rtl' : 'ltr'}>
+              <div className={`text-sm sm:text-lg font-bold ${compact ? 'lg:text-base' : ''} ${c.rtl ? 'font-sans' : ''} ${c.tone || ''}`} dir={c.rtl ? 'rtl' : 'ltr'}>
                 {c.value}
               </div>
             </div>
           ))}
           {timing.planned > 0 && (
-            <div className="col-span-full mt-1 pt-2 lg:mt-0 lg:pt-1 border-t border-slate-100 flex items-center gap-3 font-sans">
+            <div className="col-span-full border-t border-slate-100 flex items-center gap-3 font-sans">
               <div className="flex-1 h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
                 <div
                   className={`h-full rounded-full transition-all ${delta.state === 'ON_TIME' ? 'bg-emerald-500' : delta.state === 'OVER' ? 'bg-rose-500' : 'bg-blue-600'}`}
@@ -680,7 +712,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           <span className="font-bold text-slate-700">{countLabel(air.length, { ...AR.story, zero: 'لا قصص' })} في ترتيب البث</span>
           <span className="text-emerald-700 font-bold">{approvedCount} معتمدة</span>
           {readyCount > 0 && <span className="text-amber-700 font-bold">{readyCount} بانتظار الاعتماد{myApprovals > 0 ? ` (${myApprovals} بانتظارك)` : ''}</span>}
-          <span className="text-slate-500">مسار الاعتماد: {approvalStepsOf(bulletin).map((st) => approvalStepName(st, bulletin)).join(' ← ')}</span>
+          <span className={compact ? 'text-slate-500 lg:hidden' : 'text-slate-500'}>مسار الاعتماد: {approvalStepsOf(bulletin).map((st) => approvalStepName(st, bulletin)).join(' ← ')}</span>
           {air.length - approvedCount - readyCount > 0 && <span className="text-slate-500">{countLabel(air.length - approvedCount - readyCount, { one: 'مسودة واحدة', two: 'مسودتان', few: 'مسودات', many: 'مسودة' })}</span>}
           <input
             type="search"
@@ -738,7 +770,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       </div>
 
 
-      {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2 sm:w-auto sm:border-0 sm:pt-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+      {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex flex-wrap items-center gap-1.5">
             <button type="button" disabled={batchApproval.busy || !selectedStories.length}
               onClick={() => void batchApproval.approve(selectedStories, bulletin, actor, lockOf, 'selected')}
               className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50 sm:min-h-8">
@@ -752,13 +785,6 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               onClick={() => batchApproval.select(selectedStories.map(story => story.id), false)}
               className="min-h-11 px-2 text-xs font-semibold text-slate-600 underline sm:min-h-8">إلغاء التحديد</button>}
           </div>}
-      <BulkApprovalFeedback {...batchApproval} />
-      {message && (
-        <p role="status" className={`text-xs font-bold rounded-xl p-2.5 border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
-          {message.text}
-        </p>
-      )}
-
       {/* Toolbar */}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 relative">
@@ -815,6 +841,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         </div>
       )}
 
+      </div>
+      <BulkApprovalFeedback {...batchApproval} />
+      {message && (
+        <p role="status" className={`text-xs font-bold rounded-xl p-2.5 border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+          {message.text}
+        </p>
+      )}
+
       {/* Rundown */}
       <div className="grid min-w-0 items-start gap-3 min-[112rem]:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
@@ -869,6 +903,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               const lock = lockOf(s.id);
               const approvalBlocked = showSelection ? isUnavailable(s) : null;
               const isLive = liveId === s.id;
+              const highlight = highlightApproved && s.status === 'APPROVED' && !isLive && !s.killed && !s.floated
+                && !batchApproval.selection.has(s.id) && !blockedStories.has(s.id) && !dataStore.hasPendingWrite('bulletinStories', s.id);
               const idx = all.findIndex((x) => x.id === s.id);
               return (
                 <SortableItem
@@ -878,7 +914,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   label={s.slug}
                   disabled={!canEdit}
                   key={s.id}
-                  className={`border-t border-slate-100 ${isLive ? 'bg-red-50' : s.killed ? 'bg-slate-50 line-through text-slate-500' : s.floated ? 'bg-slate-50/70 text-slate-500' : 'hover:bg-blue-50/30'}`}
+                  className={`border-t border-slate-100 ${isLive ? 'bg-red-50' : s.killed ? 'bg-slate-50 line-through text-slate-500' : s.floated ? 'bg-slate-50/70 text-slate-500' : highlight ? 'bg-emerald-50 hover:bg-emerald-100' : 'hover:bg-blue-50/30'}`}
                 >
                   {({ handle }) => (
                   <>
@@ -899,11 +935,21 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   </td>
                   <td className="p-2">
                     <TableSizeGrip axis="row" id={s.id} label={s.slug} />
+                    <div className="flex min-w-0 items-center justify-between gap-1 max-sm:flex-wrap">
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
-                      className="max-w-full text-start font-bold text-slate-800 lg:[overflow-wrap:anywhere] hover:text-blue-700">
+                      className="min-w-0 max-w-full text-start font-bold text-slate-800 [overflow-wrap:anywhere] hover:text-blue-700">
                       {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
+                      {highlight && <CheckCircle2 className="me-1 inline size-4 text-emerald-700" aria-hidden />}
                       {s.slug}
                     </button>
+                    {storyAssistant && t.read && !lock && !s.killed && (
+                      <button type="button" aria-label={`مساعد القصة: ${s.slug}`} title="مساعد القصة · العنوان ونص المذيع"
+                        onClick={() => { setEditorFocus('ASSISTANT'); setEditing(s); }}
+                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-lg text-xs font-bold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 lg:pointer-fine:min-h-8">
+                        <Sparkles aria-hidden className="size-4" /><bdi>AI</bdi>
+                      </button>
+                    )}
+                    </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}
@@ -926,7 +972,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   <td className="p-2 hidden lg:table-cell">
                     {s.anchorName || <span className="text-slate-500" title="مذيع النشرة؛ لم يُحدَّد مذيع لهذه القصة">{storyPresenter(bulletin, s)}</span>}
                   </td>
-                  <td className="p-2 text-center">
+                  <td className="p-2 text-center max-sm:[&_select]:max-w-24 max-sm:[&_select]:text-xs">
                     {(() => {
                       // Change the status straight from the rundown: only moves this colleague may make.
                       const options = storyStatusOptions(s, bulletin, actor, !!lock);
@@ -1027,7 +1073,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         </SizedTable>
       </div>
       </SortableScope>
-        <div className="min-w-0">
+        <div className={air.length === 1 && blockedStories.size ? 'min-w-0 max-sm:order-first' : 'min-w-0'}>
           <ReadinessPanel issues={readinessIssues} stories={all} users={directory} stations={stations}
             onOpen={(story, issue) => { setEditorFocus(issue.code); setEditing(story); }}
             airStoryCount={air.length} timing={timing} />

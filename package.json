@@ -1,7 +1,7 @@
 {
   "name": "madar-nrcs",
   "private": true,
-  "version": "8.2.6",
+  "version": "8.3.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -26,6 +26,7 @@
     "@ai-sdk/openai": "4.0.133",
     "@dagrejs/dagre": "^3.1.4",
     "@google/genai": "^2.32.0",
+    "@noble/hashes": "1.8.0",
     "@xyflow/react": "^13.0.3",
     "ai": "7.1.4",
     "better-sqlite3": "^13.2.0",

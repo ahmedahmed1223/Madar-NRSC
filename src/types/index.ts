@@ -262,8 +262,12 @@ export interface NewsItem {
   breakingRequest?: import('../shared/newsWorkflow').NewsBreakingRequest;
   /** In-app alerts committed with the request. Undefined for older, unverified requests. */
   deskAlertCount?: number;
+  /** Server-stamped digest of the first short dispatch, retained across desk edits. */
+  fieldDispatchFingerprint?: string;
   deskAssignment?: import('../shared/newsWorkflow').NewsReviewClaim;
   deskReceipt?: import('../shared/newsWorkflow').NewsReviewClaim;
+  revisionFollowup?: import('../shared/newsApproval').RevisionFollowup;
+  urgentApprovalReason?: string;
   viewsCount: number;
   createdAt: string;
   updatedAt: string;
@@ -623,6 +627,10 @@ export type MediaAsset = MediaFile & {
 };
 
 export interface AppNotification {
+  /** Server-issued workflow reference. Resolution is distinct from a recipient's acknowledgement. */
+  actionKind?: 'story-review' | 'story-rework' | 'card-review' | 'card-rework' | 'task-completed';
+  actionStepId?: string;
+  resolvedAt?: string;
   id: string;
   userId: string;
   title: string;
@@ -670,11 +678,18 @@ export interface AuditLog {
 }
 
 export interface StationEditorialDefaults {
+  newsApprovalPolicy?: 'direct' | 'quality' | 'independent';
+  urgentApprovalException?: boolean;
   defaultSegmentDurationSeconds?: number;
   defaultNewsPriority?: NewsPriority;
   breakingDurationHours?: number;
   /** Zero permits field reporters to enter an unrestricted line. */
   fieldBreakingLineLimit?: number;
+  deskDutyPolicy?: 'auto' | 'required' | 'all';
+  deskBackupMinutes?: number;
+  deskChiefMinutes?: number;
+  deskBackupId?: string;
+  deskChiefId?: string;
   editorAssistantEnabled?: boolean;
 }
 

@@ -43,6 +43,9 @@ test('approves only selected rows, then all ready stories throughout the bulleti
     await page.getByRole('alertdialog').getByRole('button', { name: 'اعتماد المحدد', exact: true }).click();
     const feedback = page.getByRole('region', { name: 'نتيجة الاعتماد الجماعي' });
     await expect(feedback.getByRole('status')).toContainText('2 بانتظار خطوة تالية');
+    const first = page.getByRole('row').filter({ hasText: 'التغطية الأولى' });
+    await expect(first).toBeVisible();
+    await expect(first).not.toHaveClass(/bg-emerald-50/);
     let stories = await read();
     expect(stories.get('selected-a')?.approvals?.map(approval => approval.stepId)).toEqual(['editor']);
     expect(stories.get('selected-b')?.approvals?.map(approval => approval.stepId)).toEqual(['editor']);
@@ -71,6 +74,7 @@ test('approves only selected rows, then all ready stories throughout the bulleti
     await expect(feedback.getByRole('status')).toContainText('2 معتمدة للهواء · 0 بانتظار خطوة تالية · 1 لم يُؤكّد اعتمادها');
     await expect(feedback.getByText('فقرة مختلفة', { exact: true })).toBeVisible();
     await expect(feedback.getByText(/تغيّرت نسخة القصة/)).toBeVisible();
+    await expect(first).toHaveClass(/bg-emerald-50/);
     await page.unroute(syncUrl);
     await approveAll();
     await expect(feedback.getByRole('status')).toContainText('0 معتمدة للهواء · 1 بانتظار خطوة تالية · 0 لم يُؤكّد اعتمادها');

@@ -124,13 +124,16 @@ async function runScenario(server: Fixture) {
   app.use(base, aiWorkspaceAgentRunsRouter(server.db, server.config));
   app.use(base, aiWorkspaceSharedMemoryRouter(server.db));
   const remoteCalls: Array<{ provider: string; model: string; content: string[] }> = [];
+  let reportSearch = true;
+  const requiredSearches: string[] = [];
   app.use(base, aiWorkspaceGenerationRouter(server.db, server.config, {
     transport: fakeTransport as never, cloudDisabled: () => true,
     remoteTransport: async input => {
       remoteCalls.push({ provider: input.provider, model: input.model, content: input.messages.map(m => m.content) });
+      if (input.requireWebSearch) requiredSearches.push(input.messages.at(-1)!.content);
       input.onText('رد ');
       input.onText('تجريبي');
-      if (input.webSearch) input.onWebResult?.({ searched: true,
+      if (input.webSearch) input.onWebResult?.(!reportSearch ? { searched: false, citations: [] } : { searched: true,
         citations: [{ url: 'https://example.org/source', title: 'مصدر اختباري', start: 0, end: 2 }] });
       input.observe({ usage: { input: 10, output: 3, total: 13 }, cost: { kind: 'unknown' }, latencyMs: 1,
         ...(input.webSearch && { webSearchCalls: 1 }) });
@@ -433,7 +436,11 @@ async function runScenario(server: Fixture) {
   expect((await owner.post(chat + '/review').send(web)).status).toBe(403);
   configureRemote(true, [route.model]);
   expect((await owner.get(base + '/generation')).body.data.remoteRoutes).toEqual([{ ...route, webSearch: true }]);
-  expect((await owner.post(review).send(web)).status).toBe(403);
+  expect((await owner.get(base + '/generation' + projectQuery)).body.data.remoteRoutes).toEqual([{ ...route, webSearch: true }]);
+  expect((await owner.post(review).send({ ...web, useProjectMemory: true })).status).toBe(403);
+  expect((await outsider.post(review).send(web)).status).toBe(404);
+  expect((await owner.post(review).send({ ...web, disclosure: { ...web.disclosure, includeHistory: true } })).status).toBe(403);
+  expect((await owner.post(review).send({ ...web, disclosure: { ...web.disclosure, includeInstructions: true } })).status).toBe(403);
   for (const key of ['includeInstructions', 'includeHistory']) {
     expect((await owner.post(chat + '/review').send({ ...web, disclosure: { ...web.disclosure, [key]: true } })).status).toBe(403);
   }
@@ -519,6 +526,26 @@ async function runScenario(server: Fixture) {
   expect(parseEvents(await owner.post(chat + '/generate').send(providerRequest)).at(-1)?.type).toBe('complete');
   expect(remoteCalls).toHaveLength(4);
   expect((await administrator.get(service)).body.data.finOps.monthlyEstimate).toMatchObject({ target: '10', unknown: before + 1 });
+  const live = { ...web, text: 'ما آخر أخبار اليوم؟', requestKey: requestKey(), disclosure: { ...web.disclosure, requireWebSearch: true } };
+  const projectPreview = (await owner.post(review).send(live).expect(200)).body.data;
+  expect(projectPreview.requireWebSearch).toBe(true);
+  expect(projectPreview.messages).toEqual([
+    { role: 'system', content: expect.stringContaining('ابحث في الويب') }, { role: 'user', content: live.text },
+  ]);
+  expect(JSON.stringify(projectPreview.messages)).not.toContain(sharedText);
+  const projectRequest = { ...live, disclosure: { ...live.disclosure, confirmation: projectPreview.confirmation } };
+  expect((await owner.post(send).send({ ...live, disclosure: { ...web.disclosure, confirmation: projectPreview.confirmation } })).status).toBe(409);
+  for (let i = 0; i < 2; i++) {
+    expect(parseEvents(await owner.post(send).send(projectRequest)).at(-1)).toMatchObject({ type: 'complete', webResult: source });
+  }
+  expect(requiredSearches).toEqual([live.text]);
+  expect(remoteCalls.at(-1)?.content).toEqual(projectPreview.messages.map((m: { content: string }) => m.content));
+  reportSearch = false;
+  const missing = { ...live, requestKey: requestKey() };
+  const { confirmation } = (await owner.post(review).send(missing).expect(200)).body.data;
+  const interrupted = await owner.post(send).send({ ...missing, disclosure: { ...live.disclosure, confirmation } });
+  expect(parseEvents(interrupted).at(-1)).toMatchObject({ type: 'interrupted', message: expect.stringContaining('لم يؤكد المزوّد') });
+  expect(requiredSearches).toHaveLength(2);
 }
 
 it('uses only the independently approved instruction at the editorial model boundary after rejection, publication and restore', async () => {

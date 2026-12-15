@@ -54,7 +54,7 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const cards = db.listCollection('productionCards').map((r) => r.d).filter((c) => c && !c.deletedAt && c.status === 'OPEN');
   const states = cards.map((c) => cardState(c, now));
   const messages = db.messageSummary();
-  const notificationsWaiting = db.listCollection('notifications').filter((r) => r.d && !r.d.isRead).length;
+  const notificationsWaiting = db.listCollection('notifications').filter((r) => r.d && !r.d.resolvedAt && !r.d.isRead).length;
 
   const jobs = jobRuns();
   const alerts: AdminOverview['alerts'] = deploymentWarnings(db, config).map(({ level, text }) => ({ level, text }));

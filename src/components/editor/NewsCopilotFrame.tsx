@@ -56,7 +56,7 @@ export function NewsCopilotFrame({ title, sidePanel, onClose, sources, children 
     <div hidden={comparing}>{children}</div>
     {sources && <div hidden={!comparing}>{sources}</div>}
   </>;
-  if (!wide) return <Modal isOpen onClose={onClose} title={title} maxWidth="2xl">
+  if (!wide) return <Modal isOpen mobileSheet onClose={onClose} title={title} maxWidth="2xl">
     <div className="space-y-4">{tabs}{content}</div>
   </Modal>;
   return <div role="dialog" ref={panel} tabIndex={-1} aria-label={title} dir="rtl"

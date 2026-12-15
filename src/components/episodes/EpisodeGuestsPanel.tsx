@@ -5,7 +5,8 @@ import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { GuestFollowUp } from './GuestFollowUp';
 import React, { useRef, useState } from 'react';
-import { AlertTriangle, Phone, Plus, Replace, Send, Sparkles, Trash2, UserPlus } from 'lucide-react';
+import { AlertTriangle, Phone, Plus, Replace, Send, Trash2, UserPlus, UserRoundSearch } from 'lucide-react';
+import { FieldTool } from '../editor/FieldTool';
 import type { Episode, EpisodeGuest, Guest, RundownSegment, User } from '../../types';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
@@ -189,7 +190,10 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
     <div className="space-y-4" data-testid="episode-guests">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200">
         <div>
-          <h3 className="text-sm font-bold text-slate-800">ضيوف الحلقة وحجزهم</h3>
+          <div className="flex items-center gap-1">
+            <h3 className="text-sm font-bold text-slate-800">ضيوف الحلقة وحجزهم</h3>
+            {canSuggestGuests && <FieldTool icon={UserRoundSearch} label="اقتراح ضيوف بالذكاء الاصطناعي" onClick={() => setCopilot(true)} />}
+          </div>
           <div className="flex flex-wrap gap-1.5 mt-1.5">
             {counts.map((c) => (
               <span key={c.id} className={`text-2xs font-bold px-2 py-0.5 rounded-full border ${TONE[c.id]}`}>
@@ -199,9 +203,6 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
           </div>
         </div>
         {canEditEpisode && <div className="flex flex-wrap gap-2">
-          {canSuggestGuests && <button type="button" onClick={() => setCopilot(true)} className="min-h-11 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-700">
-            <Sparkles size={16} aria-hidden="true" /> اقتراح ضيوف بالذكاء الاصطناعي
-          </button>}
           <button type="button" onClick={() => setAdding(true)} className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold">
             <UserPlus className="w-4 h-4" /> ترشيح ضيف
           </button>

@@ -1,7 +1,7 @@
 import { ENTITY_ID_PATTERN } from './collections';
 import type { AppNotification } from '../types';
 
-type Notice = Pick<AppNotification, 'linkUrl' | 'type' | 'urgent'>;
+type Notice = Pick<AppNotification, 'linkUrl' | 'type' | 'urgent' | 'actionKind'>;
 
 /** The inbox's stored copy is not proof that the recipient can still read the task. */
 export function taskNoticeSnapshot(notice: Notice) {
@@ -13,7 +13,7 @@ export function taskNoticeSnapshot(notice: Notice) {
   const taskNotice = screen === 'tasks' ||
     (!screen && (notice.type === 'TASK' || notice.type === 'TASK_ASSIGNED'));
   return taskNotice ? {
-    title: notice.urgent ? 'إشعار مهمة عاجل' : 'إشعار مهمة',
+    title: notice.actionKind === 'task-completed' ? 'تم اعتماد إنجاز مهمتك' : notice.urgent ? 'إشعار مهمة عاجل' : 'إشعار مهمة',
     message: 'تُعرض تفاصيل المهمة بعد التحقق من صلاحية الاطلاع.',
   } : undefined;
 }

@@ -5,6 +5,9 @@ import { AttachmentsPanel } from '../media/AttachmentsPanel';
 import { AiWorkspaceVoice } from '../aiWorkspace/AiWorkspaceVoice';
 import { confirmDialog } from '../../services/dialogs';
 import { fieldBreakingLineError } from '../../shared/editorialDefaults';
+import { apiService } from '../../services/api';
+import { deskOpen } from '../../shared/newsWorkflow';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { useFieldSubmission } from './useFieldSubmission';
 
 interface FieldBreakingFormProps {
@@ -42,15 +45,18 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
   const [sending, setSending] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const submitting = useRef(false);
-  const { error, setError, pending, savedId, alreadySent, send, forget } = useFieldSubmission(
+  const { error, setError, pending, savedId, alreadySent, send, forget, updateOf, setUpdateOf } = useFieldSubmission(
     currentUser.id, { title, locationName, line, mediaIds },
     { draftKey, draftSnapshot, persistDraft, onConfirmed, hasFullOnlyChanges },
   );
+  const stories = apiService.getNews().filter(item => deskOpen(item) && item.authorId === currentUser.id &&
+    (!item.stationId || item.stationId === currentUser.stationId) && (item.breakingRequest || item.deskAlertCount !== undefined));
+  const target = stories.find(item => item.id === updateOf);
   const [validated, setValidated] = useState(false);
   const titleField = useRef<HTMLInputElement>(null);
   const placeField = useRef<HTMLInputElement>(null);
   const lineField = useRef<HTMLTextAreaElement>(null);
-  const invalidTitle = validated && (title.trim().length < 5 || title.length > 200);
+  const invalidTitle = validated && !target && (title.trim().length < 5 || title.length > 200);
   const lineError = fieldBreakingLineError(line, lineLimit);
   const invalidLine = Boolean(lineError && (validated || line.trim()));
   const nextField = (e: React.KeyboardEvent<HTMLInputElement>, field: HTMLElement | null) => {
@@ -61,10 +67,11 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting.current || pending || alreadySent) return;
+    if (submitting.current || pending || (!updateOf && alreadySent)) return;
     setError(null);
     setValidated(true);
-    if (title.trim().length < 5 || title.length > 200) { titleField.current?.focus(); return; }
+    if (updateOf && !target) { setError('البلاغ المحدد غير متاح. اختر بلاغًا آخر أو خبرًا مستقلًا.'); return; }
+    if (!target && (title.trim().length < 5 || title.length > 200)) { titleField.current?.focus(); return; }
     if (lineError) { lineField.current?.focus(); return; }
     submitting.current = true;
     try {
@@ -74,12 +81,16 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
         confirmLabel: 'إرسال العاجل فقط',
         cancelLabel: 'متابعة التحرير',
       })) return;
-      if (savedId && !await confirmDialog({
+      if (target && !await confirmDialog({
+        title: 'إرسال تحديث للخبر السابق', message: 'سيظهر التحديث والمرفقات تحت «' + target.title + '» دون تغيير نص المحرر.',
+        confirmLabel: 'تأكيد التحديث', cancelLabel: 'متابعة التحرير',
+      })) return;
+      if (!target && savedId && !await confirmDialog({
         title: 'إرسال خبر جديد؟', message: 'حفظ الخادم النسخة السابقة. سيُرسل التعديل كخبر مستقل.',
         confirmLabel: 'إرسال خبر جديد', cancelLabel: 'متابعة التحرير',
       })) return;
       setSending(true);
-      await send();
+      await send(updateOf);
     } catch (err: any) {
       setError(err?.message || 'تعذر إرسال العاجل');
     } finally {
@@ -115,8 +126,18 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
       </div>
       <p className="text-sm text-slate-600">أرسل المعلومة لمراجعة الديسك. يقرّر المحرّر المخوّل موعد بثّها.</p>
 
+      {(stories.length > 0 || updateOf) && <div className="space-y-1">
+        <SearchableSelect label="نوع الإرسال" aria-label="نوع الإرسال" className={field} value={updateOf} disabled={sending || !!pending} onChange={setUpdateOf}
+          options={[{ value: '', label: 'خبر مستقل', fixed: true }, ...stories.map(item => ({
+            value: item.id, label: 'تحديث · ' + item.title + (item.locationName ? ' · ' + item.locationName : ''),
+          }))]} />
+        {target && <p className="text-xs leading-5 text-slate-700">اكتب المستجدات فقط. يبقى النص الأصلي وملاحظات الديسك كما هي.</p>}
+        {!target && savedId && stories.some(item => item.id === savedId) &&
+          <button type="button" className="min-h-11 font-semibold text-blue-700" disabled={sending || !!pending}
+            onClick={() => setUpdateOf(savedId)}>إرسال تحديث للخبر السابق</button>}
+      </div>}
       {pending ? <p role="status" className="text-sm text-amber-800">{pending}</p> :
-        savedId ? <p role="status" className="text-sm text-slate-700">{alreadySent
+        savedId && !target ? <p role="status" className="text-sm text-slate-700">{alreadySent
           ? 'حُفظ هذا العاجل. بقيت المسودة المحلية للمراجعة.'
           : 'حُفظت النسخة السابقة. بقيت تعديلاتك الأحدث في المسودة ولم تُرسل.'}</p> :
         draftStored === 'saved' && <p role="status" className="text-xs text-slate-600">حُفظت مسودة على هذا الجهاز فقط، ولم تُرسل.</p>}
@@ -129,8 +150,8 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
       )}
 
       <div className="text-sm font-bold text-slate-700">
-        <label htmlFor="field-breaking-headline">العنوان</label>
-        <input id="field-breaking-headline" ref={titleField} onKeyDown={e => nextField(e, placeField.current)} value={title} onChange={(e) => onTitleChange(e.target.value)} required minLength={5} maxLength={200} autoFocus enterKeyHint="next" aria-invalid={invalidTitle} aria-describedby={invalidTitle ? 'field-breaking-headline-error' : undefined} className={`${field} mt-1 font-bold`} placeholder="ما الذي حدث؟" />
+        <label htmlFor="field-breaking-headline">{target ? 'عنوان التحديث (اختياري)' : 'العنوان'}</label>
+        <input id="field-breaking-headline" ref={titleField} onKeyDown={e => nextField(e, placeField.current)} value={title} onChange={(e) => onTitleChange(e.target.value)} required={!target} minLength={target ? 0 : 5} maxLength={200} autoFocus enterKeyHint="next" aria-invalid={invalidTitle} aria-describedby={invalidTitle ? 'field-breaking-headline-error' : undefined} className={`${field} mt-1 font-bold`} placeholder="ما الذي حدث؟" />
         {invalidTitle && <span id="field-breaking-headline-error" className="mt-1 block text-sm text-rose-700">أدخل عنوانًا من 5 إلى 200 حرف.</span>}
       </div>
 
@@ -177,11 +198,13 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
         <AttachmentsPanel mediaIds={mediaIds} onChange={onMediaChange} currentUser={currentUser} title="وسائط (اختيارية)" directUpload readOnly={sending} />
       </div>
 
-      <div className="field-breaking-actions flex flex-wrap items-center gap-2 pt-1">
-        <button type="submit" disabled={sending || Boolean(pending) || alreadySent} className="min-h-12 flex-1 basis-full sm:basis-0 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-base font-bold disabled:opacity-50">
+      <div className="field-breaking-actions sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white py-2 sm:bottom-1">
+        <button type="submit" disabled={sending || Boolean(pending) || (!updateOf && alreadySent)} className="min-h-12 flex-1 basis-full sm:basis-0 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-base font-bold disabled:opacity-50">
           <Send className="w-5 h-5" />
-          {sending ? 'جارٍ الإرسال...' : pending ? 'بانتظار التأكيد' : alreadySent ? 'حُفظ الخبر' : 'إرسال العاجل للمراجعة'}
+          {sending ? 'جارٍ الإرسال...' : pending ? 'بانتظار التأكيد' : updateOf ? 'إرسال التحديث للديسك' : alreadySent ? 'حُفظ الخبر' : 'إرسال العاجل للمراجعة'}
         </button>
+      </div>
+      <div className="field-breaking-actions flex flex-wrap items-center gap-2">
         {onOpenFullEditor && <button type="button" disabled={sending} onClick={onOpenFullEditor} className="min-h-12 inline-flex items-center gap-1.5 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
           <FileText className="w-4 h-4" />
           المحرر الكامل

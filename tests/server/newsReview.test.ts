@@ -50,6 +50,109 @@ async function underReview(id: string) {
 }
 
 describe('quality pass and review claims on the server', () => {
+  const write = async (actor: any, id: string, patch: object) => {
+    const row = server.db.getRow('news', id)!;
+    return (await sync(actor, [{ c: 'news', id, op: 'upsert', baseV: row.v, d: { ...row.d, ...patch } }])).body.results[0];
+  };
+  it('E06 uses the story station, requires independent sign-off and invalidates a pass after source edits', async () => {
+    const settings = server.db.getRow('settings', 'singleton')!;
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const actor = await me(admin);
+    const make = async (stationId: string, suffix: string, urgent = false) => {
+      const row = await underReview('nws-policy-' + suffix);
+      server.db.writeRow('news', row.id, { ...row.d, stationId, priority: urgent ? 'URGENT' : 'NORMAL' }, row.p, null);
+      return row.id;
+    };
+    const check = async (id: string) => {
+      const item = server.db.getRow('news', id)!.d;
+      const at = new Date().toISOString();
+      return write(admin, id, {
+        qualityCheck: { byId: actor.id, byName: actor.fullName, at, signature: contentSignature(item) },
+        workflowLogs: [...item.workflowLogs, { id: id + '-pass', newsId: id, fromStatus: item.status, toStatus: item.status,
+          changedBy: { id: actor.id, name: actor.fullName, role: actor.role }, action: 'QUALITY_PASSED', timestamp: at }],
+      });
+    };
+    server.db.writeRow('settings', settings.id, { ...settings.d, editorialByStation: {
+      gaza: { newsApprovalPolicy: 'independent', urgentApprovalException: true }, beirut: { newsApprovalPolicy: 'direct' },
+      istanbul: { newsApprovalPolicy: 'quality' },
+    } }, settings.p, null);
+    try {
+      const direct = await make('beirut', 'direct');
+      const strict = await make('gaza', 'strict');
+      const mandatory = await make('istanbul', 'quality');
+      const approve = { status: 'APPROVED' };
+      expect(await write(admin, direct, approve)).toMatchObject({ ok: true });
+      expect(await write(admin, mandatory, approve)).toMatchObject({ ok: false });
+      expect(await check(mandatory)).toMatchObject({ ok: true });
+      expect(await write(admin, mandatory, approve)).toMatchObject({ ok: true });
+      expect(await write(admin, strict, approve)).toMatchObject({ ok: false });
+      expect(await write(admin, strict, { ...approve, urgentApprovalReason: 'الخبر عادي' })).toMatchObject({ ok: false });
+      expect(await check(strict)).toMatchObject({ ok: true });
+      expect(await write(admin, strict, approve)).toMatchObject({ ok: false });
+      expect(await write(admin, strict, { sourceName: 'إفادة جديدة' })).toMatchObject({ ok: true });
+      expect(server.db.getRow('news', strict)!.d.qualityCheck).toBeUndefined();
+      const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+      expect(await write(editor, strict, approve)).toMatchObject({ ok: false });
+      expect(await check(strict)).toMatchObject({ ok: true });
+      expect(await write(editor, strict, approve)).toMatchObject({ ok: true });
+      expect(await write(admin, strict, { title: 'تغيير بلا تدقيق' })).toMatchObject({ ok: false });
+      const urgent = await make('gaza', 'urgent', true);
+      expect(await write(admin, urgent, { ...approve, urgentApprovalReason: '  ' })).toMatchObject({ ok: false });
+      expect(await write(admin, urgent, { ...approve, urgentApprovalReason: 'حان موعد النشرة' })).toMatchObject({ ok: true });
+      expect(server.db.getRow('news', urgent)!.d.workflowLogs.at(-1).comment).toContain('حان موعد النشرة');
+    } finally { server.db.writeRow('settings', settings.id, settings.d, settings.p, null); }
+  });
+
+  it('E07 sends the note only to the desk editor and records receipt and completion without changing authorship', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const assignee = await me(editor);
+    const row = await underReview('nws-assigned-note');
+    const id = row.id;
+    const read = () => server.db.getRow('news', id)!.d;
+    expect(await write(admin, id, { deskAssignment: { userId: assignee.id } })).toMatchObject({ ok: true });
+    const returned = { status: 'NEEDS_REVISION', workflowLogs: [...read().workflowLogs, {
+      toStatus: 'NEEDS_REVISION', comment: 'صحح اسم المصدر' }] };
+    expect(await write(admin, id, { ...returned, revisionFollowup: { at: 'fake', userId: 'invalid' } })).toMatchObject({ ok: false });
+    expect(await write(admin, id, { ...returned, revisionFollowup: { at: 'fake', userId: assignee.id } })).toMatchObject({ ok: true });
+    const notice = server.db.listCollection('notifications').map(r => r.d).filter(n => n.linkUrl === '/news/' + id && n.message.includes('صحح اسم المصدر'));
+    expect(notice.map(n => n.userId)).toEqual([assignee.id]);
+    const receive = { revisionFollowup: { ...read().revisionFollowup, receivedAt: 'fake' } };
+    expect(await write(admin, id, receive)).toMatchObject({ ok: false });
+    expect(await write(editor, id, { status: 'UNDER_REVIEW' })).toMatchObject({ ok: false });
+    expect(await write(editor, id, receive)).toMatchObject({ ok: true });
+    expect(read().revisionFollowup.receivedAt).not.toBe('fake');
+    expect(await write(editor, id, { sourceName: 'المصدر المصحح' })).toMatchObject({ ok: true });
+    expect(await write(editor, id, { status: 'UNDER_REVIEW' })).toMatchObject({ ok: true });
+    expect(read().revisionFollowup.completedById).toBe(assignee.id);
+    expect(read().authorId).toBe(row.d.authorId);
+    expect(read().workflowLogs.slice(-3).map((entry: any) => entry.changedBy.id)).toEqual([(await me(admin)).id, assignee.id, assignee.id]);
+    const confirmations = server.db.listCollection('notifications').map(r => r.d).filter(n => n.linkUrl === '/news/' + id);
+    const requester = await me(admin);
+    expect(confirmations.filter(n => n.userId === requester.id && n.title.includes('استُلم طلب التصحيح'))).toHaveLength(1);
+    expect(confirmations.filter(n => n.userId === requester.id && n.title.includes('أُنجز التصحيح'))).toHaveLength(1);
+  });
+
+  it('E07 can request another pass from quality without granting story editing or approval rights', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const quality = await loginAgent(server.app, 'media@akhbar.tv');
+    const q = await me(quality);
+    const row = await underReview('nws-return-to-quality');
+    const id = row.id;
+    const at = new Date().toISOString();
+    const read = () => server.db.getRow('news', id)!.d;
+    const log = { id: 'qc-return', newsId: id, fromStatus: 'UNDER_REVIEW', toStatus: 'UNDER_REVIEW',
+      changedBy: { id: q.id, name: q.fullName, role: 'QUALITY' }, timestamp: at, action: 'QUALITY_PASSED' };
+    expect(await write(quality, id, { qualityCheck: { byId: q.id, byName: q.fullName, at, signature: contentSignature(row.d) },
+      workflowLogs: [...row.d.workflowLogs, log] })).toMatchObject({ ok: true });
+    expect(await write(admin, id, { status: 'NEEDS_REVISION', revisionFollowup: { at, userId: q.id },
+      workflowLogs: [...read().workflowLogs, { toStatus: 'NEEDS_REVISION', comment: 'أعد فحص المصدر' }] })).toMatchObject({ ok: true });
+    expect(await write(quality, id, { revisionFollowup: { ...read().revisionFollowup, receivedAt: at } })).toMatchObject({ ok: true });
+    expect(await write(quality, id, { title: 'تعديل دون إذن' })).toMatchObject({ ok: false });
+    expect(await write(quality, id, { status: 'UNDER_REVIEW' })).toMatchObject({ ok: true });
+    expect(read().qualityCheck).toBeUndefined();
+    expect(await write(quality, id, { status: 'APPROVED' })).toMatchObject({ ok: false });
+  });
   it('records «اجتازت التدقيق» from quality, logged, without approving', async () => {
     const row = await underReview('nws-qc-1');
     const quality = await loginAgent(server.app, 'media@akhbar.tv');

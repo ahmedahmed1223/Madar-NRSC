@@ -17,11 +17,12 @@ import { BusinessWriteError } from './postgres/businessCommands';
 import { projectDatabaseRoster } from './rosterProjection';
 import { handoverRosterMembers, handoverVisible } from './shiftHandovers';
 import type { SyncService } from './sync';
+import { acceptHandoverNews } from './shiftHandoverNews';
 
 type Issue = { mode: 'issue'; publicationId: string; body: unknown };
 type Act = { mode: 'inspect' | 'accept'; publicationId: string; offerId: string; body?: unknown };
 type Discover = { mode: 'discover'; publicationId: string; taskId?: unknown };
-type Input = (Issue | Act | Discover) & { workspace?: { userId?: string; dbId?: string } };
+type Input = (Issue | Act | Discover | { mode: 'acceptNews'; publicationId: string; body: unknown }) & { workspace?: { userId?: string; dbId?: string } };
 type Receipt = { acceptedByUserId: string; acceptedAt: string; taskId: string; taskVersion: number; priorReminderSettingsCleared: boolean };
 type Offer = {
   id: string; publicationId: string; publishedAt: string; taskId: string;
@@ -199,9 +200,11 @@ function discover(context: Context, pub: EntityRow, now: Date, taskId: unknown) 
 /** The dispatcher already holds the current actor, database writer lock, and transaction. */
 export function executeShiftHandoverTransfer(context: Context, input: Input) {
   const { db, sync, auth, ip } = context;
-  if (!enabled() || !validId(input.publicationId)) return fail();
+  if ((input.mode !== 'acceptNews' && !enabled()) || !validId(input.publicationId)) return fail();
+  if (input.mode === 'acceptNews' && !input.workspace) return fail();
   if (input.workspace && (input.workspace.userId !== auth.user.id || input.workspace.dbId !== db.dbId)) return fail();
   const pub = publication(db, auth, input.publicationId);
+  if (input.mode === 'acceptNews') return acceptHandoverNews(context, pub, input.body);
   const now = new Date();
   if (input.mode === 'discover') return discover(context, pub, now, input.taskId);
   if (input.mode === 'issue') {
@@ -280,10 +283,10 @@ export function shiftHandoverTransferRouter(sync: SyncService): Router {
   router.param('publicationId', (_req, _res, next, id) => validId(id) ? next() : next(new BusinessWriteError(404, 'التسليم غير متاح')));
   const endpoint = (mode: Input['mode']) => async (req: Parameters<import('express').RequestHandler>[0], res: Parameters<import('express').RequestHandler>[1]) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (!enabled()) return fail();
+    if (mode !== 'acceptNews' && !enabled()) return fail();
     const publicationId = String(req.params.publicationId);
     const input: Input = mode === 'discover' ? { mode, publicationId, taskId: req.query.taskId }
-      : mode === 'issue' ? { mode, publicationId, body: req.body }
+      : mode === 'issue' || mode === 'acceptNews' ? { mode, publicationId, body: req.body }
       : { mode, publicationId, offerId: String(req.params.offerId), body: req.body };
     const userId = req.get('X-Madar-Actor');
     const dbId = req.get('X-Madar-Workspace');
@@ -292,6 +295,7 @@ export function shiftHandoverTransferRouter(sync: SyncService): Router {
     res.status(result.status).json({ success: true, data: result.data });
   };
   router.get('/:publicationId/transfer-offers', requireAuth, endpoint('discover'));
+  router.post('/:publicationId/news/accept', requireAuth, endpoint('acceptNews'));
   router.post('/:publicationId/transfer-offers', requireAuth, endpoint('issue'));
   router.get('/:publicationId/transfer-offers/:offerId', requireAuth, endpoint('inspect'));
   router.post('/:publicationId/transfer-offers/:offerId/accept', requireAuth, endpoint('accept'));

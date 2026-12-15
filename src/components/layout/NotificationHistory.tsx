@@ -6,7 +6,7 @@ import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
-import { groupNotifications, notificationInboxPath } from '../../shared/notificationInbox';
+import { groupNotifications, notificationInboxPath, workflowHistoryTitle } from '../../shared/notificationInbox';
 import { isNotificationCategory, NOTIFICATION_CATEGORIES, type NotificationCategory } from '../../shared/notifications';
 import type { User } from '../../types';
 import { NotificationInbox } from './NotificationInbox';
@@ -14,7 +14,7 @@ import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
 
 type CategoryFilter = '' | NotificationCategory | 'other';
 const PAGE_SIZE = 25;
-const FILTERS = [{ id: 'all', label: 'الكل' }, { id: 'unread', label: 'غير المقروءة' }, { id: 'read', label: 'المقروءة' }, { id: 'urgent', label: 'العاجلة' }] as const;
+const FILTERS = [{ id: 'all', label: 'الكل' }, { id: 'unread', label: 'غير المقروءة' }, { id: 'read', label: 'المقروءة' }, { id: 'urgent', label: 'العاجلة' }, { id: 'resolved', label: 'تمت المعالجة' }] as const;
 type Filter = typeof FILTERS[number]['id'];
 
 export function NotificationHistory({ currentUser }: { currentUser: User }) {
@@ -30,15 +30,17 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
       (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || a.id.localeCompare(b.id))
     : [], [userId, revision]);
   const selected = notices.filter(notice => {
-    const displayed = taskNoticeSnapshot(notice) ?? notice;
-    return (filter === 'all' || (filter === 'urgent' ? notice.urgent : notice.isRead === (filter === 'read'))) &&
+    const task = taskNoticeSnapshot(notice);
+    const matchesStatus = notice.resolvedAt ? filter === 'resolved'
+      : filter === 'urgent' ? notice.urgent : filter === (notice.isRead ? 'read' : 'unread');
+    return (filter === 'all' || matchesStatus) &&
       (!category || (category === 'other' ? !isNotificationCategory(notice.category) : notice.category === category)) &&
-      matchesQuery(query, displayed.title, displayed.message);
+      matchesQuery(query, task?.title ?? workflowHistoryTitle(notice), task?.message ?? notice.message);
   });
   const categories = [...new Set(notices.map(notice => isNotificationCategory(notice.category) ? notice.category : 'other'))];
   const inbox = {
     ...groupNotifications(selected.slice(0, limit), userId, entries, now),
-    unreadCount: notices.filter(notice => !notice.isRead).length,
+    unreadCount: notices.filter(notice => !notice.resolvedAt && !notice.isRead).length,
   };
 
   return <NotificationInbox

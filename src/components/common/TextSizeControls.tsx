@@ -95,9 +95,10 @@ export const LongTextField: React.FC<
     sizeKey: string;
     /** Extra content beside the label (word counts, actions). */
     aside?: React.ReactNode;
+    fieldTools?: React.ReactNode;
     footer?: React.ReactNode;
   }
-> = ({ id, label, name, sizeKey, aside, footer, className = '', style, rows = 8, ...rest }) => {
+> = ({ id, label, name, sizeKey, aside, fieldTools, footer, className = '', style, rows = 8, ...rest }) => {
   const text = useTextSize(sizeKey);
   const fs = useFullscreenField();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -109,12 +110,12 @@ export const LongTextField: React.FC<
   return (
     <div ref={fs.ref} tabIndex={fs.full ? -1 : undefined} className={fullscreenClass(fs.full)} role={fs.full ? 'dialog' : undefined} aria-modal={fs.full || undefined} aria-label={fs.full ? name : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-        <label htmlFor={id} className="text-xs font-bold text-slate-700">
-          {label}
-        </label>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <label htmlFor={id} className="text-xs font-bold text-slate-700">{label}</label>
+          {editable && ((!fs.full && fieldTools) || <ProofreadButton fieldLabel={name} value={value} onFix={setValue} />)}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           {aside}
-          {editable && <ProofreadButton value={value} onFix={setValue} />}
           <TextSizeControls label={name} text={text} fullscreen={fs} />
         </div>
       </div>

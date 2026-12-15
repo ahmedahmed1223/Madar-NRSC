@@ -1,6 +1,7 @@
 import { confirmDialog } from '../../services/dialogs';
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckSquare, CornerDownLeft, Edit2, Plus, Sparkles, Square, Trash2 } from 'lucide-react';
+import { CheckSquare, CornerDownLeft, Edit2, MessageCircleQuestion, Plus, Square, Trash2 } from 'lucide-react';
+import { FieldTool } from '../editor/FieldTool';
 import type { Episode, EpisodeQuestion } from '../../types';
 import { newId } from '../../shared/ids';
 import { canImportEpisodeQuestions } from '../../shared/episodeQuestionImport';
@@ -231,16 +232,16 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
     <div className="space-y-4" data-testid="episode-questions">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200">
         <div>
-          <h3 className="text-sm font-bold text-slate-800">أسئلة الحوارات حسب الفقرة</h3>
+          <div className="flex items-center gap-1">
+            <h3 className="text-sm font-bold text-slate-800">أسئلة الحوارات حسب الفقرة</h3>
+            {canSuggest && <FieldTool icon={MessageCircleQuestion} label="اقتراح أسئلة وأفكار" onClick={() => setCopilot(true)} />}
+          </div>
           <p className="text-xs text-slate-500">لكل حوار أسئلة أساسية واحتياطية وأسئلة متابعة، موجهة لضيف محدد.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
             <input type="checkbox" checked={onlyTalk} onChange={(e) => setOnlyTalk(e.target.checked)} /> الحوارات فقط
           </label>
-          {canSuggest && <button type="button" className="min-h-11 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-700" onClick={() => setCopilot(true)}>
-            <Sparkles size={16} aria-hidden="true" /> اقتراح أسئلة وأفكار
-          </button>}
         </div>
       </div>
 

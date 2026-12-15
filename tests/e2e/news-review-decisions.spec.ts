@@ -81,7 +81,12 @@ test('the assigned journalist acknowledges one desk story and keeps production n
   try {
     await page.goto('/news/' + id);
     const handoff = page.getByRole('region', { name: 'تسليم الخبر للديسك' });
-    await handoff.getByRole('button', { name: 'تأكيد الاستلام' }).click();
+    await expect(handoff).toHaveCount(1);
+    await expect(handoff).toContainText('بانتظار تأكيد استلام المحرر');
+    const acknowledge = handoff.getByRole('button', { name: 'تأكيد الاستلام', exact: true });
+    await expect(acknowledge).toHaveCount(1);
+    await expect(acknowledge).toBeEnabled();
+    await acknowledge.click();
     await expect(handoff).toContainText('أكّد الاستلام');
     await expect(page.locator('#news-editor-view-field-1')).toHaveValue(note);
     await page.locator('#news-body-editor [contenteditable="true"]').fill(complete);

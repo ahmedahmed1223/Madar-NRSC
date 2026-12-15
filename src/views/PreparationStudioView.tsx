@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowUpLeft, BookmarkPlus, CheckCircle2, ClipboardCheck, Clock, FileText, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
+import { AlertCircle, ArrowUpLeft, BookmarkPlus, CheckCircle2, ClipboardCheck, Clock, FileText, ListChecks, MessageSquareText, Plus, Radio, Search, Sparkles, Tv } from 'lucide-react';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { Badge } from '../components/common/Badge';
@@ -55,9 +55,12 @@ type Props = {
   onCreateEpisode: () => void;
 };
 
-const panels: { id: Panel; label: string }[] = [
-  { id: 'queue', label: 'قائمة العمل' }, { id: 'record', label: 'المراجعة' },
-  { id: 'sources', label: 'المصادر' }, { id: 'ideas', label: 'الأفكار' }, { id: 'assistant', label: 'المساعد' },
+const panels: { id: Panel; label: string; wide?: string; icon: typeof FileText; target: string }[] = [
+  { id: 'queue', label: 'قائمة العمل', icon: ListChecks, target: 'prep-queue' },
+  { id: 'record', label: 'المراجعة', icon: FileText, target: 'prep-record' },
+  { id: 'sources', label: 'المصادر', wide: 'البحث التحريري', icon: Search, target: 'prep-sources' },
+  { id: 'ideas', label: 'الأفكار', wide: 'بنك الأفكار', icon: BookmarkPlus, target: 'studio-ideas-title' },
+  { id: 'assistant', label: 'المساعد', wide: 'تحدث مع المساعد', icon: MessageSquareText, target: 'studio-assistant' },
 ];
 const closedNews = new Set(['PUBLISHED', 'ARCHIVED', 'REJECTED']);
 const closedEpisodes = new Set(['BROADCASTED', 'ARCHIVED', 'CANCELLED']);
@@ -244,7 +247,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
       ? { href: `/programs/${encodeURIComponent(episode.programId)}`, text: 'فتح بيانات البرنامج' } : null,
   ] : [];
   const links = newsroom
-    ? [{ nav: 'wires', text: 'المصادر والوكالات' }, { nav: 'stories', text: 'التغطيات' }, { nav: 'bulletins', text: 'النشرات الإخبارية' }]
+    ? [{ nav: 'wires', text: 'المصادر والوكالات' }, { nav: 'stories', text: 'التغطيات' }]
     : [{ nav: 'programs', text: 'البرامج' }, { nav: 'guests', text: 'دليل الضيوف' }, { nav: 'calendar', text: 'جدول البث' }];
 
   const remember = (id: string, queueScope: QueueScope) => {
@@ -276,7 +279,8 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
       onNavigate(href);
     }}><span className="min-w-0 break-words">{text}</span><ArrowUpLeft size={15} className="shrink-0" aria-hidden="true" /></a>
   );
-  const visible = (id: Panel) => activePanel === id ? '' : id === 'sources' ? 'hidden xl:block' : 'hidden lg:block';
+  const visible = (id: 'queue' | 'record') => activePanel === id ? ''
+    : id === 'record' && (activePanel === 'assistant' || activePanel === 'sources') ? 'hidden xl:block' : 'hidden lg:block';
   const panelCls = isClassic ? panel : 'min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs';
   const inputCls = isClassic ? input : 'min-h-11 sm:min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500';
   const selectCls = isClassic ? input : 'min-h-11 sm:min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-sm text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500';
@@ -298,34 +302,22 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           <p className="text-xs text-slate-600">{newsroom ? 'تابع الأخبار الجاري إعدادها وراجع النص ومصادره.' : 'تابع إعداد الحلقات من موجز الحلقة إلى الأسئلة والرانداون.'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={buttonCls + ' hidden lg:inline-flex'} aria-pressed={activePanel === 'sources'}
-            onClick={() => openPanel('sources', 'prep-sources')}>
-            <Search size={16} aria-hidden="true" />البحث التحريري
-          </button>
           {canStartConversation && <AssistantEntry />}
-          {canStartConversation && <div className="hidden lg:block">
-            <button type="button" className={buttonCls} aria-pressed={activePanel === 'assistant'}
-              onClick={() => activePanel === 'assistant' ? openPanel('record', 'prep-record') : openPanel('assistant', 'studio-assistant')}>
-              <MessageSquareText size={17} aria-hidden="true" />{activePanel === 'assistant' ? 'العودة للمراجعة' : 'تحدث مع المساعد'}
-            </button>
-          </div>}
-          <div className="hidden lg:block">
-            <button type="button" className={buttonCls} aria-pressed={activePanel === 'ideas'}
-              onClick={() => activePanel === 'ideas' ? openPanel('record', 'prep-record') : openPanel('ideas', 'studio-ideas-title')}>
-              <BookmarkPlus size={17} aria-hidden="true" />بنك الأفكار
-            </button>
-          </div>
           {canOpenQuality && <button type="button" className={buttonCls} onClick={() => setQualityOpen(true)}>
             <ClipboardCheck size={16} aria-hidden="true" />دليل الأسلوب والجودة
           </button>}
+          {newsroom && opens('bulletins') && link('/bulletins', 'النشرات وقصصها', buttonCls)}
           {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', primaryButtonCls)}
         </div>
       </header>
-      <nav aria-label="أجزاء مساحة الإعداد" className={`grid ${canStartConversation ? 'grid-cols-5' : 'grid-cols-4'} gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs lg:hidden`}>
-        {panels.filter(item => item.id !== 'assistant' || canStartConversation).map(item => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
-          onClick={() => openPanel(item.id)}
-          className={`min-h-11 rounded-xl px-1 text-xs font-bold transition-colors sm:text-sm ${item.id === activePanel ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-slate-50'}`}>
-          {item.id === 'record' && !selected ? 'البداية' : item.label}
+      <nav aria-label="أجزاء مساحة الإعداد" className={`grid ${canStartConversation ? 'grid-cols-5' : 'grid-cols-4'} gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs`}>
+        {panels.filter(item => item.id !== 'assistant' || canStartConversation).map(({ icon: Icon, ...item }) => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
+          data-preparation-tool={item.id}
+          onClick={() => openPanel(item.id, item.target)}
+          className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 text-xs font-bold transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 sm:flex-row sm:gap-2 xl:text-sm ${item.id === activePanel ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-slate-50'}`}>
+          <Icon size={16} aria-hidden="true" className="shrink-0" />
+          {item.wide ? <><span className="lg:hidden">{item.label}</span><span className="hidden lg:inline">{item.wide}</span></>
+            : item.id === 'record' && !selected ? 'البداية' : item.label}
         </button>)}
       </nav>
       {isClassic ? (
@@ -378,7 +370,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
         <section className={`${panelCls} ${visible('queue')}`} aria-labelledby="prep-queue">
           <div className={isClassic ? 'space-y-3 border-b border-slate-200 p-3.5' : 'space-y-3 border-b border-slate-100 p-4'}>
             <div className="flex items-center justify-between gap-2">
-              <h2 id="prep-queue" className="font-bold text-slate-900">قائمة العمل</h2>
+              <h2 id="prep-queue" tabIndex={-1} className="font-bold text-slate-900">قائمة العمل</h2>
               {!isClassic && (
                 <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-2xs font-bold tabular-nums text-slate-600">
                   {filtered.length}
@@ -541,13 +533,13 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           )}
         </section>
         {conversationVisited && canStartConversation && <div
-          className={activePanel === 'assistant' ? 'min-w-0 lg:col-span-2 xl:col-span-1' : 'hidden'}>
+          className={activePanel === 'assistant' ? 'min-w-0' : 'hidden'}>
           <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title}
             selectedEvidence={evidence} onRemoveEvidence={(kind, id) => setEvidence(items => items.filter(item => item.kind !== kind || item.id !== id))}
             onOpenEvidence={() => openPanel('sources', 'prep-sources')} onKeepIdea={keepIdea} />
         </div>}
         <aside aria-labelledby="prep-sources" className={`${panelCls} ${activePanel === 'assistant' ? 'hidden' :
-          activePanel === 'sources' ? 'lg:col-span-2 lg:block xl:col-span-1' : 'hidden lg:col-span-2 lg:block xl:col-span-1'}`}>
+          activePanel === 'sources' ? '' : 'hidden lg:col-span-2 lg:block xl:col-span-1'}`}>
           <h2 id="prep-sources" tabIndex={-1} className={isClassic ? 'border-b border-slate-200 px-4 py-3 font-bold text-slate-900' : 'border-b border-slate-100 bg-slate-50/50 px-4 py-3 font-bold text-slate-900'}>{newsroom ? 'المصادر والسياق' : 'مراجع الإعداد'}</h2>
           <div className="space-y-3 p-3.5">
             <EvidenceSearchPanel key={`${selected?.id ?? 'start'}:${sourceRevision}`} workspace={newsroom ? 'newsroom' : 'programmes'}

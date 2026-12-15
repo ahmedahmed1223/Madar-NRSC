@@ -96,9 +96,11 @@ test('free chat reviews web search for each turn, never reuses consent or includ
     const model = dock.getByLabel('المزوّد والنموذج');
     await model.selectOption('openai/other');
     await expect(web).toHaveCount(0);
-    await expect(dock.getByText(/إعداد تسعير النموذج/)).toBeVisible();
+    await expect(dock.getByText(/البحث غير متاح لهذا النموذج/)).toBeVisible();
+    await expect(dock.getByText(/إعداد تسعير النموذج/)).toHaveCount(0);
     await model.selectOption('openai/unfunded');
-    await expect(dock.getByText(/إعداد حد مالي/)).toBeVisible();
+    await expect(dock.getByText(/البحث غير متاح لهذا النموذج/)).toBeVisible();
+    await expect(dock.getByText(/إعداد حد مالي/)).toHaveCount(0);
     await model.selectOption('openai/sample');
     await expect(web).toBeChecked();
     const history = dock.getByRole('checkbox', { name: /إرفاق آخر الرسائل/ });

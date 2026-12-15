@@ -15,6 +15,8 @@ import { canRead, stationBindingVisible } from './policy';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { handoverTaskWork, handoverWork } from '../shared/handoverWork';
 import { stepTypesOf } from '../shared/productionCards';
+import { editableReference } from '../shared/shiftHandovers';
+import { incomingNewsScope, projectedNews, snapshotHandoverNews } from './shiftHandoverNews';
 
 class HandoverError extends Error {
   constructor(public status: number, message: string, public current?: HandoverRow) { super(message); }
@@ -91,9 +93,12 @@ export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: En
   const recipients = currentRecipients.filter(visibleParticipant)
     .map(id => db.getRow('users', id)?.d).filter(u => u && u.isActive && !u.deletedAt)
     .map(u => ({ userId: u.id, userName: u.fullName, received: storedReceipts.some(r => r.userId === u.id) }));
+  const newsScope = references.some(ref => ref.offerNews) && currentRecipients.includes(auth.user.id)
+    ? incomingNewsScope(db, auth, row.d) : undefined;
   return { ...row, d: { ...record, references: references.map(ref => {
     const target = handoverTarget(db, auth, ref);
-    return target ? { ...ref, available: true as const, title: String(target.title || target.slug || target.name || 'مرجع'),
+    return target ? { ...editableReference(ref), available: true as const, title: String(target.title || target.slug || target.name || 'مرجع'),
+      ...(ref.collection === 'news' && { newsState: projectedNews(db, ref, newsScope) }),
       ...(ref.collection === 'productionCards' ? { work: handoverWork(target, stepTypesOf(db.getRow('settings', 'singleton')?.d)) }
         : ref.collection === 'tasks' ? { work: handoverTaskWork(target) } : {}) } : { available: false as const };
   }) }, receipts, recipients,
@@ -213,7 +218,8 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     if (row.d.state !== 'DRAFT') throw new HandoverError(409, 'هذا التسليم منشور بالفعل');
     checkManualRecipient(db, auth, row.d);
     const now = new Date().toISOString();
-    const published = db.writeRow('shiftHandovers', row.id, { ...row.d, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
+    const references = snapshotHandoverNews(db, auth, row.d);
+    const published = db.writeRow('shiftHandovers', row.id, { ...row.d, references, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
     alertHandoverRecipients(db, published.d, 'publication', Date.now(), published);
     recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_PUBLISH', 'SHIFT_HANDOVER', row.id, 'INFO', `نشر تسليم مناوبة: ${row.d.title || row.id} (${row.d.departmentId})`, req.ip);
     return { row: projectHandover(db, auth, published) };

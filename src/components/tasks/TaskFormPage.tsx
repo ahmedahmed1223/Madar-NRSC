@@ -15,6 +15,7 @@ import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { confirmUnsavedDiscard } from '../../hooks/useUnsavedChangesGuard';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
+import { TaskWritingField } from './TaskWritingField';
 import { TaskTemplatePicker } from './TaskTemplatePicker';
 import { AssignmentReferencePicker, AssignmentReview, AssignmentStepHeading, type AssignmentStep } from './TaskAssignmentWizard';
 import type { AssignmentReference } from '../../services/taskAssignmentReferences';
@@ -443,29 +444,33 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 </button>
               )}
             </div>
-            <input
-              id="task-title-input"
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="مثال: تجهيز التقرير أو متابعة طلب القسم"
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-blue-500"
-            />
+            <TaskWritingField label="العنوان" value={title} onChange={setTitle} maxLength={240}>
+              <input
+                id="task-title-input"
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="مثال: تجهيز التقرير أو متابعة طلب القسم"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-blue-500"
+              />
+            </TaskWritingField>
             {!guided && !editingTask && matchingTemplates.length > 0 && <TaskTemplatePicker templates={matchingTemplates} categories={activeCategories}
               onApply={applyTemplate} />}
           </div>}
 
           {(!guided || step === 0) && <div>
             <label htmlFor="task-desc-textarea" className="block text-xs font-bold text-slate-700 mb-1">التفاصيل والتوجيهات</label>
-            <textarea
-              id="task-desc-textarea"
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="وصف المطلوب، الخطوات الأساسية، وأي ملاحظات تنفيذية..."
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
-            />
+            <TaskWritingField label="التفاصيل" value={description} onChange={setDescription} maxLength={4000}>
+              <textarea
+                id="task-desc-textarea"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="وصف المطلوب، الخطوات الأساسية، وأي ملاحظات تنفيذية..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
+              />
+            </TaskWritingField>
             {canInsertDescription() && <DraftTextInsertion screen="tasks" fieldId="task-desc-textarea"
               label="التفاصيل والتوجيهات" subtitle={title || (guided ? 'مسودة التكليف' : 'مسودة المهمة')}
               value={description} canEdit={canInsertDescription} maxLength={4000} onChange={setDescription} />}

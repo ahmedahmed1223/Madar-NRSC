@@ -16,6 +16,8 @@ export interface TeamComment {
   authorName: string;
   createdAt: string;
   threadId?: string;
+  /** Reporter addendum, stored independently of the editor's working copy. */
+  fieldUpdate?: { title: string; locationName: string; mediaIds: string[] };
 }
 
 export const targetKey = (t: Pick<CommentTarget, 'kind' | 'id'>) => `${t.kind}:${t.id}`;
@@ -24,9 +26,26 @@ const COMMENT_TARGET_KINDS = ['news', 'episode', 'segment', 'story', 'bulletinSt
 
 export function commentError(c: any): string | null {
   if (!c?.target || !COMMENT_TARGET_KINDS.includes(c.target.kind) || typeof c.target.id !== 'string' || !c.target.id.trim()) return 'موضع التعليق غير صالح';
-  if (typeof c.text !== 'string' || !c.text.trim() || c.text.length > 2000) return 'نص التعليق غير صالح';
+  if (typeof c.text !== 'string' || !c.text.trim() || (!c.fieldUpdate && c.text.length > 2000)) return 'نص التعليق غير صالح';
+  if (c.fieldUpdate !== undefined) {
+    const u = c.fieldUpdate;
+    if (!u || c.target.kind !== 'news' || c.threadId || c.mentions?.length ||
+      typeof u.title !== 'string' || !u.title.trim() || u.title.length > 200 ||
+      typeof u.locationName !== 'string' || u.locationName.length > 120 ||
+      !Array.isArray(u.mediaIds) || u.mediaIds.length > 100 || u.mediaIds.some((id: unknown) => typeof id !== 'string' || !id || id.length > 200)) {
+      return 'بيانات التحديث الميداني غير صالحة';
+    }
+  }
   if (c.mentions !== undefined && (!Array.isArray(c.mentions) || c.mentions.length > 20)) return 'الإشارات غير صالحة';
   return null;
+}
+
+export function sameFieldUpdate(saved: TeamComment, next: TeamComment, actorId: string) {
+  return !!saved.fieldUpdate && !!next.fieldUpdate && saved.authorId === actorId &&
+    saved.target.kind === 'news' && next.target?.kind === 'news' && saved.target.id === next.target.id &&
+    saved.text === next.text && saved.fieldUpdate.title === next.fieldUpdate.title &&
+    saved.fieldUpdate.locationName === next.fieldUpdate.locationName &&
+    JSON.stringify(saved.fieldUpdate.mediaIds) === JSON.stringify(next.fieldUpdate.mediaIds);
 }
 
 /** Where a notification about a comment should take the reader. */

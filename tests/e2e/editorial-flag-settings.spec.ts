@@ -6,7 +6,9 @@ test('status settings keep a stable editorial ID through rename, archive, reload
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   try {
-    await page.goto('/settings/bulletins');
+    await page.goto('/settings');
+    await page.getByRole('searchbox', { name: 'البحث في الإعدادات' }).fill('الحالة التحريرية');
+    await page.getByRole('navigation', { name: 'أقسام الإعدادات' }).getByRole('button', { name: /النشرات/ }).click();
     const panel = page.getByRole('region', { name: 'حالات التحرير للأخبار والبرامج' });
     const readFlags = async () => {
       const { collections } = await (await page.request.get('/api/v1/data')).json();

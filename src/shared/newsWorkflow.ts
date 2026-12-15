@@ -175,6 +175,8 @@ export function transitionDenial(can: Can, userId: string, item: Partial<NewsIte
     default:
       // DRAFT / IN_PROGRESS / UNDER_REVIEW: the author, or anyone who may edit any story.
       if (!from) return can('news.create') ? null : 'صلاحياتك لا تسمح بإنشاء الأخبار';
+      if (to === 'UNDER_REVIEW' && from === 'NEEDS_REVISION' && item?.revisionFollowup?.userId === userId &&
+        !item.revisionFollowup.completedAt && can('news.review') && can('news.view')) return null;
       if (from === 'UNDER_REVIEW' && to === 'DRAFT' && (can('news.review') || can('news.approve'))) return null;
       return can('news.edit_any') || (isOwn(item as NewsItem, userId) && can('news.edit_own')) || (item && assignedToDesk(can, userId, item))
         ? null
@@ -343,8 +345,15 @@ export function qualityPassDenial(can: Can, userId: string, item: Partial<NewsIt
  */
 export function awaitsMyReview(can: Can, userId: string, item: Partial<NewsItem>, now = Date.now()): boolean {
   if (item.status !== 'UNDER_REVIEW' || item.deletedAt || item.authorId === userId || !canReviewNews(can)) return false;
+  if (fieldIntake(item)) return false;
   if (reviewClaimedByOther(item, userId, now)) return false;
   return can('news.approve') || !isQualityPassed(item);
+}
+
+/** Operational desk stage. Never rewrite the stored workflow status of a field alert. */
+export function fieldIntake(item: Partial<NewsItem>): boolean {
+  return deskOpen(item) && !!(item.breakingRequest || item.deskAlertCount !== undefined ||
+    item.content?.includes('[عاجل من الميدان: يُستكمل النص في الديسك]')) && !!contentDenial(item, 'UNDER_REVIEW');
 }
 
 const sameStamp = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

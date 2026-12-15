@@ -31,6 +31,24 @@ it('rehearses an isolated copy without changing live data or revision', async ()
   expect(fs.readdirSync(path.join(server.dir, 'rehearsals'))).toEqual([]);
 });
 
+it('restores an unindexed 7.11.0 snapshot and can resolve pending actions without rewriting the backup', async () => {
+  const linkUrl = '/bulletins/rehearsal?story=review';
+  const notice = { id: 'pending-review', actionKind: 'story-review', linkUrl, isRead: false };
+  server.db.writeRow('notifications', notice.id, notice, 1, null);
+  const snapshot = await server.db.createBackup();
+  const source = path.join(server.db.backupsDir, snapshot.fileName);
+  const probe = new Database(source);
+  try {
+    probe.exec('DROP INDEX idx_notification_action_link');
+    expect(probe.prepare('SELECT max(version) FROM schema_migrations').pluck().get()).toBe(23);
+  } finally { probe.close(); }
+  const original = fs.readFileSync(source);
+  server.db.deleteRow('notifications', notice.id, null);
+  await server.db.restoreBackup(snapshot.fileName);
+  expect(server.db.openActionNotices(linkUrl).map(row => row.d)).toEqual([notice]);
+  expect(fs.readFileSync(source)).toEqual(original);
+});
+
 it('rehearses and restores schema 5 while classifying old uploads', async () => {
   const id = 'legacy-attachment';
   server.db.insertUpload({
@@ -72,6 +90,7 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP INDEX idx_entities_source_id;
       DROP INDEX idx_entities_program_type_id;
       DROP INDEX idx_bulletin_story_context;
+      DROP INDEX idx_notification_action_link;
       DROP INDEX idx_audit_target_activity;
       DROP INDEX idx_work_log_focus_field;
       DROP INDEX idx_entities_deleted_at;
@@ -116,6 +135,7 @@ it('upgrades a version 20 SQLite backup and preserves its blocked-task ledger wi
       DROP TABLE ai_usage_attempt_facts;
       DROP TABLE ai_usage_request_scopes;
       DROP TABLE push_digest_queue;
+      DROP INDEX idx_notification_action_link;
       DELETE FROM schema_migrations WHERE version >= 21;
       INSERT INTO task_blocked_ledger(version, task_id, task_version, station_id, actor_id, occurred_at)
       VALUES (9, 'known-task', 2, 'known-station', 'known-actor', '2026-12-08T00:00:00Z');

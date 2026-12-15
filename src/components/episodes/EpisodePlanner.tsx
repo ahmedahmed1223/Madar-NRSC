@@ -38,6 +38,7 @@ import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { templateFromEpisode } from '../../shared/episodePlan';
 import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
+import { EpisodeIdeaTool } from './EpisodeIdeaTool';
 import { navigateTo } from '../../services/uiEvents';
 
 interface EpisodePlannerProps {
@@ -405,9 +406,14 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
           <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
             {BRIEF_FIELDS.map((f) => (
               <div key={f.key} className={f.key === 'idea' || f.key === 'sources' ? 'md:col-span-2' : ''}>
-                <label htmlFor={`brief-${f.key}`} className="block text-xs font-bold text-slate-700 mb-1">
-                  {f.label}
-                </label>
+                <div className="flex items-center gap-1 mb-1">
+                  <label htmlFor={`brief-${f.key}`} className="text-xs font-bold text-slate-700">{f.label}</label>
+                  {canEditEpisode && !savingBrief && (f.key === 'idea' || f.key === 'angle') && (
+                    <EpisodeIdeaTool label={f.key === 'idea' ? 'اقتراح فكرة للحلقة' : 'اقتراح زاوية للحلقة'}
+                      topic={episode.title} value={brief[f.key] || ''}
+                      onChange={text => setBrief(current => ({ ...current, [f.key]: text }))} />
+                  )}
+                </div>
                 <textarea
                   id={`brief-${f.key}`}
                   rows={f.rows}

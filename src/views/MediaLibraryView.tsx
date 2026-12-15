@@ -24,6 +24,9 @@ import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMed
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
+import { useLibraryDrop } from '../components/media/LibraryDrop';
+import { LibraryStorageFiles } from '../components/media/LibraryStorageFiles';
+import { assignedWorkOnly } from '../shared/assignedWork';
 import { ensureLibraryDay, libraryDayFolder, libraryDayPath } from '../services/mediaLibraryDay';
 import { MediaSourceFilter, MediaUploadDestination, mediaUploadId, useMediaStorageFilter, useMediaStorageInventory, type UploadDestination } from '../components/media/MediaStorageControls';
 import { MediaEditorialPanel } from '../components/media/MediaEditorialPanel';
@@ -170,6 +173,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [presentation, setPresentation] = useQueueFilter<'grid' | 'list'>(currentUser.id, 'media', 'view', 'grid', ['grid', 'list']);
   const listView = presentation === 'list';
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
+  const batch = useLibraryDrop({ user: currentUser, canUpload, canOrganize: folders.canFileByDate,
+    folder: folders.folder, label: folders.destinationName(folders.folder?.id ?? null) });
   const dayKey = 'madar.media.day:' + JSON.stringify([dataStore.workspaceDatabase(currentUser.id), currentUser.id, currentUser.stationId]);
   const zone = stationTimeZone(apiService.getSettings().defaultTimezone) || 'UTC';
   const [today, setToday] = useState(() => libraryDayPath(zone));
@@ -569,7 +574,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" {...batch.handlers}>
       <header className="workspace-heading">
         {isClassic ? (
           <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
@@ -603,6 +608,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {canUpload && <ExternalLinkPanel kind="upload" className="min-w-0" />}
         </div>
       </header>
+
+      {RbacService.hasPermission(currentUser, 'media.view') && !assignedWorkOnly(p => RbacService.hasPermission(currentUser, p)) &&
+        <LibraryStorageFiles key={dayKey} />}
 
       <div role="group" aria-label="تصفية مكتبة الوسائط" className={isClassic
         ? '@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4'
@@ -744,6 +752,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           if (todayId) { resetFilters(); folders.open(todayId); }
           else handleOpenUpload(undefined, undefined, true);
         } }} />
+      {batch.strip}
 
       <div className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex flex-wrap items-baseline gap-x-3">

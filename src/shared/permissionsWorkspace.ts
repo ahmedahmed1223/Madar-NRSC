@@ -27,6 +27,7 @@ export function previewModuleAccess(
   departments: readonly Department[],
 ): boolean {
   const subject = moduleSubject(user, roleId, departments);
+  if (nav === 'on-air' && !allowsModule(settings, 'air', subject)) return false;
   if (nav === 'on-air' || nav === 'studio-screen' || nav === 'calendar') {
     return allowsModule(settings, 'programmes', subject) || allowsModule(settings, 'bulletins', subject);
   }

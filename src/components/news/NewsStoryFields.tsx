@@ -1,6 +1,7 @@
 import { copyTextToClipboard } from '../../services/clipboard';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Check, Copy, Flame, Wand2, X } from 'lucide-react';
+import { Captions, Check, Copy, Flame, Mic, PanelBottom, Wand2, WandSparkles, X } from 'lucide-react';
+import { FieldTool } from '../editor/FieldTool';
 import { countLabel } from '../../shared/arabicPlural';
 import { ProofreadButton } from '../editor/WritingAids';
 import { CoverageOverlap } from '../news/CoverageOverlap';
@@ -30,11 +31,15 @@ interface NewsStoryFieldsProps {
   onSummaryChange: (value: string) => void;
   onApplyProofread: (title: string, summary: string) => void;
   onNoteOnHeadline: (excerpt: string, note: string) => void;
+  onSuggest?: (field: 'title' | 'shortTitle' | 'summary') => void;
+  onOpenGraphics?: () => void;
+  toolsDisabled?: boolean;
 }
 
 export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
   title, shortTitle, summary, readOnly, canEditContent, canPostReview, isNew, stationId, isBreaking, contentError,
   onTitleChange, onShortTitleChange, onSummaryChange, onApplyProofread, onNoteOnHeadline,
+  onSuggest, onOpenGraphics, toolsDisabled,
 }) => {
   const headlineRef = useRef<HTMLTextAreaElement>(null);
   const [copiedTitle, setCopiedTitle] = useState(false);
@@ -67,11 +72,14 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
             {copyError && <p role="alert" className="text-sm text-red-700">تعذر نسخ العنوان. حدّده وانسخه يدوياً.</p>}
             {/* Title Input */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="news-headline-input" className="block text-xs font-bold text-slate-700">
-                  العنوان الرئيسي للمادة الصحفية *
-                </label>
-                <div className="flex items-center gap-2">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
+                <div className="flex items-center gap-1">
+                  <label htmlFor="news-headline-input" className="text-xs font-bold text-slate-700">
+                    العنوان الرئيسي للمادة الصحفية *
+                  </label>
+                  {onSuggest && <FieldTool icon={WandSparkles} label="اقتراح عنوان الخبر" disabled={toolsDisabled} onClick={() => onSuggest('title')} />}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`text-2xs tabular-nums px-2 py-0.5 rounded-md font-semibold transition-colors ${
                       title.length === 0
@@ -142,11 +150,15 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
 
             {/* Short Title & Ticker Simulator */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="news-short-title-input" className="block text-xs font-bold text-slate-700">
-                  العنوان المختصر (يستخدم في شريط البث السفلي Ticker والأوتوكيو)
-                </label>
-                <div className="flex items-center gap-2">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
+                <div className="flex items-center gap-1">
+                  <label htmlFor="news-short-title-input" className="text-xs font-bold text-slate-700">
+                    العنوان المختصر <span className="sr-only">للشريط والأوتوكيو</span>
+                  </label>
+                  {onSuggest && <FieldTool icon={Captions} label="اقتراح عنوان مختصر للشريط" disabled={toolsDisabled} onClick={() => onSuggest('shortTitle')} />}
+                  {onOpenGraphics && <FieldTool icon={PanelBottom} label="إعداد شارات الخبر" disabled={toolsDisabled} onClick={onOpenGraphics} />}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                     {countLabel(shortTitle.length, { one: 'حرف واحد', two: 'حرفان', few: 'أحرف', many: 'حرفاً', zero: '0 حرف' })}
                   </span>
@@ -213,11 +225,14 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
 
             {/* Summary / Lead Paragraph */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="news-summary-textarea" className="block text-xs font-bold text-slate-700">
-                  المقدمة والملخص الإخباري
-                </label>
-                <div className="flex items-center gap-2">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
+                <div className="flex items-center gap-1">
+                  <label htmlFor="news-summary-textarea" className="text-xs font-bold text-slate-700">
+                    المقدمة والملخص الإخباري
+                  </label>
+                  {onSuggest && <FieldTool icon={Mic} label="اقتراح مقدمة المذيع" disabled={toolsDisabled} onClick={() => onSuggest('summary')} />}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                     {countLabel((summary.match(/\S+/g) || []).length, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: '0 كلمة' })}
                   </span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapBulletinSheet, MIDDAY_BULLETIN_MAP, parseBulletinDuration, resolveImportedColleague } from '../../src/shared/bulletinImport';
+import { bulletinImportTiming, mapBulletinSheet, MIDDAY_BULLETIN_MAP, parseBulletinDuration, resolveImportedColleague } from '../../src/shared/bulletinImport';
 import { chatReadsError } from '../../src/shared/chat';
 
 describe('daily bulletin import', () => {
@@ -33,6 +33,18 @@ describe('daily bulletin import', () => {
     const people = [{ id: 'a', fullName: 'أحمد الأول' }, { id: 'b', fullName: 'أحمد الثاني' }];
     expect(resolveImportedColleague('أحمد', people)).toBeUndefined();
     expect(resolveImportedColleague('أحمد الثاني', people)).toBe('b');
+  });
+
+  it('previews the same clock as the rundown, with manual breaks and missing clips kept separate', () => {
+    const rows = [
+      { type: 'VO', script: 'نص قصير', durationSeconds: 75 },
+      { type: 'PKG', script: '' },
+      { type: 'VO', script: '', durationSeconds: 0 },
+      { type: 'BREAK', script: '', durationSeconds: 20 },
+      { type: 'READER', script: 'قراءة قصيرة', durationSeconds: 50 },
+    ] as const;
+    expect(bulletinImportTiming(rows)).toEqual({ baseSeconds: 26, videoSeconds: 75, missingVideo: 2 });
+    expect(bulletinImportTiming([])).toEqual({ baseSeconds: 0, videoSeconds: 0, missingVideo: 0 });
   });
 });
 

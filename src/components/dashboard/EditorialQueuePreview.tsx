@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { fieldIntake } from '../../shared/newsWorkflow';
 import { ArrowUpLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Category, NewsItem } from '../../types';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -28,7 +29,7 @@ export function EditorialQueuePreview({ items, categories, onOpen, onOpenList }:
   const { tabs, rows } = useMemo(() => {
     const queues: Record<Queue, NewsItem[]> = { DRAFT: [], UNDER_REVIEW: [], APPROVED: [], PUBLISHED: [] };
     for (const item of items) {
-      if (item.deletedAt || !Object.hasOwn(queues, item.status)) continue;
+      if (item.deletedAt || !Object.hasOwn(queues, item.status) || (item.status === 'UNDER_REVIEW' && fieldIntake(item))) continue;
       if (selected && item.categoryId !== selected &&
           (categoryNames.has(item.categoryId) || item.categoryName !== categoryNames.get(selected))) continue;
       queues[item.status as Queue].push(item);

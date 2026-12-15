@@ -14,7 +14,7 @@ test('source comparison never overwrites copy without confirmation and undo prot
     expect(result.results.every((r: any) => r.ok), JSON.stringify(result.results)).toBe(true);
   };
   try {
-    await sync([{ c: 'news', op: 'upsert', id: newsId, d: { ...data.collections.news[0].d, id: newsId, title: 'خبر مقارنة مستقل', summary: 'نص المصدر الأول', status: 'DRAFT' } }]);
+    await sync([{ c: 'news', op: 'upsert', id: newsId, d: { ...data.collections.news[0].d, id: newsId, title: 'خبر مقارنة مستقل', summary: 'نص المصدر الأول', status: 'UNDER_REVIEW' } }]);
     const created = await (await admin.page.request.get('/api/v1/data')).json();
     const source = created.collections.news.find((r: any) => r.id === newsId);
     await sync([

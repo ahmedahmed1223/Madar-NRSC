@@ -1,4 +1,5 @@
 import { editorialDefaults } from '../../shared/editorialDefaults';
+import { correctionChoices, newsApprovalBlock, urgentApprovalAllowed, type NewsDecisionOptions } from '../../shared/newsApproval';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import type { NewsArchiveFilters } from '../../shared/newsArchive';
 import type { CreateCorrectionInput, NewsCorrection } from '../../shared/newsCorrections';
@@ -199,7 +200,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
     toStatus: NewsStatus,
     userOrComment?: User | string,
     optionalComment?: string,
-    opts: { scheduledDate?: string } = {}
+    opts: NewsDecisionOptions = {}
   ): NewsItem {
     const all = getStored<NewsItem[]>(STORAGE_KEYS.NEWS, []);
     const idx = all.findIndex((n) => n.id === newsId);
@@ -210,6 +211,13 @@ export function createNewsApi(deps: ApiDomainDeps) {
     const item = all[idx];
     const fromStatus = item.status;
     if (fromStatus === toStatus) return item;
+    const defaults = editorialDefaults(deps.getSettings(), item.stationId ?? currentUser.stationId);
+    const block = toStatus === 'APPROVED' && newsApprovalBlock(item, currentUser.id, defaults);
+    if (block && !(urgentApprovalAllowed(item, defaults) && opts.urgentApprovalReason?.trim())) throw new Error(block);
+    if (toStatus === 'UNDER_REVIEW' && item.revisionFollowup && !item.revisionFollowup.completedAt &&
+        (item.revisionFollowup.userId !== currentUser.id || (!item.revisionFollowup.receivedAt && item.authorId !== currentUser.id))) {
+      throw new Error('يؤكد مسؤول التصحيح الاستلام ثم يعيد الخبر للمراجعة');
+    }
 
     const denial =
       transitionDenial((perm) => RbacService.hasPermission(currentUser, perm), currentUser.id,
@@ -253,6 +261,14 @@ export function createNewsApi(deps: ApiDomainDeps) {
       editorName: toStatus === 'PUBLISHED' || (toStatus === 'APPROVED' && fromStatus !== 'SCHEDULED') ? currentUser.fullName : item.editorName,
       updatedAt: now,
     };
+    if (toStatus === 'NEEDS_REVISION') {
+      const userId = opts.revisionUserId || item.authorId;
+      const selected = correctionChoices(item).find(choice => choice.id === userId);
+      if (!selected || !comment?.trim()) throw new Error('اختر مسؤول التصحيح واكتب سبب الإعادة');
+      updated.revisionFollowup = { userId, userName: selected.name ?? '', note: comment.trim(), requestedById: by.id, at: now };
+    }
+    if (block) updated.urgentApprovalReason = opts.urgentApprovalReason!.trim();
+    else delete updated.urgentApprovalReason;
     if (toStatus === 'SCHEDULED') updated.scheduledDate = scheduledDate;
     else if (fromStatus === 'SCHEDULED') updated.scheduledDate = undefined; // schedule cancelled or published
     if (toStatus === 'APPROVED' && fromStatus !== 'SCHEDULED') {

@@ -67,7 +67,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   const [refreshId, setRefreshId] = useState(0);
   const retryModels = () => setRefreshId(id => id + 1);
   const [review, setReview] = useState<{
-    target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; decide: (accept: boolean, remember?: boolean) => void;
+    target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; canRemember: boolean; decide: (accept: boolean, remember?: boolean) => void;
   } | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +137,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     includeHistory?: boolean;
     includeInstructions?: boolean;
     webSearch?: boolean;
+    requireWebSearch?: boolean;
     useSharedMemory?: boolean;
     useProjectMemory?: boolean;
     evidence?: readonly AiWorkspaceEvidenceReference[];
@@ -150,6 +151,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
     controller.current = request;
     const remote = options.remote;
     const webSearch = options.webSearch === true;
+    const requireWebSearch = options.requireWebSearch === true;
     const instructions = !remote || options.includeInstructions === true;
     const useMemory = instructions && memory && !temporary;
     const useSharedMemory = instructions && options.useSharedMemory === true && !temporary;
@@ -166,7 +168,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       availableHistory -= content.length;
       return content ? [{ role: item.role, text: content }] : [];
     }).reverse() : [];
-    const evidenceKey = JSON.stringify([options.regenerateFrom, remote?.provider, options.includeHistory, instructions, editorialDomain, evidence, temporaryHistory, agent, activeRecord, useTools, useSharedMemory, useProjectMemory, webSearch]);
+    const evidenceKey = JSON.stringify([options.regenerateFrom, remote?.provider, options.includeHistory, instructions, editorialDomain, evidence, temporaryHistory, agent, activeRecord, useTools, useSharedMemory, useProjectMemory, webSearch, requireWebSearch]);
     const previous = attempt.current;
     const reusable = previous?.text === text && previous.model === model && previous.target === key && previous.useMemory === useMemory && previous.evidenceKey === evidenceKey;
     let turn: TurnEvent | null = null;
@@ -184,7 +186,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       const currentRoute = data.remoteRoutes?.find(route => route.provider === remote?.provider && route.model === model);
       const permitted = remote ? !!currentRoute : data.allowedModels.includes(model);
       if (!data.enabled || !permitted) throw new Error('لم يعد هذا النموذج متاحًا. اختر نموذجًا آخر.');
-      if (webSearch && (currentRoute?.provider !== 'openai' || !currentRoute.webSearch || projectId || options.regenerateFrom ||
+      if (webSearch && (currentRoute?.provider !== 'openai' || !currentRoute.webSearch || options.regenerateFrom ||
         options.includeHistory || instructions || memory || useSharedMemory || useProjectMemory || evidence.length ||
         temporaryHistory.length || agent || activeRecord || editorialDomain || useTools)) {
         throw new Error('لم يعد بحث الويب متاحًا لهذه الرسالة. راجع النموذج والسياق قبل إعادة الإرسال.');
@@ -209,18 +211,20 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       };
       let approval;
       if (remote) {
-        const disclosure = { includeHistory: !!options.includeHistory, includeInstructions: instructions, ...(webSearch && { webSearch: true }) };
+        const disclosure = { includeHistory: !!options.includeHistory, includeInstructions: instructions, ...(webSearch && { webSearch: true }),
+          ...(requireWebSearch && { requireWebSearch: true as const }) };
         const preview = await apiFetch<{ data: WorkspaceDisclosureReview }>(base + path.replace('/generate', '/review'), {
           method: 'POST', signal: request.signal, json: { ...fields, provider: remote.provider, disclosure },
         });
         if (request.signal.aborted) return false;
-        if (!!preview.data.webSearch !== webSearch || webSearch && (preview.data.messages.length !== 2 ||
+        if (!!preview.data.webSearch !== webSearch || !!preview.data.requireWebSearch !== requireWebSearch || webSearch && (preview.data.messages.length !== 2 ||
           preview.data.messages[1].role !== 'user' || preview.data.messages[1].content !== text)) {
           throw new Error('تغيّرت بيانات بحث الويب. راجع الرسالة قبل إعادة الإرسال.');
         }
         const systemHash = hashSystemContent(preview.data.messages[0]?.content ?? '');
         const pinKey = JSON.stringify([threadId ?? 'temporary', remote.provider, model, systemHash, !!options.includeHistory, instructions]);
-        let approved = !webSearch && pinnedApprovals.current.has(pinKey);
+        const canRemember = !webSearch && !options.includeHistory && !instructions && preview.data.messages.length === 2;
+        let approved = canRemember && pinnedApprovals.current.has(pinKey);
         if (!approved) {
           approved = await new Promise<boolean>(resolve => {
             let settled = false;
@@ -229,12 +233,12 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
               if (settled) return;
               settled = true;
               request.signal.removeEventListener('abort', cancel);
-              if (!webSearch && accepted && remember) pinnedApprovals.current.add(pinKey);
+              if (canRemember && accepted && remember) pinnedApprovals.current.add(pinKey);
               setReview(null);
               resolve(accepted);
             };
             request.signal.addEventListener('abort', cancel, { once: true });
-            setReview({ data: preview.data, route: remote, target: key, decide });
+            setReview({ data: preview.data, route: remote, target: key, decide, canRemember });
           });
         }
         if (!approved || request.signal.aborted) { attempt.current = null; return false; }

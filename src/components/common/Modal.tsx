@@ -5,6 +5,7 @@ import { useModalFocus } from '../../hooks/useModalFocus';
 import { tabStops } from '../../shared/focus';
 
 interface ModalProps {
+  mobileSheet?: boolean;
   isOpen: boolean;
   onClose: () => void;
   title: string;
@@ -16,6 +17,7 @@ interface ModalProps {
 }
 
 export const Modal: React.FC<ModalProps> = ({
+  mobileSheet,
   isOpen,
   onClose,
   title,
@@ -53,7 +55,7 @@ export const Modal: React.FC<ModalProps> = ({
   const widthClass = maxWidthClasses[effectiveWidthKey] || maxWidthClasses['2xl'];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+    <div className={`fixed inset-0 z-50 flex justify-center sm:p-4 bg-slate-900/60 backdrop-blur-xs ${mobileSheet ? 'items-end sm:items-center' : 'items-center p-2'}`}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -61,7 +63,7 @@ export const Modal: React.FC<ModalProps> = ({
         aria-labelledby={titleId}
         aria-describedby={subtitle ? subtitleId : undefined}
         aria-modal="true"
-        className={`workspace-dialog relative w-full ${widthClass} flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden max-h-[calc(100dvh-2rem)]`}
+        className={`workspace-dialog relative w-full ${widthClass} flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden max-h-[calc(100dvh-2rem)] ${mobileSheet ? 'max-sm:rounded-b-none max-sm:pb-[env(safe-area-inset-bottom)]' : ''}`}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 px-4 sm:px-6 py-2 sm:py-3 border-b border-slate-200 bg-slate-50/80">

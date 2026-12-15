@@ -1,4 +1,5 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
+import { NewsRundownAction } from '../components/news/NewsRundownAction';
 import { notify } from '../services/notify';
 import { authClient } from '../services/authClient';
 import { ReviewThreads, type ReviewSeed } from '../components/editor/ReviewThreads';
@@ -7,6 +8,9 @@ import { NewsDeskHandoff } from '../components/news/NewsDeskHandoff';
 import { spokenReadTime } from '../shared/readTime';
 import { dataStore, QUEUED_MESSAGE } from '../services/dataStore';
 import { claimReview, passQuality, releaseReview, closeBreakingRequest } from '../services/newsReview';
+import { acknowledgeRevision } from '../services/newsReview';
+import { RevisionRecipient } from '../components/news/RevisionRecipient';
+import { correctionChoices, newsApprovalBlock, urgentApprovalAllowed, type NewsDecisionOptions } from '../shared/newsApproval';
 import { activeReviewClaim, canRequestBreaking, canReviewNews, claimDenial, isQualityPassed, qualityPassDenial } from '../shared/newsWorkflow';
 import { categoryTree } from '../shared/newsCategories';
 import { digitalApprovalStatus, digitalCopyOf, digitalPackageError, hasDigitalCopy } from '../shared/digitalPublishing';
@@ -17,7 +21,7 @@ import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { NewsCorrectionsPanel } from '../components/editor/NewsCorrectionsPanel';
 import { matchingPronunciations } from '../shared/pronunciation';
 import { confirmDialog, promptDialog } from '../services/dialogs';
-import { contentDenial, isBreakingLive, isUnderEmbargo } from '../shared/newsWorkflow';
+import { contentDenial, fieldIntake, isBreakingLive, isUnderEmbargo } from '../shared/newsWorkflow';
 import { reviewRoute, sameReviewTarget, type ReviewStage } from '../shared/newsReviewQueue';
 import { NewsTimeHint } from '../components/news/NewsTimeHint';
 import { newsTimeLabel } from '../services/newsTime';
@@ -31,7 +35,7 @@ import { Modal } from '../components/common/Modal';
 import { useNewsDraftPersistence } from '../hooks/useNewsDraftPersistence';
 import { NewsDraftRecoveryPanel } from '../components/editor/NewsDraftRecoveryPanel';
 import { newsDraftKey } from '../shared/newsDraftKey';
-import { stationName, stationsOf } from '../shared/stations';
+import { stationsOf } from '../shared/stations';
 import { NewsVideo, primaryVideoUrl, videosError, videosOf } from '../shared/newsVideos';
 import {
   Save,
@@ -50,6 +54,8 @@ import {
   MessageSquarePlus,
   CornerUpLeft,
   Sparkles,
+  SpellCheck,
+  Tv,
 } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { RichTextEditor } from '../components/editor/RichTextEditor';
@@ -64,6 +70,7 @@ import { editorialDefaults } from '../shared/editorialDefaults';
 import { selectedEditorialParagraph } from '../components/editor/editorialParagraphReview';
 import { NewsEditorEvidence } from '../components/editor/NewsEditorEvidence';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
+import { FieldTool } from '../components/editor/FieldTool';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
 import { wordDiff, type DiffRun } from '../shared/textDiff';
 import { plainText } from '../shared/bulletins';
@@ -104,7 +111,7 @@ interface NewsEditorViewProps {
   defaultStoryId?: string;
   /** Returns the saved story, or null if the save was refused. */
   onSave: (newsData: NewsEditorPayload, opts?: { stay?: boolean }) => Promise<NewsItem | null>;
-  onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string) => Promise<boolean | 'queued'>;
+  onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string, decision?: NewsDecisionOptions) => Promise<boolean | 'queued'>;
   onCancel: () => void;
   reviewStage?: ReviewStage;
   onNextReview?: (id: string) => void;
@@ -162,7 +169,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [fieldLine, setFieldLine] = useState('');
   const isFieldForm = fieldBreaking && !newsItem && canRequestBreaking(can);
   const initialLocation = startsInFieldForm
-    ? stationName(stationsOf(apiService.getSettings()), currentUser.stationId) || ''
+    ? stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? ''
     : 'المقر الرئيسي';
   const [title, setTitle] = useState('');
   const [shortTitle, setShortTitle] = useState('');
@@ -190,15 +197,17 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
 
   const [statusComment, setStatusComment] = useState('');
+  const [revisionUserId, setRevisionUserId] = useState('');
   const [decisionItem, setDecisionItem] = useState<NewsItem>();
   const showCommentModal = !!decisionItem;
   const [pendingStatus, setPendingStatus] = useState<NewsStatus | null>(null);
 
   // Broadcast Production State
-  const [isCgModalOpen, setIsCgModalOpen] = useState(false);
+  const [graphicsSource, setGraphicsSource] = useState<'toolbar' | 'ticker'>();
   const [assistant, setAssistant] = useState<{
     paragraph?: ReturnType<typeof selectedEditorialParagraph>;
-    initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD';
+    initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD';
+    headlineTarget?: 'title' | 'shortTitle';
     initialInstruction?: string;
   } | null>(null);
   const [selectedParagraph, setSelectedParagraph] = useState<ReturnType<typeof selectedEditorialParagraph>>();
@@ -246,6 +255,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (data.shortTitle) setShortTitle(data.shortTitle);
     if (data.summary) setSummary(data.summary);
     if (data.content) setContent(data.content);
+    setContentError(previous => previous && data[previous.field] ? null : previous);
   };
 
   // One read-time figure (the same function as the body editor's footer): the lead and the body.
@@ -531,7 +541,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canEditContent = editableStory && !lockedByOther && !(workspaceDraftId && saving);
   /** Read-only: every field shows the text without accepting input. */
   const ro = !canEditContent;
-  const transitions = newsItem?.id ? availableTransitions(can, currentUser.id, newsItem) : [];
+  const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
+  const urgentException = !!(reviewBlock && newsItem && urgentApprovalAllowed(newsItem, defaults));
+  const followup = newsItem?.revisionFollowup;
+  const transitions = newsItem?.id ? availableTransitions(can, currentUser.id, newsItem).filter(to => {
+    if (to === 'APPROVED') return !fieldIntake(newsItem) && (!reviewBlock || urgentException);
+    if (to === 'UNDER_REVIEW' && followup && !followup.completedAt) {
+      return followup.userId === currentUser.id && (!!followup.receivedAt || followup.userId === newsItem.authorId);
+    }
+    return true;
+  }) : [];
   // Review mode: the story waits for review and this person reviews or approves.
   const underReview = newsItem?.status === 'UNDER_REVIEW';
   const reviewClaim = activeReviewClaim(newsItem);
@@ -542,14 +561,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     }
   };
   const mayClaim = underReview && claimDenial(can, currentUser.id, newsItem) === null;
-  // Approvers decide directly; the pass is for reviewers without publishing authority.
-  const mayPassQuality = underReview && !can('news.approve') && qualityPassDenial(can, currentUser.id, newsItem) === null;
+  const mayPassQuality = underReview && (!can('news.approve') || defaults.newsApprovalPolicy !== 'direct') &&
+    qualityPassDenial(can, currentUser.id, newsItem) === null;
   const qualityPassed = !!newsItem && isQualityPassed(newsItem);
   // Review mode whenever this person has a review decision to take on the story (not its author's withdraw).
   const reviewMode = underReview && !!newsItem && canReviewNews(can) && (transitions.some((t) => t === 'APPROVED' || t === 'NEEDS_REVISION' || t === 'REJECTED') || mayPassQuality || mayClaim || !!reviewClaim);
   const canFocusWriting = !ro && !reviewMode;
   const focusedWriting = canFocusWriting && focusWriting;
   const assistantOpen = !!assistant && canEditContent && canUseEditorialAi && !reviewMode;
+  const showFieldTools = canFocusWriting && canUseEditorialAi && !assistantOpen;
   useEffect(() => {
     setAssistant(null);
     setSelectedParagraph(undefined);
@@ -816,6 +836,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   };
 
   const resetDecision = () => {
+    setRevisionUserId('');
     setDecisionItem(undefined);
     setPendingStatus(null);
     setStatusComment('');
@@ -835,6 +856,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setStatusComment('');
     setScheduleAt('');
     setPendingStatus(status);
+    setRevisionUserId(newsItem.authorId);
     setDecisionItem(newsItem);
   };
 
@@ -872,9 +894,20 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const needsComment = pendingStatus === 'NEEDS_REVISION' || pendingStatus === 'REJECTED';
-  const writerName = newsItem?.authorName || 'الكاتب';
+  const overriding = pendingStatus === 'APPROVED' && urgentException;
+  const needsComment = pendingStatus === 'NEEDS_REVISION' || pendingStatus === 'REJECTED' || overriding;
+  const choices = correctionChoices(decisionItem ?? {});
+  const writerName = choices.find(choice => choice.id === revisionUserId)?.name || 'الكاتب';
+  const toWriter = revisionUserId === decisionItem?.authorId;
   const dialogCopy =
+    overriding ? {
+      title: 'اعتماد عاجل باستثناء موثّق',
+      explain: 'ستتجاوز مرحلة التدقيق لهذا الخبر فقط. يظهر اسمك وسبب الاستثناء في سجل سير العمل.',
+      label: 'سبب استثناء العاجل (مطلوب)',
+      placeholder: 'اكتب المبرر التحريري في ٥٠٠ حرف على الأكثر',
+      reasons: [],
+      confirm: 'تأكيد الاعتماد الاستثنائي',
+    } :
     pendingStatus === 'APPROVED' && decisionItem?.status === 'SCHEDULED'
       ? {
           title: 'إلغاء جدولة النشر',
@@ -886,12 +919,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         }
       : pendingStatus === 'NEEDS_REVISION'
       ? {
-          title: 'إعادة الخبر للكاتب',
+          title: toWriter ? 'إعادة الخبر للكاتب' : 'إعادة الخبر للتصحيح',
           explain: `يعود الخبر إلى ${writerName} بحالة «مُعاد للتعديل» ليعدّله ثم يرسله للمراجعة من جديد. يصله سببك في تنبيه وفي سجل سير العمل.`,
           label: 'سبب الإعادة (مطلوب)',
           placeholder: 'مثال: الرقم في الفقرة الثانية يحتاج مصدراً رسمياً',
           reasons: ['المصدر غير موثق', 'أرقام بحاجة لتدقيق', 'الصياغة', 'العنوان لا يطابق النص', 'ينقص رد الطرف الآخر'],
-          confirm: 'إعادة للكاتب',
+          confirm: toWriter ? 'إعادة للكاتب' : 'إرسال طلب التصحيح',
         }
       : pendingStatus === 'REJECTED'
       ? {
@@ -1006,7 +1039,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         setDecisionItem(saved);
       }
       // datetime-local is local time; send an absolute instant.
-      const accepted = await onUpdateStatus(newsItem.id, pendingStatus, statusComment, pendingStatus === 'SCHEDULED' ? newsWallInstant(scheduleAt) : undefined);
+      const accepted = await onUpdateStatus(newsItem.id, pendingStatus, statusComment, pendingStatus === 'SCHEDULED' ? newsWallInstant(scheduleAt) : undefined,
+        pendingStatus === 'NEEDS_REVISION' ? { revisionUserId } : overriding ? { urgentApprovalReason: statusComment.trim() } : undefined);
       if (!accepted) return;
       resetDecision();
       if (accepted === 'queued') return;
@@ -1104,7 +1138,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   const archiveTrigger = useEditorialArchiveTrigger();
   const activeHandoff = !!(newsItem?.breakingRequest || newsItem?.deskAssignment || newsItem?.deskReceipt);
-  const handoffPanel = newsItem && <NewsDeskHandoff key={newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
+  const handoffPanel = newsItem && <NewsDeskHandoff key={'desk:' + newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
     busy={reviewBusy || saving || statusSubmitting} pending={pendingWrite} dirty={isDirty} run={runReview} />;
   if (isFieldForm) {
     const fullOnly = { ...formFields(), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
@@ -1222,6 +1256,17 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {activeHandoff && handoffPanel}
+      {reviewBlock && <p role="status" className="text-sm font-medium text-amber-800">{reviewBlock}</p>}
+      {followup && <section aria-label="متابعة التصحيح" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800">
+        <div className="min-w-0 flex-1 basis-64">
+          <strong>مسؤول التصحيح · {followup.userName}</strong> · {pendingWrite ? 'بانتظار المزامنة' : followup.completedAt
+            ? 'أُنجز وأُعيد للمراجعة' : followup.receivedAt ? 'أكّد الاستلام' : 'بانتظار الاستلام'}
+          {!followup.completedAt && <p className="wrap-anywhere">{followup.note}</p>}
+        </div>
+        {!followup.receivedAt && !followup.completedAt && followup.userId === currentUser.id &&
+          <button type="button" className={QUIET_BUTTON + ' min-h-11 px-3'} disabled={pendingWrite || reviewBusy || isDirty}
+            onClick={() => void runReview(() => acknowledgeRevision(newsItem!.id), 'تم تأكيد استلام التصحيح')}>استلام التصحيح</button>}
+      </section>}
       {newsItem?.breakingRequest && (
         <div role="status" className="bg-red-50 border border-red-200 p-3 rounded-2xl text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold flex items-center gap-2">
@@ -1369,7 +1414,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   className={`min-h-11 flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shadow-2xs ${PRIMARY_BUTTON}`}
                 >
                   <CheckCircle className="w-4 h-4" />
-                  {nextReviewId && onNextReview ? 'اعتماد والتالي' : 'اعتماد الخبر للنشر'}
+                  {urgentException ? 'اعتماد استثنائي للعاجل' : nextReviewId && onNextReview ? 'اعتماد والتالي' : 'اعتماد الخبر للنشر'}
                 </button>
               )}
               {mayPassQuality && (
@@ -1546,7 +1591,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           canUseEditorialAi={canUseEditorialAi}
           assistantOpen={assistantOpen}
           onOpenAiCopilot={() => setAssistant(assistantOpen ? null : {})}
-          onOpenCgModal={() => setIsCgModalOpen(true)}
+          onOpenCgModal={() => setGraphicsSource('toolbar')}
           newsItem={newsItem}
           canCreateRequest={can('requests.create')}
           onCreateRequest={setRequestDraft}
@@ -1615,6 +1660,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onSummaryChange={setSummary}
             onApplyProofread={(nextTitle, nextSummary) => { setTitle(nextTitle); setSummary(nextSummary); }}
             onNoteOnHeadline={noteOnHeadline}
+            toolsDisabled={saving || statusSubmitting || newerVersionAvailable}
+            onSuggest={showFieldTools ? field => setAssistant(field === 'summary'
+              ? { initialMode: 'ANCHOR_LEAD' }
+              : { initialMode: 'HEADLINES', headlineTarget: field,
+                  initialInstruction: field === 'shortTitle' ? 'اقترح عناوين مناسبة لشريط الأخبار من عشر كلمات على الأكثر، بحد أقصى 120 حرفًا.' : undefined }) : undefined}
+            onOpenGraphics={showFieldTools ? () => setGraphicsSource('ticker') : undefined}
           />
           {!activeHandoff && handoffPanel}
           {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
@@ -1622,9 +1673,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           {/* Full Rich Text Editor */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-              <label className="block text-xs font-bold text-slate-700">
-                محتوى التقرير الصحفي الكامل *
-              </label>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-xs font-bold text-slate-700">محتوى التقرير الصحفي الكامل *</span>
+                {showFieldTools && <>
+                  <FieldTool icon={SpellCheck} label="تدقيق نص الخبر بالمساعد" disabled={saving || statusSubmitting || newerVersionAvailable}
+                    onClick={() => setAssistant({ initialMode: 'PROOFREAD' })} />
+                  <FieldTool icon={Tv} label="صياغة نص الخبر للتلفزيون" disabled={saving || statusSubmitting || newerVersionAvailable}
+                    onClick={() => setAssistant({ initialMode: 'TV_REWRITE' })} />
+                </>}
+              </div>
               {ro ? (
                 canPostReview && (
                   <button
@@ -1849,6 +1906,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             articleId={newsItem?.id} story={stories.find(story => story.id === storyId)}
             sourceName={sources.find(source => source.id === sourceId)?.name} dirty={isDirty} />}
           initialParagraph={assistant?.paragraph}
+          headlineTarget={assistant?.headlineTarget}
           initialMode={assistant?.initialMode ?? (assistant?.paragraph ? 'PROOFREAD' : 'TV_REWRITE')}
           initialInstruction={assistant?.initialInstruction}
           onClose={() => { setAssistant(null); setSelectedParagraph(undefined); }}
@@ -1891,7 +1949,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         needsComment={needsComment}
         scheduleInvalid={scheduleInvalid}
         onConfirmStatus={handleConfirmStatus}
-      />
+      >
+        {pendingStatus === 'NEEDS_REVISION' && decisionItem &&
+          <RevisionRecipient item={decisionItem} value={revisionUserId} onChange={setRevisionUserId} disabled={statusSubmitting} />}
+      </NewsStatusTransitionModal>
 
       {newsItem?.id && (
         <NewsHistoryModal
@@ -1929,8 +1990,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
       {/* Lower Thirds / CG Graphics Generator Modal */}
       <LowerThirdGeneratorModal
-        isOpen={isCgModalOpen}
-        onClose={() => setIsCgModalOpen(false)}
+        key={newsItem?.id ?? workspaceDraftId ?? 'new'}
+        isOpen={!!graphicsSource}
+        tickerTitle={graphicsSource === 'ticker' ? shortTitle.trim() || title : undefined}
+        onClose={() => setGraphicsSource(undefined)}
         onInsertTag={handleInsertCgTag}
         defaultTitle={title}
         storyContent={content}
@@ -1941,6 +2004,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         }
       />
 
+      {newsItem?.id && <NewsRundownAction news={newsItem} user={currentUser} dirty={isDirty || pendingWrite} />}
       {newsItem?.id && <NewsCorrectionsPanel newsId={newsItem.id} dirty={isDirty} canRegister={can('news.review') || can('news.edit_any')} />}
       <RequestFormPage
         isOpen={!!requestDraft}

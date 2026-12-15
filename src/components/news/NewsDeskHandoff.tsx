@@ -1,7 +1,8 @@
 import { Hand, UserRoundPlus } from 'lucide-react';
 import { useState } from 'react';
 import { acknowledgeDesk, assignDeskEditor, deskCandidates, fieldDeskMessage } from '../../services/newsReview';
-import { canAssignDesk, canReceiveDesk, deskOpen, plainText } from '../../shared/newsWorkflow';
+import { canAssignDesk, canReceiveDesk, deskOpen, fieldIntake } from '../../shared/newsWorkflow';
+import { FieldUpdates } from './FieldUpdates';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import type { NewsItem } from '../../types';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -23,10 +24,10 @@ export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run 
   const mayReceive = canReceiveDesk(can, actorId, item);
   const receipt = item.deskReceipt;
   const assignment = item.deskAssignment;
-  if (!mayAssign && !mayReceive && !receipt && !assignment && !item.breakingRequest) return null;
+  if (!mayAssign && !mayReceive && !receipt && !assignment && !item.breakingRequest && item.deskAlertCount === undefined) return null;
   const candidates = assigning && mayAssign ? deskCandidates(item).filter(user => user.id !== assignment?.userId) : [];
   const next = !deskOpen(item) ? null : !receipt && assignment ? 'بانتظار تأكيد استلام المحرر'
-    : item.breakingRequest && !plainText(item.content) ? 'استكمل نص الخبر قبل التدقيق أو الاعتماد'
+    : fieldIntake(item) ? 'استكمل نص الخبر قبل التدقيق أو الاعتماد'
     : item.status === 'UNDER_REVIEW' ? 'الخطوة التالية مراجعة النص واتخاذ القرار'
     : 'استكمل نص الخبر ثم أرسله للمراجعة';
   const blocked = busy || pending || dirty;
@@ -61,5 +62,6 @@ export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run 
       </> : <span>لا يوجد محرر آخر مؤهل لهذا الخبر ضمن نطاقك.</span>}
     </div>}
     {dirty && (assigning || mayReceive) && <span className="basis-full text-amber-800">احفظ تعديلاتك أولًا.</span>}
+    <FieldUpdates newsId={item.id} />
   </section>;
 }

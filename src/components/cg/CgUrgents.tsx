@@ -12,6 +12,8 @@ import { verifyManualUrgent } from './cgUrgentTimer';
 import { airReadingIsFresh, type CgUrgentAir } from './CgUrgentOnAir';
 import { cgPartialDeletion, confirmCgDeletion, readCgSelectionPages, useCgRowSelection } from './CgBulkSelection';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
+import { RowHighlightToggle, useRowHighlight } from '../common/RowHighlightToggle';
+import { apiService } from '../../services/api';
 import { CgUrgentManual, type UrgentManualMode } from './CgUrgentManual';
 
 type Edit = { id?: string; beforeId?: string; beforeTitle?: string; revision: number; values: Record<string, string>; enabled: boolean; liveReview?: string };
@@ -22,9 +24,10 @@ const statusFilters = [
 type StatusFilter = (typeof statusFilters)[number][0];
 type RowSort = 'sequence' | 'title-asc' | 'title-desc';
 const enabledUrgent = (item: CgItem) => item.enabled !== false && item.state !== 'disabled';
-const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد في الجسر', ready: 'جاهز', saved: 'محفوظ' };
+const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد في الجسر', ready: 'جاهز', approved: 'معتمد', saved: 'محفوظ' };
 
 export function CgUrgents({ station, canEdit, canAir, onConnection, linked = false }: CgPanelProps & { linked?: boolean }) {
+  const [highlightRows, setHighlightRows] = useRowHighlight(apiService.getCurrentUser().id, 'urgent');
   const [page, setPage] = useState(0);
   const [term, setTerm] = useState('');
   const [search, setSearch] = useState('');
@@ -225,6 +228,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     <CgError error={airCommand.error} />
     <section className={cgPanel + ' @container'}>
       <CgTitle title="العواجل المحفوظة" note={board.data && board.data.total + ' في القائمة'}>
+        <RowHighlightToggle enabled={highlightRows} onChange={setHighlightRows} label="تمييز حالات العواجل" />
         <CgIconButton icon={RefreshCw} label="تحديث الجدول" onClick={() => void board.refresh()} />
         {editable && <button type="button" className={cgPrimary} disabled={!!edit || !editFields.length || command.busy || Boolean(board.error)} onClick={event => openEdit(undefined, undefined, event.currentTarget)}>إضافة عاجل</button>}
       </CgTitle>
@@ -310,11 +314,15 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         const disabled = command.busy || Boolean(board.error);
         const chosen = !!id && selected.includes(id);
         const onAir = aired(item);
+        const ready = !board.error && enabledUrgent(item) && (item.state === 'ready' || item.state === 'approved');
+        const tone = highlightRows && onAir ? ' bg-red-50 hover:bg-red-100'
+          : chosen ? ' bg-blue-50 hover:bg-blue-100'
+            : highlightRows && ready ? ' bg-emerald-50 hover:bg-emerald-100' : '';
         const canHideRow = !!hideable && hideable.itemId === id;
         const selectable = !!id && enabledUrgent(item);
         return <Fragment key={id ?? index}>
           {inlineEdit && id && inlineEdit.beforeId === id && editorRow(inlineEdit)}
-          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (onAir ? ' bg-red-50/50' : chosen ? ' bg-blue-50/70' : '')}>
+          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + tone}>
             <td role="cell" className="flex items-center gap-1 @3xl:table-cell @3xl:p-2 @3xl:align-top">
               <div className="flex items-center gap-1">
                 {id && editable && <SelectionCheckbox label={'اختيار ' + item.title} checked={chosen}
@@ -333,7 +341,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
             </td>
             <td role="cell" className="col-start-2 @3xl:table-cell @3xl:p-2 @3xl:align-top">
               <span className={'inline-block rounded-md px-2 py-0.5 text-xs font-semibold ' + (onAir ? 'bg-red-100 text-red-900' : 'bg-slate-100 text-slate-700')}>
-                {onAir ? 'على الهواء' : item.state === 'on_air' ? 'بانتظار التحقق' : states[item.state] ?? item.state}
+                {onAir ? 'على الهواء' : !enabledUrgent(item) ? 'معطّل'
+                  : item.state === 'on_air' || (board.error && (item.state === 'ready' || item.state === 'approved')) ? 'بانتظار التحقق'
+                    : states[item.state] ?? item.state}
               </span>
               {chosen && <span className="mt-1 block text-xs font-semibold text-blue-800">محدّد</span>}
             </td>

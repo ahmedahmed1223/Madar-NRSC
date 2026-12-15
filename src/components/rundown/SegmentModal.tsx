@@ -12,6 +12,7 @@ import {
   NewsItem,
 } from '../../types';
 import { parseTimeToSeconds, apiService } from '../../services/api';
+import { PULLABLE_NEWS } from '../../shared/newsRundown';
 import { RbacService } from '../../services/rbacService';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
@@ -102,6 +103,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     ? apiService.getRequests().find((r) => r.link?.segmentId === segment.id && (r.type === 'FIELD' || r.type === 'ARCHIVE') && !isRequestClosed(r.status))
     : undefined;
   const [newsId, setNewsId] = useState('');
+  const usedNews = new Set((episodeId ? apiService.getEpisodeById(episodeId)?.rundown : [])?.map(item => item.newsId));
   const [scriptText, setScriptText] = useState('');
   const [videoAssetUrl, setVideoAssetUrl] = useState('');
   const [notes, setNotes] = useState('');
@@ -613,7 +615,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-medium"
             >
               <option value="">-- بدون ربط بخبر --</option>
-              {newsList.map((n) => (
+              {newsList.filter(n => n.id === segment?.newsId || (PULLABLE_NEWS.includes(n.status) && !usedNews.has(n.id))).map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.shortTitle || n.title}
                 </option>

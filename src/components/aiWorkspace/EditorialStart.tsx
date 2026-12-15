@@ -35,7 +35,7 @@ export function TurnContext(props: {
   free: boolean; proactive: boolean; selectMode?: (mode: AssistantMode) => void; sending: boolean;
   optionsOpen: boolean; toggleOptions: () => void;
   model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
-  onFollow?: () => void; following?: boolean; localHistory?: boolean;
+  onFollow?: () => void; following?: boolean; localHistory?: boolean; webEnabled?: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
   activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
   evidence: readonly StudioEvidenceHit[];
@@ -45,8 +45,9 @@ export function TurnContext(props: {
   const refs = evidence.filter(item => (item.kind === 'news' || item.kind === 'wire') && item.publishedExcerpt);
   const totalRefs = refs.length + (transcriptCount ?? 0);
   const summary = [
-    temporary && 'مؤقتة', !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
-    model && (memory.length ? 'ذاكرة ' + memory.join('، ') : 'دون ذاكرة شخصية'),
+    temporary && (!memory.length ? 'مؤقتة دون ذاكرة' : 'مؤقتة'), !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
+    model && memory.length && 'ذاكرة ' + memory.join('، '),
+    props.webEnabled && 'بحث تلقائي',
     props.include && props.agent, remote && props.history && !props.following && 'آخر الرسائل',
     model && !props.onFollow && (props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط'),
     props.include && activeRecordAttached && 'السجل المفتوح',
@@ -63,7 +64,7 @@ export function TurnContext(props: {
     </div>}
     <span title={model}>{summary}</span>
     {props.onFollow && <button type="button" aria-label="متابعة سياق المحادثة" aria-pressed={props.following}
-      title={props.following ? 'إيقاف متابعة السياق' : 'راجع آخر الرسائل مع كل سؤال متابعة. يتوقف بحث الويب أثناء المتابعة.'}
+      title={props.following ? 'إيقاف متابعة السياق' : 'راجع آخر الرسائل مع كل سؤال متابعة. يُستثنى السجل من بحث الويب.'}
       disabled={props.sending} onClick={props.onFollow}>
       <MessagesSquare size={16} aria-hidden/>{props.following ? 'متابعة مفعّلة' : 'متابعة السياق'}
     </button>}

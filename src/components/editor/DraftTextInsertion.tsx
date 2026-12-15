@@ -1,5 +1,7 @@
 import { useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ContextType } from 'react';
 import { apiService } from '../../services/api';
+import { Sparkles } from 'lucide-react';
+import { FieldTool } from './FieldTool';
 import { authClient } from '../../services/authClient';
 import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
@@ -84,9 +86,8 @@ function ActiveField({ context, fieldId, label, subtitle, screen, maxLength, val
   };
 
   return <div className="flex flex-wrap items-center gap-2 text-xs leading-5 text-slate-600">
-    {multiple && <button type="button" aria-pressed={selected} aria-label={'اختيار ' + label + ' للمساعد'}
-      className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 aria-pressed:bg-blue-50"
-      onClick={() => select(selected ? null : editor)}>{selected ? 'الحقل المحدد للمساعد' : 'اختيار الحقل للمساعد'}</button>}
+    {multiple && <FieldTool icon={Sparkles} active={selected} label={'اختيار ' + label + ' للمساعد'} dialog={false}
+      onClick={() => select(selected ? null : editor)} />}
     {selected && <span>من مساعد مدار اختر «استخدام الرد في المحرر» لمراجعة الفقرات هنا.</span>}
     {undo && undo.after === value && <button type="button" className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 underline"
       onClick={() => {

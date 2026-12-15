@@ -25,7 +25,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({ target, currentUse
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const comments = apiService.getComments(target);
+  const comments = apiService.getComments(target).filter(comment => !comment.fieldUpdate);
   const users = useMemo(
     () => (providedUsers ?? apiService.getUsers()).filter((u) => u.isActive !== false && u.id !== currentUser.id),
     [providedUsers, currentUser.id],

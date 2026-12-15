@@ -363,6 +363,30 @@ it('lets a scoped general manager manage delegated permissions without granting 
   } finally { fixture.close(); }
 });
 
+it('allows one station to opt out of air controls without hiding safety status or disabling editing', async () => {
+  const fixture = await createTestServer();
+  try {
+    const settings = fixture.db.getRow('settings', 'singleton')!;
+    const config = { ...settings.d, moduleAccess: {
+      air: { mode: 'everyone', scopes: [{ stationId: 'gaza', mode: 'disabled' }] },
+    } };
+    fixture.db.writeRow('settings', 'singleton', config, settings.p, null);
+    const editor = fixture.db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!.d;
+    for (const stationId of ['gaza', 'beirut']) {
+      const actor = { ...editor, stationId };
+      const auth = buildAuthContext(fixture.db, actor, 'air-access-' + stationId);
+      const preview = (nav: string) => previewModuleAccess(config.moduleAccess, nav, actor, undefined, departmentsOf(config));
+      expect(preview('on-air')).toBe(stationId === 'beirut');
+      expect(preview('bulletins')).toBe(true);
+      expect(preview('studio-screen')).toBe(true);
+      expect(auth.can('rundown.lock_override')).toBe(true);
+      expect(canRead(auth, 'broadcastState', { liveLock: true })).toBe(true);
+      const result = POLICIES.broadcastState({ auth, collection: 'broadcastState', kind: 'update', before: { liveLock: true }, after: { liveLock: false } });
+      expect(result === null).toBe(stationId === 'beirut');
+    }
+  } finally { fixture.close(); }
+});
+
 it('previews station and inherited department module restrictions with the same inputs as the server', async () => {
   const fixture = await createTestServer();
   try {

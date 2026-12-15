@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { MediaFolder } from '../../src/shared/mediaFolders';
-import { ensureLibraryDay, libraryDayFolder, libraryDayPath } from '../../src/services/mediaLibraryDay';
+import { ensureLibraryDay, ensureLibraryPath, libraryDayFolder, libraryDayPath } from '../../src/services/mediaLibraryDay';
 
 const db = vi.hoisted(() => ({
   rows: [] as MediaFolder[],
@@ -28,6 +28,19 @@ test('uses the station calendar across midnight and zero pads month and day', ()
   const time = Date.parse('2026-12-31T22:15:00Z');
   expect(libraryDayPath('Asia/Gaza', time)).toBe('2027/01/01');
   expect(libraryDayPath(undefined, time)).toBe('2026/12/31');
+});
+
+test('retains a selected library root, rejects missing or foreign roots and reuses the same normalized path', async () => {
+  db.rows = [{ id: 'root', stationId: 'gaza', ownerId: me.id, name: 'المجموعة' },
+    { id: 'other', stationId: 'other', ownerId: 'o', name: 'أخرى' }];
+  for (const id of ['lost', 'other']) await expect(ensureLibraryPath('Audio', id, me, () => me)).rejects.toThrow('محطتك');
+  await expect(ensureLibraryPath('Audio/../video', 'root', me, () => me)).rejects.toThrow('صالح');
+  expect(db.rows).toHaveLength(2);
+  const id = await ensureLibraryPath('Audio/النشرة', 'root', me, () => me);
+  expect(await ensureLibraryPath('audio/النشرة', 'root', me, () => me)).toBe(id);
+  expect(db.rows).toHaveLength(4);
+  expect(db.rows[2].parentId).toBe('root');
+  expect(db.rows[3].parentId).toBe(db.rows[2].id);
 });
 
 test('creates one hierarchy per station without reviving deleted or unrelated folders', async () => {

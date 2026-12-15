@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Copy, Sparkles } from 'lucide-react';
 import { NewsCopilotFrame } from './NewsCopilotFrame';
 import { CopilotTemplates } from './CopilotTemplates';
@@ -9,7 +9,7 @@ import { plainText } from '../../shared/newsWorkflow';
 import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
 import type { AiStationQuotaNotice } from '../../shared/aiStationQuotaNotice';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
-import { buildCopilotRequest, type AiEditorPatch, type CopilotWorkspace } from '../../shared/aiReview';
+import { buildCopilotRequest, copilotBodyLimit, type AiEditorPatch, type CopilotWorkspace } from '../../shared/aiReview';
 import { checkEditorialStyleCompliance } from '../../shared/editorialStyleCheck';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
@@ -76,11 +76,15 @@ interface Props {
   isOpen: boolean;
   sidePanel?: boolean;
   scriptOnly?: boolean;
+  scriptToolRef?: React.Ref<(mode: CopilotTemplateMode) => boolean>;
+  onAddStrap?: (text: string) => void;
+  onUseIdea?: (text: string) => void;
   sources?: React.ReactNode;
   initialParagraph?: { index: number; html: string };
   onClose: () => void;
   currentTitle: string;
   currentShortTitle?: string;
+  headlineTarget?: 'title' | 'shortTitle';
   currentSummary?: string;
   currentContent?: string;
   planningOnly?: boolean;
@@ -103,7 +107,11 @@ function localResult(mode: TextMode, title: string, summary: string, html: strin
     return review && { type: 'LOCAL_PROOFREAD', review };
   }
   if (mode === 'PROMPTER_POLISH') return { type: 'PROMPTER_POLISH', paragraphs: [plainText(html)], polishedContent: html, breathWarnings: [], diacriticNotes: [] };
-  if (mode === 'HEADLINES') return { type: 'HEADLINES', headlines: [{ title: (title.trim() || excerpt).slice(0, 90), type: 'من النص', strap: excerpt }] };
+  if (mode === 'HEADLINES') {
+    const firstLine = excerpt.split(/[\n.!؟]/).find(line => line.trim())?.trim() || excerpt;
+    const headline = firstLine.length > 90 ? firstLine.slice(0, 90).replace(/\s+\S*$/, '') : firstLine;
+    return { type: 'HEADLINES', headlines: [{ title: headline, type: 'من النص', strap: excerpt }] };
+  }
   if (mode === 'ANCHOR_LEAD') return { type: 'ANCHOR_LEAD', lead1: excerpt, lead2: title.trim() !== excerpt ? title.trim() : '' };
   return { type: mode, title, summary: excerpt, content: html };
 }
@@ -198,7 +206,8 @@ function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) 
 }
 
 function OpenCopilot({
-  onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
+  scriptToolRef, onAddStrap, onUseIdea,
+  onClose, currentTitle, currentShortTitle = '', headlineTarget, currentSummary = '', currentContent = '', planningOnly,
   initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', initialInstruction = '', onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
   readinessDraftId, readinessSavedAt, workspace, broadcastSettings, sidePanel, scriptOnly, sources, initialParagraph,
 }: Omit<Props, 'isOpen'>) {
@@ -268,7 +277,9 @@ function OpenCopilot({
   const waitingForProvider = !localOnly && !!status?.providers.length && !provider;
   const guidance = paragraph && !localOnly ? [paragraphGoal, instruction].filter(Boolean).join('؛ ') : instruction;
   const tooLong = canSendExternally && !planning && guidance.trim().length > copilotInstructionLimit;
-  const canGenerate = !tooLong && !invalidParagraph && validInput && (localOnly || route !== null) && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
+  const truncatedEdit = !localOnly && (mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH' || mode === 'TV_REWRITE')
+    && plainText(paragraph?.html ?? currentContent).length > copilotBodyLimit;
+  const canGenerate = !truncatedEdit && !tooLong && !invalidParagraph && validInput && (localOnly || route !== null) && !waitingForProvider && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked && !externalCostBlocked;
 
   const stylebook = useMemo(() => {
     try { return apiService.getSettings()?.editorialPublishing?.stylebook; }
@@ -323,6 +334,15 @@ function OpenCopilot({
     setChosenProof([]);
     setChosenRewrite([]);
   };
+
+  useImperativeHandle(scriptToolRef, () => next => {
+    if (request.current || busy || !scriptOnly || workspace !== 'newsroom') return false;
+    if (mode !== next) {
+      clearResult();
+      setMode(next);
+    }
+    return true;
+  });
 
   const generate = async () => {
     if (request.current || !canGenerate) return;
@@ -466,7 +486,9 @@ function OpenCopilot({
     </NewsCopilotFrame>;
   }
 
-  const modes = planningOnly ? PLANNING_MODES : scriptOnly ? TEXT_MODES.filter(option => option.id !== 'HEADLINES') : [...TEXT_MODES, ...PLANNING_MODES];
+  const modes = planningOnly ? PLANNING_MODES : scriptOnly
+    ? workspace === 'programmes' ? TEXT_MODES.filter(option => option.id === 'PROMPTER_POLISH') : TEXT_MODES
+    : [...TEXT_MODES, ...PLANNING_MODES];
   return <NewsCopilotFrame sidePanel={sidePanel} sources={sources} onClose={handleClose}
     title={planningOnly ? 'المساعد الذكي لإعداد الحلقة' : scriptOnly ? 'مساعد نص المذيع' : 'المساعد التحريري الذكي لغرفة الأخبار'}>
     <div className="space-y-4">
@@ -570,6 +592,7 @@ function OpenCopilot({
         </label>
       </div>}
       {tooLong && <p role="alert" className="text-sm text-rose-800">اختصر التوجيه مع هدف الفقرة إلى {copilotInstructionLimit} حرفًا قبل التوليد.</p>}
+      {truncatedEdit && <p role="alert" className="text-sm text-amber-800">يتجاوز النص حدّ المعالجة البالغ ١٢٬٠٠٠ حرف. قسّم النص قبل التوليد لتفادي فقدان نهايته.</p>}
       {!canSendExternally && !localOnly && !planning && instruction && <p role="status" className="text-xs text-slate-700">التوليد المحلي لا يستخدم التوجيه المخصّص.</p>}
       {canSendExternally && !invalidParagraph && !externalBudgetBlocked && provider && <p className="text-xs text-slate-700">
         عند التوليد يُرسل إلى {PROVIDER_NAMES[provider]} {planning ? 'عنوان الموضوع والموجز المدخلان.' : mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH'
@@ -619,14 +642,33 @@ function OpenCopilot({
         </> : <p role="status" className="text-sm text-slate-700">المقترح يطابق نص المحرر.</p>}
       </section>}
       {result?.type === 'HEADLINES' && <ul className="space-y-2">
-        {result.headlines.map((headline, index) => <li key={index} className={resultPanel}>
+        {result.headlines.map((headline, index) => {
+          const text = headline.title.replace(/[\r\n]+/g, ' ').trim();
+          const patch = scriptOnly || headlineTarget === 'title' ? { title: text }
+            : headlineTarget === 'shortTitle' ? { shortTitle: text }
+            : { title: text, shortTitle: text };
+          const tooLongForTicker = patch.shortTitle !== undefined && text.length > 120;
+          return <li key={index} className={resultPanel}>
           <h3 className="font-bold">{headline.title}</h3><p className="text-sm">{headline.type} · {headline.strap}</p>
-          <AiEditComparison before={snapshot.current} patch={{ title: headline.title, shortTitle: headline.title }} />
+          <AiEditComparison before={snapshot.current} patch={patch} />
+          {tooLongForTicker && <p role="status">يتجاوز الاقتراح حدّ الشريط البالغ ١٢٠ حرفًا. انسخه واختصره قبل إدراجه.</p>}
+          {scriptOnly && headline.title.trim() === currentTitle.trim() && <p role="status">هذا هو عنوان القصة الحالي.</p>}
+          {scriptOnly && headline.title.trim().length > 200 && <p role="status">انسخ العنوان واختصره إلى ٢٠٠ حرف قبل حفظ القصة.</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={control} onClick={() => void copy(headline.title)}>نسخ العنوان</button>
-            <button type="button" className={action} disabled={applyUnavailable} onClick={() => apply({ title: headline.title, shortTitle: headline.title })}>استخدام العنوان</button>
+            {scriptOnly && onAddStrap && headline.strap.trim() && <button type="button" className={control}
+              disabled={applyUnavailable} onClick={() => {
+                if (revision() !== reviewRevision.current || applyUnavailable) return;
+                onAddStrap(headline.strap.trim());
+                onClose();
+              }}>إضافة الشارة للمسودة</button>}
+            <button type="button" className={action} disabled={applyUnavailable || !text || tooLongForTicker ||
+              (scriptOnly && (headline.title.trim() === currentTitle.trim() || headline.title.trim().length > 200))}
+              onClick={() => apply(patch)}>
+              {scriptOnly ? 'استخدام عنوان القصة' : headlineTarget === 'shortTitle' ? 'استخدام العنوان المختصر' : 'استخدام العنوان'}
+            </button>
           </div>
-        </li>)}
+        </li>})}
       </ul>}
       {result?.type === 'ANCHOR_LEAD' && <ul className="space-y-2">
         {[result.lead1, result.lead2].filter(Boolean).map((lead, index) => <li key={index} className={resultPanel}>
@@ -709,6 +751,7 @@ function OpenCopilot({
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={result.type === 'GUESTS' && !verifiedGuests.has(index)} className={control + ' inline-flex items-center gap-2'} onClick={() => void copy(suggestion.title)}><Copy size={16} aria-hidden="true" />نسخ المقترح</button>
             {result.type === 'QUESTIONS' && onUseQuestion && <button type="button" className={action} onClick={() => { onClose(); onUseQuestion(suggestion.title); }}>فتح مسودة سؤال</button>}
+            {result.type === 'IDEAS' && onUseIdea && <button type="button" className={action} onClick={() => { onClose(); onUseIdea(suggestion.title); }}>إضافة إلى مسودة الحقل</button>}
           </div>
         </li>)}</ul>
         {result.type === 'QUESTIONS' && onReviewQuestions && result.suggestions.length > 0 &&

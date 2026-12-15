@@ -34,7 +34,7 @@ for (const width of [390, 1024, 1440]) {
       await expect(script).toHaveValue(source);
       await expect(script).toBeInViewport();
       await page.screenshot({ path: testInfo.outputPath('rundown.png') });
-      await editor.getByRole('button', { name: 'مساعد نص المذيع' }).click();
+      await editor.getByRole('button', { name: 'تدقيق لغوي', exact: true }).click();
       const panel = page.getByRole('dialog', { name: 'مساعد نص المذيع' });
       if (width >= 1024) {
         const [panelBox, scriptBox] = await Promise.all([panel.boundingBox(), script.boundingBox()]);

@@ -1,6 +1,7 @@
 import type { NewsItem, Episode } from '../types';
 import type { Bulletin, BulletinStory } from './bulletins';
 import { stationWallTime } from './stationWallTime';
+import { deskOpen, fieldIntake } from './newsWorkflow';
 
 export interface ReviewDeadline {
   newsId: string;
@@ -16,7 +17,7 @@ export function reviewBroadcastVisibility(can: (permission: string) => boolean):
 }
 
 /** All source arrays must already be restricted to currently readable entities. */
-export function selectReviewDeadlines(news: NewsItem[], bulletins: Bulletin[], stories: BulletinStory[], episodes: Episode[], zone: string, now: number): ReviewDeadline[] {
+export function selectReviewDeadlines(news: NewsItem[], bulletins: Bulletin[], stories: BulletinStory[], episodes: Episode[], zone: string, now: number, scope: 'review' | 'desk' = 'review'): ReviewDeadline[] {
   const active = new Map(bulletins.filter(b => !b.deletedAt && b.status !== 'DONE').map(b => [b.id, b]));
   const deadlines = new Map<string, ReviewDeadline>();
   const add = (newsId: string, date: string, time: string, destination: NonNullable<ReviewDeadline['destination']>) => {
@@ -36,7 +37,7 @@ export function selectReviewDeadlines(news: NewsItem[], bulletins: Bulletin[], s
     const ids = new Set([...(episode.linkedNewsIds || []), ...(episode.rundown || []).map(s => s.newsId), ...(episode.rundownSegments || []).map(s => s.newsId)]);
     for (const id of ids) if (id) add(id, episode.broadcastDate || '', episode.startTime || '', { collection: 'episodes', id: episode.id, title: episode.title });
   }
-  return news.filter(n => !n.deletedAt && n.status === 'UNDER_REVIEW').map(n => ({ news: n, row: deadlines.get(n.id) || { newsId: n.id, deadlineMs: null, destination: null, overdue: false } }))
+  return news.filter(n => scope === 'desk' ? deskOpen(n) : !n.deletedAt && n.status === 'UNDER_REVIEW' && !fieldIntake(n)).map(n => ({ news: n, row: deadlines.get(n.id) || { newsId: n.id, deadlineMs: null, destination: null, overdue: false } }))
     .sort((a, b) => (a.row.deadlineMs ?? Infinity) - (b.row.deadlineMs ?? Infinity) || (priority[b.news.priority] ?? 1) - (priority[a.news.priority] ?? 1) || submittedAt(a.news) - submittedAt(b.news) || a.news.id.localeCompare(b.news.id))
     .map(value => value.row);
 }

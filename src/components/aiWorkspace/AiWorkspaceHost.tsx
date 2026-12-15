@@ -9,6 +9,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { askWorkspaceAssistant, type WorkspaceAnswer } from '../../services/workspaceAssistant';
 import { workspacePreferenceSuggestion } from '../../shared/aiWorkspaceMemory';
+import { asksForLiveWeb, declinesWebSearch } from '../../shared/aiWebIntent';
 import type { AiWorkspaceEvidenceReference, WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
 import { getAiWorkspaceAgentProfile, type AiWorkspaceAgentId } from '../../shared/aiWorkspaceAgents';
 import { copyTextToClipboard } from '../../services/clipboard';
@@ -197,19 +198,35 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const canInclude = !!remote && generation.availability.remoteContext;
   const historyAllowed = capabilities.history && !!remote && !!(canInclude || generation.availability.remoteHistory);
   // This is a preference for what to preview, never a reusable approval to send.
-  const [followScope, setFollowScope] = useState<string | null>(null);
+  const [followChoice, setFollowChoice] = useState<{ key: string; active: boolean } | null>(null);
   const followKey = historyAllowed && conversationOpen && (threadId || isTemporary)
     ? JSON.stringify([userId, entryScope, threadId, projectId, isTemporary, remote.provider, model, !!canInclude]) : null;
-  const following = followKey !== null && followKey === followScope;
-  useEffect(() => { setFollowScope(null); }, [followKey]);
+  // Restoring a preference is not approval to disclose the next set of messages.
+  const followPreference = 'madar-ai-workspace:context-off:' + JSON.stringify([databaseId, userId, projectId, threadId]);
+  const following = followKey !== null && (followChoice?.key === followKey ? followChoice.active : !isTemporary && (() => {
+    try { return localStorage.getItem(followPreference) !== '1'; } catch { return true; }
+  })());
+  useEffect(() => { setFollowChoice(null); }, [followKey]);
   // Leaving and returning to a model or conversation must not revive an old choice.
   useEffect(() => { setConsent(null); }, [contextKey, canInclude, conversationOpen, historyAllowed]);
   const includeHistory = historyAllowed && (following || (consent?.key === contextKey && consent.history));
   const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
   const [skipWebFor, setSkipWebFor] = useState<string | null>(null);
-  const webScope = JSON.stringify([userId, entryScope, isTemporary ? 'temporary' : threadId]);
-  const webAvailable = freeMode && (isTemporary || !!threadId) && remote?.provider === 'openai' && remote.webSearch === true;
-  const webSearch = webAvailable && skipWebFor !== webScope && !includeHistory && !includeInstructions;
+  const webScope = JSON.stringify([userId, entryScope, projectId, isTemporary ? 'temporary' : threadId]);
+  const webAvailable = (isTemporary || !!threadId) && remote?.provider === 'openai' && remote.webSearch === true;
+  const seenWarnings = useRef(new Set<string>());
+  useEffect(() => {
+    if (!canConfigureChat || !conversationOpen || !remote?.webSearchUnavailable) return;
+    const id = 'madar-ai-workspace:admin-hint:' + JSON.stringify([databaseId, userId, remote.provider, remote.model, remote.webSearchUnavailable]);
+    if (seenWarnings.current.has(id)) return;
+    seenWarnings.current.add(id);
+    try {
+      if (localStorage.getItem(id)) return;
+      localStorage.setItem(id, '1');
+    } catch { /* In-memory deduplication remains available. */ }
+    notify({ type: 'warning', message: 'يتعذّر بحث الويب لهذا النموذج. راجع نماذج المحادثة في إعدادات الذكاء الاصطناعي.' });
+  }, [canConfigureChat, conversationOpen, databaseId, userId, remote]);
+  const webSearch = webAvailable && skipWebFor !== webScope && (!includeHistory || following) && !includeInstructions;
 
   const changeHidden = useCallback((next: boolean) => {
     setHidden(next);
@@ -491,7 +508,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     </div>}
   </div>;
 
-  const send = async (text: string, regenerateFrom?: string) => {
+  const send = async (text: string, regenerateFrom?: string, searchOnly = false) => {
     if ((isTemporary && !temporaryAllowed) || (regenerateFrom && !allowRegeneration)) return false;
     const docRefs = evidence.flatMap((item): AiWorkspaceEvidenceReference[] =>
       item.kind === 'news' && item.publishedExcerpt
@@ -502,9 +519,20 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     );
     const transcriptRefs: AiWorkspaceEvidenceReference[] = transcriptItems.map(item => ({ kind: 'transcript' as const, ...item }));
     const references: AiWorkspaceEvidenceReference[] = [...docRefs, ...transcriptRefs].slice(0, 6);
+    const hasAttachments = !!(references.length || selectedAgent || effectiveActiveRecord || effectiveUseTools);
+    // A web turn has its own review. Never merge a project, attachment or previous
+    // turn into the search. Following resumes unchanged after this one question.
+    if (searchOnly || (webSearch && !regenerateFrom && !hasAttachments && asksForLiveWeb(text))) {
+      if (!webAvailable || regenerateFrom) return false;
+      const sent = await generation.send(text, model, false, {
+        remote, webSearch: true, requireWebSearch: true, includeHistory: false, includeInstructions: false,
+      });
+      if (sent) setSkipWebFor(scope => scope === webScope ? null : scope);
+      return sent;
+    }
     const screenDomain = capabilities.editorialInstructions ? domain : undefined;
     const editorialDomain = selectedAgent && screenDomain && !selectedAgent.domains.includes(screenDomain) ? undefined : screenDomain;
-    if (remote && !includeInstructions && (references.length || selectedAgent || effectiveActiveRecord || effectiveUseTools)) {
+    if (remote && !includeInstructions && hasAttachments) {
       setOptionsOpen(true);
       notify({ type: 'warning', message: 'للاستعانة بالمصادر أو الوكيل أو السجل اختر السياق بعد المراجعة أو استخدم النموذج المحلي.' });
       return false;
@@ -513,7 +541,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     if (remote) setConsent(null);
     const sent = await generation.send(text, model, useMemory, {
       regenerateFrom, remote, includeHistory, includeInstructions,
-      webSearch: webSearch && !regenerateFrom,
+      webSearch: freeMode && webSearch && !includeHistory && !regenerateFrom && !declinesWebSearch(text),
       useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
       evidence: references, editorialDomain, agent: selectedAgent?.id,
       activeRecord: effectiveActiveRecord, useTools: effectiveUseTools,
@@ -573,10 +601,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         {remoteRoutes.map(route => <option key={routeKey(route)} value={routeKey(route)}>{providerName[route.provider]} · {route.model}</option>)}
       </select>
     </label>
-    {remote?.webSearchUnavailable && <small role="status" className="basis-full text-amber-900">
-      {remote.webSearchUnavailable === 'tariff'
-        ? 'بحث الويب متوقف إلى حين إعداد تسعير النموذج.'
-        : 'بحث الويب متوقف إلى حين إعداد حد مالي أو السماح بالفوترة وفق المزوّد.'} يمكنك متابعة المحادثة دون بحث.
+    {remote?.webSearchUnavailable && <small className="basis-full text-slate-700">
+      البحث غير متاح لهذا النموذج. يمكنك مواصلة المحادثة.
+      {canConfigureChat && <button type="button" className="ms-2 underline" onClick={() => {
+        onNavigate('/settings/ai'); setPresentation('quick');
+      }}>إعدادات البحث</button>}
     </small>}
     {!projectOpen && temporaryAllowed && <label className="aiw-option-check">
       <input type="checkbox" checked={isTemporary} disabled={generation.sending} onChange={event => {
@@ -590,7 +619,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       {historyAllowed && !following && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
         إرفاق آخر الرسائل لهذه المحاولة</label>}
-      {following && <small>تظهر الرسائل الأخيرة للمراجعة قبل كل إرسال إلى هذا النموذج. تتوقف المتابعة بتغيير النموذج أو المحادثة أو إغلاقها. بحث الويب منفصل عن السجل.</small>}
+      {following && <small>ستراجع آخر الرسائل قبل إرسالها. يستخدم بحث الويب سؤالك الحالي فقط.</small>}
       {canInclude && !isTemporary && !freeMode && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         السياق المسموح والمصادر المختارة</label>}
@@ -643,10 +672,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   </fieldset>}
     {webAvailable && <label className="flex min-h-11 flex-wrap items-center gap-x-2 text-sm font-medium text-blue-900">
       <input type="checkbox" checked={webSearch} aria-label="بحث الويب لهذه الرسالة"
-        disabled={generation.sending || !!includeHistory}
+        disabled={generation.sending || (!!includeHistory && !following) || !!includeInstructions}
         onChange={event => setSkipWebFor(event.target.checked ? null : webScope)} />
       <Globe size={16} aria-hidden /> بحث الويب لهذه الرسالة
-      <small className="text-slate-700">{includeHistory ? 'متوقف لإرفاق السجل' : webSearch ? 'تلقائي بعد موافقتك' : 'متوقف'}</small>
+      <small className="text-slate-700">{!webSearch ? 'متوقف' : freeMode && !following
+        ? 'تلقائي بعد موافقتك' : 'للأخبار الحديثة وطلبات البحث بعد موافقتك'}</small>
     </label>}
     {activeProposal && !activeProposal.reviewing && <section aria-label="اقتراح تفضيل للذاكرة" className="grid min-w-0 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900">
       <p className="font-semibold">حفظ هذا التفضيل في ذاكرتك الشخصية؟</p>
@@ -681,9 +711,15 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
   const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
-    following={following} localHistory={!remote && capabilities.history}
+    following={following} webEnabled={webSearch} localHistory={!remote && capabilities.history}
     onFollow={followKey ? () => {
-      setFollowScope(following ? null : followKey);
+      setFollowChoice({ key: followKey, active: !following });
+      if (!isTemporary) {
+        try {
+          if (following) localStorage.setItem(followPreference, '1');
+          else localStorage.removeItem(followPreference);
+        } catch { /* The in-memory choice remains valid for this view. */ }
+      }
       setConsent({ key: contextKey, history: false, instructions: !!includeInstructions });
     } : undefined}
     optionsOpen={optionsOpen} toggleOptions={() => setOptionsOpen(value => !value)} sending={generation.sending}
@@ -789,6 +825,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onForkMessage={allowBranching && !temporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
+      onWebSearch={webAvailable ? text => send(text, undefined, true) : undefined}
       modelHint={modelHint}
       generationNotice={generation.error ?? undefined}
       historyError={!isTemporary && historyError?.threadId === thread?.id ? historyError?.message : undefined}
@@ -812,6 +849,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onForkMessage={allowBranching && projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
       onSend={enabled && model ? send : undefined}
+      onWebSearch={webAvailable ? text => send(text, undefined, true) : undefined}
       modelHint={modelHint}
       generationNotice={generation.error ?? undefined}
       historyError={historyError?.threadId === projectThread?.id ? historyError?.message : undefined}

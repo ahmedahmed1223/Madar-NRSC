@@ -165,6 +165,8 @@ export function stampCard(before: ProductionCard | null, after: ProductionCard, 
 }
 
 export interface CardNotice {
+  actionKind?: 'card-review' | 'card-rework';
+  actionStepId?: string;
   userId: string;
   title: string;
   message: string;
@@ -207,8 +209,9 @@ export function cardNotices(before: ProductionCard | null, after: ProductionCard
   const urgent = after.priority === 'URGENT';
   const previous = new Map((before?.steps || []).map((s) => [s.id, s]));
   const decider = after.ownerId || after.createdById;
-  const push = (userId: string | undefined, title: string, message: string, force = false) => {
-    if (userId && userId !== actorId) notices.push({ userId, title, message, urgent: urgent || force });
+  type Target = Pick<CardNotice, 'actionKind' | 'actionStepId'>;
+  const push = (userId: string | undefined, title: string, message: string, force = false, target?: Target) => {
+    if (userId && userId !== actorId) notices.push({ userId, title, message, urgent: urgent || force, ...target });
   };
   const people = (ctx?.people || []).filter((p) => p.canWork || p.canManage);
   /** Colleagues of the step's station whose kind of work it is, supervisors of that station first. */
@@ -226,9 +229,9 @@ export function cardNotices(before: ProductionCard | null, after: ProductionCard
           .slice(0, MAX_FANOUT)
           .map((p) => p.id)
       : [];
-  const pushStep = (step: CardStep, title: string, message: string, force = false) => {
-    if (step.assigneeId) push(step.assigneeId, title, message, force);
-    else if (step.stationId || step.departmentId) stationPeople(step).forEach((id) => push(id, title, message, force));
+  const pushStep = (step: CardStep, title: string, message: string, force = false, target?: Target) => {
+    if (step.assigneeId) push(step.assigneeId, title, message, force, target);
+    else if (step.stationId || step.departmentId) stationPeople(step).forEach((id) => push(id, title, message, force, target));
   };
   const firstOpen = currentStep(after);
 
@@ -264,12 +267,12 @@ export function cardNotices(before: ProductionCard | null, after: ProductionCard
     }
 
     if (step.status === 'IN_REVIEW' && (prev?.status !== 'IN_REVIEW' || prev.reviewerId !== step.reviewerId)) {
-      push(step.reviewerId, 'تسليم بانتظار مراجعتك', `${after.title} — ${name}`, true);
+      push(step.reviewerId, 'تسليم بانتظار مراجعتك', `${after.title} — ${name}`, true, { actionKind: 'card-review', actionStepId: step.id });
     }
     const freshReturn = !!step.returnedReason && (isConfiguredReviewReturn(prev, step) || (prev?.status === 'DONE' && isStepOpen(step)));
     if (freshReturn) {
       const message = `${after.title} — أعادها ${actorName}: ${step.returnedReason}`;
-      pushStep(step, `أُعيدت إليك «${name}» للتعديل`, message, true);
+      pushStep(step, `أُعيدت إليك «${name}» للتعديل`, message, true, { actionKind: 'card-rework', actionStepId: step.id });
       push(decider, `أُعيدت «${name}» إلى خطوة سابقة`, message);
     }
 

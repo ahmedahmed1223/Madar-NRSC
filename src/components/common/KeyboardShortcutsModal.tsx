@@ -9,6 +9,7 @@ interface KeyboardShortcutsModalProps {
   onClose: () => void;
   bindings?: PersonalKeyboard;
   canCreateNews?: boolean;
+  canToggleLiveLock?: boolean;
 }
 
 interface ShortcutItem {
@@ -35,7 +36,7 @@ const SHORTCUTS: ShortcutItem[] = [
   { keys: ['Ctrl/Cmd', 'Shift', 'Enter'], description: 'إعادة الخبر قيد المراجعة للكاتب مع سبب', category: 'EDITORIAL' },
 
   // Broadcast & Studio
-  { keys: ['Ctrl', 'Alt', 'L'], description: 'تبديل قفل البث المباشر المشترك (يمنع حذف البرامج والحلقات لكل المستخدمين)', category: 'BROADCAST' },
+  { keys: ['Ctrl', 'Alt', 'L'], description: 'تأكيد تغيير قفل البث المباشر المشترك (يمنع حذف البرامج والحلقات لكل المستخدمين)', category: 'BROADCAST' },
   { keys: ['Space'], description: 'إيقاف / استئناف التمرير التلقائي في الملقن', category: 'BROADCAST' },
 ];
 
@@ -46,14 +47,15 @@ const CATEGORY_MAP = {
   GENERAL: { label: 'عام والنظام', color: 'text-slate-600 bg-slate-50 border-slate-200' },
 };
 
-export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ isOpen, onClose, bindings = {}, canCreateNews = true }) => {
+export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ isOpen, onClose, bindings = {}, canCreateNews = true, canToggleLiveLock = true }) => {
   const searchInput = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
   if (!isOpen) return null;
 
-  const visible = SHORTCUTS.filter(sc => sc.action !== 'newDraft' || canCreateNews);
+  const visible = SHORTCUTS.filter(sc => (sc.action !== 'newDraft' || canCreateNews) &&
+    (canToggleLiveLock || sc.category !== 'BROADCAST' || !sc.keys.includes('L')));
   const filtered = visible
     .map(sc => sc.action && bindings[sc.action] ? { ...sc, keys: personalKeyboardLabel(sc.action, bindings[sc.action]).split('+') } : sc)
     .filter((sc) => {

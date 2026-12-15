@@ -11,6 +11,7 @@ import {
   qualityPassDenial,
   canRequestBreaking,
 } from '../shared/newsWorkflow';
+import { fieldDispatchFingerprint } from '../shared/fieldDispatch';
 import { assignmentScope } from '../shared/assignmentScope';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { editorialDefaults, fieldBreakingLineError } from '../shared/editorialDefaults';
@@ -51,6 +52,15 @@ const logEntry = (item: NewsItem, user: User, action: NewsWorkflowLog['action'],
   timestamp: at,
   action,
 });
+
+export function acknowledgeRevision(newsId: string, user = apiService.getCurrentUser()) {
+  return updateNews(newsId, item => {
+    const prior = item.revisionFollowup;
+    if (!prior || prior.userId !== user.id || prior.receivedAt || prior.completedAt) throw new Error('طلب التصحيح غير متاح للاستلام');
+    const now = new Date().toISOString();
+    return { ...item, revisionFollowup: { ...prior, receivedAt: now }, updatedAt: now };
+  });
+}
 
 /** «أراجعها الآن»: marks the story as being reviewed by this user (an approver may take it over). */
 export function claimReview(newsId: string, user: User = apiService.getCurrentUser()): NewsItem {
@@ -106,6 +116,30 @@ export interface FieldBreakingInput {
   sourceId?: string;
 }
 
+export function matchesFieldReceipt(previous: NewsItem, input: FieldBreakingInput, userId: string) {
+  if (previous.authorId !== userId || previous.deletedAt) return false;
+  const title = input.title.trim();
+  const summary = input.line.trim();
+  const locationName = input.locationName.trim();
+  if (previous.fieldDispatchFingerprint) return previous.fieldDispatchFingerprint === fieldDispatchFingerprint({
+    id: previous.id, authorId: userId, title, shortTitle: title.slice(0, 120), summary, locationName,
+    mediaIds: input.mediaIds, categoryId: input.categoryId, sourceId: input.sourceId, priority: 'URGENT', keywords: ['عاجل'],
+  });
+  return previous.breakingRequest?.byId === userId && previous.title === title && previous.summary === summary &&
+    (previous.locationName ?? '') === locationName && JSON.stringify(previous.mediaIds ?? []) === JSON.stringify(input.mediaIds);
+}
+
+export function sendFieldUpdate(newsId: string, input: FieldBreakingInput, id: string) {
+  const item = apiService.getNewsById(newsId);
+  const user = apiService.getCurrentUser();
+  if (!item || item.authorId !== user.id || !deskOpen(item) || !canRequestBreaking(can(user)) ||
+    !(item.breakingRequest || item.deskAlertCount !== undefined)) throw new Error('هذا البلاغ لم يعد متاحًا للتحديث.');
+  const issue = fieldBreakingLineError(input.line, editorialDefaults(apiService.getSettings(), item.stationId).fieldBreakingLineLimit);
+  if (issue) throw new Error(issue);
+  return apiService.addComment({ kind: 'news', id: item.id, title: item.title },
+    input.line, [], undefined, id, { title: input.title.trim() || item.title, locationName: input.locationName.trim(), mediaIds: input.mediaIds });
+}
+
 /**
  * «خبر عاجل» from the field: a short story sent straight to review as urgent, flagged as a
  * breaking request. The desk is alerted; putting it on the breaking ticker stays theirs.
@@ -120,8 +154,7 @@ export function sendFieldBreaking(input: FieldBreakingInput, user: User = apiSer
   const location = input.locationName.trim();
   const previous = input.id && apiService.getNewsById(input.id);
   if (previous) {
-    if (previous.breakingRequest?.byId === user.id && previous.title === title && previous.summary === line &&
-      previous.locationName === location && JSON.stringify(previous.mediaIds ?? []) === JSON.stringify(input.mediaIds)) return previous;
+    if (matchesFieldReceipt(previous, input, user.id)) return previous;
     throw new Error('توجد نسخة مختلفة لهذه المحاولة. راجع الخبر المحفوظ قبل الإرسال مجددًا.');
   }
   const at = new Date().toISOString();

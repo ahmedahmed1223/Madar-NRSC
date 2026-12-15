@@ -59,9 +59,11 @@ test('workspace history restores filtered episodes, broadcast selections and a b
     const airShow = page.getByLabel('الحلقة أو النشرة', { exact: true });
     await expect(airShow).toHaveValue('ep-101');
     await page.getByRole('button', { name: 'شاشة الاستديو', exact: true }).last().click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'العودة إلى التطبيق', exact: true }).click();
     await expect(page).toHaveURL(/\/studio-screen\/ep-101$/);
     await expect(page.getByLabel('الحلقة', { exact: true })).toHaveValue('ep-101');
     await page.goBack();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'فتح وضع الهواء', exact: true }).click();
     await expect(airShow).toHaveValue('ep-101');
 
     await page.goto('/requests?segment=seg-test');

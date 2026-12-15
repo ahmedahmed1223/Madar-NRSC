@@ -35,6 +35,26 @@ beforeAll(async () => { server = await createTestServer(); });
 afterAll(() => server.close());
 
 describe('MDR-QA-04: one ordinary newsroom occurrence per bulletin and source', () => {
+  it('rechecks the source, station grants and live state when confirming the draft', async () => {
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const bulletin = 'bul-check-before-insert';
+    await createBulletin(producer, bulletin);
+    const newsId = 'nws-insert-test';
+    const news = { ...server.db.getRow('news', 'nws-1')!.d, id: newsId, stationId: 'gaza' };
+    const insert = () => sync(editor, 'bulletinStories', draft('bst-insert-test', bulletin, { newsId }));
+    expect(await insert()).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    server.db.writeRow('news', newsId, { ...news, stationId: 'other-station' }, 0, null);
+    expect(await insert()).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    server.db.writeRow('news', newsId, { ...news, status: 'DRAFT' }, 0, null);
+    expect(await insert()).toMatchObject({ ok: false, code: 'INVALID' });
+    server.db.writeRow('news', newsId, news, 0, null);
+    server.db.writeRow('onAir', bulletin, { id: bulletin, status: 'LIVE' }, 0, null);
+    expect(await insert()).toMatchObject({ ok: false, code: 'INVALID' });
+    expect(row('bst-insert-test')).toBeFalsy();
+    expect(server.db.getRow('news', newsId)!.d).toMatchObject({ status: news.status, title: news.title });
+  });
+
   it('does not create or approve a second row after the add-and-approve flow is repeated with a fresh ID', async () => {
     expect(server.db.getRow('news', 'nws-1')?.d.status).toMatch(/^(APPROVED|PUBLISHED)$/);
     const producer = await loginAgent(server.app, 'producer@akhbar.tv');

@@ -8,7 +8,7 @@ import { UploadError } from './uploads';
 
 const pathFor = (d: MediaDestination, ...parts: string[]) => [d.root, ...parts].filter(Boolean).map(p => '/' + p).join('');
 
-async function driveFolder(client: DriveClient, start: string, path: string, createMissing = false) {
+export async function driveFolder(client: DriveClient, start: string, path: string, createMissing = false) {
   const root = await client.get(start);
   if (!root.isFolder || root.trashed) throw new UploadError(404, 'مجلد حساب Drive غير متاح');
   let id = root.id;

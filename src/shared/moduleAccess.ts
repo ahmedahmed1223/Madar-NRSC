@@ -4,7 +4,7 @@ import { ENTITY_ID_PATTERN, type CollectionName } from './collections';
 /** Stable keys in user settings, the API and the offline cache. */
 export const MODULE_LABELS = {
   programmes: 'البرامج والحلقات', assignments: 'التكليفات', news: 'الأخبار والتحرير',
-  bulletins: 'النشرات', tasks: 'المهام', requests: 'طلبات الأقسام', personalTasks: 'المهام الشخصية',
+  bulletins: 'النشرات', air: 'وضع الهواء', tasks: 'المهام', requests: 'طلبات الأقسام', personalTasks: 'المهام الشخصية',
   media: 'مكتبة الوسائط', messaging: 'المراسلات', planning: 'التخطيط والمناوبات', reports: 'التقارير',
   editorialAi: 'المساعد التحريري للأخبار', programmeAi: 'مساعد إعداد البرامج', transcription: 'تفريغ الوسائط',
   aiWorkspace: 'مساحة الذكاء الاصطناعي',
@@ -137,6 +137,7 @@ const COLLECTION_MODULES: Partial<Record<CollectionName, ModuleId>> = {
 
 const SCREEN_MODULES = new Map<string, ModuleId>(Object.entries({
   'news-preparation': 'editorialAi', 'programmes-preparation': 'programmeAi',
+  'on-air': 'air',
   programs: 'programmes', 'program-detail': 'programmes', program_detail: 'programmes', episodes: 'programmes', 'episode-workspace': 'programmes',
   cards: 'assignments', news: 'news', 'news-editor': 'news', wires: 'news', 'monitor-room': 'news', breaking: 'news', stories: 'news', wallboard: 'news',
   'my-roster': 'planning',

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
+import { randomUUID } from 'node:crypto';
 import { openNav, signIn } from './helpers';
 
 test('selects an Excel sheet, previews the column mapping and opens the imported rundown', async ({ browser }) => {
@@ -47,20 +48,26 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await expect(includeVideo).not.toBeChecked();
     if (!process.env.E2E_BULLETIN_SAMPLE_FILE) {
       await expect(page.getByText('مدة الفيديو غير محتسبة')).toBeVisible();
+      await expect(page.getByText(/ستُستبعد 01:15/)).toBeVisible();
+      await expect(page.getByText(/المدة التقديرية 00:04/)).toBeVisible();
       await includeVideo.check();
       await expect(page.getByText('المدة من الملف · 75 ث')).toBeVisible();
+      await expect(page.getByText(/المدة التقديرية 01:19/)).toBeVisible();
+      await expect(page.getByText(/ستُستبعد/)).toHaveCount(0);
     }
     const broadcastStatus = page.getByRole('combobox', { name: /حالة النشرة عند الحفظ/ });
     await expect(broadcastStatus).toHaveValue('DONE');
     await broadcastStatus.selectOption('PLANNING');
     await expect(broadcastStatus).toHaveValue('PLANNING');
+    await expect(page.getByRole('button', { name: 'حفظ النشرة فقط', exact: true })).toBeVisible();
+    await expect(page.getByText(/قيد الإعداد · .* فقرة · 0 تكليف/)).toBeVisible();
     await broadcastStatus.selectOption('DONE');
     await expect(page.getByLabel('طريقة توثيق التكليفات')).toHaveValue('AUTO');
     if (worker) {
       await expect(page.getByText(/1 إسناد مطابق.*1 اسمًا بلا حساب مختار/)).toBeVisible();
       await expect(page.getByText(`سيُسجَّل 1 إنجاز في «سجل العمل» بتاريخ ${importDay}.`)).toBeVisible();
     }
-    await page.getByRole('button', { name: 'حفظ النشرة والتكليفات', exact: true }).click();
+    await page.getByRole('button', { name: worker ? 'حفظ النشرة والتكليفات' : /^حفظ النشرة (والتكليفات|فقط)$/, exact: true }).click();
     await expect(page).toHaveURL(/\/bulletins\/bul-/);
     await expect(page.getByRole('heading', { name: 'نشرة Excel للاختبار' })).toBeVisible();
     await expect(page.getByText('أُذيعت', { exact: true })).toBeVisible();
@@ -96,6 +103,100 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
   }
 });
 
+test('a new planned import counts only selected rows and saves stories without task recipients or credits', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = account;
+  try {
+    const user = (await (await page.request.get('/api/v1/auth/me')).json()).user;
+    const sheet = new JSZip();
+    sheet.file('xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="النشرة" r:id="rId1"/></sheets></workbook>');
+    sheet.file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>');
+    sheet.file('xl/worksheets/sheet1.xml', `<worksheet><sheetData>
+      <row r="5"><c r="A5" t="inlineStr"><is><t>مادة أولى</t></is></c><c r="B5" t="inlineStr"><is><t>PKG</t></is></c>
+        <c r="C5" t="inlineStr"><is><t>${user.fullName.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</t></is></c><c r="L5"><v>90</v></c></row>
+      <row r="6"><c r="A6" t="inlineStr"><is><t>مادة ثانية</t></is></c><c r="B6" t="inlineStr"><is><t>VO</t></is></c></row>
+      </sheetData></worksheet>`);
+    await page.goto('/bulletins');
+    await page.getByRole('button', { name: 'استيراد من Excel', exact: true }).click();
+    await page.getByLabel('عنوان النشرة', { exact: true }).fill('بروفة استيراد الفقرات فقط');
+    await page.getByLabel('ملف إعداد النشرة').setInputFiles({
+      name: 'planning.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: await sheet.generateAsync({ type: 'nodebuffer' }),
+    });
+    const state = page.getByLabel('حالة النشرة عند الحفظ');
+    await expect(state).toHaveValue('DONE');
+    await state.selectOption('PLANNING');
+    const next = page.getByRole('button', { name: 'التالي', exact: true });
+    await next.click();
+    await page.getByLabel('مدة الفقرة أو المقطع (اختياري)').selectOption('L');
+    await next.click();
+    await expect(state).toHaveValue('PLANNING');
+    await expect(page.getByText(/1 من فقرات الفيديو بلا مدة صالحة/)).toBeVisible();
+    await page.getByRole('checkbox', { name: 'الصف 6 · مادة ثانية' }).uncheck();
+    await expect(page.getByText(/بلا مدة صالحة/)).toHaveCount(0);
+    await page.getByLabel('احتساب مدد الفيديو الموجودة في الملف').check();
+    await expect(page.getByText(/المدة التقديرية 01:30/)).toBeVisible();
+    const mode = page.getByLabel('طريقة توثيق التكليفات');
+    await mode.selectOption('TODO');
+    await expect(page.getByText(/قيد الإعداد · 1 فقرة · 1 تكليف/)).toBeVisible();
+    await mode.selectOption('none');
+    await expect(page.getByText(/قيد الإعداد · 1 فقرة · 0 تكليف/)).toBeVisible();
+    const saved = page.waitForResponse(response => response.url().endsWith('/bulletin-import') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'حفظ النشرة فقط', exact: true }).click();
+    const response = await saved;
+    expect(response.request().postDataJSON().rows[0]).not.toHaveProperty('editorId');
+    expect(await response.json()).toMatchObject({ stories: 1, tasks: 0, completedTasks: 0 });
+    await expect(page).toHaveURL(/\/bulletins\/bul-/);
+  } finally {
+    await account.close();
+  }
+});
+
+
+test('a direct rundown reload fetches all 32 imported stories even when bootstrap spans several bulletins', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = account;
+  const day = '2026-12-15';
+  try {
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const response = await page.request.post('/api/v1/bulletin-import', {
+        headers: { 'X-NRCS-Client': 'web' },
+        data: {
+          key: randomUUID(), title: 'اختبار اكتمال نشرة ' + i, date: day, time: '20:00', kind: 'MAIN',
+          minutes: 30, bulletinStatus: 'PLANNING', taskMode: 'none', includeVideoDurations: true,
+          rows: Array.from({ length: 32 }, (_, j) => ({
+            row: 5 + j, type: 'PKG', slug: 'فقرة تجريبية ' + (j + 1), script: '', durationSeconds: j === 31 ? 64 : 56,
+          })),
+        },
+      });
+      expect(response.status()).toBe(201);
+      const result = await response.json();
+      expect(result).toMatchObject({ stories: 32, tasks: 0, completedTasks: 0 });
+      ids.push(result.id);
+    }
+    const loaded: string[] = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/data/context')) loaded.push(request.postDataJSON().id);
+    });
+    await page.goto('/bulletins');
+    await page.getByLabel('التاريخ', { exact: true }).fill(day);
+    await expect(page.getByText(/افتح النشرة للتحقق من القصص والمدة/).first()).toBeVisible();
+    expect(loaded).toEqual([]);
+    const snapshot = page.waitForResponse(res => res.url().endsWith('/api/v1/data'));
+    await page.goto('/bulletins/' + ids[0]);
+    const bootstrap = await (await snapshot).json();
+    expect(bootstrap.windows.bulletinStories.hasMore).toBe(true);
+    expect(bootstrap.collections.bulletinStories.filter((r: { d: { bulletinId: string } }) => r.d.bulletinId === ids[0]).length).toBeLessThan(32);
+    const rows = page.getByTestId('bulletin-rundown').locator('table tbody tr').filter({ hasText: 'فقرة تجريبية' });
+    await expect(rows).toHaveCount(32);
+    await page.reload();
+    await expect(rows).toHaveCount(32);
+    expect(loaded).toEqual([ids[0], ids[0]]);
+  } finally {
+    await account.close();
+  }
+});
 
 test('a built-in journalist role can gain and lose the Excel import action', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');

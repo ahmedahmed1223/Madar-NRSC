@@ -1,6 +1,7 @@
 import { assignmentLocationLabels } from '../../shared/assignmentLocation';
 import { PRODUCTION_DUTIES, isProductionDuty, type ProductionDuty } from '../../shared/productionDuties';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { TaskWritingField } from '../tasks/TaskWritingField';
 import { ClipboardPlus } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
@@ -30,6 +31,7 @@ export function ProductionAssignmentForm({ target }: { target: Target }) {
   const [storyId, setStoryId] = useState('');
   const [duty, setDuty] = useState<ProductionDuty | ''>('');
   const [title, setTitle] = useState('');
+  const titleId = useId();
   const [assignee, setAssignee] = useState('');
   const [due, setDue] = useState(toLocalInputValue());
   const [reminderOptions, setReminderOptions] = useState<WorkReminderOptions>();
@@ -72,7 +74,12 @@ export function ProductionAssignmentForm({ target }: { target: Target }) {
       }} className="space-y-3">
         {error && <p role="alert" className="text-rose-700">{error}</p>}
         <fieldset disabled={saving} className="space-y-3">
-          <label className="block">عنوان التكليف<input required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3" /></label>
+          <div>
+            <label htmlFor={titleId}>عنوان التكليف</label>
+            <TaskWritingField label="العنوان" value={title} onChange={setTitle} maxLength={200}>
+              <input id={titleId} required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3" />
+            </TaskWritingField>
+          </div>
           {entries.length > 0 && <label className="block">{target.kind === 'BULLETIN' ? 'قصة التكليف' : 'فقرة التكليف'}
             <select value={storyId} onChange={e => setStoryId(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3">
               <option value="">{target.kind === 'BULLETIN' ? 'النشرة كاملة' : 'الحلقة كاملة'}</option>

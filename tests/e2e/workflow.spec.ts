@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openNav, signIn } from './helpers';
+import { openBulletinTools, openNav, signIn } from './helpers';
 
 test('login lists the real demo accounts and signs in with one click', async ({ browser }) => {
   const context = await browser.newContext();
@@ -50,14 +50,20 @@ test('empty stories cannot be sent for review; proofreading fixes common slips',
 });
 
 test('bulletin approval chain: editor then managing editor; copy stories to another bulletin', async ({ browser }) => {
-  const producer = await signIn(browser, 'producer@akhbar.tv');
+  const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 1366, height: 768 } });
   await openNav(producer.page, 'النشرات');
   const data = await (await producer.page.request.get('/api/v1/data')).json();
   const bulletin = data.collections.bulletins.find((row: any) => row.d.title.startsWith('نشرة الثامنة'));
   expect(bulletin).toBeTruthy();
   await producer.page.getByLabel('التاريخ', { exact: true }).fill(bulletin.d.date);
   await producer.page.locator('button[aria-label^="فتح نشرة الثامنة"]').first().click();
-  await producer.page.getByRole('button', { name: /بيانات النشرة|تعديل النشرة/ }).first().click();
+  const rundown = producer.page.getByTestId('bulletin-rundown');
+  await expect(rundown.getByRole('heading', { name: /^نشرة الثامنة/ })).toBeVisible();
+  const tools = rundown.getByRole('button', { name: 'أدوات النشرة', exact: true });
+  await expect(tools).toHaveAttribute('aria-expanded', 'false');
+  await openBulletinTools(producer.page);
+  await expect(rundown.getByRole('button', { name: 'طيّ الأدوات' })).toHaveAttribute('aria-expanded', 'true');
+  await rundown.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
   const form = producer.page.locator('#form-page-root');
   await form.getByRole('button', { name: 'محرر النشرة ثم مدير التحرير' }).click();
   await form.getByRole('button', { name: /^حفظ/ }).last().click();

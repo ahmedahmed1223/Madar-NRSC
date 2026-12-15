@@ -1,6 +1,7 @@
 import React from 'react';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ProductionNameField } from '../common/ProductionNameField';
+import { EpisodeIdeaTool } from './EpisodeIdeaTool';
 import { EPISODE_DURATION_PRESETS, episodeEndTime, episodeEndsNextDay, type EpisodeDetailsIssue, type EpisodeDetailsValues } from './episodeDetails';
 
 interface EpisodeDetailsFieldsProps {
@@ -36,7 +37,11 @@ export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ valu
         {programField}
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label htmlFor={id('title-input')} className="block text-xs font-bold text-slate-700">عنوان موضوع الحلقة *</label>
+            <div className="flex items-center gap-1">
+              <label htmlFor={id('title-input')} className="block text-xs font-bold text-slate-700">عنوان موضوع الحلقة *</label>
+              {!disabled && <EpisodeIdeaTool label="اقتراح موضوع للحلقة" topic={values.title} value={values.title}
+                singleLine onChange={title => onChange({ title })} />}
+            </div>
             {values.title && !disabled && (
               <button type="button" onClick={() => onChange({ title: '' })} className="text-2xs text-slate-500 hover:text-slate-800">
                 مسح

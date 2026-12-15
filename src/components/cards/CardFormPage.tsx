@@ -1,4 +1,5 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { TaskWritingField } from '../tasks/TaskWritingField';
 import { representativeTrackKind, WORKFLOW_TRACKS } from '../../shared/workflowTracks';
 import { StepExecutionFields } from './StepExecutionFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -257,18 +258,20 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label htmlFor="card-title" className={LABEL}>عنوان المادة *</label>
-            <input
-              id="card-title" ref={titleRef} data-autofocus required maxLength={200} value={title}
-              aria-invalid={titleInvalid || undefined}
-              aria-describedby={titleInvalid ? 'card-title-error' : undefined}
-              onInvalid={(event) => { event.preventDefault(); showMissingTitle(); }}
-              onChange={(event) => {
-                setTitle(event.target.value);
-                if (event.target.value.trim()) setTitleInvalid(false);
-              }}
-              placeholder="مثال: شهادة مصوّرة من مخيم جباليا"
-              className={`${INPUT} aria-invalid:border-rose-600`}
-            />
+            <TaskWritingField label="العنوان" value={title} onChange={setTitle} maxLength={200}>
+              <input
+                id="card-title" ref={titleRef} data-autofocus required maxLength={200} value={title}
+                aria-invalid={titleInvalid || undefined}
+                aria-describedby={titleInvalid ? 'card-title-error' : undefined}
+                onInvalid={(event) => { event.preventDefault(); showMissingTitle(); }}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  if (event.target.value.trim()) setTitleInvalid(false);
+                }}
+                placeholder="مثال: شهادة مصوّرة من مخيم جباليا"
+                className={`${INPUT} aria-invalid:border-rose-600`}
+              />
+            </TaskWritingField>
             {titleInvalid && <p id="card-title-error" role="alert" className="mt-1 text-xs font-semibold text-rose-700">أدخل عنوان التكليف.</p>}
           </div>
           <div>
@@ -303,7 +306,9 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
 
         <div>
           <label htmlFor="card-brief" className={LABEL}>المطلوب إنجازه</label>
-          <textarea id="card-brief" rows={3} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="ما الذي نريده من هذه المادة؟ الزاوية، المدة، المصادر المطلوبة…" className={INPUT} />
+          <TaskWritingField label="الموجز" value={brief} onChange={setBrief} maxLength={5000}>
+            <textarea id="card-brief" rows={3} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="ما الذي نريده من هذه المادة؟ الزاوية، المدة، المصادر المطلوبة…" className={INPUT} />
+          </TaskWritingField>
         </div>
         </div>
 

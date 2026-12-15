@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { AiWorkspaceGenerationAvailability } from '../../shared/aiWorkspaceGeneration';
 import { z } from 'zod';
 import { aiServiceProviders, textRoute, type AiServicePreferences, type AiServiceTextRoute } from '../../shared/aiServicePreferences';
 import { providerName, routeKey } from '../aiWorkspace/WorkspaceDisclosure';
@@ -114,6 +115,7 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   const [editorialModels, setEditorialModels] = useState<AiServiceTextRoute[]>();
   const [selectedEditorial, setSelectedEditorial] = useState('');
   const [chatAvailable, setChatAvailable] = useState<boolean>();
+  const [searchIssues, setSearchIssues] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
     setError(''); setNotice('');
@@ -136,12 +138,18 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
     const { signal } = controller;
     setEditorialModels(undefined);
     setChatAvailable(undefined);
+    setSearchIssues([]);
     void apiFetch<Parameters<typeof editorialChoices>[0]>('/api/v1/ai/status', { signal })
       .then(status => { if (!signal.aborted) setEditorialModels(editorialChoices(status)); })
       .catch(() => { if (!signal.aborted) setEditorialModels([]); });
     if (hasSavedModel) {
-      void apiFetch<{ data: { enabled: boolean } }>('/api/v1/ai-workspace/generation', { signal })
-        .then(({ data }) => { if (!signal.aborted) setChatAvailable(data.enabled); })
+      void apiFetch<{ data: AiWorkspaceGenerationAvailability }>('/api/v1/ai-workspace/generation', { signal })
+        .then(({ data }) => {
+          if (signal.aborted) return;
+          setChatAvailable(data.enabled);
+          setSearchIssues((data.remoteRoutes ?? []).flatMap(route => route.webSearchUnavailable
+            ? [route.model + ' · ' + (route.webSearchUnavailable === 'tariff' ? 'راجع تسعير النموذج' : 'راجع حد الإنفاق أو فوترة المزوّد')] : []));
+        })
         .catch(() => { /* The admin may not personally have workspace access. */ });
     }
     return () => controller.abort();
@@ -251,11 +259,17 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         onChange={capabilities => setDraft(current => ({ ...current, capabilities }))} />
       <fieldset disabled={busy || review} className="space-y-3 border-b border-slate-200 pb-4">
         <legend className="text-sm font-bold">المزوّدون الخارجيون ({routes.length})</legend>
-        <p className="text-sm text-slate-700">يظهر النموذج للموظف عند تفعيل اتصاله وتوفر الإذن. يراجع الموظف كل رسالة قبل إرسالها.</p>
+        <p className="text-sm text-slate-700">عند السماح بالسجل، تبدأ المحادثات المحفوظة بمتابعة السياق. يمكن للموظف إيقافها لكل محادثة. تبقى الذاكرة الشخصية وملفات المؤسسة اختيارية.</p>
+        {!dirty && searchIssues.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <strong>نماذج تحتاج إلى ضبط البحث</strong>
+          <ul>{searchIssues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+        </div>}
         {routes.some(route => route.provider === 'openai') && <p className="text-xs leading-5 text-slate-700">
           اختر نموذج OpenAI يدعم البحث. اضبط حدًا ماليًا وتعرفة أو اسمح بالفوترة وفق المزوّد في إعدادات الإنفاق. قد تُضاف رسوم بحث إلى تكلفة الرد.
           يبقى الحجز المالي معلّقًا إذا تعذّرت تسوية تكلفة البحث بدقة.
-          في الوضع الحر يراجع الموظف الرسالة قبل إرسالها دون سجلّ أو مرفقات، ويمكنه تعطيل البحث لكل رسالة.
+          يتاح البحث في جميع أوضاع المحادثة والمشاريع. تُراجع الرسالة وحدها قبل البحث دون سجلّ أو مرفقات.
+          لطلبات الأخبار الحديثة يطلب مدار البحث صراحةً، ويمكن للموظف تعطيله لكل رسالة.
+          إذا لم يظهر البحث، راجع إعداد تسعير النموذج وإعداد حد مالي أو فوترة المزوّد.
         </p>}
         {routes.map((route, index) => <div key={index} className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 text-sm">المزوّد

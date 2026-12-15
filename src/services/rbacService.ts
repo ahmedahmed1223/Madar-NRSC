@@ -101,6 +101,7 @@ export class RbacService {
   }
 
   static isScreenModuleAvailable(user: User | undefined | null, nav: string): boolean {
+    if (nav === 'on-air' && !this.canUseModule(user, 'air')) return false;
     if (['on-air', 'studio-screen', 'calendar'].includes(nav)) {
       return this.canUseModule(user, 'programmes') || this.canUseModule(user, 'bulletins');
     }

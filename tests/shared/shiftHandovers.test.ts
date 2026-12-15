@@ -20,7 +20,7 @@ it('rejects unknown fields forged metadata invalid dates shifts departments and 
   for (const extra of [{ authorId: 'forged' }, { publishedAt: 'now' }, { state: 'PUBLISHED' }, { schemaVersion: 2 }, { sourceDate: '2026-02-30' }, { recipientShift: 'BAD' }, { departmentId: 'bad' }, { id: '../bad' }, { supersedesId: 'https://example.com' }]) expect(handoverDraftError(draft(extra))).toBeTruthy();
 });
 it('requires unique bounded references with no embedded data or unsupported collections', () => {
-  const refs = Array.from({ length: 30 }, (_, i) => ({ collection: 'news', id: `n${i}`, note: '' }));
+  const refs = Array.from({ length: 100 }, (_, i) => ({ collection: 'news', id: `n${i}`, note: '' }));
   expect(handoverDraftError(draft({ references: refs }))).toBeNull();
   for (const references of [[...refs, { collection: 'news', id: 'extra', note: '' }], [refs[0], refs[0]], [{ collection: 'users', id: 'user', note: '' }], [{ collection: 'news', id: 'n', note: '', content: 'secret' }]]) expect(handoverDraftError(draft({ references }))).toBeTruthy();
 });

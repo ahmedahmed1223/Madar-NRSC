@@ -12,16 +12,16 @@ type Remote = Exclude<AiProvider, 'ollama'>;
 type Input = {
   provider: Remote; model: string; messages: LocalChatMessage[]; signal: AbortSignal;
   customOrigin?: string; onText: (text: string) => void; observe: (usage: CopilotMeasurement) => void;
-  webSearch?: boolean; onWebResult?: (result: WorkspaceWebResult) => void;
+  webSearch?: boolean; requireWebSearch?: boolean; onWebResult?: (result: WorkspaceWebResult) => void;
 };
 const invalid = () => new CopilotConnectorError('provider-invalid');
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
-function requestFor({ provider, model, messages, webSearch }: Input, secret: string): {
+function requestFor({ provider, model, messages, webSearch, requireWebSearch }: Input, secret: string): {
   endpoint: string; headers: Record<string, string>; payload: object;
 } {
-  if (webSearch && provider !== 'openai') throw invalid();
+  if ((webSearch && provider !== 'openai') || (requireWebSearch && !webSearch)) throw invalid();
   const system = messages[0].content;
   const input = messages.slice(1);
   const bearer = { Authorization: 'Bearer ' + secret };
@@ -31,7 +31,8 @@ function requestFor({ provider, model, messages, webSearch }: Input, secret: str
       return { endpoint: 'https://api.openai.com/v1/responses', headers: bearer,
         payload: { ...common, store: false, instructions: system, input, max_output_tokens: 5000,
           ...(webSearch === true && {
-            tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: 'auto', max_tool_calls: 1,
+            tools: [{ type: 'web_search', search_context_size: 'low' }],
+            tool_choice: requireWebSearch ? 'required' : 'auto', max_tool_calls: 1,
           }) } };
     case 'gemini': {
       const id = managedGeminiModelId(model);

@@ -22,12 +22,13 @@ export class PostgresReadPool {
 	private readonly setupBatch?: string;
 	private absoluteReadsPending = 0;
 	private readonly statements?: Map<string, ReturnType<typeof compilePostgresStatement>>;
+	private readonly prepared?: Map<string, string>;
 	constructor(
 		connectionString: string,
 		private readonly schema: string,
 		max = 4,
 		private readonly maxAbsoluteReads = 1,
-		options?: { reuseSql: boolean; batchSetup?: boolean },
+		options?: { reuseSql: boolean; batchSetup?: boolean; prepare?: readonly string[] },
 	) {
 		if (
 			!/^[a-z_][a-z0-9_]{0,62}$/.test(schema) ||
@@ -37,6 +38,9 @@ export class PostgresReadPool {
 		if (!Number.isSafeInteger(maxAbsoluteReads) || maxAbsoluteReads < 1 || maxAbsoluteReads > max)
 			throw new Error("Invalid PostgreSQL absolute read capacity");
 		if (options?.reuseSql) this.statements = new Map();
+		if (options?.prepare) {
+			this.prepared = new Map(options.prepare.map((sql, index) => [sql, 'madar_read_' + index]));
+		}
 		// PostgreSQL accepts multiple statements in a simple query without parameters.
 		// Only the strictly validated, fixed pool schema is used here. All user data
 		// stays bound separately in the read statements following setup.
@@ -192,7 +196,9 @@ export class PostgresReadPool {
 					if (this.statements && this.statements.size < 16 && sql.length <= 16384)
 						this.statements.set(sql, statement);
 				}
-				return (await run(() => client.query(statement.text, statement.bind(args))))
+				const name = this.prepared?.get(sql);
+				const values = statement.bind(args);
+				return (await run(() => name ? client.query({ name, text: statement.text, values }) : client.query(statement.text, values)))
 					.rows as T[];
 			},
 		};
