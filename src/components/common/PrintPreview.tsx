@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Printer } from 'lucide-react';
 import { onPrintPreview, type PrintablePreview } from '../../services/documents/printPreview';
 import { Modal } from './Modal';
@@ -42,7 +42,8 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
       const allowed = await preview.authorizePrint(controller.signal).catch(() => false);
       if (controller.signal.aborted) return;
       printAttempt.current = null;
-      setChecking(null);
+      // Re-enable the action before returning keyboard focus from the print dialog.
+      flushSync(() => setChecking(null));
       if (!allowed) {
         closePreview();
         return;
@@ -50,17 +51,13 @@ function Preview({ preview, close }: { preview: PrintablePreview; close: () => v
     }
     try {
       setError('');
-      target.focus();
       target.print();
     } catch {
       setError('تعذّر فتح نافذة الطباعة في هذا المتصفح. أعد المحاولة.');
     } finally {
-      // WebKit blocks key handlers inside the sandboxed print document. Return
-      // focus once the authorization render has re-enabled the dialog action.
-      const printedFrame = frame.current;
-      requestAnimationFrame(() => {
-        if (printedFrame && document.activeElement === printedFrame) action.current?.focus({ preventScroll: true });
-      });
+      // Keep keyboard shortcuts in the parent dialog, even when the print
+      // document is sandboxed and the browser ignores its key handlers.
+      action.current?.focus({ preventScroll: true });
     }
   }, [ready, preview, closePreview]);
 
