@@ -21,6 +21,7 @@ import { newId } from '../../shared/ids';
 import { DEPARTMENTS, departmentName, isDepartmentId } from '../../shared/departments';
 import { SHIFTS, shiftName } from '../../shared/roster';
 import { suggestHandoverShifts } from '../../shared/roster';
+import { endingShift, suggestedReferences } from '../../shared/handoverSuggestion';
 import { stationTimeZone, addDaysIso } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { HANDOVER_REFERENCE_LIMIT, editableReference } from '../../shared/shiftHandovers';
@@ -32,13 +33,28 @@ import { copyTextToClipboard } from '../../services/clipboard';
 
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
 const button = 'min-h-11 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50';
-const suggestedShifts = (user: User, departmentId: string) => {
+const shiftContext = (user: User) => {
   const now = new Date();
   const zone = stationTimeZone(apiService.getSettings().defaultTimezone) ?? 'UTC';
   const day = stationWall(now, zone).date;
   const roster = apiService.getRoster(addDaysIso(day, -1), addDaysIso(day, 1)).filter(entry => !entry.stationId || entry.stationId === user.stationId);
+  return { now, zone, roster };
+};
+const suggestedShifts = (user: User, departmentId: string) => {
+  const { now, zone, roster } = shiftContext(user);
   return suggestHandoverShifts(now, zone, roster, departmentId, user.id);
 };
+function shiftPreview(user: User, rows: HandoverRow[]) {
+  if (!user.departmentId || !isDepartmentId(user.departmentId)) return;
+  const scope = { userId: user.id, departmentId: user.departmentId, stationId: user.stationId };
+  const { now, zone, roster } = shiftContext(user);
+  const result = endingShift(now, zone, scope, roster, rows.map(row => row.d));
+  if (!result) return;
+  const references = suggestedReferences(scope,
+    RbacService.hasPermission(user, 'news.view') ? apiService.getNews() : [],
+    RbacService.hasPermission(user, 'tasks.view') ? apiService.getTasks() : []);
+  return { ...result, references, zone, departmentId: scope.departmentId };
+}
 const blank = (user: User): HandoverDraftInput => {
   const departmentId = isDepartmentId(user.departmentId) ? user.departmentId : 'newsroom';
   return { id: newId('handover'), schemaVersion: 1, departmentId, ...suggestedShifts(user, departmentId), title: '', note: '', references: [] };
@@ -93,6 +109,14 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   const reloadRef = useRef<HTMLButtonElement>(null);
   const dialogWasOpen = useRef(false);
   const dialogOpen = !!selected || !!draft;
+  const showSuggestions = canPublish && isOnline && listReady && !dialogOpen && !opening && !focusId && !pending && !unknown.current;
+  const [, refreshClock] = React.useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!showSuggestions) return;
+    const timer = window.setInterval(refreshClock, 60_000);
+    return () => window.clearInterval(timer);
+  }, [showSuggestions]);
+  const preview = showSuggestions ? shiftPreview(currentUser, rows) : undefined;
   const editingDraft = !!draft;
   const messageRef = useRef<HTMLParagraphElement>(null);
   const clearConfirmedDraft = useRef(false);
@@ -326,6 +350,25 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   return <section className="space-y-3 min-w-0" aria-label="تسليم الوردية">
     <div className="flex flex-wrap justify-between gap-2"><h2 className="text-base font-bold text-slate-900">تسليم الوردية</h2><div className="flex gap-2"><button className={button} title="تحديث التسليمات" aria-label="تحديث التسليمات" disabled={pending || !isOnline} onClick={reload}><RefreshCw size={18} /></button><button className={button} disabled={!canPublish || pending || !isOnline} title={!canPublish ? 'تحتاج صلاحية النشر والقراءة' : undefined} onClick={create}><Plus size={18} />إنشاء تسليم</button></div></div>
     {!selected && !draft && status}
+    {preview && <aside aria-label="اقتراح تسليم الوردية" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
+      <div className="min-w-0 flex-1 basis-64">
+        <strong>{preview.title}</strong>
+        <p>تنتهي ورديتك عند <bdi>{preview.end}</bdi> بتوقيت <bdi>{preview.zone}</bdi>.
+          {preview.references.length > 0 && <> لديك {preview.references.length} من الأخبار والمهام المفتوحة.
+            {preview.references.length > HANDOVER_REFERENCE_LIMIT && <> ستُدرج أول {HANDOVER_REFERENCE_LIMIT} فقط.</>}</>}
+        </p>
+        <p className="text-xs text-slate-600">راجع المراجع واحذف ما لا تريد مشاركته قبل الحفظ. تبقى المسؤوليات كما هي.</p>
+      </div>
+      <button type="button" className={button} onClick={() => {
+        const fresh = shiftPreview(currentUser, rows);
+        if (!fresh || fresh.title !== preview.title || fresh.departmentId !== preview.departmentId) {
+          setMessage('تغيّر جدول الوردية. راجع التسليم المقترح من جديد.'); refreshClock(); return;
+        }
+        setMessage(''); setConflict(false); setAiUndoNote(null); setReference(''); setBaseV(undefined);
+        setDraft({ id: newId('handover'), schemaVersion: 1, departmentId: fresh.departmentId,
+          ...fresh.shifts, title: fresh.title, note: '', references: fresh.references.slice(0, HANDOVER_REFERENCE_LIMIT) });
+      }}>مراجعة المسودة المقترحة</button>
+    </aside>}
     <div className="flex flex-wrap gap-2">
       <select aria-label="تصفية تسليم الوردية بالقسم" value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)} className={`${control} sm:w-auto`}>
         <option value="ALL">كل الأقسام</option>
