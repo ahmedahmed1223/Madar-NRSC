@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { it } from 'vitest';
+import { it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { createSearchIngress, createSearchPrechecks, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
 import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
@@ -139,6 +139,45 @@ it('defers raw search requests while allowing a sync to enter first with bounded
   await entered;
   assert.equal(seen.filter(value => value === 'read').length,49);
   assert.equal(ingress.take(readers[1]), undefined);
+});
+
+it('a stalled writer cannot exhaust the entire burst budget or steal the next save window', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const gate = createTaskSearchSaveGate();
+    const ingress = createSearchIngress(gate, 1200);
+    const release = gate.startWrite();
+    const deadline = performance.now() + 1200;
+    const ready = gate.waitUntilIdle(deadline);
+    const blocked = gate.waitUntilIdle(performance.now() + 50);
+    let admitted = 0;
+    for (let index = 0; index < 50; index++) {
+      const req = {method:'POST', url:'/api/v1/data/task-launcher-search', aborted:false};
+      ingress.schedule(req, {destroyed:false}, () => {
+        assert.deepEqual(ingress.take(req), {deadline, busy: false});
+        admitted++;
+      });
+    }
+    await vi.advanceTimersByTimeAsync(90);
+    assert.equal(await blocked, false);
+    const overlapping = gate.startWrite();
+    assert.equal(admitted, 0);
+    await vi.advanceTimersByTimeAsync(10);
+    assert.equal(gate.writerHasPriority, false);
+    assert.equal(await ready, true);
+    for (let i = 0; i < 52; i++) await new Promise<void>(done => setImmediate(done));
+    assert.equal(admitted, 50);
+    release();
+    overlapping();
+    const next = gate.startWrite();
+    release();
+    assert.equal(gate.writerHasPriority, true);
+    next();
+    assert.equal(gate.writerHasPriority, false);
+    assert.equal(vi.getTimerCount(), 0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('gives a pending save priority without giving an expired search permission to proceed', async () => {

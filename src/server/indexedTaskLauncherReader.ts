@@ -49,23 +49,35 @@ export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
   let notifyIdle = () => {};
+  let priorityTimer: ReturnType<typeof setTimeout> | undefined;
   let admissionWindow: Promise<void> | undefined;
   let burst: Promise<boolean> | undefined;
+  function endPriority() {
+    clearTimeout(priorityTimer);
+    priorityTimer = undefined;
+    if (!idle) return;
+    idle = undefined;
+    notifyIdle();
+  }
   function startWrite() {
-    if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
+    if (pendingWrites++ === 0) {
+      idle = new Promise(resolve => { notifyIdle = resolve; });
+      // Priority is a scheduling hint, never a lock or an authorization proof.
+      // Reserve at most 100 ms of the 500 ms search target for one continuous
+      // writer wave. A stalled commit must not expire all 50 waiting readers.
+      // Reads still require both snapshots and the current authority fence.
+      priorityTimer = setTimeout(endPriority, 100);
+    }
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      if (--pendingWrites === 0) {
-        notifyIdle();
-        idle = undefined;
-      }
+      if (--pendingWrites === 0) endPriority();
     };
   }
   return {
     startWrite,
-    get writing() { return pendingWrites > 0; },
+    get writerHasPriority() { return idle !== undefined; },
     // Coalesce readers arriving in the same burst before they contend with a foreground save.
     yieldAdmission() {
       admissionWindow ??= new Promise<void>(resolve => {
@@ -137,7 +149,7 @@ export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSave
     const { req, res, deadline, dispatch } = waiting[0];
     // Recheck synchronously on every turn. A new writer can acquire priority
     // between the previous writer resolving its waiters and the next poll.
-    if (gate.writing && !req.aborted && !res.destroyed && performance.now() < deadline) {
+    if (gate.writerHasPriority && !req.aborted && !res.destroyed && performance.now() < deadline) {
       void gate.waitUntilIdle(deadline).then(() => setImmediate(dispatchNext));
       return;
     }
