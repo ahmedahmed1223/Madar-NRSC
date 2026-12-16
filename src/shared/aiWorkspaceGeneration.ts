@@ -59,6 +59,10 @@ export const aiWorkspaceGenerationRequest = z.strictObject({
 export type AiWorkspaceGenerationRequest = z.input<typeof aiWorkspaceGenerationRequest>;
 
 export interface WorkspaceDisclosureReview {
+  sessionScope?: string;
+  sessionWeb?: boolean;
+  sessionContext?: boolean;
+  requireIndividualReview?: boolean;
   webSearch?: boolean;
   requireWebSearch?: boolean;
   providerBilling?: boolean;

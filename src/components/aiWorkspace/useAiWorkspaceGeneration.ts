@@ -76,6 +76,16 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   const controller = useRef<AbortController | null>(null);
   const attempt = useRef<RequestIdentity | null>(null);
   const pinnedApprovals = useRef<Set<string>>(new Set());
+  const [sessionApproval, setSessionApproval] = useState<string | null>(() => {
+    try { return sessionStorage.getItem('madar-ai:session-review'); } catch { return null; }
+  });
+  const rememberScope = (scope: string | null) => {
+    setSessionApproval(scope);
+    try {
+      if (scope) sessionStorage.setItem('madar-ai:session-review', scope);
+      else sessionStorage.removeItem('madar-ai:session-review');
+    } catch { /* The approval remains in this component only. */ }
+  };
   const key = targetKey(options);
 
   useEffect(() => {
@@ -223,8 +233,12 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
         }
         const systemHash = hashSystemContent(preview.data.messages[0]?.content ?? '');
         const pinKey = JSON.stringify([threadId ?? 'temporary', remote.provider, model, systemHash, !!options.includeHistory, instructions]);
-        const canRemember = !webSearch && !options.includeHistory && !instructions && preview.data.messages.length === 2;
-        let approved = canRemember && pinnedApprovals.current.has(pinKey);
+        const sessionScope = !temporary && !preview.data.requireIndividualReview && preview.data.sessionScope;
+        if (preview.data.requireIndividualReview) pinnedApprovals.current.clear();
+        if (sessionApproval && !temporary && sessionApproval !== sessionScope) rememberScope(null);
+        const canRemember = !preview.data.requireIndividualReview && (!!sessionScope ||
+          (temporary && !webSearch && !options.includeHistory && !instructions && preview.data.messages.length === 2));
+        let approved = canRemember && (sessionScope ? sessionApproval === sessionScope : pinnedApprovals.current.has(pinKey));
         if (!approved) {
           approved = await new Promise<boolean>(resolve => {
             let settled = false;
@@ -233,7 +247,10 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
               if (settled) return;
               settled = true;
               request.signal.removeEventListener('abort', cancel);
-              if (canRemember && accepted && remember) pinnedApprovals.current.add(pinKey);
+              if (canRemember && accepted && remember) {
+                if (sessionScope) rememberScope(sessionScope);
+                else pinnedApprovals.current.add(pinKey);
+              }
               setReview(null);
               resolve(accepted);
             };
@@ -298,6 +315,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   }
 
   return {
+    sessionApproval, forgetSession: () => rememberScope(null),
     availability, modelStatus, retryModels, send, sending, stop, resetTemporary, error, review: review?.target === key && open ? review : null,
     messages: ongoing?.target === key ? displayTurn(ongoing.turn, sending) : [],
     temporaryMessages,

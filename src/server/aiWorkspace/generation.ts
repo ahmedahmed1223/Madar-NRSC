@@ -206,9 +206,23 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         runtime.policy.revision, runtime.service.revision, disclosure?.includeHistory, disclosure?.includeInstructions, ...options.slice(0, 5),
         activeRecordRef ?? null, useTools, useProjectMemory, regenerateFrom, ...(webSearch ? [webMode] : [])];
       const review = disclosure && disclosureReview(context, binding, disclosure.includeInstructions, disclosure.includeHistory, requireWebSearch);
-      if (reviewOnly && review) return { kind: 'review' as const, review: webSearch
-        ? { ...review, webSearch, ...(requireWebSearch && { requireWebSearch }), ...(providerManagedWebSearch(runtime.service.config) && { providerBilling: true }) }
-        : review };
+      // This scope only controls the prompt. Each turn still needs its own signed
+      // preview and the normal live permissions, policy and cost checks.
+      if (reviewOnly && review) {
+        const sessionWeb = provider === 'openai' && !!runtime.policy.remote?.webSearchModels?.includes(model);
+        const sessionContext = !!runtime.policy.remote?.allowContext;
+        const sessionScope = createHash('sha256').update(JSON.stringify([
+          scope, req.auth!.sessionId, projectId, provider, model, connection?.pin,
+          runtime.policy.revision, runtime.service.revision, sessionWeb, sessionContext, capabilities,
+          [...actor.permissions].sort(),
+        ])).digest('hex');
+        return { kind: 'review' as const, review: {
+          ...review,
+          ...(runtime.policy.remote?.allowSessionApproval === false ? { requireIndividualReview: true }
+            : threadId && !target ? { sessionScope, sessionWeb, sessionContext } : {}),
+          ...(webSearch && { webSearch, ...(requireWebSearch && { requireWebSearch }), ...(providerManagedWebSearch(runtime.service.config) && { providerBilling: true }) }),
+        } };
+      }
       if (review && review.confirmation !== disclosure?.confirmation) throw new BusinessWriteError(409, 'تغيّر محتوى الإرسال. راجع النص مجددًا.');
       const identity = {
         actorId: actor.user.id, stationId: actor.user.stationId ?? null, departmentId: actor.user.departmentId ?? null,

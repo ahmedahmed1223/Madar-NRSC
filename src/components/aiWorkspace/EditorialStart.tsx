@@ -67,7 +67,7 @@ export function TurnContext(props: {
     </div>}
     <span title={model}>{summary}</span>
     {props.onFollow && <button type="button" aria-label="متابعة سياق المحادثة" aria-pressed={props.following}
-      title={props.following ? 'إيقاف متابعة السياق' : 'راجع آخر الرسائل مع كل سؤال متابعة. يُستثنى السجل من بحث الويب.'}
+      title={props.following ? 'إيقاف متابعة السياق' : 'إرفاق آخر الرسائل مع أسئلة المتابعة. يُستثنى السجل من بحث الويب.'}
       disabled={props.sending} onClick={props.onFollow}>
       <MessagesSquare size={16} aria-hidden/>{props.following ? 'متابعة مفعّلة' : 'متابعة السياق'}
     </button>}

@@ -616,11 +616,13 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       محادثة مؤقتة
     </label>}
     {remote && <div className="aiw-remote-context">
-      <span>{includeHistory || includeInstructions ? 'ستراجع البيانات المختارة قبل الإرسال.' : 'خارج مدار · الرسالة الحالية فقط بعد المراجعة'}</span>
+      {!isTemporary && generation.sessionApproval ? <button type="button" disabled={generation.sending}
+        className="min-h-11 text-sm font-semibold underline" onClick={generation.forgetSession}>إلغاء موافقة الجلسة</button>
+        : <span>يُراجع الإرسال الخارجي قبل المتابعة.</span>}
       {historyAllowed && !following && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
         إرفاق آخر الرسائل لهذه المحاولة</label>}
-      {following && <small>ستراجع آخر الرسائل قبل إرسالها. يستخدم بحث الويب سؤالك الحالي فقط.</small>}
+      {following && <small>تُرفق آخر رسائل هذه المحادثة. يستخدم بحث الويب سؤالك الحالي فقط.</small>}
       {canInclude && !isTemporary && !freeMode && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         السياق المسموح والمصادر المختارة</label>}

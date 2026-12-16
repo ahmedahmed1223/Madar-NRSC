@@ -25,7 +25,7 @@ export function WorkspaceDisclosure({ route, data, decide, canRemember }: {
     <header>
       <h2 id="aiw-disclosure-title" className="text-lg font-bold">مراجعة الإرسال إلى {providerName[route.provider]}</h2>
       <bdi className="text-sm text-slate-600">{route.model}</bdi>
-      <p className="mt-2 text-sm">سيغادر النص المعروض مدار لهذه المحاولة فقط. للمواد الحساسة اختر نموذجًا محليًا.</p>
+      <p className="mt-2 text-sm">سيُرسل النص المعروض إلى المزوّد. للمواد الحساسة اختر نموذجًا محليًا.</p>
     </header>
     <div className="aiw-review-body">
       {data.webSearch && <p className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-900">
@@ -50,7 +50,10 @@ export function WorkspaceDisclosure({ route, data, decide, canRemember }: {
       </details>
       {canRemember && <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs text-slate-700">
         <input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />
-        تثبيت الموافقة لهذه المحادثة طالما لم يتغيّر السياق أو المزوّد
+        {data.sessionScope ? <span>موافقة واحدة للجلسة مع هذا النموذج في مساحة العمل الحالية. أرسل رسائلي التالية وسياق كل محادثة مفعّل دون تكرار السؤال.
+          {data.sessionWeb && ' يشمل بحث الويب بالسؤال الحالي فقط وقد تضاف رسوم.'}
+          {data.sessionContext && ' يشمل ما أختار إرفاقه من مصادر وتعليمات وذاكرة.'}
+          {' يمكنك إلغاء الموافقة من خيارات المحادثة.'}</span> : 'تثبيت الموافقة لهذه المحادثة طالما لم يتغيّر السياق أو المزوّد'}
       </label>}
     </div>
     <footer>
