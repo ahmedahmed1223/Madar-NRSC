@@ -30,6 +30,15 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   inert = false,
 }) => {
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
+  // Below 360px, seven 44px touch targets plus the 52px notes dock cannot fit.
+  const [compact, setCompact] = React.useState(() => window.innerWidth < 360);
+  React.useEffect(() => {
+    const query = window.matchMedia('(max-width: 359px)');
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   const items: NavItem[] = [
     { id: 'dashboard', label: 'عملي', Icon: Home, match: ['dashboard'] },
@@ -76,6 +85,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     items.push({ id: 'news/new?breaking=1', label: 'بلاغ ميداني', Icon: Radio });
   }
   if (logTarget) items.push({ id: logTarget, label: 'سجل العمل', Icon: NotebookPen, match: ['work-log', 'work-log-reports'] });
+  // Keep the direct field action. The general section is still available in More.
+  if (compact && items.length > 5) items.splice(1, 1);
 
   return (
     <nav
