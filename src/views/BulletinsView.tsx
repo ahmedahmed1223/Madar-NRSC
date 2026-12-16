@@ -10,7 +10,6 @@ import { saveConfirmedBulletinFormat } from '../services/bulletinFormatSave';
 import { newId } from '../shared/ids';
 import { notify } from '../services/notify';
 import React, { useEffect, useState } from 'react';
-import { CollectionPager } from '../components/common/CollectionPager';
 import { dataStore } from '../services/dataStore';
 import { CalendarClock, ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Search, Trash2, Edit2, X } from 'lucide-react';
 import type { User } from '../types';
@@ -112,8 +111,19 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const [tab, setTab] = useState<'DAY' | 'FORMATS' | 'WORK'>('DAY');
   const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
   const today = useBroadcastDay(zone);
-  const [selectedDate, setSelectedDate] = useState<string>();
+  const filterKey = 'madar:bulletin-filter:' + JSON.stringify([dataStore.workspaceDatabase(currentUser.id), currentUser.id]);
+  const [saved] = useState(() => {
+    try {
+      const value = JSON.parse(sessionStorage.getItem(filterKey) || 'null');
+      sessionStorage.removeItem(filterKey);
+      return value && /^\d{4}-\d{2}-\d{2}$/.test(value.date) && [1, 7, 14, 30].includes(value.days) ? value : null;
+    } catch { return null; }
+  });
+  const [days, setDays] = useState<number>(saved?.days ?? 1);
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(saved?.date);
   const date = selectedDate ?? today;
+  const dates = React.useMemo(() => Array.from({ length: days }, (_, index) => addDays(date, index)), [date, days]);
+  const rangeKey = date + '/' + days;
   const setDate = (value: string) => setSelectedDate(value === today ? undefined : value);
   const [form, setForm] = useState<NewForm | null>(null);
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
@@ -121,22 +131,31 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const [savingFormat, setSavingFormat] = useState(false);
   const [formatIssue, setFormatIssue] = useState('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<BulletinStatus | ''>('');
+  const [query, setQuery] = useState<string>(typeof saved?.query === 'string' ? saved.query : '');
+  const [status, setStatus] = useState<BulletinStatus | ''>(BULLETIN_STATUSES.find(item => item.id === saved?.status)?.id ?? '');
   const [attempt, setAttempt] = useState(0);
   const [dayRead, setDayRead] = useState<{ date: string; ok: boolean }>();
   useEffect(() => {
     const controller = new AbortController();
     setDayRead(undefined);
-    void dataStore.searchCollection('bulletins', date, controller.signal)
-      .then(() => { if (!controller.signal.aborted) setDayRead({ date, ok: true }); })
-      .catch(() => { if (!controller.signal.aborted) setDayRead({ date, ok: false }); });
+    void (async () => {
+      for (const day of dates) {
+        if (controller.signal.aborted) return;
+        await dataStore.searchCollection('bulletins', day, controller.signal);
+        while (!controller.signal.aborted && dataStore.collectionSearchHasMore('bulletins', day)) {
+          if (!await dataStore.loadMoreSearchCollection('bulletins', day)) throw new Error('توقف تحميل النشرات');
+        }
+      }
+    })()
+      .then(() => { if (!controller.signal.aborted) setDayRead({ date: rangeKey, ok: true }); })
+      .catch(() => { if (!controller.signal.aborted) setDayRead({ date: rangeKey, ok: false }); });
     return () => controller.abort();
-  }, [date, attempt]);
+  }, [dates, rangeKey, attempt]);
   const openRundown = async (id: string, edit = false, destination?: WorkspaceDestination) => {
     try {
       await dataStore.loadCollectionContext('bulletins', id);
       try {
+        sessionStorage.setItem(filterKey, JSON.stringify({ date, days, query, status }));
         if (destination?.kind === 'story') sessionStorage.setItem('madar-open-bulletin-story', destination.storyId);
         if (destination?.kind === 'readiness') sessionStorage.setItem('madar-focus-bulletin-readiness', id);
       } catch {
@@ -156,9 +175,10 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const formats = apiService.getBulletinFormats();
   const bulletins = apiService
     .getBulletins()
-    .filter((b) => b.date === date)
-    .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  const missing = apiService.missingScheduledBulletins(date);
+    .filter((b) => dates.includes(b.date))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || a.id.localeCompare(b.id));
+  const missing = status ? [] : dates.flatMap(day => apiService.missingScheduledBulletins(day)
+    .filter(f => matchesQuery(query, f.name, f.studioName, f.startTime)).map(format => ({ format, day })));
   const users = apiService.getUsers().filter((u) => u.isActive !== false);
   const editors = users.filter((u) => RbacService.hasPermission(u, 'bulletins.edit') || RbacService.hasPermission(u, 'bulletins.approve'));
   const presenters = users.filter((u) => departmentIdOf(u) === 'presenters');
@@ -218,9 +238,9 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
     }
   };
 
-  const createScheduled = async (f: BulletinFormat) => {
+  const createScheduled = async (f: BulletinFormat, day: string) => {
     try {
-      const b = apiService.createBulletinFromFormat(f.id, date, { scheduled: true });
+      const b = apiService.createBulletinFromFormat(f.id, day, { scheduled: true });
       await confirmSaved('bulletins', b.id, `أُنشئت «${f.name}» (${f.startTime})`);
     } catch (err: any) {
       flash(false, err?.message || 'تعذر إنشاء النشرة');
@@ -285,13 +305,12 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
 
   const onAirIds = new Set(apiService.getOnAirStates().filter((s) => s.status === 'LIVE').map((s) => s.episodeId));
   const statusOf = (bulletin: Bulletin): BulletinStatus => onAirIds.has(bulletin.id) ? 'ON_AIR' : bulletin.status;
-  const dayLoading = dayRead?.date !== date;
-  const dayFailed = dayRead?.date === date && !dayRead.ok;
+  const dayLoading = dayRead?.date !== rangeKey;
+  const dayFailed = dayRead?.date === rangeKey && !dayRead.ok;
   const dayFiltered = Boolean(query.trim() || status);
-  const hasMoreForDate = dataStore.collectionSearchHasMore('bulletins', date);
   const visibleBulletins = bulletins.filter(b =>
     (!status || statusOf(b) === status) &&
-    matchesQuery(query, b.title, b.editorName, b.anchors.join(' '), b.studioName, bulletinKindName(b.kind, settings)),
+    matchesQuery(query, b.title, b.editorName, b.anchors.join(' '), b.studioName, b.startTime, b.id, bulletinKindName(b.kind, settings)),
   );
 
   return (
@@ -434,25 +453,32 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               </div>
             </div>
           )}
-          {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات {dayLabel(date, today)}…</p>}
+          <label className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            الفترة من التاريخ المحدد
+            <select value={days} onChange={event => setDays(Number(event.target.value))} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3">
+              <option value={1}>يوم واحد</option><option value={7}>أسبوع</option><option value={14}>أسبوعان</option><option value={30}>30 يومًا</option>
+            </select>
+            {days > 1 && <span>حتى <bdi>{dates.at(-1)}</bdi></span>}
+          </label>
+          {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات الفترة…</p>}
           {dayFailed && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3">
             <p role="status" className="text-sm text-amber-900">تعذّر تحديث نشرات التاريخ المحدد. تظهر البيانات المتاحة على الجهاز.</p>
             <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-white"
               onClick={() => setAttempt(value => value + 1)}>إعادة المحاولة</button>
           </div>}
           {dayFiltered && !dayLoading && <p role="status" className="text-sm text-slate-700">
-            النتائج المطابقة: {visibleBulletins.length}{hasMoreForDate ? ' ضمن النشرات المحمّلة' : ''}
+            النتائج المطابقة: {visibleBulletins.length}{dayFailed ? ' ضمن النشرات المحمّلة' : ''}
           </p>}
 
-          {canManage && !dayFiltered && !dayLoading && !dayFailed && missing.length > 0 && (
+          {canManage && !dayLoading && !dayFailed && missing.length > 0 && (
             <section aria-label="نشرات مجدولة" className="p-3.5 rounded-2xl border border-amber-200/90 bg-amber-50/60 shadow-2xs space-y-2">
               <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
-                <CalendarClock className="w-4 h-4" /> نشرات مجدولة لهذا اليوم لم تُنشأ بعد ({missing.length})
+                <CalendarClock className="w-4 h-4" /> نشرات مجدولة لم تُنشأ بعد ({missing.length})
               </p>
               <div className="flex flex-wrap gap-2">
-                {missing.map((f) => (
-                  <button key={f.id} type="button" onClick={() => createScheduled(f)} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100">
-                    + {f.name} (<bdi dir="ltr" className="font-mono tabular-nums">{f.startTime}</bdi>)
+                {missing.map(({ format: f, day }) => (
+                  <button key={day + f.id} type="button" onClick={() => createScheduled(f, day)} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100">
+                    + {f.name} (<bdi dir="ltr" className="font-mono tabular-nums">{days > 1 && day + ' '}{f.startTime}</bdi>)
                   </button>
                 ))}
               </div>
@@ -464,8 +490,8 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               ? 'rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-700'
               : 'rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600 shadow-2xs'}>
               {dayFiltered
-                ? (hasMoreForDate ? 'لا نتائج مطابقة ضمن النشرات المحمّلة. حمّل المزيد أو عدّل التصفية.' : 'لا نشرات تطابق البحث والحالة المحددة.')
-                : `لا نشرات في ${dayLabel(date, today)}.${canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}`}
+                ? 'لا نشرات تطابق البحث والحالة المحددة.'
+                : `لا نشرات في ${days > 1 ? 'هذه الفترة' : dayLabel(date, today)}.${canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}`}
             </div>
           )) : (
             <div aria-label="نتائج النشرات" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -487,7 +513,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                   <button
                     type="button"
                     onClick={() => openRundown(b.id)}
-                    aria-label={`فتح ${b.title}`}
+                    aria-label={`فتح ${b.title}${days > 1 ? ' ' + b.date + ' ' + b.startTime : ''}`}
                     className={isClassic
                       ? 'print-text w-full rounded-xl p-4 text-start hover:bg-slate-50 space-y-3'
                       : 'print-text w-full flex-1 rounded-2xl p-3.5 sm:p-4 text-start hover:bg-slate-50/60 transition-colors space-y-3 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-600'}
@@ -496,7 +522,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <bdi className={isClassic ? 'text-lg font-bold tabular-nums text-slate-800' : 'font-mono text-xl font-bold tabular-nums text-slate-900'} dir="ltr">
-                            {b.startTime}
+                            {days > 1 && b.date + ' '}{b.startTime}
                           </bdi>
                           <span className={isClassic
                             ? 'text-2xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700'
@@ -572,7 +598,6 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               })}
             </div>
           )}
-          <CollectionPager key={date} collection="bulletins" query={date} noun="النشرات" searchExternally />
         </>
       )}
 

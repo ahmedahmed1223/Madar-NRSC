@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, History } from 'lucide-react';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
 import { useLiveData } from '../../hooks/useLiveData';
-import { asRunForDay } from '../../shared/asrun';
+import { asRunForDay, asRunVariance, type AsRunShow } from '../../shared/asrun';
 import { arabicDate, addDaysIso, localDateString } from '../../shared/dates';
 import { mmss, plainText } from '../../shared/bulletins';
 import { ExportMenu, docContext } from '../common/ExportMenu';
@@ -21,6 +21,21 @@ const addDays = addDaysIso;
 const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—');
 const signed = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : n < 0 ? '-' : ''}${mmss(Math.abs(n))}`);
 const tone = (n: number | null) => (n === null || Math.abs(n) < 30 ? 'text-slate-600' : n > 0 ? 'text-rose-700' : 'text-amber-700');
+
+function VarianceSummary({ show }: { show: AsRunShow }) {
+  const { net, overruns, underruns } = asRunVariance(show);
+  if (net === null && !overruns.length && !underruns.length) return null;
+  return <section aria-label="أكبر فروق التوقيت" className="grid gap-2 border-b border-slate-200 p-3 text-sm sm:grid-cols-3">
+    {net !== null && <p className="font-bold">صافي الفرق عن الخطة <bdi dir="ltr">{signed(net)}</bdi></p>}
+    {([['أكبر الزيادات', overruns], ['أكبر الاختصارات', underruns]] as const).map(([title, rows]) => rows.length > 0 &&
+      <div key={title}><h4 className="font-semibold">{title}</h4>
+        <ul>{rows.map(row => <li key={row.segmentId + row.startedAt}>
+          {row.title} · <bdi dir="ltr" className={tone(row.diffSeconds)}>{signed(row.diffSeconds)}</bdi>
+          <span className="text-xs text-slate-600"> · {row.operatorName ? 'شغّلها ' + row.operatorName : 'مشغّل الفقرة غير مسجّل'}</span>
+        </li>)}</ul>
+      </div>)}
+  </section>;
+}
 
 /** What actually aired on a day, segment by segment, against the plan. */
 export const AsRunPanel: React.FC<{ currentUser: User }> = ({ currentUser }) => {
@@ -94,6 +109,7 @@ export const AsRunPanel: React.FC<{ currentUser: User }> = ({ currentUser }) => 
                 {s.operatorName && <span className="text-slate-500">التشغيل: {s.operatorName}</span>}
                 {s.status === 'ENDED' && <button type="button" disabled={!!exporting} className="rounded-md border border-slate-300 bg-white px-2 py-1 min-h-9 font-semibold text-blue-700 disabled:opacity-60" onClick={() => void exportRun(s.id)}>{exporting === s.id ? 'جارٍ تجهيز الحزمة…' : 'تنزيل أرشيف البث ZIP'}</button>}
               </div>
+              <VarianceSummary show={s} />
               <div className="overflow-x-auto">
                 <table className="w-full text-xs min-w-[640px]">
                   <thead className="text-2xs text-slate-500">
@@ -186,6 +202,7 @@ export const AsRunPanel: React.FC<{ currentUser: User }> = ({ currentUser }) => 
               {s.operatorName && <span className="text-slate-600">التشغيل: {s.operatorName}</span>}
               {s.status === 'ENDED' && <button type="button" disabled={!!exporting} className="ms-auto rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 min-h-11 sm:min-h-9 font-semibold text-blue-700 disabled:opacity-60" onClick={() => void exportRun(s.id)}>{exporting === s.id ? 'جارٍ تجهيز الحزمة…' : 'تنزيل أرشيف البث ZIP'}</button>}
             </div>
+            <VarianceSummary show={s} />
             <div className="overflow-x-auto">
               <table className="w-full text-xs min-w-[640px]">
                 <thead className="bg-slate-50/50 text-2xs text-slate-500">

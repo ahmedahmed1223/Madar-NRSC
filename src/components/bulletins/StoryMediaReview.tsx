@@ -41,17 +41,21 @@ function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const [note, setNote] = useState('');
+  const [seconds, setSeconds] = useState(0);
   const current = review.state === 'PREVIEW' || review.state === 'REPLACEMENT' ? accepted ?? review : review;
   const mayDecide = allowed && (current.state === 'PREVIEW' || current.state === 'REPLACEMENT');
   const decide = async (action: BulletinMediaAction) => {
-    if (pending.current || !mayDecide || (action === 'APPROVE' && preview !== 'played')) return;
+    if (pending.current || (action === 'NOTE' ? !allowed || !note.trim() : !mayDecide) || (action === 'APPROVE' && preview !== 'played')) return;
     pending.current = true;
     setBusy(true); setError('');
     try {
       const result = await apiFetch<{ data: BulletinMediaReview }>(`/api/v1/bulletins/${encodeURIComponent(bulletinId)}/stories/${encodeURIComponent(storyId)}/media-review`, {
-        method: 'POST', json: { action, reviewId: review.id },
+        method: 'POST', json: { action, reviewId: review.id, ...(action === 'NOTE' && { seconds, text: note }) },
       });
       setAccepted(result.data);
+      if (action === 'NOTE') setNote('');
       if (result.data.state === 'REJECTED') setPreview('closed');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'تعذر حفظ قرار المعاينة');
@@ -73,13 +77,25 @@ function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & {
     {url && <button type="button" aria-expanded={showingVideo} onClick={() => setPreview(showingVideo ? 'closed' : 'open')} className="min-h-11 px-2 font-semibold text-blue-700">
       {failed ? 'إعادة محاولة التشغيل' : showingVideo ? 'إخفاء المعاينة' : 'معاينة الفيديو'}
     </button>}
-    {showingVideo && url && <video key={url} src={url} controls preload="metadata" playsInline aria-label="فيديو مادة النشرة"
+    {showingVideo && url && <video ref={video} key={url} src={url} controls preload="metadata" playsInline aria-label="فيديو مادة النشرة"
       onPlaying={() => setPreview(state => state === 'open' ? 'played' : state)}
       onError={event => {
         const code = event.currentTarget.error?.code;
         setPreview(code === 3 || code === 4 ? 'unsupported' : 'failed');
       }}
       className="theme-fixed w-full max-h-72 rounded-lg bg-slate-950" />}
+    {showingVideo && allowed && <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className="min-h-11 text-blue-700" onClick={() => setSeconds(Math.floor(video.current?.currentTime ?? 0))}>استخدام موضع الفيديو</button>
+      <label>الثانية <input type="number" className="w-20 rounded border p-2" value={seconds} min={0} onChange={e => setSeconds(Number(e.target.value))} /></label>
+      <input type="text" className="min-w-0 flex-1 rounded border p-2" maxLength={500} value={note} onChange={e => setNote(e.target.value)}
+        aria-label="ملاحظة جودة الفيديو" placeholder="ملاحظة جودة الفيديو" />
+      <button type="button" disabled={busy || !note.trim()} className="min-h-11 font-semibold text-blue-700 disabled:opacity-50" onClick={() => void decide('NOTE')}>حفظ الملاحظة</button>
+    </div>}
+    {!!current.notes?.length && <ul aria-label="ملاحظات جودة الفيديو" className="space-y-1">
+      {current.notes.map((entry, index) => <li key={index} className="break-words">
+        {entry.reviewId === review.id ? 'النسخة الحالية' : 'نسخة سابقة'} · <bdi>{entry.uploadId ?? entry.mediaId}</bdi> · <bdi>{mmss(entry.seconds)}</bdi> · {entry.text}
+      </li>)}
+    </ul>}
     {failed && <p role="alert" className="text-rose-700">
       {preview === 'unsupported'
         ? 'تعذّر تشغيل الفيديو. قد لا يدعم المتصفح صيغة الملف أو ترميزه.'

@@ -4,6 +4,7 @@ import { isApprover } from './bulletins';
 export const INITIAL_MEDIA_PREVIEW_MS = 180_000;
 
 export interface BulletinMediaReview {
+  notes?: { reviewId: string; mediaId: string; uploadId?: string; seconds: number; text: string; by: string; at: string }[];
   id: string;
   mediaId: string;
   uploadId?: string;
@@ -15,7 +16,7 @@ export interface BulletinMediaReview {
   decision?: 'AUTOMATIC' | 'MANUAL';
 }
 
-export type BulletinMediaAction = 'APPROVE' | 'REQUEST_REPLACEMENT';
+export type BulletinMediaAction = 'APPROVE' | 'REQUEST_REPLACEMENT' | 'NOTE';
 type ClipSource = { fileUrl?: string; url?: string };
 
 export function bulletinClipSource(clip?: ClipSource): string | undefined {

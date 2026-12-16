@@ -3,6 +3,7 @@ import { departmentIdOf } from './departments';
 import type { PresenterReading } from './presenterTiming';
 
 export interface OnAirLogEntry {
+  operatorName?: string;
   segmentId: string;
   title: string;
   startedAt: string;

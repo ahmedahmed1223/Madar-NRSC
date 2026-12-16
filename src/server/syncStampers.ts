@@ -300,7 +300,8 @@ export function stampOnAir(before: any, after: any, auth: AuthContext, episode: 
   const now = new Date().toISOString();
   const startEntry = (segmentId: string) => {
     const segment = (episode?.rundown || []).find((s: any) => s.id === segmentId);
-    return { segmentId, title: segment?.title || '', startedAt: now, reading: presenterReading(segment, episode?.presenterName) };
+    return { segmentId, title: segment?.title || '', startedAt: now, operatorName: auth.user.fullName,
+      reading: presenterReading(segment, episode?.presenterName) };
   };
   const base = {
     id: after.id,

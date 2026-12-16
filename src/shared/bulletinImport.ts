@@ -106,3 +106,9 @@ export function resolveImportedColleague(name: string, eligible: readonly { id: 
   const firstName = eligible.filter(person => key(person.fullName).split(' ')[0] === wanted);
   return firstName.length === 1 ? firstName[0].id : undefined;
 }
+export interface BulletinReimportPlan {
+  bulletinId: string;
+  revision: string;
+  changes: { row: number; slug: string; kind: 'duration' | 'append' | 'blocked'; storyId?: string; from?: number; to?: number }[];
+}
+

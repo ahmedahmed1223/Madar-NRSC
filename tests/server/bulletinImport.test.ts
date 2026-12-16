@@ -4,6 +4,35 @@ import { createTestServer, loginAgent } from '../helpers';
 import { seedDatabase } from '../../src/server/seed';
 import { departmentsOf } from '../../src/shared/departments';
 
+it('reconciles two durations and one append with 80 original rows, refusing stale reviews', async () => {
+  const server = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const send = (body: object, suffix = '') => admin.post('/api/v1/bulletin-import' + suffix).set('X-NRCS-Client', 'web').send(body);
+    const rows = Array.from({ length: 80 }, (_, i) => ({ row: i + 1, slug: 'فاصل ' + i, type: 'BREAK', script: '', durationSeconds: 15 }));
+    const initial = { key: randomUUID(), title: 'النشرة اليومية', kind: 'MAIN', date: '2025-01-07', time: '09:00', minutes: 30, taskMode: 'none', rows };
+    const id = (await send(initial).expect(201)).body.id;
+    const stories = () => server.db.listCollection('bulletinStories').filter(row => row.d.bulletinId === id);
+    const payload = { ...initial, key: randomUUID(), rows: [...rows.map((r, i) => i < 2 ? { ...r, durationSeconds: 25 } : r),
+      { ...rows[0], row: 81, slug: 'فقرة جديدة' }] };
+    const compare = async () => (await send(payload, '/compare').expect(200)).body.plan;
+    const plan = await compare();
+    expect(plan.changes.map((r: { row: number }) => r.row)).toEqual([1, 2, 81]);
+    const apply = (revision: string) => send({ ...payload, reimport: { bulletinId: id, revision, selected: [1, 2, 81] } });
+    const [edited] = stories().filter(row => row.d.slug === 'فاصل 33');
+    server.db.writeRow('bulletinStories', edited.id, { ...edited.d, directorNotes: 'مراجعة زميل' }, edited.p, null);
+    await apply(plan.revision).expect(409);
+    expect(stories()).toHaveLength(80);
+    const refreshed = await compare();
+    await apply(refreshed.revision).expect(201);
+    await apply(refreshed.revision).expect(201);
+    expect(stories()).toHaveLength(81);
+    expect(stories().filter(row => row.d.manualSeconds === 25)).toHaveLength(2);
+    expect(server.db.getRow('bulletinStories', edited.id)?.d.directorNotes).toBe('مراجعة زميل');
+    expect((await compare()).changes).toEqual([]);
+  } finally { server.close(); }
+});
+
 it('imports the rundown and assigned completions atomically, and makes retries idempotent', async () => {
   const server = await createTestServer();
   try {

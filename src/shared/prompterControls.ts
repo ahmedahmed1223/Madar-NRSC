@@ -1,5 +1,22 @@
 import { tokenize, wordDiff } from './textDiff';
 
+/** Position the changed passage against the old rendered copy before replacing the DOM. */
+export function prompterCorrectionPreview(before: string, after: string, lineTop: number | undefined, glyphTop: (offset: number) => number | undefined) {
+  let start = 0;
+  while (start < before.length && before[start] === after[start]) start++;
+  let oldEnd = before.length;
+  let newEnd = after.length;
+  while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) { oldEnd--; newEnd--; }
+  const first = glyphTop(start);
+  const last = glyphTop(Math.max(start, oldEnd - 1));
+  const location = lineTop === undefined || first === undefined || last === undefined ? 'في النص' :
+    last < lineTop - 1 ? 'قبل سطر القراءة' : first > lineTop + 1 ? 'بعد سطر القراءة' : 'عند سطر القراءة';
+  const part = (text: string, end: number) => text.slice(start, Math.min(end, start + 50)).trim() + (end - start > 50 ? '…' : '');
+  const oldText = part(before, oldEnd);
+  const newText = part(after, newEnd);
+  return location + ' · ' + (oldText ? '«' + oldText + '»' : 'إضافة') + (newText ? ' ← «' + newText + '»' : ' · حذف');
+}
+
 /** Align the reading word with its new position and distinguish completed sentences from the current one. */
 export function remapPrompterReadingPosition(before: string, after: string, offset: number) {
   const position = Math.max(0, Math.min(offset, before.length));

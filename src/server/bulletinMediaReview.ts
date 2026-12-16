@@ -34,6 +34,7 @@ export function stampBulletinMediaReview(db: NewsroomDatabase, before: BulletinS
     const now = Date.now();
     mediaReview = {
       id: newId('media-review'), mediaId: after.clipMediaId!, uploadId: candidate.uploadId,
+      ...(previous?.notes?.length && { notes: previous.notes }),
       state: previous ? 'REPLACEMENT' : 'PREVIEW', startedAt: new Date(now).toISOString(),
       ...(!previous ? { deadlineAt: new Date(now + INITIAL_MEDIA_PREVIEW_MS).toISOString() } : {}),
     };
@@ -79,7 +80,7 @@ export function approveDueBulletinMedia(db: NewsroomDatabase, now = new Date()):
 
 export function decideBulletinMediaReview(db: NewsroomDatabase, auth: AuthContext, bulletinId: string, storyId: string, value: unknown) {
   const { action, reviewId } = (value ?? {}) as { action?: unknown; reviewId?: unknown };
-  if ((action !== 'APPROVE' && action !== 'REQUEST_REPLACEMENT') || typeof reviewId !== 'string' || !/^[\w-]{1,128}$/.test(reviewId)) {
+  if ((action !== 'APPROVE' && action !== 'REQUEST_REPLACEMENT' && action !== 'NOTE') || typeof reviewId !== 'string' || !/^[\w-]{1,128}$/.test(reviewId)) {
     throw new BulletinMediaReviewError(400, 'قرار معاينة المادة غير صالح');
   }
   const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
@@ -95,6 +96,22 @@ export function decideBulletinMediaReview(db: NewsroomDatabase, auth: AuthContex
     }
     const review = story.mediaReview;
     if (!review || review.id !== reviewId || review.mediaId !== story.clipMediaId) throw new BulletinMediaReviewError(409, 'تغيّرت المادة؛ راجع المعاينة الحالية');
+    if (action === 'NOTE') {
+      const { seconds, text } = value as { seconds: number; text: string };
+      const candidate = mediaCandidate(db, review.mediaId);
+      if (!candidate || candidate.uploadId !== review.uploadId || !canRead(auth, 'media', candidate.media, lookup)) {
+        throw new BulletinMediaReviewError(409, 'تعذّر التحقق من نسخة الفيديو.');
+      }
+      const duration = Number(candidate.media.durationSeconds) || Number(story.clipSeconds);
+      if (typeof text !== 'string' || !text.trim() || text.length > 500 || !Number.isInteger(seconds) ||
+          seconds < 0 || seconds > 86400 || (duration > 0 && seconds > duration)) {
+        throw new BulletinMediaReviewError(400, 'راجع نص الملاحظة وموضعها ضمن مدة الفيديو.');
+      }
+      const notes = review.notes || [];
+      if (notes.some(note => note.reviewId === reviewId && note.seconds === seconds && note.text === text.trim() && note.by === auth.user.id)) return review;
+      const note = { reviewId, mediaId: review.mediaId, uploadId: review.uploadId, seconds, text: text.trim(), by: auth.user.id, at: new Date().toISOString() };
+      return writeReview(db, row, story, { ...review, notes: [...notes, note] }, auth.user.id);
+    }
     const state = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
     if (review.state === state) return review;
     const now = new Date();
