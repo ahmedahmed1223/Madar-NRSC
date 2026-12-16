@@ -717,6 +717,7 @@ export interface SystemSettings extends StationEditorialDefaults {
   bulletinStoryLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryLabels'];
   bulletinStoryCodes?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryCodes'];
   bulletinGraphicLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicLabels'];
+  bulletinGraphicFields?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicFields'];
   bulletinGraphicKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicKinds'];
   colorPalette?: import('../shared/appearancePalette').ColorPalette;
   uiStyle?: import('../shared/uiStyle').UiStyle;

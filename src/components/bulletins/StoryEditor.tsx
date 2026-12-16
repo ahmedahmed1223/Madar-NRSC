@@ -10,7 +10,8 @@ import type { StoryFieldValues } from '../../shared/bulletinStoryFields';
 import { countLabel } from '../../shared/arabicPlural';
 import { LongTextField } from '../common/TextSizeControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { BulletinRemoteGuest } from '../../shared/bulletins';
+import { validClipUrl, type BulletinRemoteGuest } from '../../shared/bulletins';
+import { StoryClipLink } from './StoryClipLink';
 import { ENTITY_ID_PATTERN, type EntityRow } from '../../shared/collections';
 import { BulletinGuestFields } from './BulletinGuestFields';
 import { StoryMediaReview } from './StoryMediaReview';
@@ -33,13 +34,16 @@ import { RbacService } from '../../services/rbacService';
 import { anchorCopyFromNews } from '../../services/newsRundown';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { FormPage } from '../common/FormPage';
-import { SearchableSelect } from '../common/SearchableSelect';
+import { StoryGraphicEditor } from './StoryGraphicEditor';
 import { MediaPicker } from '../media/MediaPicker';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import {
   Bulletin,
   BulletinStory,
   bulletinGraphicKindsOf,
+  graphicDisplayLines,
+  graphicForKind,
+  prepareStoryGraphics,
   bulletinStoryChoice,
   bulletinStoryChoices,
   bulletinStoryOptionLabel,
@@ -73,6 +77,7 @@ interface Props {
 
 const ISSUE_FIELDS: Record<string, string> = {
   SCRIPT: '#story-script',
+  GRAPHICS: '[data-graphic-text]',
   DURATION: '#story-manual-seconds, #story-clip-seconds, #story-script',
   VIDEO: '#story-media',
   MEDIA_REVIEW: '#story-media',
@@ -131,6 +136,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [anchorName, setAnchorName] = useState('');
   const [script, setScript] = useState('');
   const [clipMediaId, setClipMediaId] = useState<string | undefined>();
+  const [clipUrl, setClipUrl] = useState('');
+  const invalidClipUrl = !!clipUrl.trim() && !validClipUrl(clipUrl.trim());
   const [clipSeconds, setClipSeconds] = useState('');
   const [manualSeconds, setManualSeconds] = useState('');
   const [graphics, setGraphics] = useState<StoryGraphic[]>([]);
@@ -186,6 +193,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setAnchorName(value.anchorName || '');
     setScript(value.script || '');
     setClipMediaId(value.clipMediaId);
+    setClipUrl(value.clipUrl || '');
     setClipSeconds(value.clipSeconds ? String(value.clipSeconds) : '');
     setManualSeconds(value.manualSeconds ? String(value.manualSeconds) : '');
     setGraphics(value.graphics || []);
@@ -236,19 +244,21 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     anchorName: anchorName.trim() || undefined,
     script,
     clipMediaId: meta.clip ? clipMediaId : undefined,
+    clipUrl: meta.clip && !clipMediaId ? clipUrl.trim() || undefined : undefined,
     clipSeconds: meta.clip && clipSeconds ? Number(clipSeconds) : undefined,
     manualSeconds: meta.manual && manualSeconds ? Number(manualSeconds) : undefined,
-    graphics: graphics.map((g) => ({ ...g, lines: g.lines.map((l) => l.trim()).filter(Boolean) })).filter((g) => g.lines.length),
+    graphics: prepareStoryGraphics(graphics),
     directorNotes: directorNotes.trim() || undefined,
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
       if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
       if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
+      setClipUrl(value.clipUrl || '');
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
       setRemoteGuest(value.remoteGuest);
       const recoveredBase = value.base;
@@ -373,10 +383,17 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     }
   };
 
-  const setGraphic = (i: number, patch: Partial<StoryGraphic>) => setGraphics(graphics.map((g, j) => (j === i ? { ...g, ...patch } : g)));
+  const replaceGraphic = (i: number, next: StoryGraphic) => setGraphics(graphics.map((g, j) => j === i ? next : g));
+  const addGraphic = (graphic: StoryGraphic, focusText = false) => {
+    if (graphics.length >= 20) { setError('يمكن إضافة ٢٠ شارة لكل قصة. احذف شارة قبل إضافة أخرى.'); return; }
+    setGraphics([...graphics, graphic]);
+    requestAnimationFrame(() => editorForm.current?.querySelector<HTMLElement>(
+      `[data-graphic-index="${graphics.length}"] ${focusText ? '[data-graphic-text]' : 'select'}`
+    )?.focus());
+  };
 
   const sendGraphics = async () => {
-    const lines = graphics.flatMap((g) => g.lines.map((l) => l.trim()).filter(Boolean));
+    const lines = prepareStoryGraphics(graphics).flatMap(graphicDisplayLines);
     if (!lines.length || !story?.id || saving) return;
     setSaving(true); setError(null);
     try {
@@ -638,20 +655,32 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                   <Film className="w-4 h-4 text-blue-600" /> اللقطة / الفيديو
                 </span>
                 {canEdit && (
-                  <button type="button" onClick={() => setPickerOpen(true)} className="text-xs font-bold text-blue-700 hover:underline">
-                    {clip ? 'تغيير' : 'اختيار من مكتبة الوسائط'}
+                  <button type="button" onClick={() => setPickerOpen(true)} className="min-h-11 text-xs font-bold text-blue-700 hover:underline lg:pointer-fine:min-h-8">
+                    {clipMediaId ? 'تغيير' : clipUrl.trim() ? 'استبدال الرابط بلقطة من المكتبة' : 'اختيار من مكتبة الوسائط'}
                   </button>
                 )}
               </div>
-              {clip ? (
+              {clipMediaId ? (
                 <p className="text-xs text-slate-700 flex items-center gap-2">
-                  <strong>{(clip as any).title || clip.originalName || clip.fileName}</strong>
+                  <strong>{clip ? (clip as any).title || clip.originalName || clip.fileName : 'لقطة المكتبة غير متاحة'}</strong>
                   {canEdit && (
-                    <button type="button" onClick={() => setClipMediaId(undefined)} aria-label="إزالة اللقطة" className="text-slate-500 hover:text-rose-600">
-                      <X className="w-3.5 h-3.5" />
+                    <button type="button" onClick={() => { setClipMediaId(undefined); setClipSeconds(''); }} aria-label="إزالة اللقطة" className="flex min-h-11 items-center gap-1 text-slate-700 hover:text-rose-600 lg:pointer-fine:min-h-8">
+                      <X aria-hidden className="w-3.5 h-3.5" /> إزالة لاستخدام رابط
                     </button>
                   )}
                 </p>
+              ) : canEdit || clipUrl ? (
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <label htmlFor="story-clip-url" className="text-xs font-bold text-slate-700">رابط فيديو خارجي</label>
+                    <StoryClipLink url={clipUrl.trim()} slug={slug} />
+                  </div>
+                  <input id="story-clip-url" type="url" dir="ltr" readOnly={!canEdit} spellCheck={false}
+                    value={clipUrl} onChange={event => setClipUrl(event.target.value)} placeholder="https://…"
+                    aria-invalid={invalidClipUrl} aria-describedby={invalidClipUrl ? 'story-clip-error' : undefined}
+                    className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus-visible:ring-2" />
+                  {invalidClipUrl && <p id="story-clip-error" className="text-xs text-amber-800">استخدم رابط HTTP أو HTTPS دون بيانات دخول وبحد أقصى ٢٠٠٠ حرف.</p>}
+                </div>
               ) : (
                 <p className="text-2xs text-slate-500">لم تُختر لقطة بعد.</p>
               )}
@@ -678,51 +707,24 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             <span className="font-bold text-emerald-700">TOTAL {mmss(timing.total)}</span>
           </div>
 
-          <fieldset className="p-3 rounded-xl border border-slate-200 space-y-2">
+          <fieldset className="min-w-0 p-3 rounded-xl border border-slate-200 space-y-2">
             <legend className="px-1 text-xs font-bold text-slate-700">الشارات والجرافيك ({graphics.length})
               {canAssist && strapKind && <FieldTool icon={Captions} label="اقتراح شارة" onClick={() => openTool('HEADLINES')} />}
             </legend>
-            {graphics.map((g, i) => (
-              <div key={i} className="flex flex-wrap items-start gap-2">
-                <div className="w-full min-w-0 sm:w-48">
-                  <SearchableSelect
-                    label={`نوع الشارة ${i + 1}`} aria-label={`نوع الشارة ${i + 1}`}
-                    disabled={!canEdit}
-                    value={g.graphicKindId || g.kind}
-                    options={graphicKinds.filter(k => !k.archived || k.id === g.graphicKindId).map(k => ({
-                      value: k.id, label: k.archived ? k.name + ' (مؤرشفة)' : k.name, keywords: k.base, disabled: k.archived,
-                    }))}
-                    onChange={id => {
-                      const choice = graphicKinds.find(k => k.id === id && !k.archived);
-                      if (choice) setGraphic(i, { kind: choice.base, graphicKindId: choice.id === choice.base ? undefined : choice.id });
-                    }}
-                    className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
-                  />
-                </div>
-                <textarea
-                  aria-label={`نص الشارة ${i + 1}`}
-                  rows={2}
-                  readOnly={!canEdit}
-                  value={g.lines.join('\n')}
-                  onChange={(e) => setGraphic(i, { lines: e.target.value.split('\n') })}
-                  placeholder="سطر لكل سطر في الشارة"
-                  className="flex-1 min-h-24 min-w-0 basis-40 px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm"
-                />
-                {canEdit && (
-                  <button type="button" onClick={() => setGraphics(graphics.filter((_, j) => j !== i))} aria-label="حذف الشارة" className="inline-flex size-11 items-center justify-center text-rose-700">
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+            {graphics.map((graphic, index) => (
+              <StoryGraphicEditor key={index} graphic={graphic} index={index} kinds={graphicKinds} canEdit={canEdit}
+                onChange={next => replaceGraphic(index, next)}
+                onRemove={() => setGraphics(graphics.filter((_, j) => j !== index))} />
             ))}
             <div className="flex flex-wrap gap-3">
               {canEdit && (
-                <button type="button" onClick={() => setGraphics([...graphics, { kind: 'STRAP', lines: [''] }])} className="flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline">
+                <button type="button" disabled={graphics.length >= 20} onClick={() => addGraphic(graphicForKind(graphicKinds.find(k => k.id === 'STRAP')!))}
+                  className="flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 hover:underline disabled:text-slate-500">
                   <Plus className="w-3.5 h-3.5" /> شارة
                 </button>
               )}
               {!isNew && graphics.some((g) => g.lines.some((l) => l.trim())) && RbacService.hasPermission(currentUser, 'requests.create') && (
-                <button type="button" onClick={sendGraphics} className="flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline">
+                <button type="button" disabled={saving} onClick={sendGraphics} className="flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 hover:underline disabled:text-slate-500">
                   <Send className="w-3.5 h-3.5" /> إرسال لقسم الجرافيك
                 </button>
               )}
@@ -787,8 +789,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             onPick={(ids) => {
               const id = ids.find((x) => x !== clipMediaId) || ids[0];
               setClipMediaId(id);
+              if (id) setClipUrl('');
               const m = apiService.getMedia().find((x) => x.id === id);
-              if (m?.durationSeconds) setClipSeconds(String(Math.round(m.durationSeconds)));
+              if (id && id !== clipMediaId) setClipSeconds(m?.durationSeconds ? String(Math.round(m.durationSeconds)) : '');
               setPickerOpen(false);
             }}
           />
@@ -808,8 +811,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         onAddStrap={strapKind ? text => {
           if (!assistantRevision()) return;
           if (graphics.some(g => g.lines.join('\n').trim() === text)) { setError('هذه الشارة موجودة في القصة.'); return; }
-          setGraphics([...graphics, { kind: 'TITLE', graphicKindId: strapKind.id === 'TITLE' ? undefined : strapKind.id, lines: [text] }]);
-          requestAnimationFrame(() => editorForm.current?.querySelector<HTMLElement>(`[aria-label="نص الشارة ${graphics.length + 1}"]`)?.focus());
+          addGraphic(graphicForKind(strapKind, [text]), true);
         } : undefined}
         currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
         getEditorRevision={assistantRevision}

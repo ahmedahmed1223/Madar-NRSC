@@ -1,10 +1,36 @@
 import { expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { bulletinGraphicsDoc } from '../../src/services/documents/builders';
-import { bulletinGraphicKindsOf, bulletinTypeSettingsError } from '../../src/shared/bulletins';
+import {
+  bulletinGraphicKindsOf, bulletinTypeSettingsError, graphicForKind, prepareStoryGraphics, storyError,
+} from '../../src/shared/bulletins';
 
 const variant = { id: 'bgk-location', name: 'اسم الموقع', base: 'TITLE' as const };
 const settings = { bulletinGraphicLabels: { TITLE: 'الشريط السفلي' }, bulletinGraphicKinds: [variant] };
+
+it('keeps positional values and prior labels when the station reconfigures a template', () => {
+  const fields = ['الاسم', 'الصفة', 'المكان'];
+  const config = { bulletinGraphicFields: { STRAP: fields } };
+  const strap = bulletinGraphicKindsOf(config).find(kind => kind.id === 'STRAP')!;
+  const graphics = prepareStoryGraphics([graphicForKind(strap, [' زيد ', '', 'نابلس', 'البلدة القديمة']), graphicForKind(strap)]);
+  expect(graphics).toEqual([{ kind: 'STRAP', fields, lines: ['زيد', '', 'نابلس\nالبلدة القديمة'] }]);
+  const story = { bulletinId: 'b', slug: 'محلي', rank: 1, type: 'READER', status: 'DRAFT', script: '', graphics };
+  expect(storyError(story, config)).toBeNull();
+  expect(storyError(story, {})).toBeTruthy();
+  expect(storyError(story, {}, { graphics })).toBeNull();
+  expect(storyError({ ...story, graphics: [...graphics, ...graphics] }, {}, { graphics })).toBeTruthy();
+  expect(storyError({ ...story, graphics: [{ ...graphics[0], lines: ['زيد'] }] }, config)).toBeTruthy();
+  expect(storyError({ ...story, graphics: [{ ...graphics[0], lines: [1, '', ''] }] }, config)).toBeTruthy();
+  const legacy = [{ kind: 'STRAP' as const, lines: ['زيد'] }];
+  expect(storyError({ ...story, graphics: legacy }, config, { graphics: legacy })).toBeNull();
+});
+
+it('validates field labels on built-in and station templates', () => {
+  for (const fields of [[], [' '], ['الاسم', 'الاِسم'], ['س'.repeat(81)], Array.from({ length: 9 }, (_, i) => String(i))]) {
+    expect(bulletinTypeSettingsError({ bulletinGraphicFields: { TITLE: fields } })).toBeTruthy();
+    expect(bulletinTypeSettingsError({ bulletinGraphicKinds: [{ ...variant, fields }] })).toBeTruthy();
+  }
+});
 
 it('keeps legacy names and rejects duplicate labels, retired IDs and changes to the operating kind', () => {
   expect(bulletinTypeSettingsError(settings)).toBeNull();
@@ -47,6 +73,21 @@ it('archives a graphic without breaking existing story edits, approval or the gr
     expect(doc.blocks[0]).toMatchObject({ rows: [{ cells: ['1', story.slug, 'موقع الحدث', 'القدس'] }] });
     expect(await save(admin, 'settings', 'singleton', settings)).toBe(true);
     expect(await save(writer, 'bulletinStories', 'bst-restored-graphic', story)).toBe(true);
+
+    const template = { ...variant, fields: ['المكان', 'المنطقة', 'المصدر'] };
+    const templates = { bulletinGraphicKinds: [template], bulletinGraphicFields: { STRAP: ['الاسم'] } };
+    expect(await save(admin, 'settings', 'singleton', templates)).toBe(true);
+    expect(server.db.getRow('settings', 'singleton')!.d).toMatchObject(templates);
+    const formatted = graphicForKind(template, ['القدس', '', 'المراسل']);
+    const formattedId = 'bst-formatted-graphic';
+    expect(await save(writer, 'bulletinStories', formattedId, { ...story, graphics: [graphic] })).toBe(false);
+    expect(await save(writer, 'bulletinStories', formattedId, { ...story, graphics: [formatted] })).toBe(true);
+    expect(await save(admin, 'settings', 'singleton', archive)).toBe(true);
+    expect(await save(writer, 'bulletinStories', formattedId, { status: 'READY' })).toBe(true);
+    const updated = server.db.getRow('bulletinStories', formattedId)!.d;
+    expect(updated.graphics).toEqual([formatted]);
+    const sheet = bulletinGraphicsDoc(server.db.getRow('bulletins', story.bulletinId)!.d, [updated], { bulletinTypes: archive });
+    expect(sheet.blocks[0]).toMatchObject({ rows: [{ cells: ['1', story.slug, 'موقع الحدث', 'المكان: القدس\nالمصدر: المراسل'] }] });
   } finally {
     server.close();
   }

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { approveDueBulletinMedia } from '../../src/server/bulletinMediaReview';
 import { evaluateBulletinReadiness } from '../../src/shared/bulletinReadiness';
+import { restoreBulletinStoryDraft } from '../../src/server/bulletinStoryVersions';
+import { storyContentChanged, storyError } from '../../src/shared/bulletins';
 
 const header = { 'X-NRCS-Client': 'web' };
 const bulletinId = 'media-review-bulletin';
@@ -50,6 +52,36 @@ async function save(writer: Agent, patch: Record<string, unknown>) {
 
 const decide = (actor: Agent, action: 'APPROVE' | 'REQUEST_REPLACEMENT', reviewId = row().d.mediaReview.id) => actor
   .post(`/api/v1/bulletins/${bulletinId}/stories/${storyId}/media-review`).set(header).send({ action, reviewId });
+
+it('persists a single external clip, checks its duration and restores the source without mixing it with library media', async () => {
+  const writer = await signIn('journalist');
+  const clipUrl = 'https://video.example.org/لقطة?start=8&end=38';
+  const external = await save(writer, { clipUrl });
+  expect(external.clipUrl).toBe(clipUrl);
+  expect(external.mediaReview).toBeUndefined();
+  const issues = (clipSeconds: number) => evaluateBulletinReadiness(server.db.getRow('bulletins', bulletinId)!.d,
+    [{ ...external, clipSeconds }], [], [], new Date()).map(issue => issue.code);
+  expect(issues(30)).not.toContain('VIDEO');
+  expect(issues(0)).toContain('VIDEO');
+  expect(storyContentChanged(external, { ...external, clipUrl: 'https://video.example.org/other' })).toBe(true);
+  for (const invalid of ['javascript:alert(1)', 'data:text/html,1', '//example.org', 'https://', 'https://user:pass@example.org', 'http://a b', 'https://a/' + 'b'.repeat(2000), 3]) {
+    expect(storyError({ ...external, clipUrl: invalid })).toContain('رابط فيديو');
+  }
+  expect(storyError({ ...external, type: 'READER' })).toContain('مصدر فيديو');
+  const res = await writer.post('/api/v1/data/sync').set(header).send({ ops: [
+    { c: 'bulletinStories', id: storyId, op: 'upsert', d: { ...external, clipMediaId: 'first' }, baseV: row().v },
+  ] });
+  expect(res.body.results[0].ok).toBe(false);
+  const library = await save(writer, { clipUrl: undefined, clipMediaId: 'first' });
+  expect(library.clipUrl).toBeUndefined();
+  expect(library.mediaReview.mediaId).toBe('first');
+  const restored = restoreBulletinStoryDraft(library, external);
+  expect(restored.clipUrl).toBe(clipUrl);
+  expect(restored.clipMediaId).toBeUndefined();
+  const back = await save(writer, { clipUrl, clipMediaId: undefined });
+  expect(back.clipMediaId).toBeUndefined();
+  expect(back.clipUrl).toBe(clipUrl);
+});
 
 it('starts one server-owned three-minute review and keeps full editorial approval independent', async () => {
   const writer = await signIn('journalist');

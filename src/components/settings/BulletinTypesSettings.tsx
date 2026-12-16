@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
-import { Pencil, Plus } from 'lucide-react';
+import { ListOrdered, Pencil, Plus } from 'lucide-react';
+import { GraphicTemplateFields } from './GraphicTemplateFields';
+import { GRAPHIC_FIELD_PRESETS, type GraphicKindDefinition } from '../../shared/bulletins';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
@@ -26,6 +28,9 @@ export function BulletinTypesSettings() {
   const [graphicName, setGraphicName] = useState('');
   const [flagName, setFlagName] = useState('');
   const [graphicBase, setGraphicBase] = useState<GraphicKind>('STRAP');
+  const [fields, setFields] = useState<string[]>([]);
+  const [editing, setEditing] = useState<GraphicKindDefinition>();
+  const graphicInput = useRef<HTMLInputElement>(null);
   const [feedbackGroup, setFeedbackGroup] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string }>();
@@ -79,8 +84,9 @@ export function BulletinTypesSettings() {
       : patch.archived && item.replacementId === flag.id ? { ...item, replacementId: patch.replacementId } : item) };
   };
   const bases = graphics.filter(kind => kind.id === kind.base);
-  const clearGraphic = () => { setGraphicName(''); setGraphicBase('STRAP'); };
-  const updateGraphic = (id: string, patch: { name?: string; archived?: boolean }) => ({
+  const clearGraphic = () => { setGraphicName(''); setGraphicBase('STRAP'); setFields([]); setEditing(undefined); };
+  const graphicDirty = !!editing || !!graphicName || graphicBase !== 'STRAP' || fields.length > 0;
+  const updateGraphic = (id: string, patch: { name?: string; archived?: boolean; fields?: string[] }) => ({
     bulletinGraphicKinds: (apiService.getSettings().bulletinGraphicKinds || []).map(kind => kind.id === id ? { ...kind, ...patch } : kind),
   });
   const groups = [
@@ -181,32 +187,56 @@ export function BulletinTypesSettings() {
         <SettingsDiscardButton disabled={busy || !name} onDiscard={() => { setName(''); setMessage(undefined); }} label="إلغاء الإضافة" />
       </form>}
       {index === 2 && <>
-        <p className="text-sm text-slate-600">اختر النوع الأساسي الذي يُرسل إلى نظام الجرافيك. تبقى الشارات المؤرشفة في القصص السابقة وتختفي من خيارات الإضافة.</p>
+        <p className="text-sm text-slate-600">اختر قالبًا لتخصيصه أو أنشئ شارة جديدة. يحدد النوع الأساسي طريقة إرسالها إلى نظام الجرافيك.</p>
         {canEdit && <form className="grid min-w-0 gap-3 sm:grid-cols-2" onSubmit={async event => {
           event.preventDefault();
           if (!graphicName.trim()) return;
           setFeedbackGroup(index);
-          const added = await change(() => ({
-            bulletinGraphicKinds: [...(apiService.getSettings().bulletinGraphicKinds || []),
-              { id: newId('bgk'), name: graphicName.trim(), base: graphicBase }],
-          }), 'أُضيفت الشارة إلى محرّر القصة.');
+          const added = await change(() => {
+            const latest = apiService.getSettings();
+            const name = graphicName.trim();
+            const labels = fields.length ? fields.map(f=>f.trim()) : undefined;
+            if (labels?.some(f=>!f)) throw new Error('أدخل اسمًا لكل حقل أو أزل الحقل الفارغ.');
+            if (!editing) return { bulletinGraphicKinds: [...(latest.bulletinGraphicKinds || []),
+              { id: newId('bgk'), name, base: graphicBase, fields: labels }] };
+            const current = bulletinGraphicKindsOf(latest).find(k=>k.id===editing.id);
+            if (!current || current.name!==editing.name || current.archived!==editing.archived ||
+              JSON.stringify(current.fields)!==JSON.stringify(editing.fields)) {
+              throw new Error('تغيّر القالب أثناء التعديل. ألغِ التعديل وافتح النسخة الحالية.');
+            }
+            if (editing.id !== editing.base) return updateGraphic(editing.id,{ name, fields:labels });
+            const next = {...latest.bulletinGraphicFields};
+            if (labels) next[editing.base]=labels;
+            else delete next[editing.base];
+            return { bulletinGraphicFields:next, bulletinGraphicLabels:{...latest.bulletinGraphicLabels,[editing.base]:name} };
+          }, editing ? 'حُفظ قالب الشارة.' : 'أُضيفت الشارة إلى محرّر القصة.');
           if (added) clearGraphic();
         }}>
+          {!editing && <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+            <span className="text-xs font-semibold text-slate-600">ابدأ من قالب</span>
+            {GRAPHIC_FIELD_PRESETS.map(preset=><button type="button" key={preset.name} className={button}
+              disabled={busy} onClick={async ()=>{
+                if (graphicDirty && !await confirmDialog('استبدال مسودة الشارة الحالية بحقول القالب؟')) return;
+                setGraphicName(preset.name); setGraphicBase(preset.base); setFields([...preset.fields]); setMessage(undefined);
+                graphicInput.current?.focus();
+              }}>{preset.name}</button>)}
+          </div>}
           <label className="grid min-w-0 gap-1 text-sm">اسم الشارة
-            <input required maxLength={80} disabled={busy} value={graphicName} onChange={event => setGraphicName(event.target.value)}
+            <input ref={graphicInput} required maxLength={80} disabled={busy} value={graphicName} onChange={event => setGraphicName(event.target.value)}
               className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900" />
           </label>
           <label className="grid min-w-0 gap-1 text-sm">نوع الشارة الأساسي
-            <select disabled={busy} value={graphicBase} onChange={event => setGraphicBase(event.target.value as GraphicKind)}
+            <select disabled={busy || !!editing} value={graphicBase} onChange={event => setGraphicBase(event.target.value as GraphicKind)}
               className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900">
               {bases.map(kind => <option key={kind.id} value={kind.id}>{kind.name}</option>)}
             </select>
           </label>
+          <GraphicTemplateFields fields={fields} change={next=>{setFields(next); setMessage(undefined);}} busy={busy} />
           <div className="flex flex-wrap gap-2 sm:col-span-2">
             <button type="submit" disabled={busy || !graphicName.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
-              <Plus size={16} aria-hidden /> إضافة شارة
+              {editing ? 'حفظ قالب الشارة' : <><Plus size={16} aria-hidden /> إضافة شارة</>}
             </button>
-            <SettingsDiscardButton disabled={busy || (!graphicName && graphicBase === 'STRAP')} label="إلغاء إضافة الشارة"
+            <SettingsDiscardButton disabled={busy || !graphicDirty} label={editing ? 'إلغاء تعديل الشارة' : 'إلغاء إضافة الشارة'}
               onDiscard={() => { clearGraphic(); setMessage(undefined); }} />
           </div>
         </form>}
@@ -218,11 +248,18 @@ export function BulletinTypesSettings() {
         {group.rows.map(row => <li className="flex min-w-0 items-center justify-between gap-2 py-1.5" key={row.id}>
           <div className="min-w-0 flex-1 break-words text-sm">
             {row.name}
+            {'base' in row && row.fields?.length ? <p className="text-xs text-slate-600">{row.fields.join(' · ')}</p> : null}
             {'base' in row && row.base !== row.id && <p className="text-xs text-slate-600">
               {bases.find(base => base.id === row.base)?.name}{row.archived && ' · مؤرشفة'}
             </p>}
           </div>
-          {canEdit && 'base' in row && row.id !== row.base && <button type="button" className={button} disabled={busy}
+          {canEdit && 'base' in row && <button type="button" className={button} disabled={busy} title="تعديل القالب والحقول"
+            aria-label={'حقول شارة ' + row.name} onClick={async ()=>{
+              if (graphicDirty && !await confirmDialog('تجاهل مسودة الشارة وفتح القالب المحدد؟')) return;
+              setEditing(row); setGraphicName(row.name); setGraphicBase(row.base); setFields([...(row.fields ?? [])]);
+              setMessage(undefined); graphicInput.current?.focus();
+            }}><ListOrdered size={16} aria-hidden /><span className="hidden sm:inline">الحقول</span></button>}
+          {canEdit && 'base' in row && row.id !== row.base && <button type="button" className={button} disabled={busy || editing?.id===row.id}
             aria-label={(row.archived ? 'استعادة ' : 'أرشفة ') + row.name} onClick={() => {
               setFeedbackGroup(index);
               void change(() => updateGraphic(row.id, { archived: !row.archived }), row.archived ? 'استُعيدت الشارة' : 'أُرشفت الشارة');
