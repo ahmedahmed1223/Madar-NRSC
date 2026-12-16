@@ -1,4 +1,5 @@
 import express, { type Request } from 'express';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { INTAKE_CHUNK_BYTES } from '../shared/intakeChunk';
 import { cleanIntakeParts, intakeSource, removeIntakeParts, saveIntakePart, startIntakeParts } from './intakeResume';
@@ -127,10 +128,9 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
   });
 
   router.post('/info', (req, res) => {
-    const found = readTicket(db, req.body.token, false, true);
+    const found = readTicket(db, req.body.token);
     if (!found) return denied(res);
     const { ticket } = found;
-    if (ticket.receipt) return res.json({ success: true, data: { receipt: ticket.receipt } });
     const valid = ticket.kind === 'work' ? workIntakeTarget(db, ticket) : ticket.kind === 'upload' ? mayRedeemDropLink(db, ticket.issuer)
       : activeUser(db, ticket.issuer) && intakeGuestTarget(db, ticket);
     if (!valid) return denied(res);
@@ -143,12 +143,17 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     name: z.string().min(1).max(255), mime: z.string().min(1).max(128), size: z.number().int().positive().max(maxUpload),
     hashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(Math.ceil(maxUpload / INTAKE_CHUNK_BYTES)),
   }).refine(input => input.hashes.length === Math.ceil(input.size / INTAKE_CHUNK_BYTES));
+  const fingerprint = ({ name, mime, size, hashes }: z.infer<typeof manifest>) =>
+    createHash('sha256').update(JSON.stringify([name, mime, size, hashes])).digest('hex');
   router.post('/upload-progress', async (req, res) => {
     const found = readTicket(db, req.body?.token, false, true);
     if (!found) return denied(res);
-    if (found.ticket.receipt) return res.json({ receipt: found.ticket.receipt });
-    if (!validUpload(found.ticket)) return denied(res);
     const parsed = manifest.safeParse(req.body);
+    if (found.ticket.receipt) {
+      if (!parsed.success || fingerprint(parsed.data) !== found.ticket.receiptManifest) return denied(res);
+      return res.json({ receipt: found.ticket.receipt });
+    }
+    if (!validUpload(found.ticket)) return denied(res);
     if (!parsed.success || !Object.hasOwn(found.ticket.kind === 'work' ? WORK_UPLOAD_TYPES : uploadTypes, parsed.data.mime)) {
       return res.status(400).json({ error: 'نوع الملف أو حجمه غير مدعوم.' });
     }
@@ -185,6 +190,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     if (resume && found?.ticket.receipt) return res.json({ success: true, receipt: found.ticket.receipt });
     if (resume && (!found?.ticket.partial || !validUpload(found.ticket))) return denied(res);
     const receipt = resume ? newId('receipt') : undefined;
+    const receiptManifest = resume && found?.ticket.partial ? fingerprint(found.ticket.partial) : undefined;
     const source = async (ticket: IntakeTicket) => {
       if (!resume) return req;
       const stream = await intakeSource(config.dataDir, ticket);
@@ -207,7 +213,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
           if (POLICIES[target.collection]({ auth: target.auth, collection: target.collection, kind: 'update', before: target.row.d, after, list: target.list })) return false;
           const now = new Date().toISOString();
           db.writeRow(target.collection, target.row.id, { ...after, updatedAt: now }, target.row.p, found.ticket.issuer);
-          db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now, receipt, partial: undefined }));
+          db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now, receipt, receiptManifest, partial: undefined }));
           auditIntake(db, found.ticket.issuer, 'INTAKE_UPLOAD_RECEIVED', target.row.id, 'استلام ملف خارجي لمهمة أو تكليف');
           return true;
         });
@@ -254,7 +260,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
           ...(mediaType === 'VIDEO' && { videoStatus: 'RAW' }),
         }, db.positionBounds('media').min - 1, found.ticket.issuer);
         queueCopiesForUpload(db, savedUpload);
-        db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now, receipt, partial: undefined }));
+        db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now, receipt, receiptManifest, partial: undefined }));
         auditIntake(db, found.ticket.issuer, 'INTAKE_UPLOAD_RECEIVED', id, 'استلام ملف خارجي في الوسائط');
         return true;
       });

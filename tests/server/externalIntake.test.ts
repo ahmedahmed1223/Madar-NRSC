@@ -45,6 +45,8 @@ it('resumes at the last acknowledged chunk, validates bytes and replays one rece
   expect(receipt).toBeTruthy();
   expect((await finish().expect(200)).body.receipt).toBe(receipt);
   expect((await progress().expect(200)).body.receipt).toBe(receipt);
+  await external.post(prefix + '/info').set(headers).send({ token }).expect(410);
+  await external.post(prefix + '/upload-progress').set(headers).send({ ...metadata, name: 'second.wav' }).expect(410);
   const rows = fixture.db.listCollection('media').filter(row => row.d.title === metadata.name);
   expect(rows).toHaveLength(1);
   const upload = fixture.db.getUpload(rows[0].d.url.split('/').at(-1))!;

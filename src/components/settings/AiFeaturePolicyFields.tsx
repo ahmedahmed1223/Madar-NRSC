@@ -53,7 +53,7 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
       <p>الحصة اليومية العامة · {preview.dailyRequests}</p>
       {Object.entries(preview.roleLimits).map(([role, limit]) => <p key={role}><bdi>{role}</bdi> · {limit} طلب يوميًا</p>)}
       {(Object.keys(workspaces) as Workspace[]).map(workspace => <div key={workspace} className="mt-2">
-        <strong>{workspaces[workspace]}</strong>
+        <strong>معاينة مسارات {workspaces[workspace]}</strong>
         {aiServiceFeatureModes[workspace].map(mode => <p className="break-words border-t py-1" key={mode}>
           {workModes[mode]} · <bdi>{routeExplanation(preview, (routes[workspace] as AiServiceFeatureStatus | undefined)?.[mode], Date.now())}</bdi>
         </p>)}

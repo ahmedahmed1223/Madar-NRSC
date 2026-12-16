@@ -16,6 +16,7 @@ export type IntakeTicket = {
   expiresAt: string;
   usedAt?: string;
   receipt?: string;
+  receiptManifest?: string;
   partial?: { name: string; mime: string; size: number; hashes: string[]; next: number; id: string };
   episodeId?: string;
   bulletinStoryId?: string;

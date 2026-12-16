@@ -43,7 +43,6 @@ function IntakeTicketPage({ token }: { token: string }) {
     setError('');
     send('/info', { token }, controller.signal).then(({ data }) => {
       setInfo(data);
-      if (data.receipt) setDone('استُلم الملف. رقم الإيصال ' + data.receipt);
     }).catch(reason => {
       if (!controller.signal.aborted) setError(reason instanceof TypeError || reason instanceof SyntaxError ? 'تعذّر الاتصال بمدار للتحقق من الرابط.' : reason.message);
     });

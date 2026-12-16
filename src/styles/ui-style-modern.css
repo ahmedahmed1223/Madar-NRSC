@@ -56,7 +56,7 @@
     }
 
     .workspace-mobile-nav > div {
-      grid-auto-columns: minmax(min(44px, 16.666%), auto);
+      grid-auto-columns: minmax(0, 1fr);
     }
 
     .workspace-mobile-nav button {
@@ -66,7 +66,7 @@
 
     .workspace-mobile-nav button > span:last-child {
       white-space: normal;
-      overflow-wrap: normal;
+      overflow-wrap: anywhere;
       line-height: 1.2;
     }
 

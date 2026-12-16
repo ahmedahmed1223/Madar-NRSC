@@ -188,16 +188,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [isOpen, searchTerm, userId, recentDatabaseId]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!isOpen) return;
     openerRef.current = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('[role=alertdialog]')) { event.preventDefault(); onClose(); }
     };
-    window.addEventListener('keydown', escape);
+    window.addEventListener('keydown', escape, true);
     return () => {
-      window.removeEventListener('keydown', escape);
+      window.removeEventListener('keydown', escape, true);
       openerRef.current?.focus?.();
     };
   }, [isOpen]);
@@ -396,6 +396,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      if (e.defaultPrevented || e.nativeEvent.isComposing || document.querySelector('[role=alertdialog]')) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();
