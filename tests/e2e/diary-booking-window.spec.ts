@@ -28,6 +28,7 @@ test('M036 keeps the event end and explicit assignee when booking from the diary
       await page.getByRole('combobox', { name: 'المورد', exact: true }).selectOption(resourceId);
       await expect(page.getByLabel('المستخدم / المسؤول')).toHaveValue('usr-3');
       await page.getByRole('button', { name: 'احجز', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'المورد', exact: true })).toHaveCount(0);
       await expect.poll(async () => {
         const data = (await (await page.request.get('/api/v1/data')).json()).collections;
         const saved = data.bookings.find((r: { d: { link?: { id: string } } }) => r.d.link?.id === 'event-' + minutes)?.d;

@@ -34,6 +34,7 @@ export function TopbarClock({ timezone, locked, canToggle, onToggle }: {
         {locked ? <Lock className="size-4" aria-hidden="true" /> : <LockOpen className="size-4" aria-hidden="true" />}
         {locked && <span className="hidden 2xl:inline">قفل البث مفعّل</span>}
       </button>}
+      <div className="flex flex-col items-start 2xl:flex-row 2xl:items-center 2xl:gap-2">
       <div className="flex items-center gap-1.5" title={unified ? 'الساعة بتوقيت المحطة' : 'الساعة بتوقيت جهازك'}>
         <Clock className="size-3.5 text-slate-500" aria-hidden="true" />
         <bdi className="font-mono text-xs font-semibold tabular-nums whitespace-nowrap">{format(unified, settings.clockSeconds)}</bdi>
@@ -43,6 +44,7 @@ export function TopbarClock({ timezone, locked, canToggle, onToggle }: {
       {differs && <span className="hidden xl:inline text-2xs font-semibold text-amber-800 whitespace-nowrap" title={both} aria-label={both}>
         {unified ? 'الجهاز' : 'المحطة'} <bdi className="font-mono tabular-nums">{now.toLocaleString(appLocale(settings), { timeZone: unified ? device : station, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</bdi>
       </span>}
+      </div>
     </div>
   );
 }

@@ -600,8 +600,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               </p>
             </div>
           </div>
-          <button type="button" onClick={openReadiness} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue-700 hover:underline">
-            <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
+          <button type="button" onClick={openReadiness} className="inline-flex min-h-11 flex-col justify-center items-center 2xl:flex-row 2xl:gap-2 text-sm font-bold text-blue-700 hover:underline">
+            <span className="inline-flex items-center gap-1"><ListChecks className="size-4" aria-hidden /> جاهزية النشرة</span>
             <span className="sr-only sm:not-sr-only text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
           </button>
           <RowHighlightToggle label="تمييز المعتمد" enabled={highlightApproved} onChange={setHighlightApproved} />
