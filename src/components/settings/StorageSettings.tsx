@@ -524,6 +524,13 @@ export function StorageSettings() {
           {status?.share.mode !== 'direct' && (status?.share.bridgeOnline
             ? <StatusChip ok><CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> الجسر متصل {status.share.bridgeVersion ? `(الإصدار ${status.share.bridgeVersion})` : ''}</StatusChip>
             : <StatusChip ok={false} warn={!!status?.share.hasBridgeToken}>{status?.share.hasBridgeToken ? `الجسر غير متصل · آخر ظهور ${when(status.share.bridgeLastSeen)}` : 'لا يوجد جسر بعد'}</StatusChip>)}
+          {status?.share.mode === 'bridge' && <>
+            <StatusChip ok={!!status.share.writeProbe?.ok} warn={!status.share.writeProbe}>
+              اختبار الكتابة المؤقتة · {status.share.writeProbe ? (status.share.writeProbe.ok ? 'نجح' : 'فشل') + ' · ' + when(status.share.writeProbe.at) : 'لم يرد اختبار بعد'}
+            </StatusChip>
+            <span className="break-all text-xs text-slate-700">آخر إيصال رفع · {status.share.lastReceipt
+              ? status.share.lastReceipt.uploadId + ' · ' + when(status.share.lastReceipt.at) : 'لا يوجد إيصال بعد'}</span>
+          </>}
           {!!status?.share.indexedFiles && <StatusChip ok>{status.share.indexedFiles.toLocaleString('ar')} ملف مفهرس · {when(status.share.indexedAt)}</StatusChip>}
           {status && <StatusChip ok={status.isLocal}>{status.isLocal ? 'جهازك الآن داخل شبكة المحطة' : 'جهازك الآن خارج شبكة المحطة'}</StatusChip>}
         </div>

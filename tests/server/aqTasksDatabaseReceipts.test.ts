@@ -6,7 +6,7 @@ import { Worker } from 'node:worker_threads';
 import { buildSync } from 'esbuild';
 import { expect, it } from 'vitest';
 import { PATH } from '../../src/server/aqTasksPhase1';
-import { createAqDatabaseReceiptStore } from '../../src/server/aqTasksDatabaseReceipts';
+import { aqReceiptSummary, createAqDatabaseReceiptStore } from '../../src/server/aqTasksDatabaseReceipts';
 import { receiveAqBatch } from '../../src/server/aqTasksReceipts';
 import { NewsroomDatabase } from '../../src/server/db';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
@@ -58,6 +58,10 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
       { itemId: unknown.itemId, reason: 'unknown_employee' }, { itemId: invalid.itemId, reason: 'invalid_metrics' },
     ] });
     const beforeMapping = db.listMetadataWithPrefix('aq-tasks.phase1.');
+    expect(aqReceiptSummary(db, policy.connectionId, 'ist-fixture')).toMatchObject({
+      latest: { accepted: 1, rejected: 2, duplicates: 0 }, unmatched: [58],
+    });
+    expect(aqReceiptSummary(db, policy.connectionId, 'elsewhere')).toBeUndefined();
     expect(JSON.parse(beforeMapping.find(row => row.key.includes('.pending.'))!.value))
       .toEqual({ aqUserId: 58, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(beforeMapping.map(row => row.value).join('\n')).not.toContain(unknown.title);
@@ -83,6 +87,7 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
       .toMatchObject({ accepted: 0, rejected: [{ itemId: unknown.itemId, reason: 'item_conflict' }] });
     expect(receiveAqBatch(request(3, [unknown]), policy, store, now)).toMatchObject({ accepted: 1, duplicates: 0 });
     const rows = reopened.listMetadataWithPrefix('aq-tasks.phase1.');
+    expect(aqReceiptSummary(reopened, policy.connectionId, 'ist-fixture')?.unmatched).toEqual([]);
     const data = rows.map(row => row.value).join('\n');
     expect(rows.filter(row => row.key.includes('.item.'))).toHaveLength(3);
     expect(data).toContain('employee-a');

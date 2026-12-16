@@ -2,6 +2,38 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import { mp3Fixture } from '../uploadFixtures';
 
+test('reviews folder contents again after a changed deletion preview', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const endpoint = '**/api/v1/storage/destinations';
+  const requests: string[] = [];
+  try {
+    await page.route(endpoint, route => route.fulfill({ json: { data: [{
+      id: 'test', label: 'وجهة تجريبية', provider: 'gdrive', root: '', writable: true, binding: 'fake', canTrashFolders: true,
+    }] } }));
+    await page.route(endpoint + '/test?**', route => route.fulfill({ json: { data: {
+      entries: [{ name: 'صور', folder: true, size: 0, modifiedAt: '' }], watches: [],
+    } } }));
+    await page.route(endpoint + '/test/entry', route => {
+      const body = route.request().postDataJSON();
+      requests.push(body.preview ? 'preview' : body.review);
+      return body.preview ? route.fulfill({ json: { data: {
+        files: requests.length, folders: 2, bytes: 120, review: 'snapshot-' + requests.length, expiresAt: Date.now() + 60000,
+      } } }) : route.fulfill({ status: 409, json: { error: 'تغيّر المجلد. أعد المعاينة.' } });
+    });
+    await page.goto('/media-storage');
+    const remove = page.getByRole('button', { name: 'حذف صور', exact: true });
+    await remove.click();
+    await expect(page.getByText(/يشمل الحذف 1 ملفًا و2 مجلدًا/)).toBeVisible();
+    expect(requests).toEqual(['preview']);
+    await page.getByRole('button', { name: 'حذف', exact: true }).click();
+    await expect(page.getByText('تغيّر المجلد. أعد المعاينة.')).toBeVisible();
+    await remove.click();
+    await expect(page.getByText(/يشمل الحذف 3 ملفًا/)).toBeVisible();
+    await page.getByRole('button', { name: 'إلغاء', exact: true }).last().click();
+    expect(requests).toEqual(['preview', 'snapshot-1', 'preview']);
+  } finally { await close(); }
+});
+
 test('retries a refused Dropbox root upload only after the user selects a folder and starts it again', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const endpoint = '**/api/v1/storage/destinations';

@@ -6,6 +6,7 @@ export type FieldUploadContext = { kind: 'news' | 'task'; id: string; title: str
 export type FieldUploadState = 'needs-file' | 'waiting' | 'paused' | 'error' | 'done' | 'cancelled';
 
 export interface FieldUpload extends FieldScope {
+  urgent?: boolean;
   queueId: string;
   name: string;
   mimeType: string;

@@ -136,6 +136,8 @@ export interface StorageStatus {
     bridgeOnline: boolean;
     bridgeLastSeen?: string;
     bridgeVersion?: string;
+    writeProbe?: { ok: boolean; at: string };
+    lastReceipt?: { uploadId: string; at: string };
     hasBridgeToken: boolean;
     displayPath: string;
     indexedFiles: number;

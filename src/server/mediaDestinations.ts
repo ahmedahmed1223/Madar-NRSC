@@ -267,7 +267,7 @@ export async function changeDestination(d: MediaDestination, folder: string, ope
   if (existing.folder !== expectsFolder) throw new UploadError(400, expectsFolder ? 'اختر مجلدًا لتنفيذ الإجراء.' : 'اختر ملفًا لتنفيذ الإجراء.');
   if (operation === 'remove-empty-folder' || operation === 'delete-folder') {
     if (native && operation === 'remove-empty-folder') throw new UploadError(400, 'استخدم إجراء حذف المجلد في وجهة التخزين.');
-    if (!native && operation === 'delete-folder') throw new UploadError(400, 'تدعم هذه الوجهة حذف المجلدات الفارغة.');
+    if (operation === 'delete-folder') throw new UploadError(400, 'يلزم فحص محتويات المجلد قبل الحذف.');
     await perform(['rmdir', source]);
     return { sourcePath };
   }

@@ -7,6 +7,21 @@ import type { NewsroomDatabase } from './db';
 const prefix = 'aq-tasks.phase1.';
 const identifier = (value: string) => ENTITY_ID_PATTERN.test(value) && value !== '.' && value !== '..';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/** Staging only. Never infer the staff roster or production totals from submitted work. */
+export function aqReceiptSummary(db: NewsroomDatabase, connectionId: string, stationId: string) {
+  const namespace = prefix + hash(connectionId);
+  if (db.getMeta(namespace + '.lock') !== stationId) return;
+  const raw = db.getMeta(namespace + '.latest');
+  if (!raw) return;
+  const latest = JSON.parse(raw) as { batchId: string; at: string; accepted: number; duplicates: number; rejected: number };
+  const pending = new Set<number>();
+  for (const { value } of db.listMetadataWithPrefix(namespace + '.pending.')) {
+    const employee = JSON.parse(value)?.aqUserId;
+    if (Number.isSafeInteger(employee)) pending.add(employee);
+  }
+  return { latest, unmatched: [...pending].sort((a, b) => a - b) };
+}
 type TrustedConnection = {
   /** Trusted per-connection configuration, never derived from an AQ batch. */
   connectionId: string;
@@ -69,7 +84,11 @@ export function createAqDatabaseReceiptStore(db: NewsroomDatabase, config: Trust
             insertPending: (id, aqUserId, fingerprint) => insert(key('pending', id), { aqUserId, fingerprint }),
             // A reconciliation leaves a value-free marker, never the prior pending identity.
             clearPending: id => write(key('pending', id), null),
-            insertReceipt: (id, receipt) => insert(key('receipt', id), receipt),
+            insertReceipt: (id, receipt) => {
+              insert(key('receipt', id), receipt);
+              write(namespace + '.latest', { batchId: id, at: new Date().toISOString(), accepted: receipt.receipt.accepted,
+                duplicates: receipt.receipt.duplicate, rejected: receipt.receipt.rejected.length });
+            },
           });
           if (result && (typeof result === 'object' || typeof result === 'function') && 'then' in result)
             throw new Error('aq_receipt_requires_synchronous_callback');

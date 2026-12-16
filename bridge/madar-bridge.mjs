@@ -26,7 +26,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const args = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => {
   const [k, ...v] = a.slice(2).split('=');
   return [k.toUpperCase().replace(/-/g, '_'), v.join('=')];
@@ -260,15 +260,34 @@ async function tick() {
   return (jobs.copies || []).length + (jobs.fetches || []).length;
 }
 
+let lastProbe = 0;
+async function heartbeat() {
+  let writeOk;
+  if (Date.now() - lastProbe >= 300000) {
+    lastProbe = Date.now();
+    try {
+      const tmp = path.join(await checkedPath(SHARE, 'directory'), `.${randomUUID()}.madar-part`);
+      const file = await fs.promises.open(tmp, 'wx');
+      try { await file.writeFile('madar'); }
+      finally {
+        try { await file.close(); }
+        finally { await fs.promises.unlink(await checkedPath(tmp, 'file')); }
+      }
+      writeOk = true;
+    } catch { writeOk = false; }
+  }
+  await api('POST', '/api/v1/bridge/heartbeat', { version: VERSION, writeOk });
+}
+
 async function main() {
   log(`«جسر مدار» ${VERSION} → ${BASE}, shared folder ${SHARE}`);
-  await api('POST', '/api/v1/bridge/heartbeat', { version: VERSION });
+  await heartbeat();
   if (ONCE) {
     await tick();
     if (INDEX_MINUTES > 0) await indexShare();
     return;
   }
-  timers.push(setInterval(() => api('POST', '/api/v1/bridge/heartbeat', { version: VERSION }).catch(err => {
+  timers.push(setInterval(() => heartbeat().catch(err => {
     if (!shutdown.signal.aborted) log('heartbeat failed', err.message);
   }), 30_000));
   if (INDEX_MINUTES > 0) {

@@ -708,11 +708,12 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
         </FormSaveBar>
       </form>}
     </div>
-    {archivePicker && draft && <ArchiveProjectMediaPicker onClose={() => setArchivePicker(false)} onSelect={async clip => {
-      if (draft.shared && clip.binding !== draft.shared.binding) throw new Error('تغيّر مصدر المشروع. أعد فتحه قبل إضافة المقاطع.');
-      if (draft.shared && draft.clips.some(item => item.mediaId === clip.id)) throw new Error('هذه المادة موجودة في المشروع المشترك.');
-      changeClips([...draft.clips, { id: newId('clip'), source: 'archive', mediaId: clip.id,
-        label: clip.title.slice(0, 300), binding: clip.binding, startMs: clip.startMs, endMs: clip.endMs }]);
+    {archivePicker && draft && <ArchiveProjectMediaPicker onClose={() => setArchivePicker(false)} onSelect={clips => {
+      if (draft.clips.length + clips.length > MAX_MEDIA_PROJECT_CLIPS) throw new Error('تجاوز عدد المقتطفات الحد المسموح للمشروع.');
+      if (draft.shared && clips.some(clip => clip.binding !== draft.shared!.binding)) throw new Error('تغيّر مصدر المشروع. أعد فتحه قبل إضافة المقاطع.');
+      if (draft.shared && new Set([...draft.clips.map(item => item.mediaId), ...clips.map(clip => clip.id)]).size !== draft.clips.length + clips.length) throw new Error('يتكرر استخدام مادة في المشروع المشترك.');
+      changeClips([...draft.clips, ...clips.map(clip => ({ id: newId('clip'), source: 'archive' as const, mediaId: clip.id,
+        label: clip.title.slice(0, 300), binding: clip.binding, startMs: clip.startMs, endMs: clip.endMs }))]);
     }} />}
   </div>;
 }

@@ -67,6 +67,7 @@ interface DropboxDirectoryResponse {
 }
 
 export interface DropboxEntry {
+  version?: string;
   id: string;
   name: string;
   path: string;
@@ -162,6 +163,7 @@ export function dropboxPath(...parts: string[]): string {
 
 function toEntry(m: any): DropboxEntry {
   return {
+    ...(m.rev && { version: String(m.rev) }),
     id: String(m.id || m.path_lower || ''),
     name: String(m.name || ''),
     path: String(m.path_display || m.path_lower || ''),
@@ -534,15 +536,24 @@ export class DropboxClient {
     return (body.matches || []).map((m: any) => toEntry(m?.metadata?.metadata || {})).filter((e: DropboxEntry) => e.path);
   }
 
-  async list(path: string, limit = 200, signal?: AbortSignal): Promise<DropboxEntry[]> {
+  async list(path: string, limit = 200, signal?: AbortSignal, complete = false): Promise<DropboxEntry[]> {
+    const validate = (page: any) => {
+      if (complete && (!Array.isArray(page.entries) || typeof page.has_more !== 'boolean' ||
+        page.entries.some((e: any) => !e.id || (e['.tag'] !== 'folder' && (e['.tag'] !== 'file' || !Number.isSafeInteger(e.size)))))) {
+        throw new DropboxError(409, 'تعذّر التحقق من كل محتويات المجلد. أعد المعاينة.');
+      }
+    };
     let body = await this.call('files/list_folder', { path: path || '', limit: Math.min(limit, 2000), include_deleted: false }, signal);
+    validate(body);
     const entries: DropboxEntry[] = (body.entries || []).map(toEntry);
     const usedCursors = new Set<string>();
     while (body.has_more && entries.length < limit && typeof body.cursor === 'string' && !usedCursors.has(body.cursor)) {
       usedCursors.add(body.cursor);
       body = await this.call('files/list_folder/continue', { cursor: body.cursor }, signal);
+      validate(body);
       entries.push(...(body.entries || []).map(toEntry));
     }
+    if (complete && (body.has_more || entries.length > limit)) throw new DropboxError(409, 'الفحص غير مكتمل. تعذّر حذف المجلد.');
     return entries.slice(0, limit);
   }
 

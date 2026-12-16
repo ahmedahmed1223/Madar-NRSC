@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { aqReceiptSummary } from "./aqTasksDatabaseReceipts";
 import { z } from "zod";
 import { assignmentScope } from "../shared/assignmentScope";
 import { SINGLETON_ID } from "../shared/collections";
@@ -126,15 +127,14 @@ export function loadAqAdminSettings(
 	)
 		throw new AqAdminConfigError("aq_config_forbidden");
 	const current = parseStored(db.getMeta(draftKey));
+	const visible = current && (stationId === undefined || stationId === current.stationId) &&
+		stations.some(station => station.id === current.stationId) ? current : null;
+	const receipts = visible && aqReceiptSummary(db, visible.connectionId, visible.stationId);
 	return {
 		state: "draft_only" as const,
 		stations,
-		draft:
-			current &&
-			(stationId === undefined || stationId === current.stationId) &&
-			stations.some((station) => station.id === current.stationId)
-				? draft(current)
-				: null,
+		draft: visible ? draft(visible) : null,
+		...(receipts && { receipts }),
 	};
 }
 

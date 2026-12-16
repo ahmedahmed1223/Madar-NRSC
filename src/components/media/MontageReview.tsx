@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { montageTimecode } from './montageTime';
 import { reviewMontage, type MontageDraft, type MergeChoices, type MergeField } from './mediaProjectMerge';
 
-const labels = { title: 'اسم المشروع', description: 'الوصف', clips: 'ترتيب المقاطع وتوقيتاتها' };
+const labels: Partial<Record<MergeField, string>> = { title: 'اسم المشروع', description: 'الوصف', clips: 'ترتيب المقاطع وتوقيتاتها', order: 'ترتيب المقاطع' };
 function detail(draft: MontageDraft, key: MergeField) {
   if (key === 'title') return draft.title;
   if (key === 'description') return draft.shared?.description || 'بلا وصف';
   return draft.clips.length ? <ol className="max-h-48 overflow-y-auto">
-    {draft.clips.map((clip, i) => <li key={clip.id}>
+    {draft.clips.filter(clip => !key.startsWith('cut:') || key === 'cut:' + clip.mediaId).map((clip, i) => <li key={clip.id}>
       {i + 1}. {clip.source === 'archive' && clip.label} <bdi dir="ltr">{montageTimecode(clip.startMs)} – {montageTimecode(clip.endMs)}</bdi>
     </li>)}
   </ol> : 'بلا مقاطع';
@@ -25,7 +25,7 @@ export function MontageReview({ baseline, local, latest, apply }: {
     <h3 className="font-bold">مراجعة تعديلات الفريق</h3>
     <p>جمعنا التعديلات المستقلة. {result.conflicts.length > 0 && 'اختر النسخة المطلوبة لكل تعارض. '}تُطبّق النتيجة في المحرّر فقط حتى تضغط «حفظ المشروع».</p>
     {result.conflicts.map(key => <fieldset key={key}>
-      <legend className="font-semibold">{labels[key]}</legend>
+      <legend className="font-semibold">{labels[key] || 'توقيت المقطع'}</legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {(['local', 'latest'] as const).map(choice => <div className="min-w-0 rounded border border-slate-300 bg-white px-3 pb-2 wrap-anywhere" key={choice}>
           <label className="flex min-h-11 cursor-pointer items-center gap-2 font-semibold">

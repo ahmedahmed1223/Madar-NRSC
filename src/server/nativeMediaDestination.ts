@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { withStorageProvider, nativeStorageClient } from './mediaStorageAccounts';
 import type { MediaDestination, DestinationEntry, DestinationOperation } from './mediaDestinations';
 import type { NewsroomDatabase } from './db';
@@ -46,6 +47,52 @@ export function listNativeDestination(db: NewsroomDatabase, d: MediaDestination,
       : await c.client.list(pathFor(d, folder), 1000, AbortSignal.timeout(15_000));
     return rows.map(entry => ({ name: entry.name, folder: entry.isFolder, size: entry.size, modifiedAt: entry.modifiedAt || '',
       ...('readOnly' in entry && entry.readOnly === true && { readOnly: true }) }));
+  });
+}
+
+/** A recursive deletion must never rely on the truncated listing used for browsing. */
+export function inspectNativeFolder(db: NewsroomDatabase, d: MediaDestination, parent: string, name: string) {
+  return withStorageProvider(async () => {
+    const connection = nativeStorageClient(db, d.remote);
+    const incomplete = () => new UploadError(409, 'تعذّر فحص كل محتويات المجلد وإصداراتها. أعد المعاينة قبل الحذف.');
+    const root = connection.provider === 'gdrive'
+      ? await resolveDriveFile(connection.client, await drivePath(connection, d, parent), name)
+      : await connection.client.metadata(pathFor(d, parent, name));
+    if (!root?.isFolder || !root.id || root.name !== name || ('readOnly' in root && root.readOnly)) throw incomplete();
+    const pending = [{ id: root.id, path: '' }];
+    const seen = new Set([root.id]);
+    const entries: string[] = [];
+    let files = 0, bytes = 0;
+    const deadline = Date.now() + 30000;
+    for (let index = 0; index < pending.length; index++) {
+      if (index >= 200 || Date.now() >= deadline) throw incomplete();
+      const dir = pending[index];
+      const page = connection.provider === 'gdrive'
+        ? await connection.client.list(dir.id, undefined, true)
+        : { entries: await connection.client.list(pathFor(d, parent, name, dir.path), 1000, AbortSignal.timeout(15000), true), hasMore: false };
+      if (page.hasMore || page.entries.length + entries.length > 10000) throw incomplete();
+      for (const item of page.entries) {
+        if (!item.id || seen.has(item.id) || !item.name || /[\\/]/.test(item.name) || ['.', '..'].includes(item.name)
+          || ('readOnly' in item && item.readOnly)) throw incomplete();
+        seen.add(item.id);
+        const path = dir.path ? dir.path + '/' + item.name : item.name;
+        if (item.isFolder) pending.push({ id: item.id, path });
+        else {
+          if (!item.version || !Number.isSafeInteger(item.size) || item.size < 0) throw incomplete();
+          files++;
+          bytes += item.size;
+          if (!Number.isSafeInteger(bytes)) throw incomplete();
+        }
+        entries.push(JSON.stringify([path, item.id, item.isFolder, item.size, item.modifiedAt, item.version]));
+      }
+    }
+    const fingerprint = createHash('sha256').update(JSON.stringify([root.id, entries.sort()])).digest('hex');
+    // Keep the provider ID from the inspected root, never resolve the path again for deletion.
+    const remove = () => withStorageProvider(async () => {
+      if (connection.provider === 'gdrive') await connection.client.updateEntry(root.id, { trashed: true });
+      else await connection.client.deleteEntry(root.id);
+    });
+    return { files, folders: pending.length - 1, bytes, fingerprint, remove };
   });
 }
 

@@ -518,6 +518,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
   const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}`);
   const [deletingSelection, setDeletingSelection] = useState(false);
+  const [trashResults, setTrashResults] = useState<{ id: string; label: string; result: 'done' | 'blocked' | 'failed' }[]>([]);
   const visibleSelectable = assetPage.visible.filter(folders.mayMove);
   const visibleSelected = visibleSelectable.filter(asset => folders.selected.has(asset.id)).length;
   const selectedForTrash = filteredAssets.filter(asset => folders.selected.has(asset.id) &&
@@ -530,9 +531,10 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
     return next;
   });
-  const trashSelected = async () => {
+  const trashSelected = async (retryId?: string) => {
     if (deletingSelection || folders.moving || !selectedForTrash.length) return;
-    const targets = selectedForTrash;
+    const targets = selectedForTrash.filter(asset => !retryId || asset.id === retryId);
+    if (!targets.length) return;
     setDeletingSelection(true);
     try {
       if (!await confirmDialog({ title: 'نقل الوسائط المحددة إلى السلة',
@@ -540,9 +542,16 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         confirmLabel: 'نقل إلى السلة', danger: true, focusCancel: true })) return;
       const confirmed: string[] = [];
       for (const asset of targets) {
-        if (await onDeleteMedia(asset.id, true)) confirmed.push(asset.id);
+        try {
+          if (await onDeleteMedia(asset.id, true)) confirmed.push(asset.id);
+        } catch { /* Keep the failed item selected for individual retry. */ }
       }
       const moved = new Set(confirmed);
+      const attempted = new Set(targets.map(item => item.id));
+      const results = filteredAssets.filter(asset => folders.selected.has(asset.id) && (!retryId || retryId === asset.id))
+        .map(asset => ({ id: asset.id, label: asset.title || asset.fileName,
+          result: moved.has(asset.id) ? 'done' as const : attempted.has(asset.id) ? 'failed' as const : 'blocked' as const }));
+      setTrashResults(previous => retryId ? previous.map(item => item.id === retryId ? results[0] : item) : results);
       folders.setSelected(current => new Set([...current].filter(id => !moved.has(id))));
       notify({ type: confirmed.length === targets.length ? 'success' : 'warning',
         message: 'تأكّد نقل ' + confirmed.length + ' من أصل ' + targets.length + ' إلى سلة الوسائط.' });
@@ -788,6 +797,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         </button>
         {folders.selected.size > selectedForTrash.length && <p className="text-xs text-slate-700">يتاح الحذف الجماعي للمواد المطابقة للفلاتر وغير المرتبطة بسجلات إنتاج.</p>}
       </div>}
+      {trashResults.length > 0 && <section className="rounded-lg border p-3 text-sm" aria-label="نتائج النقل إلى السلة">
+        <button type="button" className="min-h-11 font-bold" onClick={() => setTrashResults([])}>إغلاق نتائج النقل</button>
+        <ul className="max-h-56 overflow-y-auto">{trashResults.map(row => <li key={row.id} className="break-words">
+          {row.label} · {row.result === 'done' ? 'نُقلت إلى السلة' : row.result === 'blocked' ? 'محمية أو مرتبطة بسجل إنتاج' : 'لم يتأكد النقل'}
+          {row.result === 'failed' && <button type="button" className="min-h-11 px-2 font-bold text-blue-700"
+            disabled={deletingSelection || folders.moving || !selectedForTrash.some(asset => asset.id === row.id)}
+            onClick={() => void trashSelected(row.id)}>إعادة محاولة نقل {row.label}</button>}
+        </li>)}</ul>
+      </section>}
       <div aria-label="مواد مكتبة الوسائط" role="region" data-media-view={presentation}
         className={listView
           ? (isClassic ? 'divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white' : 'divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs')
