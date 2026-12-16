@@ -2,6 +2,7 @@
 import { APP_VERSION } from '../shared/releaseVersion';
 
 export interface ReleaseItem {
+  screen?: string;
   kind: 'new' | 'improved' | 'fixed';
   text: string;
 }
@@ -18,6 +19,21 @@ export type Release = {
 } & ({ items: ReleaseItem[]; sections?: never } | { sections: ReleaseSection[]; items?: never });
 
 export const RELEASES: Release[] = [
+  {
+    version: '8.5.0',
+    date: '2026-12-16',
+    title: 'استمرارية المناوبة وحماية قرارات التحرير',
+    items: [
+      { kind: 'fixed', text: 'يُحفظ عدد عناوين كل مصدر فور اختياره على الجهاز. افتح آخر العناوين لقراءة الأخبار دون انتظار دوران الشريط.' },
+      { kind: 'improved', screen: 'news', text: 'قارن الحقول المتغيرة في مسودة الخبر واستعد ما تختاره مع إبقاء بقية تعديلات الفريق.' },
+      { kind: 'improved', screen: 'bulletins', text: 'راجع القصص المشمولة والمستبعدة قبل الاعتماد، وجدّد المراجعة إذا تغيّر القفل أو الإصدار.' },
+      { kind: 'fixed', screen: 'episodes', text: 'تعرض الحلقة دقائق الاستديو غير المغطاة، حتى لو كان وقت البداية محجوزًا.' },
+      { kind: 'new', screen: 'personal-notes', text: 'للملاحظات مسودات مستقلة مع متابعة تأكيد المزامنة بعد عودة الاتصال.' },
+      { kind: 'improved', screen: 'workload', text: 'ميّز الموظف المناوب بلا أعمال مفتوحة عن الموظف خارج المناوبة.' },
+      { kind: 'fixed', screen: 'reports', text: 'تستبعد فترة اليوم سجلات الغد وتستخدم قائمة الأخبار وتفاصيلها نهاية الفترة نفسها.' },
+      { kind: 'improved', screen: 'users', text: 'ينتظر تجميد الحساب وتنشيطه وحذفه تأكيد الخادم قبل إظهار نجاح العملية.' },
+    ],
+  },
   {
     version: '8.4.0',
     date: '2026-12-16',

@@ -25,6 +25,7 @@ import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
 import { UI_STYLES, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { StationImpactPreview } from '../components/settings/StationImpactPreview';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { editorialDefaults } from '../shared/editorialDefaults';
 import { stationsOf } from '../shared/stations';
@@ -911,6 +912,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <label className="flex items-center gap-2 min-h-11 font-bold text-slate-700"><input type="checkbox" checked={useStationTime} onChange={e => setUseStationTime(e.target.checked)} />اعتماد توقيت المحطة لجميع الزملاء</label>
               <p id="station-time-basis" role="status" className="text-xs text-slate-600">{useStationTime ? `تُعرض الأوقات وتُدخل بتوقيت ${timezone} على كل الأجهزة.` : 'يعمل كل زميل بتوقيت جهازه؛ لا تُطبق المنطقة المختارة على حقول المواعيد حتى تفعيل هذا الخيار.'}</p>
             </div>
+            <StationImpactPreview previous={baseline} next={values} stations={stations} />
             <ColorPalettePicker value={colorPalette} onChange={setColorPalette} />
             <UiStylePicker value={uiStyle} onChange={setUiStyle} />
             </>}
