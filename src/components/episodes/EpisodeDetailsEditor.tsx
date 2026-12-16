@@ -2,14 +2,13 @@ import React, { useCallback, useLayoutEffect, useRef, useState, useSyncExternalS
 import { Lock } from 'lucide-react';
 import type { Episode, User } from '../../types';
 import { FormPage } from '../common/FormPage';
-import { confirmDialog } from '../../services/dialogs';
+import { reviewStudioSlot } from './reviewStudioSlot';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { useEditLock, type EditLockStatus } from '../../hooks/useNewsEditLock';
 import { RbacService } from '../../services/rbacService';
 import { matchesShortcutKey } from '../../shared/keyboard';
-import { studioConflictsFor } from '../../shared/schedule';
 import { bulletinSlotsAround } from './airSlots';
 import { EpisodeDetailsFields } from './EpisodeDetailsFields';
 import {
@@ -127,17 +126,9 @@ const ScopedEpisodeDetailsEditor: React.FC<ScopedEditorProps> = ({
       if (patchMovesSlot(patch)) {
         const moved = { ...episode, ...patch, id: episode.id };
         // Bulletins in the same studio count too, not only other episodes.
-        const clashes = studioConflictsFor(moved, [...episodes, ...bulletinSlotsAround(moved.broadcastDate)]);
-        if (
-          clashes.length > 0 &&
-          !(await confirmDialog(
-            `تنبيه تعارض استوديو: الموعد يتداخل مع ${clashes
-              .map((c) => `«${c.programName} – ${c.title}» (${c.startTime}–${c.endTime})`)
-              .join('، ')}. هل تريد الحفظ رغم ذلك؟`
-          ))
-        ) {
-          return;
-        }
+        const decision = await reviewStudioSlot(moved, [...episodes, ...bulletinSlotsAround(moved.broadcastDate)], currentUser);
+        if (decision === null) return;
+        patch.studioOverride = decision;
       }
       if (!scopeStillCurrent()) return;
       const saved = await onSaveEpisode(patch, scopeStillCurrent);
@@ -179,6 +170,9 @@ const ScopedEpisodeDetailsEditor: React.FC<ScopedEditorProps> = ({
         className="space-y-4"
         noValidate
       >
+        {episode.studioOverride && <p className="break-words rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          تجاوز التعارض · {episode.studioOverride.studioName} · {episode.studioOverride.date} {episode.studioOverride.startTime} · {episode.studioOverride.userName} · {episode.studioOverride.reason}
+        </p>}
         {block && (
           <div role="alert" className="flex items-start gap-2 p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-900">
             <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />

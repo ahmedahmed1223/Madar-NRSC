@@ -58,7 +58,7 @@ export function studioConflictsFor<T extends SchedulableEpisode>(candidate: Sche
 }
 
 /** First opening in the same studio that fits the candidate's existing duration. */
-export function suggestedStudioStart(candidate: SchedulableEpisode, all: readonly SchedulableEpisode[]): { date: string; startTime: string } | null {
+export function suggestedStudioStart(candidate: SchedulableEpisode, all: readonly SchedulableEpisode[], setupMinutes = 0): { date: string; startTime: string } | null {
   const window = isScheduled(candidate) ? episodeWindow(candidate) : null;
   if (!window) return null;
   const studio = normStudio(candidate.studioName);
@@ -68,8 +68,8 @@ export function suggestedStudioStart(candidate: SchedulableEpisode, all: readonl
   const duration = window.end - window.start;
   let start = window.start;
   for (const other of otherWindows) {
-    if (other.start >= start + duration) break;
-    start = Math.max(start, other.end);
+    if (other.start >= start + duration + setupMinutes) break;
+    start = Math.max(start, other.end + setupMinutes);
   }
   if (start === window.start) return null;
   const instant = new Date(start * 60_000).toISOString();
@@ -209,13 +209,14 @@ export interface StudioClash {
   b: AirSlot;
   /** Minutes both bookings hold the studio. */
   overlapMinutes: number;
+  setupShortfall?: number;
 }
 
 /**
  * Every pair of slots booked in the same studio at overlapping times, earliest first.
  * Back-to-back slots do not clash; deleted and cancelled ones are ignored.
  */
-export function findStudioClashes(slots: AirSlot[]): StudioClash[] {
+export function findStudioClashes(slots: AirSlot[], setupMinutes = 0): StudioClash[] {
   const byStudio = new Map<string, { slot: AirSlot; start: number; end: number }[]>();
   for (const slot of slots) {
     if (!isScheduled(slot)) continue;
@@ -229,9 +230,12 @@ export function findStudioClashes(slots: AirSlot[]): StudioClash[] {
   for (const list of byStudio.values()) {
     list.sort((x, y) => x.start - y.start || x.end - y.end);
     for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length && list[j].start < list[i].end; j++) {
+      for (let j = i + 1; j < list.length && list[j].start < list[i].end + setupMinutes; j++) {
         const overlap = Math.min(list[i].end, list[j].end) - list[j].start;
-        if (overlap <= 0) continue;
+        if (overlap <= 0) {
+          clashes.push({ studioName: list[i].slot.studioName || '', a: list[i].slot, b: list[j].slot, overlapMinutes: 0, setupShortfall: setupMinutes + overlap, at: list[j].start });
+          continue;
+        }
         clashes.push({ studioName: list[i].slot.studioName || '', a: list[i].slot, b: list[j].slot, overlapMinutes: overlap, at: list[j].start });
       }
     }

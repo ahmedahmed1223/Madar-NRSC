@@ -5,7 +5,8 @@ import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { arabicDate } from '../shared/dates';
 import { RbacService } from '../services/rbacService';
-import { localDateString } from '../shared/dates';
+import { stationTimeZone } from '../shared/dates';
+import { upcomingProgrammeEpisodes } from '../shared/productionPreflight';
 import { programTemplateView } from '../components/programs/programTemplateView';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import React, { useState } from 'react';
@@ -49,13 +50,11 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
   const episodeSummaryState = useEpisodeSummaries();
 
   // Filter episodes belonging to this program
-  const programEpisodes = (allEpisodes || []).filter((e) => e.programId === program.id);
-  const today = localDateString();
-  const nextEpisode = [...programEpisodes]
-    .filter((e) => (e.broadcastDate || '') >= today)
-    .sort((a, b) => `${a.broadcastDate} ${a.startTime}`.localeCompare(`${b.broadcastDate} ${b.startTime}`))[0];
+  const programEpisodes = (allEpisodes || []).filter((e) => !e.deletedAt && e.programId === program.id);
+  const upcoming = upcomingProgrammeEpisodes(programEpisodes, Date.now(), stationTimeZone(apiService.getSettings().defaultTimezone));
+  const nextEpisode = upcoming[0];
   // Without a scheduled episode the side card shows the latest one instead (and says so).
-  const latestEpisode = [...programEpisodes].sort((a, b) => `${b.broadcastDate} ${b.startTime}`.localeCompare(`${a.broadcastDate} ${a.startTime}`))[0];
+  const latestEpisode = programEpisodes.filter(e => e.status !== 'CANCELLED' && e.startTime && e.broadcastDate).sort((a, b) => `${b.broadcastDate} ${b.startTime}`.localeCompare(`${a.broadcastDate} ${a.startTime}`))[0];
   const focusEpisode = nextEpisode || latestEpisode;
   // The program's saved template (from «حفظ كقالب للبرنامج» in an episode); without one, the
   // latest episode that has a rundown shows what the episodes look like in practice.
@@ -80,7 +79,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           { label: program.name },
         ]}
         statusBadge={{
-          label: program.status === 'ACTIVE' ? 'برنامج نشط' : 'متوقف مؤقتاً',
+          label: program.status === 'ARCHIVED' ? 'برنامج مؤرشف' : program.status === 'HIATUS' ? 'متوقف مؤقتاً' : 'برنامج نشط',
           variant: program.status === 'ACTIVE' ? 'success' : 'default',
         }}
         onBack={onBack}
@@ -272,9 +271,10 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                 </div>
                 <div className="p-3 bg-slate-50 rounded-xl">
                   <span className="block text-xl font-bold text-slate-900 tabular-nums">
-                    {programEpisodes.filter((e) => (e.broadcastDate || '') >= today).length}
+                    {upcoming.length}
                   </span>
                   <span className="text-2xs text-slate-500">حلقات قادمة</span>
+                  {programEpisodes.some(e => !e.startTime && e.status !== 'CANCELLED') && <span className="block text-2xs text-amber-800">توجد حلقات بلا ساعة محددة</span>}
                 </div>
                 <div className="p-3 bg-slate-50 rounded-xl">
                   <span className="block text-xl font-bold text-slate-900 tabular-nums">

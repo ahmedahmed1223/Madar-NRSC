@@ -70,7 +70,11 @@ export function ProgramsStudioPanel({ episode, user, onNavigate }: {
     return () => request.abort();
   }, [episode.id, user.id]);
 
-  const toggleDraft = (key: string) => setSelectedDrafts(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key]);
+  useEffect(() => { setReviewOpen(false); setSelectedDrafts([]); }, [confirmedEpisodeVersion]);
+  const toggleDraft = (key: string) => {
+    setReviewOpen(false);
+    setSelectedDrafts(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key]);
+  };
   const reviewedDrafts = suggestions.productionDrafts.filter(draft => selectedDrafts.includes(draft.key));
   const saveReviewedDrafts = async () => {
     if (!reviewedDrafts.length || savingDrafts) return;

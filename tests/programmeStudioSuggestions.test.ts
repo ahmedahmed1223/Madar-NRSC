@@ -18,7 +18,7 @@ describe('programme studio suggestions', () => {
   it('grounds suggestions in episode data and calculates only explicit rundown durations', () => {
     const result = programmeStudioSuggestions(episode);
     expect(result.questions[0].topic).toBe('انقطاع المياه');
-    expect(result.productionDrafts.map(item => item.key)).toEqual(['ep_123:research', 'ep_123:report:seg_2', 'ep_123:script:seg_1']);
+    expect(result.productionDrafts.map(item => item.key)).toEqual(['ep_123:topic:topic_1', 'ep_123:research', 'ep_123:report:seg_2', 'ep_123:script:seg_1']);
     expect(result.timing.usedSeconds).toBe(780);
     expect(result.timing.remainingSeconds).toBe(1020);
     expect(result.timing.rows.map(row => row.id)).toEqual(['seg_1', 'seg_3', 'seg_2']);

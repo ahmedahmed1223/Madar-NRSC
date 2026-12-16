@@ -12,7 +12,7 @@ import { CommentThread } from '../components/comments/CommentThread';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { episodeReadiness } from '../shared/production';
-import { episodeStudioBookings, episodeStudioSlot } from '../shared/productionWorkQueues';
+import { episodeStudioBookings, episodeStudioSlot, studioCoverage } from '../shared/productionWorkQueues';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { departmentName } from '../shared/departments';
 import { stationsOf } from '../shared/stations';
@@ -233,11 +233,16 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   const canBook = RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage');
   const canSeeBookings = canBook || RbacService.canOpenScreen(currentUser, 'bookings');
   const resources = canSeeBookings ? apiService.getResources() : [];
-  const studioBookings = canSeeBookings ? episodeStudioBookings(episode.id, apiService.getBookings(), resources) : [];
+  const allBookings = canSeeBookings ? apiService.getBookings() : [];
+  const studioBookings = episodeStudioBookings(episode.id, allBookings, resources);
   const studioSlot = episodeStudioSlot(episode);
-  const confirmedSlots = studioBookings.filter(item => item.status === 'CONFIRMED');
-  const studioTimingMismatch = confirmedSlots.length > 0 && !confirmedSlots.some(item =>
-    Date.parse(item.start) <= Date.parse(studioSlot.scheduledStart) && Date.parse(item.end) > Date.parse(studioSlot.scheduledStart));
+  const settledSlots = studioBookings.filter(item => !dataStore.hasPendingWrite('bookings', item.id));
+  const studioIds = [...new Set(studioBookings.map(item => item.resourceId))];
+  const namedStudios = resources.filter(r => r.kind === 'STUDIO' && !r.deletedAt && r.name === episode.studioName
+    && (!episode.stationId || !r.stationId || r.stationId === episode.stationId));
+  const coverage = (namedStudios.length ? namedStudios.map(r => r.id) : studioIds)
+    .map(id => ({ id, ...studioCoverage(id, studioSlot.scheduledStart, episode.durationMinutes, settledSlots, allBookings) }))
+    .sort((a, b) => a.missingMinutes - b.missingMinutes)[0];
   const openBooking = (studioOnly: boolean) => {
     const studio = resources.find(resource => resource.kind === 'STUDIO' && resource.isActive !== false && resource.name === episode.studioName)
       || resources.find(resource => resource.kind === 'STUDIO' && resource.isActive !== false);
@@ -392,16 +397,22 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
           <div className="min-w-0">
             <h3 className="font-bold text-slate-800">حجز الاستوديو</h3>
-            {studioTimingMismatch && <p className="text-xs font-semibold text-amber-800">وقت بدء الحلقة خارج الحجوزات المؤكدة. راجع موعد الاستديو.</p>}
+            {coverage && coverage.missingMinutes > 0 && <p role="status" className="text-xs font-semibold text-amber-800">
+              {resources.find(r => r.id === coverage.id)?.name} · ينقص الحجز {coverage.missingMinutes} دقيقة من الحلقة.
+              {coverage.conflict && ' يتعارض التمديد مع حجز آخر.'}
+            </p>}
             {!canSeeBookings ? <p className="text-xs text-slate-600">تحتاج صلاحية عرض الحجوزات.</p> : studioBookings.length === 0 ? <p className="text-xs text-slate-600">لا يوجد حجز استوديو مرتبط بالحلقة.</p> : (
               <ul className="mt-1 space-y-1 text-xs text-slate-600">
                 {studioBookings.map(item => {
                   const owner = apiService.getUsers().find(user => user.id === (item.assigneeId || item.bookedById))?.fullName || item.bookedByName;
                   const canEditBooking = canBook && (RbacService.hasPermission(currentUser, 'resources.manage') || item.bookedById === currentUser.id);
+                  const extension = coverage?.extension;
                   return (
                     <li key={item.id} className="flex flex-wrap items-center gap-x-2 break-words">
                       <span>{resources.find(resource => resource.id === item.resourceId)?.name} · {new Date(item.start).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })} · {dataStore.hasPendingWrite('bookings', item.id) ? 'بانتظار تأكيد الخادم' : bookingStatusOf(item.status).name}{owner ? ` · ${owner}` : ''}</span>
                       {canEditBooking && <button type="button" className="min-h-11 font-bold text-blue-700 hover:underline" onClick={() => setBooking({ data: item, studioOnly: true })}>تعديل حجز الاستديو</button>}
+                      {canEditBooking && extension?.id === item.id && <button type="button" className="min-h-11 font-bold text-blue-700 hover:underline"
+                        onClick={() => setBooking({ data: extension, studioOnly: true })}>مراجعة تمديد الحجز</button>}
                     </li>
                   );
                 })}

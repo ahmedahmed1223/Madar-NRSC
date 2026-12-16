@@ -85,6 +85,13 @@ test('overlapping episodes only warn for a real shared studio, and a template do
     await page.getByRole('button', { name: 'إلغاء', exact: true }).last().click();
     await expect(conflict).toHaveCount(0);
     expect(await episodeByTitle(studioSecond)).toBeUndefined();
+    await submit();
+    await expect(conflict).toContainText('موعد بديل مقترح');
+    await page.getByLabel('سبب الاحتفاظ بالموعد المتعارض').fill('تجربة تجاوز الموعد');
+    await page.getByRole('button', { name: 'حفظ رغم التعارض' }).click();
+    expect((await saved(studioSecond)).studioOverride).toMatchObject({
+      reason: 'تجربة تجاوز الموعد', userId: expect.any(String), date: day, startTime: slot, studioName: studio,
+    });
     expect(await bookingIds()).toEqual(originalBookings);
   } finally { await close(); }
 });

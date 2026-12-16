@@ -18,7 +18,7 @@ import { EPISODE_STATUS_INFO, episodeEndTime, episodeStatusInfo, type EpisodeDet
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { useFormDraft } from '../hooks/useFormDraft';
-import { studioConflictsFor } from '../shared/schedule';
+import { reviewStudioSlot } from '../components/episodes/reviewStudioSlot';
 import { bulletinSlotsAround } from '../components/episodes/airSlots';
 import { arabicDate, localDateString } from '../shared/dates';
 import { RbacService } from '../services/rbacService';
@@ -169,20 +169,11 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
     const savedPresenter = selProg?.presenterAssignment ? presenterName.trim() : presenterName || selProg?.presenterName;
     const savedProducer = selProg?.producerAssignment ? producerName.trim() : producerName || selProg?.producerName;
     const savedStudio = selProg?.studioAssignment ? studioName.trim() : studioName || selProg?.studioName;
-    const clashes = studioConflictsFor(
+    const studioOverride = await reviewStudioSlot(
       { id: '__new__', studioName: savedStudio, broadcastDate, startTime, endTime, durationMinutes: Number(durationMinutes) || 50 },
-      [...episodes, ...bulletinSlotsAround(broadcastDate)]
+      [...episodes, ...bulletinSlotsAround(broadcastDate)], currentUser
     );
-    if (
-      clashes.length > 0 &&
-      !(await confirmDialog(
-        `تنبيه تعارض استوديو: الموعد يتداخل مع ${clashes
-          .map((c) => `«${c.programName} – ${c.title}» (${c.startTime}–${c.endTime})`)
-          .join('، ')}. هل تريد الحفظ رغم ذلك؟`
-      ))
-    ) {
-      return;
-    }
+    if (studioOverride === null) return;
 
     const id = newId('ep');
     const source =
@@ -209,6 +200,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       presenterName: savedPresenter,
       producerName: savedProducer,
       studioName: savedStudio,
+      studioOverride,
       directorName,
       description,
       status: 'PLANNING',
