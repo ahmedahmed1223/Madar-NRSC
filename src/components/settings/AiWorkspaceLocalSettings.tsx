@@ -86,7 +86,7 @@ function ChatFeatures({ values, disabled, onChange }: CapabilityProps) {
 export function AiWorkspaceCapabilities({ values, disabled, onChange }: CapabilityProps) {
   return <fieldset disabled={disabled} className="space-y-2 border-b border-slate-200 pb-4">
     <legend className="text-sm font-bold">قدرات النماذج المحلية والخارجية</legend>
-    <p className="text-sm leading-6 text-slate-700">حدّد ما يمكن للنموذج استخدامه ضمن صلاحيات الموظف. اختر أدناه إن كان يمكن للموظف الموافقة مرة واحدة للجلسة.</p>
+    <p className="text-sm leading-6 text-slate-700">حدّد ما يمكن للنموذج استخدامه ضمن صلاحيات الموظف. اختر بين موافقة واحدة للجلسة أو مراجعة الموظف لكل إرسال خارجي.</p>
     <div className="grid gap-x-4 sm:grid-cols-2">
       {contextGroups.map(group => <div key={group.title}>
       <strong className="text-xs text-slate-600">{group.title}</strong>
