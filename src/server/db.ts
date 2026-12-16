@@ -778,6 +778,13 @@ export class NewsroomDatabase {
     return rows.map(row => row.id);
   }
 
+  listBulletinsForDates(first: string, last: string): EntityRow[] {
+    const rows = this.db.prepare(`SELECT * FROM entities
+      WHERE collection = 'bulletins' AND deleted = 0 AND json_extract(data, '$.date') IN (?, ?)
+      AND json_extract(data, '$.status') = 'PLANNING'`).all(first, last) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   listBulletinStories(bulletinId: string): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'bulletinStories' AND deleted = 0 AND json_extract(data, '$.bulletinId') = ?

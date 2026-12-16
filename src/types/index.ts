@@ -688,6 +688,7 @@ export interface StationEditorialDefaults {
   deskDutyPolicy?: 'auto' | 'required' | 'all';
   deskBackupMinutes?: number;
   deskChiefMinutes?: number;
+  bulletinReminderMinutes?: number;
   deskBackupId?: string;
   deskChiefId?: string;
   editorAssistantEnabled?: boolean;

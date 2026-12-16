@@ -10,6 +10,7 @@ import type { ScheduledWork } from './postgres/businessCommands';
 import { runRetention } from './retention';
 import { sendDueReceiptEscalations } from './receiptEscalation';
 import { sendDueDeskEscalations } from './fieldDeskRouting';
+import { sendBulletinReminders, bulletinReminderPrefix } from './bulletinReminders';
 import { createScheduledBulletins, publishDueScheduledNews } from './scheduler';
 import { changeBus } from './sync';
 import { SYNC_RECEIPT_PREFIX } from './syncReceipts';
@@ -35,6 +36,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       const beforeEscalation = db.currentRev();
       sendDueReceiptEscalations(db);
       sendDueDeskEscalations(db);
+      sendBulletinReminders(db);
       if (db.engine === 'sqlite' && db.currentRev() !== beforeEscalation) changeBus.emit('rev', db.currentRev());
       break;
     }
@@ -50,6 +52,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
         db.pruneExpiringMetadata(AI_BUDGET_NOTIFICATION_RECEIPT_PREFIX, now);
         db.pruneExpiringMetadata(EPISODE_QUESTION_IMPORT_PREFIX, now);
         db.pruneExpiringMetadata(taskAutomationReceiptPrefix, now);
+        db.pruneExpiringMetadata(bulletinReminderPrefix, now);
         if (db.engine === 'postgresql') db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, now);
       });
       // Attachments may be sent while housekeeping runs. Select and remove each batch under the same lock.
