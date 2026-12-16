@@ -1,3 +1,4 @@
+import { ideaDue } from '../shared/editorialIdeaBank';
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -51,7 +52,7 @@ type Team = { stationId: string; departmentId: string };
 type StoredIdea = IdeaText & {
   domain: IdeaBankDomain; ownerId: string; stationId: string | null; departmentId: string | null;
   createDigest: string; status: IdeaStatus; visibility: IdeaVisibility; createdAt: string; updatedAt: string;
-  wire?: { wireId: string; version: number }; decision?: { by: string; at: string };
+  wire?: { wireId: string; version: number }; decision?: { by: string; at: string; sourceVersion?: number };
   conversion?: { expectedVersion: number; receipt: { draftId: string; createdAt: string; programme?: ProgrammeIdeaTarget } };
 };
 type IdeaRow = EntityRow & { d: StoredIdea };
@@ -153,7 +154,7 @@ function present(db: NewsroomDatabase, auth: AuthContext, access: Access, view: 
     { stationId: d.stationId, departmentId: d.departmentId } : undefined;
   const draft = view.owned ? validDraft(db, access, view.row) : undefined;
   return { id, version: v, domain: d.domain, ownerId: d.ownerId, title: d.title, angle: d.angle, reason: d.reason,
-    status: d.status === 'deferred' && (ideaDue(d.decision?.at) || (view.source && view.source.version !== view.source.reviewedVersion)) ? 'candidate' : d.status,
+    status: d.status === 'deferred' && (ideaDue(d.decision?.at) || (view.source && view.source.version !== (d.decision?.sourceVersion ?? view.source.reviewedVersion))) ? 'candidate' : d.status,
     visibility: d.visibility, team, createdAt: d.createdAt, updatedAt: d.updatedAt, decision: d.decision,
     source: view.source, converted: !!d.conversion, draft, canEdit: view.owned && access.canCreate && !d.conversion,
     canShare: view.owned && access.canCreate && view.isTeam,
@@ -261,7 +262,7 @@ export function changeEditorialIdeaBank(context: Writer, input: Input): { idea: 
       if (!canDecide(access, view)) return denied();
       const status = decisions[input.decision];
       if (status === present(db, auth, access, view).status) return { idea: present(db, auth, access, view) };
-      patch = { status, decision: { by: auth.user.id, at: now } };
+      patch = { status, decision: { by: auth.user.id, at: now, ...(status === 'deferred' && view.source && { sourceVersion: view.source.version }) } };
     }
   }
   const saved = db.writeRow('editorialIdeas', row.id, { ...idea, ...patch, updatedAt: now }, row.p, auth.user.id);
@@ -310,4 +311,3 @@ export function editorialIdeaBankRouter(db: NewsroomDatabase, sync: SyncService)
   });
   return router;
 }
-import { ideaDue } from '../shared/editorialIdeaBank';

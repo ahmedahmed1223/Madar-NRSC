@@ -301,16 +301,6 @@ export function settingsAuditEntries(before: any, after: any): AuditEntryDraft[]
         return changes.length ? list(changes) : label;
       }
       if (k === 'newsTemplates') return `${label}: ${(before?.[k] || []).length} ← ${(after?.[k] || []).length} قالباً`;
-      if (k === 'departments') {
-        const old = departmentsOf(before);
-        const changes = departmentsOf(after).flatMap(row => {
-          const prior = old.find(d => d.id === row.id);
-          const describe = (d?: Department) => [d?.headUserId ?? 'بلا رئيس مباشر',
-            d?.actingHead && ('بديل ' + d.actingHead.userId + ' حتى ' + d.actingHead.until)].filter(Boolean).join(' · ');
-          return describe(prior) === describe(row) ? [] : [row.name + ' · ' + describe(prior) + ' ← ' + describe(row)];
-        });
-        return changes.length ? label + ' · ' + list(changes) : label;
-      }
       if (k === 'cardStepTypes') {
         const b = stepTypesOf(before);
         const a = stepTypesOf(after);
@@ -383,7 +373,11 @@ function departmentsAuditText(before: any, after: any): string | null {
     if (x.name !== d.name) parts.push(`إعادة تسمية ${q(x.name)} ← ${q(d.name)}`);
     if (!!x.archived !== !!d.archived) parts.push(`${d.archived ? 'أرشفة' : 'إعادة تفعيل'} ${q(d.name)}`);
     if ((x.parentId || '') !== (d.parentId || '')) parts.push(`${q(d.name)} تحت ${q(d.parentId ? name(a, d.parentId) : 'لا شيء')}`);
-    if ((x.headUserId || '') !== (d.headUserId || '')) parts.push(`رئيس ${q(d.name)} تغيّر`);
+    if ((x.headUserId || '') !== (d.headUserId || '')) parts.push(`رئيس ${q(d.name)} تغيّر · ${x.headUserId || 'غير محدد'} ← ${d.headUserId || 'غير محدد'}`);
+    if (!same(x.actingHead, d.actingHead)) {
+      const describe = (dept: Department) => dept.actingHead ? dept.actingHead.userId + ' حتى ' + dept.actingHead.until : 'بلا بديل';
+      parts.push('بديل ' + q(d.name) + ' · ' + describe(x) + ' ← ' + describe(d));
+    }
     if (!same(x.stationIds || [], d.stationIds || [])) parts.push(`محطات ${q(d.name)} تغيّرت`);
   }
   return parts.length ? `تعديل الأقسام الإدارية: ${parts.join('؛ ')}` : null;

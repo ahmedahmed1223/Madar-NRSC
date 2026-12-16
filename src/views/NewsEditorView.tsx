@@ -175,7 +175,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [summary, setSummary] = useState('');
   const [content, setContent] = useState('');
   const [digitalDraft, setDigitalDraft] = useState(() => digitalCopyOf(newsItem?.digitalPackage));
-  const categoryOptions = useMemo(() => categoryTree(categories), [categories]);
+  const categoryOptions = useMemo(() => categoryTree(categories).filter(({ category }) => !category.mergedIntoId || category.id === newsItem?.categoryId), [categories, newsItem?.categoryId]);
   const [categoryId, setCategoryId] = useState('');
   const [editorialFlagId, setEditorialFlagId] = useState('');
   const [sourceId, setSourceId] = useState('');
@@ -506,7 +506,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         summary: '',
         content: '',
         digitalDraft: digitalCopyOf(),
-        categoryId: categories[0]?.id || '',
+        categoryId: categories.find(row => !row.mergedIntoId)?.id || '',
         editorialFlagId: '',
         sourceId: sources[0]?.id || '',
         priority: defaults.defaultNewsPriority,

@@ -26,6 +26,12 @@ export function filterNewsList({
   items, tab, categories, categoryIds, selectedSource, selectedPriority,
   onlyMine, currentUserId, authorId, fromDate, toDate, searchQuery, isBreakingLive,
 }: NewsListQuery): NewsItem[] {
+  const aliases = new Map<string, string[]>();
+  for (const row of categories) {
+    const id = row.mergedIntoId || row.id;
+    if (!aliases.has(id)) aliases.set(id, []);
+    aliases.get(id)!.push(row.nameAr);
+  }
   return items.filter((item) => {
     if (tab === 'BREAKING') {
       if (!isBreakingLive(item)) return false;
@@ -38,7 +44,8 @@ export function filterNewsList({
     const day = item.updatedAt ? toLocalInputValue(item.updatedAt).slice(0, 10) : '';
     if (fromDate && (!day || day < fromDate)) return false;
     if (toDate && (!day || day > toDate)) return false;
-    if (searchQuery.trim() && !matchesQuery(searchQuery, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [])) return false;
+    if (searchQuery.trim() && !matchesQuery(searchQuery, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [],
+      aliases.get(resolveCategoryId(categories, item.categoryId || item.categoryName || '')) || [])) return false;
     return true;
   });
 }

@@ -89,10 +89,12 @@ export function HandoverNewsReview({ row, disabled, onAccept, onNavigate }: {
   const eligible = news.filter(ref => ref.state.canAccept);
   const waiting = news.filter(ref => ref.offerNews && !ref.state.atPublication.acceptance);
   const due = waiting.filter(ref => ref.dueAt && Date.parse(ref.dueAt) <= Date.now() + 30 * 60000);
+  const alternatives = row.recipients.filter(recipient => recipient.userId !== row.d.authorId);
   const chosen = selected.filter(item => eligible.some(ref => ref.id === item.id && item.version === ref.state.current.version));
   return <section aria-label="أخبار تسليم الوردية" className="space-y-2 text-sm">
     <h3 className="font-bold">أخبار الوردية ({news.length})</h3>
     {!!waiting.length && <p className="font-semibold text-amber-800">بانتظار قبول التحرير {waiting.length} · مستحقة خلال نصف ساعة أو متأخرة {due.length}. تبقى المسؤولية للمحرر الحالي حتى القبول.</p>}
+    {!!waiting.length && <p>للتنسيق مع بديل من الوردية المستلمة · {alternatives.map(recipient => recipient.userName).join('، ') || 'لا يظهر مستلم في نطاقك'}. قبول الخبر متاح للمخوّلين فقط.</p>}
     {news.some(ref => ref.offerNews) && <p>تأكيد استلام الوردية لا ينقل مسؤولية التحرير. يستطيع المحرر المخوّل اختيار أخباره خلال ورديته.</p>}
     {eligible.length > 0 && <div className="flex flex-wrap items-center gap-2">
       <button type="button" disabled={disabled} className={action} onClick={() =>

@@ -854,9 +854,9 @@ const categoryPolicy: Policy = (input) => {
   if (denial) return denial;
   const { before, after, kind, list } = input;
   if (kind === 'delete' || isSoftDelete(before, after)) {
-    return list?.('categories').some(category => !category.deletedAt && category.parentId === before?.id) ? CATEGORY_HAS_CHILDREN : null;
+    return list?.('categories').some(category => !category.deletedAt && (category.parentId === before?.id || category.mergedIntoId === before?.id)) ? CATEGORY_HAS_CHILDREN : null;
   }
-  if (after?.deletedAt || after?.parentId == null) return null;
+  if (after?.deletedAt || after?.parentId == null && after?.mergedIntoId == null) return null;
   return categoryParentError(after, (list?.('categories') || []).filter(category => !category.deletedAt));
 };
 

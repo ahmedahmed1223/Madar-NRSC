@@ -1,3 +1,4 @@
+import { feedActivity } from '../shared/settingsImpact';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { isHandledBy, MONITOR_MEDIA } from '../shared/wires';
 import { addManualObservation, addWireToCard, deleteManualObservation, sendWireToColleague, toggleWireHandled } from '../services/newsReview';
@@ -871,4 +872,3 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
     </div>
   );
 };
-import { feedActivity } from '../shared/settingsImpact';

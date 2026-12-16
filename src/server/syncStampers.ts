@@ -257,9 +257,11 @@ export function stampRequest(before: any, after: any, auth: AuthContext, departm
   };
   next.reviewAccepted = after.status === 'DONE' ? after.reviewAccepted === true : false;
   next.reviewedAt = before.reviewedAt; next.reviewedById = before.reviewedById;
+  const priorRounds = next.history.reduce((max: number, record: { reviewRound?: number }) => Math.max(max, record.reviewRound || 0), before.status === 'DONE' ? 1 : 0);
   if (next.reviewAccepted && !before.reviewAccepted) {
     next.reviewedAt = now; next.reviewedById = auth.user.id;
-    next.history = [...next.history, { status: after.status, ...by, note: after.reviewNote?.trim() || 'قُبل التسليم' }];
+    next.history = [...next.history, { status: after.status, ...by, note: after.reviewNote?.trim() || 'قُبل التسليم',
+      reviewRound: Math.max(1, priorRounds), mediaId: before.resultMediaId }];
   }
   if (after.status !== 'DONE') { next.reviewedAt = undefined; next.reviewedById = undefined; }
   if (!supportTrack(after.type) && after.addressedToId !== before.addressedToId) {
@@ -280,10 +282,9 @@ export function stampRequest(before: any, after: any, auth: AuthContext, departm
   if (after.status !== before.status) {
     const delivered = after.status === 'DONE';
     const returned = before.status === 'DONE' && after.status === 'ACCEPTED';
-    const rounds = next.history.filter((record: { status: string; reviewRound?: number }) => record.status === 'DONE' && record.reviewRound).length;
     const cue = returned && typeof after.reviewNote === 'string' && /^\[(\d{1,6})\]/.exec(after.reviewNote);
     next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : before.status === 'DONE' ? after.reviewNote : undefined,
-      ...((delivered || returned) && { reviewRound: delivered ? rounds + 1 : Math.max(1, rounds), mediaId: delivered ? after.resultMediaId : before.resultMediaId }),
+      ...((delivered || returned) && { reviewRound: delivered ? priorRounds + 1 : priorRounds, mediaId: delivered ? after.resultMediaId : before.resultMediaId }),
       ...(cue && { atSeconds: Number(cue[1]) }) }];
     if (after.status === 'ACCEPTED' && before.status === 'OPEN') {
       next.assigneeId = auth.user.id;

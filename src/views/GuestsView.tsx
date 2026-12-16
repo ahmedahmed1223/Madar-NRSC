@@ -312,8 +312,8 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
 
       {/* Guests Grid */}
       <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-700">
-        <label className="grid gap-1">لغة الضيف<input className="min-h-11 rounded-lg border px-2" value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
-        <label className="grid gap-1">متاح بتوقيت المحطة ({zone})<input className="min-h-11 rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({zone})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
         {requiredAt && <span className="self-center">يشمل من سُجّلت أوقات توفّرهم فقط.</span>}
       </div>
       {canManage && <div role="group" aria-label="تحديد الضيوف للتصدير" className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
@@ -729,17 +729,17 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             />
           </div>
 
-          <fieldset className="grid gap-3 text-xs font-bold text-slate-700 sm:grid-cols-2">
+          <fieldset className="min-w-0 grid gap-3 text-xs font-bold text-slate-700 sm:grid-cols-2">
             <legend className="mb-2">التوفّر اليومي بتوقيت الضيف</legend>
-            <label className="grid gap-1">اللغات (افصل بفاصلة)<input className="min-h-11 rounded-lg border px-2" value={languages} onChange={e => setLanguages(e.target.value)} /></label>
+            <label className="grid gap-1">اللغات (افصل بفاصلة)<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languages} onChange={e => setLanguages(e.target.value)} /></label>
             <label className="grid gap-1">المنطقة الزمنية
               <select className="min-h-11 min-w-0 rounded-lg border px-2" value={timeZone} required={!!availableFrom || !!availableUntil} onChange={e => setTimeZone(e.target.value)}>
                 <option value="">غير محددة</option>
                 {[...new Set(['UTC', zone, timeZone, 'Asia/Hebron', 'Asia/Gaza', ...(Intl.supportedValuesOf?.('timeZone') || [])])].filter(Boolean).map(tz => <option key={tz} value={tz}>{tz}</option>)}
               </select>
             </label>
-            <label className="grid gap-1">متاح من<input className="min-h-11 rounded-lg border px-2" type="time" value={availableFrom} required={!!availableUntil} onChange={e => setAvailableFrom(e.target.value)} /></label>
-            <label className="grid gap-1">متاح إلى<input className="min-h-11 rounded-lg border px-2" type="time" value={availableUntil} required={!!availableFrom} onChange={e => setAvailableUntil(e.target.value)} /></label>
+            <label className="grid min-w-0 max-w-full gap-1">متاح من<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableFrom} required={!!availableUntil} onChange={e => setAvailableFrom(e.target.value)} /></label>
+            <label className="grid min-w-0 max-w-full gap-1">متاح إلى<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableUntil} required={!!availableFrom} onChange={e => setAvailableUntil(e.target.value)} /></label>
           </fieldset>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button

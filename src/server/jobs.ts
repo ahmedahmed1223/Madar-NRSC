@@ -6,6 +6,8 @@ export interface JobRun {
   name: string;
   everyMinutes?: number;
   lastRunAt?: string;
+  lastSuccessAt?: string;
+  registeredAt?: string;
   ok?: boolean;
   error?: string;
 }
@@ -14,12 +16,13 @@ const runs = new Map<string, JobRun>();
 
 /** Announces a job before its first run, so the overview lists it as "not run yet". */
 export function registerJob(name: string, everyMinutes?: number) {
-  if (!runs.has(name)) runs.set(name, { name, everyMinutes });
+  if (!runs.has(name)) runs.set(name, { name, everyMinutes, registeredAt: new Date().toISOString() });
 }
 
 /** Records the outcome of one run. */
 export function recordJob(name: string, error?: unknown) {
-  runs.set(name, { ...runs.get(name), name, lastRunAt: new Date().toISOString(), ok: !error, error: error ? 'فشل آخر تشغيل؛ التفاصيل في سجل الخادم' : undefined });
+  const lastRunAt = new Date().toISOString();
+  runs.set(name, { ...runs.get(name), name, lastRunAt, ...(!error && { lastSuccessAt: lastRunAt }), ok: !error, error: error ? 'فشل آخر تشغيل؛ التفاصيل في سجل الخادم' : undefined });
 }
 
 /** Runs a job and records how it went; the error is passed on to the caller's own handling. */

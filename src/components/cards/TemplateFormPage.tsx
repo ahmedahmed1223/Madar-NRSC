@@ -18,6 +18,7 @@ import { newId } from '../../shared/ids';
 import { cardKindOptions, COMPLEXITIES, MAX_CARD_STEPS, MAX_CHECKLIST, stepTypeName, stepTypesOf, type CardKind } from '../../shared/productionCards';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { RULE_KINDS, type AssigneeRule, type TemplateStep, type WorkflowTemplate } from '../../shared/workflowTemplates';
+import { workflowTrial, type TrialEvent } from '../../shared/workflowTrial';
 import { DEPARTMENTS } from '../../shared/departments';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { stationsOf } from '../../shared/stations';
@@ -67,7 +68,8 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
   const [description, setDescription] = useState('');
   const [urgent, setUrgent] = useState(false);
   const [steps, setSteps] = useState<TemplateStep[]>([]);
-  const [trial, setTrial] = useState<string[]>([]);
+  const [trial, setTrial] = useState<(TrialEvent & { label: string })[]>([]);
+  const simulation = workflowTrial(steps, trial);
   useEffect(() => setTrial([]), [steps, isOpen]);
   const [graphError, setGraphError] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -274,13 +276,14 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
               <strong>{index + 1}. {label}</strong>
               <span>{!original ? 'خطوة جديدة' : JSON.stringify(original) !== JSON.stringify(step) ? 'تعديل · ' + (original.title || stepTypeName(stepTypes, original.type)) :
                 template?.steps.indexOf(original) !== index ? 'تغيّر الترتيب' : 'دون تغيير'}</span>
-              {['نجاح', 'رفض', 'إعادة للعمل'].map(action => <button key={action} type="button" className="min-h-11 rounded-lg border px-2"
-                onClick={() => setTrial(history => [...history, label + ' · ' + action])}>{action}</button>)}
+              <b>{simulation.ready(step.id) ? simulation.outcomes.get(step.id) || 'جاهزة' : 'تنتظر الخطوات السابقة'}</b>
+              {(['نجاح', 'تسليم جزئي', 'رفض', 'إعادة للعمل'] as const).map(action => <button key={action} type="button" className="min-h-11 rounded-lg border px-2 disabled:opacity-50"
+                disabled={!simulation.ready(step.id)} onClick={() => setTrial(history => [...history, { stepId: step.id, action, label }])}>{action}</button>)}
             </li>;
           })}</ol>
           {template?.steps.filter(previous => !steps.some(step => step.id === previous.id)).map(step =>
             <p key={step.id}>محذوفة من المسودة · {step.title || stepTypeName(stepTypes, step.type)}</p>)}
-          {!!trial.length && <><ol className="list-inside list-decimal">{trial.map((event, i) => <li key={i}>{event}</li>)}</ol>
+          {!!trial.length && <><ol className="list-inside list-decimal">{trial.map((event, i) => <li key={i}>{event.label} · {event.action}</li>)}</ol>
             <button type="button" className="min-h-11 font-bold" onClick={() => setTrial([])}>إعادة المحاكاة</button></>}
         </details>
         <WorkflowFlowchart

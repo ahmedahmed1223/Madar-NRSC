@@ -53,7 +53,7 @@ import { followRouter } from './followRules';
 import { guestTransferRouter } from './guestTransfer';
 import { taskReportThresholdsRouter } from './taskReportThresholds';
 import { APP_VERSION } from '../shared/releaseVersion';
-import { correctionTarget, NewsCorrectionError } from './newsCorrections';
+import { correctionRecords, correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
 import { shiftHandoverTransferRouter } from './shiftHandoverTransfer';
 import { newsDraftUndoRouter } from './newsDraftUndo';
@@ -436,7 +436,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       const { row } = correctionTarget(db, req.auth!, req.params.id);
       if (!moduleAllowed(req.auth!, 'news', row.d.stationId)) throw new HttpError(403, MODULE_UNAVAILABLE);
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, data: { newsVersion: row.v, newsTitle: row.d.title || '', newsText: row.d.content || '', records: db.listCollection('newsCorrections').map(r => r.d).filter(r => r.newsId === row.id), historyVersions: db.listHistory('news', row.id).map(h => h.version) } });
+      res.json({ success: true, data: { newsVersion: row.v, newsTitle: row.d.title || '', newsText: row.d.content || '', ...correctionRecords(db, req.auth!, row.id), historyVersions: db.listHistory('news', row.id).map(h => h.version) } });
     } catch (error) { if (error instanceof NewsCorrectionError) throw new HttpError(error.status, error.message); throw error; }
   });
   app.post('/api/v1/news/:id/corrections', requireAuth, requireModule('news'), async (req: ApiRequest, res) => {

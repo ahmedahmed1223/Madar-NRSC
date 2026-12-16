@@ -4,8 +4,13 @@ import { allowsModule, FEATURE_PARENTS, moduleSubject, moduleRestrictions, MODUL
 import { evaluatePermission, findUserRole, type RoleDefinition } from '../../shared/rbac';
 import { ASSIGNABLE_SCREENS, canOpenScreen, screenLabel } from '../../shared/screens';
 import type { Department } from '../../shared/departments';
+import { moduleAllowsNewWork, type ModuleId } from '../../shared/moduleAccess';
+import { isStepOpen, type ProductionCard } from '../../shared/productionCards';
 
-export function ModuleAccessPreview({ policy, users, roles, departments }: {
+export function ModuleAccessPreview({ policy, users, roles, departments, baseline, changed, openCards }: {
+  baseline?: ModuleAccessSettings;
+  changed: ModuleId[];
+  openCards: ProductionCard[];
   policy: ModuleAccessSettings;
   users: User[];
   roles: RoleDefinition[];
@@ -14,8 +19,38 @@ export function ModuleAccessPreview({ policy, users, roles, departments }: {
   const [userId, setUserId] = useState('');
   const user = users.find(person => person.id === userId);
   const role = user && findUserRole(user, roles);
+  function compare(id: ModuleId, role: RoleDefinition) {
+    const members = users.filter(person => findUserRole(person, roles)?.id === role.id);
+    const eligible = members.filter(person => FEATURE_PARENTS[id] || ASSIGNABLE_SCREENS.some(nav =>
+      moduleForScreen(nav) === id && canOpenScreen(nav, role, code => evaluatePermission(person, code, roles, departments), person.role === 'SUPER_ADMIN')));
+    const included = (rules: ModuleAccessSettings | undefined) =>
+      eligible.filter(person => allowsModule(rules, id, moduleSubject(person, role.id, departments)));
+    const before = included(baseline);
+    const after = included(policy);
+    const finishing = after.filter(person => !moduleAllowsNewWork(policy, id, moduleSubject(person, role.id, departments)));
+    const interrupted = id === 'assignments' ? openCards.filter(card => before.some(person => {
+      if (card.ownerId !== person.id && !card.steps.some(step => isStepOpen(step) &&
+        (step.assigneeId === person.id || step.reviewerId === person.id))) return false;
+      const subject = moduleSubject(person, role.id, departments);
+      return allowsModule(baseline, id, subject, undefined, card.ownerStationId) &&
+        !allowsModule(policy, id, subject, undefined, card.ownerStationId);
+    })).length : 0;
+    return members.length > 0 && <tr className="border-b" key={role.id + id}>
+      <th className="p-2 text-start">{role.nameAr} · {MODULE_LABELS[id]}</th>
+      <td>{before.length}</td><td>{after.length}</td><td>{finishing.length}</td>
+      <td>{id === 'assignments' ? interrupted : '—'}</td>
+    </tr>;
+  }
 
-  return (
+  return <>
+    {!!changed.length && <details className="rounded-lg border p-3">
+      <summary className="min-h-11 cursor-pointer text-sm font-bold">مقارنة وصول الأدوار قبل الحفظ</summary>
+      <p className="text-xs">عدد الحسابات النشطة ذات الوصول. للمزايا الفرعية يظهر نطاق الإتاحة فقط. اختر إنهاء القائم أو أعد إسناد التكليفات المتأثرة قبل الحجب.</p>
+      <div className="overflow-auto"><table className="w-full text-sm">
+        <thead><tr><th>الدور والوحدة</th><th>قبل</th><th>بعد</th><th>إنهاء القائم فقط</th><th>تكليفات قد تتوقف</th></tr></thead>
+        <tbody>{changed.map(id => roles.map(role => compare(id, role)))}</tbody>
+      </table></div>
+    </details>}
     <details className="rounded-lg border border-slate-200 px-3">
       <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-slate-800">معاينة وصول موظف</summary>
       <div className="space-y-3 pb-3">
@@ -46,5 +81,5 @@ export function ModuleAccessPreview({ policy, users, roles, departments }: {
         </div>}
       </div>
     </details>
-  );
+  </>;
 }

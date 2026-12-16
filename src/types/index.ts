@@ -84,6 +84,8 @@ export type NewsStatus =
 
 export interface Category {
   id: string;
+  /** Reversible alias. Historical records keep their original source ID and name. */
+  mergedIntoId?: string | null;
   nameAr: string;
   parentId?: string | null;
   nameEn?: string;

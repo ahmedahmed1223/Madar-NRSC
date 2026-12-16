@@ -516,7 +516,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     </div>}
   </div>;
 
-  const pinScope = JSON.stringify([memoryScope, remote?.provider, remote?.model, model, capabilities.history]);
+  const pinScope = JSON.stringify([databaseId, userId, memoryScope, contextKey, remote && routeKey(remote), capabilities.history]);
   const [pin, setPin] = useState({ scope: '', text: '' });
   const pinned = pin.scope === pinScope ? pin.text : '';
   const setPinned = (text: string) => setPin({ scope: pinScope, text });

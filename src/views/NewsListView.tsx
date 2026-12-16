@@ -129,7 +129,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   // Categories are filtered by id; a name saved by an earlier version is mapped to its id.
   const [categorySelection, setSelectedCategory] = useState(() => textValue('selectedCategory', 'ALL'));
   const selectedCategory = resolveCategoryId(categories, categorySelection);
-  const categoryOptions = useMemo(() => categoryTree(categories), [categories]);
+  const categoryOptions = useMemo(() => categoryTree(categories).filter(({ category }) => !category.mergedIntoId), [categories]);
   const categoryIds = useMemo(
     () => selectedCategory === 'ALL' ? null : categoryBranchIds(categories, selectedCategory),
     [categories, selectedCategory],

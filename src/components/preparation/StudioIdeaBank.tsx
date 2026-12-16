@@ -1,3 +1,4 @@
+import { relatedIdea } from '../../shared/editorialIdeaBank';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Clock3, Edit2, Plus, RefreshCw, Search, UserRound, Users, X } from 'lucide-react';
 import { Badge } from '../common/Badge';
@@ -355,4 +356,3 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
     </section>
   );
 }
-import { relatedIdea } from '../../shared/editorialIdeaBank';

@@ -60,9 +60,9 @@ function opened(address: string) {
   } catch { /* Invalid or unavailable local state. */ }
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && window.location?.href) {
   opened(window.location.href);
-  navigator.serviceWorker?.addEventListener('message', event => {
+  navigator.serviceWorker?.addEventListener?.('message', event => {
     if (event.data?.type === 'open-link') opened(event.data.url);
   });
 }

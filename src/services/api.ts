@@ -117,6 +117,8 @@ const productionApi = createProductionApi(domainDeps);
 const tasksApi = createTasksApi(domainDeps);
 const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: matches => ApiService.markNotificationsReadFor(matches) });
 
+const CLIENT_BACKUP_EXCLUDED = new Set(['USERS', 'SETTINGS', 'NOTIFICATIONS', 'AUDIT_LOGS', 'ACTIVITY_LOGS']);
+
 export class ApiService {
   static getEpisodeSummaries(signal?: AbortSignal): Promise<EpisodeSummaries> {
     return productionApi.getEpisodeSummaries(signal);
@@ -1135,7 +1137,7 @@ export class ApiService {
       data: {},
     };
     Object.entries(STORAGE_KEYS).forEach(([keyName, storageKey]) => {
-      backupData.data[keyName] = getStored<any>(storageKey, null);
+      if (!CLIENT_BACKUP_EXCLUDED.has(keyName)) backupData.data[keyName] = getStored<any>(storageKey, null);
     });
     return JSON.stringify(backupData, null, 2);
   }
@@ -1159,7 +1161,6 @@ export class ApiService {
     if (!parsed?.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
       throw new Error('الملف غير صالح أو لا يحتوي على بنية بيانات صحيحة');
     }
-    const NEVER_IMPORT = new Set(['USERS', 'SETTINGS', 'NOTIFICATIONS', 'AUDIT_LOGS', 'ACTIVITY_LOGS']);
     let added = 0;
     let skipped = 0;
     const conflicts: string[] = [];
@@ -1168,7 +1169,7 @@ export class ApiService {
       const incoming = parsed.data[keyName];
       if (!Array.isArray(incoming)) return;
       groups.push(keyName + ' (' + incoming.length + ')');
-      if (NEVER_IMPORT.has(keyName)) {
+      if (CLIENT_BACKUP_EXCLUDED.has(keyName)) {
         skipped += incoming.length;
         return;
       }

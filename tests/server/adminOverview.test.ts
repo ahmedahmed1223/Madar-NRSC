@@ -3,7 +3,7 @@ import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
 import { jobRuns, recordJob, registerJob, resetJobRuns, trackJob } from '../../src/server/jobs';
 import { adminOverview } from '../../src/server/adminOverview';
-import { bytesLabel } from '../../src/shared/adminOverview';
+import { bytesLabel, supportSummary } from '../../src/shared/adminOverview';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 const H = { 'X-NRCS-Client': 'web' };
@@ -90,7 +90,7 @@ describe('background jobs', () => {
   it('remember their last run without leaking error details', async () => {
     resetJobRuns();
     registerJob('جلب المصادر', 5);
-    expect(jobRuns()).toEqual([{ name: 'جلب المصادر', everyMinutes: 5 }]);
+    expect(jobRuns()).toMatchObject([{ name: 'جلب المصادر', everyMinutes: 5 }]);
     await trackJob('جلب المصادر', () => 1);
     expect(jobRuns()[0]).toMatchObject({ ok: true, everyMinutes: 5 });
     await expect(trackJob('جلب المصادر', () => Promise.reject(new Error('password=secret')))).rejects.toThrow();
@@ -99,6 +99,26 @@ describe('background jobs', () => {
     recordJob('النسخ الاحتياطي');
     expect(adminOverview(server.db, server.config).alerts.some((a) => a.text.includes('جلب المصادر'))).toBe(true);
     resetJobRuns();
+  });
+
+  it('reports a single overdue backup independently of an active broadcast and redacts the support summary', () => {
+    resetJobRuns();
+    registerJob('النسخ الاحتياطي', 1);
+    recordJob('النسخ الاحتياطي');
+    server.db.writeRow('onAir', 'test-air', { id: 'test-air', status: 'LIVE' }, 0, null);
+    try {
+      const late = adminOverview(server.db, server.config, Date.now() + 121000);
+      expect(late.alerts.filter(alert => alert.owner === 'مسؤول الخادم')).toHaveLength(1);
+      expect(late.alerts.find(alert => alert.owner === 'مسؤول الخادم')?.lastSuccessAt).toBeTruthy();
+      expect(supportSummary(late)).not.toMatch(/userId|usr-|agent|sessions/);
+      recordJob('النسخ الاحتياطي');
+      const now = adminOverview(server.db, server.config);
+      expect(now.alerts.some(alert => alert.owner === 'مسؤول الخادم')).toBe(false);
+      expect(now.alerts.some(alert => alert.owner === 'مسؤول البث')).toBe(true);
+    } finally {
+      server.db.deleteRow('onAir', 'test-air', null);
+      resetJobRuns();
+    }
   });
 
   it('formats sizes', () => {

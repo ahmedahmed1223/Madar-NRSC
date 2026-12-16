@@ -254,7 +254,7 @@ export function ModuleAccessSettings() {
           {checkCards && <p>يوجد {openCards.length} تكليف مفتوح ظاهر لحسابك. راجع الإسناد أو اختر إنهاء القائم قبل إغلاق الوصول.</p>}
           {!!modifiedIds.length && <p>{modifiedIds.map(id => MODULE_LABELS[id]).join('، ')}</p>}
         </div>}
-        <ModuleAccessPreview policy={policy} users={users} roles={roleDefinitions} departments={departments} />
+        <ModuleAccessPreview baseline={current} changed={modifiedIds} policy={policy} users={users} roles={roleDefinitions} departments={departments} openCards={openCards} />
         {!!history.length && <details className="rounded-lg border border-slate-200 px-3">
           <summary className="min-h-11 cursor-pointer content-center text-sm font-bold">استعادة إعداد سابق</summary>
           <ul className="divide-y divide-slate-200 pb-2">

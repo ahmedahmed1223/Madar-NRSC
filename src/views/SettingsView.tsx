@@ -251,6 +251,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [appearance, setAppearance] = useState(themePreference());
   const [lessMotion, setLessMotion] = useState(reducedMotion());
   const [textSize, setTextSize] = useState<TextScale>(textScale());
+  const [profile, setProfile] = useState<'reading' | 'desk' | 'default'>('reading');
+  const profileScale = profile === 'reading' ? 'larger' : profile === 'desk' ? 'compact' : 'normal';
   const [runtime, setRuntime] = useState<Record<string, any> | null>(null);
   const [runtimeError, setRuntimeError] = useState('');
   const [runtimeRevision, setRuntimeRevision] = useState(0);
@@ -377,6 +379,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [newsList]);
 
   const categoryEntries = useMemo(() => categoryTree(categories), [categories]);
+  const [mergeTargets, setMergeTargets] = useState<Record<string, string>>({});
+  const reviewMerge = async (source: Category) => {
+    if (savingCategory) return;
+    const undo = Boolean(source.mergedIntoId);
+    const target = categories.find(row => row.id === (source.mergedIntoId || mergeTargets[source.id]));
+    if (!target) return;
+    const affected = categories.filter(row => row.id === source.id || row.id === target.id || row.mergedIntoId === target.id);
+    const materials = (newsList || []).filter(item => affected.some(row =>
+      item.categoryId ? item.categoryId === row.id : item.categoryName === row.nameAr));
+    if (!await confirmDialog({ title: undo ? 'التراجع عن دمج التصنيف' : 'مراجعة دمج التصنيف',
+      message: `«${source.nameAr}» و«${target.nameAr}» · ${materials.length} مادة محمّلة. ${undo ? 'يعود كل تصنيف إلى قائمته المستقلة.' : 'تجتمع المواد تحت التصنيف الثاني ويبقى الاسم الأول متاحًا للبحث.'} تبقى الروابط الأصلية محفوظة.`,
+      confirmLabel: undo ? 'فصل التصنيفين' : 'دمج التصنيفين' })) return;
+    setSavingCategory(true);
+    try {
+      await saveCategory({ ...source, mergedIntoId: undo ? null : target.id });
+    } finally { setSavingCategory(false); }
+  };
   const editingBranch = useMemo(
     () => editingCategory ? categoryBranchIds(categories, editingCategory.id) : null,
     [categories, editingCategory],
@@ -452,7 +471,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setBackupMsg({ text: 'تم تصدير وحفظ النسخة الاحتياطية بنجاح.', type: 'success' });
+      setBackupMsg({ text: 'صُدّرت بيانات العمل المتاحة لهذا المتصفح فقط · ' + JSON.parse(json).exportedAt, type: 'success' });
     } catch {
       setBackupMsg({ text: 'تعذر تصدير النسخة الاحتياطية.', type: 'error' });
     }
@@ -467,8 +486,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     reader.onload = async (event) => {
       const content = event.target?.result as string;
       if (content) {
-        if (!(await confirmDialog('سيتم إضافة السجلات غير الموجودة فقط من الملف، دون تعديل أي بيانات أو حسابات حالية. متابعة؟'))) return;
         try {
+          const preview = apiService.previewClientBackup(content);
+          const message = [
+            'مقارنة ببيانات هذا المتصفح فقط · تاريخ التصدير ' + preview.exportedAt,
+            preview.groups.join('، ') || 'لا توجد مجموعات متاحة',
+            `إضافة ${preview.added} · تجاوز ${preview.skipped} منها ${preview.conflicts.length} متعارضة`,
+            preview.conflicts.slice(0, 8).join('، ') + (preview.conflicts.length > 8 ? ' …' : ''),
+            'لا تُستبدل السجلات الحالية أو الحسابات أو إعدادات النظام.',
+          ].filter(Boolean).join('\n');
+          if (!(await confirmDialog({ title: 'مقارنة ملف التصدير', message, confirmLabel: 'إضافة السجلات الجديدة فقط', cancelLabel: 'إلغاء' }))) return;
+          if (JSON.stringify(apiService.previewClientBackup(content)) !== JSON.stringify(preview)) {
+            throw new Error('تغيّرت البيانات أثناء المقارنة. افتح الملف مجددًا للمراجعة.');
+          }
           const { added, skipped } = apiService.restoreClientBackup(content);
           setBackupMsg({
             text: `أُرسلت ${added} سجلاً جديداً للخادم، وتُخطي ${skipped} (موجود مسبقاً أو غير قابل للاستيراد). أي سجل يرفضه الخادم يظهر في تنبيه منفصل.`,
@@ -803,6 +833,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div><label htmlFor="settings-text-scale" className="block text-sm font-bold text-slate-700 mb-1">حجم الخط</label><select id="settings-text-scale" aria-describedby="settings-text-scale-hint" value={textSize} onChange={e => { const value = e.target.value as TextScale; setTextSize(value); setTextScale(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}>{TEXT_SCALES.map(option => <option key={option.id} value={option.id}>{option.name}: {option.hint}</option>)}</select><p id="settings-text-scale-hint" className="text-xs text-slate-600 mt-1">يكبّر النص والأزرار والمسافات معاً.</p></div>
         </div>
         <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700"><input type="checkbox" checked={lessMotion} onChange={e => { setLessMotion(e.target.checked); setReducedMotion(e.target.checked); }} />تقليل الحركة</label>
+        <details className="rounded-xl border border-slate-200 p-3">
+          <summary className="cursor-pointer py-2 font-bold">معاينة ملف القراءة على هذا الجهاز</summary>
+          <label>ملف التفضيلات
+            <select className="ms-2 min-h-11 max-w-full rounded-lg border px-2" value={profile} onChange={event => setProfile(event.target.value as typeof profile)}>
+              <option value="reading">قراءة موسّعة وحركة أقل</option>
+              <option value="desk">جدول مضغوط</option>
+              <option value="default">الحجم والحركة الافتراضيان</option>
+            </select>
+          </label>
+          <div className="my-3 min-w-0 space-y-2 break-words rounded-lg bg-slate-50 p-3" style={{ fontSize: profile === 'reading' ? '1.3125rem' : profile === 'desk' ? '.9375rem' : '1rem' }}>
+            <table className="w-full table-fixed text-start"><thead><tr><th>الخبر</th><th>الحالة</th></tr></thead>
+              <tbody><tr><td>موجز الصباح</td><td>قيد المراجعة</td></tr></tbody></table>
+            <label>معاينة المحرر<textarea className="block w-full rounded-lg border p-2" readOnly value="تبدأ النشرة في الثامنة صباحًا." /></label>
+          </div>
+          <button type="button" className="min-h-11 rounded-lg bg-blue-700 px-3 text-white" onClick={() => {
+            setTextScale(profileScale); setTextSize(profileScale);
+            setReducedMotion(profile === 'reading'); setLessMotion(profile === 'reading');
+          }}>تطبيق الملف على هذا الجهاز</button>
+        </details>
       </section>}
       {isClassic && systemShortcuts && (
         <div className="workspace-actions flex min-w-0 flex-wrap items-center gap-2">
@@ -1340,6 +1389,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           {countLabel(totalNews, { ...AR.news, zero: 'لا أخبار' })}
                         </span>
 
+                        {!categories.some(row => row.parentId === cat.id || row.mergedIntoId === cat.id) &&
+                          <details className="min-w-0 text-xs">
+                            <summary className="cursor-pointer py-2 text-blue-800">{cat.mergedIntoId ? 'مدمج مع ' + categories.find(row => row.id === cat.mergedIntoId)?.nameAr : 'دمج التصنيف'}</summary>
+                            {!cat.mergedIntoId && <select className="min-h-11 max-w-full rounded border" aria-label={'دمج ' + cat.nameAr + ' مع'} value={mergeTargets[cat.id] ?? ''}
+                              onChange={event => setMergeTargets({ ...mergeTargets, [cat.id]: event.target.value })}>
+                              <option value="">اختر التصنيف المستقبِل</option>
+                              {categoryEntries.filter(row => row.category.id !== cat.id && !row.category.mergedIntoId).map(row =>
+                                <option key={row.category.id} value={row.category.id}>{row.path}</option>)}
+                            </select>}
+                            <button type="button" className="min-h-11 px-2 font-bold text-blue-800 disabled:opacity-50"
+                              disabled={savingCategory || !cat.mergedIntoId && !mergeTargets[cat.id]} onClick={() => void reviewMerge(cat)}>
+                              {cat.mergedIntoId ? 'تراجع عن الدمج' : 'مراجعة الدمج'}
+                            </button>
+                          </details>}
                         {/* Action Buttons */}
                         <div className="flex items-center gap-1">
                           <button

@@ -1,3 +1,4 @@
+import { digitalTerms, type DigitalPublishingPackage } from '../../shared/digitalPublishing';
 import { useId, useMemo, useState } from 'react';
 import { Check, ClipboardCopy, Download, FileCheck, Save } from 'lucide-react';
 import { DIGITAL_FIELDS, digitalLength, hasDigitalCopy, type DigitalCopy } from '../../shared/digitalPublishing';
@@ -167,4 +168,3 @@ export function EditorialPublishingPanel(props: Props) {
     </div>
   </details>;
 }
-import { digitalTerms, type DigitalPublishingPackage } from '../../shared/digitalPublishing';

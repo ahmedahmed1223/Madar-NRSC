@@ -127,14 +127,14 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 	);
 	const now = Date.now();
 	const decisions = [
-		...filtered.map(entry => ({ entry, story: undefined, air: Infinity })),
+		...filtered.map(entry => ({ entry, story: undefined, air: Infinity, requestedAt: entry.requestedAt })),
 		...filteredStories.map(story => {
 			const show = bulletins.find(value => value.id === story.bulletinId);
 			const at = show && Date.parse(fromLocalInputValue(`${show.date}T${show.startTime}`, apiService.getSettings().defaultTimezone));
-			return { story, entry: undefined, air: at && at >= now ? at : Infinity };
+			return { story, entry: undefined, air: at && at >= now ? at : Infinity, requestedAt: story.updatedAt || story.createdAt };
 		}),
 	];
-	if (impact) decisions.sort((a, b) => a.air - b.air);
+	decisions.sort((a, b) => (impact ? a.air - b.air : 0) || (a.requestedAt || "9").localeCompare(b.requestedAt || "9"));
 	const news =
 		item?.kind === "news" ? data.news.find((n) => n.id === item.id) : undefined;
 	const approveDenied = news
@@ -274,7 +274,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 					<option value="bulletin">قصة نشرة</option>
 				</select>
 				<button type="button" className={button} aria-pressed={impact} onClick={() => setImpact(value => !value)}>
-					{impact ? 'العودة للترتيب المعتاد' : 'الأقرب إلى البث أولًا'}
+					{impact ? 'العودة إلى الطلب الأقدم أولًا' : 'الأقرب إلى البث أولًا'}
 				</button>
 			</div>
 			{feedback && (

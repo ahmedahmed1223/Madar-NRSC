@@ -125,6 +125,8 @@ export interface CloudStatus {
 }
 
 export interface StorageStatus {
+  lastCopies?: Record<string, { state: string; at: string }>;
+  lastBackupDelivery?: { status: string; at: string };
   primaryMedia?: PrimaryStorageTarget;
   primaryBackups?: PrimaryBackupsTarget;
   dropbox: CloudStatus & { accountMode?: DropboxAccountMode; folderNeedsSetup?: boolean };

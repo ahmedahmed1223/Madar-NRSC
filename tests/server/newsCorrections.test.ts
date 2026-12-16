@@ -7,6 +7,24 @@ import { SyncService } from '../../src/server/sync';
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeAll(async () => { server = await createTestServer(); });
 afterAll(() => server.close());
+it('ties separate decisions to the linked bulletin and episode without changing the aired copy', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const { db } = server;
+  const news = db.listCollection('news')[1];
+  const url = '/api/v1/news/' + news.id + '/corrections';
+  db.writeRow('episodes', 'next-episode', { id: 'next-episode', title: 'حلقة', rundown: [{ id: 'segment', newsId: news.id }], producerName: 'المنتج' }, 0, null);
+  db.writeRow('bulletins', 'ended-bulletin', { id: 'ended-bulletin', title: 'نشرة', status: 'ENDED', editorName: 'المحرر' }, 0, null);
+  db.writeRow('bulletinStories', 'ended-story', { id: 'ended-story', bulletinId: 'ended-bulletin', newsId: news.id, script: 'نص البث' }, 0, null);
+  const destinations = (await admin.get(url)).body.data.destinations;
+  const reviews = destinations.map((d: { key: string; version: string }) => ({ key: d.key, version: d.version, decision: d.key === 'story-ended-story' ? 'preserve' : 'review' }));
+  const input = { expectedVersion: news.v, reason: 'توضيح', summary: 'تصحيح الرقم', requestId: 'two-decisions', reviews };
+  const send = (data: object) => admin.post(url).set('X-NRCS-Client', 'web').send(data);
+  expect((await send({ ...input, reviews: [] })).status).toBe(409);
+  expect((await send(input)).status).toBe(200);
+  const saved = (await admin.get(url)).body.data.records.at(-1).reviews;
+  expect(saved).toEqual(expect.arrayContaining([expect.objectContaining({ decision: 'preserve', owner: 'المحرر' }), expect.objectContaining({ decision: 'review', owner: 'المنتج' })]));
+  expect(db.getRow('bulletinStories', 'ended-story')?.d.script).toBe('نص البث');
+});
 it('requires authentication, CSRF and editorial correction authority', async () => {
   const news = server.db.listCollection('news')[0];
   const url = `/api/v1/news/${news.id}/corrections`;

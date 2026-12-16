@@ -626,6 +626,8 @@ export function storageStatus(db: NewsroomDatabase, req: Request, includeSensiti
   const hb = bridgeHeartbeat(db);
   const q = db.copyQueueSummary();
   return {
+    lastCopies: includeSensitive ? db.lastStorageCopies() : undefined,
+    lastBackupDelivery: includeSensitive ? readMetaJson<{ status: string; at: string }>(db, 'backup_last_delivery') ?? undefined : undefined,
     primaryMedia: s.primaryMedia,
     primaryBackups: s.primaryBackups,
     dropbox: {

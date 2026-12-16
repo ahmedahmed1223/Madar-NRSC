@@ -262,9 +262,10 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
             {staff.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
           </select></label>
           {overdue > 0 && <label>سبب الإغلاق رغم التأخير<textarea className={field} maxLength={1000} value={closureReason} onChange={e => setClosureReason(e.target.value)} /></label>}
+          {overdue > 0 && (!closureReason.trim() || !(followUp || item.followUpId)) && <p role="status" className="text-amber-900">اختر مسؤول المتابعة واكتب سبب الإغلاق قبل التأكيد.</p>}
         </div>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} className={button} onClick={async () => {
+          <button type="button" disabled={busy || confirm === 'CLOSED' && overdue > 0 && (!closureReason.trim() || !(followUp || item.followUpId))} className={button} onClick={async () => {
             setBusy(true);
             setError('');
             try { await update({ state: confirm, ...(confirm === 'CLOSED' && {
@@ -273,7 +274,7 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
             catch (reason) { setError(errorText(reason)); }
             finally { setBusy(false); }
           }}>تأكيد</button>
-          <button type="button" disabled={busy} className={button} onClick={() => { setConfirm(undefined); setError(''); }}>إلغاء</button>
+          <button type="button" disabled={busy} className={button} onClick={() => { setConfirm(undefined); setClosureReason(''); setFollowUp(''); setError(''); }}>إلغاء</button>
         </div>
       </div>}
       {editing && hasOpenManagement && <div className="border-t border-slate-200 pt-4">

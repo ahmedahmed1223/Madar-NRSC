@@ -79,7 +79,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   function deleteCategory(id: string): void {
     const all = getCategories();
-    if (all.some((category) => category.parentId === id)) throw new Error(CATEGORY_HAS_CHILDREN);
+    if (all.some((category) => category.parentId === id || category.mergedIntoId === id)) throw new Error(CATEGORY_HAS_CHILDREN);
     const inUse = countReferences('categoryId', id);
     if (inUse > 0) throw new Error(`لا يمكن حذف القسم لأنه مرتبط بـ ${inUse} مادة إخبارية نشطة`);
     const target = all.find((c) => c.id === id);

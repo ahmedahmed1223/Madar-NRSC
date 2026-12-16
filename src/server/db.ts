@@ -2033,6 +2033,11 @@ export class NewsroomDatabase {
       .run(new Date().toISOString()).changes;
   }
 
+  lastStorageCopies(): Record<string, { state: string; at: string }> {
+    const rows = this.db.prepare('SELECT target, state, MAX(updated_at) AS at FROM upload_copies GROUP BY target, state ORDER BY at').all() as { target: string; state: string; at: string }[];
+    return Object.fromEntries(rows.map(({ target, state, at }) => [target, { state, at }]));
+  }
+
   copyQueueSummary(): { pending: number; failed: number; done: number; lastErrors: { uploadId: string; target: string; error: string; updatedAt: string }[] } {
     const counts = this.db.prepare(`SELECT state, COUNT(*) AS n FROM upload_copies GROUP BY state`).all() as { state: string; n: number }[];
     const n = (s: string) => counts.find((c) => c.state === s)?.n || 0;

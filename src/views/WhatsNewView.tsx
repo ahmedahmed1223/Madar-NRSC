@@ -25,7 +25,7 @@ function ReleaseNotesList({ items, saved, toggle, can }: { items: ReleaseItem[];
       {items.map((item, index) => (
         <li key={index} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
           <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[item.kind]}`}>{changeLabels[item.kind]}</span>
-          <span className="flex-1">{item.text}
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.text}
             {item.screen && can(item.screen) && <button type="button" className="no-print mx-2 text-xs underline" onClick={() => navigateTo.emit('/' + item.screen)}>فتح القسم</button>}
           </span>
           <button type="button" className="no-print grid size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100"
@@ -105,12 +105,12 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
       <div className={isClassic
         ? 'no-print flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-2.5'
         : 'no-print flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs'}>
-        <select aria-label="نطاق المستجدات" className="min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => setView(e.target.value as typeof view)}>
+        <select aria-label="نطاق المستجدات" className="max-w-full min-w-0 min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => setView(e.target.value as typeof view)}>
           <option value="all">سجل الإصدارات كاملًا</option>
           <option value="role">العام والمتاح لدوري</option>
           <option value="saved">المحفوظ على الجهاز ({saved.size})</option>
         </select>
-        <div className="relative flex-1 min-w-[12rem]">
+        <div className="relative flex-1 min-w-[min(12rem,100%)]">
           <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
             type="search"
