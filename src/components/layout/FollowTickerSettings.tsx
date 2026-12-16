@@ -18,6 +18,7 @@ const categories = [
   ['breaking', 'العواجل'],
   ['notices', 'التنويهات'],
   ['automations', 'تنبيهات الأتمتة'],
+  ['focus', 'المحددات النشطة'],
   ['sources', 'عناوين المصادر'],
 ] as const;
 
@@ -97,7 +98,7 @@ export function FollowTickerSettings({ value, sources, onSave, onClose, onManage
           </> : <p className="text-slate-600">لا توجد مصادر متاحة حاليًا.</p>}
         </fieldset>}
       </fieldset>
-      {draft.enabled && !draft.breaking && !draft.notices && !draft.automations && (!draft.sources || !enabledCount) &&
+        {draft.enabled && !draft.breaking && !draft.notices && !draft.automations && !draft.focus && (!draft.sources || !enabledCount) &&
         <p role="status" className="text-xs text-amber-800">لا يوجد محتوى محدّد للعرض. اختر نوعًا أو مصدرًا لإظهار العناوين.</p>}
       {(onManageNotices || onManageSources) && <div className="flex flex-wrap gap-x-2">
         {onManageNotices && <button type="button" className={link} onClick={onManageNotices}>إدارة التنويهات <ArrowUpLeft size={15} aria-hidden /></button>}

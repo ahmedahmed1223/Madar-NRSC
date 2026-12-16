@@ -6,6 +6,7 @@ import { notificationInboxPath } from './notificationInbox';
 export interface TickerPreferences {
   enabled: boolean;
   breaking: boolean;
+  focus: boolean;
   notices: boolean;
   automations: boolean;
   sources: boolean;
@@ -15,14 +16,14 @@ export interface TickerPreferences {
 }
 
 export const defaultTickerPreferences: TickerPreferences = {
-  enabled: true, breaking: true, notices: true, automations: true, sources: true,
+  enabled: true, breaking: true, focus: true, notices: true, automations: true, sources: true,
   limit: 5, seconds: 8, mutedSources: [],
 };
 
 export function parseTickerPreferences(raw: unknown): TickerPreferences {
   const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Partial<TickerPreferences> : {};
   const prefs = { ...defaultTickerPreferences, mutedSources: [] as string[] };
-  for (const key of ['enabled', 'breaking', 'notices', 'automations', 'sources'] as const) {
+  for (const key of ['enabled', 'breaking', 'focus', 'notices', 'automations', 'sources'] as const) {
     if (typeof value[key] === 'boolean') prefs[key] = value[key];
   }
   if (typeof value.limit === 'number' && [1, 3, 5, 10].includes(value.limit)) prefs.limit = value.limit;
@@ -35,7 +36,7 @@ export function parseTickerPreferences(raw: unknown): TickerPreferences {
 
 export type TickerEntry = {
   key: string;
-  kind: 'breaking' | 'notice' | 'automation' | 'source';
+  kind: 'breaking' | 'notice' | 'automation' | 'source' | 'focus';
   label: string;
   text: string;
   link: string;
@@ -53,7 +54,8 @@ const active = (row: ActiveRow, now: number) => !!row.id && !row.deletedAt && !r
   row.isActive !== false && (!row.expiresAt || Date.parse(row.expiresAt) > now);
 
 /** Only already-visible records enter the queue. Never use wire URLs, message bodies or announcement HTML here. */
-export function tickerItems({ items, wires, notices, userId, preferences, announcements, now = Date.now() }: {
+export function tickerItems({ items, wires, notices, userId, preferences, announcements, focuses, now = Date.now() }: {
+  focuses?: { id: string; title: string }[];
   items: { id: string; title: string; newsId?: string }[];
   wires: WireItem[];
   notices: AppNotification[];
@@ -106,6 +108,12 @@ export function tickerItems({ items, wires, notices, userId, preferences, announ
     } });
   }
   append(alerts.sort((a, b) => b.at - a.at).map(alert => alert.item));
+  if (preferences.focus && focuses) {
+    append(focuses.map(row => ({
+      key: 'focus:' + row.id, kind: 'focus', label: 'محدّد', text: row.title,
+      link: '/work-focus/' + encodeURIComponent(row.id),
+    })));
+  }
   if (!preferences.sources) return entries;
 
   const muted = new Set(preferences.mutedSources);

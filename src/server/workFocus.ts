@@ -105,7 +105,14 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
   const targetOf = (input: unknown) => ref.safeParse(input).data ?? fail(400, 'نوع السجل أو معرّفه غير صالح');
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
   router.get('/', (req, res) => {
-    const { scope, identified, categories } = request(req.auth!);
+    const { scope, identified, categories, acceptsLinks } = request(req.auth!);
+    if (req.query.view === 'ticker') {
+      const items = catalog().filter(item => scope.visible(item) && acceptsLinks(item))
+        .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') ||
+          b.updatedAt.localeCompare(a.updatedAt))
+        .map(({ id, title }) => ({ id, title }));
+      return res.json({ items });
+    }
     res.json({ items: catalog().filter(scope.visible).map(identified), canManage: scope.canManage,
       canManageCategories: scope.canManage, categories, stations: scope.stations, departments: scope.choices });
   });

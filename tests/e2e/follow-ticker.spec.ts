@@ -1,5 +1,34 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { signIn, stationDay } from './helpers';
+
+test('active focus opens its details and can be muted independently', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block', timezoneId: 'Asia/Riyadh' });
+  try {
+    const today = await stationDay(page);
+    const headers = { 'X-NRCS-Client': 'web' };
+    const result = await page.request.post('/api/v1/work-focus', { headers, data: {
+      title: 'متابعة مناوبة الميدان', stationIds: [], departmentIds: [], startsOn: today, endsOn: today, priority: 'URGENT', state: 'OPEN',
+    } });
+    expect(result.status()).toBe(201);
+    const { id, revision } = await result.json();
+    await page.reload();
+    const strip = page.getByRole('region', { name: 'شريط المتابعة' });
+    await strip.getByRole('button', { name: 'متابعة مناوبة الميدان' }).click();
+    await expect(page).toHaveURL('/work-focus/' + id);
+    await expect(page.getByRole('link', { name: 'إنشاء مهمة مرتبطة' })).toBeVisible();
+    await page.goto('/');
+    await strip.getByRole('button', { name: 'إعدادات شريط المتابعة' }).click();
+    const dialog = page.getByRole('dialog', { name: 'إعدادات شريط المتابعة' });
+    await dialog.getByLabel('المحددات النشطة').uncheck();
+    await dialog.getByRole('button', { name: 'حفظ التفضيلات' }).click();
+    await page.reload();
+    await page.getByRole('button', {name: /^الحساب /}).click();
+    await page.getByRole('button', {name:'إعدادات شريط المتابعة'}).click();
+    await expect(dialog.getByLabel('المحددات النشطة')).not.toBeChecked();
+    expect((await page.request.patch('/api/v1/work-focus/' + id, { headers, data: { revision, state: 'CLOSED' } })).ok()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
 
 test('broadcast lock preserves the internal ticker outside graphics and on-air screens', async ({ browser }) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {

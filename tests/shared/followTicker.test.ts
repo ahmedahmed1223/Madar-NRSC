@@ -20,9 +20,13 @@ const input = { userId: 'me', preferences: defaultTickerPreferences, now, items:
 describe('internal follow ticker', () => {
   it('restores only supported settings and keeps defaults independent of invalid storage', () => {
     expect(defaultTickerPreferences).toEqual({
-      enabled: true, breaking: true, notices: true, automations: true, sources: true, limit: 5, seconds: 8, mutedSources: [],
+      enabled: true, breaking: true, focus: true, notices: true, automations: true, sources: true, limit: 5, seconds: 8, mutedSources: [],
     });
     expect(parseTickerPreferences(null)).toEqual(defaultTickerPreferences);
+    const focuses = [{ id: 'f1', title: 'تغطية' }];
+    expect(tickerItems({ ...input, focuses, preferences: parseTickerPreferences({ sources: false }) }))
+      .toMatchObject([{ kind: 'focus', link: '/work-focus/f1', text: 'تغطية' }]);
+    expect(tickerItems({ ...input, focuses, preferences: parseTickerPreferences({ focus: false }) })).toEqual([]);
     expect(parseTickerPreferences({ seconds: '8', limit: 0, notices: 'false', mutedSources: [1, 'a', '', 'a', null, 'b'] }))
       .toEqual({ ...defaultTickerPreferences, mutedSources: ['a', 'b'] });
     for (const [limit, seconds] of [[1, 4], [3, 8], [5, 15], [10, 30]]) {
