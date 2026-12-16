@@ -11,7 +11,8 @@ import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { SimpleMenuEditor } from './SimpleMenuEditor';
-import { NAV_SECTIONS, defaultFolded, sectionOfScreen, sectionOrderFor, type NavSectionId } from '../../shared/navigation';
+import { NAV_SECTIONS, defaultFolded, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
+import { useSectionOrder } from '../../hooks/useSectionOrder';
 
 interface NavItem {
   id: string;
@@ -314,7 +315,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   // Sections follow the colleague's role; each folds, and the fold is remembered on this device.
-  const order = sectionOrderFor(currentUser);
+  const { order, save: saveOrder, temporary: temporaryOrder } = useSectionOrder(currentUser);
   const foldKey = `madar-nav-folded:${currentUser?.id || 'anon'}`;
   const [folded, setFolded] = useState<Set<NavSectionId>>(() => {
     try {
@@ -368,6 +369,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if ((isSmallScreen && !isMobileOpen) || isCollapsed) setEditorKey(null);
   }, [isSmallScreen, isMobileOpen, isCollapsed]);
   const available = navGroups.flatMap(group => group.entries).filter(item => canSeeNav(item.id));
+  const visibleGroups = navGroups.filter(group => group.entries.some(item => canSeeNav(item.id)));
   const allowed = new Map(available.map(item => [item.id, item]));
   const defaultShortcuts = available.filter(item => SIMPLE_NAV_ITEMS.has(item.id)).map(item => item.id);
   const storedShortcuts = Object.hasOwn(shortcutChoices, shortcutKey) ? shortcutChoices[shortcutKey] : (() => {
@@ -533,6 +535,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {editingShortcuts ? <SimpleMenuEditor key={shortcutKey} options={available} defaults={defaultShortcuts}
           initial={shortcutIds} save={saveShortcuts} cancel={closeShortcuts} /> : <>
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
+        {currentUser && !isCollapsed && !simpleNavigation && visibleGroups.length > 1 && <details className="px-2 text-xs text-slate-200">
+          <summary className="cursor-pointer py-3">ترتيب الأقسام</summary>
+          {visibleGroups.map((group, index) => <div key={group.id} className="flex items-center">
+            <span className="flex-1">{group.label}</span>
+            {[-1, 1].map(direction => <button key={direction} type="button" disabled={!visibleGroups[index + direction]}
+              aria-label={(direction < 0 ? 'تقديم ' : 'تأخير ') + group.label} className="size-11 rounded-lg hover:bg-slate-800 disabled:opacity-30"
+              onClick={() => {
+                const next = [...order];
+                const from = next.indexOf(group.id);
+                const to = next.indexOf(visibleGroups[index + direction].id);
+                [next[from], next[to]] = [next[to], next[from]];
+                saveOrder(next);
+              }}>{direction < 0 ? '↑' : '↓'}</button>)}
+          </div>)}
+          <button type="button" className="min-h-11 underline" onClick={() => saveOrder()}>استعادة ترتيب الدور</button>
+          {temporaryOrder && <p role="status">تغيّر الترتيب لهذه الجلسة فقط.</p>}
+        </details>}
         {simpleNavigation && shortcutIds !== null ? <>
           <div role="group" aria-label="اختصاراتي" className="space-y-0.5">
             {!isCollapsed && <p className="px-2 pt-2 text-xs font-semibold text-slate-300">اختصاراتي</p>}

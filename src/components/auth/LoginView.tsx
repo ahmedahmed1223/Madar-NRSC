@@ -7,6 +7,7 @@ import { ApiError, apiFetch } from '../../services/http';
 import { applyColorPalette, applyOrganizationUiStyle } from '../../services/theme';
 import { ThemeToggle } from '../common/ThemeToggle';
 import { FirstAdministratorForm } from './FirstAdministratorForm';
+import { OfflineAccessStatus } from './OfflineAccessStatus';
 import { LoginSetupPanel } from './LoginSetupPanel';
 import React, { useEffect, useRef, useState } from 'react';
 import { Mail, Lock, LogIn, AlertCircle, Loader2, Users, ChevronDown } from 'lucide-react';
@@ -232,6 +233,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
               className="size-5 shrink-0 accent-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
             <span>جهاز مشترك · جهّز العمل دون اتصال يدويًا</span>
           </label>}
+          {!needsCode && <OfflineAccessStatus />}
 
           {needsCode && (
             <div>

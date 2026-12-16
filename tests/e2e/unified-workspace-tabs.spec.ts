@@ -171,5 +171,13 @@ test('workspace tabs reopen scoped programmes, episodes and bulletins', async ({
     await bar.getByRole('button', { name: 'إغلاق تبويب ' + episode.data.d.title, exact: true }).click();
     await expect(page).toHaveURL(/\/episodes$/);
     await expect(button).toHaveCount(0);
+    await bar.getByRole('button', { name: 'تخصيص مساحة العمل' }).click();
+    const layout = page.getByRole('dialog', { name: 'تخصيص مساحة العمل' });
+    await layout.getByRole('button', { name: 'تجميع تبويبات الأخبار والنشرات والبرامج' }).click();
+    const pinned = references[2].data.d.title;
+    await layout.getByRole('button', { name: 'تثبيت ' + pinned, exact: true }).click();
+    await layout.getByRole('button', { name: /إغلاق التبويبات المحفوظة/ }).click();
+    await expect(bar.getByRole('button', { name: pinned, exact: true })).toBeVisible();
+    await expect(bar.getByRole('button', { name: references[0].data.d.name, exact: true })).toHaveCount(0);
   } finally { await owner.close(); }
 });

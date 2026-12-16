@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Maximize2, Pin, PinOff, RotateCcw } from 'lucide-react';
 import { Modal } from '../common/Modal';
-import { defaultLayout, moveTab } from '../../services/workspaceLayoutPreferences';
+import { defaultLayout, groupWorkspaceTabs, moveTab, savedWorkspaceTabs } from '../../services/workspaceLayoutPreferences';
 import { workspaceRecordKey, type WorkspaceRecord } from '../../services/workspaceRecords';
 import type { useWorkspaceLayout } from '../../hooks/useWorkspaceLayout';
 
@@ -9,15 +9,27 @@ export type VisibleRecord = WorkspaceRecord & { title: string; draft?: boolean }
 
 const action = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 aria-pressed:bg-blue-50 aria-pressed:text-blue-800';
 
-export function WorkspaceLayoutDialog({ records, active, preferences, onClose }: {
+export function WorkspaceLayoutDialog({ records, active, preferences, onClose, closeRecord }: {
   records: VisibleRecord[]; active?: string; preferences: WorkspacePreferences; onClose: () => void;
+  closeRecord: (ref: WorkspaceRecord) => void;
 }) {
   const { layout, update, temporary } = preferences;
+  const saved = savedWorkspaceTabs(records, layout.pinned, active);
   return <Modal isOpen title="تخصيص مساحة العمل" onClose={onClose} maxWidth="xl">
     <div className="grid min-w-0 gap-4 text-sm text-slate-800">
       <p role="status" className="text-xs leading-5 text-slate-600">
         {temporary ? 'تعذّر حفظ التخطيط على الجهاز. ستبقى التغييرات لهذه الجلسة.' : 'تُطبّق اختياراتك فورًا وتُحفظ لحسابك في هذا المتصفح.'}
       </p>
+      {records.length > 0 && <div className="flex flex-wrap gap-2">
+        <button type="button" className={action + ' border px-3'} onClick={() => update({ order: groupWorkspaceTabs(records) })}>
+          تجميع تبويبات الأخبار والنشرات والبرامج
+        </button>
+        <button type="button" className={action + ' border px-3'} disabled={!saved.length} onClick={() => {
+          onClose();
+          saved.forEach(closeRecord);
+        }}>إغلاق التبويبات المحفوظة ({saved.length})</button>
+        <p className="basis-full text-xs text-slate-600">تبقى المسودات والتبويبات المثبّتة مفتوحة.</p>
+      </div>}
       <div className="hidden gap-3 lg:grid">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">مساحة التحرير</h3>

@@ -1,6 +1,37 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('filters identical titles by station and reports a failed catalog without losing local news', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/data', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const records = json.collections.news;
+      for (const [index, stationId] of ['fixture-a', 'fixture-b'].entries()) {
+        Object.assign(records[index].d, { title: 'خبر المحطتين المتماثل', stationId, editorName: 'محرر التجربة', eventDate: '2026-12-10' });
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.route('**/api/v1/data/launcher-catalog-search', route => route.fulfill({ status: 503, json: {} }));
+    await page.reload();
+    await expect(page.locator('main')).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+    await launcher.getByRole('combobox', { name: /^بحث في/ }).fill('خبر المحطتين المتماثل');
+    const hits = launcher.getByRole('option').filter({ hasText: 'خبر المحطتين المتماثل' });
+    await expect(hits).toHaveCount(2);
+    await launcher.getByText('تصفية النتائج وتغطية المصادر').click();
+    await expect(launcher.getByText('الحلقات · تعذّر التحقق من المصدر')).toBeVisible();
+    await launcher.getByRole('combobox', { name: 'المحطة', exact: true }).selectOption('fixture-b');
+    await launcher.getByRole('combobox', { name: 'المسؤول', exact: true }).selectOption('محرر التجربة');
+    await launcher.getByLabel('من تاريخ').fill('2026-12-10');
+    await launcher.getByLabel('إلى تاريخ').fill('2026-12-10');
+    await expect(hits).toHaveCount(1);
+    await expect(hits).toContainText('fixture-b');
+  } finally { await close(); }
+});
+
 test('launcher pins a screen, restores it after reload and opens it using the keyboard', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {

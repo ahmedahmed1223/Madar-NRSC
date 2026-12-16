@@ -15,6 +15,8 @@ import { newId } from '../shared/ids';
 import { PERSONAL_TASK_NOTES_LIMIT, PERSONAL_TASK_TITLE_LIMIT, type PersonalTask, type PersonalTaskInput } from '../shared/personalTasks';
 import { matchesQuery } from '../shared/search';
 import { copyTextToClipboard } from '../services/clipboard';
+import { collectMissedReminders } from '../services/missedPersonalReminders';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold disabled:opacity-50';
 const secondary = `${button} border border-slate-300 bg-white text-slate-800 hover:bg-slate-50`;
@@ -67,6 +69,17 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
   const search = useRef<HTMLInputElement>(null);
   const tasks = (model?.tasks ?? apiService.getPersonalTasks()).filter(task => task.ownerId === userId);
   const now = Date.now();
+  const { isOnline } = useOnlineStatus();
+  const [digest, setDigest] = useState<PersonalTask[]>([]);
+  useEffect(() => {
+    if (!isOnline || document.visibilityState !== 'visible') return;
+    try {
+      const missed = collectMissedReminders(tasks, userId, now, localStorage);
+      if (missed.length) setDigest(missed);
+    } catch { /* A browser may prohibit access to localStorage. */ }
+  }, [isOnline, tasks, userId, now]);
+  const missed = digest.filter(item => tasks.some(task => task.id === item.id && task.ownerId === item.ownerId &&
+    !task.completed && task.reminderAt === item.reminderAt));
   const matches = tasks.filter(task => focusId ? task.id === focusId : !query.trim() || matchesQuery(query, task.title, task.notes));
   const visible = matches.filter(task => focusId || filter === 'ALL' || task.completed === (filter === 'DONE'))
     .filter(task => focusId || !overdueOnly || (!task.completed && !!task.dueAt && Date.parse(task.dueAt) < now))
@@ -182,6 +195,14 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
         </div>
         <button type="button" onClick={() => start()} className={primary}><Plus className="size-4" aria-hidden="true" /> مهمة شخصية جديدة</button>
       </header>
+      {!!missed.length && <aside aria-label="التذكيرات الفائتة" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+        <div className="flex items-center justify-between gap-2">
+          <strong>التذكيرات الفائتة ({missed.length}) · بتوقيت الجهاز</strong>
+          <button type="button" className="min-h-11 px-2" onClick={() => setDigest([])}>إخفاء الموجز</button>
+        </div>
+        <ul>{missed.map(task => <li key={task.id} className="break-words">{task.title} · <time dateTime={task.reminderAt!}>
+          {new Date(task.reminderAt!).toLocaleString(appLocale(), { dateStyle: 'short', timeStyle: 'short' })}</time></li>)}</ul>
+      </aside>}
 
       {focusId
         ? <button type="button" className={secondary} onClick={onClearFocus}>عرض كل مهامي</button>

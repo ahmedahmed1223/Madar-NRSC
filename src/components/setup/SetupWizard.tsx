@@ -51,13 +51,16 @@ function useFacts(open: boolean, currentUser: User) {
   return useMemo(() => {
     const settings = apiService.getSettings();
     const me = apiService.getUsers().find((u) => u.id === currentUser.id);
+    const activeTeam = apiService.getUsers().filter(u => u.isActive !== false && !u.deletedAt);
     return {
       settings,
       facts: {
         setup: settings.setup,
         stationsConfigured: Array.isArray(settings.stations),
         categories: apiService.getCategories().length,
-        teamMembers: apiService.getUsers().filter((u) => u.isActive !== false && !u.deletedAt).length,
+        teamMembers: activeTeam.length,
+        editorialColleague: activeTeam.some(user => user.id !== currentUser.id && RbacService.canOpenScreen(user, 'news') &&
+          (RbacService.hasPermission(user, 'news.create') || RbacService.hasPermission(user, 'news.edit_any'))),
         adminTwoFactor: !!(me || currentUser).twoFactorEnabled,
         backups,
       },
@@ -160,6 +163,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
   const [member, setMember] = useState(blankMember);
   const [added, setAdded] = useState<{ name: string; email: string; password: string }[]>([]);
   const hasPendingMember = Boolean(member.fullName.trim() || member.email.trim());
+  const [practiceEditor, setPracticeEditor] = useState(false);
   const saveMember = async () => {
     if (!member.fullName.trim() || !/^\S+@\S+\.\S+$/.test(member.email.trim())) throw new Error('الاسم والبريد الإلكتروني الصحيح مطلوبان');
     const weak = validatePasswordStrength(member.password, passwordRules);
@@ -458,6 +462,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 </div>
               )}
               <p className="text-sm text-slate-600">حسابات فعالة الآن: <b className="tabular-nums">{facts.teamMembers}</b>.</p>
+              <p role="status" className="text-sm font-semibold">{progress.team ? 'الفريق الأول جاهز للتحرير.' : 'أضف زميلًا نشطًا يمكنه فتح الأخبار وإنشاؤها أو تحريرها.'}</p>
+              <details className="rounded-lg border p-3 text-sm">
+                <summary className="cursor-pointer font-semibold">بروفة إعداد الفريق دون إنشاء حسابات</summary>
+                <p className="my-2">تجربة مؤقتة تبدأ بمسؤول واحد. لا تُحفظ حسابات أو صلاحيات من هذه البروفة.</p>
+                <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={practiceEditor} onChange={event => setPracticeEditor(event.target.checked)} /> إضافة محرر للتجربة</label>
+                <p aria-live="polite">{setupProgress({ ...facts, teamMembers: practiceEditor ? 2 : 1, editorialColleague: practiceEditor }).team
+                  ? 'جاهز للتجربة · مسؤول ومحرر' : 'مسؤول واحد · ينقص الفريق محرر'}</p>
+              </details>
               <StepActions busy={busy} onBack={() => go(-1)} primary={hasPendingMember ? 'حفظ الزميل والمتابعة' : 'متابعة'} onPrimary={() => void continueTeam()} />
             </div>
           )}

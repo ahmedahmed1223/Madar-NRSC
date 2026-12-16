@@ -15,6 +15,7 @@ import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
 import { WorkspaceRecordTabs } from './components/layout/WorkspaceRecordTabs';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout';
 import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
+import { useWorkspaceReadingPosition } from './hooks/useWorkspaceReadingPosition';
 import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
 import { newsDraftKey } from './shared/newsDraftKey';
 import type { WorkspaceNewsEditor } from './views/NewsEditorView';
@@ -1006,9 +1007,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   routePathRef.current = routePath;
   const [notesToolbarSlot, setNotesToolbarSlot] = useState<HTMLDivElement | null>(null);
   const workspaceScroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (workspaceScroll.current) workspaceScroll.current.scrollTop = 0;
-  }, [activeNav]);
   useEffect(() => routeChanged.emit(routePath), [routePath]);
   useEffect(() => navigateTo.on((path) => openLinkRef.current(path)), []);
   const [setupOpen, setSetupOpen] = useState<SetupCommand | null>(() => {
@@ -1112,6 +1110,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     activeNav === 'tasks' && taskWorkspaceId ? { kind: 'task', id: taskWorkspaceId }
       : isWorkspaceRecord(recentRoute) ? recentRoute : undefined;
   const activeRecordKey = activeRecord && workspaceRecordKey(activeRecord);
+  useWorkspaceReadingPosition(workspaceScroll, workspaceScope, activeNav, activeRecordKey, workspace.records.map(workspaceRecordKey));
   const assistantActiveRecord =
     activeNav === 'news-editor' && editorNewsItem?.id
       ? { kind: 'news' as const, id: editorNewsItem.id, title: editorNewsItem.title || 'خبر قيد التحرير' }

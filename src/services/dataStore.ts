@@ -470,7 +470,7 @@ export class DataStore {
     return rows;
   }
   /** Load authorized catalog matches without replacing the source screen's search cursor. */
-  async prefetchLauncherCatalog(query: string, signal: AbortSignal): Promise<void> {
+  async prefetchLauncherCatalog(query: string, signal: AbortSignal) {
     const userId = this.userId;
     if (!userId) return;
     const dbId = this.workspaceDatabase(userId);
@@ -478,6 +478,7 @@ export class DataStore {
     const text = query.trim();
     if (!dbId || signal.aborted || !this.connectivity.isOnline() ||
         text.length < 2 || text.length > TASK_LAUNCHER_QUERY_LENGTH) return;
+    const access = this.accessRevision;
     const result = await this.request<{
       success: boolean;
       scope?: SyncScope;
@@ -488,13 +489,12 @@ export class DataStore {
     });
     if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
         this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
-        result.query !== text || !Array.isArray(result.sources)) return;
-    const rows = result.sources.flatMap(source =>
-      LAUNCHER_CATALOG_SOURCES.includes(source.collection) && Array.isArray(source.rows) && source.rows.length <= 100
-        ? source.rows.filter(row => row.c === source.collection && ENTITY_ID_PATTERN.test(row.id))
-        : [],
-    );
-    this.mergeSearchRows(rows);
+        access !== this.accessRevision || result.query !== text || !Array.isArray(result.sources)) return;
+    const valid = result.sources.filter(source => source && LAUNCHER_CATALOG_SOURCES.includes(source.collection) &&
+      Array.isArray(source.rows) && source.rows.length <= 100 &&
+      source.rows.every(row => row && row.c === source.collection && ENTITY_ID_PATTERN.test(row.id)));
+    this.mergeSearchRows(valid.flatMap(source => source.rows));
+    return valid.map(({ collection, hasMore }) => ({ collection, hasMore: hasMore !== false }));
   }
 
   /** Search beyond the loaded list without adding results or their text to persisted caches. */

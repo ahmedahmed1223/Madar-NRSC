@@ -89,6 +89,11 @@ export function sectionOrderFor(user: NavUser | null | undefined): NavSectionId[
   return MANAGER_ROLES.has(role) ? ['work', 'admin', ...domains, 'archive', 'system', 'help'] : ['work', ...domains, 'admin', 'archive', 'system', 'help'];
 }
 
+export function mergeSectionOrder(defaults: NavSectionId[], saved: unknown): NavSectionId[] {
+  const chosen = Array.isArray(saved) ? saved.filter((id): id is NavSectionId => defaults.includes(id)) : [];
+  return [...new Set([...chosen, ...defaults])];
+}
+
 /** The section that holds a screen (pages inside a screen follow it). */
 export function sectionOfScreen(nav: string): NavSectionId | undefined {
   const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', alerts: 'settings' }[nav] || nav;

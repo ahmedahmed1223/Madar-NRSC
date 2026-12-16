@@ -209,6 +209,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
         <X size={16} aria-hidden="true" />
       </button>}
     </nav>
-    {customizing && <WorkspaceLayoutDialog preferences={preferences} records={ordered} active={active} onClose={() => setCustomizing(false)} />}
+    {customizing && <WorkspaceLayoutDialog preferences={preferences} records={checking ? [] : ordered} active={active}
+      closeRecord={onClose} onClose={() => setCustomizing(false)} />}
   </>;
 }

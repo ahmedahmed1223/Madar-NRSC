@@ -1,7 +1,8 @@
 import React from 'react';
 import { Briefcase, CheckSquare, Film, Home, Inbox, Menu, MessageSquare, Newspaper, NotebookPen, Radio, Tv } from 'lucide-react';
 import { RbacService } from '../../services/rbacService';
-import { sectionOrderFor } from '../../shared/navigation';
+import { useSectionOrder } from '../../hooks/useSectionOrder';
+import { canRequestBreaking } from '../../shared/newsWorkflow';
 import type { User } from '../../types';
 
 interface MobileBottomNavProps {
@@ -45,7 +46,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     air: { id: 'on-air', label: 'الهواء', Icon: Radio, match: ['on-air', 'studio-screen', 'wallboard', 'bulletins'] },
     resources: { id: 'media', label: 'الوسائط', Icon: Film, match: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   };
-  const order = sectionOrderFor(currentUser).filter((id) => id in domainItems);
+  const order = useSectionOrder(currentUser).order.filter((id) => id in domainItems);
   for (const domain of order) {
     const candidate = domainItems[domain];
     if (canOpen(candidate.id)) {
@@ -71,6 +72,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   }
 
   const logTarget = canOpen('work-log') ? 'work-log' : canOpen('work-log-reports') ? 'work-log-reports' : null;
+  if (canOpen('news') && canRequestBreaking(permission => RbacService.hasPermission(currentUser, permission))) {
+    items.push({ id: 'news/new?breaking=1', label: 'بلاغ ميداني', Icon: Radio });
+  }
   if (logTarget) items.push({ id: logTarget, label: 'سجل العمل', Icon: NotebookPen, match: ['work-log', 'work-log-reports'] });
 
   return (
