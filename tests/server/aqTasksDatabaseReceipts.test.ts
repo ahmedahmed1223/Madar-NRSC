@@ -58,7 +58,8 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
       { itemId: unknown.itemId, reason: 'unknown_employee' }, { itemId: invalid.itemId, reason: 'invalid_metrics' },
     ] });
     const beforeMapping = db.listMetadataWithPrefix('aq-tasks.phase1.');
-    expect(beforeMapping.find(row => row.key.includes('.pending.'))?.value).toBe('{"aqUserId":58}');
+    expect(JSON.parse(beforeMapping.find(row => row.key.includes('.pending.'))!.value))
+      .toEqual({ aqUserId: 58, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(beforeMapping.map(row => row.value).join('\n')).not.toContain(unknown.title);
     const reopened = fixture.reset();
     const store = make(reopened, mappings);
@@ -78,6 +79,8 @@ it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite
     const unlinked = reopened.getRow('users', 'employee-b')!;
     reopened.writeRow('users', unlinked.id, { ...unlinked.d, stationId: 'ist-fixture' }, unlinked.p, null);
     expect(receiveAqBatch(original, policy, store, now)).toEqual(receipt);
+    expect(receiveAqBatch(request(8, [{ ...unknown, title: 'تعديل قبل تأكيد الربط' }]), policy, store, now))
+      .toMatchObject({ accepted: 0, rejected: [{ itemId: unknown.itemId, reason: 'item_conflict' }] });
     expect(receiveAqBatch(request(3, [unknown]), policy, store, now)).toMatchObject({ accepted: 1, duplicates: 0 });
     const rows = reopened.listMetadataWithPrefix('aq-tasks.phase1.');
     const data = rows.map(row => row.value).join('\n');
@@ -213,7 +216,8 @@ it.skipIf(!postgresUrl)('persists the AQ connection lock and receipt on native P
     expect(itemRow).toBeTruthy();
     expect(receiptRow).toBeTruthy();
     expect(JSON.parse(itemRow!)).toMatchObject({ employeeId: 'employee-a', stationId: 'ist-fixture' });
-    expect(existing.getMeta(storedPending)).toBe('{"aqUserId":999}');
+    expect(JSON.parse(existing.getMeta(storedPending)!))
+      .toEqual({ aqUserId: 999, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(existing.currentRev()).toBe(beforeSample);
     const dbId = existing.dbId;
     existing.close();

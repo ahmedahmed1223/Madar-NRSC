@@ -71,6 +71,9 @@ async function run(engine: 'sqlite' | 'postgresql') {
     expect(retry.status).toBe(200);
     const official = { batchId, accepted: 1, duplicates: 0, rejected: [{ itemId: badItem.itemId, reason: 'invalid_metrics' }, { itemId: unknownItem.itemId, reason: 'unknown_employee' }] };
     expect(await retry.json()).toEqual(official);
+    const edited = encode([{ ...unknownItem, title: 'تعديل خلال انتظار الربط' }], 'aqb_01M9AS87D034KV5Q631FBFAXY1');
+    const conflict = await fetch(restartUrl, signed(aId, a.privateKey, edited));
+    expect(await conflict.json()).toMatchObject({ accepted: 0, rejected: [{ itemId: unknownItem.itemId, reason: 'item_conflict' }] });
     const carried = await fetch(restartUrl, signed(aId, a.privateKey, neverArrived, '2026-12-08T12:16:00Z'));
     expect(carried.status).toBe(200);
     expect(await carried.json()).toEqual({ batchId: neverArrivedId, accepted: 1, duplicates: 0, rejected: [] });

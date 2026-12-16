@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type request from 'supertest';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { BusinessWriteError } from '../../src/server/postgres/businessCommands';
-import { agentRun, stagePrompt, approvedStageText } from '../../src/shared/aiWorkspaceAgentRuns';
+import { agentHandoverDigest, agentRun, stagePrompt, approvedStageText } from '../../src/shared/aiWorkspaceAgentRuns';
 import { defaultWorkspaceCapabilities } from '../../src/shared/aiWorkspaceLocalSettings';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -71,7 +71,20 @@ it('persists a reviewed plan, keeps each attempt and requires independent approv
   await transition(input.id, 8, 'approve').expect(409);
   await transition(input.id, 8, 'submit', 'مسودة نهائية').expect(200);
   const completed = await transition(input.id, 9, 'approve').expect(200);
-  expect(completed.body.data).toMatchObject({ phase: 'done', index: 2, revision: 10 });
+  expect(completed.body.data).toMatchObject({ phase: 'done', index: 2, revision: 10, canPreviewCard: true });
+  expect(agentHandoverDigest([completed.body.data, completed.body.data])).toEqual([
+    { task, text: 'النص المصحح' }, { task, text: 'مسودة نهائية' },
+  ]);
+  expect(agentHandoverDigest([{ ...completed.body.data, phase: 'cancelled' }])).toEqual([]);
+  const settings = server.db.getRow('settings', 'singleton')!;
+  try {
+    server.db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: {
+      ...settings.d.moduleAccess, assignments: { mode: 'finishing' },
+    } }, settings.p, null);
+    expect((await owner.get(base + '/' + input.id).expect(200)).body.data.canPreviewCard).toBeUndefined();
+  } finally {
+    server.db.writeRow('settings', settings.id, settings.d, settings.p, null);
+  }
   await transition(input.id, 10, 'cancel').expect(409);
   const audit = server.db.listCollection('auditLogs').filter(row => row.d.targetId === input.id);
   expect(audit.length).toBe(10);

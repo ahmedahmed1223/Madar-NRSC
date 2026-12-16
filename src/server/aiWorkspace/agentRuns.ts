@@ -12,7 +12,7 @@ import type { NewsroomDatabase } from '../db';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { permittedWorkspaceAgents } from './localAgents';
 import { localWorkspaceServiceCloudDisabled, readLocalWorkspacePolicy } from './localSettings';
-import { workspaceProjectAccess } from './projects';
+import { projectForActor, workspaceProjectAccess } from './projects';
 import { permittedChatRoutes } from './remoteChat';
 import { workspaceActorScope } from './threads';
 
@@ -20,6 +20,11 @@ const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(
 const storedDraft = agentStageDraft.extend({ binding: z.string().regex(/^[a-f0-9]{64}$/) });
 const draftKey = (scope: string, id: string) => 'aiWorkspace:agentStageDraft:' + scope + ':' + id;
 const projectRunsKey = (projectId: string) => 'aiWorkspace:projectAgentRuns:' + projectId;
+const projectIndex = z.array(z.strictObject({ scope: z.string().regex(/^[a-f0-9]{64}$/), id: z.uuid() }));
+const responseSchema = z.enum(['ready', 'revise']);
+const reviewsSchema = z.array(z.strictObject({ userId: z.string(), response: responseSchema }));
+const reviewKey = (scope: string, run: AgentRun) =>
+  'aiWorkspace:stageReview:' + digest([scope, run.projectId, run.id, run.revision]);
 const binding = (database: string, scope: string, run: AgentRun) =>
   digest([database, scope, run.id, run.index, run.agents[run.index], run.attempts.length, run.revision, run.updatedAt]);
 const conflict = () => new BusinessWriteError(409, 'تغيّرت المهمة أو المرحلة. حدّث سجل الأعمال قبل المتابعة.');
@@ -95,6 +100,13 @@ function readDraft(db: NewsroomDatabase, scope: string, run: AgentRun, database:
   return { version: value.version, text: value.text };
 }
 
+// Personal indexes and generation leases outlive a project membership.
+function checkAgentProject(db: NewsroomDatabase, actor: AuthContext, run: Pick<AgentRun, 'projectId'>, write: boolean) {
+  if (!run.projectId) return;
+  const { role } = projectForActor(db, actor, run.projectId, write);
+  if (write && role === 'VIEWER') throw forbidden();
+}
+
 /** Read-only check for cloud /review preflight without mutating revisions or claiming a stage lease. */
 export function validateStageLease(
   db: NewsroomDatabase,
@@ -107,6 +119,7 @@ export function validateStageLease(
   const ids = parseStored(z.array(z.uuid()), db.getMeta(prefix) ?? '[]');
   if (!ids.includes(target.id)) throw conflict();
   const run = parseStored(agentRun, db.getMeta(key) ?? '');
+  checkAgentProject(db, actor, run, true);
   if (run.id !== target.id || readDraft(db, scope, run, db.dbId)) throw conflict();
   if (run.phase !== 'active' || run.paused || run.agents[run.index] !== target.agent) throw conflict();
   const allowed = permittedWorkspaceAgents(actor);
@@ -135,6 +148,7 @@ export function localStageLease(db: NewsroomDatabase, scope: string, actor: Auth
     return run;
   };
   const authorize = (run: AgentRun, current: AuthContext) => {
+    checkAgentProject(db, current, run, true);
     const allowed = permittedWorkspaceAgents(current);
     if (!run.agents.every(id => allowed.some(item => item.id === id))) throw forbidden();
   };
@@ -202,7 +216,19 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
       permittedChatRoutes(db, req, actor, undefined, service.config, policy.remote).length > 0;
     if (!service.generationEnabled || policy.capabilities?.agents === false || (!localReady && !cloudReady)) throw forbidden();
     const allowed = new Set(permittedWorkspaceAgents(actor).map(profile => profile.id));
-    const visible = (plan: Pick<AgentRun, 'agents'>) => plan.agents.every(id => allowed.has(id));
+    const readableProjects = new Set<string>();
+    const visible = (plan: Pick<AgentRun, 'agents' | 'projectId'>) => {
+      if (!plan.agents.every(id => allowed.has(id))) return false;
+      if (!plan.projectId || readableProjects.has(plan.projectId)) return true;
+      try {
+        checkAgentProject(db, actor, plan, false);
+        readableProjects.add(plan.projectId);
+        return true;
+      } catch (error) {
+        if (error instanceof BusinessWriteError && (error.status === 403 || error.status === 404)) return false;
+        throw error;
+      }
+    };
     const key = 'aiWorkspace:agentRuns:' + scope;
     // Only the ordered IDs share a lock. Each job's outputs live in their own record.
     const ids = parseStored(z.array(z.uuid()), (write ? db.lockMeta(key, '[]') : db.getMeta(key)) ?? '[]');
@@ -213,6 +239,8 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     const currentDraft = (run: AgentRun) => readDraft(db, scope, run, database);
     const view = (run: AgentRun): AgentRunView => ({
       ...run, draft: run.paused ? undefined : currentDraft(run), draftScope: draftScope(run),
+      ...(run.phase === 'done' && actor.can('cards.manage') && actor.moduleAllowsNewWork?.('assignments', actor.user.stationId || undefined)
+        ? { canPreviewCard: true } : {}),
     });
     const load = (id: string) => {
       const raw = db.getMeta(key + ':' + id);
@@ -257,20 +285,57 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
     if (!parsedProjectId.success) throw new BusinessWriteError(404, 'المشروع غير متاح.');
     res.json(db.transaction(() => {
       const { scope, visible, view } = access(req, false);
-      workspaceProjectAccess(db, req, parsedProjectId.data, false);
-      const indexSchema = z.array(z.strictObject({ scope: z.string().regex(/^[a-f0-9]{64}$/), id: z.uuid() }));
-      const refs = parseStored(indexSchema, db.getMeta(projectRunsKey(parsedProjectId.data)) ?? '[]');
+      const { project, actor, role } = workspaceProjectAccess(db, req, parsedProjectId.data, false);
+      const editors = new Set([project.ownerId, ...project.members.filter(member => member.role === 'EDITOR').map(member => member.userId)]);
+      const refs = parseStored(projectIndex, db.getMeta(projectRunsKey(parsedProjectId.data)) ?? '[]');
       const data: AgentRunView[] = [];
+      const seen = new Set<string>();
       for (const ref of refs) {
+        if (seen.has(ref.id)) continue;
+        seen.add(ref.id);
         const raw = db.getMeta('aiWorkspace:agentRuns:' + ref.scope + ':' + ref.id);
         if (!raw) continue;
         const record = parseStored(agentRun, raw);
         if (record.id === ref.id && record.projectId === parsedProjectId.data && visible(record)) {
-          data.push(ref.scope === scope ? view(record) : { ...record, draftScope: '' });
+          const item: AgentRunView = ref.scope === scope ? view(record) : { ...record, draftScope: '' };
+          if (record.phase === 'review' && !record.paused) {
+            const feedback = parseStored(reviewsSchema, db.getMeta(reviewKey(ref.scope, record)) ?? '[]')
+              .filter(row => editors.has(row.userId));
+            const ready = feedback.filter(row => row.response === 'ready').length;
+            item.peerReview = {
+              ready, revise: feedback.length - ready,
+              canRespond: ref.scope !== scope && role !== 'VIEWER' && actor.moduleAllowsNewWork?.('aiWorkspace', project.stationId || undefined) === true,
+              mine: feedback.find(row => row.userId === actor.user.id)?.response,
+            };
+          }
+          data.push(item);
         }
       }
       return { data, observedAt: Date.now() };
     }));
+  });
+
+  // Advisory feedback on a specific submitted revision. Never advances the author's plan.
+  router.post('/agent-runs/project/:projectId/review', (req, res) => {
+    const parsed = z.strictObject({ id: z.uuid(), revision: z.int().positive(), response: responseSchema }).safeParse(req.body);
+    if (!parsed.success) throw conflict();
+    const { id, revision, response } = parsed.data;
+    db.transaction(() => {
+      const { scope, visible } = access(req, true);
+      const { actor, project } = workspaceProjectAccess(db, req, req.params.projectId, true);
+      const ref = parseStored(projectIndex, db.getMeta(projectRunsKey(project.id)) ?? '[]').find(item => item.id === id);
+      if (!ref || ref.scope === scope) throw forbidden();
+      const run = parseStored(agentRun, db.getMeta('aiWorkspace:agentRuns:' + ref.scope + ':' + id) ?? '');
+      if (!visible(run) || run.projectId !== project.id || run.id !== id) throw forbidden();
+      if (run.phase !== 'review' || run.paused || run.revision !== revision) throw conflict();
+      const key = reviewKey(ref.scope, run);
+      const entries = parseStored(reviewsSchema, db.lockMeta(key, '[]'));
+      if (entries.some(row => row.userId === actor.user.id && row.response === response)) return;
+      db.setMeta(key, JSON.stringify([...entries.filter(row => row.userId !== actor.user.id), { userId: actor.user.id, response }]));
+      recordAuditEntry(db, actor.user, 'AI_AGENT_PEER_REVIEW', 'aiWorkspaceAgentRun', id, 'INFO',
+        'revision=' + revision + ' response=' + response, req.ip);
+    });
+    res.json({ ok: true });
   });
 
   // A selected job can be outside the first page after a generation or a lost response.
@@ -315,9 +380,9 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
       };
       save(run, 'create');
       if (plan.projectId) {
-        const indexSchema = z.array(z.strictObject({ scope: z.string().regex(/^[a-f0-9]{64}$/), id: z.uuid() }));
         const key = projectRunsKey(plan.projectId);
-        const existing = parseStored(indexSchema, db.lockMeta(key, '[]'));
+        const existing = parseStored(projectIndex, db.lockMeta(key, '[]'));
+        if (existing.some(ref => ref.id === run.id && ref.scope !== scope)) throw conflict();
         const updated = [{ scope, id: run.id }, ...existing.filter(item => item.id !== run.id)].slice(0, 100);
         db.setMeta(key, JSON.stringify(updated));
       }
@@ -333,6 +398,7 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
       const { ids, load, visible, view, draftScope, currentDraft, save } = access(req, true);
       const run = ids.includes(req.params.id) ? load(req.params.id) : undefined;
       if (!run || !visible(run)) throw new BusinessWriteError(404, 'المهمة غير متاحة لهذا الحساب.');
+      if (run.projectId) workspaceProjectAccess(db, req, run.projectId, true);
       const command = input.data;
       const draft = currentDraft(run);
       if ((draft || command.draftScope) && command.draftScope !== draftScope(run)) throw conflict();

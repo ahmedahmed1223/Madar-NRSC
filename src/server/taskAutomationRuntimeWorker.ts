@@ -31,7 +31,7 @@ const event = z.enum(['task.blocked', 'task.deadline_passed']);
 const baseJob = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{64}$/), publicationId: z.uuid(),
   draftId: z.uuid(), ruleRevision: z.int().positive(), ownerId: id, taskId: id,
-  stationId: id, occurredAt: z.iso.datetime(), event,
+  stationId: id, targetDepartmentId: id.nullable().optional(), occurredAt: z.iso.datetime(), event,
   taskVersion: z.int().positive().optional(), sourceEventId: z.int().positive().optional(), dueDate: z.string().max(70).optional(),
   attempts: z.int().nonnegative().max(attemptLimit), nextAttemptAt: z.iso.datetime(),
   completedSteps: z.int().min(0).max(2).optional(), delivered: z.int().nonnegative().optional(),
@@ -46,7 +46,8 @@ const hash = (data: unknown) => createHash('sha256').update(JSON.stringify(data)
 function auditAction(job: Job) {
   const key = job.id + ':' + ((job.completedSteps ?? 0) + 1);
   return 'القاعدة ' + job.draftId + ' · الإصدار ' + job.ruleRevision + ' · الطلب ' + job.publicationId +
-    ' · المحطة ' + job.stationId + ' · المهمة ' + job.taskId + ' · الإجراء ' + key;
+    ' · المحطة ' + job.stationId + (job.targetDepartmentId ? ' · القسم ' + job.targetDepartmentId : '') +
+    ' · المهمة ' + job.taskId + ' · الإجراء ' + key;
 }
 
 function pendingKey(job: Job, prefix = pendingPrefix) {
@@ -131,7 +132,7 @@ export function enqueueReviewedTaskRun(db: NewsroomDatabase, task: EditorialTask
   enqueue(db, [{
     id: hash([db.dbId, publication.id, target.cursor]), publicationId: publication.id,
     draftId: publication.draftId, ruleRevision: publication.revision, ownerId: publication.ownerId,
-    taskId: task.id, stationId: target.targetStationId, taskVersion: target.taskVersion,
+    taskId: task.id, stationId: target.targetStationId, targetDepartmentId: target.targetDepartmentId, taskVersion: target.taskVersion,
     completedSteps: 0, delivered: 0,
     event: 'task.deadline_passed', occurredAt: publication.publishedAt, dueDate: task.dueDate,
     attempts: 0, nextAttemptAt: publication.publishedAt,
@@ -163,7 +164,8 @@ function dispatchOutcome(db: NewsroomDatabase, job: Job, publications: readonly 
     item.revision === job.ruleRevision && item.ownerId === job.ownerId);
   if (!publication || !taskAutomationPublicationActive(publication, now.getTime())) return result('disabled');
   if (publication.reviewed && (!reviewedTaskRunsEnabled() || publication.reviewed.stage !== 'approved' ||
-      publication.reviewed.targetStationId !== job.stationId)) return result('disabled');
+      publication.reviewed.targetStationId !== job.stationId ||
+      publication.reviewed.targetDepartmentId !== job.targetDepartmentId)) return result('disabled');
   const actor = taskAutomationOwner(db, publication);
   if (!actor) return result('disabled');
   const row = db.getRow('tasks', job.taskId);

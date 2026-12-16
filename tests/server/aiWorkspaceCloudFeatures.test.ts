@@ -188,6 +188,31 @@ it('supports cloud AgentRuns review -> disclosure -> SSE generate and project-sh
   expect(memberShared.body.data).toHaveLength(1);
   expect(memberShared.body.data[0].id).toBe(runId);
   expect(memberShared.body.data[0].draftScope).toBe('');
+  const projectRuns = '/api/v1/ai-workspace/agent-runs/project/' + projectId;
+  const feedback = { id: runId, revision: afterRun.revision, response: 'ready' };
+  await admin.post(projectRuns + '/review').set(headers).send(feedback).expect(403);
+  await member.post(projectRuns + '/review').set(headers).send({ ...feedback, revision: 1 }).expect(409);
+  await member.post(projectRuns + '/review').set(headers).send(feedback).expect(200);
+  await member.post(projectRuns + '/review').set(headers).send(feedback).expect(200);
+  expect((await admin.get(projectRuns)).body.data[0]).toMatchObject({
+    phase: 'review', revision: afterRun.revision, peerReview: { ready: 1, revise: 0 },
+  });
+  const otherRun = randomUUID();
+  const base = '/api/v1/ai-workspace/agent-runs';
+  await member.post(base).set(headers).send({
+    id: otherRun, projectId, agents: ['researcher'], task: 'تغطية ميدانية', suggestions: false, attemptLimit: 1,
+  }).expect(201);
+  const target = base + '/' + otherRun;
+  const active = (await member.post(target).set(headers).send({ revision: 1, action: 'confirm' }).expect(200)).body.data;
+  await admin.put('/api/v1/ai-workspace/projects/' + projectId + '/members').set(headers)
+    .send({ version: 2, members: [] }).expect(200);
+  await member.get(projectRuns).expect(404);
+  await member.post(projectRuns + '/review').set(headers).send(feedback).expect(404);
+  await member.get(target).expect(404);
+  await member.post(target).set(headers).send({ revision: 2, action: 'pause' }).expect(404);
+  await member.post(target + '/review').set(headers).send({ ...reviewBody, text: stagePrompt(active), revision: 2 }).expect(404);
+  expect((await member.get(base)).body.data.map((row: { id: string }) => row.id)).not.toContain(otherRun);
+  expect((await admin.get(projectRuns)).body.data.find((row: { id: string }) => row.id === runId).peerReview.ready).toBe(0);
 
   await outsider.get(`/api/v1/ai-workspace/agent-runs/project/${projectId}`).expect(404);
   expect(JSON.stringify(server.db.listCollection('auditLogs'))).not.toContain(stageText);

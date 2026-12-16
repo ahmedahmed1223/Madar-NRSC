@@ -229,6 +229,12 @@ test('an approved stage opens a draft preview only after a fresh scoped read, wi
     const preview = timeline.getByRole('button', { name: /معاينة المحدد في المسودة/ });
     await expect(preview).toBeDisabled();
     await choice.check();
+    await timeline.getByRole('button', { name: 'معاينة مسودة تكليف (1)' }).click();
+    const cardPreview = center.getByRole('region', { name: 'مسودة تكليف' });
+    await expect(cardPreview).toContainText('صياغة الخبر المختارة');
+    await expect(cardPreview).not.toContainText('مخرج أُعيد للمحاولة');
+    await expect(cardPreview).not.toContainText('مرجع لا نريد إدراجه');
+    await cardPreview.getByRole('button', { name: 'إغلاق المعاينة' }).click();
     const review = page.getByRole('dialog', { name: 'مراجعة إدراج المقترح' });
     await page.route('**' + job, async route => {
       const response = await route.fetch();

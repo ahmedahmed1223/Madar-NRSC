@@ -15,6 +15,8 @@ import type { AppConfig } from '../config';
 import { CopilotConnectorError, copilotProviderNotice } from '../copilotConnectorResult';
 import type { NewsroomDatabase } from '../db';
 import { resolveWorkspaceEvidence } from '../studioEvidenceRouter';
+import { verifyTranscriptEvidence } from './transcriptEvidence';
+import { moduleAllowed } from '../moduleAccess';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { resolveActiveRecordContext } from './activeRecordContext';
 import { hydrateAgentToolContext } from './agentTools';
@@ -127,6 +129,13 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       throw new BusinessWriteError(400, 'راجع وجهة الإرسال أولًا.');
     }
     const contextSelected = useMemory || useSharedMemory || useProjectMemory || references.length || editorialDomain || agentId || activeRecordRef || useTools;
+    if (references.some(ref => ref.kind === 'transcript')) {
+      const { actor } = db.transaction(() => workspaceActorScope(db, req, true));
+      if (!actor.can('media.view') || !moduleAllowed(actor, 'media', actor.user.stationId) ||
+          !await verifyTranscriptEvidence(db, actor.user.id, references)) {
+        throw new BusinessWriteError(409, 'تعذّر التحقق من اقتباس مَشهد أو صلاحية قراءته. أعد البحث واختر المقطع مجددًا.');
+      }
+    }
     const start = db.transaction(() => {
       const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);

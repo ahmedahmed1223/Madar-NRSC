@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import type { NewsroomDatabase } from './db';
+import { rankArchivePassages, type EvidenceLocalScorer } from './studioEvidenceReplay';
 import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
@@ -61,7 +62,7 @@ async function readCapabilities(response: globalThis.Response) {
     ...(typeof data.archiveAchievements === 'boolean' && { archiveAchievements: data.archiveAchievements }) };
 }
 
-export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
+export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit, localScorer?: EvidenceLocalScorer) {
   const router = Router();
   initializeLegacyArchiveOrigin(db);
   // An observation, not persisted connection health. Bound it by account, station and
@@ -175,6 +176,15 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
           const status = checkScope?.() ?? 200;
           if (status !== 200) return error(res, status, status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
           copyHeaders(result, res, ['X-Request-Id']);
+          const order = req.query.ranking;
+          if (result.ok && adapt === archiveTranscriptPage && localScorer && typeof req.query.q === 'string' &&
+              req.query.q.length <= 100 && (order === 'semantic' || order === 'hybrid')) {
+            const page = archiveTranscriptPage(body);
+            const items = await rankArchivePassages(localScorer, req.query.q, page.items, abort.signal, order);
+            const fresh = checkScope?.() ?? 403;
+            if (fresh !== 200) return error(res, fresh, fresh === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
+            return res.json({ ...page, items, ranking: items === page.items ? 'lexical' : order });
+          }
           return res.status(result.status).json(result.ok && adapt ? adapt(body) : body);
         }
         copyHeaders(result, res, ['X-Request-Id']);
@@ -229,7 +239,8 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
         const capabilities = await readCapabilities(result);
         const status = checkScope();
         if (status !== 200) return error(res, status, status === 403 ? 'ARCHIVE_FORBIDDEN' : 'ARCHIVE_SOURCE_CHANGED');
-        return res.json({ ...capabilities, enabled: true, binding: archiveProjectBinding(connection.base) });
+        return res.json({ ...capabilities, enabled: true, binding: archiveProjectBinding(connection.base),
+          ...(capabilities.transcript && localScorer && { localRanking: true }) });
       }
       await result.body?.cancel();
       // Never forward upstream diagnostics or confuse a refused grant with a disabled connector.

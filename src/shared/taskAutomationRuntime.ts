@@ -23,6 +23,7 @@ const reviewedPublication = reviewedTarget.extend({
   // Historical single confirmations remain readable, but cannot authorize a new delivery.
   stage: z.enum(['review', 'final', 'approved', 'rejected']).optional(),
   targetStationId: identity.optional(),
+  targetDepartmentId: identity.nullable().optional(),
   reviewer: approvalStamp.optional(),
   finalApprover: approvalStamp.optional(),
   rejectedBy: approvalStamp.optional(),
@@ -31,6 +32,7 @@ const reviewedPublication = reviewedTarget.extend({
 export const taskAutomationInboxItemSchema = z.strictObject({
   publicationId: z.uuid(), ownerId: identity, draftId: z.uuid(), revision: z.int().positive(),
   taskId: identity, targetStationId: identity, branch: reviewedTarget.shape.branch,
+  targetDepartmentId: identity.nullable().optional(),
   stage: pendingStage, actions: z.array(z.enum(['assignee_reminder', 'department_escalation'])).min(1).max(3),
   expiresAt: z.iso.datetime(), reviewerId: identity.optional(),
 });

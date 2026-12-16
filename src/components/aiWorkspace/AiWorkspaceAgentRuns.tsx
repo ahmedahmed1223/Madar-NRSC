@@ -6,7 +6,7 @@ import { AiWorkspaceAgentRunTimeline } from './AiWorkspaceAgentRunTimeline';
 import { WorkspaceDisclosure, providerName, routeKey } from './WorkspaceDisclosure';
 import { readEvents } from './useAiWorkspaceGeneration';
 import { apiFetch, ApiError, streamApiResponse } from '../../services/http';
-import { AGENT_CHAIN_TEMPLATES, MAX_AGENT_STAGES, approvedStageText, STAGE_LEASE_MS, stagePrompt, stageSuggestion, type AgentPlan, type AgentRunView, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
+import { AGENT_CHAIN_TEMPLATES, MAX_AGENT_STAGES, agentHandoverDigest, approvedStageText, STAGE_LEASE_MS, stagePrompt, stageSuggestion, type AgentPlan, type AgentRunView, type AgentRunCommand } from '../../shared/aiWorkspaceAgentRuns';
 import type { AiWorkspaceAgentId, AiWorkspaceAgentProfile } from '../../shared/aiWorkspaceAgents';
 
 const base = '/api/v1/ai-workspace/agent-runs';
@@ -27,6 +27,8 @@ interface Props {
 
 export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput }: Props) {
   const [runs, setRuns] = useState<AgentRunView[]>([]);
+  const [cardPreview, setCardPreview] = useState('');
+  const [digest, setDigest] = useState<ReturnType<typeof agentHandoverDigest>>();
   const [next, setNext] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
   const [draftOutput, setDraftOutput] = useState<string | null>(null);
@@ -98,6 +100,8 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
   useEffect(() => {
     const controller = new AbortController();
     request.current = controller;
+    setDigest(undefined);
+    setCardPreview('');
     setBusy(true);
     void apiFetch<{data: AiWorkspaceGenerationAvailability}>('/api/v1/ai-workspace/generation', { signal: controller.signal })
       .then(({data}) => {
@@ -183,14 +187,48 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
   }
 
   function select(id: string) {
+    setCardPreview('');
+    setDigest(undefined);
     setSelected(id);
     setDiscarding(false);
     setStatus('');
     setCancelling(false);
   }
 
-  async function previewOutput(selectedAgents: AiWorkspaceAgentId[]) {
-    if (!run || !onUseOutput || disabled || busy || uncertain || executing.current || unsaved) return;
+  async function projectAction(response?: 'ready' | 'revise') {
+    if (!sharedProjectFilter || busy || uncertain || disabled || executing.current || unsaved) return;
+    const path = base + '/project/' + encodeURIComponent(sharedProjectFilter);
+    executing.current = true;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setDigest(undefined);
+    setError('');
+    try {
+      if (response && run?.peerReview?.canRespond) {
+        await apiFetch(path + '/review', { method: 'POST', signal: controller.signal,
+          json: { id: run.id, revision: run.revision, response } });
+      }
+      const fresh = await apiFetch<{ data: AgentRunView[]; observedAt: number }>(path, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setRuns(fresh.data);
+      setObservedAt(fresh.observedAt);
+      if (!response) setDigest(agentHandoverDigest(fresh.data));
+    } catch {
+      if (controller.signal.aborted) return;
+      setRuns([]);
+      select('');
+      setUncertain(true);
+      setError('تعذّر التحقق من عضوية المشروع أو نسخة المرحلة. حدّث السجل.');
+    } finally {
+      executing.current = false;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  async function previewOutput(selectedAgents: AiWorkspaceAgentId[], card = false) {
+    if (!run || (!onUseOutput && !card) || disabled || busy || uncertain || executing.current || unsaved) return;
+    setCardPreview('');
     executing.current = true;
     const controller = new AbortController();
     request.current = controller;
@@ -200,12 +238,13 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
       const fresh = await readJob(run.id, controller.signal);
       if (controller.signal.aborted) return;
       const output = approvedStageText(run, fresh.data, selectedAgents);
-      if (output === null) {
+      if (output === null || (card && !fresh.data.canPreviewCard)) {
         setUncertain(true);
         setError('تغيّرت المهمة أو صلاحياتها. حدّث السجل ثم أعد الاختيار.');
         return;
       }
-      onUseOutput(output);
+      if (card) setCardPreview(output);
+      else onUseOutput?.(output);
     } catch (failure) {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) {
@@ -235,6 +274,8 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
         { method: 'POST', json: body, signal: controller.signal });
       if (controller.signal.aborted) return;
       setRuns(previous => [data, ...previous.filter(item => item.id !== data.id)]);
+      setDigest(undefined);
+      setCardPreview('');
       setSelected(data.id);
       if (creating) {
         setTask('');
@@ -380,7 +421,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
     </div>
     <p className="text-xs leading-5 text-slate-600">خطة عمل ذكية متعددة المراحل. تكلفة التنسيق ٠ ولا تُرسل أي بيانات تلقائيًا. عند اختيار مزوّد سحابي تُراجع النص قبل إرساله. يتوقف العمل عند كل مرحلة لاعتمادك.</p>
     {run && !draftKey && (readOnlyProjectRun
-      ? <p role="status" className="text-xs text-slate-600">مهمة مشتركة ضمن المشروع للاطلاع على المراحل والمخرجات فقط (التنفيذ والاعتماد لصاحب المهمة).</p>
+      ? <p role="status" className="text-xs text-slate-600">مهمة مشتركة ضمن المشروع. التنفيذ والاعتماد لصاحب المهمة.</p>
       : <p role="alert" className="text-sm text-red-700">تعذّر التحقق من نسخة المهمة. حدّث السجل قبل تحريرها.</p>)}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {status && <p role="alert" className="text-sm">{status}</p>}
@@ -391,11 +432,16 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
     {busy && draftOutput === null && <p role="status"  className="text-sm">جارٍ تحديث سجل الأعمال…</p>}
     <fieldset disabled={disabled || busy || uncertain} className="grid min-w-0 gap-3">
       {projects.length > 0 && <label className="grid min-w-0 gap-1 text-sm">عرض المهام
-        <select className={field} value={sharedProjectFilter} onChange={event => { setSharedProjectFilter(event.target.value); select(''); }}>
+        <select className={field} value={sharedProjectFilter} disabled={!!unsaved} onChange={event => { setSharedProjectFilter(event.target.value); setRuns([]); select(''); }}>
           <option value="">مهامك الشخصية</option>
           {projects.map(project => <option key={project.id} value={project.id}>مهام مشروع: {project.title}</option>)}
         </select>
       </label>}
+      {sharedProjectFilter && <button type="button" className={control} disabled={!!unsaved} onClick={() => void projectAction()}>موجز تسليم المشروع</button>}
+      {digest && sharedProjectFilter && <section aria-label="موجز التسليم" className="max-h-64 overflow-auto text-sm">
+        {!digest.length && <p>لا توجد مخرجات معتمدة بعد.</p>}
+        {digest.map(item => <div key={item.text} className="border-b border-slate-200 py-2 break-words"><strong>{item.task}</strong><p className="whitespace-pre-wrap">{item.text}</p></div>)}
+      </section>}
       {runs.length > 0 && <label className="grid min-w-0 gap-1 text-sm">المهام المحفوظة
         <select className={field} value={selected} onChange={event => select(event.target.value)}>
           <option value="">مهمة جديدة</option>
@@ -452,7 +498,21 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
         <p className="text-xs text-slate-600">حدّ المحاولات لكل مرحلة {run.attemptLimit} · الاقتراحات الإرشادية {run.suggestions ? 'مفعّلة' : 'معطّلة'}
           {run.confirmedAt && ' · اعتمدت الخطة ' + new Date(run.confirmedAt).toLocaleString('ar')}</p>
         <AiWorkspaceAgentRunTimeline key={run.id + ':' + run.revision + ':' + refresh} run={run}
+          previewCard={run.canPreviewCard && !unsaved && draftKey ? ids => void previewOutput(ids, true) : undefined}
           preview={onUseOutput && !unsaved && draftKey ? previewOutput : undefined} />
+        {cardPreview && <section aria-label="مسودة تكليف" className="grid gap-2 text-sm">
+          <strong>{run.task}</strong>
+          <p className="max-h-52 overflow-auto whitespace-pre-wrap break-words">{cardPreview}</p>
+          <p>معاينة فقط. لم يُحفظ تكليف أو يُسند إلى موظف.</p>
+          <button type="button" className={control} onClick={() => setCardPreview('')}>إغلاق المعاينة</button>
+        </section>}
+        {run.peerReview && <section className="grid gap-2 text-sm" aria-label="رأي الفريق">
+          <p>رأي الفريق · جاهز {run.peerReview.ready} · يحتاج تعديلًا {run.peerReview.revise}</p>
+          {run.peerReview.canRespond && <div className="flex flex-wrap gap-2">
+            <button type="button" className={control} aria-pressed={run.peerReview.mine === 'ready'} disabled={!!unsaved} onClick={() => void projectAction('ready')}>أقترح الاعتماد</button>
+            <button type="button" className={control} aria-pressed={run.peerReview.mine === 'revise'} disabled={!!unsaved} onClick={() => void projectAction('revise')}>أقترح التعديل</button>
+          </div>}
+        </section>}
         {unsaved > 0 && !dirty && <p role="status" className="text-sm">لديك تعديلات غير محفوظة. عُد إلى المهمة المعلّمة في القائمة واحفظ مسودتها قبل مغادرة المركز.</p>}
         {profile && run.phase === 'active' && !run.paused && draftKey && <>
           <p className="text-sm">{profile.label} · المحاولة {attempts + 1} من {run.attemptLimit} · مرات بدء التوليد {localCount} من {run.attemptLimit}</p>

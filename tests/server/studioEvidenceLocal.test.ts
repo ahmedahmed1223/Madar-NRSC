@@ -31,6 +31,22 @@ beforeEach(async () => {
 });
 afterEach(() => server.close());
 
+it('promotes an authorized passage beyond the first page without expanding the response', async () => {
+  const score = vi.fn(async () => [0, 1]);
+  const { app } = createApp(server.db, server.config, { evidenceLocalScorer: score });
+  const agent = await loginAgent(app, 'editor@akhbar.tv');
+  const query = { workspace: 'newsroom', q: cases[0].q };
+  const baseline = await agent.get('/api/v1/studio/evidence').query(query).expect(200);
+  const eligible = baseline.body.data.items.filter((row: { canAttach: boolean }) => row.canAttach);
+  expect(eligible).toHaveLength(2);
+  const limit = baseline.body.data.items.indexOf(eligible[0]) + 1;
+  for (const ranking of ['semantic', 'hybrid']) {
+    const result = await agent.get('/api/v1/studio/evidence').query({ ...query, ranking, limit }).expect(200);
+    expect(result.body.data.items).toEqual([...baseline.body.data.items.slice(0, limit - 1), eligible[1]]);
+    expect(result.body.data.ranking.applied).toBe(ranking);
+  }
+});
+
 async function reader(evidenceLocalScorer: EvidenceLocalScorer) {
   const { app } = createApp(server.db, server.config, { evidenceLocalScorer });
   const agent = await loginAgent(app, 'editor@akhbar.tv');

@@ -11,6 +11,8 @@ export const aiWorkspaceEvidenceReference = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('wire'), id: entityId, version: z.int().positive() }),
   z.strictObject({
     kind: z.literal('transcript'),
+    binding: z.string().regex(/^[a-f0-9]{64}$/),
+    query: z.string().trim().min(2).max(100),
     materialId: z.string().regex(/^[\w:.-]{1,200}$/).refine(id => id !== '.' && id !== '..'),
     title: z.string().trim().min(1).max(200),
     startMs: z.int().nonnegative().nullable(),

@@ -205,10 +205,12 @@ export function studioEvidenceRouter(
         signal,
       )
       : undefined);
+    // Widen local retrieval only. Never increase the amount sent to a cloud scorer.
+    const candidateLimit = scorer && (req.query.ranking === 'semantic' || req.query.ranking === 'hybrid') ? 30 : limit;
     const read = () => db.transaction(() => {
       const auth = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
       if (!auth) throw new BusinessWriteError(404, 'التغطية غير متاحة.');
-      const result = searchStudioEvidence(db, auth, workspace.data, selectedId, query.data, limit);
+      const result = searchStudioEvidence(db, auth, workspace.data, selectedId, query.data, candidateLimit);
       const scope = { userId: auth.user.id, dbId: db.dbId };
       const items = !activeScorer && replay && req.query.ranking === 'hybrid' && !result.partial
         ? replayEvidenceRanking(replay, { ...scope, workspace: workspace.data }, query.data, result.items) : result.items;
@@ -233,7 +235,7 @@ export function studioEvidenceRouter(
         } else data = current;
       }
     }
-    res.json({ data: activeScorer ? { ...data, ranking: { requested, applied } } : data });
+    res.json({ data: activeScorer ? { ...data, items: data.items.slice(0, limit), ranking: { requested, applied } } : data });
   });
   return router;
 }

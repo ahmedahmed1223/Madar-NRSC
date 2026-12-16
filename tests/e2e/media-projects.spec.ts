@@ -93,12 +93,12 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
       if (route.request().method() === 'PUT') {
         if (rejectSave) return route.fulfill({ status: 409, json: { code: 'PROJECT_VERSION_CONFLICT' } });
         const input = route.request().postDataJSON();
-        expect(input.revision).toBe('initial');
-        expect(input.clips).toEqual([{ ...sharedClips[0], endMs: 5000 }]);
+        expect(input.revision).toBe(sharedRevision);
+        expect(input.clips).toEqual([{ ...sharedClips[0], endMs: sharedRevision === 'team' ? 4000 : 5000 }]);
         sharedRevision = 'saved';
         return route.fulfill({ json: { ...input, id, revision: sharedRevision, editable: true } });
       }
-      return route.fulfill({ json: { id, title: 'مشروع غرفة الأخبار', description: '', editable: true,
+      return route.fulfill({ json: { id, title: 'مشروع غرفة الأخبار', description: sharedRevision === 'team' ? 'تعديل زميل' : '', editable: true,
         revision: sharedRevision, clips: sharedClips } });
     });
 
@@ -191,6 +191,20 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     await editor.getByRole('button', { name: 'حفظ المشروع' }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'تغيّر المشروع لدى زميل' })).toBeVisible();
     await expect(endTime).toHaveValue('4');
+    sharedRevision = 'team';
+    await editor.getByRole('button', { name: 'مقارنة مع نسخة الفريق' }).click();
+    const review = editor.getByRole('region', { name: 'مراجعة تعديلات الفريق' });
+    const apply = review.getByRole('button', { name: 'تطبيق الدمج في المحرّر' });
+    await expect(apply).toBeDisabled();
+    await review.getByLabel('تعديلاتي').check();
+    await apply.click();
+    await expect(editor.getByLabel('وصف المشروع')).toHaveValue('تعديل زميل');
+    await expect(endTime).toHaveValue('4');
+    expect(sharedRevision).toBe('team');
+    rejectSave = false;
+    await editor.getByRole('button', { name: 'حفظ المشروع' }).click();
+    await expect(page.getByText('حُفظ المشروع المشترك.', { exact: true })).toBeVisible();
+    expect(sharedRevision).toBe('saved');
   } finally {
     await close();
   }

@@ -553,7 +553,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   };
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
 
-  app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit));
+  const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
+  app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit, pilot?.evidenceLocalScorer));
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
@@ -764,7 +765,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/stories', coverageRelationsRouter(db, sync));
   app.use('/api/v1/stories', coverageResearchRouter(db));
   app.use('/api/v1/episodes', episodeResearchRouter(db));
-  const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
   const cloudEvidenceIndex = !pilot?.evidenceLocalScorer && !pilot?.evidenceReplay ? createCloudEvidenceIndex(db, config) : undefined;
   app.use('/api/v1/studio', studioEvidenceRouter(db, pilot?.evidenceReplay, pilot?.evidenceLocalScorer, cloudEvidenceIndex));
   app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
