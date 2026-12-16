@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { INTAKE_CHUNK_BYTES } from '../shared/intakeChunk';
 import { measureGuestUpload, testGuestDevices, type GuestCheckResult } from '../services/guestTechProbe';
 
 const endpoint = '/api/v1/external-intake';
@@ -35,11 +36,15 @@ function IntakeTicketPage({ token }: { token: string }) {
   const [result, setResult] = useState<GuestCheckResult>();
   const [done, setDone] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const uploadController = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadController.current?.abort(), []);
   useEffect(() => {
     const controller = new AbortController();
     setError('');
-    send('/info', { token }, controller.signal).then(data => setInfo(data.data)).catch(reason => {
+    send('/info', { token }, controller.signal).then(({ data }) => {
+      setInfo(data);
+      if (data.receipt) setDone('استُلم الملف. رقم الإيصال ' + data.receipt);
+    }).catch(reason => {
       if (!controller.signal.aborted) setError(reason instanceof TypeError || reason instanceof SyntaxError ? 'تعذّر الاتصال بمدار للتحقق من الرابط.' : reason.message);
     });
     return () => controller.abort();
@@ -49,34 +54,42 @@ function IntakeTicketPage({ token }: { token: string }) {
     if (!file || !info || busy) return;
     if (file.size > info.maxUpload) { setError('الملف أكبر من الحد المسموح.'); return; }
     setActivity('upload'); setError(''); setUploadProgress(0);
+    const controller = new AbortController();
+    uploadController.current = controller;
+    const signal = controller.signal;
+    const headers = { ...HEADER, 'X-Madar-Intake': token };
+    const chunk = (index: number) => file.slice(index * INTAKE_CHUNK_BYTES, (index + 1) * INTAKE_CHUNK_BYTES);
     try {
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhrRef.current = xhr;
-        xhr.open('POST', endpoint + '/upload');
-        xhr.setRequestHeader('X-NRCS-Client', 'web');
-        xhr.setRequestHeader('X-Madar-Intake', token);
-        xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-        xhr.upload.onprogress = (ev) => {
-          if (ev.lengthComputable && ev.total > 0) setUploadProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
-        };
-        xhr.onload = () => {
-          let data: any = {};
-          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
-          if (xhr.status >= 200 && xhr.status < 300) resolve();
-          else reject(new Error(data.error || 'تعذر رفع الملف.'));
-        };
-        xhr.onerror = () => reject(new Error('تعذر الاتصال بالخادم أثناء رفع الملف.'));
-        xhr.onabort = () => reject(new Error('تم إيقاف رفع الملف.'));
-        xhr.send(file);
-      });
-      setDone(info.kind === 'work' ? 'استلم مدار الملف وأرفقه بالعمل المطلوب.' : 'استلم مدار الملف الأصلي وأودعه في مكتبة الوسائط.');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'تعذر رفع الملف.'); }
-    finally { xhrRef.current = null; setActivity(null); setUploadProgress(null); }
+      const hashes: string[] = [];
+      while (hashes.length * INTAKE_CHUNK_BYTES < file.size) {
+        signal.throwIfAborted();
+        const digest = await crypto.subtle.digest('SHA-256', await chunk(hashes.length).arrayBuffer());
+        hashes.push(Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''));
+      }
+      const initial = await send('/upload-progress', { token, name: file.name, size: file.size, mime: file.type, hashes }, signal);
+      let receipt = initial.receipt;
+      if (!receipt) {
+        for (let index = initial.next; index < hashes.length; index++) {
+          setUploadProgress(Math.floor(index * INTAKE_CHUNK_BYTES * 100 / file.size));
+          const part = await fetch(endpoint + '/upload-chunk', { method: 'POST', signal, body: chunk(index),
+            headers: { ...headers, 'Content-Type': 'application/octet-stream', 'X-Chunk-Index': String(index) } });
+          const result = await part.json();
+          if (!part.ok || result.next !== index + 1) throw new Error(result.error || 'لم يتأكد استلام الجزء.');
+        }
+        setUploadProgress(99);
+        const final = await fetch(endpoint + '/upload', { method: 'POST', signal, headers: { ...headers, 'X-Intake-Complete': '1' } });
+        const result = await final.json();
+        if (!final.ok || !result.receipt) throw new Error(result.error || 'تعذّر التحقق من الاستلام.');
+        receipt = result.receipt;
+      }
+      setDone((info.kind === 'work' ? 'استلم مدار الملف وأرفقه بالعمل المطلوب.' : 'استلم مدار الملف الأصلي وأودعه في مكتبة الوسائط.') + ' رقم الإيصال ' + receipt);
+    } catch (reason) {
+      setError(signal.aborted ? 'أُوقف الرفع. يمكنك استئنافه بالملف نفسه.' : reason instanceof TypeError || reason instanceof SyntaxError
+        ? 'انقطع الاتصال. اختر الملف نفسه لاستئناف الرفع أو التحقق من الإيصال.' : reason instanceof Error ? reason.message : 'تعذر رفع الملف.');
+    } finally { uploadController.current = null; setActivity(null); setUploadProgress(null); }
   };
   const cancelUpload = () => {
-    xhrRef.current?.abort();
+    uploadController.current?.abort();
   };
   const check = async () => {
     if (!videoRef.current || busy) return;

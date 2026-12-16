@@ -8,7 +8,7 @@ export const STUDIO_DISPLAY_PROFILES = [
 ] as const;
 
 type ProfileId = typeof STUDIO_DISPLAY_PROFILES[number]['id'];
-type Profile = { mode?: AirDisplayMode; fontSize?: AirTextSize };
+type Profile = { mode?: AirDisplayMode; fontSize?: AirTextSize; device?: { width: number; height: number; fullscreen: boolean; at: number } };
 type Profiles = Partial<Record<ProfileId, Profile>>;
 type State = { key: string | null; id: ProfileId | ''; profiles: Profiles; selectionFailed: boolean; storageFailed: boolean };
 
@@ -24,10 +24,12 @@ function readProfiles(key: string): Profiles {
     if (!Object.hasOwn(value, id)) continue;
     const details = (value as Record<string, unknown>)[id];
     if (!details || typeof details !== 'object') continue;
-    const { mode, fontSize } = details as Record<string, unknown>;
+    const { mode, fontSize, device } = details as Profile;
     profiles[id] = {
       mode: mode === 'OPERATIONAL' || mode === 'TEXT' ? mode : undefined,
       fontSize: AIR_TEXT_SIZES.find(size => size === fontSize),
+      device: device && Number.isSafeInteger(device.width) && Number.isSafeInteger(device.height) &&
+        typeof device.fullscreen === 'boolean' && Number.isSafeInteger(device.at) && device.at > 0 && device.at <= Date.now() ? device : undefined,
     };
   }
   return profiles;

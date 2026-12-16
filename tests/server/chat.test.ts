@@ -39,6 +39,20 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 
+it('searches four accessible channels without revealing private conversations', async () => {
+  const channels = ['general', 'field', dmChannel('usr-2', 'usr-3'), groupChannel('shown'), groupChannel('hidden'), dmChannel('usr-3', 'usr-6')];
+  channels.forEach((channel, i) => {
+    const id = 'across-' + i;
+    server.db.writeRow('messages', id, { id, channel, text: 'حوارالتسليم', timestamp: new Date().toISOString(), to: i === 3 ? ['usr-2'] : ['usr-3'] }, 0, null);
+  });
+  try {
+    const page = await editor.get('/api/v1/chat/search').query({ scope: 'all', q: 'حوارالتسليم' }).expect(200);
+    expect(page.body.messages.map((message: {channel: string}) => message.channel).sort()).toEqual(channels.slice(0, 4).sort());
+  } finally {
+    channels.forEach((_, i) => server.db.deleteRow('messages', 'across-' + i, null));
+  }
+});
+
 it('opens older private messages independently and shares reactions and pins only with participants', async () => {
   const channel = dmChannel('usr-3', 'usr-6');
   const messageIds = ['msg-night-01', 'msg-night-02', 'msg-night-03'];

@@ -1,3 +1,4 @@
+import { recentConversation } from '../../shared/conversationWindow';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { isAssistantBlocked } from '../../shared/assistantSurfaces';
 import type { AssistantMode } from './AssistantEntry';
@@ -515,6 +516,12 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     </div>}
   </div>;
 
+  const pinScope = JSON.stringify([memoryScope, remote?.provider, remote?.model, model, capabilities.history]);
+  const [pin, setPin] = useState({ scope: '', text: '' });
+  const pinned = pin.scope === pinScope ? pin.text : '';
+  const setPinned = (text: string) => setPin({ scope: pinScope, text });
+  useEffect(() => setPin({ scope: '', text: '' }), [pinScope]);
+  const canPin = !!threadId && !isTemporary && capabilities.history && (!remote || includeHistory);
   const send = async (text: string, regenerateFrom?: string, searchOnly = false) => {
     if ((isTemporary && !temporaryAllowed) || (regenerateFrom && !allowRegeneration)) return false;
     const docRefs = evidence.flatMap((item): AiWorkspaceEvidenceReference[] =>
@@ -547,7 +554,14 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     }
     // The disclosure flags below belong to this review only, even on cancellation or failure.
     if (remote) setConsent(null);
-    const sent = await generation.send(text, model, useMemory, {
+    const correction = canPin && !regenerateFrom && !searchOnly && (!remote || includeHistory) ? pinned.trim() : '';
+    const prompt = correction && !text.includes(correction) && !historyPreview.some(m => m.role === 'user' && m.content.includes(correction))
+      ? text + '\n\nتصحيح مرجعي من المستخدم\n' + correction : text;
+    if (prompt.length > 12000) {
+      notify({ type: 'warning', message: 'اختصر النص أو التصحيح المرجعي قبل الإرسال.' });
+      return false;
+    }
+    const sent = await generation.send(prompt, model, useMemory, {
       regenerateFrom, remote, includeHistory, includeInstructions,
       webSearch: freeMode && webSearch && !includeHistory && !regenerateFrom && !declinesWebSearch(text),
       useSharedMemory, useProjectMemory: projectOpen && !isTemporary && useProjectMemory,
@@ -594,6 +608,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const storedMessages = history?.threadId === threadId ? history?.messages ?? [] : [];
   const baseMessages = isTemporary ? generation.temporaryMessages : storedMessages;
   const messages = [...baseMessages, ...generation.messages.filter(message => !baseMessages.some(existing => existing.id === message.id))];
+  const historyPreview = !canPin ? [] : recentConversation(messages.flatMap((item, index) => {
+    const reply = messages[index + 1];
+    return item.role === 'user' && reply?.role === 'assistant' && !reply.streaming && !reply.interrupted &&
+      reply.id === item.id.replace(/-input$/, '-output') ? [{ state: 'complete', input: item.text, output: reply.text }] : [];
+  }));
   const hideLauncherButton = <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800" onClick={hideLauncher}>
     <EyeOff size={16} aria-hidden="true" />إخفاء زر المساعد العائم
   </button>;
@@ -634,6 +653,18 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         السياق المسموح والمصادر المختارة</label>}
     </div>}
+    {canPin && <details className="text-xs">
+      <summary className="min-h-11 cursor-pointer py-3">معاينة سجل السياق · {historyPreview.length / 2} من آخر 8 جولات</summary>
+      <p>الأحدث أولى ضمن 8000 حرف. البحث على الويب يستخدم السؤال وحده. تسبق سياسة المؤسسة تعليمات البرنامج والمشروع والتفضيلات الشخصية.</p>
+      <ol className="max-h-44 overflow-y-auto space-y-2">{historyPreview.map((item, index) =>
+        <li key={index} className="whitespace-pre-wrap break-words"><strong>{item.role === 'user' ? 'أنت' : 'المساعد'}</strong> {item.content}</li>)}</ol>
+      <label>تصحيح مرجعي لهذه المحادثة
+        <textarea rows={2} maxLength={500} disabled={generation.sending} value={pinned}
+          onChange={e => setPinned(e.target.value)} className="block w-full rounded-lg border border-slate-300 p-2" />
+      </label>
+      <p>يُضاف التصحيح إلى رسالتك عند الإرسال العادي إذا غاب عن السجل. ينتهي تثبيته عند تغيير المحادثة أو إعادة التحميل.</p>
+      {pinned && <button type="button" className="min-h-11" onClick={() => setPinned('')}>إزالة التثبيت</button>}
+    </details>}
     {remote && !canInclude && !historyAllowed && <small>تسمح الإدارة بالرسالة وحدها لهذا الاتصال.</small>}
     {!freeMode && Object.values(capabilities).includes(false) && <small className="basis-full text-slate-600">
       قيّدت الإدارة استخدام {[!capabilities.history && 'السجل', !capabilities.personalMemory && 'الذاكرة الشخصية',
@@ -721,7 +752,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   </> : optionsOpen ? hideLauncherButton : undefined;
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
-  const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
+  const contextStrip = <>{canPin && pinned.trim() && <button type="button" className="block max-w-full truncate px-3 py-2 text-start text-xs underline" onClick={() => setOptionsOpen(true)}>تصحيح مثبّت للمحادثة • {pinned}</button>}<TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
     starting={!threadId && !isTemporary} historyAvailable={historyAllowed} webAvailable={modelHasWeb}
     following={following} webEnabled={webSearch} localHistory={!remote && capabilities.history}
     onFollow={followKey ? () => {
@@ -739,7 +770,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}
     temporary={isTemporary} history={!!includeHistory} include={usingContext}
     activeRecordAttached={!!effectiveActiveRecord} useTools={effectiveUseTools} transcriptCount={transcriptItems.length}
-    agent={selectedAgent?.label} evidence={evidence} domain={domain} />;
+    agent={selectedAgent?.label} evidence={evidence} domain={domain} /></>;
   const startPanel = <EditorialStart free={freeMode} newsroom={canOpenNewsroom && !projectOpen} programmes={canOpenProgrammes && (!projectOpen || domain === 'programmes')}
     reviews={canReviewEditorial && !projectOpen} domain={domain} project={projectOpen}
     changeArea={changeArea} />;

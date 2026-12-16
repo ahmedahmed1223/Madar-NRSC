@@ -1,5 +1,9 @@
 import { useState } from 'react';
 import { appLocale } from '../../shared/dateFormat';
+import { historyCsv, historyLocalTime } from '../../shared/cgHistory';
+import { stationTimeZone } from '../../shared/dates';
+import { downloadCsv } from '../../services/csvExport';
+import { apiService } from '../../services/api';
 import { cgDecisions, cgEvidenceSources, cgHistoryCategories, type CgHistoryItem } from '../../shared/cgHistory';
 import { bridgePath, cgCommand, useCgCommand, useCgQuery } from './cgApi';
 import { CgError, cgButton, cgInput, cgPanel } from './CgControls';
@@ -58,6 +62,8 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
   const [offset, setOffset] = useState(0);
   const invalid = !!from && !!to && from > to;
   const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+  const zone = stationTimeZone(apiService.getSettings().defaultTimezone) || 'UTC';
+  params.set('basis', 'station');
   if (category) params.set('category', category);
   if (from) params.set('from', from);
   if (to) params.set('to', to);
@@ -72,6 +78,9 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
         <p className="mt-1 text-sm text-slate-600">قبول الأمر في الجسر لا يؤكد ظهوره على البث.</p>
       </div>
       <button type="button" className={cgButton} disabled={invalid} onClick={() => void history.refresh()}>تحديث السجل</button>
+      <button type="button" className={cgButton} disabled={invalid || !history.data?.items.length} onClick={() => {
+        if (history.data) downloadCsv('cg-history-' + stationId, historyCsv(history.data.items, zone));
+      }}>تصدير الصفحة بالتوقيتين</button>
     </div>
     <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 sm:grid-cols-3">
       <label className="grid min-w-0 gap-1 text-xs font-semibold">نوع الإجراء
@@ -87,7 +96,7 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
         <input type="date" className={cgInput + ' w-full min-w-0'} value={to} aria-invalid={invalid} onChange={e => { setTo(e.target.value); setOffset(0); }} />
       </label>
     </div>
-    <p className="text-xs text-slate-600">التواريخ والأوقات بتوقيت UTC.</p>
+    <p className="text-xs text-slate-600">التصفية بتوقيت المحطة <bdi>{zone}</bdi>. يظهر توقيت UTC للمطابقة.</p>
     {invalid && <p role="alert" className="text-sm text-rose-800">تاريخ البداية يجب ألا يكون بعد تاريخ النهاية.</p>}
     {!invalid && history.pending && <p role="status">جارٍ تحميل السجل…</p>}
     {history.error && <CgError error={history.error} />}
@@ -101,7 +110,8 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
           </div>
           <div className="min-w-0 break-words text-xs text-slate-700">
             <p><bdi>{item.actorName}</bdi></p>
-            <time dateTime={item.at} className="tabular-nums"><bdi>{date.format(new Date(item.at))}</bdi></time>
+            <time dateTime={item.at} className="block tabular-nums"><bdi>{historyLocalTime(item.at, zone)}</bdi> · المحطة</time>
+            <time dateTime={item.at} className="tabular-nums"><bdi>{date.format(new Date(item.at))}</bdi> UTC</time>
           </div>
           <span className={'justify-self-start rounded-full px-2 py-1 text-xs font-semibold ' + outcomes[item.outcome][1]}>{outcomes[item.outcome][0]}</span>
           {item.outcome === 'uncertain' && item.category === 'send' && <ReviewObservation item={item} refresh={history.refresh} />}

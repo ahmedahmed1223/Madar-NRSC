@@ -34,7 +34,16 @@ test('targets only current registered device, reports provider acceptance, and o
     await expect(panel.getByText('اشتراك هذا الجهاز: مسجّل لدى مدار')).toBeVisible();
     await panel.getByRole('button', { name: 'إرسال تجربة لهذا الجهاز' }).click();
     await expect(panel.getByRole('status')).toContainText('لا يؤكد وصوله أو صدور صوت');
-    expect(tests).toEqual([{ url: '/api/v1/notifications/test-device', body: { endpoint: thisDevice } }]);
+    expect(tests).toEqual([{ url: '/api/v1/notifications/test-device', body: { endpoint: thisDevice, trial: expect.stringMatching(/^trial-/) } }]);
+    const first = (tests[0] as {body: {trial: string}}).body.trial;
+    await panel.getByRole('button', { name: 'إرسال تجربة لهذا الجهاز' }).click();
+    await panel.getByText('سجل التجارب على هذا الجهاز (2)').click();
+    await panel.getByLabel('إفادتي').last().selectOption('silent');
+    await page.goto('/?open=%2Falerts&deviceTest=' + first);
+    await panel.getByText('سجل التجارب على هذا الجهاز (2)').click();
+    await expect(panel.getByText(/فُتح رابط التجربة/)).toHaveCount(1);
+    await expect(panel.getByLabel('إفادتي').last()).toHaveValue('silent');
+    await expect(panel.getByLabel('إفادتي').first()).toHaveValue('');
     await panel.getByText('وصل التنبيه بلا صوت أو لم يظهر؟', { exact: true }).click();
     const device = panel.getByRole('combobox', { name: 'نوع الجهاز' });
     await device.selectOption('xiaomi');
@@ -71,7 +80,7 @@ test('does not turn non-acceptance or endpoint absence into success or a blast t
       const { panel, tests } = await fixture(page, options);
       await panel.getByRole('button', { name: 'إرسال تجربة لهذا الجهاز' }).click();
       await expect(panel.getByRole('alert')).toContainText(output);
-      expect(tests).toEqual([{ url: '/api/v1/notifications/test-device', body: { endpoint: thisDevice } }]);
+      expect(tests).toEqual([{ url: '/api/v1/notifications/test-device', body: { endpoint: thisDevice, trial: expect.stringMatching(/^trial-/) } }]);
     } finally { await close(); }
   }
 });

@@ -308,6 +308,7 @@ export interface BreakingNews {
 }
 
 export interface ProgramType {
+  preparationTemplate?: string;
   id: string;
   nameAr: string;
   name?: string;
@@ -639,6 +640,8 @@ export interface AppNotification {
   actionKind?: 'story-review' | 'story-rework' | 'card-review' | 'card-rework' | 'task-completed';
   actionStepId?: string;
   resolvedAt?: string;
+  resolution?: string;
+  acknowledgedAt?: string;
   id: string;
   userId: string;
   title: string;

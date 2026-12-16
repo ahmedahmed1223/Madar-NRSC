@@ -91,6 +91,7 @@ export interface AiAdminUsageReport {
   until: string;
   scope: { stationName: string; departmentName: string };
   reservations: number;
+  services?: { group: string; successes: number; retries: number; pending: number; oldest?: number; averageUsd: string | null }[];
   totals: UsageTotals;
   providers: { provider: string; totals: UsageTotals }[];
 }

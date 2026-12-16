@@ -153,7 +153,8 @@ function present(db: NewsroomDatabase, auth: AuthContext, access: Access, view: 
     { stationId: d.stationId, departmentId: d.departmentId } : undefined;
   const draft = view.owned ? validDraft(db, access, view.row) : undefined;
   return { id, version: v, domain: d.domain, ownerId: d.ownerId, title: d.title, angle: d.angle, reason: d.reason,
-    status: d.status, visibility: d.visibility, team, createdAt: d.createdAt, updatedAt: d.updatedAt, decision: d.decision,
+    status: d.status === 'deferred' && (ideaDue(d.decision?.at) || (view.source && view.source.version !== view.source.reviewedVersion)) ? 'candidate' : d.status,
+    visibility: d.visibility, team, createdAt: d.createdAt, updatedAt: d.updatedAt, decision: d.decision,
     source: view.source, converted: !!d.conversion, draft, canEdit: view.owned && access.canCreate && !d.conversion,
     canShare: view.owned && access.canCreate && view.isTeam,
     canUnshare: view.owned && access.canCreate && d.visibility === 'team',
@@ -259,7 +260,7 @@ export function changeEditorialIdeaBank(context: Writer, input: Input): { idea: 
     } else {
       if (!canDecide(access, view)) return denied();
       const status = decisions[input.decision];
-      if (status === idea.status) return { idea: present(db, auth, access, view) };
+      if (status === present(db, auth, access, view).status) return { idea: present(db, auth, access, view) };
       patch = { status, decision: { by: auth.user.id, at: now } };
     }
   }
@@ -309,3 +310,4 @@ export function editorialIdeaBankRouter(db: NewsroomDatabase, sync: SyncService)
   });
   return router;
 }
+import { ideaDue } from '../shared/editorialIdeaBank';

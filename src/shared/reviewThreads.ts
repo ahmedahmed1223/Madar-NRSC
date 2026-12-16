@@ -25,3 +25,11 @@ export function anchorStatus(text: string, quote: string): 'matched' | 'stale' |
   if (at < 0) return 'stale';
   return text.indexOf(quote, at + quote.length) >= 0 ? 'ambiguous' : 'matched';
 }
+export function threadAnchor(text: string, thread: ReviewThread, version: string) {
+  const status = anchorStatus(text, thread.quote);
+  if (status !== 'matched' || version === thread.baseVersion) return status;
+  const at = text.indexOf(thread.quote);
+  if (!thread.contextBefore && !thread.contextAfter) return 'ambiguous';
+  return text.slice(0, at).endsWith(thread.contextBefore) && text.slice(at + thread.quote.length).startsWith(thread.contextAfter)
+    ? 'matched' : 'ambiguous';
+}

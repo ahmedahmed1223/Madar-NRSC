@@ -128,6 +128,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const enteringCompletion = (status === 'IN_REVIEW' || status === 'COMPLETED') && (!editingTask || initialStatus !== status);
   const [historyReason, setHistoryReason] = useState('');
   const [blockedReason, setBlockedReason] = useState(() => editingTask?.blockedReason || '');
+  const [estimate, setEstimate] = useState(String(editingTask?.estimateMinutes || ''));
+  const [blockerOwner, setBlockerOwner] = useState(editingTask?.blockerOwnerId || '');
+  const [reviewAt, setReviewAt] = useState(editingTask?.blockerReviewAt ? toLocalInputValue(editingTask.blockerReviewAt) : '');
   const [deliveryNote, setDeliveryNote] = useState(() => editingTask?.deliveryNote || '');
   const [checklist, setChecklist] = useState<TaskChecklistItem[]>(() => (Array.isArray(editingTask?.checklist) ? editingTask.checklist : []));
   const [newChecklistText, setNewChecklistText] = useState('');
@@ -153,7 +156,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const newTaskId = useRef(initialTaskId);
   const [queued, setQueued] = useState<{ id: string; snapshot: string } | null>(null);
   const [confirmedSnapshot, setConfirmedSnapshot] = useState('');
-  const formValues = { pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, historyReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds, reference, appliedTemplate };
+  const formValues = { estimate, blockerOwner, reviewAt, pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, historyReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds, reference, appliedTemplate };
   const snapshot = JSON.stringify(formValues);
 
   const draft = useFormDraft(
@@ -170,6 +173,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setCategoryId(value.categoryId || '');
       setDepartmentId(value.departmentId || '');
       setDueDate(value.dueDate);
+      setEstimate(value.estimate || ''); setBlockerOwner(value.blockerOwner || ''); setReviewAt(value.reviewAt || '');
       setAssigneeId(value.assigneeId);
       setStatus(normalizeTaskStatus(value.status));
       setBlockedReason(value.blockedReason || '');
@@ -339,7 +343,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         }),
         ...(deadline && (editingTask?.dueDate ? dueDate !== toLocalInputValue(editingTask.dueDate) : true) && { dueDate: deadline }),
         reminderOptions,
-        ...(canAssign && !bridgeManaged ? { recurrence, dependsOnTaskIds } : {}),
+        ...(canAssign && !bridgeManaged ? { recurrence, dependsOnTaskIds, estimateMinutes: Number(estimate) || undefined } : {}),
+        ...(status === 'BLOCKED' && !bridgeManaged && { blockerOwnerId: blockerOwner || undefined, blockerReviewAt: reviewAt ? fromLocalInputValue(reviewAt) : undefined }),
         ...(!bridgeManaged && { status }),
         ...(editingTask && historyReason.trim() ? { historyReason: historyReason.trim() } : {}),
         ...(status === 'BLOCKED' && (reason || editingTask?.blockedReason) ? { blockedReason: reason } : {}),
@@ -577,6 +582,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           </div>
 
           {status === 'BLOCKED' && (
+            <div className="grid gap-3">
             <label className="block space-y-1 text-xs font-bold text-slate-700">
               سبب التوقف
               <textarea
@@ -588,6 +594,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 rows={3}
               />
             </label>
+            <label className="grid gap-1 text-xs font-bold">مسؤول إزالة العائق
+              <select className="min-h-11 rounded-lg border px-2" value={blockerOwner} onChange={e => setBlockerOwner(e.target.value)}>
+                <option value="">غير محدد</option>
+                {allUsers.filter(user => user.isActive !== false && !user.deletedAt).map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-bold">موعد مراجعة العائق<input className="min-h-11 rounded-lg border px-2" type="datetime-local" value={reviewAt} onChange={e => setReviewAt(e.target.value)} /></label>
+            </div>
           )}
 
           {editingTask && isTaskClosed(editingTask.status) && <label className="block text-xs font-semibold text-slate-700">
@@ -724,6 +738,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-blue-500"
               dir="ltr"
             />
+            {canAssign && !bridgeManaged && <label className="mt-2 grid gap-1 text-xs font-bold">الجهد المقدّر بالدقائق
+              <input type="number" min={1} max={100000} value={estimate} onChange={e => setEstimate(e.target.value)} className="min-h-11 rounded-lg border px-2" />
+            </label>}
             {pastDueOpenTask && <p role="status" className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">موعد التسليم الذي اخترته مضى، والمهمة ما زالت مفتوحة.</p>}
           </div>
 

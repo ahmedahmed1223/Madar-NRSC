@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { foldArabic, matchesSearch } from '../shared/arabicSearch';
+import { foldArabic, matchesSearch, parseQuery } from '../shared/arabicSearch';
 import { ENTITY_ID_PATTERN, type EntityRow } from '../shared/collections';
 import type { StudioEvidenceHit, StudioEvidenceKind, StudioEvidenceWorkspace } from '../shared/studioEvidence';
 import { recordedNewsDate } from '../shared/coverageSourceDate';
@@ -220,7 +220,52 @@ export function studioEvidenceRouter(
     let data = read();
     const requested = req.query.ranking === 'semantic' || req.query.ranking === 'hybrid' ? req.query.ranking : 'lexical';
     let applied = 'lexical';
-    if (activeScorer && requested !== 'lexical' && !data.partial) {
+    const parsed = parseQuery(query.data);
+    if (scorer && requested !== 'lexical' && data.partial && !parsed.empty && !parsed.phrases.length && !parsed.excluded.length) {
+      // Local pilot only. A bounded second window can add published matches without
+      // disclosing more passages to an external scorer or holding a DB transaction.
+      const candidates = () => db.transaction(() => {
+        const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
+        if (!actor) throw new BusinessWriteError(404, 'التغطية غير متاحة.');
+        const access = coverageRecordAccess(db, actor);
+        return db.listCollection('news', { limit: SCAN_CAP + 240 }).slice(SCAN_CAP).flatMap(row => {
+          if (!access.canRead('news', row)) return [];
+          const excerpt = publishedExcerpt(row);
+          return excerpt ? [hit(row, 'news', query.data, excerpt.title, excerpt.text,
+            { publishedExcerpt: excerpt, canAttach: true, publishedAt: clean(row.d?.publishDate, 80) || undefined })] : [];
+        });
+      });
+      const extra = candidates();
+      if (extra.length) {
+        const closed = new AbortController();
+        res.once('close', () => closed.abort());
+        const signal = AbortSignal.any([closed.signal, AbortSignal.timeout(8000)]);
+        const matches: { item: StudioEvidenceHit; score: number }[] = [];
+        try {
+          for (let i = 0; i < extra.length; i += 30) {
+            signal.throwIfAborted();
+            const batch = extra.slice(i, i + 30);
+            const scores = await Promise.race([
+              scorer(data.query, batch.map(({ publishedExcerpt: e }) => e!.title + '. ' + e!.text), signal),
+              new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+            ]);
+            if (scores.length !== batch.length || scores.some(s => !Number.isFinite(s) || Math.abs(s) > 1)) throw new Error('Invalid local scores');
+            batch.forEach((item, index) => {
+              if (scores[index] >= 0.8) matches.push({ item, score: scores[index] });
+            });
+          }
+        } catch { matches.length = 0; }
+        if (closed.signal.aborted) return;
+        data = read();
+        if (!signal.aborted && matches.length && JSON.stringify(extra) === JSON.stringify(candidates())) {
+          const additions = matches.sort((a, b) => b.score - a.score).map(m => m.item);
+          const split = requested === 'hybrid' ? Math.min(3, limit - 1) : 0;
+          data.items.splice(split, 0, ...additions);
+          data.total += additions.length;
+          applied = requested;
+        }
+      }
+    } else if (activeScorer && requested !== 'lexical' && !data.partial) {
       // Never hold an application transaction during inference. Discard scores if any authorized result changed.
       const closed = new AbortController();
       const pending = rankLocalEvidence(activeScorer, data.query, data.items, closed.signal, requested);

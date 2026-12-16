@@ -5,6 +5,14 @@
  */
 
 import { bookingDayWindow } from './bookingDay';
+import { fromLocalInputValue } from './dates';
+
+export function diaryBooking(entry: Partial<DiaryEntry>, setup: number) {
+  const start = Date.parse(fromLocalInputValue(entry.date + 'T' + (entry.startTime || '09:00')));
+  const end = entry.endTime ? Date.parse(fromLocalInputValue(entry.date + 'T' + entry.endTime)) : start + 3 * 3600000;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !Number.isInteger(setup) || setup < 0 || setup > 1440) return null;
+  return { start: new Date(start - setup * 60000).toISOString(), end: new Date(end).toISOString() };
+}
 
 // ---------- planning diary ----------
 

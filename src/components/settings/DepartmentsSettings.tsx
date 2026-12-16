@@ -4,6 +4,9 @@ import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
 import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Save, Search } from 'lucide-react';
 import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { navigateTo } from '../../services/uiEvents';
+import { isRequestClosed } from '../../shared/production';
 import { dataStore } from '../../services/dataStore';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
@@ -94,10 +97,17 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
   const people = apiService.getUsers().filter((u) => !u.deletedAt && u.isActive !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
   const usage = useMemo(departmentUsage, []);
 
-  const filtered = Boolean(query.trim() || stationFilter || archiveFilter !== 'all');
+  const [leadFilter, setLeadFilter] = useState('');
+  const filtered = Boolean(query.trim() || stationFilter || archiveFilter !== 'all' || leadFilter);
+  const viewer = apiService.getCurrentUser();
+  const requests = RbacService.canOpenScreen(viewer, 'requests') ? apiService.getRequests().filter(row => !row.deletedAt && !isRequestClosed(row.status)) : [];
+  const tasks = RbacService.canOpenScreen(viewer, 'tasks') ? apiService.getTasks().filter(task => !['DONE', 'CANCELLED', 'COMPLETED'].includes(task.status)) : [];
+  const memberDepts = new Map(people.map(person => [person.id, departmentIdOf(person, list)]));
+  const tasksFor = (id: string) => tasks.filter(task => (task.departmentId || memberDepts.get(task.assigneeId || task.assignedToId || '')) === id);
   const eligible = list.filter(department => {
     const scope = departmentStationIds(department, list);
     const head = people.find(person => person.id === departmentHead(department.id, list));
+    if (leadFilter === 'head' && head || leadFilter === 'acting' && department.actingHead && Date.parse(department.actingHead.until) > Date.now()) return false;
     return (!stationFilter || !scope || scope.includes(stationFilter)) &&
       (archiveFilter === 'all' || !!department.archived === (archiveFilter === 'archived')) &&
       matchesQuery(query, department.name, head?.fullName, scope && departmentLocationLabel(department, list, stations));
@@ -178,6 +188,19 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
           const placement = clean.find(department => department.id === next.parentId)?.name
             ?? stations.find(station => station.id === nextLocation)?.name ?? 'المستوى الرئيسي';
           changes.push('نقل قسم «' + next.name + '» إلى «' + placement + '».');
+          const branch = new Set([next.id]);
+          for (let depth = 0; depth < clean.length; depth++) {
+            const size = branch.size;
+            for (const child of clean) if (child.parentId && branch.has(child.parentId)) branch.add(child.id);
+            if (branch.size === size) break;
+          }
+          changes.push(`الأعمال المحمّلة في الفرع · ${[...branch].flatMap(tasksFor).length} مهمة و${requests.filter(row => branch.has(row.departmentId)).length} طلب مفتوح.`);
+        }
+        const oldHead = departmentHead(old.id, previous);
+        const newHead = departmentHead(next.id, clean);
+        if (oldHead !== newHead || old.actingHead?.until !== next.actingHead?.until) {
+          const name = (id?: string) => people.find(person => person.id === id)?.fullName || 'غير محدّد';
+          changes.push(`متابعة «${next.name}» · من ${name(oldHead)} إلى ${name(newHead)}${next.actingHead ? ' حتى ' + new Date(next.actingHead.until).toLocaleString('ar') : ''}. بانتظار المراجعة ${tasksFor(next.id).filter(task => task.status === 'IN_REVIEW').length} مهمة. تبقى الإسنادات الفردية كما هي.`);
         }
       }
       if (!await confirmNamedChanges(changes, destructive)) return;
@@ -230,8 +253,11 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
             className="min-h-11 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm">
             <option value="all">كل الحالات</option><option value="active">الأقسام النشطة</option><option value="archived">الأقسام المؤرشفة</option>
           </select>
+          <select className="min-h-11 rounded-md border px-2 text-sm" aria-label="متابعة المسؤولية" value={leadFilter} onChange={event => setLeadFilter(event.target.value)}>
+            <option value="">كل المسؤوليات</option><option value="head">بلا مسؤول فعّال</option><option value="acting">بلا بديل سارٍ</option>
+          </select>
           {filtered && <button type="button" className="min-h-11 rounded-md px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
-            onClick={() => { setQuery(''); setStationFilter(''); setArchiveFilter('all'); }}>مسح الفلاتر</button>}
+            onClick={() => { setQuery(''); setStationFilter(''); setArchiveFilter('all'); setLeadFilter(''); }}>مسح الفلاتر</button>}
         </div>
         {filtered && <p role="status" className="text-sm text-slate-700">{eligible.length} من {list.length} قسمًا{chart ? ' · تظهر الأقسام الأم للمطابقات' : ''}</p>}
         {!chart && !eligible.length && <p className="rounded-lg border border-slate-200 bg-white p-3 text-sm">لا أقسام تطابق الفلاتر الحالية.</p>}
@@ -251,6 +277,8 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
           <ul className="min-w-0 space-y-3" aria-label={chart ? 'محرر القسم المحدد' : 'الأقسام القابلة للتحرير'}>
             {visible.map((d) => {
               const uses = usage.get(d.id) || 0;
+              const decisions = tasksFor(d.id).filter(task => task.status === 'IN_REVIEW');
+              const incoming = requests.filter(row => row.departmentId === d.id);
               return (
                 <li key={d.id} className={`border rounded-xl p-4 space-y-2 ${d.archived ? 'border-slate-200 bg-slate-50' : 'border-slate-200 bg-white'}`}>
                   {chart ? <h3 className="border-b border-slate-200 pb-2 text-base font-bold text-slate-900">تفاصيل القسم</h3>
@@ -260,6 +288,11 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
                     removable={canRemove(d)} uses={uses} patch={patch} toggleStation={toggleStation}
                     label={(option) => departmentOptionLabel(option, list, stations, people)}
                     onRemove={() => removeDepartment(d)} />
+                  {!!(decisions.length + incoming.length) && <details className="text-sm">
+                    <summary className="cursor-pointer font-bold">متابعة القسم · {decisions.length} مهمة للمراجعة و{incoming.length} طلب مفتوح</summary>
+                    {decisions.map(task => <button type="button" className="block min-h-11 text-blue-800" key={task.id} onClick={() => navigateTo.emit('/tasks/' + encodeURIComponent(task.id))}>{task.title}</button>)}
+                    {incoming.map(request => <button type="button" className="block min-h-11 text-blue-800" key={request.id} onClick={() => navigateTo.emit('/requests/' + encodeURIComponent(request.id))}>{request.title}</button>)}
+                  </details>}
                 </li>
               );
             })}

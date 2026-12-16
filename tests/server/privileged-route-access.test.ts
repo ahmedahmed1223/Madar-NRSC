@@ -93,6 +93,17 @@ describe('Privileged operations and scoped server routes', () => {
       id: 'personal-roster-own', label: 'الليلية', start: '22:00', end: '06:00', departmentLabel: expect.any(String),
     })]));
     expect(res.body.shifts.some((shift: { id: string }) => shift.id === 'personal-roster-colleague')).toBe(false);
+    const range = { from: res.body.from, to: res.body.to };
+    const review = (revision: string, baseline = false) => journalist.post('/api/v1/my-roster').set(H).send({ ...range, revision, baseline });
+    await review(res.body.review.revision, true).expect(200);
+    const row = server.db.getRow('roster', 'personal-roster-own')!;
+    server.db.writeRow('roster', row.id, { ...row.d, shift: 'EVENING', isLead: true }, row.v, own.id);
+    await review(res.body.review.revision).expect(409);
+    const updated = await journalist.get('/api/v1/my-roster').query(range).expect(200);
+    expect(updated.body.review.changes).toMatchObject([{ date: '2026-12-03', before: expect.stringContaining('22:00'), after: expect.stringContaining('14:00') }]);
+    expect((await review(updated.body.review.revision).expect(200)).body.recorded).toBe(true);
+    expect((await review(updated.body.review.revision).expect(200)).body.recorded).toBe(false);
+    expect((await journalist.get('/api/v1/my-roster').query(range).expect(200)).body.review).toBeUndefined();
   });
 
   it('P1-4: runs the read-only SQL console on a bounded snapshot', async () => {

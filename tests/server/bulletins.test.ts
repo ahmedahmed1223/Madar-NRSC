@@ -254,7 +254,7 @@ describe('bulletin approval chain', () => {
     }
     expect(row('bulletinStories', 'bst-chain').d.status).toBe('APPROVED');
     expect(pending()).toHaveLength(0);
-    expect(reviewNotices().every(n => n.resolvedAt && !n.isRead && !n.acknowledgedAt)).toBe(true);
+    expect(reviewNotices().every(n => n.resolvedAt && n.resolution && !n.isRead && !n.acknowledgedAt)).toBe(true);
     expect(row('bulletinStories', 'bst-chain').d.approvals.map((a: any) => a.stepId)).toEqual(['editor', 'chief']);
     const changedBulletin = row('bulletins', 'bul-chain');
     const additional = [...changedBulletin.d.approvalSteps, { id: 'additional', kind: 'USER', userId: 'usr-2' }];

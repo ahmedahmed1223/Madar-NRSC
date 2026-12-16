@@ -15,6 +15,8 @@ export type IntakeTicket = {
   issuer: string;
   expiresAt: string;
   usedAt?: string;
+  receipt?: string;
+  partial?: { name: string; mime: string; size: number; hashes: string[]; next: number; id: string };
   episodeId?: string;
   bulletinStoryId?: string;
   guestId?: string;
@@ -26,12 +28,12 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const keyFor = (token: string) => PREFIX + crypto.createHash('sha256').update(token).digest('hex');
 
-export function readIntakeTicket(db: NewsroomDatabase, token: unknown, lock = false): { key: string; ticket: IntakeTicket } | null {
+export function readIntakeTicket(db: NewsroomDatabase, token: unknown, lock = false, includeReceipt = false): { key: string; ticket: IntakeTicket } | null {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const key = keyFor(token);
   const raw = lock ? db.lockMeta(key) : db.getMeta(key);
   const ticket: IntakeTicket | null = raw ? JSON.parse(raw) : null;
-  return ticket && !ticket.usedAt && ticket.expiresAt > new Date().toISOString() ? { key, ticket } : null;
+  return ticket && (!ticket.usedAt || includeReceipt && !!ticket.receipt) && ticket.expiresAt > new Date().toISOString() ? { key, ticket } : null;
 }
 
 export function issueIntakeTicket(db: NewsroomDatabase, ticket: IntakeTicket) {

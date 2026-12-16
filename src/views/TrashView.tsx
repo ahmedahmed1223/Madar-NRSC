@@ -145,7 +145,8 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
       void dataStore.pull();
       setPage(null);
       setRequest(previous => previous + 1);
-      setFeedback({ ok: true, message: `أُعيد «${item.title}» إلى قسمه.` });
+      const broken = item.dependencies?.filter(link => link.unavailable).map(link => link.label);
+      setFeedback({ ok: true, message: `أُعيد «${item.title}» إلى قسمه.` + (broken?.length ? ' راجع الروابط غير المتاحة في ' + broken.join('، ') + '. استعادة المحذوف منها مستقلة.' : '') });
     } catch (error) {
       setFeedback({ ok: false, message: messageOf(error, 'تعذّرت استعادة السجل. تحقق من الاتصال ثم أعد المحاولة.') });
     } finally {
@@ -262,6 +263,12 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
                       ? <p className="mt-1">مؤهل للحذف في {formatDay(new Date(Date.parse(item.deletedAt) + item.retentionDays * 86_400_000))}</p>
                       : <p className="mt-1">احتفاظ دون مدة محددة</p>}
                   </div>
+                  {!!item.dependencies?.length && <div className="col-start-1 space-y-1 text-sm">
+                    <strong>تُستعاد هذه المادة وحدها. استعادة المرفقات والسجلات المحذوفة مستقلة.</strong>
+                    {item.dependencies.map(link => <p key={link.label} className={link.unavailable ? 'text-amber-900' : 'text-slate-700'}>
+                      {link.label} · {link.total} {link.unavailable ? ' · روابط تحتاج مراجعة أو إصلاح ' + link.unavailable : ' · متاحة'}
+                    </p>)}
+                  </div>}
                   <button type="button" disabled={loading || !!restoring} onClick={() => void restore(item)} aria-label={`استعادة ${item.title}`}
                     className={isClassic
                       ? 'inline-flex min-h-11 items-center justify-center gap-2 justify-self-start rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60'

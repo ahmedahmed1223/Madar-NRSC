@@ -138,6 +138,14 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
       const groupsReview = describeNamedRows(previous.groups, cleanGroups, 'مجموعة محطات');
       const typesReview = describeNamedRows(previous.types, cleanTypes, 'نوع مهمة');
       const changes = [...stationsReview.changes, ...groupsReview.changes, ...typesReview.changes];
+      for (const type of cleanTypes) {
+        const old = previous.types.find(row => row.id === type.id);
+        if (!old || old.weight === type.weight) continue;
+        const steps = apiService.getCards().filter(card => !card.deletedAt && card.status === 'OPEN')
+          .flatMap(card => card.steps.filter(step => step.type === type.id && !['DONE', 'SKIPPED'].includes(step.status)));
+        const units = steps.reduce((sum, step) => sum + (step.complexity || 1), 0);
+        changes.push(`«${type.name}» · ${steps.length} خطوة مفتوحة، من ${units * old.weight} إلى ${units * type.weight} نقطة في البيانات المحمّلة. تحتفظ الخطوات المنجزة بوزنها السابق.`);
+      }
       for (const old of savedStations) {
         const next = cleanStations.find(station => station.id === old.id);
         if (!next) continue;

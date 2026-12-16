@@ -109,7 +109,13 @@ export function workLogDateError(workDate: string, graceDays: number, timeZone: 
 export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templates: readonly WorkLogTemplate[], mode: 'submit' | 'review' = 'submit'): string | null {
   if (!entries.length || entries.length > 50) return 'أضف من إنجاز واحد إلى 50 إنجازاً في الدفعة.';
   const available = new Map(templates.map(template => [template.id, template]));
+  const used = new Set<string>();
   for (const [index, entry] of entries.entries()) {
+    if (entry.source && ['task', 'media'].includes(entry.source.kind)) {
+      const key = JSON.stringify([entry.templateId, entry.source.kind, entry.source.id]);
+      if (used.has(key)) return `يتكرر المصدر في البند ${index + 1} مع نموذج الإنجاز نفسه.`;
+      used.add(key);
+    }
     const template = available.get(entry.templateId);
     if (!template) return `نوع الإنجاز في البند ${index + 1} غير متاح.`;
     for (const field of template.fields) {

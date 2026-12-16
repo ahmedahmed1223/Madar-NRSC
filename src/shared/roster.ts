@@ -36,6 +36,35 @@ export const rosterEntryId = (e: Pick<RosterEntry, 'date' | 'departmentId' | 'sh
 
 export const shiftName = (id: string) => SHIFTS.find((s) => s.id === id)?.name || id;
 
+export function previewRosterCopy(rows: RosterEntry[], start: string, departmentId?: string) {
+  const end = addDaysIso(start, 7);
+  const candidates = rows.filter(e => !e.deletedAt && (!departmentId || e.departmentId === departmentId) && e.date >= start && e.date < end);
+  const copies: RosterEntry[] = [];
+  const skipped: string[] = [];
+  for (const { createdBy: _, ...row } of candidates) {
+    const copy = { ...row, date: addDaysIso(row.date, 7) };
+    copy.id = rosterEntryId(copy);
+    const slot = rosterEntryWindow(copy);
+    const others = [...rows, ...copies].filter(e => !e.deletedAt && e.userId === copy.userId);
+    const match = others.find(e => rosterEntryId(e) === copy.id);
+    const reason = row.generatedFrom ? 'ضمن خطة متكررة' : match
+      ? JSON.stringify(rosterHours(match)) === JSON.stringify(rosterHours(copy)) && !!match.isLead === !!copy.isLead ? 'مطابقة' : 'تعارض'
+      : !slot || others.some(e => {
+        const other = rosterEntryWindow(e);
+        return other && other.start < slot.end && slot.start < other.end;
+      }) ? 'تعارض' : '';
+    if (reason) skipped.push([copy.date, copy.userName, reason].join(' · '));
+    else copies.push(copy);
+  }
+  const gaps = new Set<string>();
+  for (const row of candidates) {
+    const date = addDaysIso(row.date, 7);
+    const covered = [...rows, ...copies].filter(e => !e.deletedAt && e.departmentId === row.departmentId && e.date === date && e.shift === row.shift);
+    if (!covered.some(e => e.isLead)) gaps.add([date, shiftName(row.shift), covered.length ? 'بلا مسؤول' : 'بلا تغطية'].join(' · '));
+  }
+  return { copies, skipped, gaps: [...gaps] };
+}
+
 export function rosterDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const epoch = Date.parse(value + 'T00:00:00Z');

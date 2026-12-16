@@ -4,7 +4,8 @@ import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
-import { promptDialog } from '../../services/dialogs';
+import { confirmDialog, promptDialog } from '../../services/dialogs';
+import { airStories, storyTiming } from '../../shared/bulletins';
 import { newId } from '../../shared/ids';
 import { storyFlagsOf, type StoryFlag } from '../../shared/storyFlags';
 import { bulletinGraphicKindsOf, bulletinKindsOf, bulletinTypeSettingsError, type BulletinTypeSettings, type GraphicKind } from '../../shared/bulletins';
@@ -15,7 +16,9 @@ import { SettingsDiscardButton } from './SettingsDiscardButton';
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 sm:min-h-9';
 
 export function BulletinTypesSettings() {
-  useLiveData(['settings']);
+  useLiveData(['settings', 'bulletinStories']);
+  const [alternatives, setAlternatives] = useState<Record<string, string>>({});
+  const stories = apiService.getBulletinStories();
   const settings = apiService.getSettings();
   const canEdit = RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings');
   const [name, setName] = useState('');
@@ -65,13 +68,14 @@ export function BulletinTypesSettings() {
 
   const graphics = bulletinGraphicKindsOf(settings);
   const flags = storyFlagsOf(settings);
-  const updateFlag = (flag: StoryFlag, patch: Partial<Pick<StoryFlag, 'archived' | 'name'>>) => {
+  const updateFlag = (flag: StoryFlag, patch: Partial<Pick<StoryFlag, 'archived' | 'name' | 'replacementId'>>) => {
     const latest = storyFlagsOf(apiService.getSettings());
     const current = latest.find(item => item.id === flag.id);
-    if (!current || current.name !== flag.name || current.archived !== flag.archived) {
+    if (!current || current.name !== flag.name || current.archived !== flag.archived || current.replacementId !== flag.replacementId) {
       throw new Error('تغيّرت الحالة أثناء المراجعة. راجع الاسم الحالي ثم أعد المحاولة.');
     }
-    return { bulletinStoryFlags: latest.map(item => item.id === flag.id ? { ...item, ...patch } : item) };
+    return { bulletinStoryFlags: latest.map(item => item.id === flag.id ? { ...item, ...patch }
+      : patch.archived && item.replacementId === flag.id ? { ...item, replacementId: patch.replacementId } : item) };
   };
   const bases = graphics.filter(kind => kind.id === kind.base);
   const clearGraphic = () => { setGraphicName(''); setGraphicBase('STRAP'); };
@@ -114,21 +118,34 @@ export function BulletinTypesSettings() {
       {feedbackGroup === -1 && message && <p role={message.error ? 'alert' : 'status'}
         className={message.error ? 'text-sm text-rose-700' : 'text-sm text-emerald-800'}>{message.text}</p>}
       <ul className="divide-y divide-slate-200 border-y border-slate-200">
-        {flags.map(flag => <li key={flag.id} className="flex min-w-0 flex-wrap items-center gap-2 py-1.5 text-sm">
+        {flags.map(flag => {
+          const linked = stories.filter(story => !story.deletedAt && story.editorialFlagId === flag.id);
+          const seconds = airStories(linked).reduce((sum, story) => sum + storyTiming(story).total, 0);
+          const impact = linked.length + ' فقرة · بانتظار الاعتماد ' + linked.filter(story => story.status === 'READY').length + ' · زمن البث ' + seconds + ' ث';
+          return <li key={flag.id} className="flex min-w-0 flex-wrap items-center gap-2 py-1.5 text-sm">
           <span className="min-w-0 grow basis-32 [overflow-wrap:anywhere]">{flag.name}{flag.archived && ' · مؤرشفة'}</span>
+          <span className="text-xs text-slate-600">{impact} في الفقرات المحمّلة</span>
+          {flag.archived && flag.replacementId && <span>البديل · {flags.find(candidate => candidate.id === flag.replacementId)?.name}</span>}
+          {canEdit && !flag.archived && <select aria-label={'بديل ' + flag.name} className={button} value={alternatives[flag.id] ?? ''}
+            onChange={event => setAlternatives({ ...alternatives, [flag.id]: event.target.value })}>
+            <option value="">دون بديل</option>
+            {flags.filter(candidate => !candidate.archived && candidate.id !== flag.id).map(candidate =>
+              <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+          </select>}
           {canEdit && <>
             <button type="button" disabled={busy} className={button} aria-label={'تعديل حالة ' + flag.name} onClick={() => {
               setFeedbackGroup(-1);
               void edit(flag.name, 'تعديل اسم الحالة التحريرية', name => updateFlag(flag, { name }));
             }}><Pencil size={15} aria-hidden /> تعديل</button>
             <button type="button" disabled={busy} className={button}
-              aria-label={(flag.archived ? 'استعادة حالة ' : 'أرشفة حالة ') + flag.name} onClick={() => {
+              aria-label={(flag.archived ? 'استعادة حالة ' : 'أرشفة حالة ') + flag.name} onClick={async () => {
                 setFeedbackGroup(-1);
-                void change(() => updateFlag(flag, { archived: !flag.archived }),
+                if (!flag.archived && linked.length && !await confirmDialog(impact + '. تحتفظ الفقرات بحالتها وتوقيتها. سيظهر البديل كاقتراح في المحرّر. متابعة؟')) return;
+                void change(() => updateFlag(flag, { archived: !flag.archived, replacementId: flag.archived ? undefined : alternatives[flag.id] || undefined }),
                   flag.archived ? 'استُعيدت الحالة التحريرية.' : 'أُرشفت الحالة التحريرية.');
               }}>{flag.archived ? 'استعادة' : 'أرشفة'}</button>
           </>}
-        </li>)}
+        </li>; })}
       </ul>
     </section>
     {groups.map((group, index) => <section aria-label={group.title} className="min-w-0 space-y-2.5" key={group.title}>

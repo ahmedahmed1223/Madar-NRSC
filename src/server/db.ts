@@ -2177,7 +2177,7 @@ export class NewsroomDatabase {
   }
 
   /** Bounded, permission-scoped history scan for Arabic matching and attachments. */
-  chatSearchRows(channels: string[], cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
+  chatSearchRows(channels: string[] | { reader: string }, cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
     direction: 'before' | 'after' = 'before'): ChatMessage[] {
     const comparison = direction === 'after' ? '>' : '<';
     const order = direction === 'after' ? 'ASC' : 'DESC';
@@ -2185,10 +2185,22 @@ export class NewsroomDatabase {
       ? "AND data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
       : "AND EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)"
       : '';
-    const params = [...channels, cursor.timestamp, cursor.timestamp, cursor.id, ...(groupMemberId ? [groupMemberId] : []), limit];
+    const channel = "json_extract(data, '$.channel')";
+    const membership = this.engine === 'postgresql'
+      ? "data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
+      : "EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)";
+    const scope = Array.isArray(channels)
+      ? channel + " IN (" + channels.map(() => '?').join(', ') + ")"
+      : `((${channel} NOT LIKE 'dm:%' AND ${channel} NOT LIKE 'grp:%')
+          OR (substr(${channel}, 1, ?) = ? OR (${channel} LIKE 'dm:%' AND substr(${channel}, length(${channel}) - ? + 1) = ?))
+          OR (${channel} LIKE 'grp:%' AND ${membership}))`;
+    const bindings = Array.isArray(channels) ? channels : [
+      channels.reader.length + 4, 'dm:' + channels.reader + ':', channels.reader.length + 1, ':' + channels.reader, channels.reader,
+    ];
+    const params = [...bindings, cursor.timestamp, cursor.timestamp, cursor.id, ...(groupMemberId ? [groupMemberId] : []), limit];
     const rows = this.db.prepare(
       "SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 " +
-      "AND json_extract(data, '$.channel') IN (" + channels.map(() => '?').join(', ') + ") " +
+      "AND " + scope + " " +
       `AND (json_extract(data, '$.timestamp') ${comparison} ? OR (json_extract(data, '$.timestamp') = ? AND id ${comparison} ?)) ` +
       audience + ` ORDER BY json_extract(data, '$.timestamp') ${order}, id ${order} LIMIT ?`
     ).all(...params) as { data: string }[];

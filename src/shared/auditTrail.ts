@@ -301,6 +301,16 @@ export function settingsAuditEntries(before: any, after: any): AuditEntryDraft[]
         return changes.length ? list(changes) : label;
       }
       if (k === 'newsTemplates') return `${label}: ${(before?.[k] || []).length} ← ${(after?.[k] || []).length} قالباً`;
+      if (k === 'departments') {
+        const old = departmentsOf(before);
+        const changes = departmentsOf(after).flatMap(row => {
+          const prior = old.find(d => d.id === row.id);
+          const describe = (d?: Department) => [d?.headUserId ?? 'بلا رئيس مباشر',
+            d?.actingHead && ('بديل ' + d.actingHead.userId + ' حتى ' + d.actingHead.until)].filter(Boolean).join(' · ');
+          return describe(prior) === describe(row) ? [] : [row.name + ' · ' + describe(prior) + ' ← ' + describe(row)];
+        });
+        return changes.length ? label + ' · ' + list(changes) : label;
+      }
       if (k === 'cardStepTypes') {
         const b = stepTypesOf(before);
         const a = stepTypesOf(after);

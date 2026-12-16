@@ -16,7 +16,8 @@ export function chatSearchRouter(db: NewsroomDatabase, error: (status: number, m
     const auth = req.auth!;
     if (assignedWorkOnly(auth.can)) throw error(403, 'المراسلات غير متاحة لهذا الحساب');
     const rawChannel = String(req.query.channel ?? '');
-    const channel = parseChannel(rawChannel, departmentsOf(db.getRow('settings', SINGLETON_ID)?.d));
+    const across = req.query.scope === 'all' && !rawChannel;
+    const channel = parseChannel(across ? 'general' : rawChannel, departmentsOf(db.getRow('settings', SINGLETON_ID)?.d));
     const query = String(req.query.q ?? '').trim();
     const kind = String(req.query.kind ?? 'all') as ChatSearchKind;
     const timestamp = String(req.query.before ?? '9999-12-31T23:59:59.999Z');
@@ -33,7 +34,7 @@ export function chatSearchRouter(db: NewsroomDatabase, error: (status: number, m
     }
     const scanLimit = 240;
     const pageSize = 25;
-    const rows = db.chatSearchRows(messageChannelVariants(rawChannel), { timestamp, id }, scanLimit,
+    const rows = db.chatSearchRows(across ? { reader: auth.user.id } : messageChannelVariants(rawChannel), { timestamp, id }, scanLimit,
       channel.kind === 'group' ? auth.user.id : undefined);
     const messages: ChatSearchPage['messages'] = [];
     let cursor: ChatSearchPage['next'];

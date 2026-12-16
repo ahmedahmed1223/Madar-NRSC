@@ -57,3 +57,12 @@ export type IdeaBankAction =
   | ({ action: 'visibility'; visibility: IdeaVisibility } & IdeaVersion)
   | ({ action: 'decide'; decision: 'accept' | 'reject' | 'defer' } & IdeaVersion)
   | ({ action: 'convert'; confirmed?: true; programme?: ProgrammeIdeaTarget } & IdeaVersion);
+export function relatedIdea(left: string, right: string) {
+  const words = (text: string) => new Set(text.toLowerCase().replace(/[أإآ]/g, 'ا').match(/[\p{L}\p{N}]+/gu) || []);
+  const a = words(left);
+  const b = words(right);
+  return !!a.size && [...a].filter(w => b.has(w)).length >= Math.max(a.size, b.size) * 0.6;
+}
+export function ideaDue(at: string | undefined, now = Date.now()) {
+  return !!at && Date.parse(at) + 86400000 <= now;
+}

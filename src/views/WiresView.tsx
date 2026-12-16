@@ -108,8 +108,8 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   const feedSources = sources.filter((s) => s.feedUrl && s.feedEnabled);
 
   const usedBy = useMemo(() => {
-    const map = new Map<string, NewsItem>();
-    newsList.forEach((n) => n.wireId && !n.deletedAt && map.set(n.wireId, n));
+    const map = new Map<string, NewsItem[]>();
+    newsList.forEach((n) => n.wireId && !n.deletedAt && map.set(n.wireId, [...(map.get(n.wireId) || []), n]));
     return map;
   }, [newsList]);
 
@@ -442,11 +442,12 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           <ul className="flex flex-wrap gap-2" aria-label="حالة خلاصات المصادر">
             {status.feeds.map((f) => {
               const name = sourceById.get(f.sourceId)?.name || f.sourceName;
-              const text = `${name}: ${f.ok ? `آخر فحص ${timeAgo(f.checkedAt, now)}` : f.message}`;
+              const silent = feedActivity(f) === 'silent';
+              const text = [name, 'آخر فحص ' + timeAgo(f.checkedAt, now), f.lastContentAt ? 'آخر مادة ' + timeAgo(f.lastContentAt, now) : 'لم تصل مادة بعد', !f.ok ? f.message : silent ? 'متصل بلا جديد منذ يوم أو أكثر' : 'متصل'].join(' · ');
               const chipClass = `inline-flex items-center gap-1.5 ${isClassic ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1 rounded-full shadow-2xs'} text-2xs font-bold border ${
-                f.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
+                silent ? 'bg-amber-50 border-amber-200 text-amber-800' : f.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
               }`;
-              const icon = f.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />;
+              const icon = f.ok && !silent ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />;
               return (
                 <li key={f.sourceId} className="inline-flex items-stretch gap-1">
                   {canManageSources ? (
@@ -656,15 +657,16 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       {isHandledBy(w, currentUser.id) ? (w.handled.length > 1 ? `تابعتها أنت و${countLabel(w.handled.length - 1, { one: 'زميل', two: 'زميلان', few: 'زملاء', many: 'زميلاً' })}` : 'تابعتها') : `تابعها ${w.handled.map((h) => h.userName).slice(0, 2).join('، ')}`}
                     </span>
                   )}
-                  {used && (
+                  {used?.map(story => (
                     <button
+                      key={story.id}
                       type="button"
-                      onClick={() => onOpenNews(used.id)}
+                      onClick={() => onOpenNews(story.id)}
                       className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold hover:underline"
                     >
-                      حُوّلت إلى خبر
+                      حُوّلت إلى خبر · {story.title}
                     </button>
-                  )}
+                  ))}
                   <time dateTime={w.publishedAt} className={isClassic ? '' : 'ms-auto font-mono tabular-nums text-2xs text-slate-500'}>{timeAgo(w.publishedAt, now)}</time>
                 </div>
                 <h2 className={isClassic ? 'text-sm font-bold text-slate-900 leading-relaxed' : 'text-base font-bold text-slate-900 leading-snug'}>{w.title}</h2>
@@ -869,3 +871,4 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
     </div>
   );
 };
+import { feedActivity } from '../shared/settingsImpact';

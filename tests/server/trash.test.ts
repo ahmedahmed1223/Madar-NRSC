@@ -15,6 +15,23 @@ function restore(agent: request.Agent, collection: string, id: string, baseV: nu
 }
 
 describe('shared recycle bin', () => {
+  it('previews a deleted attachment and only brings back the episode once', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const original = server.db.listCollection('episodes')[0];
+    const media = server.db.writeRow('media', 'pending-photo', { id: 'pending-photo', fileName: 'private.jpg', deletedAt }, 0, null);
+    const episode = server.db.writeRow('episodes', original.id, { ...original.d, attachments: [media.d], deletedAt }, original.p, null);
+    try {
+      const page = (await admin.get('/api/v1/trash?section=episodes').expect(200)).body.data;
+      expect(page.items[0].dependencies).toContainEqual({ total: 1, unavailable: 1, label: 'المرفقات' });
+      expect(JSON.stringify(page)).not.toContain('private.jpg');
+      await restore(admin, 'episodes', original.id, episode.v).expect(200);
+      await restore(admin, 'episodes', original.id, episode.v).expect(404);
+      expect(server.db.getRow('media', media.id, true)?.d.deletedAt).toBe(deletedAt);
+    } finally {
+      server.db.writeRow('episodes', original.id, original.d, original.p, null);
+      server.db.deleteRow('media', media.id, null);
+    }
+  });
   it('returns deleted rows only from the chosen screen and requires a screen for the section directory', async () => {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const program = server.db.listCollection('programs')[0];

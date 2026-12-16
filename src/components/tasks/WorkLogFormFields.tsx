@@ -8,8 +8,8 @@ import { WorkLogEntryField, type WorkLogSourcePrefill } from './WorkLogFields';
 export function prefillWorkLogFields(
   template: WorkLogTemplate, values: Record<string, WorkLogFieldValue>, prefill: WorkLogSourcePrefill | undefined,
 ) {
-  if (template.profile !== 'photography' || !prefill) return values;
-  const candidates = { subject: prefill.title, description: prefill.description, priority: prefill.priority, requester: prefill.requester };
+  if (!prefill) return values;
+  const candidates = { subject: prefill.title, title: prefill.title, description: prefill.description, priority: prefill.priority, requester: prefill.requester };
   const next = { ...values };
   for (const field of template.fields) {
     if (!Object.hasOwn(candidates, field.id) || field.managerOnly || (typeof next[field.id] === 'string' && String(next[field.id]).trim())) continue;

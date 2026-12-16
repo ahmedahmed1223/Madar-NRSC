@@ -878,7 +878,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           : kind === 'bulletinStory' ? lookup('bulletins', row.d.bulletinId)?.title : dated ? creationDate(row.d.createdAt) : undefined;
       if (!matchesQuery(q || '', title, trail)) continue;
       const prefill = context === 'photography' && (kind === 'task' || kind === 'productionCard')
-        ? photographyPrefill(row.d, title) : undefined;
+        ? photographyPrefill(row.d, title) : kind === 'task' || kind === 'media' ? { title } : undefined;
       rows.push({ id: row.id, title, prefill, trail, path: workLogReferencePath(kind, row.id, row.d.bulletinId) });
       if (rows.length === 30) break;
     }
@@ -1381,6 +1381,16 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const result = db.transaction(() => {
       const prior = requestKey && db.lockMeta(requestKey, '');
       if (prior) return { receipt: JSON.parse(prior) as Receipt, replay: true };
+      const keys = checkedEntries.flatMap(({ entry }) => entry.source && ['task', 'media'].includes(entry.source.kind)
+        ? [JSON.stringify([entry.templateId, entry.source.kind, entry.source.id])] : []);
+      if (keys.length) {
+        db.lockMeta('work-log:source:' + JSON.stringify([employee.id, workDate]), '');
+        const unique = new Set(keys);
+        if (unique.size !== keys.length || db.listCollection('workLogEntries').some(({ d }) =>
+          d.employeeId === employee.id && d.departmentId === department.id && d.stationId === stationId && d.workDate === workDate &&
+          !d.deletedAt && d.status !== 'returned' && d.source && !d.delivery &&
+          unique.has(JSON.stringify([d.templateId, d.source.kind, d.source.id])))) return { duplicate: true } as const;
+      }
       const taskLinks = checkedEntries.filter(item => item.templateSnapshot.profile === 'photography' && item.entry.source?.kind === 'task')
         .map(item => item.entry.source!.id);
       if (taskLinks.length) {
@@ -1432,6 +1442,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return { receipt, replay: false };
     });
     if (result === null) { res.status(409).json({ error: 'هذه المهمة مرتبطة بإنجاز تصوير لهذا الموظف في التاريخ نفسه.' }); return; }
+    if ('duplicate' in result) { res.status(409).json({ error: 'تكرّر المصدر نفسه في نموذج الموظف لهذا اليوم. راجع الإنجازات المسجّلة.' }); return; }
     if ('focusError' in result) { res.status(409).json({ error: result.focusError }); return; }
     if (result.replay) { sendReceipt(result.receipt); return; }
     changed();

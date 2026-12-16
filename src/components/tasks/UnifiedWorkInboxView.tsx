@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Clock, ExternalLink, PanelLeftOpen } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { apiService } from '../../services/api';
@@ -66,7 +66,14 @@ export function UnifiedWorkInboxView({
   for (const item of items) counts.set(item.source, (counts.get(item.source) ?? 0) + 1);
   const selected = sources.some(([kind, , module]) => kind === source && enabledModules[module]) ? source : 'ALL';
   const rows = orderUnifiedWork(selected === 'ALL' ? items : items.filter(item => item.source === selected), sort);
-  const page = useTaskResultsPage(rows, pageSize, JSON.stringify([filterKey, selected]));
+  const [grouped, setGrouped] = useState(false);
+  const groups = new Map<string, UnifiedWorkItem[]>();
+  for (const row of rows) {
+    const key = grouped && row.origin ? 'origin:' + row.origin.key : row.key;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  const page = useTaskResultsPage([...groups.values()], pageSize, JSON.stringify([filterKey, selected, grouped]));
   const searchMore = enabledModules.tasks && (selected === 'ALL' || selected === 'TASK') && (query
     ? dataStore.collectionSearchHasMore('tasks', query)
     : dataStore.collectionHasMore('tasks'));
@@ -84,6 +91,7 @@ export function UnifiedWorkInboxView({
 
   return <section aria-label="صندوق العمل الموحّد" className="grid min-w-0 gap-3">
     <div className="workspace-actions flex flex-wrap items-center gap-2" role="group" aria-label="نوع العمل في العرض الموحّد">
+      <button type="button" aria-pressed={grouped} className="min-h-11 rounded-lg border px-3 text-xs font-bold aria-pressed:bg-blue-100" onClick={() => setGrouped(value => !value)}>تجميع حسب المادة</button>
       {pills.map(([kind, label, count]) => <button key={kind} type="button" aria-pressed={selected === kind}
         onClick={() => onSource(kind)}
         className={'min-h-11 rounded-lg border px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' +
@@ -101,7 +109,7 @@ export function UnifiedWorkInboxView({
           عرض قائمة مهام الفريق
         </button>}
       </div> : <ul aria-label="نتائج صندوق العمل الموحّد" className="divide-y divide-slate-200">
-        {page.items.map(item => {
+        {page.items.flatMap(group => group.map((item, index) => {
           const task = item.taskId ? tasksById.get(item.taskId) : undefined;
           const canOpen = Boolean(item.taskId || onOpenLink && canOpenWorkTarget(currentUser, item.path));
           const open = () => {
@@ -109,6 +117,7 @@ export function UnifiedWorkInboxView({
             else if (canOpen) onOpenLink?.(item.path);
           };
           return <li key={item.key} className="grid min-w-0 gap-2 px-4 py-3 hover:bg-slate-50/70 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            {grouped && item.origin && index === 0 && <h3 className="col-span-full break-words font-bold text-blue-900">{item.origin.title} · {group.length} بنود</h3>}
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">{item.sourceLabel}</span>
@@ -133,7 +142,7 @@ export function UnifiedWorkInboxView({
               </button>}
             </div>
           </li>;
-        })}
+        }))}
       </ul>}
       {(page.total > 0 || searchMore || otherMore.length > 0) && <TaskResultsPager {...page} pageSize={pageSize} onPageSize={onPageSize} canLoadMore={searchMore || otherMore.length > 0}
         onLoadMore={() => Promise.all([

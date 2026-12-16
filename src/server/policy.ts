@@ -513,6 +513,7 @@ const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
 };
 
 const TASK_PROTECTED_FIELDS = [
+  'estimateMinutes',
   'title',
   'description',
   'dueDate',
@@ -608,6 +609,10 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
       const dependencyError = taskDependencyError(after, list?.('tasks') || [], starting);
       if (dependencyError) return dependencyError;
     }
+    if (after.estimateMinutes != null && (!Number.isSafeInteger(after.estimateMinutes) || after.estimateMinutes < 1 || after.estimateMinutes > 100000)) return 'تقدير المهمة بالدقائق غير صالح';
+    if (after.blockerReviewAt && (typeof after.blockerReviewAt !== 'string' || !Number.isFinite(Date.parse(after.blockerReviewAt)))) return 'موعد مراجعة العائق غير صالح';
+    if (after.blockerOwnerId && before?.blockerOwnerId !== after.blockerOwnerId && !(list?.('users') || []).some(user =>
+      user.id === after.blockerOwnerId && !user.deletedAt && user.isActive !== false && canRead(auth, 'users', user))) return 'اختر مسؤول متابعة متاحًا';
     const reminder = workReminderError(after.reminderOptions, Number.isFinite(workReminderInstant(after.dueDate)));
     if (reminder) return reminder;
     const checklistErr = taskChecklistError(after.checklist);
@@ -954,6 +959,14 @@ const settingsPolicy: Policy = (input) => {
   const userIds = users.map((u: any) => u.id);
   const departmentsInvalid = after?.departments !== undefined ? departmentsError(after.departments, { stationIds: stationsOf(after).map((s) => s.id), userIds, previous: before?.departments }) : null;
   if (departmentsInvalid) return departmentsInvalid;
+  for (const department of departmentsOf(after)) {
+    if (!department.actingHead || Date.parse(department.actingHead.until) <= Date.now()) continue;
+    const member = users.find((u: any) => u.id === department.actingHead?.userId);
+    const scope = departmentStationIds(department, departmentsOf(after));
+    if (!member || member.isActive === false || member.deletedAt || scope && !scope.includes(member.stationId)) {
+      return 'اختر بديلاً نشطًا ضمن نطاق محطات القسم';
+    }
+  }
   const usage = (id: string) =>
     users.filter((u: any) => departmentIdOf(u, departmentsOf(before)) === id).length +
     (list?.('roster') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +

@@ -20,6 +20,17 @@ export function ProgramTypesSettings({ currentUser }: { currentUser: User }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const types = apiService.getProgramTypes();
+  const affected = (id: string) => apiService.getPrograms().filter(p => p.typeId === id && !p.deletedAt).map(p => p.name).join('، ');
+  const editTemplate = async (id: string, current = '') => {
+    const next = await promptDialog({ title: 'قالب إعداد اختياري', label: 'اقتراح لفكرة الحلقة الفارغة', defaultValue: current, confirmLabel: 'حفظ القالب' });
+    if (next === null || next === current) return;
+    setBusy(id);
+    try {
+      apiService.saveProgramType({ ...types.find(t => t.id === id), preparationTemplate: next.trim() });
+      await confirmWrite(id, 'حُفظ القالب دون تعديل الحلقات');
+    } catch { notify({ type: 'error', message: 'تعذر حفظ قالب الإعداد' }); }
+    finally { setBusy(null); }
+  };
 
   const confirmWrite = async (id: string, success: string) => {
     const outcome = await dataStore.awaitWrite('programTypes', id);
@@ -47,7 +58,7 @@ export function ProgramTypesSettings({ currentUser }: { currentUser: User }) {
 
   const rename = async (id: string, current: string) => {
     if (busy || !canEdit) return;
-    const next = await promptDialog({ title: 'تعديل نوع البرنامج', label: 'اسم النوع', defaultValue: current, required: true, confirmLabel: 'حفظ الاسم' });
+    const next = await promptDialog({ title: 'تعديل نوع البرنامج', label: affected(id) ? 'البرامج المتأثرة · ' + affected(id) : 'اسم النوع', defaultValue: current, required: true, confirmLabel: 'حفظ الاسم' });
     if (next === null || next.trim() === current.trim()) return;
     setBusy(id);
     try {
@@ -112,6 +123,8 @@ export function ProgramTypesSettings({ currentUser }: { currentUser: User }) {
               <div className="flex-1 min-w-0">
                 <strong className="block text-sm break-words">{label}</strong>
                 <span className="text-xs text-slate-600">{used === 0 ? 'غير مستخدم' : `مستخدم في ${usedLabel(used)}`}</span>
+                {used > 0 && <p className="text-xs break-words">{affected(t.id)}</p>}
+                {canEdit && <button type="button" className="min-h-11 text-sm text-blue-700" disabled={!!busy} onClick={() => void editTemplate(t.id, t.preparationTemplate)}>قالب إعداد اختياري</button>}
               </div>
               {canEdit && (
                 <>

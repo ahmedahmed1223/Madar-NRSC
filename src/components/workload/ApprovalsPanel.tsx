@@ -50,6 +50,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 	const [due, setDue] = useState("");
 	const [query, setQuery] = useState("");
 	const [kind, setKind] = useState("");
+	const [impact, setImpact] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [feedback, setFeedback] = useState("");
 	const can = (permission: string) =>
@@ -124,6 +125,16 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 			(!kind || kind === "bulletin") &&
 			(!query || s.slug.includes(query) || s.script.includes(query)),
 	);
+	const now = Date.now();
+	const decisions = [
+		...filtered.map(entry => ({ entry, story: undefined, air: Infinity })),
+		...filteredStories.map(story => {
+			const show = bulletins.find(value => value.id === story.bulletinId);
+			const at = show && Date.parse(fromLocalInputValue(`${show.date}T${show.startTime}`, apiService.getSettings().defaultTimezone));
+			return { story, entry: undefined, air: at && at >= now ? at : Infinity };
+		}),
+	];
+	if (impact) decisions.sort((a, b) => a.air - b.air);
 	const news =
 		item?.kind === "news" ? data.news.find((n) => n.id === item.id) : undefined;
 	const approveDenied = news
@@ -262,6 +273,9 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 					))}
 					<option value="bulletin">قصة نشرة</option>
 				</select>
+				<button type="button" className={button} aria-pressed={impact} onClick={() => setImpact(value => !value)}>
+					{impact ? 'العودة للترتيب المعتاد' : 'الأقرب إلى البث أولًا'}
+				</button>
 			</div>
 			{feedback && (
 				<p role="status" className="text-sm">
@@ -272,7 +286,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 				{filtered.length + filteredStories.length} بانتظار القرار
 			</p>
 			<ul className="space-y-2">
-				{filtered.map((entry) => (
+				{decisions.map(({ entry, story: s, air }) => entry ? (
 					<li
 						key={entry.key}
 						className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
@@ -293,14 +307,14 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 							معاينة واتخاذ القرار
 						</button>
 					</li>
-				))}
-				{filteredStories.map((s) => (
+				) : (
 					<li
 						key={s.id}
 						className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
 					>
 						<div>
 							<p className="font-bold">{s.slug}</p>
+							{impact && Number.isFinite(air) && <p className="text-xs font-bold text-blue-700">تُبث النشرة بعد {Math.ceil((air - now) / 60000)} دقيقة</p>}
 							<p className="text-xs text-slate-500">
 								قصة نشرة · {bulletins.find((b) => b.id === s.bulletinId)?.title}
 							</p>

@@ -328,6 +328,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
   };
 
   const program = apiService.getPrograms().find((p) => p.id === episode.programId);
+  const suggestedIdea = apiService.getProgramTypes().find(t => t.id === program?.typeId)?.preparationTemplate;
   const canSaveTemplate = !!program && RbacService.hasPermission(currentUser, 'programs.manage') && rundown.length > 0;
   const [notice, setNotice] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState(false);
@@ -408,6 +409,7 @@ export const EpisodePlanner: React.FC<EpisodePlannerProps> = ({
               <div key={f.key} className={f.key === 'idea' || f.key === 'sources' ? 'md:col-span-2' : ''}>
                 <div className="flex items-center gap-1 mb-1">
                   <label htmlFor={`brief-${f.key}`} className="text-xs font-bold text-slate-700">{f.label}</label>
+                  {f.key === 'idea' && suggestedIdea && canEditEpisode && !savingBrief && !brief.idea && <button type="button" className="text-blue-700 text-sm min-h-11" onClick={() => setBrief(old => old.idea ? old : { ...old, idea: suggestedIdea })}>استخدام قالب نوع البرنامج</button>}
                   {canEditEpisode && !savingBrief && (f.key === 'idea' || f.key === 'angle') && (
                     <EpisodeIdeaTool label={f.key === 'idea' ? 'اقتراح فكرة للحلقة' : 'اقتراح زاوية للحلقة'}
                       topic={episode.title} value={brief[f.key] || ''}

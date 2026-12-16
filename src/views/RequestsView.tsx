@@ -450,7 +450,14 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               {r.resolution && <p className="text-2xs text-rose-700">السبب: {r.resolution}</p>}
               {!!r.history?.length && <details className="text-xs text-slate-700">
                 <summary className="min-h-9 cursor-pointer font-semibold">سجل الطلب</summary>
-                <ol className="space-y-1 ps-4">{r.history.map((entry, i) => <li key={i}>{when(entry.at)} · {entry.byName} · {entry.note || requestStatusName(entry.status)}</li>)}</ol>
+                <ol className="space-y-1 ps-4">{r.history.map((entry, i) => <li key={i}>
+                  {entry.reviewRound && <strong>جولة {entry.reviewRound} · </strong>}
+                  {when(entry.at)} · {entry.byName} · {entry.note || requestStatusName(entry.status)}
+                  {canSeeMedia && entry.mediaId && <button type="button" className="min-h-11 px-2 font-semibold text-blue-800"
+                    onClick={() => navigateTo.emit('/media/' + encodeURIComponent(entry.atSeconds === undefined ? entry.mediaId! : 'review:' + entry.atSeconds + ':' + entry.mediaId))}>
+                    فتح النسخة {entry.atSeconds !== undefined && 'عند الثانية ' + entry.atSeconds}
+                  </button>}
+                </li>)}</ol>
               </details>}
 
               <fieldset disabled={busyRow || !isOnline} className="flex flex-wrap gap-2 pt-1 min-w-0 disabled:opacity-60">
@@ -559,7 +566,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 {r.reviewAccepted && <span className="self-center text-xs font-bold text-emerald-800">قُبل التسليم {r.reviewedAt && when(r.reviewedAt)}</span>}
                 {(isRequester || managesRequest) && r.status === 'DONE' && !r.reviewAccepted && <button type="button" className="min-h-11 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white" onClick={() => changeStatus(r, { reviewAccepted: true }, 'قُبل التسليم وأُشعر المنفذ')}>قبول التسليم</button>}
                 {(isRequester || managesRequest) && r.status === 'DONE' && (
-                  <button type="button" onClick={async () => { const note = await promptDialog({ title: 'إعادة التسليم للتعديل', label: 'ما المطلوب تعديله؟', required: true, multiline: true }); if (note?.trim()) void changeStatus(r, { status: 'ACCEPTED', reviewAccepted: false, reviewNote: note.trim() }, 'أُعيد التسليم للتعديل مع الملاحظة'); }} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
+                  <button type="button" onClick={async () => { const note = await promptDialog({ title: 'إعادة التسليم للتعديل', label: 'ما المطلوب تعديله؟', message: r.resultMediaId ? 'لتحديد التوقيت، ابدأ الملاحظة بالثانية بين معقوفين مثل [42].' : undefined, required: true, multiline: true }); if (note?.trim()) void changeStatus(r, { status: 'ACCEPTED', reviewAccepted: false, reviewNote: note.trim() }, 'أُعيد التسليم للتعديل مع الملاحظة'); }} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
                     إعادة فتح
                   </button>
                 )}

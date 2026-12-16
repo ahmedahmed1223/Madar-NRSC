@@ -278,7 +278,13 @@ export function stampRequest(before: any, after: any, auth: AuthContext, departm
     next.proposedById = undefined;
   }
   if (after.status !== before.status) {
-    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : before.status === 'DONE' ? after.reviewNote : undefined }];
+    const delivered = after.status === 'DONE';
+    const returned = before.status === 'DONE' && after.status === 'ACCEPTED';
+    const rounds = next.history.filter((record: { status: string; reviewRound?: number }) => record.status === 'DONE' && record.reviewRound).length;
+    const cue = returned && typeof after.reviewNote === 'string' && /^\[(\d{1,6})\]/.exec(after.reviewNote);
+    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : before.status === 'DONE' ? after.reviewNote : undefined,
+      ...((delivered || returned) && { reviewRound: delivered ? rounds + 1 : Math.max(1, rounds), mediaId: delivered ? after.resultMediaId : before.resultMediaId }),
+      ...(cue && { atSeconds: Number(cue[1]) }) }];
     if (after.status === 'ACCEPTED' && before.status === 'OPEN') {
       next.assigneeId = auth.user.id;
       next.assigneeName = auth.user.fullName;

@@ -35,6 +35,7 @@ export function cardKindError(id: string, customKinds?: readonly { id: string; a
 
 /** A kind of step; the weight says how heavy this kind of work is when loads are compared. */
 export interface StepType {
+  pastWeights?: { until: string; weight: number }[];
   id: string;
   name: string;
   /** 1 (light) to 10 (heavy). */
@@ -388,7 +389,21 @@ export function cardHoldReason(card: ProductionCard, types: StepType[], now = Da
   return '';
 }
 
-export const stepPoints = (step: CardStep, types: StepType[]) => (types.find((t) => t.id === step.type)?.weight ?? 1) * (step.complexity || 1);
+export function recordStepWeights(before: StepType[], next: StepType[], now: string): StepType[] {
+  return next.map(({ pastWeights: _untrusted, ...type }) => {
+    const previous = before.find(old => old.id === type.id);
+    const history = previous?.pastWeights ?? [];
+    const pastWeights = previous && previous.weight !== type.weight
+      ? [...history, { until: now, weight: previous.weight }] : history;
+    return pastWeights.length ? { ...type, pastWeights } : type;
+  });
+}
+
+export const stepPoints = (step: CardStep, types: StepType[]) => {
+  const type = types.find(t => t.id === step.type);
+  const previous = step.status === 'DONE' && type?.pastWeights?.find(row => !step.doneAt || Date.parse(step.doneAt) < Date.parse(row.until));
+  return (previous ? previous.weight : type?.weight ?? 1) * (step.complexity || 1);
+};
 
 /** Each station's part in a shared card. The card itself counts once in total production. */
 export function cardContributions(card: ProductionCard, types: StepType[]): { stationId: string; steps: number; done: number; points: number }[] {

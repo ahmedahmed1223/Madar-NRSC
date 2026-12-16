@@ -3,7 +3,8 @@ import express, { Router } from 'express';
 import { z } from 'zod';
 import { assignmentScope } from '../shared/assignmentScope';
 import { stationsOf } from '../shared/stations';
-import { cgHistoryCategories, type CgHistoryItem, type CgHistoryStamp } from '../shared/cgHistory';
+import { cgHistoryCategories, historyPeriod, type CgHistoryItem, type CgHistoryStamp } from '../shared/cgHistory';
+import { stationTimeZone } from '../shared/dates';
 import type { User } from '../types';
 import type { AuthContext } from './auth';
 import { cgCommandAccess, cgModuleFor, cgUploads, isCgCaptureFile, CG_MODULES } from './cgBridgeContract';
@@ -28,6 +29,7 @@ type CgConfig = z.infer<typeof configInput>;
 type StationConfig = CgConfig & { token: string };
 type Audit = (actor: User, action: string, entity: string, id: string, severity: string, details: string, ip?: string, cgHistory?: CgHistoryStamp) => void;
 const historyQuery = z.object({
+  basis: z.enum(['utc', 'station']).optional(),
   category: z.enum(cgHistoryCategories).optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
@@ -220,13 +222,23 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       saved.allowAir ? 'حُفظ اتصال الجسر مع إتاحة أوامر البث' : 'حُفظ اتصال الجسر مع تعطيل أوامر البث', req.ip);
     res.json(presentation(saved));
   });
-  router.post('/:stationId/test', async (req, res) => {
+  router.post(['/:stationId/test', '/:stationId/test-proposed'], async (req, res) => {
     const auth = req.auth!;
     const stationId = req.params.stationId;
-    if (!capabilities(auth).canConfigure || !chosen(auth, stationId)) {
+    if (typeof stationId !== 'string' || !capabilities(auth).canConfigure || !chosen(auth, stationId)) {
       res.status(403).json({ error: 'اختبار اتصال المحطة غير متاح لحسابك.' }); return;
     }
-    const config = configs()[stationId];
+    const proposed = req.path.endsWith('/test-proposed');
+    const stored = configs()[stationId];
+    let config = stored;
+    if (proposed) {
+      const parsed = configInput.safeParse(req.body);
+      const url = parsed.success && cgOrigin(parsed.data.url);
+      if (!parsed.success || !url) { res.status(400).json({ error: 'راجع عنوان HTTPS والبيانات المقترحة.' }); return; }
+      const token = parsed.data.token ?? (stored?.url === url ? stored.token : undefined);
+      if (!token) { res.status(400).json({ error: 'يلزم رمز خاص بالوجهة المقترحة.' }); return; }
+      config = { ...parsed.data, token, url, allowAir: false, identityMode: parsed.data.identityMode ?? identityMode(stored) };
+    }
     if (!config) { res.status(409).json({ error: 'احفظ إعدادات الجسر أولًا.' }); return; }
     let status = 502;
     const subject = identityMode(config) === 'linked' ? externalSubject(auth.user) : undefined;
@@ -238,7 +250,8 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         status = !subject || identity?.subject === subject ? 200 : 424;
       } else if (reply.status < 500) status = 424;
     } catch { /* Report the connection error without exposing credentials. */ }
-    audit(auth.user, 'CG_TEST', 'STATION', stationId, status === 200 ? 'INFO' : 'WARNING', 'اختبار اتصال جسر الجرافيك: ' + status, req.ip);
+    audit(auth.user, 'CG_TEST', 'STATION', stationId, status === 200 ? 'INFO' : 'WARNING',
+      (proposed ? 'فحص الاتصال المقترح · ' : 'فحص الاتصال المحفوظ · ') + status, req.ip);
     res.status(status).json(status === 200 ? { ok: true, connected: true } :
       subject && status === 424 ? linkedIdentityError : { error: 'تعذّر التحقق من الجسر. راجع واجهة التكامل ورمز API وصلاحيات حساب الجسر.' });
   });
@@ -279,8 +292,9 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       res.status(400).json({ error: 'راجع نوع الإجراء أو نطاق التاريخ.' }); return;
     }
     const { category, from, to, limit, offset } = query.data;
+    const zone = query.data.basis === 'station' ? stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC' : 'UTC';
     const rows = db.listCgHistory({ stationId, actor: canReadAll ? null : auth.user.id, stationActivity: canReadStation ? 1 : 0, category: category ?? null,
-      from: from ? from + 'T00:00:00.000Z' : null, to: to ? to + 'T23:59:59.999Z' : null, limit: limit + 1, offset });
+      ...historyPeriod(from, to, zone), limit: limit + 1, offset });
     const items: CgHistoryItem[] = rows.slice(0, limit).map(({ d }) => {
       const identified = canReadAll || d.userId === auth.user.id;
       const uncertainSend = identified && d.cgHistory.category === 'send' && d.cgHistory.outcome === 'uncertain';

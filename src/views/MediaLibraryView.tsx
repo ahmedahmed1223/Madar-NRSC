@@ -206,7 +206,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   }, [mediaAssets]);
   const previewPlayer = useRef<HTMLMediaElement | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const reviewCue = /^review:(\d{1,6}):(.+)$/.exec(focusId || '');
+  const reviewSecond = reviewCue && reviewCue[2] === previewAsset?.id ? Number(reviewCue[1]) : undefined;
+  const seekReview = (element: HTMLMediaElement) => {
+    if (reviewSecond !== undefined && reviewSecond < element.duration) element.currentTime = reviewSecond;
+  };
   useEffect(() => {
+    if (reviewCue) {
+      let cancelled = false;
+      const id = reviewCue[2];
+      void dataStore.loadReferences('media', [id]).then(rows => {
+        if (cancelled) return;
+        const asset = rows.some(row => row.id === id && !row.d.deletedAt) && apiService.getMedia().find(item => item.id === id);
+        if (asset) setPreviewAsset(asset);
+        else notify({ type: 'warning', message: 'نسخة التسليم غير متاحة.' });
+      }).catch(() => { if (!cancelled) notify({ type: 'warning', message: 'تعذّر تحميل نسخة التسليم.' }); });
+      return () => { cancelled = true; };
+    }
     if (focusId && !focusId.startsWith('folder:')) void dataStore.loadReferences('media', [focusId]).catch(() => undefined);
   }, [focusId]);
   useEffect(() => {
@@ -1326,6 +1342,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               />
             ) : previewAsset.mediaType === 'VIDEO' ? (
               <video
+                onLoadedMetadata={event => seekReview(event.currentTarget)}
                 ref={element => { previewPlayer.current = element; }}
                 key={previewKey}
                 src={previewUrl}
@@ -1342,6 +1359,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <Music className="w-10 h-10 mx-auto text-purple-400" aria-hidden="true" />
                 <p className="text-xs font-mono">{previewAsset.fileName}</p>
                 <audio
+                  onLoadedMetadata={event => seekReview(event.currentTarget)}
                   ref={element => { previewPlayer.current = element; }}
                   key={previewKey}
                   src={previewUrl}

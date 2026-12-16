@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { currentShift, onDutyAt, rosterAvailability, rosterEntryError, rosterEntryId, RosterEntry } from '../../src/shared/roster';
 import { departmentIdOf } from '../../src/shared/departments';
-import { suggestHandoverShifts } from '../../src/shared/roster';
+import { suggestHandoverShifts, previewRosterCopy } from '../../src/shared/roster';
 
 const entry = (date: string, shift: RosterEntry['shift'], userId = 'u1', departmentId = 'control', isLead = false): RosterEntry => ({
   id: rosterEntryId({ date, departmentId, shift, userId }),
@@ -14,6 +14,16 @@ const entry = (date: string, shift: RosterEntry['shift'], userId = 'u1', departm
 });
 
 describe('duty roster', () => {
+  it('previews conflicts, gaps and idempotent copies without editing the schedule', () => {
+    const source = entry('2026-12-01', 'MORNING');
+    const target = entry('2026-12-08', 'MORNING');
+    const plan = previewRosterCopy([source], source.date);
+    expect(plan.copies).toEqual([target]);
+    expect(plan.gaps[0]).toContain('بلا مسؤول');
+    expect(previewRosterCopy([source, target], source.date).skipped[0]).toContain('مطابقة');
+    expect(previewRosterCopy([source, { ...target, isLead: true }], source.date).skipped[0]).toContain('تعارض');
+    expect(source.date).toBe('2026-12-01');
+  });
   it('M08 / E08 · uses station day across midnight and follows the active custom shift into the next staffed bucket', () => {
     const now = new Date('2026-12-31T22:45:00Z');
     expect(suggestHandoverShifts(now, 'Asia/Gaza', [], 'control', 'u1')).toEqual({

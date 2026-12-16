@@ -7,12 +7,37 @@ let engine;
 let timeout;
 let current;
 let sequence = 0;
+let progress;
+let frozen = false;
+function resetProgress() {
+  progress = undefined;
+  frozen = false;
+}
+function position() {
+  return video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+}
+setInterval(() => {
+  if (!current || !progress || video.paused) return;
+  const now = Date.now();
+  const elapsed = now - progress.at;
+  const value = position();
+  if (value !== progress.value) {
+    progress = { at: now, value };
+    if (frozen) status('playing', Math.round(elapsed / 1000));
+    frozen = false;
+  } else if (elapsed >= 15000 && !frozen) {
+    frozen = true;
+    clearTimeout(timeout);
+    status('frozen');
+  }
+}, 1000);
 
-function status(value) {
-  parent.postMessage({ kind: 'monitor-status', sequence, value }, parentOrigin);
+function status(value, outage) {
+  parent.postMessage({ kind: 'monitor-status', sequence, value, outage }, parentOrigin);
 }
 
 function fail() {
+  resetProgress();
   clearTimeout(timeout);
   engine?.destroy();
   engine = undefined;
@@ -22,6 +47,7 @@ function fail() {
 }
 
 function pending(value) {
+  if (frozen) return;
   clearTimeout(timeout);
   status(value);
   timeout = setTimeout(fail, 25000);
@@ -38,6 +64,7 @@ function play() {
 }
 
 function stop() {
+  resetProgress();
   clearTimeout(timeout);
   engine?.destroy();
   engine = undefined;
@@ -83,8 +110,16 @@ pipButton.addEventListener('click', async () => {
 });
 video.addEventListener('enterpictureinpicture', () => pipButton.setAttribute('aria-pressed', 'true'));
 video.addEventListener('leavepictureinpicture', () => pipButton.setAttribute('aria-pressed', 'false'));
+video.addEventListener('pause', () => {
+  if (!current || !progress || !video.paused || video.ended) return;
+  resetProgress();
+  clearTimeout(timeout);
+  status('paused');
+});
 video.addEventListener('playing', () => {
   clearTimeout(timeout);
+  if (frozen) return;
+  progress ??= { at: Date.now(), value: position() };
   pipButton.hidden = !document.pictureInPictureEnabled || typeof video.requestPictureInPicture !== 'function';
   status('playing');
 });

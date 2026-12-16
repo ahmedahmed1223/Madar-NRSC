@@ -43,10 +43,11 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
   draftKey, draftSnapshot, persistDraft, onConfirmed, lineLimit,
 }) => {
   const [sending, setSending] = useState(false);
+  const [correction, setCorrection] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const submitting = useRef(false);
   const { error, setError, pending, savedId, alreadySent, send, forget, updateOf, setUpdateOf } = useFieldSubmission(
-    currentUser.id, { title, locationName, line, mediaIds },
+    currentUser.id, { title, locationName, line, mediaIds, correction },
     { draftKey, draftSnapshot, persistDraft, onConfirmed, hasFullOnlyChanges },
   );
   const stories = apiService.getNews().filter(item => deskOpen(item) && item.authorId === currentUser.id &&
@@ -134,6 +135,7 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
           تحديث آخر بلاغ أو إرفاق مادة · {latest.title}
         </button>}
         {target && <p role="status" className="text-sm font-semibold text-blue-800">وجهة التحديث والمرفقات · {target.title}</p>}
+        {target && <label><input type="checkbox" checked={correction} onChange={e => setCorrection(e.target.checked)} /> تصحيح لتحديث سابق</label>}
         <SearchableSelect label="نوع الإرسال" aria-label="نوع الإرسال" className={field} value={updateOf} disabled={sending || !!pending} onChange={setUpdateOf}
           options={[{ value: '', label: 'خبر مستقل', fixed: true }, ...stories.map(item => ({
             value: item.id, label: 'تحديث · ' + item.title + (item.locationName ? ' · ' + item.locationName : ''),

@@ -32,9 +32,10 @@ function eligible(db: NewsroomDatabase, item: NewsItem, settings: SystemSettings
 function stagesFor(item: NewsItem, settings: SystemSettings | undefined): Stage[] {
   const plan = editorialDefaults(settings, item.stationId);
   const start = Date.parse(item.breakingRequest!.at);
+  const interval = item.priority === 'URGENT' ? minute : 2 * minute;
   const stages: Stage[] = [];
-  if (plan.deskBackupId) stages.push({ target: plan.deskBackupId, role: 'backup', due: start + plan.deskBackupMinutes * minute });
-  if (plan.deskChiefId) stages.push({ target: plan.deskChiefId, role: 'chief', due: start + plan.deskChiefMinutes * minute });
+  if (plan.deskBackupId) stages.push({ target: plan.deskBackupId, role: 'backup', due: start + plan.deskBackupMinutes * interval });
+  if (plan.deskChiefId) stages.push({ target: plan.deskChiefId, role: 'chief', due: start + plan.deskChiefMinutes * interval });
   return stages;
 }
 

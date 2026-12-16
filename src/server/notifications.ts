@@ -140,3 +140,20 @@ export function localStamp(iso: string, withDate = true): string {
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   return withDate ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}` : time;
 }
+export function wireCorrection(db: NewsroomDatabase, wire: WireItem, title: string, summary: string, now: number) {
+  const key = createHash('sha256').update(JSON.stringify([wire.id, title, summary])).digest('hex');
+  for (const row of db.listCollection('news')) {
+    const news = row.d as NewsItem;
+    if (news.deletedAt || news.wireId !== wire.id) continue;
+    for (const userId of new Set([news.authorId, news.deskAssignment?.userId, news.deskReceipt?.userId])) {
+      if (!userId) continue;
+      const id = 'wire-fix-' + key + '-' + userId;
+      const user = db.getRow('users', userId)?.d;
+      if (!user || !user.isActive || user.deletedAt || db.getRow('notifications', id, true)) continue;
+      const auth = buildAuthContext(db, user, 'wire-correction');
+      if (!canRead(auth, 'news', news) || !canRead(auth, 'wires', wire)) continue;
+      writeNotification(db, { userId, title: 'تغيّر نص المصدر · ' + wire.sourceName, message: [title, summary].join(' · '),
+        linkUrl: '/wires/' + wire.id, category: 'wire' }, { id, createdAt: new Date(now).toISOString() });
+    }
+  }
+}

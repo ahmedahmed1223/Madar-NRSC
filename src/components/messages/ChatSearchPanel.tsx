@@ -16,6 +16,7 @@ const filters = [
 ] as const;
 
 interface ChatSearchPanelProps {
+  across?: { hidden: boolean; label: (channel: string) => string };
   channel: string;
   name: string;
   localMessages: ChatMessage[];
@@ -27,7 +28,7 @@ interface ChatSearchPanelProps {
   saving?: boolean;
 }
 
-export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenLink, onShowMessage, savedIds, onRemoveSaved, saving }: ChatSearchPanelProps) {
+export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenLink, onShowMessage, savedIds, onRemoveSaved, saving, across }: ChatSearchPanelProps) {
   const { isOnline } = useOnlineStatus();
   const [text, setText] = useState('');
   const [kind, setKind] = useState<ChatSearchKind>('all');
@@ -38,6 +39,16 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
   const [attempt, setAttempt] = useState(0);
   const inFlight = useRef<AbortController>(null);
   const input = useRef<HTMLInputElement>(null);
+  const anchor = useRef('');
+  const selected = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (across?.hidden !== false || !anchor.current) return;
+    const frame = requestAnimationFrame(() => {
+      selected.current?.focus();
+      selected.current?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [across?.hidden]);
   const saved = !!savedIds;
   const enabled = saved || kind !== 'all' || !!query;
   const localIds = useMemo(() => new Set(localMessages.map(message => message.id)), [localMessages]);
@@ -49,6 +60,7 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
     setBusy(true);
     setError('');
     const params = new URLSearchParams({ channel, q: query, kind });
+    if (across) params.set('scope', 'all');
     if (cursor) {
       params.set('before', cursor.timestamp);
       params.set('beforeId', cursor.id);
@@ -93,7 +105,8 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
   const messages = savedIds ? results.filter(message => savedIds.has(message.id)) : results;
   const date = new Intl.DateTimeFormat(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' });
 
-  return createPortal(<Modal isOpen onClose={onClose} title={saved ? "الرسائل المحفوظة" : "البحث والمحتوى المشترك"} subtitle={name || undefined} maxWidth="lg" initialFocusRef={input}>
+  if (across?.hidden) return null;
+  return createPortal(<Modal isOpen onClose={onClose} title={across ? 'بحث في كل المحادثات' : saved ? "الرسائل المحفوظة" : "البحث والمحتوى المشترك"} subtitle={name || undefined} maxWidth="lg" initialFocusRef={input}>
     <div dir="rtl" className="space-y-3">
       <div role="group" aria-label="نوع محتوى المحادثة" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {filters.map(({ key, name, icon: Icon }) => <button key={key} type="button" aria-pressed={kind === key}
@@ -121,14 +134,14 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
       {enabled && !busy && !error && !messages.length && <p role="status" className="py-3 text-sm text-slate-600">
         {page.next ? 'لم تظهر نتائج في هذا الجزء من السجل.' : saved && !query && kind === 'all' ? 'لا رسائل محفوظة متاحة.' : 'لا نتائج مطابقة.'}
       </p>}
-      {!enabled && <p className="py-3 text-sm text-slate-600">ابحث في سجل هذه المحادثة أو اختر نوع المحتوى المشترك.</p>}
+      {!enabled && <p className="py-3 text-sm text-slate-600">{across ? 'ابحث في المحادثات المتاحة لك أو اختر نوع المحتوى.' : 'ابحث في سجل هذه المحادثة أو اختر نوع المحتوى المشترك.'}</p>}
       {messages.length > 0 && <ul aria-label="نتائج المحادثة" className="divide-y divide-slate-200 rounded-lg border border-slate-200">
         {messages.map(message => {
           const files = (message.attachments ?? []).filter(file => kind === 'media' ? isChatMedia(file) : kind === 'files' ? !isChatMedia(file) : kind !== 'links');
           const stamp = new Date(message.timestamp || '');
           return <li key={message.id} className="space-y-2 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs text-slate-600">
-              <span className="font-bold text-slate-800">{message.userName || 'زميل'}</span>
+              <span className="font-bold text-slate-800">{across && across.label(message.channel) + ' · '}{message.userName || 'زميل'}</span>
               {Number.isFinite(stamp.getTime()) && <time dateTime={message.timestamp}>{date.format(stamp)}</time>}
             </div>
             {(message.text || message.stickerId) && <p dir="auto" className="line-clamp-4 break-words whitespace-pre-wrap text-sm text-slate-900">{message.text || chatStickerLabel(message.stickerId)}</p>}
@@ -147,7 +160,8 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
                   <span className="min-w-0 truncate">{link}</span>
                 </a>)}
               {(isOnline || saved || localIds.has(message.id)) && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 px-1 text-xs font-semibold text-blue-800 hover:underline"
-                onClick={() => onShowMessage(message)}>
+                ref={anchor.current === message.id ? selected : undefined}
+                onClick={() => { anchor.current = message.id; onShowMessage(message); }}>
                 <MessageSquare size={15} aria-hidden="true" />{saved ? 'فتح المحادثة' : 'عرض في المحادثة'}
               </button>}
               {onRemoveSaved && <button type="button" disabled={saving} onClick={() => onRemoveSaved(message.id)}

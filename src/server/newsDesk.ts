@@ -69,9 +69,10 @@ export function applyDeskHandoff(db: NewsroomDatabase, actor: AuthContext, befor
       assignmentScope(actor.user, settings).errorFor(editor)) {
       throw new SyncReject('FORBIDDEN', 'المحرر غير متاح لهذا الخبر أو خارج نطاق الإسناد');
     }
-    after.deskAssignment = { userId: editor.id, userName: editor.fullName, at: now };
+    const reason = typeof after.deskAssignment?.reason === 'string' ? after.deskAssignment.reason.trim().slice(0, 300) : '';
+    after.deskAssignment = { userId: editor.id, userName: editor.fullName, at: now, ...(reason && { reason }) };
     delete after.deskReceipt;
-    comment = `أُسند التحرير إلى ${editor.fullName}`;
+    comment = [`أُسند التحرير إلى ${editor.fullName}`, reason].filter(Boolean).join(' · ');
     if (editor.id !== actor.user.id) notify(editor.id, 'خبر بانتظار استلامك للتحرير');
   } else if (receipt) {
     after.deskReceipt = { userId: actor.user.id, userName: actor.user.fullName, at: now };

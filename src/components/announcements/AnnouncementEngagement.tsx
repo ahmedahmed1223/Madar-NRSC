@@ -7,6 +7,7 @@ import {
 } from "../../shared/announcements";
 import { matchesQuery } from "../../shared/search";
 import { downloadCsv } from "../../services/csvExport";
+import { announcementsApi } from "../../services/announcements";
 
 type Recipient = AnnouncementRecipientReport;
 type Props = {
@@ -55,6 +56,24 @@ export function AnnouncementEngagement({
 	const [filter, setFilter] = useState("all");
 	const [query, setQuery] = useState("");
 	const { total, interaction, responded, recipients } = report;
+	const [chosen, setChosen] = useState<string[] | null>(null);
+	const [sending, setSending] = useState(false);
+	const [summary, setSummary] = useState("");
+	const pending = recipients.filter(person => !person.response);
+	async function remind() {
+		if (!chosen?.length || sending) return;
+		setSending(true);
+		try {
+			const counts = await announcementsApi.remind(report.id, chosen);
+			setSummary(`أُرسل إلى ${counts.sent} · أجاب أثناء المراجعة ${counts.answered} · سبق تذكيره ${counts.alreadySent} · غير متاح ${counts.unavailable}`);
+			setChosen(null);
+			refresh();
+		} catch (error) {
+			setSummary(error instanceof Error ? error.message : "تعذّر إرسال التذكير");
+		} finally {
+			setSending(false);
+		}
+	}
 	const stats = [
 		["ظهر", report.displayed],
 		["فتح", report.opened],
@@ -162,6 +181,21 @@ export function AnnouncementEngagement({
 					</p>
 				</div>
 			)}
+			{interaction && pending.length > 0 && (chosen ? <fieldset disabled={sending} className="space-y-2 rounded-lg border p-3">
+				<legend>يُستبعد عند الإرسال من ردّ أو سبق تذكيره</legend>
+				<div className="max-h-48 overflow-auto">
+					{pending.map(person => <label key={person.userId} className="flex min-h-11 items-center gap-2">
+						<input type="checkbox" checked={chosen.includes(person.userId)} onChange={event => setChosen(event.target.checked
+							? [...chosen, person.userId] : chosen.filter(id => id !== person.userId))} />
+						{person.userName}
+					</label>)}
+				</div>
+				<button type="button" className={control} disabled={!chosen.length} onClick={() => void remind()}>تأكيد التذكير ({chosen.length})</button>
+				<button type="button" className={control} onClick={() => setChosen(null)}>إلغاء</button>
+			</fieldset> : <button type="button" className={control} onClick={() => {
+				setChosen(pending.map(person => person.userId)); setSummary("");
+			}}>مراجعة تذكير من لم يردّ ({pending.length})</button>)}
+			{summary && <p role="status">{summary}</p>}
 			<div className="flex flex-wrap items-center gap-2">
 				<input
 					className={control + " min-w-0 flex-1 basis-48"}

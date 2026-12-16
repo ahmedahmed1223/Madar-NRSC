@@ -1,6 +1,6 @@
 import type { BulletinTypeSettings } from './bulletins';
 
-export interface StoryFlag { id: string; name: string; archived?: boolean }
+export interface StoryFlag { id: string; name: string; archived?: boolean; replacementId?: string }
 
 const defaults: StoryFlag[] = [
   { id: 'bflag-proofread', name: 'بحاجة إلى تدقيق' },

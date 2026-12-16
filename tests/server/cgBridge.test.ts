@@ -77,6 +77,15 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     expect(transport).not.toHaveBeenCalled();
 
     await client.put(base + '/settings').send({ ...config, allowAir: true }).expect(200);
+    const proposed = { ...config, url: 'https://trial.example.net' };
+    await client.post(base + '/test-proposed').send({ ...proposed, token: undefined }).expect(400);
+    expect(transport).not.toHaveBeenCalled();
+    transport.mockRejectedValueOnce(new Error('offline'));
+    await client.post(base + '/test-proposed').send({ ...proposed, token: 'b'.repeat(64) }).expect(502);
+    expect(transport.mock.calls[0].slice(0, 5)).toEqual([proposed.url, 'b'.repeat(64), '/urgent', '', undefined]);
+    await client.post(base + '/test').expect(200);
+    expect(transport.mock.calls[1].slice(0, 5)).toEqual(['https://bridge.example.net', token, '/urgent', '', undefined]);
+    transport.mockClear();
     await client.post(base + '/bulletins/editor').send({ action: 'create', name: 'موجز' }).expect(200);
     await client.post(base + '/bulletins/editor').send({ action: 'add', id: 'cg-3' }).expect(200);
     await client.post(base + '/bulletins/editor').send({ action: 'update', id: 'cg-3' }).expect(200);

@@ -27,7 +27,16 @@ test('one account keeps two independent named Studio displays across reloads wit
       await measured(page, '32px');
     }
 
-    await chooser(central).selectOption('central');
+    await chooser(central).press('ArrowDown');
+    await expect(chooser(central)).toHaveValue('central');
+    await central.getByText(/قدرات شاشة العرض/).click();
+    await central.getByRole('button', { name: 'تسجيل قدرات هذه الشاشة' }).click();
+    await expect(central.getByText(/غير مفعّل، بانتظار اختبار الجهاز/)).toHaveCount(4);
+    await chooser(central).press('ArrowDown');
+    await expect(chooser(central)).toHaveValue('secondary');
+    await expect(central.getByText(/دقة الشاشة/)).toHaveCount(0);
+    await chooser(central).press('ArrowUp');
+    await expect(central.getByText(/دقة الشاشة/)).toBeVisible();
     await chooser(secondary).selectOption('secondary');
     await mode(secondary, 'تشغيلي').check();
     await central.getByRole('button', { name: 'تكبير نص المذيع', exact: true }).press('Enter');

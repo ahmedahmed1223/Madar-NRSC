@@ -1796,6 +1796,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               { label: 'نص الخبر', text: content, html: true, change: setContent },
             ]}
             copy={digitalDraft}
+            origins={newsItem?.digitalPackage?.origins}
             settings={apiService.getSettings().editorialPublishing ?? emptyEditorialPublishing()}
             readOnly={ro}
             saving={saving}

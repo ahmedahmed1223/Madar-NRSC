@@ -92,7 +92,7 @@ export type AgentRunView = AgentRun & {
   draftScope: string;
   draft?: AgentStageDraft;
   canPreviewCard?: boolean;
-  peerReview?: { canRespond: boolean; ready: number; revise: number; mine?: 'ready' | 'revise' };
+  peerReview?: { canRespond: boolean; ready: number; revise: number; mine?: 'ready' | 'revise'; held?: 'mine' | 'other'; canRelease?: boolean };
 };
 
 // Only reviewed outputs enter the handover, even when a stage has earlier returned attempts.

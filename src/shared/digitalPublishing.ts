@@ -13,6 +13,7 @@ export const DIGITAL_FIELDS = [
 export type DigitalCopyField = typeof DIGITAL_FIELDS[number]['key'];
 export type DigitalCopy = Record<DigitalCopyField, string>;
 export type DigitalPublishingPackage = DigitalCopy & {
+  origins?: Partial<Record<DigitalCopyField, { at: string; terms: string[] }>>;
   approval?: { by: string; at: string };
   /** Transient request stripped by the server before writing. */
   requestApproval?: true;
@@ -56,6 +57,9 @@ export function digitalPackageError(value: unknown): string | null {
 }
 
 const sourceFields = ['title', 'shortTitle', 'summary', 'content', 'categoryId', 'sourceId', 'keywords', 'embargoUntil'] as const;
+export function digitalTerms(text: string) {
+  return new Set(text.replace(/<[^>]*>/g, ' ').toLowerCase().match(/[\p{L}\p{M}]+|\p{N}+(?:[.٫]\p{N}+)*/gu) || []);
+}
 
 /** Only the server can stamp approval. Later changes to the copy or underlying news invalidate it. */
 export function prepareDigitalPackage(
@@ -68,7 +72,15 @@ export function prepareDigitalPackage(
   if (error) return { error };
   const incoming = after.digitalPackage ?? previous;
   if (incoming === undefined) return {};
-  const value = digitalCopyOf(incoming);
+  const value: DigitalPublishingPackage = digitalCopyOf(incoming);
+  const terms = digitalTerms([after.title, after.shortTitle, after.summary, after.content].join(' '));
+  for (const { key } of DIGITAL_FIELDS) {
+    if (!value[key]) continue;
+    const original = previous?.origins?.[key];
+    const retain = !incoming.requestApproval && previous?.[key] === value[key] && original;
+    value.origins ??= {};
+    value.origins[key] = retain || { at: after.updatedAt || actor.now, terms: [...digitalTerms(value[key])].filter(term => terms.has(term)) };
+  }
   const sourceChanged = !before || sourceFields.some(key => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
   if (incoming.requestApproval) {
     if (!actor.canApprove) return { error: 'اعتماد حزمة النشر لمن يملك صلاحية اعتماد الأخبار' };

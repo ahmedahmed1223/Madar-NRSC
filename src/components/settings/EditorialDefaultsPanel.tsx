@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { newsApprovalLabels } from '../../shared/newsApproval';
+import { newsApprovalLabels, urgentApprovalAllowed } from '../../shared/newsApproval';
 import { RotateCcw, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
 import { RbacService } from '../../services/rbacService';
@@ -47,6 +47,7 @@ interface Props {
 
 export function EditorialDefaultsPanel({ stations, members, defaults, baseline, overrides, previous, onChange }: Props) {
   const [scope, setScope] = useState('');
+  const [exampleUrgent, setExampleUrgent] = useState(false);
   const [filter, setFilter] = useState<keyof typeof filters>('all');
   const [query, setQuery] = useState('');
   const values = { ...defaults, ...overrides[scope] };
@@ -117,6 +118,15 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
     <p className="mt-2 text-xs leading-5 text-slate-600">
       {scope ? 'تتبع المحطة قيم المؤسسة حتى تخصّصها. يقتصر التخصيص على هذه الافتراضات.' : 'تسري تغييرات المؤسسة على كل محطة لم تخصّص هذا الإعداد.'}
     </p>
+    <details className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+      <summary className="cursor-pointer font-bold">محاكاة اعتماد خبر في النطاق المحدد</summary>
+      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={exampleUrgent}
+        onChange={event => setExampleUrgent(event.target.checked)} />خبر عاجل</label>
+      <p>المؤسسة · {newsApprovalLabels[defaults.newsApprovalPolicy]}</p>
+      <p>المسار الفعلي · {newsApprovalLabels[values.newsApprovalPolicy]} · {scope && !inherited('newsApprovalPolicy') ? 'تخصيص المحطة مقدّم على المؤسسة' : 'من المؤسسة'}</p>
+      <p>{values.newsApprovalPolicy === 'direct' ? 'لا يلزم استثناء' : urgentApprovalAllowed({ priority: exampleUrgent ? 'URGENT' : 'NORMAL' }, values)
+        ? 'يمكن طلب استثناء بسبب موثّق' : 'لا ينطبق استثناء العاجل'} · {scope && !inherited('urgentApprovalException') ? 'من المحطة' : 'من المؤسسة'}</p>
+    </details>
     <div role="group" aria-label="تصفية الافتراضات" className="mt-3 flex flex-wrap gap-1.5">
       {(Object.keys(filters) as (keyof typeof filters)[]).filter(key => scope || key === 'all' || key === 'edited').map(key =>
         <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}

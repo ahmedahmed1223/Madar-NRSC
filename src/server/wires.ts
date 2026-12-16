@@ -9,7 +9,7 @@ import type { NewsroomDatabase } from './db';
 import type { NewsSource, WireItem } from '../types/index';
 import { changeBus } from './sync';
 import { logger } from './logger';
-import { alertForWires } from './notifications';
+import { alertForWires, wireCorrection } from './notifications';
 import { isFlashWire } from '../shared/notifications';
 import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
 import { readXSource } from './xSource';
@@ -30,6 +30,8 @@ export interface FeedStatus {
   added: number;
   itemCount: number;
   checkedAt: string;
+  lastContentAt?: string;
+  watchingSince?: string;
 }
 
 export interface ParsedFeed {
@@ -277,6 +279,10 @@ export function ingestFeed(db: NewsroomDatabase, source: Pick<NewsSource, 'id' |
         // A feed can add the body in a later refresh. Never revive a tombstone,
         // change the original headline/time, or issue a second intake notification.
         const prior = stored.d as WireItem | undefined;
+        if (!stored.deleted && prior?.sourceId === source.id && (prior.title !== item.title ||
+          (prior.summary && prior.summary !== prior.title && item.summary && prior.summary !== item.summary))) {
+          wireCorrection(db, prior, item.title, item.summary || '', now);
+        }
         if (!stored.deleted && prior?.sourceId === source.id && prior.title === item.title &&
             (prior.link ?? '') === (item.link ?? '') && item.summary && item.summary.trim() !== prior.title.trim() && item.feedTextKind &&
             (!prior.summary?.trim() || prior.summary.trim() === prior.title.trim())) {
@@ -361,7 +367,7 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
       try { batch = await readTelegramSources(channels); }
       catch (error) { telegramFailure = error; }
     }
-    let total = 0;
+    const initialRev = db.currentRev();
     for (const source of sources) {
       const status: FeedStatus = { sourceId: source.id, sourceName: source.name, feedUrl: source.feedUrl, ok: false, message: '', added: 0, itemCount: 0, checkedAt: new Date().toISOString() };
       try {
@@ -373,19 +379,23 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
         status.added = source.monitorTransport === 'web' ? ingestMonitoredPage(db, source, feed, cfg) : ingestFeed(db, source, feed, cfg);
         status.ok = true;
         status.message = status.added ? `أضيفت ${status.added} مادة جديدة` : 'لا جديد';
-        total += status.added;
       } catch (err: any) {
         if (source.monitorTransport === 'telegram') telegramFailure = err;
         status.message = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بمصدر الخلاصة' : String(err?.message || err);
         logger.warn('wire feed failed', { source: source.name, error: status.message });
       }
+      const activity = 'feed-activity:' + source.id;
+      const previous = db.getMeta(activity)?.split('|');
+      status.watchingSince = previous?.[0] || status.checkedAt;
+      status.lastContentAt = status.added ? status.checkedAt : previous?.[1] || undefined;
+      if (!previous || status.added) db.setMeta(activity, [status.watchingSince, status.lastContentAt].join('|'));
       feedStatus.set(source.id, status);
       results.push(status);
     }
     if (batch && !telegramFailure) acknowledgeTelegramSources(batch);
     // Forget sources that were removed or disabled.
     for (const id of [...feedStatus.keys()]) if (!sources.some((s: any) => s.id === id)) feedStatus.delete(id);
-    if (total) changeBus.emit('rev', db.currentRev());
+    if (db.currentRev() !== initialRev) changeBus.emit('rev', db.currentRev());
     return results;
   })().finally(() => {
     polling = null;

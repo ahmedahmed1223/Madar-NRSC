@@ -17,7 +17,7 @@ export interface TeamComment {
   createdAt: string;
   threadId?: string;
   /** Reporter addendum, stored independently of the editor's working copy. */
-  fieldUpdate?: { title: string; locationName: string; mediaIds: string[] };
+  fieldUpdate?: { title: string; locationName: string; mediaIds: string[]; eventAt?: string; correction?: boolean };
 }
 
 export const targetKey = (t: Pick<CommentTarget, 'kind' | 'id'>) => `${t.kind}:${t.id}`;
@@ -30,6 +30,8 @@ export function commentError(c: any): string | null {
   if (c.fieldUpdate !== undefined) {
     const u = c.fieldUpdate;
     if (!u || c.target.kind !== 'news' || c.threadId || c.mentions?.length ||
+      (u.eventAt !== undefined && (typeof u.eventAt !== 'string' || !Number.isFinite(Date.parse(u.eventAt)))) ||
+      (u.correction !== undefined && typeof u.correction !== 'boolean') ||
       typeof u.title !== 'string' || !u.title.trim() || u.title.length > 200 ||
       typeof u.locationName !== 'string' || u.locationName.length > 120 ||
       !Array.isArray(u.mediaIds) || u.mediaIds.length > 100 || u.mediaIds.some((id: unknown) => typeof id !== 'string' || !id || id.length > 200)) {
@@ -40,11 +42,17 @@ export function commentError(c: any): string | null {
   return null;
 }
 
+export function orderedUpdates(comments: TeamComment[]) {
+  const at = (c: TeamComment) => Date.parse(c.fieldUpdate?.eventAt || c.createdAt);
+  return [...new Map(comments.filter(c => c.fieldUpdate).map(c => [c.id, c])).values()]
+    .sort((a, b) => at(a) - at(b) || a.id.localeCompare(b.id));
+}
 export function sameFieldUpdate(saved: TeamComment, next: TeamComment, actorId: string) {
   return !!saved.fieldUpdate && !!next.fieldUpdate && saved.authorId === actorId &&
     saved.target.kind === 'news' && next.target?.kind === 'news' && saved.target.id === next.target.id &&
     saved.text === next.text && saved.fieldUpdate.title === next.fieldUpdate.title &&
     saved.fieldUpdate.locationName === next.fieldUpdate.locationName &&
+    saved.fieldUpdate.eventAt === next.fieldUpdate.eventAt && saved.fieldUpdate.correction === next.fieldUpdate.correction &&
     JSON.stringify(saved.fieldUpdate.mediaIds) === JSON.stringify(next.fieldUpdate.mediaIds);
 }
 

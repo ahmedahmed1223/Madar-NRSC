@@ -101,6 +101,18 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   const live = state?.status === 'LIVE';
   const nextSegment = timing?.next ?? (!live && state?.status !== 'ENDED' ? episode?.rundown?.[0] : undefined);
   const fullTitle = episode ? `${studioOf(episode)} · ${episode.programName} — ${episode.title}` : 'اختر الاستديو والعرض لمتابعة البث';
+  const capabilities = profile.preferences.device;
+  const devicePanel = profile.id && <details className="rounded-xl border border-slate-200 bg-white px-3 text-sm">
+    <summary className="cursor-pointer py-3 font-semibold">قدرات شاشة العرض · {STUDIO_DISPLAY_PROFILES.find(item => item.id === profile.id)?.name}</summary>
+    <p>يُحفظ الفحص لهذا الملف على المتصفح الحالي.</p>
+    {capabilities && <p role="status">دقة الشاشة <bdi>{capabilities.width} × {capabilities.height}</bdi> ·
+      {capabilities.fullscreen ? 'يدعم ملء الشاشة' : 'ملء الشاشة غير متاح'} · {new Date(capabilities.at).toLocaleString(appLocale())}</p>}
+    <button type="button" className="min-h-11 font-semibold text-blue-700" onClick={() => profile.update({ device: {
+      width: window.screen.width, height: window.screen.height, fullscreen: document.fullscreenEnabled === true, at: Date.now(),
+    } })}>تسجيل قدرات هذه الشاشة</button>
+    <ul className="mb-3 grid gap-2 sm:grid-cols-2">{['NDI', 'SRT', 'RTP', 'AirPlay'].map(protocol =>
+      <li key={protocol}><bdi>{protocol}</bdi> · غير مفعّل، بانتظار اختبار الجهاز</li>)}</ul>
+  </details>;
 
   if (isClassic) {
     return (
@@ -143,6 +155,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           </button>
         </div>
 
+        {devicePanel}
         {profile.warning && <p role="status" className="text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
         <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-black text-white rounded-2xl min-h-[70vh] p-6 sm:p-10 flex flex-col gap-6 overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -269,6 +282,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
         </button>
       </div>
 
+      {devicePanel}
       {profile.warning && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
       <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-[#060E11] text-white rounded-2xl border border-slate-800/90 min-h-[70vh] p-5 sm:p-8 flex flex-col gap-6 overflow-auto shadow-md">
         <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">

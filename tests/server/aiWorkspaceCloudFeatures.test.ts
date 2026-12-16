@@ -192,6 +192,13 @@ it('supports cloud AgentRuns review -> disclosure -> SSE generate and project-sh
   const feedback = { id: runId, revision: afterRun.revision, response: 'ready' };
   await admin.post(projectRuns + '/review').set(headers).send(feedback).expect(403);
   await member.post(projectRuns + '/review').set(headers).send({ ...feedback, revision: 1 }).expect(409);
+  const claim = { ...feedback, response: 'claim' };
+  await admin.post(projectRuns + '/review').set(headers).send(claim).expect(403);
+  await member.post(projectRuns + '/review').set(headers).send(claim).expect(200);
+  expect((await member.get(projectRuns)).body.data[0].peerReview.held).toBe('mine');
+  expect((await admin.get(projectRuns)).body.data[0].peerReview.held).toBe('other');
+  await admin.post(projectRuns + '/review').set(headers).send({ ...feedback, response: 'release' }).expect(200);
+  expect((await member.get(projectRuns)).body.data[0].peerReview.held).toBeUndefined();
   await member.post(projectRuns + '/review').set(headers).send(feedback).expect(200);
   await member.post(projectRuns + '/review').set(headers).send(feedback).expect(200);
   expect((await admin.get(projectRuns)).body.data[0]).toMatchObject({

@@ -24,6 +24,7 @@ export interface Department {
   parentId?: string;
   /** Head of the department: follows department work and hears about its requests. */
   headUserId?: string;
+  actingHead?: { userId: string; until: string };
   /** Stations that have this department; absent or empty = every station. */
   stationIds?: string[];
   /** Inherited grants and !code denials; archived departments keep their policy. */
@@ -125,10 +126,11 @@ export function departmentsAtStation(stationId: string | null | undefined, list:
 }
 
 /** The department's own head, else the nearest head up its parents. */
-export function departmentHead(id: string | null | undefined, list: readonly Department[] = known): string | undefined {
+export function departmentHead(id: string | null | undefined, list: readonly Department[] = known, now = Date.now()): string | undefined {
   const seen = new Set<string>();
   let current = list.find((d) => d.id === id);
   while (current && !seen.has(current.id)) {
+    if (current.actingHead && Date.parse(current.actingHead.until) > now) return current.actingHead.userId;
     if (current.headUserId) return current.headUserId;
     seen.add(current.id);
     current = current.parentId ? list.find((d) => d.id === current!.parentId) : undefined;
@@ -199,6 +201,16 @@ export function departmentsError(value: unknown, ctx: { stationIds?: string[]; u
     if (ids.has(d.id)) return `معرّف القسم مكرر: «${d.name.trim()}»`;
     if (d.archived !== undefined && typeof d.archived !== 'boolean') return 'حالة أرشفة القسم غير صالحة';
     if (d.headUserId !== undefined && d.headUserId !== null && (typeof d.headUserId !== 'string' || (ctx.userIds && !ctx.userIds.includes(d.headUserId)))) return `رئيس قسم «${d.name}» غير موجود`;
+    if (d.actingHead !== undefined) {
+      const acting = d.actingHead;
+      if (!acting || typeof acting.userId !== 'string' || !acting.userId || acting.userId === d.headUserId ||
+          (ctx.userIds && !ctx.userIds.includes(acting.userId)) || typeof acting.until !== 'string' ||
+          !Number.isFinite(Date.parse(acting.until)) || new Date(acting.until).toISOString() !== acting.until ||
+          (Date.parse(acting.until) <= Date.now() && !ctx.previous?.some(old =>
+            old.id === d.id && old.actingHead?.userId === acting.userId && old.actingHead?.until === acting.until))) {
+        return `اختر بديلاً مختلفًا وموعد انتهاء صالحًا لقسم «${d.name}»`;
+      }
+    }
     if (d.stationIds !== undefined && (!Array.isArray(d.stationIds) || d.stationIds.some((s: unknown) => typeof s !== 'string' || (ctx.stationIds && !ctx.stationIds.includes(s))))) return `محطات قسم «${d.name}» غير موجودة`;
     if (d.workLogType !== undefined && !isWorkLogStarterFamily(d.workLogType)) return `نوع قسم «${d.name}» غير صالح`;
     if (d.taskEscalationMinutes !== undefined && !isDepartmentEscalationDelay(d.taskEscalationMinutes)) return `مهلة تصعيد قسم «${d.name}» غير صالحة`;

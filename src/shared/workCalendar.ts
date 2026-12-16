@@ -17,6 +17,7 @@ export type WorkCalendarKind =
 	| "roster"
 	| "bookings";
 export interface WorkCalendarEvent {
+	estimateMinutes?: number;
 	id: string;
 	title: string;
 	kind: WorkCalendarKind;
@@ -30,6 +31,30 @@ export interface WorkCalendarEvent {
 	priority?: string;
 	path: string;
 }
+export function dayWorkload(events: WorkCalendarEvent[]) {
+	const shifts = new Map<string, { start: number; end: number }[]>();
+	let minutes = 0, unknown = 0, capacity = 0;
+	for (const item of events) {
+		if (item.kind === 'roster' && item.assigneeId && item.end) {
+			const start = Date.parse(item.start), end = Date.parse(item.end);
+			if (!(end > start)) continue;
+			if (!shifts.has(item.assigneeId)) shifts.set(item.assigneeId, []);
+			shifts.get(item.assigneeId)!.push({ start, end });
+		} else if (!item.completed && ['tasks', 'cards', 'requests', 'personal-tasks'].includes(item.kind)) {
+			if (item.estimateMinutes == null) unknown++;
+			else minutes += item.estimateMinutes;
+		}
+	}
+	for (const periods of shifts.values()) {
+		let until = -Infinity;
+		for (const slot of periods.sort((a, b) => a.start - b.start)) {
+			capacity += Math.max(0, slot.end - Math.max(slot.start, until)) / 60000;
+			until = Math.max(until, slot.end);
+		}
+	}
+	return { minutes, unknown, capacity, excess: Math.max(0, minutes - capacity), percent: capacity ? Math.round(minutes * 100 / capacity) : null };
+}
+
 export interface WorkCalendarData {
 	users?: { id: string; departmentId?: string }[];
 	tasks: EditorialTask[];
@@ -92,6 +117,7 @@ export function buildWorkCalendar(
 					id: `task:${t.id}`,
 					title: t.title,
 					kind: "tasks",
+					estimateMinutes: t.estimateMinutes,
 					start,
 					allDay: start.length === 10,
 					assigneeId: taskAssigneeId(t),
@@ -128,6 +154,7 @@ export function buildWorkCalendar(
 						id: `step:${c.id}:${s.id}`,
 						title: `${c.title} — ${s.title || s.type}`,
 						kind: "cards",
+						estimateMinutes: s.estimateMinutes ? Math.max(0, s.estimateMinutes - (s.spentMinutes || 0)) : undefined,
 						start: (s.dueAt || c.dueAt)!,
 						allDay: false,
 						assigneeId: s.assigneeId,

@@ -66,6 +66,17 @@ function Answer({ text, result, formatted }: { text: string; result?: WorkspaceW
 		.filter(item => item.end <= text.length && !/[\uDC00-\uDFFF]/.test(text.charAt(item.end)))
 		.sort((a, b) => a.end - b.end) : [];
 	let offset = 0;
+	const origins = new Map<string, { host: string; count: number }>();
+	for (const source of citations) {
+		const url = new URL(source.url);
+		url.hash = "";
+		for (const key of Array.from(url.searchParams.keys())) {
+			if (/^(utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
+		}
+		url.searchParams.sort();
+		const previous = origins.get(url.href);
+		origins.set(url.href, { host: url.hostname, count: (previous?.count ?? 0) + 1 });
+	}
 	const parts = citations.map(({ title, url, end }, index) => {
 		const excerpt = text.slice(offset, end);
 		offset = end;
@@ -79,6 +90,13 @@ function Answer({ text, result, formatted }: { text: string; result?: WorkspaceW
 	});
 	return <>
 		{citations.length > 0 ? <p><bdi dir="auto">{parts}{text.slice(offset)}</bdi></p> : content}
+		{origins.size > 0 && <details className="mt-1 text-xs">
+			<summary className="cursor-pointer py-2">تحقق من المصادر · {origins.size} روابط فريدة من {citations.length} إحالات</summary>
+			<ul>{Array.from(origins, ([url, source]) => <li key={url}>
+				<bdi dir="ltr">{source.host}</bdi> · {source.count} إحالات
+			</li>)}</ul>
+			<p>تاريخ النشر غير مؤكّد. راجع صفحة المصدر وتحقق من أصل الخبر، فقد تنقل مواقع متعددة البيان نفسه.</p>
+		</details>}
 		{!citations.length && <small className="block text-slate-700">
 			{!checked.success ? "تعذّر التحقق من مصادر الويب." : checked.data.searched
 				? "استُخدم بحث الويب دون روابط مصادر قابلة للعرض." : "لم يستخدم النموذج بحث الويب لهذا الرد."}

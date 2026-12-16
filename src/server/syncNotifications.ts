@@ -23,7 +23,8 @@ import { moduleForLink } from '../shared/moduleAccess';
 import { moduleAllowedForUser } from './moduleAccess';
 import { taskAssigneeId } from '../shared/assignedWork';
 import type { AppNotification } from '../types';
-import { isStepOpen, type ProductionCard } from '../shared/productionCards';
+import { isStepOpen, stepStatusName, type ProductionCard } from '../shared/productionCards';
+import { storyStatusName } from '../shared/bulletins';
 
 function listData(db: NewsroomDatabase, collection: CollectionName): any[] {
   return db.listCollection(collection).map((r) => r.d);
@@ -47,10 +48,10 @@ export function notifyUser(
 }
 
 /** Preserve the original snapshot and actual receipt flags. Completing work is not reading a message. */
-function resolveActions(db: NewsroomDatabase, link: string, done: (notice: AppNotification) => boolean) {
+function resolveActions(db: NewsroomDatabase, link: string, done: (notice: AppNotification) => boolean, outcome: (notice: AppNotification) => string) {
   const resolvedAt = new Date().toISOString();
   for (const row of db.openActionNotices(link)) {
-    if (done(row.d)) db.writeRow('notifications', row.id, { ...row.d, resolvedAt }, row.p, null);
+    if (done(row.d)) db.writeRow('notifications', row.id, { ...row.d, resolvedAt, resolution: outcome(row.d) }, row.p, null);
   }
 }
 
@@ -61,15 +62,15 @@ export function resolveCardActions(db: NewsroomDatabase, card: ProductionCard) {
     if (card.status !== 'OPEN' || !step || !isStepOpen(step)) return true;
     if (notice.actionKind === 'card-review') return step.status !== 'IN_REVIEW' || step.reviewerId !== notice.userId;
     return step.status === 'IN_REVIEW' || (!!step.assigneeId && step.assigneeId !== notice.userId);
-  });
+  }, notice => card.status !== 'OPEN' ? 'انتهى التكليف' : stepStatusName(steps.get(notice.actionStepId || '')?.status) || 'أزيلت المرحلة');
 }
 
 function storyLink(story: { bulletinId: string; id: string }) {
   return `/bulletins/${story.bulletinId}?story=${encodeURIComponent(story.id)}`;
 }
 
-export function resolveStoryActions(db: NewsroomDatabase, story: { bulletinId: string; id: string }) {
-  resolveActions(db, storyLink(story), () => true);
+export function resolveStoryActions(db: NewsroomDatabase, story: { bulletinId: string; id: string }, outcome = 'أزيلت القصة') {
+  resolveActions(db, storyLink(story), () => true, () => outcome);
 }
 
 /** Colleagues as card notices need them: station, role, department and what they may do on cards. */
@@ -118,7 +119,8 @@ function approversFor(db: NewsroomDatabase, step: ApprovalStep, bulletin: any): 
 export function notifyBulletinStory(db: NewsroomDatabase, before: any, after: any, auth: AuthContext): void {
   const approvalsChanged = (after.approvals?.length || 0) !== (before?.approvals?.length || 0);
   if (before && (after.deletedAt || after.killed || before.bulletinId !== after.bulletinId ||
-      before.status !== after.status || approvalsChanged)) resolveStoryActions(db, before);
+      before.status !== after.status || approvalsChanged)) resolveStoryActions(db, before,
+        after.deletedAt || after.killed ? 'أُخرجت القصة من النشرة' : storyStatusName(after.status));
   if (after.deletedAt || after.killed) return;
   const bulletin = db.getRow('bulletins', String(after.bulletinId))?.d;
   if (!bulletin) return;

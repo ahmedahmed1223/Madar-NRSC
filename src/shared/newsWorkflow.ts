@@ -229,6 +229,7 @@ export interface NewsQualityCheck {
 
 /** «أراجعها الآن»: one reviewer at a time. */
 export interface NewsReviewClaim {
+  reason?: string;
   userId: string;
   userName: string;
   at: string;

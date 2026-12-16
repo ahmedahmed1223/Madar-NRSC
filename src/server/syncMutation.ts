@@ -38,7 +38,7 @@ import { alertForNewsKeywords } from './notifications';
 import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
 import { sameFieldUpdate } from '../shared/comments';
 import { stampEditorialReview } from './newsApproval';
-import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
+import { mergeCardChanges, recordStepWeights, stepTypesOf } from '../shared/productionCards';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
@@ -634,6 +634,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           else delete after.lastLogin;
         }
         if (collection === 'settings') {
+          if (after.cardStepTypes) after.cardStepTypes = recordStepWeights(stepTypesOf(before), after.cardStepTypes, new Date().toISOString());
           // Removed stations keep their name in the archive (history of finished work); browsers cannot rewrite it.
           after.stationsArchive = archiveRemovedStations(stationsOf(before), stationsOf(after), stationsArchiveOf(before));
           if (!after.stationsArchive.length) delete after.stationsArchive;

@@ -75,15 +75,23 @@ export function WorkLogReportResults({ report, departments, templates, employees
       : [...report[period]].filter(item => item.counted > 0).sort((a, b) => a.id.localeCompare(b.id))
         .map(item => ({ id: item.id, label: item.id, value: item.counted }));
   const metrics: [string, number][] = [
+    ['المواد المرتبطة الفريدة', report.uniqueMaterials ?? 0],
+    ['الحركات', report.movements?.length ?? 0],
     ['الإنجازات المحتسبة', report.totals.counted],
     ['قيد الاعتماد', report.totals.pending],
     ['المعادة للتعديل', report.totals.returned],
   ];
+  const details = (report.movements ?? []).map(row => [row.material ?? 'بدون رابط', row.workDate,
+    employees.find(employee => employee.employeeId === row.employeeId)?.name ?? 'موظف',
+    nameOfTemplate(row.departmentId, row.templateId) ?? 'إنجاز',
+    ({ recorded: 'مسجل', approved: 'معتمد', pending: 'بانتظار الاعتماد', returned: 'مُعاد' })[row.status]]);
+  const columns = ['رقم المادة في التقرير', 'التاريخ', 'الموظف', 'النموذج', 'الحالة'];
   const exportResults = () => downloadCsv('مدار-تقرير-سجل-العمل', [
     ['تقرير سجل العمل'], ...scopes, [], ...metrics, [],
     ['التحليل', chartLabel], ['البند', numeric ? 'القيمة' : 'العدد'],
     ...rows.map(row => [row.label, row.value]),
     ...(numeric ? [['الإجابات الرقمية', numeric.count], ['المجموع', numeric.sum], ['المتوسط', numeric.average]] : []),
+    [], columns, ...details,
   ]);
 
   return <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-4">
@@ -119,6 +127,14 @@ export function WorkLogReportResults({ report, departments, templates, employees
     </div>
     <section ref={printable} dir="rtl" aria-label="نتائج تقرير سجل العمل" className="grid min-w-0 gap-3 bg-white py-2">
       <h3 className="text-base font-bold">نتائج تقرير سجل العمل</h3>
+      {details.length > 0 && <details>
+        <summary className="cursor-pointer font-semibold">تفاصيل المواد والحركات</summary>
+        <p>تتشارك حركات المصدر نفسه في المحطة رقمًا واحدًا. الحركات دون رابط لا تدخل في عدد المواد.</p>
+        <div className="max-h-72 overflow-auto"><table className="w-full text-right text-sm">
+          <thead><tr>{columns.map(title => <th key={title}>{title}</th>)}</tr></thead>
+          <tbody>{details.map((cells, i) => <tr key={i}>{cells.map((cell, j) => <td key={columns[j]}>{cell}</td>)}</tr>)}</tbody>
+        </table></div>
+      </details>}
       {scopes.length > 0 && <p className="break-words text-xs text-slate-700">{scopes.map(([label, value]) => label + ' ' + value).join(' · ')}</p>}
       <dl className="grid grid-cols-2 gap-3 border-y border-slate-200 bg-slate-50 px-3 py-3 sm:grid-cols-3">
         {metrics.map(([title, value]) => <div key={title}><dt className="text-xs">{title}</dt>

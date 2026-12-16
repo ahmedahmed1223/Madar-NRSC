@@ -155,6 +155,8 @@ export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previo
     (flag.archived !== undefined && typeof flag.archived !== 'boolean')) ||
     new Set(flags.map(flag => flag.id)).size !== flags.length) return 'حالات التحرير غير صالحة أو تتجاوز الحد المسموح';
   const knownFlags = storyFlagsOf(settings);
+  if (knownFlags.some(flag => flag.replacementId !== undefined && (!flag.archived ||
+    !knownFlags.some(candidate => !candidate.archived && candidate.id === flag.replacementId)))) return 'اختر بديلاً نشطًا للحالة المؤرشفة';
   if (knownFlags.length > 40) return 'يمكن تعريف حتى 40 حالة تحريرية';
   const flagNames = [...knownFlags, ...STORY_STATUSES].map(item => normalizeArabic(item.name).trim());
   if (new Set(flagNames).size !== flagNames.length) return 'اسم الحالة مستخدم بالفعل في التحرير أو الاعتماد';

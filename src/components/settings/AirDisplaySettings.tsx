@@ -14,6 +14,8 @@ export function AirDisplaySettings() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [width, setWidth] = useState(1920);
+  const [target, setTarget] = useState<'onAirDisplayMode' | 'studioDisplayMode'>('studioDisplayMode');
   const draft = useFormDraft(`air-display:${apiService.getCurrentUser().id}`, true, values, setValues);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
   function discard() {
@@ -42,6 +44,17 @@ export function AirDisplaySettings() {
       <fieldset disabled={saving} className="grid sm:grid-cols-2 gap-4">
         {([{ key: 'onAirDisplayMode', label: 'عرض الكنترول الافتراضي' }, { key: 'studioDisplayMode', label: 'عرض الاستديو الافتراضي' }] as const).map(item => <label key={item.key} className="block text-sm">{item.label}<select aria-label={item.label} value={values[item.key]} onChange={e => { setValues(old => ({ ...old, [item.key]: e.target.value as AirDisplayMode })); setSaved(false); }} className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white"><option value="OPERATIONAL">تشغيلي</option><option value="TEXT">نص المذيع</option></select></label>)}
       </fieldset>
+      <section className="space-y-2" aria-label="معاينة العرض">
+        <div className="flex flex-wrap gap-3 items-center">
+          <label>معاينة <select className="border p-2 rounded-lg" value={target} onChange={e => setTarget(e.target.value as typeof target)}><option value="studioDisplayMode">الاستديو</option><option value="onAirDisplayMode">الكنترول</option></select></label>
+          <label>مقاس الشاشة <select className="border p-2 rounded-lg" dir="ltr" value={width} onChange={e => setWidth(Number(e.target.value))}><option value={1920}>1920 × 1080</option><option value={1280}>1280 × 720</option></select></label>
+        </div>
+        <svg viewBox={`0 0 ${width} ${width * 9 / 16}`} className="w-full max-w-xl bg-slate-950 rounded-lg" role="img" aria-label="مثال نص المذيع">
+          {values[target] === 'OPERATIONAL' && <text x={width / 2} y={75} textAnchor="middle" fontSize={42} fill="#6ee7b7">على الهواء · 00:45</text>}
+          {['نشرة المساء من استديو MADAR 2', 'موعد اللقاء الساعة 20:30', 'نعود بعد الفاصل'].map((line, index) => <text key={line} x={width / 2} y={width * 9 / 32 + (index - 1) * 100} textAnchor="middle" fontSize={56} fill="white">{line}</text>)}
+        </svg>
+        <p className="text-sm">تُعتمد التغييرات عند حفظ إعدادات العرض فقط. {values.studioDisplayMode !== baseline.studioDisplayMode && 'يتغير عرض الاستديو. '} {values.onAirDisplayMode !== baseline.onAirDisplayMode && 'يتغير عرض الكنترول.'}</p>
+      </section>
       <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" disabled={saving} checked={!!values.allowOfflineScriptEdits} onChange={e => { setValues(old => ({ ...old, allowOfflineScriptEdits: e.target.checked })); setSaved(false); }}/>السماح بتعديل نصوص النسخة المحلية وموجز إعداد الحلقة</label>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       <FormSaveBar draft={draft} saving={saving} status={saved ? 'حُفظت إعدادات العرض' : undefined}>

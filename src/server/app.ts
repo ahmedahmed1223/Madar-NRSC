@@ -1321,11 +1321,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       const endpoint = req.body?.endpoint;
       if (typeof endpoint !== 'string' || !allowedPushEndpoint(endpoint)) throw new HttpError(400, 'اشتراك التنبيهات غير صالح');
       const userId = req.auth!.user.id;
+      const trial = typeof req.body?.trial === 'string' && /^trial-[a-z0-9-]{5,50}$/.test(req.body.trial) ? req.body.trial : '';
       const result = await sendPush(db, config, userId, {
         title: 'تنبيه تجريبي من مدار',
         body: 'وصل التنبيه التجريبي إلى هذا الجهاز.',
-        url: '/',
-        tag: 'madar-device-test',
+        url: trial ? '/?open=%2Falerts&deviceTest=' + trial : '/',
+        tag: trial ? 'madar-device-test-' + trial : 'madar-device-test',
       }, { endpoint, expiresAt: Date.now() + 60_000 });
       if (result === null) throw new HttpError(404, 'هذا الجهاز غير مسجّل لحسابك', 'PUSH_DEVICE_NOT_FOUND');
       res.json({ ok: true, accepted: result > 0 });

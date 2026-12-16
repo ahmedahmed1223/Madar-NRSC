@@ -29,6 +29,14 @@ function UsageResults({ report }: { report: UsageReport }) {
   const tokenMetrics = [['الإدخال', tokens.input], ['الإخراج', tokens.output], ['الإجمالي المبلّغ عنه', tokens.total]] as const;
   return <div className="space-y-4 border-t border-slate-200 pt-4">
     <p className="text-sm font-semibold text-slate-900">{scope.stationName} · {scope.departmentName}</p>
+    {report.services?.length ? <details>
+      <summary className="cursor-pointer py-3 font-semibold">تكلفة الطلب الناجح والحجوزات حسب الخدمة</summary>
+      <p className="text-xs">متوسط التكلفة الفعلية بالدولار يشمل إعادات الطلب الناجح داخل الفترة. يختفي عند نقص بيانات الفوترة.</p>
+      {report.services.map(service => <div key={service.group} className="border-b py-2 text-sm">
+        <strong>{service.group}</strong> · {service.successes} ناجح · {service.retries} إعادة · متوسط الدولار <Amount value={service.averageUsd} />
+        <p>{service.pending} معلّق {service.oldest !== undefined && <>· أقدم حجز منذ {Math.max(0, Math.floor((Date.now() - service.oldest) / 60000))} دقيقة عند العرض</>}</p>
+      </div>)}
+    </details> : null}
     {attempts === 0 ? <p role="status" className="text-sm text-slate-600">لا توجد محاولات مسجّلة في هذه الفترة.</p> : <>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
         {metrics.map(([label, value]) => <div key={label}>

@@ -24,6 +24,7 @@ export interface FollowInput {
 }
 
 export interface FollowCandidate {
+  urgent?: boolean;
   key: string;
   at: number;
   title: string;

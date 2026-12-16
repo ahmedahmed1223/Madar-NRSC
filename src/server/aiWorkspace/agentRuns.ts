@@ -302,9 +302,12 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
             const feedback = parseStored(reviewsSchema, db.getMeta(reviewKey(ref.scope, record)) ?? '[]')
               .filter(row => editors.has(row.userId));
             const ready = feedback.filter(row => row.response === 'ready').length;
+            const holder = db.getMeta(reviewKey(ref.scope, record) + ':holder');
+            const held = holder && editors.has(holder) ? (holder === actor.user.id ? 'mine' : 'other') : undefined;
             item.peerReview = {
+              held, canRelease: !!held && (held === 'mine' || ref.scope === scope),
               ready, revise: feedback.length - ready,
-              canRespond: ref.scope !== scope && role !== 'VIEWER' && actor.moduleAllowsNewWork?.('aiWorkspace', project.stationId || undefined) === true,
+              canRespond: held !== 'other' && ref.scope !== scope && role !== 'VIEWER' && actor.moduleAllowsNewWork?.('aiWorkspace', project.stationId || undefined) === true,
               mine: feedback.find(row => row.userId === actor.user.id)?.response,
             };
           }
@@ -317,18 +320,29 @@ export function aiWorkspaceAgentRunsRouter(db: NewsroomDatabase, config: AppConf
 
   // Advisory feedback on a specific submitted revision. Never advances the author's plan.
   router.post('/agent-runs/project/:projectId/review', (req, res) => {
-    const parsed = z.strictObject({ id: z.uuid(), revision: z.int().positive(), response: responseSchema }).safeParse(req.body);
+    const parsed = z.strictObject({ id: z.uuid(), revision: z.int().positive(), response: responseSchema.or(z.enum(['claim', 'release'])) }).safeParse(req.body);
     if (!parsed.success) throw conflict();
     const { id, revision, response } = parsed.data;
     db.transaction(() => {
       const { scope, visible } = access(req, true);
       const { actor, project } = workspaceProjectAccess(db, req, req.params.projectId, true);
       const ref = parseStored(projectIndex, db.getMeta(projectRunsKey(project.id)) ?? '[]').find(item => item.id === id);
-      if (!ref || ref.scope === scope) throw forbidden();
-      const run = parseStored(agentRun, db.getMeta('aiWorkspace:agentRuns:' + ref.scope + ':' + id) ?? '');
+      if (!ref || (ref.scope === scope && response !== 'release')) throw forbidden();
+      const run = parseStored(agentRun, db.lockMeta('aiWorkspace:agentRuns:' + ref.scope + ':' + id, ''));
       if (!visible(run) || run.projectId !== project.id || run.id !== id) throw forbidden();
       if (run.phase !== 'review' || run.paused || run.revision !== revision) throw conflict();
       const key = reviewKey(ref.scope, run);
+      const holderKey = key + ':holder';
+      const holder = db.lockMeta(holderKey, '');
+      const active = holder && (holder === project.ownerId || project.members.some(m => m.userId === holder && m.role === 'EDITOR'));
+      if (active && holder !== actor.user.id && ref.scope !== scope) throw conflict();
+      if (response === 'release' || response === 'claim') {
+        if (response === 'release' ? !active : holder === actor.user.id) return;
+        db.setMeta(holderKey, response === 'claim' ? actor.user.id : '');
+        recordAuditEntry(db, actor.user, 'AI_AGENT_PEER_REVIEW', 'aiWorkspaceAgentRun', id, 'INFO',
+          'revision=' + revision + ' action=' + response, req.ip);
+        return;
+      }
       const entries = parseStored(reviewsSchema, db.lockMeta(key, '[]'));
       if (entries.some(row => row.userId === actor.user.id && row.response === response)) return;
       db.setMeta(key, JSON.stringify([...entries.filter(row => row.userId !== actor.user.id), { userId: actor.user.id, response }]));
