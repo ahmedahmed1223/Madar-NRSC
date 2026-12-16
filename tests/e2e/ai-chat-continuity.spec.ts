@@ -98,6 +98,10 @@ test('restores saved replies on another device and scopes history disclosure to 
   }
   try {
     const first = await open(1440);
+    const context = first.dock.getByRole('group', { name: 'خيارات الطلب التالي' });
+    await expect(context).toContainText('بحث الويب متاح');
+    await expect(context).toContainText('متابعة السياق متاحة');
+    expect(calls).toEqual([]);
     await first.dock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
     await expect(first.model).toHaveValue('openai/' + alpha);
     await expect(first.dock.getByRole('checkbox', { name: 'بحث الويب لهذه الرسالة' })).toBeChecked();

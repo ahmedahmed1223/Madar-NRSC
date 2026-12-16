@@ -213,7 +213,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
   const [skipWebFor, setSkipWebFor] = useState<string | null>(null);
   const webScope = JSON.stringify([userId, entryScope, projectId, isTemporary ? 'temporary' : threadId]);
-  const webAvailable = (isTemporary || !!threadId) && remote?.provider === 'openai' && remote.webSearch === true;
+  const modelHasWeb = remote?.provider === 'openai' && remote.webSearch === true;
+  const webAvailable = (isTemporary || !!threadId) && modelHasWeb;
   const seenWarnings = useRef(new Set<string>());
   useEffect(() => {
     if (!canConfigureChat || !conversationOpen || !remote?.webSearchUnavailable) return;
@@ -711,6 +712,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
   const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
+    starting={!threadId && !isTemporary} historyAvailable={historyAllowed} webAvailable={modelHasWeb}
     following={following} webEnabled={webSearch} localHistory={!remote && capabilities.history}
     onFollow={followKey ? () => {
       setFollowChoice({ key: followKey, active: !following });
