@@ -67,7 +67,7 @@ test('approves only selected rows, then all ready stories throughout the bulleti
       })) } });
     });
     const approveAll = async () => {
-      await actions.getByRole('button', { name: 'اعتماد الكل', exact: true }).click();
+      await actions.getByRole('button', { name: /^اعتماد الكل/ }).click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'اعتماد الكل', exact: true }).click();
     };
     await approveAll();
@@ -84,4 +84,66 @@ test('approves only selected rows, then all ready stories throughout the bulleti
     expect(stories.get('draft')?.status).toBe('DRAFT');
     expect(stories.get('killed')?.approvals ?? []).toHaveLength(0);
   } finally { await close(); }
+});
+
+test('reviews 3 visible, 10 timed or 12 ready stories and rechecks a new lock before writing', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const colleague = await signIn(browser, 'editor@akhbar.tv');
+  const bulletinId = 'review-scope';
+  const lock = 'bulletinStories:scope-9';
+  let lockVersion: number | undefined;
+  const headers = { 'X-NRCS-Client': 'web' };
+  try {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const stories = Array.from({ length: 13 }, (_, index) => ({
+      id: 'scope-' + index, bulletinId, type: 'READER', rank: index, status: 'READY',
+      slug: (index < 3 ? 'القدس' : 'الخليل') + ' ' + index, floated: index === 10 || index === 11,
+      killed: index === 12, script: 'يوضح هذا التقرير تفاصيل المادة التي راجعها فريق التحرير اليوم.',
+    }));
+    const seed = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'bulletins', id: bulletinId, op: 'upsert', d: { ...collections.bulletins[0].d, id: bulletinId,
+        title: 'نطاق الاعتماد', status: 'PLANNING', approvalSteps: [{ id: 'editor', kind: 'BULLETIN_EDITOR' }] } },
+      ...stories.map(d => ({ c: 'bulletinStories', id: d.id, op: 'upsert', d })),
+    ] } });
+    expect((await seed.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
+    const approved = async () => (await (await page.request.get('/api/v1/data')).json()).collections.bulletinStories
+      .filter((row: EntityRow) => row.d.bulletinId === bulletinId && row.d.status === 'APPROVED').map((row: EntityRow) => row.id).sort();
+    await page.goto('/bulletins/' + bulletinId);
+    await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
+    await page.getByRole('searchbox', { name: 'بحث في قصص النشرة' }).fill('القدس');
+    const actions = page.getByRole('group', { name: 'اعتماد قصص النشرة' });
+    const dialog = page.getByRole('alertdialog');
+    await actions.getByRole('button', { name: 'اعتماد ضمن التوقيت (10)' }).click();
+    await expect(dialog).toContainText('مشمولة مخفية بالتصفية (7)');
+    await expect(dialog).toContainText('مستبعدة من الاعتماد (3)');
+    await expect(dialog).toContainText('خارج التوقيت');
+    await page.keyboard.press('Escape');
+    await actions.getByRole('button', { name: 'اعتماد الكل (12)' }).click();
+    await expect(dialog).toContainText('منها 2 عائمة');
+    await expect(dialog).toContainText('مشمولة مخفية بالتصفية (9)');
+    await expect(dialog).toContainText('القصة مستبعدة من النشرة');
+    for (const { id } of stories) await expect(dialog).toContainText('[' + id + ']');
+    const response = await colleague.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'editLocks', id: lock, op: 'upsert', baseV: 0, d: { id: lock, collection: 'bulletinStories', entityId: 'scope-9' } },
+    ] } });
+    const held = (await response.json()).results[0];
+    expect(held.ok).toBe(true);
+    lockVersion = held.row.v;
+    await dialog.getByRole('button', { name: 'اعتماد الكل', exact: true }).click();
+    const feedback = page.getByRole('region', { name: 'نتيجة الاعتماد الجماعي' });
+    await expect(feedback).toContainText('تغيّر نطاق الاعتماد');
+    expect(await approved()).toEqual([]);
+    await expect(actions.getByRole('button', { name: 'اعتماد الكل (11)' })).toBeVisible();
+    await actions.getByRole('button', { name: 'اعتماد الظاهر (3)' }).click();
+    await expect(dialog).toContainText('مشمولة مخفية بالتصفية (0)');
+    await dialog.getByRole('button', { name: 'اعتماد الظاهر', exact: true }).click();
+    await expect(feedback.getByRole('status')).toContainText('3 معتمدة للهواء');
+    expect(await approved()).toEqual(['scope-0', 'scope-1', 'scope-2']);
+  } finally {
+    if (lockVersion) await colleague.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'editLocks', id: lock, op: 'delete', baseV: lockVersion },
+    ] } });
+    await colleague.close();
+    await close();
+  }
 });

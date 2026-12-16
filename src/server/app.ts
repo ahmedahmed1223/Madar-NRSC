@@ -32,7 +32,7 @@ import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
 import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
-import { isLockActive, parseEditLockId } from '../shared/collections';
+import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
 import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
@@ -75,7 +75,7 @@ import { departmentsOf } from '../shared/departments';
 import { generateBulletinMosXml, generateEpisodeMosXml } from './mos';
 import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
 import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../shared/mediaEditorial';
-import type { Bulletin, BulletinStory } from '../shared/bulletins';
+import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
@@ -1105,6 +1105,24 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.send(generateEpisodeMosXml(episode));
   });
 
+  app.get('/api/v1/bulletins/:id/approval-scope', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
+    const auth = req.auth!;
+    const bulletin = db.getRow('bulletins', req.params.id);
+    const actor = { id: auth.user.id, role: auth.user.role, canApprove: auth.can('bulletins.approve'), canEdit: auth.can('bulletins.edit') };
+    if (!bulletin || bulletin.d.deletedAt || !canRead(auth, 'bulletins', bulletin.d) || !isApprover(bulletin.d, actor)) {
+      throw new HttpError(403, 'لا تملك صلاحية اعتماد هذه النشرة');
+    }
+    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+    const stories = db.listCollection('bulletinStories')
+      .filter(row => row.d.bulletinId === bulletin.id && !row.d.deletedAt && canRead(auth, 'bulletinStories', row.d, lookup))
+      .map(row => {
+        const lock = lookup('editLocks', lockIdFor('bulletinStories', row.id));
+        return { id: row.id, v: row.v, locked: isLockActive(lock) && lock.userId !== actor.id, approver: isApprover(bulletin.d, actor, row.d) };
+      });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ dbId: db.dbId, userId: actor.id, bulletinV: bulletin.v, stories });
+  });
+
   app.get('/api/v1/bulletins/:id/stories/:storyId/history', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
     const access = bulletinStoryVersionAccess(db, req.auth!, req.params.id, req.params.storyId);
     if (!access) throw new HttpError(404, 'قصة النشرة غير متاحة');
@@ -1170,13 +1188,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     if (!canOpenScreen('reports', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) {
       throw new HttpError(403, 'لا تملك صلاحية عرض التقارير');
     }
-    const { since, station = 'ALL', category = 'ALL' } = req.query;
+    const { since, until, station = 'ALL', category = 'ALL' } = req.query;
     if (typeof station !== 'string' || station.length > 210 || typeof category !== 'string' || category.length > 200
         || (since !== undefined && (typeof since !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(since) || !Number.isFinite(Date.parse(since))))) {
       throw new HttpError(400, 'فلاتر التقرير غير صالحة');
     }
     res.setHeader('Cache-Control', 'no-store');
-    const filters = { since: typeof since === 'string' ? since : undefined, station, category };
+    if (until !== undefined && (typeof until !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(until)
+      || !Number.isFinite(Date.parse(until)) || (typeof since === 'string' && until <= since))) {
+      throw new HttpError(400, 'نهاية فترة التقرير غير صالحة');
+    }
+    const filters = { since: typeof since === 'string' ? since : undefined, until: typeof until === 'string' ? until : undefined, station, category };
     if (req.query.records !== undefined) {
       const status = req.query.records;
       const page = Number(req.query.page ?? 1);

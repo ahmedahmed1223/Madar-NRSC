@@ -51,6 +51,13 @@ it('aggregates archived and active news once, with date, category and station fi
   const recent = await report({ station: 'gaza', since: ago(7) });
   expect(recent.body.data).toMatchObject({ totals: { total: 1, drafts: 1 }, avgApprovalMinutes: null });
   expect((await report({ since: 'invalid' })).status).toBe(400);
+  const boundary = server.db.getRow('news', 'report-current')!.d.updatedAt;
+  const window = { since: ago(7), until: boundary };
+  expect((await report(window)).body.data.totals.total).toBe(0);
+  expect((await report({ ...window, records: 'ALL' })).body.data.rows).toEqual([]);
+  expect((await report({ since: boundary, until: ago(0) })).body.data.totals.total).toBe(1);
+  expect((await report({ since: boundary, until: boundary })).status).toBe(400);
+  expect((await report({ until: 'invalid' })).status).toBe(400);
 });
 
 it('does not aggregate other stations for a restricted editor or allow a hidden report screen', async () => {

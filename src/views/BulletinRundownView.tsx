@@ -20,7 +20,8 @@ import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { BulletinApprovalBreakdown } from '../components/bulletins/BulletinApprovalBreakdown';
 import { BulkApprovalFeedback, SelectApprovalRows } from '../components/bulletins/BulkApprovalFeedback';
-import { approvalUnavailable, useRundownApproval } from '../components/bulletins/useRundownApproval';
+import { approvalLabels, type ApprovalScope, approvalUnavailable, useRundownApproval } from '../components/bulletins/useRundownApproval';
+import { isLockActive } from '../shared/collections';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
@@ -347,11 +348,14 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const clock = stationClock(stationTimeZone(apiService.getSettings()?.defaultTimezone));
   const toAir = bulletin.date === clock.date ? timing.start - clock.seconds : null;
   const locks = apiService.getEditLocks();
-  const lockOf = (id: string) => locks.find((l) => l.id === `bulletinStories:${id}` && l.userId !== currentUser.id && new Date(l.expiresAt || 0).getTime() > Date.now());
+  const lockOf = (id: string) => locks.find((l) => l.id === `bulletinStories:${id}` && l.userId !== currentUser.id && isLockActive(l));
 
   const readyStories = all.filter(story => !story.killed && story.status === 'READY');
   const isUnavailable = (story: BulletinStory) => approvalUnavailable(story, bulletin, actor, lockOf);
-  const canBatchApprove = approver && readyStories.some(story => !isUnavailable(story));
+  const eligible = readyStories.filter(story => !isUnavailable(story));
+  const timedEligible = eligible.filter(story => !story.floated);
+  const approveScope = (scope: ApprovalScope) =>
+    batchApproval.approve(all, visible, bulletin, actor, lockOf, scope);
   const selectedStories = all.filter(story => batchApproval.selection.has(story.id));
   const visibleApprovalIds = visible.filter(story => !isUnavailable(story)).map(story => story.id);
   const showSelection = approver && (readyStories.length > 0 || selectedStories.length > 0);
@@ -773,14 +777,21 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
       <div className="flex flex-wrap items-center justify-between gap-2">
       {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex flex-wrap items-center gap-1.5">
             <button type="button" disabled={batchApproval.busy || !selectedStories.length}
-              onClick={() => void batchApproval.approve(selectedStories, bulletin, actor, lockOf, 'selected')}
+              onClick={() => void approveScope('selected')}
               className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50 sm:min-h-8">
               <CheckCircle2 className="h-4 w-4" aria-hidden /> اعتماد المحدد ({selectedStories.length})
             </button>
-            <button type="button" disabled={batchApproval.busy || !canBatchApprove}
-              onClick={() => void batchApproval.approve(readyStories, bulletin, actor, lockOf, 'all')}
-              className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-8"
-              title="القصص الجاهزة في النشرة كلها، بما فيها القصص خارج البحث الحالي">اعتماد الكل</button>
+            {([
+              ['visible', visibleApprovalIds.length],
+              ['timed', timedEligible.length],
+              ['all', eligible.length],
+            ] as const).map(([scope, count]) => (
+              <button type="button" key={scope} disabled={batchApproval.busy || !count}
+                onClick={() => void approveScope(scope)}
+                className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-8">
+                {approvalLabels[scope]} ({count})
+              </button>
+            ))}
             {selectedStories.length > 0 && <button type="button" disabled={batchApproval.busy}
               onClick={() => batchApproval.select(selectedStories.map(story => story.id), false)}
               className="min-h-11 px-2 text-xs font-semibold text-slate-600 underline sm:min-h-8">إلغاء التحديد</button>}
