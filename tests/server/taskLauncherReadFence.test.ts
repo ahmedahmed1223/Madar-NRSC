@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { createSearchIngress, createSearchPrechecks, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
+import { createSearchIngress, createSearchPrechecks, createTaskSearchSaveGate, queueIndexedTaskLauncherReads } from '../../src/server/indexedTaskLauncherReader';
 import { classifyTaskLauncherSearch, releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
 
 const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1', stationId: 'gaza' };
@@ -9,6 +9,38 @@ const stamp: LauncherStamp = { ...binding, revision: '9007199254740993', expires
   active: true, credentialPresent: true, mustChangePassword: false };
 const empty: LauncherSnapshot = { kind: 'complete', stamp, hits: [] };
 const unavailable = { kind: 'unavailable' };
+
+it('bounds pending proofs and never reuses a slot after an uncertified drain', async () => {
+  let release!: () => void;
+  const stall = new Promise<void>(resolve => { release = resolve; });
+  let started = 0;
+  const read = queueIndexedTaskLauncherReads(async () => { started++; await stall; throw new Error('uncertified'); });
+  const input = { ...binding, query: 'q', dbId: binding.databaseId, signal: new AbortController().signal, deadlineAt: performance.now() + 1000 };
+  const jobs = Array.from({ length: 50 }, () => read(input));
+  assert.equal(await read(input), undefined);
+  release();
+  const results = await Promise.allSettled(jobs);
+  assert.equal(started, 3);
+  assert.equal(results.filter(r => r.status === 'rejected').length, 3);
+  assert.equal(await read(input), undefined);
+});
+
+it('keeps the oldest waiting proof moving when one reader stalls', async () => {
+  const started: string[] = [];
+  let release!: () => void;
+  const stall = new Promise<void>(resolve => { release = resolve; });
+  const read = queueIndexedTaskLauncherReads(async input => {
+    started.push(input.query);
+    if (input.query === '1') await stall;
+    return [];
+  });
+  const input = { ...binding, dbId: binding.databaseId, signal: new AbortController().signal, deadlineAt: performance.now() + 1000 };
+  const jobs = ['1','2','3','4','5'].map(query => read({ ...input, query }));
+  try {
+    await jobs[4];
+    assert.deepEqual(started, ['1','2','3','4','5']);
+  } finally { release(); await Promise.all(jobs); }
+});
 
 it('releases a genuinely complete authorized empty search', () => {
   assert.deepEqual(releaseTaskLauncherSearch(binding, empty, empty, stamp, 1000, true), { kind: 'complete', hits: [] });

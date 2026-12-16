@@ -8,7 +8,8 @@ import { stationWall } from '../../shared/stationTime';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { WorkLogFieldDisplay, WorkLogSourcePicker } from './WorkLogFields';
-import { WORK_LOG_SEARCH_LIMIT, workLogPeriodBounds } from '../../shared/workLogListFilters';
+import { WORK_LOG_SEARCH_LIMIT, workLogPeriodBounds, type WorkLogPeriod } from '../../shared/workLogListFilters';
+import { WorkLogReportPeriod } from './WorkLogReportPeriod';
 import { WorkLogFormFields, prefillWorkLogFields } from './WorkLogFormFields';
 import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
@@ -107,8 +108,14 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
-  const [reportFilter, setReportFilter] = useState(initialReportFilter);
-  const [appliedReport, setAppliedReport] = useState('');
+  const [period, setPeriod] = useState<WorkLogPeriod>('week');
+  const [reportFilter, setReportFilter] = useState(() => ({
+    ...initialReportFilter, ...(reportOnly && !initialEntryId && workLogPeriodBounds(listingDate, 'week')),
+  }));
+  const [appliedReport, setAppliedReport] = useState(() =>
+    new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value)).toString());
+  const appliedParams = new URLSearchParams(appliedReport);
+  const range = { from: appliedParams.get('from') || '', to: appliedParams.get('to') || '' };
   const [loadedQuery, setLoadedQuery] = useState<string>();
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [reviewFields, setReviewFields] = useState<Record<string, Record<string, WorkLogFieldValue>>>({});
@@ -361,10 +368,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     </div>}
     </div>;
   };
-  const applyReportPeriod = (period: 'day' | 'week' | 'month') => {
-    const today = stationWall(Date.now(), zone).date;
-    const next = { ...reportFilter, ...workLogPeriodBounds(today, period) };
-    setReportFilter(next);
+  const today = stationWall(Date.now(), zone).date;
+  const applyReportPeriod = (nextPeriod: WorkLogPeriod, anchor: string, custom?: typeof range, reset = false) => {
+    const dates = custom ?? workLogPeriodBounds(anchor, nextPeriod) ?? { from: '', to: '' };
+    const next = { ...(reset ? {} : Object.fromEntries(appliedParams)), ...dates };
+    setPeriod(nextPeriod);
+    setReportFilter(current => ({ ...(reset ? initialReportFilter : current), ...dates }));
     setError('');
     setAppliedReport(new URLSearchParams(Object.entries(next).filter(([, value]) => !!value)).toString());
   };
@@ -385,6 +394,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     return 'تأكّد حذف ' + confirmed + ' من أصل ' + selected.length + ' في سجل العمل.';
   }, 'حُذفت الإنجازات المحددة.');
   const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? 'reports' : tab} employeeId={beneficiary} refreshVersion={refreshVersion} initialEntryId={initialEntryId}
+      reportRange={reportOnly && !initialEntryId ? { ...range, reset: all => applyReportPeriod(all ? 'all' : 'week', today) } : undefined}
       groups={reportOnly ? {
         departments: data.reportDepartments.map(department => ({ id: department.departmentId, name: department.name })),
         employees: data.reportEmployees.map(employee => ({ id: employee.employeeId, name: employee.name })),
@@ -417,15 +427,16 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           className={button + ' inline-flex min-h-11 items-center gap-1.5 bg-white text-slate-700 hover:bg-slate-50 aria-expanded:border-blue-600 aria-expanded:bg-blue-50 aria-expanded:text-blue-800'}
           aria-expanded={showAssignments}
           onClick={() => setShowAssignments(previous => !previous)}>
-          {showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}
+          <span className="sm:hidden">{showAssignments ? 'إخفاء الفريق' : 'أعمال الفريق'}</span>
+          <span className="hidden sm:inline">{showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}</span>
         </button>
       )}
       {!isClassic && reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && (
         <button type="button" className={button + ' min-h-11 bg-white text-slate-700 hover:bg-slate-50'}
-          onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
+          onClick={() => navigateTo.emit('/workload')}><span className="sm:hidden">المتابعة</span><span className="hidden sm:inline">متابعة المهام والتكليفات</span></button>
       )}
-      {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis"
-        className={button + (isClassic ? ' inline-flex min-h-11 items-center text-blue-800' : ' inline-flex min-h-11 items-center border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100')}>الرسوم البيانية والتقرير</a>}
+      {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis" aria-label="الرسوم البيانية والتقرير"
+        className={button + (isClassic ? ' inline-flex min-h-11 items-center text-blue-800' : ' inline-flex min-h-11 items-center border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100')}><span className="sm:hidden">التقرير</span><span className="hidden sm:inline">الرسوم البيانية والتقرير</span></a>}
       {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
         canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
         canReturn={can('workLog.return_child')} online={isOnline} />}
@@ -458,8 +469,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />
       </section>
     )}
-    {!isClassic && reportOnly && !initialEntryId && data?.canReport && data.report && (
-      <dl aria-label="ملخص متابعة سجل العمل" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    {reportOnly && !initialEntryId && data?.canReport && <>
+      <WorkLogReportPeriod key={period + range.from + range.to} period={period} range={range} today={today} onApply={applyReportPeriod} />
+      {isOnline && loadedQuery !== dataQuery && !loadError && <p className="text-sm text-slate-600">جارٍ تحديث ملخص الفترة…</p>}
+    </>}
+    {reportOnly && !initialEntryId && data?.canReport && data.report && isOnline && !loadError && loadedQuery === dataQuery && (
+      <dl aria-label="ملخص متابعة سجل العمل" className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 max-sm:[&_dt>span[aria-hidden]]:hidden max-sm:[&>div]:p-2.5">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
           <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
             <span className="truncate">إجمالي الإنجازات</span>
@@ -619,26 +634,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && !initialEntryId && data?.canReport ? <section id="work-log-analysis" aria-labelledby="work-log-analysis-title"
       className={isClassic ? 'grid scroll-mt-24 gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5' : 'grid scroll-mt-24 gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
-      {isClassic ? <>
-        <h2 id="work-log-analysis-title" className="text-base font-bold">تقرير مخصص لسجل العمل</h2>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
-          <button type="button" className={button} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>
-          <button type="button" className={button} onClick={() => applyReportPeriod('week')}>تقرير الأسبوع</button>
-          <button type="button" className={button} onClick={() => applyReportPeriod('month')}>تقرير الشهر</button>
-        </div>
-      </> : (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <h2 id="work-log-analysis-title" className="text-base font-bold text-slate-900">تقرير مخصص لسجل العمل</h2>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
-            <button type="button" className={button + ' bg-white hover:bg-slate-50'} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>
-            <button type="button" className={button + ' bg-white hover:bg-slate-50'} onClick={() => applyReportPeriod('week')}>تقرير الأسبوع</button>
-            <button type="button" className={button + ' bg-white hover:bg-slate-50'} onClick={() => applyReportPeriod('month')}>تقرير الشهر</button>
-          </div>
-        </div>
-      )}
+      <h2 id="work-log-analysis-title" className="text-base font-bold text-slate-900">تقرير مخصص لسجل العمل</h2>
       <form aria-label="تصفية تحليل سجل العمل" className="grid min-w-0 gap-3 sm:grid-cols-2" onSubmit={event => {
         event.preventDefault();
         const params = new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value));
+        if (reportFilter.from !== range.from || reportFilter.to !== range.to) {
+          setPeriod(reportFilter.from || reportFilter.to ? 'custom' : 'all');
+        }
         setError('');
         setAppliedReport(params.toString());
       }}>
@@ -686,7 +688,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <button className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700">عرض التقرير</button>
           {Object.values(reportFilter).some(Boolean) && <button type="button" className={button}
-            onClick={() => { setReportFilter(initialReportFilter); setAppliedReport(''); setError(''); }}>مسح تصفية التحليل</button>}
+            onClick={() => applyReportPeriod('week', today, undefined, true)}>مسح تصفية التحليل</button>}
         </div>
       </form>
       {!isOnline && <p role="status" className="text-slate-600">يتطلب عرض التقرير والرسوم اتصالًا بالخادم.</p>}

@@ -238,21 +238,37 @@ export function createIndexedTaskLauncherReader(
  */
 export function queueIndexedTaskLauncherReads(read: NativeTaskLauncherTestReader): NativeTaskLauncherTestReader {
   const maxPending = 50;
-  const slots = Array.from({ length: indexedTaskLauncherConcurrency }, () => ({
-    pending: 0, retired: false, drain: Promise.resolve(),
-  }));
+  // Keep one FIFO, not a promise chain per connection. A slow drain should
+  // occupy only its own slot, never the next 1/N of unrelated applicants.
+  type Result = Awaited<ReturnType<NativeTaskLauncherTestReader>>;
+  type Job = { input: Parameters<NativeTaskLauncherTestReader>[0]; resolve: (value: Result) => void; reject: (reason: unknown) => void };
+  const waiting: Job[] = [];
+  let capacity: number = indexedTaskLauncherConcurrency;
+  let active = 0;
+  async function drain() {
+    active++;
+    try {
+      while (waiting.length) {
+        const { input, resolve, reject } = waiting.shift()!;
+        if (input.signal.aborted || performance.now() >= input.deadlineAt) {
+          resolve(undefined);
+          continue;
+        }
+        try { resolve(await read(input)); }
+        catch (error) {
+          capacity--;
+          reject(error);
+          if (capacity === 0) for (const job of waiting.splice(0)) job.resolve(undefined);
+          return;
+        }
+      }
+    } finally { active--; }
+  }
   return input => {
-    if (slots.reduce((total, slot) => total + slot.pending, 0) >= maxPending) return Promise.resolve(undefined);
-    const slot = slots.filter(item => !item.retired).sort((a, b) => a.pending - b.pending)[0];
-    if (!slot) return Promise.resolve(undefined);
-    slot.pending++;
-    const result = slot.drain.then(() => {
-      if (!slot.retired && !input.signal.aborted && performance.now() < input.deadlineAt) return read(input);
+    if (!capacity || active + waiting.length >= maxPending) return Promise.resolve(undefined);
+    return new Promise<Result>((resolve, reject) => {
+      waiting.push({ input, resolve, reject });
+      if (active < capacity) void drain();
     });
-    slot.drain = result.then(
-      () => { slot.pending--; },
-      () => { slot.pending--; slot.retired = true; },
-    );
-    return result;
   };
 }
