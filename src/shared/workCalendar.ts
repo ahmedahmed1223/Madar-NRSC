@@ -5,7 +5,7 @@ import type { DeptRequest } from "./production";
 import type { RosterEntry } from "./roster";
 import type { Booking } from "./planning";
 import { rosterEntryWindow, rosterHours } from "./roster";
-import { addDaysIso, stationTimeZone } from "./dates";
+import { addDaysIso, fromLocalInputValue, stationTimeZone } from "./dates";
 import { stationWorkDay } from "./myWork";
 import { taskAssigneeId } from "./assignedWork";
 
@@ -31,12 +31,16 @@ export interface WorkCalendarEvent {
 	priority?: string;
 	path: string;
 }
-export function dayWorkload(events: WorkCalendarEvent[]) {
+export function dayWorkload(events: WorkCalendarEvent[], day?: string, timezone?: string) {
+	const zone = stationTimeZone(timezone);
+	const midnight = (date: string) => Date.parse(fromLocalInputValue(date + "T00:00", zone));
+	const from = day ? midnight(day) : -Infinity;
+	const to = day ? midnight(addDaysIso(day, 1)) : Infinity;
 	const shifts = new Map<string, { start: number; end: number }[]>();
 	let minutes = 0, unknown = 0, capacity = 0;
 	for (const item of events) {
 		if (item.kind === 'roster' && item.assigneeId && item.end) {
-			const start = Date.parse(item.start), end = Date.parse(item.end);
+			const start = Math.max(from, Date.parse(item.start)), end = Math.min(to, Date.parse(item.end));
 			if (!(end > start)) continue;
 			if (!shifts.has(item.assigneeId)) shifts.set(item.assigneeId, []);
 			shifts.get(item.assigneeId)!.push({ start, end });

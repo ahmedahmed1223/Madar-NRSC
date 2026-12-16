@@ -672,7 +672,7 @@ function CalendarDay({
 	onChoose: (day: string) => void;
 }) {
 	const open = events.filter((event) => !event.completed && event.kind !== 'roster').length;
-	const load = dayWorkload(events);
+	const load = dayWorkload(events, day, timezone);
 	const heat =
 		(load.percent ?? 0) > 100
 			? "bg-rose-50"

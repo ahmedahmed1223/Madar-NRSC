@@ -518,6 +518,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   const pinScope = JSON.stringify([databaseId, userId, memoryScope, contextKey, remote && routeKey(remote), capabilities.history]);
   const [pin, setPin] = useState({ scope: '', text: '' });
+  const [previewScope, setPreviewScope] = useState('');
   const pinned = pin.scope === pinScope ? pin.text : '';
   const setPinned = (text: string) => setPin({ scope: pinScope, text });
   useEffect(() => setPin({ scope: '', text: '' }), [pinScope]);
@@ -653,10 +654,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         السياق المسموح والمصادر المختارة</label>}
     </div>}
-    {canPin && <details className="text-xs">
+    {canPin && <details className="text-xs" key={pinScope} open={previewScope === pinScope}
+      onToggle={e => setPreviewScope(e.currentTarget.open ? pinScope : '')}>
       <summary className="min-h-11 cursor-pointer py-3">معاينة سجل السياق · {historyPreview.length / 2} من آخر 8 جولات</summary>
       <p>الأحدث أولى ضمن 8000 حرف. البحث على الويب يستخدم السؤال وحده. تسبق سياسة المؤسسة تعليمات البرنامج والمشروع والتفضيلات الشخصية.</p>
-      <ol className="max-h-44 overflow-y-auto space-y-2">{historyPreview.map((item, index) =>
+      <ol className="max-h-44 overflow-y-auto space-y-2">{previewScope === pinScope && historyPreview.map((item, index) =>
         <li key={index} className="whitespace-pre-wrap break-words"><strong>{item.role === 'user' ? 'أنت' : 'المساعد'}</strong> {item.content}</li>)}</ol>
       <label>تصحيح مرجعي لهذه المحادثة
         <textarea rows={2} maxLength={500} disabled={generation.sending} value={pinned}

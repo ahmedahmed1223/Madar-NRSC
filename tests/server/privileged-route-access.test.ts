@@ -106,6 +106,34 @@ describe('Privileged operations and scoped server routes', () => {
     expect((await journalist.get('/api/v1/my-roster').query(range).expect(200)).body.review).toBeUndefined();
   });
 
+  it('rechecks a previous shift lead after station access changes, without exposing stored roster names', async () => {
+    const { db } = server;
+    const employee = db.getRow('users', 'usr-3')!.d;
+    const lead = db.getRow('users', 'usr-2')!;
+    const date = '2026-12-16';
+    const range = { from: date, to: date };
+    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const shift = { date, shift: 'MORNING', departmentId: 'newsroom', stationId: employee.stationId };
+    const oldName = 'مسؤول الوردية التجريبي';
+    try {
+      db.writeRow('users', lead.id, { ...lead.d, stationId: employee.stationId, fullName: oldName }, lead.p, null);
+      db.writeRow('roster', 'lead-check', { ...shift, id: 'lead-check', userId: lead.id, isLead: true, userName: 'cached-label' }, 0, null);
+      db.writeRow('roster', 'own-check', { ...shift, id: 'own-check', userId: employee.id }, 0, null);
+      const first = await journalist.get('/api/v1/my-roster').query(range).expect(200);
+      expect(first.body.shifts.find((row: { id: string }) => row.id === 'own-check')?.leadName).toBe(oldName);
+      await journalist.post('/api/v1/my-roster').set(H).send({ ...range, revision: first.body.review.revision, baseline: true }).expect(200);
+      db.writeRow('users', lead.id, { ...lead.d, stationId: 'outside-roster-scope', fullName: oldName }, lead.p, null);
+      const changed = await journalist.get('/api/v1/my-roster').query(range).expect(200);
+      expect(changed.body.review.changes).toHaveLength(1);
+      expect(changed.text).not.toContain(oldName);
+      expect(changed.text).not.toContain('cached-label');
+    } finally {
+      db.writeRow('users', lead.id, lead.d, lead.p, null);
+      db.deleteRow('roster', 'lead-check', null);
+      db.deleteRow('roster', 'own-check', null);
+    }
+  });
+
   it('P1-4: runs the read-only SQL console on a bounded snapshot', async () => {
     const readOk = await server.db.runReadOnlyQuery('SELECT count(*) AS total FROM entities', 10);
     expect(readOk.rowCount).toBe(1);
