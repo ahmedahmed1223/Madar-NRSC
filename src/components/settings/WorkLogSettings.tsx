@@ -208,7 +208,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     setError('');
     try {
       const previous = presets?.find(item => item.departmentId === saved.departmentId);
-      const before = previous?.templates ?? [];
+      const before = previous ? normalize(previous).templates : [];
       const nameTemplate = (item: WorkLogTemplate) => ({ id: item.id, name: item.title });
       const nameField = (item: WorkLogField) => ({ id: item.id, name: item.label });
       const templateReview = describeNamedRows(before.map(nameTemplate), saved.templates.map(nameTemplate), 'نموذج سجل عمل', true);
@@ -226,8 +226,6 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
       for (const old of before) {
         const next = saved.templates.find(row => row.id === old.id);
         if (JSON.stringify(old) === JSON.stringify(next)) continue;
-        const count = movements.filter(row => row.departmentId === saved.departmentId && row.templateId === old.id).length;
-        changes.push(`«${old.title}» · ${count} حركة في التقرير المحمّل. تعرض السجلات السابقة أسماء الحقول وخياراتها المحفوظة وقت التسجيل.`);
         for (const field of next?.fields ?? []) {
           const prior = old.fields.find(item => item.id === field.id);
           if (JSON.stringify(prior?.options) !== JSON.stringify(field.options)) {
@@ -359,6 +357,10 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
             libraryFull={library.length >= workLogLimit} onSaveField={saveFieldPreset} onReuseField={() => setReuse('field')}
             onChange={value => patch({ ...editing, templates: editing.templates.map(item => item.id === value.id ? value : item) })} />
         </div>}
+        {editing && scopeDirty && template && <p className="rounded-lg bg-blue-50 p-3 text-sm">
+          «{template.title}» · {movements.filter(row => row.departmentId === editing.departmentId && row.templateId === template.id).length} حركة في التقرير المحمّل.
+          تعرض السجلات السابقة أسماء الحقول وخياراتها المحفوظة وقت التسجيل.
+        </p>}
         {editing && <WorkLogFieldLibrary fields={library} onRemove={id =>
           patch({ ...editing, fieldPresets: library.filter(field => field.id !== id) })} />}
       </fieldset>
