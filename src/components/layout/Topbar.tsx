@@ -138,16 +138,30 @@ export const Topbar: React.FC<TopbarProps> = ({
     // Include forms rendered in the adjacent portal. Feeding the height back to the
     // bar's own min-height would keep a wrapped toolbar tall after resizing.
     const measure = () => {
-      const height = bar.offsetHeight;
+      const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+      const sticky = tabs && getComputedStyle(tabs).position === 'sticky';
+      if (sticky) tabs.style.top = bar.offsetHeight + 'px';
+      const height = bar.offsetHeight + (sticky ? tabs.offsetHeight : 0);
       main.style.setProperty('--workspace-toolbar-height', height + 'px');
       forms?.style.setProperty('--workspace-toolbar-height', height + 'px');
       scroller.style.scrollPaddingBlockStart = 'calc(' + height + 'px + 0.75rem)';
     };
     const observer = new ResizeObserver(measure);
     observer.observe(bar);
+    const slots = new MutationObserver(() => {
+      observer.disconnect();
+      observer.observe(bar);
+      const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+      if (tabs) observer.observe(tabs);
+      measure();
+    });
+    slots.observe(scroller, { childList: true });
+    const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+    if (tabs) observer.observe(tabs);
     measure();
     return () => {
       observer.disconnect();
+      slots.disconnect();
       main.style.removeProperty('--workspace-toolbar-height');
       forms?.style.removeProperty('--workspace-toolbar-height');
       scroller.style.removeProperty('scroll-padding-block-start');

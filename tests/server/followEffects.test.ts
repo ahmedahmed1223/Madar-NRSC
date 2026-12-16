@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { buildAuthContext } from '../../src/server/auth';
 import { applyFollowEffect } from '../../src/server/followEffects';
+import { groupNoticeTargets } from '../../src/shared/notificationInbox';
 import type { FollowInput } from '../../src/shared/followRules';
 import { createTestServer } from '../helpers';
 
@@ -36,6 +37,21 @@ it('notifies or suggests a review without creating tasks and preserves read and 
     run();
     expect(db.getRow('notifications', id)).toBeNull();
   }
+});
+
+it('groups five delivered notices in a shift while preserving the urgent delivery', () => {
+  const { db } = server;
+  const owner = actor('usr-1'), user = actor(rule.recipientId);
+  const notices = Array.from({ length: 6 }, (_, i) => {
+    const id = 'shift-follow-' + i;
+    db.transaction(() => applyFollowEffect(db, owner, user, rule, {
+      ...event, key: 'wire:' + i, link: '/wires/' + i, urgent: i === 5,
+    }, id, now));
+    return db.getRow('notifications', id)!.d;
+  });
+  const groups = groupNoticeTargets(notices, n => n.linkUrl || null, [{ start: now - 1, end: now + 10 }]);
+  expect(groups.map(g => g.length)).toEqual([5, 1]);
+  expect(groups[1][0]).toMatchObject({ urgent: true, linkUrl: '/wires/5', title: expect.stringContaining(rule.name) });
 });
 
 it('assigns via sync, creates one assignment notice and rolls back both on an outer transaction failure', () => {

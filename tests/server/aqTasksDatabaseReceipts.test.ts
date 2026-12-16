@@ -42,6 +42,28 @@ function seedScope(db: NewsroomDatabase) {
 const make = (db: NewsroomDatabase, confirmed: ReadonlyMap<number, string>, connectionId: string = policy.connectionId) =>
   createAqDatabaseReceiptStore(db, { connectionId, stationId: 'ist-fixture', resolveConfirmedEmployee: id => confirmed.get(id) });
 
+it('reports nine matches against ten agreed training IDs and never credits a rejected employee on replay', () => {
+  const fixture = dbFixture();
+  const { db } = fixture;
+  try {
+    const agreedRoster = Array.from({ length: 10 }, (_, i) => i + 57);
+    for (const id of agreedRoster.slice(0, 9)) {
+      db.writeRow('users', 'e-' + id, { id: 'e-' + id, isActive: true, stationId: 'ist-fixture' }, 0, null);
+    }
+    const store = createAqDatabaseReceiptStore(db, { agreedRoster, connectionId: policy.connectionId, stationId: 'ist-fixture',
+      resolveConfirmedEmployee: id => 'e-' + id });
+    const unknown = { ...item, itemId: 'aqi_montage_task_missing', employee: { aqUserId: 66 } };
+    const payload = request(5, [item, unknown]);
+    const receipt = receiveAqBatch(payload, policy, store, now);
+    expect(receiveAqBatch(payload, policy, store, now)).toEqual(receipt);
+    expect(aqReceiptSummary(db, policy.connectionId, 'ist-fixture')).toMatchObject({
+      latest: { accepted: 1, rejected: 1, coverage: { matched: 9, total: 10, reached: true, remaining: [66] } }, unmatched: [66],
+    });
+    expect(db.listMetadataWithPrefix('aq-tasks.phase1.').filter(row => row.key.includes('.item.'))).toHaveLength(1);
+    expect(db.listCollection('workLogEntries')).toHaveLength(0);
+  } finally { fixture.finish(); }
+});
+
 it('persists accepted/duplicate/rejected receipts across a reopened Madar SQLite database with connection and authenticated employee scope', () => {
   const fixture = dbFixture();
   const { db } = fixture;

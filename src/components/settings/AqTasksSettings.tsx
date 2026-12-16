@@ -14,7 +14,8 @@ type Settings = {
 	state: "draft_only";
 	stations: { id: string; name: string }[];
 	draft: Draft | null;
-	receipts?: { latest: { batchId: string; at: string; accepted: number; duplicates: number; rejected: number }; unmatched: number[] };
+	receipts?: { latest: { batchId: string; at: string; accepted: number; duplicates: number; rejected: number;
+		coverage?: { total: number; matched: number; remaining: number[]; reached: boolean } }; unmatched: number[] };
 };
 const base = "/api/v1/aq-tasks/settings";
 const field =
@@ -151,6 +152,11 @@ export function AqTasksSettings() {
 						<p className="break-all">{settings.receipts.latest.batchId}</p>
 						<p>مقبول {settings.receipts.latest.accepted} · مكرر {settings.receipts.latest.duplicates} · مرفوض {settings.receipts.latest.rejected}</p>
 						<p>معرّفات الموظفين بانتظار المطابقة · {settings.receipts.unmatched.join("، ") || "لا يوجد"}</p>
+						{settings.receipts.latest.coverage ? <>
+							<p>مطابقة كشف التدريب وقت الإيصال · {settings.receipts.latest.coverage.matched} من {settings.receipts.latest.coverage.total}
+								{' · '}{settings.receipts.latest.coverage.reached ? 'تحقّق حدّ 90٪' : 'أقل من 90٪'}</p>
+							<p>المتبقي من الكشف · {settings.receipts.latest.coverage.remaining.join("، ") || "لا يوجد"}</p>
+						</> : <p>لم يُرفق كشف متفق عليه بهذه البروفة. لا تُحسب نسبة الربط من الدفعات.</p>}
 					</section>
 				)}
 				{pending === "load" && (

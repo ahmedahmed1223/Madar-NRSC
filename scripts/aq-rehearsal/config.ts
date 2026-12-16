@@ -22,6 +22,7 @@ export type TrainingConfig = {
 	origin: string;
 	stationId: string;
 	employees: { aqUserId: number; employeeId: string; name: string }[];
+	agreedRoster?: number[];
 	postgresUrl?: string;
 };
 export const filename = "aq-rehearsal.sqlite";
@@ -89,6 +90,10 @@ export function loadConfig(path: string): TrainingConfig {
 			source.add(entry.aqUserId);
 			employee.add(entry.employeeId);
 		}
+		if (value.agreedRoster !== undefined && (!Array.isArray(value.agreedRoster) ||
+			value.agreedRoster.length < 1 || value.agreedRoster.length > 1000 ||
+			new Set(value.agreedRoster).size !== value.agreedRoster.length ||
+			value.agreedRoster.some((id: number) => !Number.isSafeInteger(id) || id < 1))) throw invalid();
 		if (value.engine === "postgresql") {
 			const pg = new URL(value.postgresUrl ?? "");
 			if (
@@ -113,6 +118,7 @@ export function loadConfig(path: string): TrainingConfig {
 			stationId: value.stationId,
 			postgresUrl: value.postgresUrl,
 			employees: value.employees,
+			...(value.agreedRoster && { agreedRoster: value.agreedRoster }),
 		};
 	} finally {
 		closeSync(file);

@@ -80,5 +80,24 @@ it('M03 / E04 · 15 selected stories transfer independently from shift acknowled
       newsState: { canAccept: false, atPublication: { ownerId:'usr-1', acceptance: { userId: 'usr-6' } }, current: { ownerId:'usr-6' } } });
     await accept([all[15]], colleague, 'usr-3').expect(200);
     expect((await read()).receipts).toHaveLength(1);
+
+    const task = { id: 'item-for-receipt', title: 'مراجعة التغطية', status: 'TODO', assigneeId: 'usr-6' };
+    db.writeRow('tasks', task.id, task, 0, null);
+    const five = refs.slice(20, 25);
+    const mixed = { ...draft, id: 'mixed-incoming', references: [...five, { collection: 'tasks', id: task.id, note: '' }] };
+    const mixedPath = base + '/' + mixed.id;
+    const written = (await issue.post(base).set(headers).send(mixed).expect(200)).body.row;
+    await issue.post(mixedPath + '/publish').set(headers).send({ baseV: written.v }).expect(200);
+    const ack = (taskIds: string[]) => incoming.post(mixedPath + '/acknowledge').set(headers).send({ taskIds });
+    await ack(['unrelated-task']).expect(403);
+    await ack([task.id]).expect(200);
+    await ack([task.id]).expect(200);
+    await incoming.post(mixedPath + '/news/accept').set({ ...headers, 'X-Madar-Actor': 'usr-6', 'X-Madar-Workspace': db.dbId })
+      .send({ items: all.slice(20, 22) }).expect(200);
+    const checked = (await incoming.get(mixedPath).expect(200)).body.row;
+    expect(checked.receipts).toMatchObject([{ userId: 'usr-6', taskIds: [task.id] }]);
+    expect(checked.d.references.slice(2, 5).map((ref: any) => ref.newsState.current.ownerId)).toEqual(['usr-1', 'usr-1', 'usr-1']);
+    expect(checked.d.references.filter((ref: any) => ref.offerNews && !ref.newsState.atPublication.acceptance)).toHaveLength(3);
+    expect(db.getRow('tasks', task.id)?.d.status).toBe('TODO');
   } finally { server.close(); }
 }, 30000);

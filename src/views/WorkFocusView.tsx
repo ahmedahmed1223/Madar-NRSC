@@ -217,7 +217,7 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const canManage = item.canManage && item.state !== 'ARCHIVED' && !detail.error;
   const hasOpenManagement = canManage && item.state === 'OPEN';
   const topic = detail.data.topic;
-  const overdue = (topic?.totals ?? detail.data.totals).overdue;
+  const overdue = detail.data.unresolvedOverdue ?? (topic?.totals ?? detail.data.totals).overdue;
   const staff = apiService.getUsers().filter(user => !user.deletedAt && user.isActive !== false && (!item.stationIds.length || item.stationIds.includes(user.stationId || '')));
   const today = localDateString();
   const canCreateLinked = hasOpenManagement && today >= item.startsOn && today <= item.endsOn;
@@ -256,7 +256,7 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
       {confirm && canManage && <div className="rounded-xl bg-slate-50 p-3">
         <p className="mb-2 font-semibold">{confirm === 'CLOSED' ? 'تأكيد إغلاق المحدد' : 'تأكيد أرشفة المحدد'}</p>
         {confirm === 'CLOSED' && <div className="grid gap-2 text-sm">
-          <p>{topic?.children.length || 0} فروع · {(topic?.totals ?? detail.data.totals).linked} روابط · {overdue} متأخرة</p>
+          <p>{topic?.children.length || 0} فروع · {(topic?.totals ?? detail.data.totals).linked} روابط · {overdue} متأخرة دون استثناء موثّق</p>
           <label>مسؤول المتابعة<select className={field} value={followUp || item.followUpId || ''} onChange={e => setFollowUp(e.target.value)}>
             <option value="">اختر مسؤولًا</option>
             {staff.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
@@ -303,6 +303,7 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
             className="flex flex-wrap items-center justify-between gap-2">
             <InternalLink path={location(child.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center wrap-anywhere font-semibold text-blue-800 hover:underline">{child.title}</InternalLink>
             <span className="text-sm text-slate-700">{stateNames[child.state]}</span>
+            {child.closureReason && <span className="text-sm text-amber-800">استثناء موثّق · {child.closureReason}</span>}
             {child.totals && <span className="text-xs">{child.totals.linked} روابط · {child.totals.overdue} متأخرة · {staff.find(user => user.id === (child.followUpId || child.ownerId))?.fullName || 'غير متاح'}</span>}
           </li>)}</ul>
         </div>}

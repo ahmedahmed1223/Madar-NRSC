@@ -1,5 +1,30 @@
 import { expect, it } from 'vitest';
+import { recentConversation, withPinnedCorrection } from '../../src/shared/conversationWindow';
+
+it('M079 retains one active correction as old turns age out, excluding isolated requests', () => {
+  const pin = 'العدد الصحيح مئة';
+  const history: {input:string;output:string;state:string}[] = [];
+  for (let round = 0; round < 11; round++) {
+    const window = recentConversation(history);
+    const input = withPinnedCorrection('خبر ' + round, pin, window, true);
+    expect([...window.map(m=>m.content), input].join(' ').split(pin)).toHaveLength(2);
+    expect(withPinnedCorrection('سؤال مستقل', pin, window, false)).toBe('سؤال مستقل');
+    history.push({input, output:'جواب', state:'complete'});
+  }
+});
 import { claimContexts } from '../../src/components/aiWorkspace/ClaimReview';
+import { reviewChangedClaims } from '../../src/components/settings/aiStudioQuality/AiQualityComparisonPanel';
+
+it('M087 flags numeric changes or omissions in 30 Arabic fixtures for independent review', () => {
+  for (const place of ['غزة','رفح','خان يونس','القدس','نابلس']) {
+    for (const item of ['مدرسة','مركزًا','أسرة','عيادة','منزلًا','مصنعًا']) {
+      const source = 'شمل المسح في ' + place + ' ١٢ ' + item;
+      expect(reviewChangedClaims(source, source.replace('١٢','12'))).toBe(false);
+      expect(reviewChangedClaims(source, source.replace('١٢','21'))).toBe(true);
+      expect(reviewChangedClaims(source, source.replace('١٢',''))).toBe(true);
+    }
+  }
+});
 import { serviceCosts } from '../../src/server/aiAdminUsageReports';
 import { routeExplanation } from '../../src/components/settings/AiFeaturePolicyFields';
 import { aiServicePreferencesSchema } from '../../src/shared/aiServicePreferences';

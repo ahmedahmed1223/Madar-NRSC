@@ -1,4 +1,4 @@
-import { digitalTerms, type DigitalPublishingPackage } from '../../shared/digitalPublishing';
+import { copyChanges, digitalSource, type DigitalPublishingPackage } from '../../shared/digitalPublishing';
 import { useId, useMemo, useState } from 'react';
 import { Check, ClipboardCopy, Download, FileCheck, Save } from 'lucide-react';
 import { DIGITAL_FIELDS, digitalLength, hasDigitalCopy, type DigitalCopy } from '../../shared/digitalPublishing';
@@ -88,7 +88,7 @@ export function EditorialPublishingPanel(props: Props) {
     }
     onChange(next);
   };
-  const terms = digitalTerms(fields.map(field => field.text).join(' '));
+  const source = digitalSource(fields.map(field => field.text).join(' '));
   return <details className="min-w-0 bg-white border border-slate-200 rounded-xl p-3 sm:p-4 space-y-3">
     <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg font-bold text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
       <span>النشر الرقمي ودليل الأسلوب</span>
@@ -126,8 +126,7 @@ export function EditorialPublishingPanel(props: Props) {
             const fieldId = `${id}-${key}`;
             const value = draft[key];
             const origin = props.origins?.[key];
-            const used = digitalTerms(value);
-            const changed = origin?.terms.filter(term => used.has(term) && !terms.has(term)) || [];
+            const changed = copyChanges(origin, value, source);
             const count = digitalLength(value);
             const copyReady = approved && canCopy && !!value.trim();
             const tags = (key === 'x' || key === 'telegram') && !readOnly ? settings.preferredTags : [];
@@ -137,7 +136,7 @@ export function EditorialPublishingPanel(props: Props) {
                 <span id={`${fieldId}-count`} dir="ltr" className={`text-xs tabular-nums ${count > limit ? 'font-bold text-rose-700' : 'text-slate-600'}`}>{count} / {limit}</span>
               </div>
               {origin && <p className="text-xs">نسخة الأصل · {new Date(origin.at).toLocaleString('ar')}</p>}
-              {changed.length > 0 && <p className="text-sm text-amber-800">تحتاج مراجعة · لم يعد في الأصل ما يلي · {changed.join('، ')}</p>}
+              {changed.length > 0 && <p className="text-sm text-amber-800">تحتاج مراجعة · تغيّر في الأصل · {changed.join('، ')}</p>}
               <textarea id={fieldId} value={value} readOnly={readOnly || saving} rows={key === 'youtubeTitle' ? 2 : 3} maxLength={limit * 2}
                 aria-describedby={`${fieldId}-count`} aria-invalid={count > limit || undefined}
                 placeholder={key === 'youtubeChapters' ? '00:00 المقدمة' : undefined}

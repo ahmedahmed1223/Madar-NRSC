@@ -4,6 +4,7 @@ import { createTestServer, loginAgent } from '../helpers';
 import { createScheduledBulletins } from '../../src/server/scheduler';
 import { addDaysIso, fromLocalInputValue } from '../../src/shared/dates';
 import { scheduledBulletinId, storyStatusOptions } from '../../src/shared/bulletins';
+import { groupNotifications } from '../../src/shared/notificationInbox';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 const H = { 'X-NRCS-Client': 'web' };
@@ -224,6 +225,15 @@ describe('bulletin approval chain', () => {
       .filter(n => n.linkUrl === '/bulletins/bul-chain?story=bst-chain' && n.actionKind === 'story-review');
     const pending = () => reviewNotices().filter(n => !n.resolvedAt);
     expect(pending()).toMatchObject([{ userId: 'usr-2', actionStepId: 'editor' }]);
+    const otherDevice = await loginAgent(server.app, 'editor@akhbar.tv');
+    const noticeId = pending()[0].id;
+    const deviceInbox = async () => {
+      const snapshot = (await otherDevice.get('/api/v1/data').expect(200)).body;
+      const notices = snapshot.collections.notifications.filter((item: {id: string}) => item.id === noticeId)
+        .map((item: {d: unknown}) => item.d);
+      return groupNotifications(notices, 'usr-2', {}, Date.now());
+    };
+    expect((await deviceInbox()).unreadCount).toBe(1);
 
     // The bulletin editor (usr-2, also a chief editor) gives the first sign-off only.
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
@@ -233,6 +243,12 @@ describe('bulletin approval chain', () => {
     expect(row('bulletinStories', 'bst-chain').d.approvals).toHaveLength(1);
     expect(pending().map(n => n.actionStepId)).toContain('chief');
     expect(pending().some(n => n.actionStepId === 'editor')).toBe(false);
+    for (const _refresh of [1, 2]) {
+      const inbox = await deviceInbox();
+      expect(inbox.unreadCount).toBe(0);
+      expect(inbox.groups).toMatchObject([{ id: 'resolved', items: [{ id: noticeId, isRead: false }] }]);
+      expect(inbox.groups[0].items[0].acknowledgedAt).toBeUndefined();
+    }
 
     // A writer cannot give the managing editor's sign-off.
     const r2 = row('bulletinStories', 'bst-chain');

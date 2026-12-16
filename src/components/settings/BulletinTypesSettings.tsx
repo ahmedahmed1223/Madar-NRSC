@@ -6,6 +6,7 @@ import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { airStories, storyTiming } from '../../shared/bulletins';
+import { readSettingsWorkImpact } from '../../services/settingsWorkImpact';
 import { newId } from '../../shared/ids';
 import { storyFlagsOf, type StoryFlag } from '../../shared/storyFlags';
 import { bulletinGraphicKindsOf, bulletinKindsOf, bulletinTypeSettingsError, type BulletinTypeSettings, type GraphicKind } from '../../shared/bulletins';
@@ -140,7 +141,18 @@ export function BulletinTypesSettings() {
             <button type="button" disabled={busy} className={button}
               aria-label={(flag.archived ? 'استعادة حالة ' : 'أرشفة حالة ') + flag.name} onClick={async () => {
                 setFeedbackGroup(-1);
-                if (!flag.archived && linked.length && !await confirmDialog(impact + '. تحتفظ الفقرات بحالتها وتوقيتها. سيظهر البديل كاقتراح في المحرّر. متابعة؟')) return;
+                if (!flag.archived) {
+                  if (inProgress.current) return;
+                  inProgress.current = true;
+                  setBusy(true);
+                  try {
+                    const snapshot = (await readSettingsWorkImpact()).flags.find(row => row.id === flag.id);
+                    if (snapshot && !await confirmDialog(`${snapshot.count} فقرة · بانتظار الاعتماد ${snapshot.ready} · زمن البث ${snapshot.seconds} ث. تحتفظ الفقرات بحالتها وتوقيتها. البديل اقتراح في المحرّر. متابعة؟`)) return;
+                  } catch {
+                    setMessage({ error: true, text: 'تعذّر جلب أثر الحالة. أعد المحاولة قبل الأرشفة.' });
+                    return;
+                  } finally { inProgress.current = false; setBusy(false); }
+                }
                 void change(() => updateFlag(flag, { archived: !flag.archived, replacementId: flag.archived ? undefined : alternatives[flag.id] || undefined }),
                   flag.archived ? 'استُعيدت الحالة التحريرية.' : 'أُرشفت الحالة التحريرية.');
               }}>{flag.archived ? 'استعادة' : 'أرشفة'}</button>

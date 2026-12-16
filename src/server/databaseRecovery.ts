@@ -119,7 +119,13 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
       const currentRevision = db.currentRev();
       if (sameDatabase && Number.isSafeInteger(snapshotRevision) && snapshotRevision >= Number(db.getMeta('tombstone_floor') ?? 0) &&
           snapshotRevision <= currentRevision) {
-        rollback = { snapshotRevision, currentRevision, affected: db.rollbackImpact(snapshotRevision, currentRevision) };
+        const rows = db.rollbackEditorialRows(snapshotRevision, currentRevision);
+        const previous = probe.prepare('SELECT rev, deleted FROM entities WHERE collection = ? AND id = ?');
+        const records = rows.slice(0, 100).map(({ collection, id, rev, deleted, changedAt }) => {
+          const before = previous.get(collection, id) as { rev: number; deleted: number } | undefined;
+          return { collection, id, rev, changedAt, deleted: !!deleted, beforeRev: before?.rev, beforeDeleted: !!before?.deleted };
+        });
+        rollback = { snapshotRevision, currentRevision, affected: db.rollbackImpact(snapshotRevision, currentRevision), records, more: rows.length > 100 };
       }
       references = probe.prepare(`SELECT u.id AS uploadId, u.size_bytes AS bytes, c.target, c.remote_path AS path,
         COUNT(*) OVER () AS total FROM uploads u JOIN upload_copies c ON u.id = c.upload_id

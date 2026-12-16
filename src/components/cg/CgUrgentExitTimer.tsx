@@ -63,6 +63,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
   const [inspecting, setInspecting] = useState(true);
   const [revision, retry] = useState(0);
   const [hideAt, setHideAt] = useState<number>();
+  const [applying, setApplying] = useState(false);
   const [review, setReview] = useState<Review>();
   const command = useCgCommand();
 
@@ -130,6 +131,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
   const apply = () => command.run(async () => {
     if (!review || !canAir || !ready || review.seconds !== seconds) return;
     setReview(undefined);
+    setApplying(true);
     try {
       await verifyTarget();
       const result = await cgCommand<UrgentTimerResult>(stationId, path, {
@@ -144,12 +146,13 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
     } catch (error) {
       handleError(error);
     } finally {
+      setApplying(false);
       await refresh();
     }
   });
 
   return <div className={cgRow}>
-    {hideAt && (fresh && statusKnown
+    {hideAt && (fresh && statusKnown && !applying
       ? <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />
       : <p role="status">بانتظار التحقق من الخروج · آخر موعد معروف <bdi>{timerClock(hideAt)}</bdi></p>)}
     <CgIconButton icon={Clock3} label="مؤقت خروج العاجل" tooltip="ضبط توقيت خروج العاجل المعروض" tone="signal" disabled={!statusKnown || blocked} onClick={() => {
@@ -162,6 +165,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
       if (!command.busy) { setOpen(false); setReview(undefined); }
     }}>
       <div className="space-y-3 text-sm">
+        {applying && <p role="status">موعد الخروج قيد التحقق من الجسر. لم يتأكد تغيير المؤقّت بعد.</p>}
         {templateKey && <p>القالب <bdi>{templateKey}</bdi>{shownAt && <> · بدأ العرض <time dateTime={new Date(shownAt).toISOString()}>{timerClock(shownAt)}</time></>}</p>}
         {statusKnown && inspecting && <p role="status">جارٍ الفحص…</p>}
         {!statusKnown && <p role="status">جارٍ التحقق من مشهد العاجل. حدّث حالة العرض قبل المتابعة.</p>}

@@ -31,6 +31,7 @@ export const workspaceRemotePolicy = z.strictObject({
   allowHistoryOnly: z.boolean().optional(),
   allowSessionApproval: z.boolean().optional(),
   webSearchModels: z.array(z.string().min(1).max(120)).max(32).optional(),
+  webBlockedStations: z.array(z.string().min(1).max(160)).max(500).optional(),
 }).refine(({ routes, webSearchModels: models }) => !models ||
   (new Set(models).size === models.length && models.every(id => routes.some(r => r.provider === 'openai' && r.model === id))),
   'اختر بحث الويب لنموذج OpenAI متاح في المحادثة.');

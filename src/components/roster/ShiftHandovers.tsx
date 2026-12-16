@@ -95,6 +95,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   const [baseV, setBaseV] = useState<number | undefined>();
   const [reference, setReference] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
+  const [receivedTasks, setReceivedTasks] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiUndoNote, setAiUndoNote] = useState<string | null>(null);
@@ -207,7 +208,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
         const recipient = selected.d.recipientUserId ? apiService.getUserById(selected.d.recipientUserId)?.fullName || 'الزميل المحدد' : 'أعضاء الوردية حسب الجدول';
         if (!await confirmDialog({ title: 'نشر تسليم الوردية', message: `يُطلب تأكيد الاستلام من ${recipient}. يظهر التسليم لقسم ${departmentName(selected.d.departmentId)}، ${selected.d.recipientDate}، الوردية ${shiftName(selected.d.recipientShift)}. عدد المراجع: ${selected.d.references.length}. الأخبار المعروضة لقبول مسؤولية التحرير: ${selected.d.references.filter(ref => ref.available && ref.offerNews).length}.`, confirmLabel: 'نشر التسليم' })) return;
         row = await apiService.publishShiftHandover(id, selected.v, controller.signal); setMessage('نُشر التسليم على الخادم');
-      } else if (action === 'ack') { row = await apiService.acknowledgeShiftHandover(id, receiptNote, controller.signal); setMessage('تأكد استلام الوردية على الخادم'); }
+      } else if (action === 'ack') { row = await apiService.acknowledgeShiftHandover(id, receiptNote, controller.signal, receivedTasks); setMessage('تأكد استلام الوردية على الخادم'); }
       else if (action === 'remind') { row = await apiService.remindShiftHandover(id, controller.signal); setMessage('تأكد إرسال التذكير للمستلمين المؤهلين'); }
       else if (action === 'delete' && selected) {
         if (!await confirmDialog({ title: 'حذف المسودة', message: 'حذف مسودة تسليم الوردية؟', confirmLabel: 'حذف', danger: true })) return;
@@ -230,7 +231,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
     try {
       const fresh = await apiService.getShiftHandover(id, controller.signal);
       if (controller.signal.aborted) return;
-      setSelected(fresh); setBaseV(fresh.v); setReceiptNote('');
+      setSelected(fresh); setBaseV(fresh.v); setReceiptNote(''); setReceivedTasks([]);
       setAiUndoNote(null);
       setDraft(fresh.d.state === 'DRAFT' && fresh.d.references.every(r => r.available) ? editable(fresh) : null);
     } catch (error) {
@@ -447,7 +448,14 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           if (ref.collection === 'bulletinStories') { const story = apiService.getBulletinStories().find(s => s.id === ref.id); if (!story) { setMessage('المرجع غير متاح حالياً'); return; } try { sessionStorage.setItem('madar-open-bulletin-story', ref.id); } catch { /* Navigation remains available. */ } onNavigate(`/bulletins/${encodeURIComponent(story.bulletinId)}`); }
           else onNavigate(`/${ref.collection === 'productionCards' ? 'cards' : ref.collection}/${encodeURIComponent(ref.id)}`);
         }}><ExternalLink size={16} />{ref.title}</button><p className="whitespace-pre-wrap">{ref.note}</p>
-          {ref.work && <HandoverReferenceStatus work={ref.work} />}</> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
+          {ref.work && <HandoverReferenceStatus work={ref.work} />}
+          {ref.collection === 'tasks' && receiptState === 'pending' && <label className="flex min-h-11 items-center gap-2">
+            <input type="checkbox" disabled={pending || !isOnline} checked={receivedTasks.includes(ref.id)}
+              onChange={event => setReceivedTasks(event.target.checked ? [...receivedTasks, ref.id] : receivedTasks.filter(id => id !== ref.id))} />
+            تضمين «{ref.title}» في إقرار الاستلام دون تغيير المكلّف
+          </label>}
+          {ref.collection === 'tasks' && selected.receipts.filter(receipt => receipt.taskIds?.includes(ref.id)).map(receipt =>
+            <p key={receipt.id} className="text-sm text-emerald-800">أقرّ باستلام المهمة · {receipt.userName}</p>)}</> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
           {selected.d.state === 'PUBLISHED' && <HandoverNewsReview key={selected.id} row={selected} disabled={pending || !isOnline} onAccept={takeNews} onNavigate={onNavigate} />}
           {selected.d.state === 'PUBLISHED' && <HandoverTaskTransfers publicationId={selected.id} userId={currentUser.id} isOnline={isOnline} />}
           {selected.d.state === 'PUBLISHED' && <WorkspaceAssistant key={selected.id} handoverId={selected.id} onNavigate={onNavigate} />}

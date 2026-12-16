@@ -62,6 +62,7 @@ export type WorkFocusDetail = {
   focus: WorkFocus;
   links: WorkFocusLink[];
   totals: WorkFocusTotals;
+  unresolvedOverdue?: number;
   topic?: { parent?: WorkFocus; children: (WorkFocus & { totals?: WorkFocusTotals })[]; totals: WorkFocusTotals };
 };
 

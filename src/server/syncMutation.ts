@@ -39,6 +39,7 @@ import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
 import { sameFieldUpdate } from '../shared/comments';
 import { stampEditorialReview } from './newsApproval';
 import { mergeCardChanges, recordStepWeights, stepTypesOf } from '../shared/productionCards';
+import { handoverDepartmentDecisions } from './settingsWorkImpact';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
@@ -60,7 +61,7 @@ import { rehearseCanonicalTaskAuditReceipt } from './taskAutomationCanonicalRece
 import { rehearseCanonicalTaskOutbox } from './taskAutomationCanonicalProducerRehearsal';
 import { checkNewsStationWrite, isNewsStationBindingRehearsal, persistNewsStationBinding, prepareNewsStationCreate } from './newsStationBindingRehearsal';
 import { checkProductionStationWrite, isProductionStationBindingRehearsal, persistProductionStationBinding, prepareProductionStationCreate } from './productionStationBindingRehearsal';
-import { notifyUser, cardPeopleContext, settleCardNotifications, resolveCardActions, resolveStoryActions, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
+import { notifyUser, suggestTaskResume, cardPeopleContext, settleCardNotifications, resolveCardActions, resolveStoryActions, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
 const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'requests', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
@@ -872,6 +873,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if ((assigned || deadline) && assignee) recipients.add(assignee);
           if (status && after.creatorId) recipients.add(after.creatorId);
           const completed = status && nextStatus === 'COMPLETED';
+          if (completed) suggestTaskResume(context.db, id, new Date().toISOString());
           if (completed && assignee) recipients.add(assignee);
           const urgent = ['URGENT', 'CRITICAL'].includes(after.priority);
           const raisedUrgency = Boolean(before && urgent && !['URGENT', 'CRITICAL'].includes(before.priority));
@@ -898,6 +900,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         context.auditLifecycle(collection, before, after, auth, ip);
         context.auditAdministration(collection, before, after, auth, ip);
+        if (collection === 'settings' && before) handoverDepartmentDecisions(context.db, before, after, auth.user.id);
         if (collection === 'news' && !after.deletedAt) {
           notifyNewsWorkflow(context.db, before, after, auth);
           alertForNewsKeywords(context.db, before, row.d);

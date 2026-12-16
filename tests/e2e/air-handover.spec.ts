@@ -37,6 +37,24 @@ test('two control screens exchange authority only after acknowledgment, without 
     await expect(panel(director).locator('time').first()).not.toHaveAttribute('datetime', initial.d.segmentStartedAt);
     await director.page.reload();
     await expect(panel(director).locator('time').first()).toHaveAttribute('datetime', (await panel(admin).locator('time').first().getAttribute('datetime'))!);
+    const current = async (account: typeof director) => (await (await account.page.request.get('/api/v1/data')).json())
+      .collections.onAir.find((row: { id: string }) => row.id === id);
+    const baseline = await current(admin);
+    const advance = async (account: typeof director) => (await (await account.page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: [{ c: 'onAir', op: 'upsert', id, baseV: baseline.v,
+        d: { id, episodeId: id, status: 'LIVE', currentSegmentId: episode.d.rundown[2].id } }] },
+    })).json()).results[0];
+    const [winner, blocked] = await Promise.all([advance(admin), advance(director)]);
+    expect(winner.ok).toBe(true);
+    expect(blocked.ok).toBe(false);
+    for (const account of [admin, director]) {
+      await account.page.reload();
+      await expect(panel(account).locator('time').first()).toHaveAttribute('datetime', winner.row.d.segmentStartedAt);
+      const latest = await current(account);
+      expect(latest.d.currentSegmentId).toBe(episode.d.rundown[2].id);
+      expect(latest.d.log).toHaveLength(baseline.d.log.length + 1);
+    }
     expect([...director.errors, ...admin.errors]).toEqual([]);
   } finally { await director.close(); await admin.close(); }
 });

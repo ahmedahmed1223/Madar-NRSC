@@ -49,8 +49,13 @@ export function SystemMonitor() {
     }
   };
   useEffect(() => {
-    void load();
-  }, []);
+    if (loading) return;
+    const refresh = () => { if (!document.hidden) void load(); };
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [loading]);
+  useEffect(() => { void load(); }, []);
 
   const revoke = async (userId: string, name: string) => {
     const self = userId === me.id;
@@ -164,10 +169,14 @@ export function SystemMonitor() {
                   <tbody>
                     {data.jobs.map((job) => (
                       <tr key={job.name} className="border-b border-slate-100 last:border-0">
-                        <th scope="row" className="p-3 text-right font-bold text-slate-900">{job.name}</th>
+                        <th scope="row" className="p-3 text-right font-bold text-slate-900">{job.name}
+                          {job.incident?.resolvedAt && <p className="text-xs text-emerald-800">تعافت بعد تنبيه {when(job.incident.since)} · أُغلق {when(job.incident.resolvedAt)}</p>}
+                        </th>
                         <td className="p-3 tabular-nums whitespace-nowrap">{job.everyMinutes === undefined ? '—' : job.everyMinutes >= 60 ? countLabel(Math.round(job.everyMinutes / 60), AR.hour) : job.everyMinutes >= 1 ? countLabel(Math.round(job.everyMinutes), AR.minute) : countLabel(Math.round(job.everyMinutes * 60), { one: 'ثانية واحدة', two: 'ثانيتان', few: 'ثوانٍ', many: 'ثانية' })}</td>
                         <td className="p-3 whitespace-nowrap">{when(job.lastRunAt)}</td>
-                        <td className={`p-3 font-bold ${job.ok === false ? 'text-rose-700' : job.ok ? 'text-emerald-700' : 'text-slate-600'}`}>{job.ok === false ? job.error : job.ok ? 'نجحت' : 'لم تعمل بعد'}</td>
+                        <td className="p-3 font-bold">{job.incident && !job.incident.resolvedAt
+                          ? <span className="text-rose-700">{job.error || 'متأخرة'}</span>
+                          : job.ok === false ? job.error : job.ok ? 'نجحت' : 'لم تعمل بعد'}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -43,11 +43,15 @@ const categoryScope = (category: Partial<Scope>): Scope => ({
 const fitsTopic = (child: WorkFocusDraft, parent: WorkFocusDraft) =>
   focusWithinScope(child, parent) && child.startsOn >= parent.startsOn && child.endsOn <= parent.endsOn;
 const linksKey = (id: string) => 'work-focus:v1:links:' + id;
+const exceptionKey = (id: string) => 'work-focus:v1:exception:' + id;
 const inverseKey = (target: FocusTarget) => 'work-focus:v1:record:' + targetKey(target);
 
 export function workFocusRouter(db: NewsroomDatabase, error: (status: number, message: string) => Error) {
   const router = Router();
   const read = <T>(key: string): T[] => JSON.parse(db.getMeta(key) || '[]');
+  const covered = (children: WorkFocus[]) => new Set(children
+    .filter(child => child.state !== 'OPEN' && child.closureReason && child.followUpId)
+    .flatMap(child => read<string>(exceptionKey(child.id))));
   const catalog = (locked = false) => readWorkFocusCatalog(db, locked);
   const fail = (status: number, message: string): never => { throw error(status, message); };
   const validateCategory = (draft: WorkFocusDraft, previousId?: string | null) => {
@@ -197,10 +201,14 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
           || (next.stationIds.length && !next.stationIds.includes(user.stationId))) return fail(422, 'اختر مسؤول متابعة متاحًا للمحطة');
       }
       if (changes.state === 'CLOSED' && old.state === 'OPEN') {
-        const links = [old, ...all.filter(child => child.parentId === old.id && scope.visible(child))]
+        const branches = all.filter(child => child.parentId === old.id && scope.visible(child));
+        const documented = covered(branches);
+        const links = [old, ...branches]
           .flatMap(focus => linksForFocus(db, record, focus, read<FocusTarget>(linksKey(focus.id))));
-        if (workFocusLinkTotals(links, scope.today).overdue && (!changes.closureReason || !next.followUpId))
+        const unresolved = links.filter(link => !documented.has(targetKey(link)) && workFocusLinkTotals([link], scope.today).overdue);
+        if (unresolved.length && (!changes.closureReason || !next.followUpId))
           return fail(422, 'حدّد مسؤول متابعة وسبب إغلاق المحدد رغم وجود سجلات متأخرة');
+        if (unresolved.length) db.setMeta(exceptionKey(old.id), JSON.stringify([...new Set(unresolved.map(targetKey))]));
         next.closedById = req.auth!.user.id;
       }
       if (next.startsOn > next.endsOn || !scope.valid(next)) return fail(400, 'النطاق أو الفترة غير صالحين');
@@ -245,7 +253,10 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     for (const child of children) {
       for (const link of linksFor(child)) combined.set(targetKey(link), link);
     }
+    const documented = covered(children);
+    const unresolved = [...combined.values()].filter(link => !documented.has(targetKey(link)));
     res.json({ focus: identified(current), links, totals: workFocusLinkTotals(links, scope.today),
+      unresolvedOverdue: workFocusLinkTotals(unresolved, scope.today).overdue,
       ...((parent || children.length) && { topic: { ...(parent && { parent: identified(parent) }),
         children: children.map(child => ({ ...identified(child), totals: workFocusLinkTotals(linksFor(child), scope.today) })), totals: workFocusLinkTotals([...combined.values()], scope.today) } }),
     });

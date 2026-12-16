@@ -56,16 +56,15 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const messages = db.messageSummary();
   const notificationsWaiting = db.listCollection('notifications').filter((r) => r.d && !r.d.resolvedAt && !r.d.isRead).length;
 
-  const jobs = jobRuns();
+  const jobs = jobRuns(now);
   const alerts: AdminOverview['alerts'] = deploymentWarnings(db, config).map(({ level, text }) => ({ level, text }));
   if (!db.isHealthy()) alerts.push({ level: 'error', text: 'فحص قاعدة البيانات لم ينجح؛ راجع «قاعدة البيانات» وأنشئ نسخة احتياطية.' });
   for (const job of jobs) {
-    const due = Date.parse(job.lastRunAt || job.registeredAt || '') + (job.everyMinutes || 0) * 120_000;
-    const late = !!job.everyMinutes && now > due;
-    if (!late && job.ok !== false) continue;
+    if (!job.incident || job.incident.resolvedAt) continue;
+    const late = job.ok !== false;
     alerts.push({
       level: 'error', text: 'المهمة الدورية «' + job.name + (late ? '» تأخرت لأكثر من دورتين.' : '» فشلت في آخر تشغيل.'),
-      since: job.ok === false ? job.lastRunAt : new Date(due).toISOString(), lastSuccessAt: job.lastSuccessAt,
+      since: job.incident.since, lastSuccessAt: job.lastSuccessAt,
       owner: 'مسؤول الخادم', remedy: 'راجع سجل المهمة وخدمة الجدولة ثم تحقق من نجاح دورة جديدة.',
       impact: /نسخ احتياطي/.test(job.name) ? 'قد تغيب تعديلات الفريق الأخيرة عن الاستعادة.'
         : /تنبيه|تذكير/.test(job.name) ? 'قد تتأخر تنبيهات الموظفين.'

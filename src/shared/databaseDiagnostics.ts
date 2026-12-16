@@ -32,6 +32,8 @@ export interface BackupRehearsal {
   rollback?: {
     snapshotRevision: number; currentRevision: number;
     affected: { collection: string; count: number; deleted: number }[];
+    records?: { collection: string; id: string; rev: number; changedAt: string; deleted: boolean; beforeRev?: number; beforeDeleted: boolean }[];
+    more?: boolean;
   };
 }
 export interface DatabaseDiagnosticReport {

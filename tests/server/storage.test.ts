@@ -867,6 +867,10 @@ describe('shared folder', () => {
 
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
     const id = await uploadToLibrary(editor, 'عبر الجسر.mp4', mp4Fixture('via bridge'), { 'X-Storage-Share': '1' });
+    await admin.post('/api/v1/bridge/heartbeat').set(H).set('Authorization', 'Bearer ' + token).send({ writeOk: false }).expect(200);
+    const beforeRetry = (await admin.get('/api/v1/storage/status')).body.data.share;
+    expect(beforeRetry).toMatchObject({ bridgeOnline: true, writeProbe: { ok: false } });
+    expect(beforeRetry.lastReceipt).toBeUndefined();
     fs.mkdirSync(path.join(shareDir, 'أرشيف'), { recursive: true });
     fs.writeFileSync(path.join(shareDir, 'أرشيف', 'مؤتمر صحفي.mp4'), mp4Fixture('archive clip'));
 

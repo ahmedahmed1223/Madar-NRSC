@@ -21,7 +21,8 @@ export function StationImpactPreview({ previous, next, stations }: { previous: V
     const shift = apiService.getRoster(day).filter(row => !row.deletedAt && row.date >= day && rosterHours(row))
       .sort((a,b) => a.date.localeCompare(b.date))[0];
     const hours = shift && rosterHours(shift);
-    return [...bulletins, ...(hours ? [{ title: 'بداية المناوبة ' + hours.label, local: shift.date + 'T' + hours.start }] : [])];
+    return [...bulletins, ...(hours ? [{ title: 'بداية المناوبة ' + hours.label, local: shift.date + 'T' + hours.start }] : []),
+      { title: 'مثال منتصف الليل', local: day + 'T00:00' }];
   }, [before, changing]);
   const name = next.organizationName.trim() || 'اسم المؤسسة';
   const channel = next.primaryChannelName.trim() || name;
@@ -35,7 +36,8 @@ export function StationImpactPreview({ previous, next, stations }: { previous: V
   const instant = Date.now();
   return <section className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm" aria-label="معاينة قبل الحفظ">
     <h3 className="font-bold">معاينة قبل الحفظ</h3>
-    <p>تقرير {name} · تنبيه من {name} · شاشة {channel}</p>
+    <p>تقرير {name} · تنبيه من {name} · شاشة {name} / {channel}</p>
+    {previous.organizationName !== next.organizationName && <p>الاسم المحفوظ حاليًا · {previous.organizationName}</p>}
     <details><summary className="cursor-pointer">المحطات ضمن هوية المؤسسة ({stations.length})</summary>
       <ul>{stations.map(row => <li key={row.id}>{name} / {row.name} · {channel}</li>)}</ul>
     </details>
@@ -47,7 +49,7 @@ export function StationImpactPreview({ previous, next, stations }: { previous: V
     </div>}
     {changing && after && <>
       <p>تقدير توقيت المواعيد المحلية عند تغيير منطقة المحطة. لا تُعاد جدولة المواد بهذه المعاينة.</p>
-      {!samples.length && <p>لا توجد مواعيد قادمة متاحة للمعاينة.</p>}
+      {samples.length === 1 && <p>لا توجد مواعيد قادمة متاحة للمعاينة.</p>}
       {samples.map((sample, index) => <div key={index} className="grid gap-1 sm:grid-cols-3">
         <span>{sample.title} <bdi>{sample.local.replace('T',' ')}</bdi></span>
         <span>حاليًا <bdi dir="ltr">{example(sample.local, before)}</bdi></span>

@@ -1,4 +1,4 @@
-import { recentConversation } from '../../shared/conversationWindow';
+import { recentConversation, withPinnedCorrection } from '../../shared/conversationWindow';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { isAssistantBlocked } from '../../shared/assistantSurfaces';
 import type { AssistantMode } from './AssistantEntry';
@@ -555,9 +555,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     }
     // The disclosure flags below belong to this review only, even on cancellation or failure.
     if (remote) setConsent(null);
-    const correction = canPin && !regenerateFrom && !searchOnly && (!remote || includeHistory) ? pinned.trim() : '';
-    const prompt = correction && !text.includes(correction) && !historyPreview.some(m => m.role === 'user' && m.content.includes(correction))
-      ? text + '\n\nتصحيح مرجعي من المستخدم\n' + correction : text;
+    const prompt = withPinnedCorrection(text, pinned, historyPreview, canPin && !regenerateFrom && !searchOnly);
     if (prompt.length > 12000) {
       notify({ type: 'warning', message: 'اختصر النص أو التصحيح المرجعي قبل الإرسال.' });
       return false;

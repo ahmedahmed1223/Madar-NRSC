@@ -30,10 +30,14 @@ it('separates a Dropbox media outage from Drive backups and a healthy network br
   const status = { primaryMedia: 'dropbox', primaryBackups: 'gdrive', dropbox: { connected: false }, gdrive: { connected: true },
     share: { enabled: true, mode: 'bridge', bridgeOnline: true }, lastCopies: { dropbox: { state: 'FAILED', at: '2026-12-01' } },
   } as unknown as StorageStatus;
-  const rows = storagePurposes(status, DEFAULT_STORAGE);
+  status.lastBackupDelivery = { target: 'gdrive', at: '2026-12-02', status: 'ok', external: false };
+  const rows = storagePurposes(status, DEFAULT_STORAGE, { gdrive: true });
   expect(rows[0]).toMatchObject({ purpose: 'وسائط أساسية', activity: 'فشل النسخ · 2026-12-01' });
   expect(rows[2]).toMatchObject({ name: 'جسر الشبكة', impact: 'متصل' });
   expect(rows[3]).toMatchObject({ name: 'Google Drive', purpose: 'النسخ الاحتياطي' });
+  expect(rows[3].activity).toContain('2026-12-02');
+  expect(rows[3].impact).toBe('وجهة النسخ مهيأة');
+  expect(storagePurposes({ ...status, primaryBackups: 'nas' }, DEFAULT_STORAGE)[3].activity).toBe('لا سجل لهذه الوجهة');
 });
 
 it('matches station midnight to UTC and exports only the visible operator label', () => {

@@ -36,6 +36,7 @@ export function CoverageResearchPanel(props: Props) {
 function CoverageResearchReview({ storyId, userId, articleIds, entry }: Props & { entry: string }) {
   const [review, setReview] = useState<CoverageResearch | null>(null);
   const [batch, setBatch] = useState(0);
+  const [checked, setChecked] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
@@ -63,6 +64,7 @@ function CoverageResearchReview({ storyId, userId, articleIds, entry }: Props & 
       dataStore.workspaceEntryScope(userId) === entry;
     setBusy(true);
     setBatch(0);
+    setChecked(0);
     setReview(null);
     setError('');
     try {
@@ -75,6 +77,7 @@ function CoverageResearchReview({ storyId, userId, articleIds, entry }: Props & 
         if (!current() || data.storyId !== storyId || data.scope.userId !== userId ||
           data.scope.dbId !== dataStore.workspaceDatabase(userId)) return;
         pages.push(data);
+        setChecked(Math.min(articleIds.length, i + COVERAGE_REVIEW_ARTICLE_LIMIT));
       }
       setReview(combineCoverageReviews(pages));
     } catch (failure) {
@@ -92,7 +95,7 @@ function CoverageResearchReview({ storyId, userId, articleIds, entry }: Props & 
   return <div className="space-y-3 text-xs text-slate-700">
     <button type="button" disabled={busy} onClick={() => void inspect()}
       className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">مراجعة الأدلة</button>
-    {busy && <p role="status">جارٍ فحص المواد المرتبطة…</p>}
+    {busy && <p role="status">جارٍ فحص المواد المرتبطة… {checked} من {articleIds.length}</p>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {review && <>
       <ResearchResults review={review} limited={review.articles.length < articleIds.length} />
@@ -130,6 +133,7 @@ function ResearchResults({ review, limited }: { review: CoverageResearch; limite
             const article = articlesById.get(id);
             return article && <li key={id} className="flex flex-wrap items-baseline gap-x-2">
               <a className={linkClass} href={'/news/' + encodeURIComponent(id)}>{article.title}</a>
+              <span>مسؤول المتابعة · {article.responsible || 'غير معيّن'}</span>
               {gap.kind === 'different-dates' && article.eventDate && <ResearchDate date={article.eventDate} instant={instant} />}
             </li>;
           })}

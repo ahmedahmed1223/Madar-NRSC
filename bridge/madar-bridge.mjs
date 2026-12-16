@@ -264,7 +264,6 @@ let lastProbe = 0;
 async function heartbeat() {
   let writeOk;
   if (Date.now() - lastProbe >= 300000) {
-    lastProbe = Date.now();
     try {
       const tmp = path.join(await checkedPath(SHARE, 'directory'), `.${randomUUID()}.madar-part`);
       const file = await fs.promises.open(tmp, 'wx');
@@ -277,6 +276,7 @@ async function heartbeat() {
     } catch { writeOk = false; }
   }
   await api('POST', '/api/v1/bridge/heartbeat', { version: VERSION, writeOk });
+  if (writeOk !== undefined) lastProbe = Date.now();
 }
 
 async function main() {

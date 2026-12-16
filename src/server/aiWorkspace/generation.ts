@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
+import { projectForActor } from './projects';
 import { aiWorkspaceThreadId } from '../../shared/aiWorkspace';
 import { aiWorkspaceGenerationRequest, workspaceWebResultSchema, type AiWorkspaceGenerationEvent, type WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
 import { recordAuditEntry } from '../businessAudit';
@@ -66,13 +67,23 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     return { service, policy, enabled, capabilities: policy.capabilities ?? defaultWorkspaceCapabilities };
   }
 
+  function webEnabled(policy: ReturnType<typeof readRuntime>['policy'], model: string,
+    { actor, projectId }: ReturnType<typeof workspaceActorScope>) {
+    if (!policy.remote?.webSearchModels?.includes(model)) return false;
+    const blocked = policy.remote.webBlockedStations;
+    if (!blocked?.length) return true;
+    const projectStation = projectId && projectForActor(db, actor, projectId, false).stored.project.stationId;
+    return !(actor.user.stationId && blocked.includes(actor.user.stationId) || projectStation && blocked.includes(projectStation));
+  }
+
   router.get('/generation', (req, res) => {
     const data = db.transaction(() => {
-      const { actor, projectId } = workspaceActorScope(db, req);
+      const workspaceIdentity = workspaceActorScope(db, req);
+      const { actor, projectId } = workspaceIdentity;
       const { policy, service, enabled, capabilities } = readRuntime();
       const routes = service.generationEnabled
         ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(({ route }) => {
-          if (route.provider !== 'openai' || !policy.remote?.webSearchModels?.includes(route.model)) return route;
+          if (route.provider !== 'openai' || !webEnabled(policy, route.model, workspaceIdentity)) return route;
           if (providerManagedWebSearch(service.config)) return { ...route, webSearch: true, providerBilling: true };
           const { aiUsage, aiUsageTextTariffs } = service.config;
           if (!hasAiMonetaryBudgets({ USD: aiUsage.monetaryBudgets.USD })) return { ...route, webSearchUnavailable: 'budget' };
@@ -137,9 +148,10 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
     }
     const start = db.transaction(() => {
-      const { actor, scope, projectId } = workspaceActorScope(db, req, true);
+      const workspaceIdentity = workspaceActorScope(db, req, true);
+      const { actor, scope, projectId } = workspaceIdentity;
       const runtime = readRuntime(true);
-      if (webSearch && (provider !== 'openai' || !runtime.policy.remote?.webSearchModels?.includes(model) ||
+      if (webSearch && (provider !== 'openai' || !webEnabled(runtime.policy, model, workspaceIdentity) ||
         target || regenerateFrom || contextSelected || disclosure.includeInstructions || disclosure.includeHistory || temporaryHistory.length)) {
         throw new BusinessWriteError(403, 'بحث الويب متاح للرسالة الحالية فقط بنموذج تسمح به الإدارة، دون سجل أو مرفقات أو ذاكرة.');
       }
@@ -218,7 +230,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       // This scope only controls the prompt. Each turn still needs its own signed
       // preview and the normal live permissions, policy and cost checks.
       if (reviewOnly && review) {
-        const sessionWeb = provider === 'openai' && !!runtime.policy.remote?.webSearchModels?.includes(model);
+        const sessionWeb = provider === 'openai' && webEnabled(runtime.policy, model, workspaceIdentity);
         const sessionContext = !!runtime.policy.remote?.allowContext;
         const sessionScope = createHash('sha256').update(JSON.stringify([
           scope, req.auth!.sessionId, projectId, provider, model, connection?.pin,
@@ -285,6 +297,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     const recheck = () => db.transaction(() => {
       const fresh = workspaceActorScope(db, req, true);
       const runtime = readRuntime(true);
+      if (webSearch && !webEnabled(runtime.policy, model, fresh)) throw changed();
       if (remote && (!runtime.service.generationEnabled || workspaceRole(fresh.actor) !== start.role ||
         !permittedChatRoutes(db, req, fresh.actor, fresh.projectId, runtime.service.config, runtime.policy.remote)
           .some(item => item.route.provider === provider && item.route.model === model &&

@@ -1288,6 +1288,13 @@ export class NewsroomDatabase {
     };
   }
 
+  rollbackEditorialRows(since: number, through: number) {
+    return this.db.prepare(`SELECT collection, id, deleted, rev, updated_at AS changedAt FROM entities
+      WHERE rev > ? AND rev <= ? AND collection IN ('news','programs','episodes','bulletins','bulletinStories')
+      ORDER BY rev DESC, collection, id LIMIT 101`).all(since, through) as
+      { collection: string; id: string; deleted: number; rev: number; changedAt: string }[];
+  }
+
   rollbackImpact(since: number, through: number) {
     return this.db.prepare(`SELECT collection, COUNT(*) AS count, SUM(deleted) AS deleted FROM entities
       WHERE rev > ? AND rev <= ? GROUP BY collection ORDER BY collection`).all(since, through) as

@@ -7,6 +7,42 @@ import { stationWall } from '../../src/shared/stationTime';
 import { departmentsOf } from '../../src/shared/departments';
 import { stationTimeZone } from '../../src/shared/dates';
 
+it('keeps ten original field snapshots when choices change and a duration is introduced', async () => {
+  const server = await createTestServer();
+  try {
+    const employee = server.db.getRow('users', 'usr-3')!;
+    server.db.writeRow('users', employee.id, { ...employee.d, departmentId: 'montage', stationId: 'gaza' }, employee.p, null);
+    const staff = await loginAgent(server.app, employee.d.email);
+    const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+    const headers = { 'X-NRCS-Client': 'web' };
+    const api = '/api/v1/work-log';
+    const configure = (fields: object[]) => manager.put(api + '/configuration').set(headers).send({
+      departmentId: 'montage', graceDays: 2, templates: [{ id: 'edit', title: 'مونتاج', reviewRequired: false, fields }],
+    }).expect(200);
+    const choice = { id: 'type', label: 'التصنيف السابق', kind: 'choice', options: ['تقرير', 'مقابلة'] };
+    await configure([choice]);
+    const workDate = stationWall(Date.now(), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
+    for (const id of ['same-0', 'same-1']) server.db.writeRow('media', id, {
+      id, title: 'تقرير مشترك', ownerId: employee.id, uploadedById: employee.id, stationId: 'gaza',
+      mediaType: 'VIDEO', fileName: id + '.mp4',
+    }, 0, employee.id);
+    const entries = Array.from({ length: 10 }, (_, i) => ({ templateId: 'edit', values: { type: 'تقرير' },
+      ...(i < 2 && { source: { kind: 'media', id: 'same-' + i } }) }));
+    await staff.post(api + '/entries').set(headers).send({ workDate, entries }).expect(201);
+    await staff.post(api + '/entries').set(headers).send({ workDate, entries: [entries[0]] }).expect(409);
+    await configure([{ ...choice, label: 'التصنيف الجديد', options: ['اتصال', 'موجز'] },
+      { id: 'start', label: 'بداية', kind: 'time' }, { id: 'end', label: 'نهاية', kind: 'time' },
+      { id: 'duration', label: 'المدة', kind: 'duration', durationFrom: 'start', durationTo: 'end' }]);
+    const result = (await staff.get(api).expect(200)).body;
+    expect(result.configuration.templates[0].fields).toHaveLength(4);
+    expect(result.entries).toHaveLength(10);
+    for (const entry of result.entries) {
+      expect(entry.templateSnapshot.fields).toMatchObject([choice]);
+      expect(entry.values).toEqual({ type: 'تقرير' });
+    }
+  } finally { server.close(); }
+});
+
 it('saves a department batch, protects its records, and reports reviewed custom fields', async () => {
   const server = await createTestServer();
   try {

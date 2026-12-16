@@ -90,6 +90,31 @@ it('validates the task workflow on the server, and rejects client-written timing
   expect((await send(manager, 'tasks', task.id, { ...completed.d, status: 'IN_PROGRESS' }, completed.v)).ok).toBe(true);
 });
 
+it('suggests resuming once after the last dependency and records the reason and the assignee decision', async () => {
+  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const create = async (id: string, extra = {}) => (await send(manager, 'tasks', id, {
+    id, title: 'المتابعة ' + id, status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-3', ...extra,
+  })).row;
+  const first = await create('req-first'), last = await create('req-last');
+  const target = await create('resume-target', { dependsOnTaskIds: [first.id, last.id] });
+  const blocked = (await send(journalist, 'tasks', target.id, { ...target.d, status: 'BLOCKED', blockedReason: 'ننتظر المادة' }, target.v)).row;
+  const notices = () => server.db.listCollection('notifications').filter(n => n.d.title === 'اقتراح استئناف العمل');
+  for (const row of [first, last]) {
+    expect(notices()).toHaveLength(0);
+    const review = (await send(manager, 'tasks', row.id, { ...row.d, status: 'IN_REVIEW' }, row.v)).row;
+    const complete = () => send(manager, 'tasks', row.id, { ...review.d, status: 'COMPLETED' }, review.v);
+    expect((await complete()).ok).toBe(true);
+    await complete();
+  }
+  expect(notices().map(n => n.d)).toMatchObject([{ userId: 'usr-3', linkUrl: '/tasks/resume-target', inAppOnly: true }]);
+  expect(server.db.getRow('tasks', target.id)?.d.status).toBe('BLOCKED');
+  const decision = await send(journalist, 'tasks', target.id, { ...blocked.d, status: 'IN_PROGRESS' }, blocked.v);
+  expect(decision.row.d.statusHistory.slice(-2)).toMatchObject([
+    { status: 'BLOCKED', reason: 'ننتظر المادة' }, { status: 'IN_PROGRESS', byId: 'usr-3' },
+  ]);
+});
+
 it('canonicalizes DONE to COMPLETED and strips legacy assignedToId/assignedToName on server write', async () => {
   const { user } = await driver();
   const manager = await loginAgent(server.app, 'admin@akhbar.tv');

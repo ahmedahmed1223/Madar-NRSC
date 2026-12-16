@@ -4,7 +4,7 @@ import { Badge } from '../common/Badge';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { canOpenWorkTarget } from '../../services/taskBoard';
-import { buildUnifiedWorkItems, orderUnifiedWork, type UnifiedWorkEnabledModules, type UnifiedWorkItem, type UnifiedWorkSource } from '../../services/unifiedWorkInbox';
+import { buildUnifiedWorkItems, groupUnifiedWork, orderUnifiedWork, type UnifiedWorkEnabledModules, type UnifiedWorkItem, type UnifiedWorkSource } from '../../services/unifiedWorkInbox';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { arabicDate } from '../../shared/dates';
 import { canClaimStep, stepTypesOf } from '../../shared/productionCards';
@@ -67,13 +67,7 @@ export function UnifiedWorkInboxView({
   const selected = sources.some(([kind, , module]) => kind === source && enabledModules[module]) ? source : 'ALL';
   const rows = orderUnifiedWork(selected === 'ALL' ? items : items.filter(item => item.source === selected), sort);
   const [grouped, setGrouped] = useState(false);
-  const groups = new Map<string, UnifiedWorkItem[]>();
-  for (const row of rows) {
-    const key = grouped && row.origin ? 'origin:' + row.origin.key : row.key;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(row);
-  }
-  const page = useTaskResultsPage([...groups.values()], pageSize, JSON.stringify([filterKey, selected, grouped]));
+  const page = useTaskResultsPage(groupUnifiedWork(rows, grouped), pageSize, JSON.stringify([filterKey, selected, grouped]));
   const searchMore = enabledModules.tasks && (selected === 'ALL' || selected === 'TASK') && (query
     ? dataStore.collectionSearchHasMore('tasks', query)
     : dataStore.collectionHasMore('tasks'));

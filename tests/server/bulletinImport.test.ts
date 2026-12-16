@@ -26,6 +26,7 @@ it('reconciles two durations and one append with 80 original rows, refusing stal
     const refreshed = await compare();
     await apply(refreshed.revision).expect(201);
     await apply(refreshed.revision).expect(201);
+    await send({ ...payload, reimport: { bulletinId: id, revision: refreshed.revision, selected: [1] } }).expect(409);
     expect(stories()).toHaveLength(81);
     expect(stories().filter(row => row.d.manualSeconds === 25)).toHaveLength(2);
     expect(server.db.getRow('bulletinStories', edited.id)?.d.directorNotes).toBe('مراجعة زميل');

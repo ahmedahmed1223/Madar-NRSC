@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
@@ -28,6 +29,28 @@ import { storyStatusName } from '../shared/bulletins';
 
 function listData(db: NewsroomDatabase, collection: CollectionName): any[] {
   return db.listCollection(collection).map((r) => r.d);
+}
+
+export function suggestTaskResume(db: NewsroomDatabase, completedId: string, now: string) {
+  for (const { d: task } of db.listCollection('tasks')) {
+    if (task.deletedAt || task.status !== 'BLOCKED' || !Array.isArray(task.dependsOnTaskIds) ||
+        !task.dependsOnTaskIds.includes(completedId)) continue;
+    const userId = taskAssigneeId(task);
+    const user = userId && db.getRow('users', userId)?.d;
+    if (!user || user.deletedAt || user.isActive === false || !moduleAllowedForUser(db, 'tasks', userId)) continue;
+    const auth = buildAuthContext(db, user, 'resume-suggestion');
+    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+    if (!canRead(auth, 'tasks', task, lookup) || !task.dependsOnTaskIds.every((id: string) => {
+      const source = lookup('tasks', id);
+      return source && !source.deletedAt && ['COMPLETED', 'DONE'].includes(source.status) && canRead(auth, 'tasks', source, lookup);
+    })) continue;
+    // Reopening a prerequisite does not create another prompt for this same pause.
+    const key = JSON.stringify([task.id, userId, task.statusHistory?.at(-1)?.at]);
+    const id = 'resume-' + createHash('sha256').update(key).digest('hex');
+    if (db.getRow('notifications', id, true)) continue;
+    writeNotification(db, { userId, title: 'اقتراح استئناف العمل', message: 'اكتملت متطلبات المهمة · ' + task.title,
+      linkUrl: '/tasks/' + task.id, category: 'assignment', inAppOnly: true }, { id, createdAt: now });
+  }
 }
 
 export function notifyUser(

@@ -119,6 +119,12 @@ it('supports cloud AgentRuns review -> disclosure -> SSE generate and project-sh
   expect(genAvail.body.data.remoteRoutes).toEqual([{ provider: 'openai', model: 'gpt-4o-mini' }]);
 
   const editorRow = server.db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!;
+  const deputyRow = server.db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+  server.db.writeRow('users', deputyRow.id, {
+    ...deputyRow.d, stationId: editorRow.d.stationId, departmentId: editorRow.d.departmentId,
+    role: editorRow.d.role, roleId: editorRow.d.roleId, customPermissions: editorRow.d.customPermissions,
+  }, deputyRow.p, null);
+  const deputy = await loginAgent(server.app, 'journalist@akhbar.tv');
   const projectReqId = randomUUID();
   const projectRes = await admin.post('/api/v1/ai-workspace/projects').set(headers).send({
     requestId: projectReqId,
@@ -130,7 +136,7 @@ it('supports cloud AgentRuns review -> disclosure -> SSE generate and project-sh
 
   await admin.put(`/api/v1/ai-workspace/projects/${projectId}/members`).set(headers).send({
     version: projectRes.body.data.version,
-    members: [{ userId: editorRow.id, role: 'EDITOR' }],
+    members: [{ userId: editorRow.id, role: 'EDITOR' }, { userId: deputyRow.id, role: 'EDITOR' }],
   }).expect(200);
 
   const template = AGENT_CHAIN_TEMPLATES[0]!;
@@ -194,6 +200,11 @@ it('supports cloud AgentRuns review -> disclosure -> SSE generate and project-sh
   await member.post(projectRuns + '/review').set(headers).send({ ...feedback, revision: 1 }).expect(409);
   const claim = { ...feedback, response: 'claim' };
   await admin.post(projectRuns + '/review').set(headers).send(claim).expect(403);
+  const competing = await Promise.all([member, deputy].map(person => person.post(projectRuns + '/review').set(headers).send(claim)));
+  expect(competing.map(x => x.status).sort()).toEqual([200, 409]);
+  const denied = competing[0].status === 200 ? deputy : member;
+  await denied.post(projectRuns + '/review').set(headers).send(feedback).expect(409);
+  await admin.post(projectRuns + '/review').set(headers).send({ ...feedback, response: 'release' }).expect(200);
   await member.post(projectRuns + '/review').set(headers).send(claim).expect(200);
   expect((await member.get(projectRuns)).body.data[0].peerReview.held).toBe('mine');
   expect((await admin.get(projectRuns)).body.data[0].peerReview.held).toBe('other');

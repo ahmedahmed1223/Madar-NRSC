@@ -13,6 +13,7 @@ import {
   validZone,
 } from '../../shared/dateFormat';
 import { apiService } from '../../services/api';
+import { deviceDiffersFromStation } from '../../shared/dates';
 import { confirmSaved } from '../../services/confirmSave';
 import { SINGLETON_ID } from '../../shared/collections';
 
@@ -125,6 +126,10 @@ export const StationDateTimeSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
         <p className="text-2xs font-bold text-slate-500 mb-1">معاينة التاريخ والساعة</p>
         <p className="text-lg font-bold text-slate-900 tabular-nums">{time(draft)}</p>
         <p className="text-sm font-bold text-slate-700">{day(draft)}</p>
+        {zone && deviceDiffersFromStation(zone, now) && <div className="mt-2 text-sm">
+          {([['المحطة', zone], ['الجهاز', Intl.DateTimeFormat().resolvedOptions().timeZone]] as const).map(([label, timeZone]) =>
+            <p key={label}>{label} · <bdi>{timeZone}</bdi> · {now.toLocaleString(appLocale(draft), { timeZone, dateStyle: 'short', timeStyle: 'short' })}</p>)}
+        </div>}
         <p className="text-xs text-slate-500 tabular-nums mt-0.5">
           آخر تحديث: {now.toLocaleString(appLocale(draft), { ...(draft.timeBasis === 'station' && zone ? { timeZone: zone } : {}), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
         </p>

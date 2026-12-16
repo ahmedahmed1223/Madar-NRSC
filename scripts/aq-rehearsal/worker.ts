@@ -92,6 +92,7 @@ async function main() {
 		connectionId,
 		stationId,
 		resolveConfirmedEmployee: (id) => confirmed.get(id),
+		agreedRoster: config.agreedRoster,
 	});
 	const policy = {
 		enabled: true,

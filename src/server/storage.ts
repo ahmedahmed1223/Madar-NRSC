@@ -178,7 +178,30 @@ function driveClient(db: NewsroomDatabase, legacy = false): DriveClient | null {
   return clients[cache].client;
 }
 
-/** Read metadata only for an existing managed copy. Snapshot paths never select a provider or URL. */
+// Read a bounded sample in memory. Never return content, provider paths or credentials in the rehearsal report.
+export async function checkBackupRead(bytes: number, read: (range: string) => Promise<globalThis.Response>) {
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) return 'unverified' as const;
+  const size = Math.min(bytes, 65536);
+  const response = await read('bytes=0-' + (size - 1));
+  const stream = response.body?.getReader();
+  if (!stream) return 'unverified' as const;
+  try {
+    if (response.status === 206) {
+      if (response.headers.get('content-range') !== `bytes 0-${size - 1}/${bytes}`) return 'mismatch' as const;
+    } else if (response.status !== 200 || size !== bytes) return 'unverified' as const;
+    let total = 0;
+    while (total <= size) {
+      const chunk = await stream.read();
+      if (chunk.done) break;
+      total += chunk.value.byteLength;
+    }
+    return total === size ? 'available' as const : 'mismatch' as const;
+  } finally {
+    await stream.cancel().catch(() => {});
+  }
+}
+
+/** Only inspect managed copies. Snapshot paths never select a provider or URL. */
 export async function checkBackupCloudCopy(db: NewsroomDatabase, copy: {
   uploadId: string; target: 'dropbox' | 'gdrive'; path: string; bytes: number;
 }, signal: AbortSignal): Promise<'available' | 'missing' | 'mismatch' | 'unverified'> {
@@ -187,16 +210,20 @@ export async function checkBackupCloudCopy(db: NewsroomDatabase, copy: {
   }
   try {
     if (copy.target === 'dropbox') {
-      const entry = await dropboxClient(db)?.metadata(copy.path, signal);
-      if (!entry) return 'unverified';
-      return !entry.isFolder && entry.path.toLowerCase() === copy.path.toLowerCase() && entry.size === copy.bytes ? 'available' : 'mismatch';
+      const client = dropboxClient(db);
+      if (!client) return 'unverified';
+      const entry = await client.metadata(copy.path, signal);
+      if (entry.isFolder || entry.path.toLowerCase() !== copy.path.toLowerCase() || entry.size !== copy.bytes) return 'mismatch';
+      return await checkBackupRead(copy.bytes, range => client.download(copy.path, range, signal));
     }
-    const entry = await driveClient(db)?.get(copy.path, signal);
-    if (!entry) return 'unverified';
+    const client = driveClient(db);
+    if (!client) return 'unverified';
+    const entry = await client.get(copy.path, signal);
     if (entry.trashed) return 'missing';
-    return !entry.isFolder && entry.id === copy.path && entry.size === copy.bytes ? 'available' : 'mismatch';
+    if (entry.isFolder || entry.id !== copy.path || entry.size !== copy.bytes) return 'mismatch';
+    return await checkBackupRead(copy.bytes, range => client.download(copy.path, range, signal));
   } catch (error) {
-    if (error instanceof DropboxError && error.status === 404 && /^path\/not_found(\/|$)/.test(error.summary ?? '')) return 'missing';
+    if (error instanceof DropboxError && [404, 409].includes(error.status) && /^path\/not_found(\/|$)/.test(error.summary ?? '')) return 'missing';
     // A Drive 404 can also mean the account has no access to the file.
     return 'unverified';
   }
@@ -625,9 +652,12 @@ export function storageStatus(db: NewsroomDatabase, req: Request, includeSensiti
   const gd = driveCredentials(db);
   const hb = bridgeHeartbeat(db);
   const q = db.copyQueueSummary();
+  const delivery = includeSensitive ? readMetaJson<NonNullable<StorageStatus['lastBackupDelivery']>>(db, 'backup_last_delivery') : null;
   return {
     lastCopies: includeSensitive ? db.lastStorageCopies() : undefined,
-    lastBackupDelivery: includeSensitive ? readMetaJson<{ status: string; at: string }>(db, 'backup_last_delivery') ?? undefined : undefined,
+    lastBackupDelivery: delivery && delivery.target && delivery.target === s.primaryBackups &&
+      (delivery.status === 'ok' || delivery.status === 'failed') && typeof delivery.at === 'string' && Number.isFinite(Date.parse(delivery.at))
+      ? { target: delivery.target, status: delivery.status, at: new Date(delivery.at).toISOString(), external: delivery.external === true } : undefined,
     primaryMedia: s.primaryMedia,
     primaryBackups: s.primaryBackups,
     dropbox: {

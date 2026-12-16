@@ -122,6 +122,17 @@ describe('Privileged operations and scoped server routes', () => {
       const first = await journalist.get('/api/v1/my-roster').query(range).expect(200);
       expect(first.body.shifts.find((row: { id: string }) => row.id === 'own-check')?.leadName).toBe(oldName);
       await journalist.post('/api/v1/my-roster').set(H).send({ ...range, revision: first.body.review.revision, baseline: true }).expect(200);
+      for (const id of ['lead-check', 'own-check']) {
+        const current = db.getRow('roster', id)!;
+        db.writeRow('roster', id, { ...current.d, isLead: id === 'own-check', startTime: '07:00', endTime: '15:00' }, current.p, null);
+      }
+      const read = () => journalist.get('/api/v1/my-roster').query(range).expect(200);
+      const updated = await read();
+      expect(updated.body.review.changes[0].before).toContain(oldName);
+      expect(updated.body.review.changes[0].before).toContain('06:00');
+      expect(updated.body.review.changes[0].after).toContain('07:00');
+      expect(updated.body.review.changes[0].after).toContain('أنت المسؤول');
+      expect((await read()).body.review).toEqual(updated.body.review);
       db.writeRow('users', lead.id, { ...lead.d, stationId: 'outside-roster-scope', fullName: oldName }, lead.p, null);
       const changed = await journalist.get('/api/v1/my-roster').query(range).expect(200);
       expect(changed.body.review.changes).toHaveLength(1);

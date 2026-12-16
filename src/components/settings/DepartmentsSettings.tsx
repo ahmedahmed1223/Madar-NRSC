@@ -7,6 +7,8 @@ import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
 import { isRequestClosed } from '../../shared/production';
+import { branchImpact } from '../../shared/settingsWorkImpact';
+import { readSettingsWorkImpact } from '../../services/settingsWorkImpact';
 import { dataStore } from '../../services/dataStore';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
@@ -103,7 +105,7 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
   const requests = RbacService.canOpenScreen(viewer, 'requests') ? apiService.getRequests().filter(row => !row.deletedAt && !isRequestClosed(row.status)) : [];
   const tasks = RbacService.canOpenScreen(viewer, 'tasks') ? apiService.getTasks().filter(task => !['DONE', 'CANCELLED', 'COMPLETED'].includes(task.status)) : [];
   const memberDepts = new Map(people.map(person => [person.id, departmentIdOf(person, list)]));
-  const tasksFor = (id: string) => tasks.filter(task => (task.departmentId || memberDepts.get(task.assigneeId || task.assignedToId || '')) === id);
+  const tasksFor = (id: string) => tasks.filter(task => (memberDepts.get(task.assigneeId || task.assignedToId || '') || task.departmentId) === id);
   const eligible = list.filter(department => {
     const scope = departmentStationIds(department, list);
     const head = people.find(person => person.id === departmentHead(department.id, list));
@@ -178,6 +180,7 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
     setSaving(true);
     try {
       const previous = JSON.parse(baseline) as Department[];
+      const impact = await readSettingsWorkImpact();
       const { changes, destructive } = describeNamedRows(previous, clean, 'قسم', true);
       for (const old of previous) {
         const next = clean.find(department => department.id === old.id);
@@ -194,13 +197,14 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
             for (const child of clean) if (child.parentId && branch.has(child.parentId)) branch.add(child.id);
             if (branch.size === size) break;
           }
-          changes.push(`الأعمال المحمّلة في الفرع · ${[...branch].flatMap(tasksFor).length} مهمة و${requests.filter(row => branch.has(row.departmentId)).length} طلب مفتوح.`);
+          const totals = branchImpact(impact.tasks, branch);
+          changes.push(`أعمال الفرع ضمن صلاحياتك · ${totals.open} مهمة و${totals.requests} طلب مفتوح. بانتظار المراجعة ${totals.decisions}.`);
         }
         const oldHead = departmentHead(old.id, previous);
         const newHead = departmentHead(next.id, clean);
         if (oldHead !== newHead || old.actingHead?.until !== next.actingHead?.until) {
           const name = (id?: string) => people.find(person => person.id === id)?.fullName || 'غير محدّد';
-          changes.push(`متابعة «${next.name}» · من ${name(oldHead)} إلى ${name(newHead)}${next.actingHead ? ' حتى ' + new Date(next.actingHead.until).toLocaleString('ar') : ''}. بانتظار المراجعة ${tasksFor(next.id).filter(task => task.status === 'IN_REVIEW').length} مهمة. تبقى الإسنادات الفردية كما هي.`);
+          changes.push(`متابعة «${next.name}» · من ${name(oldHead)} إلى ${name(newHead)}${next.actingHead ? ' حتى ' + new Date(next.actingHead.until).toLocaleString('ar') : ''}. بانتظار المراجعة ${impact.tasks.find(row => row.departmentId === next.id)?.decisions ?? 0} مهمة. تبقى الإسنادات الفردية كما هي.`);
         }
       }
       if (!await confirmNamedChanges(changes, destructive)) return;

@@ -24,7 +24,10 @@ test('views only own archive accomplishments, distinct counts, date filters, and
           items: [
             { materialId: 'id:fixture', title: material.title, action: 'uploaded', state: 'uploaded_only', folder: 'غرفة الأخبار', performedAt },
             { materialId: 'id:fixture', title: material.title, action: 'described', state: 'indexed', performedAt },
-          ], counts: { uploaded: 1, described: 1, corrected: 0, uniqueMaterials: 1 }, total: 2,
+            ...[1, 2].map(i => ({ materialId: 'id:fixture', title: material.title, action: 'corrected', state: 'indexed',
+              performedAt: new Date(Date.parse(performedAt) + i * 60_000).toISOString() })),
+          // The provider counts distinct materials per action, while total counts movements.
+          ], counts: { uploaded: 1, described: 1, corrected: 1, uniqueMaterials: 1 }, total: 4,
         } });
       }
       if (url.pathname.endsWith('/id%3Afixture')) {
@@ -52,14 +55,17 @@ test('views only own archive accomplishments, distinct counts, date filters, and
     await expect(uploadedRow).toBeVisible();
     await expect(uploadedRow.getByRole('button', { name: 'معاينة المادة' })).toHaveCount(0);
     await expect(region.getByText('رُفعت ولم تُفهرس')).toHaveCount(0);
-    await expect(region.getByRole('button', { name: 'معاينة المادة' })).toHaveCount(1);
-    await region.getByRole('button', { name: 'معاينة المادة' }).click();
+    await expect(region.getByText(/4 حركة/)).toBeVisible();
+    await expect(region.getByRole('button', { name: 'معاينة المادة' })).toHaveCount(3);
+    await region.getByRole('button', { name: 'معاينة المادة' }).first().click();
     await expect(region.getByRole('region', { name: 'معاينة مادة من سجل الإنجاز' }).locator('video')).toBeVisible();
     await region.getByRole('button', { name: 'إغلاق معاينة الإنجاز' }).click();
     await region.getByLabel('من تاريخ').fill('2026-12-01');
     await region.getByLabel('إلى تاريخ').fill('2026-12-03');
     await region.getByRole('button', { name: 'تطبيق الفترة' }).click();
     await expect.poll(() => queries.length).toBe(3);
+    await expect(region.getByRole('listitem')).toHaveCount(4);
+    await expect(region.getByText('مواد فريدة').locator('..').getByRole('definition')).toHaveText('1');
     // The date fields are calendar dates in the browser zone; the signed request is UTC.
     const expected = await page.evaluate(() => ({
       from: new Date('2026-12-01T00:00:00').toISOString(), to: new Date('2026-12-04T00:00:00').toISOString(),

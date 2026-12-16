@@ -10,6 +10,7 @@ import { confirmDialog, confirmNamedChanges, describeNamedRows } from '../../ser
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
 import { MAX_STEP_TYPES, stepTypesError, stepTypesOf, type StepType } from '../../shared/productionCards';
+import { readSettingsWorkImpact } from '../../services/settingsWorkImpact';
 import { countLabel } from '../../shared/arabicPlural';
 import { MAX_STATION_GROUPS, MAX_STATIONS, stationGroupsError, stationGroupsOf, stationScope, stationsError, stationsOf, type Station, type StationGroup } from '../../shared/stations';
 import { HierarchyOrderButtons, hierarchyNeighbour, swapHierarchyItems } from '../common/HierarchyOrderButtons';
@@ -138,13 +139,13 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
       const groupsReview = describeNamedRows(previous.groups, cleanGroups, 'مجموعة محطات');
       const typesReview = describeNamedRows(previous.types, cleanTypes, 'نوع مهمة');
       const changes = [...stationsReview.changes, ...groupsReview.changes, ...typesReview.changes];
+      const impact = cleanTypes.some(type => previous.types.some(old => type.id === old.id && old.weight !== type.weight))
+        ? await readSettingsWorkImpact() : undefined;
       for (const type of cleanTypes) {
         const old = previous.types.find(row => row.id === type.id);
         if (!old || old.weight === type.weight) continue;
-        const steps = apiService.getCards().filter(card => !card.deletedAt && card.status === 'OPEN')
-          .flatMap(card => card.steps.filter(step => step.type === type.id && !['DONE', 'SKIPPED'].includes(step.status)));
-        const units = steps.reduce((sum, step) => sum + (step.complexity || 1), 0);
-        changes.push(`«${type.name}» · ${steps.length} خطوة مفتوحة، من ${units * old.weight} إلى ${units * type.weight} نقطة في البيانات المحمّلة. تحتفظ الخطوات المنجزة بوزنها السابق.`);
+        const { count, units } = impact?.steps.find(row => row.type === type.id) ?? { count: 0, units: 0 };
+        changes.push(`«${type.name}» · ${count} خطوة مفتوحة، من ${units * old.weight} إلى ${units * type.weight} نقطة ضمن صلاحياتك. تحتفظ الخطوات المنجزة بوزنها السابق.`);
       }
       for (const old of savedStations) {
         const next = cleanStations.find(station => station.id === old.id);

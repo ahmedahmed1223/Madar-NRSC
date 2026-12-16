@@ -89,7 +89,11 @@ export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: En
   const storedReceipts = record.state === 'PUBLISHED'
     ? (receiptsByPublication ? (receiptsByPublication.get(row.id) || []) : db.listCollection('handoverReceipts').map(r => r.d).filter(r => r.publicationId === row.id))
     : [];
-  const receipts = storedReceipts.filter(receipt => visibleParticipant(receipt.userId));
+  const receipts = storedReceipts.filter(receipt => visibleParticipant(receipt.userId)).map(receipt => {
+    if (!receipt.taskIds) return receipt;
+    const taskIds = receipt.taskIds.filter((id: string) => references.some(ref => ref.collection === 'tasks' && ref.id === id && handoverTarget(db, auth, ref)));
+    return { ...receipt, taskIds };
+  });
   const recipients = currentRecipients.filter(visibleParticipant)
     .map(id => db.getRow('users', id)?.d).filter(u => u && u.isActive && !u.deletedAt)
     .map(u => ({ userId: u.id, userName: u.fullName, received: storedReceipts.some(r => r.userId === u.id) }));
@@ -227,11 +231,20 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
   router.post('/:id/acknowledge', endpoint((auth, req) => {
     const row = accessibleHandover(db, auth, req.params.id);
     if (row.d.state !== 'PUBLISHED' || row.d.authorId === auth.user.id || !handoverRosterMembers(db, row.d).includes(auth.user.id)) deny();
-    if (Object.keys(req.body || {}).some(k => k !== 'note') || !handoverPlainText(req.body?.note ?? '', 500)) throw new HandoverError(400, 'ملاحظة الاستلام غير صالحة');
+    if (Object.keys(req.body || {}).some(k => k !== 'note' && k !== 'taskIds') || !handoverPlainText(req.body?.note ?? '', 500)) throw new HandoverError(400, 'ملاحظة الاستلام غير صالحة');
+    const tasks: unknown = req.body?.taskIds ?? [];
+    if (!Array.isArray(tasks) || tasks.length > row.d.references.length || new Set(tasks).size !== tasks.length ||
+        tasks.some(task => typeof task !== 'string')) throw new HandoverError(400, 'قائمة مهام الاستلام غير صالحة');
+    if (tasks.some(task => !row.d.references.some((ref: HandoverReference) =>
+      ref.collection === 'tasks' && ref.id === task && handoverTarget(db, auth, ref)))) deny();
     const id = `receipt-${createHash('sha256').update(JSON.stringify([row.id, auth.user.id])).digest('hex')}`;
     const previous = db.getRow('handoverReceipts', id);
-    if (previous) return { receipt: previous.d, row: projectHandover(db, auth, row) };
-    const receipt = { id, publicationId: row.id, userId: auth.user.id, userName: auth.user.fullName, createdAt: new Date().toISOString(), note: req.body?.note || '' };
+    if (previous) {
+      const visible = projectHandover(db, auth, row);
+      return { receipt: visible.receipts.find(receipt => receipt.id === id), row: visible };
+    }
+    const receipt = { id, publicationId: row.id, userId: auth.user.id, userName: auth.user.fullName, createdAt: new Date().toISOString(), note: req.body?.note || '',
+      ...(tasks.length && { taskIds: tasks }) };
     db.writeRow('handoverReceipts', id, receipt, db.positionBounds('handoverReceipts').min - 1, auth.user.id);
     return { receipt, row: projectHandover(db, auth, row) };
   }, true));

@@ -3,6 +3,9 @@ import { canReviewCardStep, type ProductionCard } from "./productionCards";
 import type { DeptRequest } from "./production";
 import { isRequestClosed } from "./production";
 import { transitionDenial } from "./newsWorkflow";
+export function orderDecisions<T extends { air: number; requestedAt?: string }>(rows: T[], impact: boolean) {
+	return [...rows].sort((a, b) => (impact ? a.air - b.air : 0) || (a.requestedAt || "9").localeCompare(b.requestedAt || "9"));
+}
 export interface ApprovalQueueItem {
 	key: string;
 	kind: "task" | "step" | "deadline" | "news";

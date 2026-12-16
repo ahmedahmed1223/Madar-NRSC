@@ -41,7 +41,9 @@ function reviewCoverage(db: NewsroomDatabase, auth: AuthContext, storyId: string
     const row = coverageLinkedArticle(db, access, storyId, articleId);
     if (!row) return [];
     const articleTitle = field(row.d?.title, 300);
+    const responsible = field(row.d.deskAssignment?.userName, 160) || field(row.d.editorName, 160) || field(row.d.authorName, 160);
     return articleTitle ? [{ id: row.id, title: articleTitle, eventDate: recordedNewsDate(row.d.eventDate),
+      ...(responsible && { responsible }),
       source: sourceForArticle(db, access, row.d) }] : [];
   });
 

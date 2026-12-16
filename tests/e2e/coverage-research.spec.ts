@@ -50,15 +50,17 @@ test('Arabic coverage research displays scoped source records and treats missing
     await sync([{ c: 'wires', id: sourceId, op: 'upsert', d: { id: sourceId, sourceId: 'manual', sourceName: 'مرصد المجلس',
       manual: true, title: sourceTitle, summary: 'مادة رصد مسجّلة للاستخدام في الاختبار.', categories: [], publishedAt: now, fetchedAt: now,
       createdById: writer.id, createdByName: writer.fullName } }]);
-    const entries = [
+    const entries: Array<{ id: string; title: string; stationId: string; eventDate: string; wireId?: string }> = [
       { id: 'ais04-news-first', title: headline, stationId: 'gaza', eventDate: '2026-11-20', wireId: sourceId },
       { id: 'ais04-news-second', title: headline, stationId: 'gaza', eventDate: '2026-11-22T09:00:00Z' },
       { id: 'ais04-news-incomplete', title: 'خبر يحتاج تاريخًا', stationId: 'gaza', eventDate: '' },
       { id: 'ais04-news-private', title: privateTitle, stationId: 'beirut', eventDate: '2026-11-20' },
+      ...Array.from({ length: 22 }, (_, i) => ({ id: 'ais04-batch-' + i, title: 'مادة تحقق ' + i,
+        stationId: 'gaza', eventDate: '2026-11-21', wireId: undefined })),
     ];
     await sync(entries.map(article => ({ c: 'news', id: article.id, op: 'upsert', d: {
       ...article, slug: article.id, storyId: localStory.id, summary: '', content: '', status: 'DRAFT',
-      sourceId: article.wireId ? 'manual' : '', categoryId: 'cat-2', authorId: 'usr-1',
+      sourceId: article.wireId ? 'manual' : '', categoryId: 'cat-2', authorId: 'usr-1', authorName: writer.fullName,
       createdAt: now, updatedAt: now, isBreaking: false, priority: 'NORMAL', workflowLogs: [],
     } })));
     const stored = await snapshot();
@@ -78,9 +80,21 @@ test('Arabic coverage research displays scoped source records and treats missing
     await expect(other.getByText(sourceTitle, { exact: true })).toHaveCount(0);
 
     const { page } = editor;
+    const batches: string[][] = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/' + localStory.id + '/editorial-review')) batches.push(request.postDataJSON().articleIds);
+    });
     const panel = await openReview(page, localStory.title);
     const questions = panel.getByRole('region', { name: 'أسئلة التحقق', exact: true });
     await expect(questions.getByText(/ما الهدف التحريري للتغطية/)).toBeVisible();
+    // The client may also submit the foreign article as a hint. Only the 25 authorized records may be returned.
+    expect(batches).toHaveLength(3);
+    expect(new Set(batches.flat()).size).toBe(batches.flat().length);
+    expect(batches.flat().filter(id => id !== 'ais04-news-private')).toHaveLength(25);
+    const missingSource = questions.getByText(/أين المادة الأصلية/).locator('..');
+    const link = missingSource.locator('a[href="/news/ais04-batch-21"]');
+    await expect(link).toHaveText('مادة تحقق 21');
+    await expect(link.locator('..')).toContainText('مسؤول المتابعة · ' + writer.fullName);
     await expect(questions.getByText(/متى وقع الحدث/)).toBeVisible();
     const dateQuestion = questions.getByText(/هل تشير التواريخ المختلفة/);
     await expect(dateQuestion).toBeVisible();
@@ -90,6 +104,7 @@ test('Arabic coverage research displays scoped source records and treats missing
     await expect(dateEvidence.last()).toHaveAttribute('datetime', '2026-11-22T09:00:00.000Z');
     await expect(panel.getByRole('region', { name: 'زوايا للبحث', exact: true }).getByText('خلفية تفسيرية', { exact: true })).toBeVisible();
     const sources = panel.getByRole('region', { name: 'المصادر المسجّلة', exact: true });
+    await expect(sources.locator('a[href^="/news/"]')).toHaveCount(25);
     const sourceLink = sources.getByRole('link', { name: sourceTitle, exact: true });
     await expect(sourceLink).toHaveAttribute('href', '/wires/' + sourceId);
     await expect(sources.getByText(/مرصد المجلس/)).toBeVisible();

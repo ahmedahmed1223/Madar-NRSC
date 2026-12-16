@@ -14,7 +14,8 @@ export function aqReceiptSummary(db: NewsroomDatabase, connectionId: string, sta
   if (db.getMeta(namespace + '.lock') !== stationId) return;
   const raw = db.getMeta(namespace + '.latest');
   if (!raw) return;
-  const latest = JSON.parse(raw) as { batchId: string; at: string; accepted: number; duplicates: number; rejected: number };
+  const latest = JSON.parse(raw) as { batchId: string; at: string; accepted: number; duplicates: number; rejected: number;
+    coverage?: { total: number; matched: number; remaining: number[]; reached: boolean } };
   const pending = new Set<number>();
   for (const { value } of db.listMetadataWithPrefix(namespace + '.pending.')) {
     const employee = JSON.parse(value)?.aqUserId;
@@ -27,11 +28,15 @@ type TrustedConnection = {
   connectionId: string;
   stationId: string;
   resolveConfirmedEmployee: (aqUserId: number) => string | undefined;
+  agreedRoster?: readonly number[];
 };
 
 /** Unmounted Phase 1 staging only; this never writes to work-log collections. */
 export function createAqDatabaseReceiptStore(db: NewsroomDatabase, config: TrustedConnection): AqReceiptStore {
   const { connectionId, stationId, resolveConfirmedEmployee } = config;
+  const roster = config.agreedRoster?.slice();
+  if (roster && (!roster.length || roster.length > 1000 || roster.some(id => !Number.isSafeInteger(id) || id < 1) ||
+      new Set(roster).size !== roster.length)) throw new Error('aq_invalid_roster');
   if (!identifier(connectionId) || !identifier(stationId)) throw new Error('aq_invalid_storage_scope');
   const namespace = prefix + hash(connectionId);
   const key = (kind: 'item' | 'pending' | 'receipt', id: string) => namespace + '.' + kind + '.' + hash(id);
@@ -86,7 +91,13 @@ export function createAqDatabaseReceiptStore(db: NewsroomDatabase, config: Trust
             clearPending: id => write(key('pending', id), null),
             insertReceipt: (id, receipt) => {
               insert(key('receipt', id), receipt);
+              // Coverage comes from the agreed list, never just the people appearing in a batch.
+              const mapped = roster?.map(source => ({ source, employee: resolveEmployee(source) }));
+              const remaining = mapped?.filter(row => !row.employee || mapped.some(other =>
+                row.source !== other.source && row.employee === other.employee)).map(row => row.source) ?? [];
+              const matched = (roster?.length ?? 0) - remaining.length;
               write(namespace + '.latest', { batchId: id, at: new Date().toISOString(), accepted: receipt.receipt.accepted,
+                ...(roster && { coverage: { total: roster.length, matched, remaining, reached: matched * 10 >= roster.length * 9 } }),
                 duplicates: receipt.receipt.duplicate, rejected: receipt.receipt.rejected.length });
             },
           });

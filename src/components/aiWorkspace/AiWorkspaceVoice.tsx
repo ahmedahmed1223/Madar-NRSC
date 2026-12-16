@@ -139,12 +139,8 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
 		let disposed = false;
 		const statusAbort = new AbortController();
-		setRecognitionAvailable(null);
-		void hasInstalledLocalRecognition(recognitionApi, language).then(
-			(available) => {
-				if (!disposed) setRecognitionAvailable(available);
-			},
-		);
+		// Probe the installed language pack only when local dictation is requested.
+		setRecognitionAvailable(typeof recognitionApi?.available === "function");
 		if (
 			allowCloudDictation &&
 			typeof MediaRecorder !== "undefined" &&

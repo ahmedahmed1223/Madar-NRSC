@@ -47,6 +47,7 @@ import {
   currentStep,
   isCardLate,
   isStepOpen,
+  openStepLoads,
   isStepOwnLate,
   stepAssigneeLabel,
   stepStatusName,
@@ -206,17 +207,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
   };
   const [previewStep, setPreviewStep] = useState('');
   const colleagueOpenLoads = useMemo(() => {
-    const loads = new Map<string, { count: number; minutes: number; unknown: number }>();
-    for (const card of openCards) {
-      for (const step of card.steps) {
-        if (!isStepOpen(step) || !step.assigneeId) continue;
-        const load = loads.get(step.assigneeId) || { count: 0, minutes: 0, unknown: 0 };
-        load.count++;
-        if (step.estimateMinutes) load.minutes += Math.max(0, step.estimateMinutes - (step.spentMinutes || 0));
-        else load.unknown++;
-        loads.set(step.assigneeId, load);
-      }
-    }
+    const loads = openStepLoads(openCards.flatMap(card => card.steps));
     return users
       .filter(user => user.isActive !== false && !user.deletedAt)
       .map(user => ({ id: user.id, name: user.fullName, ...(loads.get(user.id) || { count: 0, minutes: 0, unknown: 0 }) }))

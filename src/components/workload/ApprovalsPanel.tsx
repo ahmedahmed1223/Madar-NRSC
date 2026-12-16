@@ -7,6 +7,7 @@ import { useLiveData } from "../../hooks/useLiveData";
 import { useCompleteCollections, CollectionCompletenessNotice } from "../../hooks/useCompleteCollections";
 import {
 	approvalQueue,
+	orderDecisions,
 	type ApprovalQueueItem,
 } from "../../shared/approvalQueue";
 import { assignedWorkOnly, taskAssigneeId } from "../../shared/assignedWork";
@@ -126,15 +127,14 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 			(!query || s.slug.includes(query) || s.script.includes(query)),
 	);
 	const now = Date.now();
-	const decisions = [
+	const decisions = orderDecisions([
 		...filtered.map(entry => ({ entry, story: undefined, air: Infinity, requestedAt: entry.requestedAt })),
 		...filteredStories.map(story => {
 			const show = bulletins.find(value => value.id === story.bulletinId);
 			const at = show && Date.parse(fromLocalInputValue(`${show.date}T${show.startTime}`, apiService.getSettings().defaultTimezone));
 			return { story, entry: undefined, air: at && at >= now ? at : Infinity, requestedAt: story.updatedAt || story.createdAt };
 		}),
-	];
-	decisions.sort((a, b) => (impact ? a.air - b.air : 0) || (a.requestedAt || "9").localeCompare(b.requestedAt || "9"));
+	], impact);
 	const news =
 		item?.kind === "news" ? data.news.find((n) => n.id === item.id) : undefined;
 	const approveDenied = news

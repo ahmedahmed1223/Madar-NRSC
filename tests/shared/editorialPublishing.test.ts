@@ -1,11 +1,20 @@
 import { expect, it } from 'vitest';
-import { digitalPackageError, emptyDigitalPackage, prepareDigitalPackage } from '../../src/shared/digitalPublishing';
+import { copyChanges, digitalSource, digitalPackageError, emptyDigitalPackage, prepareDigitalPackage } from '../../src/shared/digitalPublishing';
 import { lintStylebook, lintStylebookHtml, type StylebookRules } from '../../src/shared/editorialStylebook';
 import type { NewsItem } from '../../src/types';
 
 const digital = { ...emptyDigitalPackage(), x: 'العنوان المختصر' };
 const approvedStory: Partial<NewsItem> = { status: 'APPROVED', title: 'عنوان الخبر الحالي', digitalPackage: digital };
 const approver = { id: 'editor', canApprove: true, now: '2026-11-22T12:00:00.000Z' };
+it('M045 compares legacy copies to the pre-correction origin and detects one changed figure even when another occurrence remains', () => {
+  const before = { ...approvedStory, title: 'حضر 50 من 50', digitalPackage: { ...digital, x: 'الحضور ٥٠', telegram: 'حضر 50', reels: 'حضر' } };
+  const after = { ...before, title: 'حضر ٤٠ من 50' };
+  const saved = prepareDigitalPackage(before, after, approver).value!;
+  const source = digitalSource(after.title);
+  expect(copyChanges(saved.origins!.x, saved.x, source)).toEqual(['50 ← 40']);
+  expect(copyChanges(saved.origins!.telegram, saved.telegram, source)).toEqual(['50 ← 40']);
+  expect(copyChanges(saved.origins!.reels, saved.reels, source)).toEqual([]);
+});
 
 it('stamps package approval only for approved stories and authorized editors', () => {
   expect(prepareDigitalPackage(approvedStory, { ...approvedStory, digitalPackage: { ...digital, requestApproval: true } }, approver))

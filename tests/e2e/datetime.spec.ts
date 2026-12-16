@@ -24,7 +24,7 @@ test('date and time are set once for the whole station and apply to everyone', a
   const editor = await signIn(browser, 'editor@akhbar.tv');
   const editorToolbar = editor.page.getByRole('banner');
   await expect(editorToolbar.getByText('بتوقيت المحطة', { exact: true })).toBeVisible();
-  await expect(editorToolbar.getByText(/\d{2}:\d{2}(?::\d{2})?\s*[صم]/)).toBeVisible();
+  await expect(editorToolbar.getByTitle('الساعة بتوقيت المحطة').getByText(/\d{2}:\d{2}(?::\d{2})?\s*[صم]/)).toBeVisible();
 
   // Back to the defaults so other tests see device time and a 24-hour clock.
   await admin.page.getByRole('button', { name: /الافتراضي/ }).click();

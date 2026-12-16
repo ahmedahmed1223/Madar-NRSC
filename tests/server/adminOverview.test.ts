@@ -110,9 +110,13 @@ describe('background jobs', () => {
       const late = adminOverview(server.db, server.config, Date.now() + 121000);
       expect(late.alerts.filter(alert => alert.owner === 'مسؤول الخادم')).toHaveLength(1);
       expect(late.alerts.find(alert => alert.owner === 'مسؤول الخادم')?.lastSuccessAt).toBeTruthy();
+      const again = adminOverview(server.db, server.config, Date.now() + 200000);
+      expect(again.jobs[0].incident?.since).toBe(late.jobs[0].incident?.since);
+      expect(again.alerts.filter(alert => alert.owner === 'مسؤول الخادم')).toHaveLength(1);
       expect(supportSummary(late)).not.toMatch(/userId|usr-|agent|sessions/);
       recordJob('النسخ الاحتياطي');
       const now = adminOverview(server.db, server.config);
+      expect(now.jobs[0].incident).toEqual({ since: late.jobs[0].incident?.since, resolvedAt: now.jobs[0].lastSuccessAt });
       expect(now.alerts.some(alert => alert.owner === 'مسؤول الخادم')).toBe(false);
       expect(now.alerts.some(alert => alert.owner === 'مسؤول البث')).toBe(true);
     } finally {

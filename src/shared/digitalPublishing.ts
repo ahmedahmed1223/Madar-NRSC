@@ -12,8 +12,9 @@ export const DIGITAL_FIELDS = [
 
 export type DigitalCopyField = typeof DIGITAL_FIELDS[number]['key'];
 export type DigitalCopy = Record<DigitalCopyField, string>;
+type CopyOrigin = { at: string; terms: string[]; numbers?: string[] };
 export type DigitalPublishingPackage = DigitalCopy & {
-  origins?: Partial<Record<DigitalCopyField, { at: string; terms: string[] }>>;
+  origins?: Partial<Record<DigitalCopyField, CopyOrigin>>;
   approval?: { by: string; at: string };
   /** Transient request stripped by the server before writing. */
   requestApproval?: true;
@@ -57,8 +58,28 @@ export function digitalPackageError(value: unknown): string | null {
 }
 
 const sourceFields = ['title', 'shortTitle', 'summary', 'content', 'categoryId', 'sourceId', 'keywords', 'embargoUntil'] as const;
+const foldDigits = (text: string) => text.replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) & 15)).replace(/٫/g, '.');
+const tokens = (text: string) => foldDigits(text.replace(/<[^>]*>/g, ' ').toLowerCase()).match(/[\p{L}\p{M}]+|\p{N}+(?:\.\p{N}+)*/gu) || [];
 export function digitalTerms(text: string) {
-  return new Set(text.replace(/<[^>]*>/g, ' ').toLowerCase().match(/[\p{L}\p{M}]+|\p{N}+(?:[.٫]\p{N}+)*/gu) || []);
+  return new Set(tokens(text));
+}
+export function digitalSource(text: string) {
+  const words = tokens(text);
+  return { terms: new Set(words), numbers: words.filter(word => /^\d/.test(word)).slice(0, 256) };
+}
+export function copyChanges(origin: CopyOrigin | undefined, value: string, source: ReturnType<typeof digitalSource>) {
+  if (!origin) return [];
+  const copy = digitalTerms(value);
+  const changed = new Set(origin.terms.filter(term => copy.has(term) && !source.terms.has(term)));
+  const old = origin.numbers;
+  if (!old || old.length !== source.numbers.length) return [...changed];
+  const differences = old.map((term, i) => ({ term, next: source.numbers[i] })).filter(pair => pair.term !== pair.next);
+  if (differences.length === 1 && copy.has(differences[0].term) && origin.terms.includes(differences[0].term)) {
+    const { term, next } = differences[0];
+    changed.delete(term);
+    changed.add(term + ' ← ' + next);
+  }
+  return [...changed];
 }
 
 /** Only the server can stamp approval. Later changes to the copy or underlying news invalidate it. */
@@ -73,13 +94,18 @@ export function prepareDigitalPackage(
   const incoming = after.digitalPackage ?? previous;
   if (incoming === undefined) return {};
   const value: DigitalPublishingPackage = digitalCopyOf(incoming);
-  const terms = digitalTerms([after.title, after.shortTitle, after.summary, after.content].join(' '));
+  const source = digitalSource([after.title, after.shortTitle, after.summary, after.content].join(' '));
+  const legacy = previous && !previous.origins && before
+    ? digitalSource([before.title, before.shortTitle, before.summary, before.content].join(' ')) : undefined;
   for (const { key } of DIGITAL_FIELDS) {
     if (!value[key]) continue;
     const original = previous?.origins?.[key];
     const retain = !incoming.requestApproval && previous?.[key] === value[key] && original;
     value.origins ??= {};
-    value.origins[key] = retain || { at: after.updatedAt || actor.now, terms: [...digitalTerms(value[key])].filter(term => terms.has(term)) };
+    const previousCopy = legacy && !incoming.requestApproval && previous?.[key] === value[key];
+    const base = previousCopy ? legacy : source;
+    value.origins[key] = retain || { at: (previousCopy ? before?.updatedAt : after.updatedAt) || actor.now,
+      terms: [...digitalTerms(value[key])].filter(term => base.terms.has(term)), numbers: base.numbers };
   }
   const sourceChanged = !before || sourceFields.some(key => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
   if (incoming.requestApproval) {

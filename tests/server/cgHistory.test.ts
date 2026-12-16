@@ -71,12 +71,19 @@ it('lists sanitized graphics audit by station, actor and action without mistakin
     await client.post(path).set('X-Scope', 'all').send(observation).expect(403);
     await client.post(path.replace('gaza', 'beirut')).send(observation).expect(404);
     await client.post(path).send({ ...observation, review: 'PRIVATE-REVIEW' }).expect(400);
-    await client.post(path).send(observation).expect(200);
+    await client.post(path).send({ ...observation, evidenceId: pending.id }).expect(409);
+    const digest = 'a'.repeat(64);
+    recordAuditEntry(fixture.db, admin, 'CG_COMMAND', 'CG', 'gaza', 'SECURITY', 'لقطة', undefined, {
+      stationId: 'gaza', category: 'capture', action: 'read-file', entity: '/output/captures/file', outcome: 'accepted', captureDigest: digest,
+    });
+    const evidence = (await client.get(base + '/history?category=capture').expect(200)).body.items[0];
+    expect(evidence.captureDigest).toBe(digest);
+    await client.post(path).send({ ...observation, evidenceId: evidence.id }).expect(200);
     await client.post(path).send(observation).expect(409);
     const updated = (await client.get(base + '/history').expect(200)).body.items;
-    expect(updated).toHaveLength(4);
+    expect(updated).toHaveLength(5);
     expect(updated.find((item: { id: string }) => item.id === pending.id)).toMatchObject({
-      outcome: 'uncertain', canReview: false, reviewed: { ...observation, by: admin.fullName },
+      outcome: 'uncertain', canReview: false, reviewed: { ...observation, by: admin.fullName, evidence: { sha256: digest, id: evidence.id } },
     });
     expect(transport.mock.calls).toHaveLength(before);
   } finally {

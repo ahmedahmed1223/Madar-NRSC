@@ -495,10 +495,10 @@ export class DropboxClient {
   }
 
   /** Streams a file (or a byte range of it) from Dropbox. */
-  async download(path: string, range?: string): Promise<Response> {
+  async download(path: string, range?: string, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = { 'dropbox-api-arg': headerJson({ path }) };
     if (range) headers.range = range;
-    return this.storageRaw(`${this.hosts.content}/2/files/download`, { headers });
+    return this.storageRaw(`${this.hosts.content}/2/files/download`, { headers, signal });
   }
 
   async verifyTeamContentRead(path: string, signal: AbortSignal): Promise<void> {

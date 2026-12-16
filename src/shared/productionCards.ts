@@ -277,6 +277,19 @@ export interface ProductionCard {
 // ---------------------------------------------------------------------------
 
 export const isStepOpen = (step: CardStep) => step.status !== 'DONE' && step.status !== 'SKIPPED';
+
+export function openStepLoads(steps: CardStep[]) {
+  const loads = new Map<string, { count: number; minutes: number; unknown: number }>();
+  for (const step of steps) {
+    if (!isStepOpen(step) || !step.assigneeId) continue;
+    const load = loads.get(step.assigneeId) || { count: 0, minutes: 0, unknown: 0 };
+    load.count++;
+    if (step.estimateMinutes) load.minutes += Math.max(0, step.estimateMinutes - (step.spentMinutes || 0));
+    else load.unknown++;
+    loads.set(step.assigneeId, load);
+  }
+  return loads;
+}
 const required = (card: ProductionCard) => (card.steps || []).filter((s) => s.status !== 'SKIPPED');
 
 export const hasConfiguredWorkflow = (card: ProductionCard) => card.templateVersion != null || card.steps.some(step =>

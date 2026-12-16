@@ -122,7 +122,7 @@ export function WorkLogReportResults({ report, departments, templates, employees
         <button type="button" className={action} onClick={() => previewWorkspacePage('تقرير سجل العمل', printable.current)}>
           <Printer size={16} aria-hidden="true" />معاينة الطباعة
         </button>
-        <p className="basis-full text-xs leading-5 text-slate-600">يشمل Excel تفاصيل الإنجازات والحقول المخصصة، ويعرض CSV ملخص التحليل الحالي.</p>
+        <p className="basis-full text-xs leading-5 text-slate-600">يشمل Excel تفاصيل الإنجازات والحقول المخصصة، ويعرض CSV ملخص التحليل الحالي وتفاصيل المواد والحركات.</p>
       </div>
     </div>
     <section ref={printable} dir="rtl" aria-label="نتائج تقرير سجل العمل" className="grid min-w-0 gap-3 bg-white py-2">

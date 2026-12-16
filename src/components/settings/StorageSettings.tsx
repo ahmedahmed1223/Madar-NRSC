@@ -257,7 +257,7 @@ export function StorageSettings() {
   return (
     <section className="min-w-0 space-y-4" aria-label="إعدادات التخزين">
       <StorageWorkflowTabs active={tab} onChange={setTab} />
-      {status && tab === 'retention' && <StoragePurposeTable status={status} settings={storageOf(apiService.getSettings())} />}
+      {status && tab === 'retention' && <StoragePurposeTable status={status} settings={storageOf(apiService.getSettings())} readiness={backupReadiness} />}
       <StorageWorkflowPanel tab="destinations" active={tab}>
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
           <div className="max-w-prose">

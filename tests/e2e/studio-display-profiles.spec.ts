@@ -1,6 +1,34 @@
 import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('M051 two live shows require selection and reversing the sessions never retargets the studio', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    let reversed = false;
+    await page.route('**/api/v1/data', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const sample = data.collections.episodes.find((row: { id: string }) => row.id === 'ep-101');
+      const twin = { ...sample, id: 'studio-neighbour', d: { ...sample.d, id: 'studio-neighbour', title: 'عرض آخر', studioName: 'الاستديو الثاني' } };
+      data.collections.episodes.push(twin);
+      const live = [sample, twin].map(r => ({ id: r.id, v: 1, p: 0, d: { id: r.id, episodeId: r.id,
+        status: 'LIVE', currentSegmentId: r.d.rundown[0].id, segmentStartedAt: new Date().toISOString(), log: [] } }));
+      data.collections.onAir = reversed ? live.reverse() : live;
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto('/studio-screen');
+    const selected = page.getByRole('combobox', { name: 'الحلقة', exact: true });
+    await expect(selected.locator('option').filter({ hasText: '●' })).toHaveCount(2);
+    await expect(selected).toHaveValue('');
+    await selected.selectOption('ep-101');
+    await expect(page).toHaveURL(/studio-screen\/ep-101$/);
+    reversed = true;
+    await page.reload();
+    await expect(selected).toHaveValue('ep-101');
+    await expect(selected.locator('option').filter({ hasText: '●' })).toHaveCount(2);
+  } finally { await close(); }
+});
+
 test('one account keeps two independent named Studio displays across reloads without output writes', async ({ browser }) => {
   const { page: central, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   const secondary = await central.context().newPage();
@@ -32,11 +60,16 @@ test('one account keeps two independent named Studio displays across reloads wit
     await central.getByText(/قدرات شاشة العرض/).click();
     await central.getByRole('button', { name: 'تسجيل قدرات هذه الشاشة' }).click();
     await expect(central.getByText(/غير مفعّل، بانتظار اختبار الجهاز/)).toHaveCount(4);
+    await central.getByLabel('نتيجة اختبار NDI').selectOption('passed');
+    await central.getByLabel('نتيجة اختبار SRT').selectOption('failed');
+    await expect(central.getByText(/غير مفعّل، بانتظار اختبار الجهاز/)).toHaveCount(2);
     await chooser(central).press('ArrowDown');
     await expect(chooser(central)).toHaveValue('secondary');
     await expect(central.getByText(/دقة الشاشة/)).toHaveCount(0);
     await chooser(central).press('ArrowUp');
     await expect(central.getByText(/دقة الشاشة/)).toBeVisible();
+    await expect(central.getByLabel('نتيجة اختبار NDI')).toHaveValue('passed');
+    await expect(central.getByLabel('نتيجة اختبار SRT')).toHaveValue('failed');
     await chooser(secondary).selectOption('secondary');
     await mode(secondary, 'تشغيلي').check();
     await central.getByRole('button', { name: 'تكبير نص المذيع', exact: true }).press('Enter');

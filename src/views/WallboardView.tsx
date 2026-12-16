@@ -5,7 +5,7 @@ import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { apiService } from '../services/api';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { stationTimeZone } from '../shared/dates';
-import { isBreakingLive } from '../shared/newsWorkflow';
+import { wallboardCycle } from '../shared/newsWorkflow';
 import { formatClock, liveTiming } from '../shared/onair';
 import { secondsUntilStart } from '../shared/stationTime';
 import { isTaskClosed } from '../shared/taskWorkflow';
@@ -42,12 +42,7 @@ export function WallboardView() {
     return !show.deletedAt && !liveIds.has(show.id) && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(show.status) && remaining !== null && remaining >= 0
       ? [{ show, remaining }] : [];
   }).sort((a, b) => a.remaining - b.remaining).slice(0, 3);
-  const priority = { CRITICAL: 0, URGENT: 1, HIGH: 2, MEDIUM: 3, NORMAL: 3, LOW: 4 };
-  const activeBreaking = data.news.filter(item => isBreakingLive(item, now)).sort((a, b) =>
-    (priority[a.priority] ?? 3) - (priority[b.priority] ?? 3) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  const remaining = activeBreaking.slice(1);
-  const pageStart = (Math.floor(now / 10000) % Math.max(1, Math.ceil(remaining.length / 2))) * 2;
-  const breaking = [...activeBreaking.slice(0, 1), ...remaining.slice(pageStart, pageStart + 2)];
+  const { activeBreaking, breaking } = wallboardCycle(data.news, now);
   const lateTasks = data.tasks.filter(task => !isTaskClosed(task.status) && Date.parse(task.dueDate || '') < now);
   const lateCards = data.cards.filter(card => card.status === 'OPEN' && Date.parse(card.dueAt || card.airAt || '') < now);
   const liveReports = live.flatMap(session => {

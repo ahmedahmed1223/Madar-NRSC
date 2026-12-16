@@ -33,7 +33,9 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
       try {
         const savedAt = new Date();
         const originalDraft = recovery.current?.key === key ? recovery.current.original : undefined;
+        const created = draftKey.startsWith('nrcs_record_draft:') && !localStorage.getItem(draftKey);
         localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt, originalDraft }));
+        if (created) window.dispatchEvent(new Event('madar-record-draft'));
         if (report) {
           setDraftStorageFailed(false);
           setDraftSavedMinute(Math.floor(savedAt.getTime() / 60_000));
@@ -66,6 +68,7 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
         }
       }
       localStorage.removeItem(draftKey);
+      if (draftKey.startsWith('nrcs_record_draft:')) window.dispatchEvent(new Event('madar-record-draft'));
       recovery.current = undefined;
       return true;
     } catch {

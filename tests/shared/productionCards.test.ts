@@ -17,6 +17,7 @@ import {
   cardStates,
   isStepOwnLate,
   openStepsBefore,
+  openStepLoads,
   sendBackCard,
   sendBackTargets,
   stepAssigneeLabel,
@@ -31,6 +32,19 @@ import {
 import type { Station } from '../../src/shared/stations';
 
 const NOW = Date.parse('2026-11-19T12:00:00Z');
+it('distinguishes equal counts with 20 and 120 remaining minutes without changing assignments', () => {
+  const steps = [
+    { id: 'short', assigneeId: 'a', status: 'IN_PROGRESS', estimateMinutes: 30, spentMinutes: 10 },
+    { id: 'long', assigneeId: 'b', status: 'TODO', estimateMinutes: 120 },
+    { id: 'no-time', assigneeId: 'c', status: 'TODO' },
+    { id: 'done', assigneeId: 'a', status: 'DONE', estimateMinutes: 40 },
+  ] as CardStep[];
+  const before = structuredClone(steps);
+  expect(Object.fromEntries(openStepLoads(steps))).toEqual({
+    a: { count: 1, minutes: 20, unknown: 0 }, b: { count: 1, minutes: 120, unknown: 0 }, c: { count: 1, minutes: 0, unknown: 1 },
+  });
+  expect(steps).toEqual(before);
+});
 const stations: Station[] = [{ id: 'gaza', name: 'غزة' }, { id: 'beirut', name: 'بيروت' }, { id: 'istanbul', name: 'إسطنبول' }];
 const ctx: CardContext = {
   stations,

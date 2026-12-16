@@ -9,6 +9,7 @@ import { deviceVersionStatus } from '../../src/shared/appUpdates';
 import { searchArchive } from '../../src/server/archiveSearch';
 import { MIGRATIONS } from '../../src/server/dbMigrations';
 import { POSTGRES_SCHEMA_VERSION } from '../../src/server/postgres/schema';
+import { checkBackupRead } from '../../src/server/storage';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); });
@@ -30,8 +31,11 @@ it('separates ten cloud metadata checks from database integrity and rehearses po
   db.writeRow('news', 'after-upgrade', { title: 'بعد' }, 0, null);
   db.deleteRow('news', 'deleted-after', null);
   const revision = db.currentRev();
-  const inspect = vi.fn(async (_db: unknown, item: { uploadId: string }) =>
-    item.uploadId === 'cloud-3' ? 'missing' as const : 'available' as const);
+  const inspect = vi.fn(async (_db: unknown, item: { uploadId: string; bytes: number }) =>
+    item.uploadId === 'cloud-3' ? 'missing' as const : checkBackupRead(item.bytes, async range => {
+      expect(range).toBe('bytes=0-' + (item.bytes - 1));
+      return new Response(new Uint8Array(item.bytes));
+    }));
   const result = await rehearseBackup(db, snapshot.fileName, path.join(server.dir, 'rehearsals'), inspect);
   expect(inspect).toHaveBeenCalledTimes(10);
   expect(result).toMatchObject({ compatible: true, mediaVerified: false,
@@ -41,6 +45,10 @@ it('separates ten cloud metadata checks from database integrity and rehearses po
   ]);
   expect(JSON.stringify(result)).not.toContain('/private-fixture/');
   expect(result.rollback?.affected).toContainEqual({ collection: 'news', count: 2, deleted: 1 });
+  expect(result.rollback?.records).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'after-upgrade', beforeRev: undefined, deleted: false }),
+    expect.objectContaining({ id: 'deleted-after', beforeRev: expect.any(Number), deleted: true }),
+  ]));
   expect(db.currentRev()).toBe(revision);
   const after = db.getRow('news', 'after-upgrade')!.d;
   await db.restoreBackup(snapshot.fileName, 2, result.sha256);
@@ -52,6 +60,14 @@ it('separates ten cloud metadata checks from database integrity and rehearses po
   db.deleteRow('news', 'deleted-after', null);
   expect(db.getRow('news', 'after-upgrade')?.d.title).toBe('بعد');
   expect(db.getRow('news', 'deleted-after')).toBeFalsy();
+});
+
+it('requires content and a valid bounded range even when metadata matches', async () => {
+  expect(await checkBackupRead(10, async () => new Response('short'))).toBe('mismatch');
+  expect(await checkBackupRead(100000, async () => new Response('ignored range'))).toBe('unverified');
+  expect(await checkBackupRead(100000, async () => new Response(new Uint8Array(65536), {
+    status: 206, headers: { 'content-range': 'bytes 0-65535/100000' },
+  }))).toBe('available');
 });
 
 it('rehearses an isolated copy without changing live data or revision', async () => {

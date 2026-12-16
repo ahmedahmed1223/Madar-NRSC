@@ -6,6 +6,7 @@ interface UrgentTimerState {
   hideAt?: number;
   capAt?: number;
   rejectPreview?: string;
+  delayedApply?: Promise<void>;
   manualReads: number;
   playbackReads: number;
   actions: { layer: number; action: string; seconds?: number; review?: string }[];
@@ -39,6 +40,7 @@ async function mockTimer(page: Page, state: UrgentTimerState) {
         return route.fulfill({ json: { plan: { ...plan, proposedHideAt: Date.now() + body.seconds * 1000, review: 'exit-' + body.seconds } } });
       }
       if (body.action === 'applyExit') {
+        await state.delayedApply;
         state.hideAt = Date.now() + (body.seconds === 180 ? 180_000 : 8_000);
         return route.fulfill({ json: { hideAt: state.hideAt } });
       }
@@ -102,6 +104,8 @@ test('replacement after one minute cannot inherit a three-minute deadline on the
     const bridge = state();
     await mockTimer(page, bridge);
     await page.clock.install();
+    let acknowledge!: () => void;
+    bridge.delayedApply = new Promise<void>(resolve => { acknowledge = resolve; });
     await page.goto('/breaking');
     const air = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
     await air.getByRole('button', { name: 'مؤقت خروج العاجل', exact: true }).click();
@@ -109,6 +113,9 @@ test('replacement after one minute cannot inherit a three-minute deadline on the
     await dialog.getByRole('spinbutton').fill('180');
     await dialog.getByRole('button', { name: 'مراجعة المؤقّت' }).click();
     await dialog.getByRole('button', { name: 'تأكيد المؤقّت' }).click();
+    await expect(dialog.getByText(/موعد الخروج قيد التحقق/)).toBeVisible();
+    await expect(air.getByRole('timer')).toHaveCount(0);
+    acknowledge();
     await expect(air.getByRole('timer')).toBeVisible();
     await page.clock.fastForward(60_000);
     bridge.item = { itemId: 'urgent-B', layer: 7, review: 'manual-B' };

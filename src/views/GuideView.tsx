@@ -1,5 +1,6 @@
 import { GUIDE_FIGURES } from '../content/userGuideFigures';
 import { APP_VERSION } from '../shared/releaseVersion';
+import { guideLabel } from '../shared/verificationLabels';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpenText, Download, Link2, Printer, Search, X } from 'lucide-react';
 import type { User } from '../types';
@@ -199,7 +200,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
               ? 'px-2 py-0.5 rounded-md bg-blue-600 text-white text-2xs font-bold'
               : 'px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-2xs font-bold'}>دورك</span>}
           </div>
-          <p className="text-xs text-slate-600">مدار <bdi>{APP_VERSION}</bdi> · نسخة الدليل <bdi>01e31898</bdi> · آخر تحديث للمحتوى <time dateTime="2026-12-15">15 ديسمبر 2026</time>
+          <p className="text-xs text-slate-600">مدار <bdi>{APP_VERSION}</bdi> · نسخة الدليل <bdi>01e31898</bdi> · نسخة الفصل <bdi>{guideLabel(c)}</bdi> · آخر تحديث للمحتوى <time dateTime="2026-12-15">15 ديسمبر 2026</time>
             {RbacService.canOpenScreen(currentUser, 'whats-new') && <button className="no-print mx-2 min-h-11 underline" type="button" onClick={() => navigateTo.emit('/whats-new')}>مراجعة المستجدات</button>}
           </p>
           <p className="text-base text-slate-700 leading-[1.9]">{c.intro}</p>

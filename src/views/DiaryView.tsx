@@ -310,15 +310,13 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ trashLink, currentUser, us
           canManage={canManage}
           onCreateNews={onCreateNews}
           onOpenNews={onOpenNews}
-          onBook={(b) => {
-            setEditing(null);
-            setBooking(b);
-          }}
+          onBook={setBooking}
         />
       )}
       {booking && (
         <BookingForm
           isOpen
+          confirmOnSave
           onClose={() => setBooking(null)}
           currentUser={currentUser}
           users={users}

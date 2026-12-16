@@ -100,7 +100,8 @@ import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { SourceFeedEditor } from '../components/settings/SourceFeedEditor';
 import { PronunciationSettings } from '../components/settings/PronunciationSettings';
 import { ModuleAccessSettings } from '../components/settings/ModuleAccessSettings';
-import { apiService } from '../services/api';
+import { apiService, type WireFeedStatus } from '../services/api';
+import { feedActivity } from '../shared/settingsImpact';
 import { AR, countLabel } from '../shared/arabicPlural';
 
 interface SettingsViewProps {
@@ -357,6 +358,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // A source opened from the wires screen (e.g. a failing feed): show it and open its feed editor.
   const onSources = section === 'sources';
+  const [feedChecks, setFeedChecks] = useState<Map<string, WireFeedStatus>>(new Map());
+  useEffect(() => {
+    if (!onSources) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const status = await apiService.getWireStatus();
+        if (!cancelled) setFeedChecks(new Map(status.feeds.map(feed => [feed.sourceId, feed])));
+      } catch { if (!cancelled) setFeedChecks(new Map()); }
+      finally { if (!cancelled) timer = setTimeout(read, 60000); }
+    };
+    void read();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [onSources]);
   useEffect(() => {
     if (!focusSourceId || !onSources) return;
     setFeedEditingId(focusSourceId);
@@ -1578,6 +1594,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {src.feedUrl && (
                     <span className={`block text-2xs font-bold ${src.feedEnabled ? 'text-emerald-700' : 'text-slate-500'}`}>
                       {monitoringLabel(src)}
+                      {src.feedEnabled && <FeedStatusLabel feed={feedChecks.get(src.id)} />}
                     </span>
                   )}
                 </div>
@@ -1908,3 +1925,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     </div>
   );
 };
+function FeedStatusLabel({ feed }: { feed?: WireFeedStatus }) {
+  if (!feed) return <span className="block text-slate-500">لا توجد قراءة متاحة</span>;
+  const state = feedActivity(feed);
+  const time = (at: string) => new Date(at).toLocaleString('ar');
+  return <span className={`block ${state === 'offline' ? 'text-rose-700' : state === 'silent' ? 'text-amber-800' : 'text-slate-600'}`}>
+    {state === 'offline' ? 'تعذّر الاتصال' : state === 'silent' ? 'متصل بلا جديد منذ يوم أو أكثر' : 'متصل'}
+    {' · آخر فحص ' + time(feed.checkedAt)}{feed.lastContentAt ? ' · آخر مادة ' + time(feed.lastContentAt) : ' · لم تصل مادة بعد'}
+  </span>;
+}

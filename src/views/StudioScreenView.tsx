@@ -14,7 +14,7 @@ import { appLocale } from '../shared/dateFormat';
 import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner } from '../components/onair/StudioTimers';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
-import { STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
+import { displayProtocols, STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
 import { useUiStyle } from '../hooks/useUiStyle';
 
 interface StudioScreenViewProps {
@@ -110,8 +110,21 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
     <button type="button" className="min-h-11 font-semibold text-blue-700" onClick={() => profile.update({ device: {
       width: window.screen.width, height: window.screen.height, fullscreen: document.fullscreenEnabled === true, at: Date.now(),
     } })}>تسجيل قدرات هذه الشاشة</button>
-    <ul className="mb-3 grid gap-2 sm:grid-cols-2">{['NDI', 'SRT', 'RTP', 'AirPlay'].map(protocol =>
-      <li key={protocol}><bdi>{protocol}</bdi> · غير مفعّل، بانتظار اختبار الجهاز</li>)}</ul>
+    <p>سجّل نتيجة تجربة ميدانية منفصلة لكل بروتوكول. هذا السجل محلي ولا يفتح اتصالًا أو يفعّل الإرسال.</p>
+    <ul className="mb-3 grid gap-2 sm:grid-cols-2">{displayProtocols.map(protocol => {
+      const check = capabilities?.results?.[protocol];
+      return <li key={protocol} className="rounded-lg border p-2">
+        <bdi>{protocol}</bdi> · {check ? (check.result === 'passed' ? 'اجتاز التجربة المحلية · غير مفعّل' : 'فشل الاختبار · غير مفعّل') : 'غير مفعّل، بانتظار اختبار الجهاز'}
+        {check && <time className="block">{new Date(check.at).toLocaleString(appLocale())}</time>}
+        {capabilities && <select aria-label={'نتيجة اختبار ' + protocol} className="min-h-11 block border rounded-lg" value={check?.result || ''} onChange={e => {
+          const result = e.target.value;
+          const results = { ...capabilities.results };
+          if (result === 'passed' || result === 'failed') results[protocol] = { result, at: Date.now() };
+          else delete results[protocol];
+          profile.update({ device: { ...capabilities, results } });
+        }}><option value="">لم يُختبر</option><option value="passed">اجتاز اختبار العرض</option><option value="failed">فشل اختبار العرض</option></select>}
+      </li>;
+    })}</ul>
   </details>;
 
   if (isClassic) {

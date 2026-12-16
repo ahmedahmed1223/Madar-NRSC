@@ -24,11 +24,13 @@ export type CgHistoryOutcome = 'accepted' | 'rejected' | 'uncertain';
 export const cgEvidenceSources = { main: 'الخرج الرئيسي', backup: 'الخرج الاحتياطي', recording: 'تسجيل البث' } as const;
 export const cgDecisions = { observed: 'رُصد أثر الأمر', absent: 'لم يُرصد أثر الأمر', unresolved: 'تعذّر الحسم' } as const;
 export interface CgObservation {
+  evidence?: { id: string; sha256: string; at: string };
   source: keyof typeof cgEvidenceSources;
   decision: keyof typeof cgDecisions;
 }
 
 export interface CgHistoryStamp {
+  captureDigest?: string;
   stationId: string;
   category: CgHistoryCategory;
   entity: string;

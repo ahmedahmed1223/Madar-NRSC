@@ -68,6 +68,16 @@ export interface UnifiedWorkInput {
   searchQuery?: string;
 }
 
+export function groupUnifiedWork(rows: readonly UnifiedWorkItem[], grouped: boolean) {
+  const groups = new Map<string, UnifiedWorkItem[]>();
+  for (const row of rows) {
+    const key = grouped && row.origin ? 'origin:' + row.origin.key : row.key;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  return [...groups.values()];
+}
+
 function normalizedPriority(priority?: NewsPriority): UnifiedWorkItem['priority'] {
   if (priority === 'CRITICAL') return 'URGENT';
   if (priority === 'URGENT' || priority === 'HIGH' || priority === 'LOW') return priority;
@@ -242,7 +252,7 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
   }
 
   const filtered = searchQuery.trim()
-    ? items.filter((item) => matchesQuery(searchQuery, item.id, item.title, item.subtitle, item.sourceLabel, item.statusLabel, item.assigneeName, item.searchTerms))
+    ? items.filter((item) => matchesQuery(searchQuery, item.id, item.title, item.origin?.title, item.subtitle, item.sourceLabel, item.statusLabel, item.assigneeName, item.searchTerms))
     : items;
 
   return filtered.sort(compareUnifiedFollowUp);

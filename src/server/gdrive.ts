@@ -318,10 +318,10 @@ export class DriveClient {
     });
   }
 
-  async download(id: string, range?: string): Promise<Response> {
+  async download(id: string, range?: string, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = {};
     if (range) headers.range = range;
-    return this.request(`${this.hosts.api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers });
+    return this.request(`${this.hosts.api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers, signal });
   }
 
   async get(id: string, signal = AbortSignal.timeout(10_000)): Promise<DriveEntry> {

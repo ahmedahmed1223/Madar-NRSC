@@ -7,6 +7,7 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { airDisplayDefault, type AirDisplayMode } from '../../shared/airDisplay';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
+import { AirScriptPanel } from '../onair/AirScriptPanel';
 
 export function AirDisplaySettings() {
   const [values, setValues] = useState(() => ({ onAirDisplayMode: airDisplayDefault(apiService.getSettings(), 'onAir'), studioDisplayMode: airDisplayDefault(apiService.getSettings(), 'studio'), allowOfflineScriptEdits: !!apiService.getSettings().allowOfflineScriptEdits }));
@@ -15,6 +16,7 @@ export function AirDisplaySettings() {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [width, setWidth] = useState(1920);
+  const [sample, setSample] = useState('نشرة المساء من استديو MADAR 2\nموعد اللقاء الساعة 20:30\nنعود بعد الفاصل');
   const [target, setTarget] = useState<'onAirDisplayMode' | 'studioDisplayMode'>('studioDisplayMode');
   const draft = useFormDraft(`air-display:${apiService.getCurrentUser().id}`, true, values, setValues);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
@@ -34,7 +36,11 @@ export function AirDisplaySettings() {
       if (airDisplayDefault(latest, 'onAir') !== baseline.onAirDisplayMode || airDisplayDefault(latest, 'studio') !== baseline.studioDisplayMode) { setError('تغيرت خيارات العرض لدى زميل آخر؛ أعد فتح الإعدادات لمراجعتها.'); return; }
       setSaving(true); setSaved(false); setError('');
       try {
-        apiService.saveSettings(values);
+        apiService.saveSettings({
+          ...(values.onAirDisplayMode !== baseline.onAirDisplayMode && { onAirDisplayMode: values.onAirDisplayMode }),
+          ...(values.studioDisplayMode !== baseline.studioDisplayMode && { studioDisplayMode: values.studioDisplayMode }),
+          ...(values.allowOfflineScriptEdits !== baseline.allowOfflineScriptEdits && { allowOfflineScriptEdits: values.allowOfflineScriptEdits }),
+        });
         const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
         if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم الحفظ');
         setBaseline(values); draft.clearDraft(); setSaved(true);
@@ -42,16 +48,22 @@ export function AirDisplaySettings() {
       finally { setSaving(false); }
     }} className="space-y-4">
       <fieldset disabled={saving} className="grid sm:grid-cols-2 gap-4">
-        {([{ key: 'onAirDisplayMode', label: 'عرض الكنترول الافتراضي' }, { key: 'studioDisplayMode', label: 'عرض الاستديو الافتراضي' }] as const).map(item => <label key={item.key} className="block text-sm">{item.label}<select aria-label={item.label} value={values[item.key]} onChange={e => { setValues(old => ({ ...old, [item.key]: e.target.value as AirDisplayMode })); setSaved(false); }} className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white"><option value="OPERATIONAL">تشغيلي</option><option value="TEXT">نص المذيع</option></select></label>)}
+        {([{ key: 'onAirDisplayMode', label: 'عرض الكنترول الافتراضي' }, { key: 'studioDisplayMode', label: 'عرض الاستديو الافتراضي' }] as const).map(item => <label key={item.key} className="block text-sm">{item.label}<select aria-label={item.label} value={values[item.key]} onChange={e => { setTarget(item.key); setValues(old => ({ ...old, [item.key]: e.target.value as AirDisplayMode })); setSaved(false); }} className="mt-1 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white"><option value="OPERATIONAL">تشغيلي</option><option value="TEXT">نص المذيع</option></select></label>)}
       </fieldset>
       <section className="space-y-2" aria-label="معاينة العرض">
         <div className="flex flex-wrap gap-3 items-center">
           <label>معاينة <select className="border p-2 rounded-lg" value={target} onChange={e => setTarget(e.target.value as typeof target)}><option value="studioDisplayMode">الاستديو</option><option value="onAirDisplayMode">الكنترول</option></select></label>
           <label>مقاس الشاشة <select className="border p-2 rounded-lg" dir="ltr" value={width} onChange={e => setWidth(Number(e.target.value))}><option value={1920}>1920 × 1080</option><option value={1280}>1280 × 720</option></select></label>
         </div>
-        <svg viewBox={`0 0 ${width} ${width * 9 / 16}`} className="w-full max-w-xl bg-slate-950 rounded-lg" role="img" aria-label="مثال نص المذيع">
-          {values[target] === 'OPERATIONAL' && <text x={width / 2} y={75} textAnchor="middle" fontSize={42} fill="#6ee7b7">على الهواء · 00:45</text>}
-          {['نشرة المساء من استديو MADAR 2', 'موعد اللقاء الساعة 20:30', 'نعود بعد الفاصل'].map((line, index) => <text key={line} x={width / 2} y={width * 9 / 32 + (index - 1) * 100} textAnchor="middle" fontSize={56} fill="white">{line}</text>)}
+        <label className="block text-sm">نص التجربة المحلي<textarea className="block w-full max-w-xl rounded-lg border p-2" value={sample} rows={3} maxLength={600} onChange={e => setSample(e.target.value)} /></label>
+        <svg viewBox={`0 0 ${width} ${width * 9 / 16}`} className="w-full max-w-3xl bg-slate-950 rounded-lg" aria-label="مثال نص المذيع">
+          <foreignObject x="0" y="0" width={width} height={width * 9 / 16}>
+            <div className="p-12 text-white" dir="rtl">
+              <p className="text-3xl text-emerald-300 mb-6">{target === 'studioDisplayMode' ? 'الاستديو' : 'الكنترول'} · معاينة محلية</p>
+              {values[target] === 'OPERATIONAL' && <p className="mb-8 text-4xl">الحالي · نشرة المساء 00:45 · التالي · الفاصل</p>}
+              <AirScriptPanel script={sample} live={false} segmentId="local-preview" />
+            </div>
+          </foreignObject>
         </svg>
         <p className="text-sm">تُعتمد التغييرات عند حفظ إعدادات العرض فقط. {values.studioDisplayMode !== baseline.studioDisplayMode && 'يتغير عرض الاستديو. '} {values.onAirDisplayMode !== baseline.onAirDisplayMode && 'يتغير عرض الكنترول.'}</p>
       </section>

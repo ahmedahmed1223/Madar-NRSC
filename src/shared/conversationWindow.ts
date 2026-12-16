@@ -1,5 +1,12 @@
 const historyCapacity = 8000;
 
+export function withPinnedCorrection(text: string, pinned: string, history: ReturnType<typeof recentConversation>, allowed: boolean) {
+  const correction = pinned.trim();
+  if (!allowed || !correction || text.includes(correction) ||
+      history.some(message => message.role === 'user' && message.content.includes(correction))) return text;
+  return text + '\n\nتصحيح مرجعي من المستخدم\n' + correction;
+}
+
 
 // Keep a visible, reviewable excerpt of an oversized last exchange rather than
 // silently dropping the whole conversation. Never split a surrogate pair.

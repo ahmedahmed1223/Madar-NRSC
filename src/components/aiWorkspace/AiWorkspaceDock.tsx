@@ -36,6 +36,8 @@ import { trapTab } from "../../shared/focus";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
+import { webOrigins } from '../../shared/verificationLabels';
+
 export type AiWorkspaceArea =
 	| "chat"
 	| "newsroom"
@@ -66,17 +68,7 @@ function Answer({ text, result, formatted }: { text: string; result?: WorkspaceW
 		.filter(item => item.end <= text.length && !/[\uDC00-\uDFFF]/.test(text.charAt(item.end)))
 		.sort((a, b) => a.end - b.end) : [];
 	let offset = 0;
-	const origins = new Map<string, { host: string; count: number }>();
-	for (const source of citations) {
-		const url = new URL(source.url);
-		url.hash = "";
-		for (const key of Array.from(url.searchParams.keys())) {
-			if (/^(utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
-		}
-		url.searchParams.sort();
-		const previous = origins.get(url.href);
-		origins.set(url.href, { host: url.hostname, count: (previous?.count ?? 0) + 1 });
-	}
+	const { origins, repeatedTitles } = webOrigins(citations);
 	const parts = citations.map(({ title, url, end }, index) => {
 		const excerpt = text.slice(offset, end);
 		offset = end;
@@ -95,6 +87,7 @@ function Answer({ text, result, formatted }: { text: string; result?: WorkspaceW
 			<ul>{Array.from(origins, ([url, source]) => <li key={url}>
 				<bdi dir="ltr">{source.host}</bdi> · {source.count} إحالات
 			</li>)}</ul>
+			{repeatedTitles > 0 && <p>عناوين متطابقة عبر روابط مختلفة ({repeatedTitles}). افحص أصل الخبر قبل اعتمادها كشهادات مستقلة.</p>}
 			<p>تاريخ النشر غير مؤكّد. راجع صفحة المصدر وتحقق من أصل الخبر، فقد تنقل مواقع متعددة البيان نفسه.</p>
 		</details>}
 		{!citations.length && <small className="block text-slate-700">

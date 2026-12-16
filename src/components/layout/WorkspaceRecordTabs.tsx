@@ -102,7 +102,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   }, [active, records.length, mobileOpen, layout.tabWidth, customizing, selectedIndex]);
   return <>
     <nav ref={nav} id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
-      className={(mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + (isClassic
+      className={'z-[25] sm:[@media(min-height:500px)]:sticky ' + (mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + (isClassic
         ? ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'
         : ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-200/90 bg-slate-50/95 px-3 py-0.5 sm:gap-3 sm:px-6')}
       onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>

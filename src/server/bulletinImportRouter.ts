@@ -143,7 +143,12 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
   }
   const receipt = 'bulletin_import:' + createHash('sha256').update(JSON.stringify([auth.user.id, idempotencyKey])).digest('hex');
   const previous = db.lockMeta(receipt, '');
-  if (previous) return JSON.parse(previous);
+  const selection = payload.reimport && createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  if (previous) {
+    const saved = JSON.parse(previous);
+    if (saved.selection !== selection) throw new BusinessWriteError(409, 'تغيّرت الفروق أو الصفوف المحددة بعد الحفظ. أعد المقارنة.');
+    return saved.result ?? saved;
+  }
   const now = new Date().toISOString();
   const update = payload.reimport;
   const plan = update && compareImport(db, auth, payload);
@@ -273,7 +278,7 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
     auth.user.id
   );
   const saved = { id, stories: existing.length + stories.length, tasks, completedTasks: taskMode === 'COMPLETED' ? tasks : 0 };
-  db.setMeta(receipt, JSON.stringify(saved));
+  db.setMeta(receipt, JSON.stringify(selection ? { selection, result: saved } : saved));
   return saved;
 }
 

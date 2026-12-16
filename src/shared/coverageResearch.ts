@@ -8,6 +8,7 @@ export type CoverageResearchSource = { kind: 'wire'; id: string; title: string; 
   | { kind: 'catalog'; name: string };
 
 export interface CoverageResearchArticle {
+  responsible?: string;
   id: string;
   title: string;
   eventDate?: CoverageNewsDate;

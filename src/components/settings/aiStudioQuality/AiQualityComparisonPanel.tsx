@@ -2,6 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../../../services/http';
 import { apiService } from '../../../services/api';
 import { checkEditorialStyleCompliance } from '../../../shared/editorialStyleCheck';
+import { claimContexts } from '../../aiWorkspace/ClaimReview';
+
+export function reviewChangedClaims(source: string, result: string) {
+  const keys = (text: string) => claimContexts(text).map(c => c.context).sort();
+  return JSON.stringify(keys(source)) !== JSON.stringify(keys(result));
+}
 
 interface ApprovedExemplar {
   id: string;
@@ -85,6 +91,7 @@ export function AiQualityComparisonPanel({
   const [verdict, setVerdict] = useState('');
   const [issue, setIssue] = useState('');
   const [log, setLog] = useState<string[]>([]);
+  const [review, setReview] = useState({a:'', b:'', changed:false});
 
   const stylebook = useMemo(() => {
     try { return apiService.getSettings()?.editorialPublishing?.stylebook; }
@@ -153,7 +160,12 @@ export function AiQualityComparisonPanel({
           consentConfirmed: true,
         },
       });
-      setSwapped(crypto.getRandomValues(new Uint8Array(1))[0] < 128);
+      const swap = crypto.getRandomValues(new Uint8Array(1))[0] < 128;
+      const paths = [data.left, data.right].map((side,i) =>
+        [side.provider, side.model, (i ? rightPrompt : leftPrompt) || 'افتراضي'].join(' / '));
+      setReview({a: paths[Number(swap)], b: paths[Number(!swap)],
+        changed:[data.left, data.right].some(side => reviewChangedClaims(selectedExemplar.material, extractReadableText(side.result)))});
+      setSwapped(swap);
       setBlind(true);
       setComparison(data);
     } catch (failure) {
@@ -309,6 +321,7 @@ export function AiQualityComparisonPanel({
               );
             })}
             {blind && <div className="flex flex-wrap gap-2 lg:col-span-2">
+              {review.changed && <p className="w-full" role="status">تغيّرت أرقام أو سياقاتها. يلزم تدقيق بشري قبل استخدام النص.</p>}
               <select aria-label="تقييم المقارنة العمياء" className={input} value={verdict} onChange={e => setVerdict(e.target.value)}>
                 <option value="">اختر النتيجة قبل كشف النموذجين</option>
                 {['أ', 'ب', 'تعادل', 'رفض الاثنين'].map(v => <option key={v}>{v}</option>)}
@@ -318,14 +331,17 @@ export function AiQualityComparisonPanel({
                 {['سليم', 'الأسلوب', 'الأرقام', 'المصدر', 'تغيير المعنى'].map(v => <option key={v}>{v}</option>)}
               </select>
               <button type="button" className={primary} disabled={!issue || !verdict} onClick={() => {
-                setLog(old => [comparison.exemplarId + ' · أ ' + (swapped ? 'الثاني' : 'الأول') + ' · الاختيار ' + verdict + ' · ' + issue +
-                  (issue !== 'سليم' ? ' · يلزم تدقيق بشري' : ''), ...old]);
+                const line = [new Date().toISOString(), comparison.exemplarId, comparison.mode, 'أ ' + review.a, 'ب ' + review.b,
+                  'الاختيار ' + verdict, issue, issue !== 'سليم' || review.changed || verdict === 'رفض الاثنين' ? 'يلزم تدقيق بشري' : 'تقييم فقط'].join(' · ');
+                setLog(old => [line, ...old]);
                 setBlind(false);
               }}>تسجيل التقييم وكشف النموذجين</button>
             </div>}
           </div>
         )}
-        {log.length > 0 && <details><summary>تقييمات هذه الجلسة فقط ({log.length})</summary><ol>{log.map((line, i) => <li key={i}>{line}</li>)}</ol></details>}
+        {log.length > 0 && <details><summary>تقييمات هذه الجلسة فقط ({log.length})</summary>
+          <a download="madar-quality.txt" className="underline" href={'data:text/plain;charset=utf-8,' + encodeURIComponent(log.join('\n'))}>تنزيل التقييمات دون نصوص المواد</a>
+          <ol>{log.map((line, i) => <li key={i}>{line}</li>)}</ol></details>}
       </section>
     </div>
   );

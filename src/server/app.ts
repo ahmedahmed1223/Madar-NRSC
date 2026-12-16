@@ -42,6 +42,7 @@ import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
+import { academyHandoffRouter } from './academyHandoff';
 import { dataReadRouter, TASK_LAUNCHER_BUDGET_MS, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
 import { stationsOf } from '../shared/stations';
 import { assistantArchiveSourceRouter } from './assistantArchiveSourceRouter';
@@ -146,6 +147,7 @@ import { lastVerifiedExternalBackup } from './backupDelivery';
 import { stationUsage } from './stationRemoval';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
 import { readDepartmentWork } from './departmentWork';
+import { settingsWorkImpact } from './settingsWorkImpact';
 import { canOpenScreen } from '../shared/screens';
 import { findUserRole } from '../shared/rbac';
 import { createAppUpdates } from './appUpdates';
@@ -716,6 +718,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   });
 
   app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/academy/handoff', requireAuth, academyHandoffRouter());
   // The injected driver may publish only inside a disposable SQLite test app.
   // No real PostgreSQL driver or deployment option can enable this branch.
   const testReader = config.isTest && !config.isProduction && db.engine === 'sqlite' ? options?.taskLauncherTestReader : undefined;
@@ -836,6 +839,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.post('/api/v1/air-offline/apply-draft', requireAuth, async (req, res) => {
     const result = await sync.runBusiness(req.auth!, { kind: 'offlineDraft', input: { body: req.body } }, req.ip);
     res.json({ success: true, result });
+  });
+
+  app.get('/api/v1/settings/work-impact', requireAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.auth!.can('system.settings')) throw new HttpError(403, 'لا تملك صلاحية مراجعة أثر الإعدادات.');
+    res.json(settingsWorkImpact(db, req.auth!));
   });
 
   app.get('/api/v1/work/department', requireAuth, (req, res) => {

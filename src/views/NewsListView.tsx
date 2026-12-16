@@ -245,8 +245,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   // Filter logic
   const sourceList = newsList || [];
   const [deskFilter, setDeskFilter] = useState<DeskFilter | null>(null);
-  const [deskEditor, setDeskEditor] = useState('');
-  const [deadlineLimit, setDeadlineLimit] = useState(5);
+  const [deskEditor, setDeskEditor] = useState(savedContext.deskEditor ?? '');
+  const [deadlineLimit, setDeadlineLimit] = useState(savedContext.deadlineLimit ?? 5);
+  const [loadOpen, setLoadOpen] = useState(savedContext.loadOpen === true);
   const [deskNow, setDeskNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setDeskNow(Date.now()), 30_000);
@@ -290,7 +291,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     anchorRef.current = undefined;
   };
   const scheduledDeadlines = allDeadlines.filter(row => row.destination);
-  const editorLoad = desk.load.find(row => row.userId === deskEditor);
+  const editorLoad = (canReview || canManageBreaking) && initialTab !== 'BREAKING' ? desk.load.find(row => row.userId === deskEditor) : undefined;
   const filteredNews = sortList(filterNewsList({
     items: editorLoad ? sourceList.filter(n => editorLoad.ids.has(n.id)) : deskFilter ? sourceList.filter(n => desk.filters.get(deskFilter)?.has(n.id))
       : activeTab === 'UNDER_REVIEW' ? sourceList.filter(n => !fieldIntake(n)) : sourceList,
@@ -366,11 +367,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setSelectedIds([]);
     setPage(0);
     anchorRef.current = undefined;
-  }, [activeTab, deskFilter, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate]);
+  }, [activeTab, deskFilter, deskEditor, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate]);
 
   const contextRef = useRef<WorkContext>(savedContext);
   const leavingRef = useRef(false);
-  contextRef.current = { schemaVersion: 1, definition: listDefinition, page: currentPage, anchorId: anchorRef.current, anchorOffset: offsetRef.current };
+  contextRef.current = { schemaVersion: 1, definition: listDefinition, page: currentPage, anchorId: anchorRef.current, anchorOffset: offsetRef.current,
+    deskEditor, deadlineLimit, loadOpen };
   const changePage = (nextPage: number) => {
     restoredPosition.current = true;
     anchorRef.current = undefined;
@@ -410,7 +412,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   }, [currentPage, savedContext, newsList]);
   useEffect(() => {
     if (!leavingRef.current) saveContext(contextRef.current);
-  }, [activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate, sort.key, sort.dir, currentPage, saveContext]);
+  }, [activeTab, deskEditor, deadlineLimit, loadOpen, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate, sort.key, sort.dir, currentPage, saveContext]);
 
 
   // Narrowing filters beyond search and «أخباري فقط»; their count shows on the «الفلاتر» button.
@@ -606,7 +608,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             {deskLabels[key]} <span className="tabular-nums">{ids.size}</span>
           </button>)}
         </div>
-        {(canReview || canManageBreaking) && <details className="text-xs leading-6 text-slate-700">
+        {(canReview || canManageBreaking) && <details open={loadOpen} onToggle={event => setLoadOpen(event.currentTarget.open)} className="text-xs leading-6 text-slate-700">
           <summary className="cursor-pointer py-1 font-bold">أحمال المحررين ومواعيد البث</summary>
           <p>متوسط الاستلام للمواد المفتوحة {desk.averageSeconds === null ? 'غير متاح' : desk.averageSeconds + ' ثانية (' + desk.received + ' مواد)'} · يُعدّ الخبر متأخرًا عند تجاوز مهلة الاستلام أو موعد البث.</p>
           <ul className="flex flex-wrap gap-2">{desk.load.map(row => <li key={row.userId}>

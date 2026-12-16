@@ -708,7 +708,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
         </FormSaveBar>
       </form>}
     </div>
-    {archivePicker && draft && <ArchiveProjectMediaPicker onClose={() => setArchivePicker(false)} onSelect={clips => {
+    {archivePicker && draft && !readOnly && !conflict?.latest && <ArchiveProjectMediaPicker key={JSON.stringify([draft.id, draft.shared?.binding])} onClose={() => setArchivePicker(false)} onSelect={clips => {
       if (draft.clips.length + clips.length > MAX_MEDIA_PROJECT_CLIPS) throw new Error('تجاوز عدد المقتطفات الحد المسموح للمشروع.');
       if (draft.shared && clips.some(clip => clip.binding !== draft.shared!.binding)) throw new Error('تغيّر مصدر المشروع. أعد فتحه قبل إضافة المقاطع.');
       if (draft.shared && new Set([...draft.clips.map(item => item.mediaId), ...clips.map(clip => clip.id)]).size !== draft.clips.length + clips.length) throw new Error('يتكرر استخدام مادة في المشروع المشترك.');

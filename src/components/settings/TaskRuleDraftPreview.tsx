@@ -12,6 +12,7 @@ import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
 import { TaskAutomationPublicationPanel } from './TaskAutomationPublicationPanel';
 import { stationsOf } from '../../shared/stations';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
+import { taskRuleOverlaps, type RulePreview } from '../../shared/taskRuleOverlaps';
 
 type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
 type DraftSummary = { draftId: string; event: Rule['event']; revision: number; updatedAt: string };
@@ -233,24 +234,24 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     const control = new AbortController();
     previewController.current = control;
     setPending(true); setOverlaps([]); setError('');
-    const effects = new Map<string, string[]>();
+    const results: RulePreview[] = [];
     try {
       for (const draft of items) {
-        const reply = await apiFetch<{ mode: string; executionEnabled: boolean; scope: unknown; draftId: string; revision: number; taskId: string; result: TaskAutomationPreview }>(
+        const reply = await apiFetch<{ mode: string; executionEnabled: boolean; scope: unknown; draftId: string; revision: number; taskId: string; taskVersion: number; result: TaskAutomationPreview }>(
           endpoint + '/' + encodeURIComponent(draft.draftId) + '/preview',
           { method: 'POST', json: { taskId, revision: draft.revision }, signal: control.signal, headers: ruleDraftHeaders(scope) });
         if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
         requireRuleDraftScope(reply.scope, scope, scope);
         if (reply.mode !== 'preview' || reply.executionEnabled !== false || reply.taskId !== taskId || reply.revision !== draft.revision || reply.draftId !== draft.draftId)
           throw new Error('تغيّرت بيانات المعاينة. أعد المحاكاة.');
-        if (reply.result.status !== 'matched') continue;
-        for (const effect of reply.result.effects) {
-          const target = 'assigneeId' in effect ? effect.assigneeId : 'departmentId' in effect ? effect.departmentId : '';
-          const key = [draft.event, effect.kind, target].join(' · ');
-          effects.set(key, [...(effects.get(key) || []), draft.draftId]);
-        }
+        results.push({ ...draft, result: reply.result, taskVersion: reply.taskVersion });
       }
-      const duplicates = [...effects].filter(([, ids]) => ids.length > 1).map(([effect, ids]) => effect + ' — ' + ids.join('، '));
+      const duplicates = taskRuleOverlaps(results).map(row => {
+        const reason = row.kind === 'assignee_reminder' ? 'تذكير المكلّف نفسه' : row.kind === 'department_escalation'
+          ? 'تصعيد للقسم نفسه' : 'طلب موافقة للمهمة نفسها';
+        return 'المسودة ' + row.number + ' (' + row.draftId.slice(0, 8) + ') · ' + taskAutomationEventLabel(row.event) +
+          ' · ' + (row.branch === 'otherwise' ? 'الفرع البديل' : 'الفرع الأساسي') + ' · ' + reason + ' مع المسودات ' + row.others.join('، ');
+      });
       setOverlaps(duplicates.length ? duplicates : ['لا توجد آثار متكررة للمهمة في المسودات المفحوصة.']);
     } catch (failure) { if (!control.signal.aborted) handleError(failure); }
     finally {
