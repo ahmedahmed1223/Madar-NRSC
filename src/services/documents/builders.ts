@@ -17,6 +17,7 @@ import {
   bulletinTiming,
   clockOf,
   bulletinGraphicKindsOf,
+  graphicDisplayLines,
   mmss,
   plainText,
   readSeconds,
@@ -201,7 +202,7 @@ export function bulletinRundownDoc(b: Bulletin, stories: BulletinStory[], ctx: D
   const rows: TableRow[] = list.map((s) => {
     const r = t.rows.get(s.id);
     const st = storyTiming(s);
-    const notes = [s.directorNotes, ...(s.graphics || []).map((g) => `CG: ${g.lines.join(' / ')}`)].filter(Boolean).join('\n');
+    const notes = [s.directorNotes, ...(s.graphics || []).map((g) => `CG: ${graphicDisplayLines(g).join(' / ')}`)].filter(Boolean).join('\n');
     return {
       kind: s.floated ? 'muted' : undefined,
       cells: [
@@ -279,7 +280,7 @@ export function bulletinGraphicsDoc(b: Bulletin, stories: BulletinStory[], ctx: 
   const rows: TableRow[] = [];
   const labels = new Map(bulletinGraphicKindsOf(ctx.bulletinTypes).map(kind => [kind.id, kind.name]));
   airStories(stories).forEach((s, i) =>
-    (s.graphics || []).forEach((g) => rows.push({ cells: [String(i + 1), s.slug, labels.get(g.graphicKindId || g.kind) || labels.get(g.kind) || g.kind, g.lines.join('\n')] }))
+    (s.graphics || []).forEach((g) => rows.push({ cells: [String(i + 1), s.slug, labels.get(g.graphicKindId || g.kind) || labels.get(g.kind) || g.kind, graphicDisplayLines(g).join('\n')] }))
   );
   return {
     title: `قائمة الشارات — ${b.title}`,

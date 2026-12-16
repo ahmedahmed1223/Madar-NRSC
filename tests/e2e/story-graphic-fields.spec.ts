@@ -1,0 +1,71 @@
+import { expect, test } from '@playwright/test';
+import { signIn } from './helpers';
+
+test('station templates retain field order and story values with an external clip after editing the template', async ({browser})=>{
+  const { page, close } = await signIn(browser,'admin@akhbar.tv',{serviceWorkers:'block',viewport:{width:1366,height:768}});
+  page.setDefaultTimeout(9000);
+  try {
+    let fetched = false;
+    await page.route('https://media.example.org/**',route=>{fetched=true;return route.abort();});
+    await page.goto('/settings/bulletins');
+    const graphics=page.getByRole('region',{name:'الشارات والجرافيك',exact:true});
+    await graphics.getByRole('button',{name:'حقول شارة الأماكن',exact:true}).click();
+    const field=(index:number)=>graphics.getByLabel('اسم حقل الشارة '+index,{exact:true});
+    await field(1).fill('اسم الموقع');
+    await field(2).fill('المدينة');
+    await graphics.getByRole('button',{name:'رفع الحقل 2'}).click();
+    await expect(field(1)).toHaveValue('المدينة');
+    await graphics.getByRole('button',{name:'إضافة حقل للشارة'}).click();
+    await field(3).fill('المدينة');
+    await graphics.getByRole('button',{name:'حفظ قالب الشارة',exact:true}).click();
+    await expect(graphics.getByRole('alert')).toBeVisible();
+    await graphics.getByRole('button',{name:'إزالة الحقل 3'}).click();
+    await graphics.screenshot({path:test.info().outputPath('templates.png')});
+    await graphics.getByRole('button',{name:'حفظ قالب الشارة',exact:true}).click();
+    await expect(graphics.getByRole('status')).toContainText('حُفظ قالب الشارة');
+    await page.goto('/bulletins');
+    await page.getByRole('tab',{name:'نشرات اليوم'}).click();
+    await page.getByRole('button',{name:'نشرة جديدة',exact:true}).click();
+    const form=page.locator('#form-page-root');
+    await form.getByRole('radio',{name:/نشرة فارغة/}).click();
+    await form.getByLabel('عنوان النشرة',{exact:true}).fill('بروفة الشارات');
+    await form.getByRole('button',{name:'إنشاء وفتح الرانداون'}).click();
+    await page.getByRole('button',{name:'قصة جديدة',exact:true}).click();
+    await page.getByRole('menuitem',{name:/تقرير/}).first().click();
+    const editor=page.getByTestId('story-editor');
+    const slug=editor.locator('#story-slug');
+    await slug.fill('بروفة ميدانية');
+    const clip='https://media.example.org/field.mp4';
+    await editor.locator('#story-clip-url').fill(clip);
+    await editor.getByRole('button',{name:'شارة',exact:true}).click();
+    await editor.getByRole('combobox',{name:'نوع الشارة 1'}).selectOption({label:'الأماكن'});
+    const badge=editor.getByRole('group',{name:'الشارة 1',exact:true});
+    await badge.getByLabel('المدينة',{exact:true}).fill('غزة');
+    await badge.getByLabel('اسم الموقع',{exact:true}).fill('الساحة');
+    for(const width of [1366,820,390]){
+      await page.setViewportSize({width,height:844});
+      await expect(badge).toBeVisible();
+      expect(await badge.evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(1);
+      await editor.locator('#story-clip-url').evaluate(n=>n.scrollIntoView({block:'center'}));
+      await page.screenshot({path:test.info().outputPath('video-'+width+'.png')});
+      await badge.evaluate(n=>n.scrollIntoView({block:'center'}));
+      await badge.screenshot({path:test.info().outputPath('fields-'+width+'.png')});
+    }
+    await slug.press('Control+s');
+    await expect(editor).toBeHidden();
+    await page.goto('/settings/bulletins');
+    await graphics.getByRole('button',{name:'حقول شارة الأماكن'}).click();
+    await expect(field(1)).toHaveValue('المدينة');
+    await field(1).fill('المحافظة');
+    await graphics.getByRole('button',{name:'حفظ قالب الشارة'}).click();
+    await expect(graphics.getByRole('status')).toContainText('حُفظ قالب الشارة');
+    const data=(await(await page.request.get('/api/v1/data')).json()).collections;
+    const story=data.bulletinStories.find((r:{d:{slug:string}})=>r.d.slug==='بروفة ميدانية').d;
+    expect(story.clipUrl).toBe(clip);
+    expect(story.graphics[0]).toMatchObject({fields:['المدينة','اسم الموقع'],lines:['غزة','الساحة']});
+    await page.goto('/bulletins/'+story.bulletinId+'?story='+story.id);
+    await expect(editor.locator('#story-clip-url')).toHaveValue(clip);
+    await expect(badge.getByRole('textbox',{name:'المدينة',exact:true})).toHaveValue('غزة');
+    expect(fetched).toBe(false);
+  } finally {await close();}
+});

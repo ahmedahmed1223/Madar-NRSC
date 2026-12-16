@@ -1,4 +1,5 @@
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
+import { StoryClipLink } from '../components/bulletins/StoryClipLink';
 import { RowHighlightToggle, useRowHighlight } from '../components/common/RowHighlightToggle';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { useEditLock } from '../hooks/useNewsEditLock';
@@ -76,6 +77,8 @@ import {
   Bulletin,
   bulletinKindsOf,
   bulletinStoryChoices,
+  bulletinGraphicKindsOf,
+  graphicDisplayLines,
   bulletinStoryName,
   bulletinStoryPresentation,
   BulletinKind,
@@ -323,6 +326,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   }
   const filteredStep = approvalStepFilter && approvalCounts.has(approvalStepFilter) ? approvalStepFilter : null;
   const kindOptions = bulletinStoryChoices(settings).map(({ id, code, name }) => ({ value: id, label: code ? code + ' · ' + name : name }));
+  const graphicNames = new Map(bulletinGraphicKindsOf(settings).map(k => [k.id, k.name]));
   const filtersActive = Boolean(rowQuery.trim() || statusFilter !== 'ALL' || storyKind !== 'ALL' || filteredStep);
   const clearFilters = () => {
     setRowQuery('');
@@ -969,7 +973,16 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                       {isUnderEmbargo(news) && <span className="text-2xs font-bold text-rose-700">⚠ الخبر محظور حتى {embargoLabel(news!.embargoUntil)}</span>}
                       {lock && <span className="text-2xs font-bold text-amber-700">يحررها {lock.userName}{staffStation(lock.userId) && ` · ${staffStation(lock.userId)}`}</span>}
                       {s.clipMediaId && <Film className="w-3 h-3 text-blue-500" aria-label="لقطة" />}
-                      {(s.graphics || []).length > 0 && <span className="text-2xs font-semibold text-slate-600" title="شارات الجرافيك">CG×{s.graphics!.length}</span>}
+                      {!s.clipMediaId && t.clip && <StoryClipLink url={s.clipUrl} slug={s.slug} />}
+                      {!!s.graphics?.length && (
+                        <button type="button" aria-label={`شارات ${s.slug}`}
+                          title={s.graphics.map(g => [graphicNames.get(g.graphicKindId || g.kind) || g.kind, ...graphicDisplayLines(g)].join(' · ')).join('\n')}
+                          onClick={() => { setEditorFocus('GRAPHICS'); setEditing(s); }}
+                          className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-1 rounded-lg px-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:ring-2 lg:pointer-fine:min-h-9">
+                          <bdi dir="ltr">CG×{s.graphics.length}</bdi>
+                          <span className="max-w-44 truncate">{s.graphics.map(g => graphicNames.get(g.graphicKindId || g.kind) || g.kind).join('، ')}</span>
+                        </button>
+                      )}
                       {s.newsId && onOpenNews && (
                         <button type="button" onClick={() => onOpenNews(s.newsId!)} className="text-2xs font-semibold text-blue-700 hover:underline">
                             الخبر {apiService.getNewsCorrections().some(r => r.newsId === s.newsId) ? '· تصحيح مسجل' : ''}

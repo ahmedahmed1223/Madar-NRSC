@@ -1,4 +1,4 @@
-import { airStories, nextApprovalStep, plainText, scheduledBulletinId, storyTiming, storyTypeOf, type Bulletin, type BulletinFormat, type BulletinStory } from './bulletins';
+import { airStories, nextApprovalStep, plainText, scheduledBulletinId, storyTiming, storyTypeOf, validClipUrl, type Bulletin, type BulletinFormat, type BulletinStory } from './bulletins';
 import type { MediaFile, NewsItem } from '../types';
 import { mediaRightsIssue, plannedMediaAirAt, type MediaBroadcastSession } from './mediaEditorial';
 import { bulletinMediaReviewIssue } from './bulletinMediaReview';
@@ -23,8 +23,11 @@ export function evaluateBulletinReadiness(bulletin: Bulletin, stories: BulletinS
     const add = (code: string, message: string, severity: ReadinessIssue['severity'] = 'blocker') => issues.push({ storyId: s.id, code, message, severity, responsibleId: s.writerId || bulletin.editorId });
     if (type.read && !plainText(s.script || '').trim()) add('SCRIPT', 'نص القصة غير مكتمل');
     if (duration <= 0) add('DURATION', 'مدة القصة غير محددة');
-    if (type.clip && (!s.clipMediaId || !media.some(m => m.id === s.clipMediaId && !(m as MediaFile & { deletedAt?: string }).deletedAt && m.mediaType === 'VIDEO') || !(s.clipSeconds! > 0))) add('VIDEO', 'فيديو القصة أو مدته غير مكتمل');
     const clip = s.clipMediaId ? media.find(item => item.id === s.clipMediaId) : undefined;
+    const hasVideo = s.clipMediaId
+      ? !s.clipUrl && clip?.mediaType === 'VIDEO' && !(clip as MediaFile & { deletedAt?: string }).deletedAt
+      : validClipUrl(s.clipUrl);
+    if (type.clip && (!hasVideo || !(s.clipSeconds! > 0))) add('VIDEO', 'فيديو القصة أو مدته غير مكتمل');
     const reviewIssue = type.clip && bulletinMediaReviewIssue(s.mediaReview, s.clipMediaId, clip);
     if (reviewIssue) add('MEDIA_REVIEW', reviewIssue);
     const rightsIssue = mediaRightsIssue(clip, now, storyAirAt, session);

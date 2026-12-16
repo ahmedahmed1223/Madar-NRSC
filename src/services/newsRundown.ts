@@ -2,7 +2,7 @@ import { apiService } from './api';
 import { RbacService } from './rbacService';
 import { dataStore } from './dataStore';
 import { routeToPath } from './router';
-import { isApprover, plainText, readSeconds } from '../shared/bulletins';
+import { isApprover, plainText, readSeconds, validClipUrl } from '../shared/bulletins';
 import { totalVideoSeconds, videoLines, videosOf } from '../shared/newsVideos';
 import type { NewsItem, User } from '../types';
 
@@ -39,6 +39,7 @@ export function pullNewsIntoBulletin(n: NewsItem, bulletinId: string) {
     newsUpdatedAt: n.updatedAt,
     newsSourceSnapshot: anchorCopyFromNews(n),
     clipMediaId: video?.id,
+    clipUrl: !video && clips.length === 1 && clips[0].kind === 'link' && validClipUrl(clips[0].url) ? clips[0].url : undefined,
     clipSeconds: clipTotal || (video?.durationSeconds ? Math.round(video.durationSeconds) : undefined),
     directorNotes: notes,
     status: 'DRAFT',
