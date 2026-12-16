@@ -18,6 +18,11 @@ on:
       - 'tests/server/indexedTaskLauncher*.mjs'
       - 'tests/server/indexedTaskLauncher*.ts'
   workflow_dispatch:
+    inputs:
+      extended:
+        description: 'Additional 300-round stability trial (PR gates remain at 60)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +68,7 @@ jobs:
         env:
           MADAR_SEARCH_REHEARSAL: '1'
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
-          MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
+          MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && '300' || '60' }}
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
           MADAR_SEARCH_COMPARE_REVISIONS: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
