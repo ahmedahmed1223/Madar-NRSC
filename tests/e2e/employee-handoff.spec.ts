@@ -69,11 +69,15 @@ test('five programme switches retain two drafts, a pinned bulletin and its readi
     await expect(page.getByRole('heading', { name: records[1].title, exact: true })).toBeVisible();
     const scroll = page.locator('.app-scroll').filter({ has: page.locator('main') }).first();
     await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(80);
+    // Resolve the programme again after permission refresh. Focus may move
+    // the page, so establish the reading position after focus settles.
+    await expect(async () => {
+      await tab(0).focus({timeout: 1500});
+      await expect(tab(0)).toBeFocused({timeout: 1500});
+    }).toPass({timeout: 9000});
     await scroll.evaluate(node => { node.scrollTop = 75; });
     await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(75);
-    // Keyboard activation avoids automation centering an off-screen horizontal tab vertically.
-    await tab(0).evaluate(button => button.focus({ preventScroll: true }));
-    await page.keyboard.press('Enter');
+    await tab(0).press('Enter');
     await expect(tab(0)).toHaveAttribute('aria-current', 'page');
     await bar.getByRole('button', { name: 'تخصيص مساحة العمل' }).click();
     const layout = page.getByRole('dialog', { name: 'تخصيص مساحة العمل' });
