@@ -22,6 +22,8 @@ test('shows an available app update and dispatches only after explicit confirmat
     await check.click();
     const deploy = panel.getByRole('button', { name: 'طلب نشر الإصدار على الخادم' });
     await expect(panel.getByRole('status')).toContainText('v9.10.0');
+    await expect(panel.getByRole('status')).toContainText('واجهة هذا الجهاز أحدث من الخادم');
+    await expect(panel.getByRole('button', { name: 'تحميل واجهة الخادم' })).toBeDisabled();
     await expect(deploy).toBeDisabled();
     status.broadcastActive = false;
     await check.click();
@@ -48,6 +50,7 @@ test('reloads the browser after a newer build is deployed even when the release 
     const panel = page.getByRole('region', { name: 'تحديثات مدار' });
     await panel.getByRole('button', { name: 'فحص الإصدارات' }).click();
     await expect(panel).toContainText('تعذر الوصول إلى أحدث إصدار منشور');
+    await expect(panel).toContainText('واجهة هذا الجهاز أقدم من الخادم');
     await expect(panel.getByRole('button', { name: 'طلب نشر الإصدار على الخادم' })).toHaveCount(0);
     await Promise.all([
       page.waitForEvent('load'),

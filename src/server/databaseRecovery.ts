@@ -89,7 +89,8 @@ export async function withStableBackup<T>(db: NewsroomDatabase, fileName: string
   }
 }
 
-export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tempRoot: string): Promise<BackupRehearsal> {
+export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tempRoot: string,
+  inspectCloud?: typeof import('./storage').checkBackupCloudCopy): Promise<BackupRehearsal> {
   const result = await withStableBackup<BackupRehearsal>(db, fileName, tempRoot, async (source, sha256, directory, primary) => {
     const bundle = primary ? directory : db.backupFilePath(fileName) + '.bundle';
     // Older standalone snapshots have no associated media bundle.
@@ -102,9 +103,31 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
     const probe = new Database(source, { fileMustExist: true });
     const counts: Record<string, number> = {};
     let uploads: BackupSnapshotInventory['uploads'] | undefined;
+    let rollback: BackupRehearsal['rollback'];
+    const mediaScope: NonNullable<BackupRehearsal['mediaScope']> = {
+      bundle: !!exists, uploads: 0, externalOnly: 0, cloudReferences: 0, sample: [],
+    };
+    let references: { uploadId: string; target: 'dropbox' | 'gdrive'; path: string; bytes: number; total: number }[] = [];
+    let sameDatabase = false;
     try {
       if (probe.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Invalid snapshot');
       db.checkBackupSchema(probe);
+      const meta = probe.prepare('SELECT value FROM meta WHERE key = ?').pluck();
+      const identity = meta.get('db_id');
+      sameDatabase = !!identity && identity === db.getMeta('db_id');
+      const snapshotRevision = Number(meta.get('rev'));
+      const currentRevision = db.currentRev();
+      if (sameDatabase && Number.isSafeInteger(snapshotRevision) && snapshotRevision >= Number(db.getMeta('tombstone_floor') ?? 0) &&
+          snapshotRevision <= currentRevision) {
+        rollback = { snapshotRevision, currentRevision, affected: db.rollbackImpact(snapshotRevision, currentRevision) };
+      }
+      references = probe.prepare(`SELECT u.id AS uploadId, u.size_bytes AS bytes, c.target, c.remote_path AS path,
+        COUNT(*) OVER () AS total FROM uploads u JOIN upload_copies c ON u.id = c.upload_id
+        WHERE c.state = 'DONE' AND c.target IN ('dropbox','gdrive') AND c.remote_path <> ''
+        ORDER BY u.local_evicted DESC, u.id, c.target LIMIT 10`).all() as typeof references;
+      mediaScope.cloudReferences = references[0]?.total ?? 0;
+      mediaScope.uploads = Number(probe.prepare('SELECT (SELECT COUNT(*) FROM uploads) + (SELECT COUNT(*) FROM work_uploads)').pluck().get());
+      mediaScope.externalOnly = Number(probe.prepare("SELECT COUNT(*) FROM uploads WHERE local_evicted = 1 OR stored_name = ''").pluck().get());
       const rows = probe.prepare('SELECT collection, COUNT(*) AS count FROM entities WHERE deleted = 0 GROUP BY collection').all() as { collection: string; count: number }[];
       for (const row of rows) if (db.isKnownCollection(row.collection)) counts[row.collection] = row.count;
       if (exists) {
@@ -125,7 +148,17 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
       if (verified.valid === false) throw new Error(verified.reason);
       mediaVerified = verified.mediaVerified;
     }
-    return { fileName, sha256, checkedAt: new Date().toISOString(), version: BACKUP_REHEARSAL_VERSION, compatible: true, counts, mediaVerified };
+    if (references.length) {
+      const inspect = inspectCloud ?? (await import('./storage')).checkBackupCloudCopy;
+      const signal = AbortSignal.timeout(8_000);
+      const timeout = new Promise<'unverified'>(resolve => signal.addEventListener('abort', () => resolve('unverified'), { once: true }));
+      mediaScope.sample = await Promise.all(references.map(async reference => ({
+        uploadId: reference.uploadId, target: reference.target,
+        status: sameDatabase ? await Promise.race([inspect(db, reference, signal).catch(() => 'unverified' as const), timeout]) : 'unverified' as const,
+      })));
+    }
+    return { fileName, sha256, checkedAt: new Date().toISOString(), version: BACKUP_REHEARSAL_VERSION, compatible: true,
+      counts, mediaVerified, mediaScope, rollback };
   });
   // Evidence survives restart without writing to the newsroom database being rehearsed.
   await recordRehearsal(db.dataDir, result);

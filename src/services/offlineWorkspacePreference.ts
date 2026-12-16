@@ -1,6 +1,26 @@
 import type { OfflinePersonalTab } from '../components/tasks/OfflinePersonalPanel';
 
-export type OfflineWorkspaceReadiness = 'preparing' | 'ready' | 'manual' | 'unavailable';
+export type OfflineSnapshotReadiness = 'preparing' | 'unavailable' | `ready:${string}`;
+export type OfflineWorkspaceReadiness = OfflineSnapshotReadiness | 'manual';
+
+export function preparedModules(snapshot: { tasks: boolean; roster: boolean; media: boolean } | undefined, workLog: boolean, rosterCached: boolean) {
+  return [
+    { name: 'سجل العمل', ready: workLog },
+    { name: 'مهامي الشخصية', ready: !!snapshot?.tasks },
+    { name: 'ملاحظاتي', ready: !!snapshot },
+    { name: 'جدول دوامي', ready: !!snapshot?.roster && rosterCached },
+    { name: 'الرفع الميداني', ready: !!snapshot?.media },
+  ];
+}
+
+export function offlineReadinessLabel(value: OfflineWorkspaceReadiness) {
+  switch (value) {
+    case 'preparing': return 'جارٍ تجهيز بيانات العمل على الجهاز…';
+    case 'manual': return 'يُفتح العمل دون اتصال يدويًا';
+    case 'unavailable': return 'تعذّر تجهيز بيانات الجهاز تلقائيًا';
+    default: return 'بيانات العمل جاهزة على هذا الجهاز للأقسام التالية فقط · ' + value.slice('ready:'.length);
+  }
+}
 
 export const offlineWorkspacePreferenceKey = 'madar:offline-workspace:disable-automatic';
 

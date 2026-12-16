@@ -4,9 +4,11 @@ import { PersonalNotesView } from '../../views/PersonalNotesView';
 import { OfflineMyRosterView } from '../../views/MyRosterView';
 import { OfflineMediaQueuePanel } from '../media/OfflineMediaQueuePanel';
 import { PinnedNotesDock } from '../notes/PinnedNotesDock';
-import { checkNoteDraftVersion, type PersonalNotesModel, type PersonalNoteDraft } from '../notes/personalNotesModel';
+import { readNoteDrafts, updateNoteDraft, type PersonalNotesModel, type NoteDraftStore } from '../notes/personalNotesModel';
 import type { FieldUploadContext } from '../../services/fieldUploadStore';
-import { refreshSavedMyRoster } from '../../services/personalRosterCache';
+import { readSavedMyRoster, refreshSavedMyRoster } from '../../services/personalRosterCache';
+import { stationWall } from '../../shared/stationTime';
+import { preparedModules, type OfflineSnapshotReadiness } from '../../services/offlineWorkspacePreference';
 import { changeOfflineWorkspaceData, loadOfflineWorkspaceData, type OfflineWorkLogVault } from '../../services/offlineWorkLog';
 import {
   offlineConflictContents, personalWorkspaceRows, readOfflinePersonalWorkspace, resolveOfflinePersonal,
@@ -38,7 +40,7 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
   vault: OfflineWorkLogVault; tab: OfflinePersonalTab; canSync: boolean; isOnline: boolean; visible: boolean;
   onPending: (count: number) => void;
   onOpenNotes: () => void;
-  onReadiness: (value: 'preparing' | 'ready' | 'unavailable') => void;
+  onReadiness: (value: OfflineSnapshotReadiness) => void;
 }) {
   const [state, setState] = useState<OfflinePersonalWorkspace>();
   const [error, setError] = useState('');
@@ -65,7 +67,19 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
   }, [isOnline]);
 
   useEffect(() => { onPending(pending.length); }, [onPending, pending.length]);
-  const readiness = state?.snapshot ? 'ready' : error ? 'unavailable' : 'preparing';
+  const [rosterCached, setRosterCached] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const today = stationWall(Date.now(), vault.profile.timeZone).date;
+    void readSavedMyRoster(vault, { from: today, to: today }).then(result => {
+      if (active) setRosterCached(!result.missing.length);
+    }).catch(() => { if (active) setRosterCached(false); });
+    return () => { active = false; };
+  }, [vault, rosterRevision]);
+  const modules = preparedModules(state?.snapshot, !!vault.profile.configuration?.templates.length, rosterCached);
+  const readiness: OfflineSnapshotReadiness = state?.snapshot
+    ? `ready:${modules.filter(item => item.ready).map(item => item.name).join('، ')}`
+    : error ? 'unavailable' : 'preparing';
   useEffect(() => { onReadiness(readiness); }, [onReadiness, readiness]);
   useEffect(() => {
     let active = true;
@@ -98,7 +112,7 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
           lastRosterRefresh.current = Date.now();
           void refreshSavedMyRoster(vault, AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]))
             .then(() => { if (!controller.signal.aborted) refreshRoster(value => value + 1); })
-            .catch(() => { lastRosterRefresh.current = 0; });
+            .catch(() => { lastRosterRefresh.current = 0; if (!controller.signal.aborted) refreshRoster(value => value + 1); });
         }
       } catch (error) {
         if (!controller.signal.aborted) setError(error instanceof TypeError || error instanceof DOMException
@@ -128,12 +142,20 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
     notes: personalWorkspaceRows(state, 'personalNotes'),
     save: async input => { setState(await writeOfflinePersonal(vault, state, { collection: 'personalNotes', id: input.id, input })); return localResult; },
     remove: async id => { setState(await writeOfflinePersonal(vault, state, { collection: 'personalNotes', id })); return localResult; },
-    loadDraft: async () => (await loadOfflineWorkspaceData<PersonalNoteDraft | null>(vault, 'note-draft')) ?? null,
-    storeDraft: async (draft, expected) => {
-      await changeOfflineWorkspaceData<PersonalNoteDraft | null>(vault, 'note-draft', current => {
-        checkNoteDraftVersion(current ?? null, expected);
-        return draft;
-      });
+    loadDrafts: async () => {
+      const value = await loadOfflineWorkspaceData<NoteDraftStore>(vault, 'note-draft');
+      if (!value || Array.isArray(value)) return readNoteDrafts(value);
+      return readNoteDrafts(await changeOfflineWorkspaceData<NoteDraftStore>(vault, 'note-draft',
+        current => current ? readNoteDrafts(current) : null));
+    },
+    storeDraft: async (id, draft, expected) => {
+      await changeOfflineWorkspaceData<NoteDraftStore>(vault, 'note-draft', current => updateNoteDraft(current, id, draft, expected));
+    },
+    syncStatus: id => {
+      const operation = state.pending['personalNotes:' + id];
+      if (operation) return operation.refusal ? 'تحتاج مراجعة في المزامنة' : 'بانتظار المزامنة';
+      const receipt = state.receipts?.find(row => row.collection === 'personalNotes' && row.id === id);
+      return receipt ? 'آخر تأكيد إرسال ' + new Date(receipt.at).toLocaleString('ar') : 'آخر نسخة من الخادم';
     },
   };
   const withDock = (content?: ReactNode) => <>{content}{state.snapshot && <PinnedNotesDock key="offline-dock"
@@ -160,6 +182,20 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
       <button type="button" className={action} disabled={!canSync || !isOnline || syncing} onClick={() => { retryNoteRefresh.current = true; requestRefresh(value => value + 1); }}>المزامنة الآن</button>
     </div>
     {notices}
+    <ul aria-label="جاهزية الأقسام دون اتصال" className="flex flex-wrap gap-2 text-xs">
+      {modules.map(item => <li key={item.name} className="rounded-md border px-2 py-1">
+        {item.name} · {item.ready ? 'جاهز' : 'غير مجهّز'}
+      </li>)}
+    </ul>
+    {!!state.receipts?.length && <details>
+      <summary className="cursor-pointer text-sm font-semibold">إيصالات الإرسال المؤكدة ({state.receipts.length})</summary>
+      <ol className="max-h-56 overflow-auto text-xs">
+        {state.receipts.map((receipt, index) => <li className="py-1" key={index}>
+          {receipt.collection === 'personalNotes' ? 'ملاحظة' : 'مهمة'} · {receipt.action === 'delete' ? 'حذف' : 'حفظ'} ·
+          {' '}{receipt.id} · النسخة {receipt.revision} · {new Date(receipt.at).toLocaleString('ar')}
+        </li>)}
+      </ol>
+    </details>}
     <p className="text-sm">{state.updatedAt
       ? <>آخر تحديث <time dateTime={new Date(state.updatedAt).toISOString()}>{new Date(state.updatedAt).toLocaleString('ar')}</time></>
       : 'لم تُجهّز بيانات العمل الشخصية على هذا الجهاز بعد.'}</p>

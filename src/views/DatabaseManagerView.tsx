@@ -4,6 +4,7 @@ import { DatabaseErrorsPanel } from '../components/database/DatabaseErrorsPanel'
 import { DatabaseEnginePanel } from '../components/database/DatabaseEnginePanel';
 import { DatabaseOperationConfirmation, type DatabaseOperation } from '../components/database/DatabaseOperationConfirmation';
 import type { BackupStatus, BackupRehearsal } from '../shared/databaseDiagnostics';
+import { BackupScopeReview } from '../components/database/BackupScopeReview';
 import { BackupReadinessEvidence } from '../components/settings/BackupReadinessSummary';
 import {
   Database,
@@ -213,7 +214,9 @@ export const DatabaseManagerView: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-12 font-sans" dir="rtl">
-      {operation && <DatabaseOperationConfirmation action={operation.action} fileName={operation.fileName} totpRequired={stats?.confirmationTotpRequired === true} onClose={endOperation} onComplete={updated => {
+      {operation && <DatabaseOperationConfirmation action={operation.action} fileName={operation.fileName}
+        rehearsal={rehearsal?.fileName === operation.fileName ? rehearsal : null}
+        totpRequired={stats?.confirmationTotpRequired === true} onClose={endOperation} onComplete={updated => {
         if (operation.action === 'download' || operation.action === 'export') {
           setFeedbackMessage(operation.action === 'download' ? `بدأ تنزيل ${operation.fileName}؛ سُجّل في سجل التدقيق.` : 'بدأ تنزيل ملف قاعدة البيانات؛ سُجّل في سجل التدقيق.');
           endOperation();
@@ -600,6 +603,7 @@ export const DatabaseManagerView: React.FC = () => {
             <h3 className="font-bold">نتيجة تجربة الاستعادة</h3>
             <p className="text-emerald-800">لم تتغير قاعدة البيانات الحالية</p>
             <p>قاعدة البيانات سليمة ومتوافقة مع الإصدار {rehearsal.version}.</p>
+            <BackupScopeReview rehearsal={rehearsal} />
             <p>{rehearsal.mediaVerified
               ? 'تمت مطابقة بصمات جميع ملفات الوسائط المشمولة في هذه النسخة.'
               : 'نتيجة قاعدة البيانات متاحة. لم تشمل التجربة التحقق من جميع ملفات الوسائط.'}</p>

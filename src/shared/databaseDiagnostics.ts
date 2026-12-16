@@ -25,6 +25,14 @@ export interface BackupVerification { valid: true; fileName: string; checkedAt: 
 export interface BackupRehearsal {
   fileName: string; sha256: string; checkedAt: string; version: string;
   compatible: true; counts: Record<string, number>; mediaVerified: boolean;
+  mediaScope?: {
+    bundle: boolean; uploads: number; externalOnly: number; cloudReferences: number;
+    sample: { uploadId: string; target: 'dropbox' | 'gdrive'; status: 'available' | 'missing' | 'mismatch' | 'unverified' }[];
+  };
+  rollback?: {
+    snapshotRevision: number; currentRevision: number;
+    affected: { collection: string; count: number; deleted: number }[];
+  };
 }
 export interface DatabaseDiagnosticReport {
   journalHealth: 'ok' | 'degraded' | 'memory';

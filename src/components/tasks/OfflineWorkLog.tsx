@@ -17,7 +17,7 @@ import { OfflinePersonalPanel, type OfflinePersonalTab } from './OfflinePersonal
 import { FilterTabs } from '../common/FilterTabs';
 import { syncOfflinePersonalWorkspace } from '../../services/offlinePersonalWorkspace';
 import { FormPageScope } from '../common/FormPage';
-import type { OfflineWorkspaceReadiness } from '../../services/offlineWorkspacePreference';
+import type { OfflineSnapshotReadiness, OfflineWorkspaceReadiness } from '../../services/offlineWorkspacePreference';
 
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const primary = 'min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
@@ -41,8 +41,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   const canVerify = canVerifyOnline && isOnline && Boolean(currentUserId);
   const automaticOnline = automatic && canVerify;
   const automaticOffline = automatic && visible && !canVerify;
-  const [preparation, setPreparation] = useState<Exclude<OfflineWorkspaceReadiness, 'ready'>>('preparing');
-  const [snapshotReadiness, setSnapshotReadiness] = useState<'preparing' | 'ready' | 'unavailable'>('preparing');
+  const [preparation, setPreparation] = useState<'preparing' | 'manual' | 'unavailable'>('preparing');
+  const [snapshotReadiness, setSnapshotReadiness] = useState<OfflineSnapshotReadiness>('preparing');
   const readiness = !automatic ? 'manual' : vault ? snapshotReadiness : preparation;
   const preparing = readiness === 'preparing' && (automaticOnline || automaticOffline);
   const canOpen = prepared ? prepared.canOpenOffline || canVerify : canVerify;
@@ -423,7 +423,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
         {needsSync && !canVerify && <p className="text-sm text-slate-600">{isOnline ? 'سجّل الدخول إلى حسابك لتأكيد الحفظ على الخادم.' : 'تُرسل الإنجازات الجاهزة عند عودة الاتصال.'}</p>}
         {items.length > 0 ? queueRows : <p className="text-sm text-slate-600">لا توجد إنجازات محلية تنتظر الإرسال أو المراجعة.</p>}
       </section>}
-      {vault && <FormPageScope rootId={offlineFormRoot}><OfflinePersonalPanel
+      {vault && <FormPageScope rootId={offlineFormRoot}><OfflinePersonalPanel key={JSON.stringify([vault.profile.userId, vault.profile.dbId])}
         vault={vault} tab={tab} visible={visible} canSync={canVerify} isOnline={isOnline} onPending={setPendingPersonal}
         onReadiness={setSnapshotReadiness}
         onOpenNotes={() => void leave(() => { setDraft(undefined); setTab('notes'); })} /></FormPageScope>}

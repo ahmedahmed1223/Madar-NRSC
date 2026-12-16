@@ -82,7 +82,7 @@ import { applyColorPalette, applyOrganizationUiStyle } from './services/theme';
 import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
-import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
+import { offlineReadinessLabel, type OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import type { MediaProjectDraftSession } from './views/MediaProjectsView';
 import { AssistantEntryContext } from './components/aiWorkspace/AssistantEntry';
 const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceHost'));
@@ -100,12 +100,6 @@ interface AppProps {
   offlineReadiness: OfflineWorkspaceReadiness;
 }
 
-const offlineReadinessLabel: Record<OfflineWorkspaceReadiness, string> = {
-  preparing: 'جارٍ تجهيز بيانات العمل على الجهاز…',
-  ready: 'بيانات العمل جاهزة على هذا الجهاز',
-  manual: 'يُفتح العمل دون اتصال يدويًا',
-  unavailable: 'تعذّر تجهيز بيانات الجهاز تلقائيًا',
-};
 
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
   const { isClassic } = useUiStyle();
@@ -1467,7 +1461,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               isClassic ? (
                 <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
-                  <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>
+                  <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel(offlineReadiness)}</span>
                   <button type="button" onClick={() => onOpenOfflineWorkLog(
                     activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
                   )} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
@@ -1477,7 +1471,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-2.5 sm:justify-end">
                   <span role="status" className="min-w-0 flex-[1_1_8rem] text-2xs leading-snug text-slate-600 sm:flex-initial">
-                    {offlineReadinessLabel[offlineReadiness]}
+                    {offlineReadinessLabel(offlineReadiness)}
                   </span>
                   <button type="button" onClick={() => onOpenOfflineWorkLog(
                     activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',

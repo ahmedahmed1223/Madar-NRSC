@@ -10,6 +10,78 @@ const workspace = async (page: Page) => {
   return source.data ?? source;
 };
 
+test('only notes are marked ready when the prepared account has no other offline modules', async ({ browser }) => {
+  const { page } = await signIn(browser, 'journalist@akhbar.tv', {
+    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+    beforeNavigate: async page => {
+      await page.route(/\/api\/v1\/(data\/personal-workspace|work-log\?metadataOnly=1.*)$/, async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const value = json.data ?? json;
+        if (route.request().url().includes('work-log')) value.configuration = null;
+        else Object.assign(value, { tasks: false, media: false, roster: false });
+        await route.fulfill({ response, json });
+      });
+    },
+  });
+  try {
+    await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة' })).toHaveText('بيانات العمل جاهزة على هذا الجهاز للأقسام التالية فقط · ملاحظاتي');
+    await page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true }).click();
+    await page.getByRole('combobox', { name: 'أقسام العمل دون اتصال' }).selectOption('sync');
+    const modules = page.getByRole('list', { name: 'جاهزية الأقسام دون اتصال' });
+    await expect(modules.getByText('ملاحظاتي · جاهز')).toBeVisible();
+    await expect(modules.getByText(/غير مجهّز/)).toHaveCount(4);
+  } finally { await page.context().close(); }
+});
+
+test('three private drafts survive reopening offline and each reaches the second device once', async ({ browser }) => {
+  test.setTimeout(80_000);
+  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
+  const peer = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
+  const titles = [1, 2, 3].map(index => 'مسودة ' + index + ' ' + crypto.randomUUID().slice(0, 8));
+  const panel = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
+  const tabs = panel.getByRole('combobox', { name: 'أقسام العمل دون اتصال' });
+  const saved = async () => ((await workspace(peer.page)).collections.personalNotes as NoteRow[]).filter(r => titles.includes(r.d.title));
+  try {
+    await page.goto('/personal-notes');
+    await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة على هذا الجهاز' })).toContainText('ملاحظاتي');
+    await expect.poll(() => page.evaluate(async () => Boolean(
+      navigator.serviceWorker.controller && await caches.match('/active-app', { cacheName: 'madar-control-app' }),
+    ))).toBe(true);
+    await page.context().setOffline(true);
+    await page.reload();
+    await tabs.selectOption('notes');
+    for (const title of titles) {
+      await panel.getByRole('button', { name: 'ملاحظة جديدة', exact: true }).click();
+      await page.getByRole('textbox', { name: 'العنوان', exact: true }).fill(title);
+      await page.getByLabel('نص الملاحظة', { exact: true }).fill('تفاصيل ' + title);
+      await expect(page.getByText('المسودة محفوظة على هذا الجهاز.', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'إغلاق', exact: true }).last().click();
+    }
+    await page.reload();
+    await tabs.selectOption('notes');
+    await expect(panel.getByRole('button', { name: 'متابعة المسودة' })).toHaveCount(3);
+    for (const title of titles) {
+      await panel.getByText(title, { exact: true }).locator('..').getByRole('button', { name: 'متابعة المسودة' }).click();
+      await expect(page.getByLabel('نص الملاحظة', { exact: true })).toHaveValue('تفاصيل ' + title);
+      await page.getByRole('button', { name: 'حفظ الملاحظة', exact: true }).click();
+    }
+    await tabs.selectOption('sync');
+    expect(await saved()).toHaveLength(0);
+    await page.context().setOffline(false);
+    await expect.poll(async () => (await saved()).length, { timeout: 20_000 }).toBe(3);
+    await expect(panel.getByText('إيصالات الإرسال المؤكدة (3)')).toBeVisible();
+    await peer.page.goto('/personal-notes');
+    for (const title of titles) {
+      await expect(peer.page.getByRole('list', { name: 'قائمة الملاحظات' }).getByText(title, { exact: true })).toHaveCount(1);
+    }
+    expect((await saved()).map(row => row.v)).toEqual([1, 1, 1]);
+  } finally {
+    await page.context().close();
+    await peer.page.context().close();
+  }
+});
+
 test('a private note created after an offline PWA reopen appears exactly once in the normal notes view after a lost receipt', async ({ browser }) => {
   test.setTimeout(70_000);
   const author = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });

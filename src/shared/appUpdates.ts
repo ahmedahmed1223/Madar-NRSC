@@ -32,3 +32,9 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   const difference = next.findIndex((part, i) => part !== installed[i]);
   return difference !== -1 && next[difference] > installed[difference];
 }
+
+export function deviceVersionStatus(device: string, server: string) {
+  if (!stableVersion(device) || !stableVersion(server)) return 'unknown';
+  if (isNewerVersion(server, device)) return 'older';
+  return isNewerVersion(device, server) ? 'ahead' : 'matching';
+}

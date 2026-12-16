@@ -42,7 +42,8 @@ test('an immediate in-app route change flushes the pending news draft', async ({
 });
 
 test.describe('saved story with a conflicting device draft', () => {
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 390, 1280]) {
+    const selective = width === 1280;
     test(`compares the versions and restores only after confirmation at ${width}px`, async ({ browser }) => {
       const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv', {
         viewport: { width, height: 900 }, serviceWorkers: 'block',
@@ -78,6 +79,8 @@ test.describe('saved story with a conflicting device draft', () => {
         await expect(title).toBeEditable();
         await expect(title).toHaveValue('الخبر الأصلي');
         await title.fill(localTitle);
+        const shortTitle = page.locator('#news-short-title-input');
+        if (selective) await shortTitle.fill('تصحيح عنوان الشريط');
         await page.locator('#news-embargo').fill('2027-01-01T09:00');
         // Leave through the app so the editor flushes the local draft and releases its lease.
         await leaveEditors(page);
@@ -86,19 +89,28 @@ test.describe('saved story with a conflicting device draft', () => {
         const story = (await snapshot()).find(row => row.id === id)!;
         await saveServerVersion({
           ...story.d, title: canonicalTitle, updatedAt: '2026-02-01T00:00:00.000Z',
+          embargoUntil: selective ? '2028-01-02T10:15:00.000Z' : undefined,
         }, story.v);
         await page.goto(storyUrl);
         await expect(title).toBeEditable();
         await expect(title).toHaveValue(canonicalTitle);
         await expect(page.getByText(/تم تحديث الخبر على الخادم/)).toBeVisible();
         const compare = page.getByRole('button', { name: 'قارن النصين', exact: true });
-        const restore = page.getByRole('button', { name: 'استعادة المسودة الآن', exact: true });
+        const restore = page.getByRole('button', { name: 'استعادة الحقول المحددة', exact: true });
         await compare.focus();
         await compare.press('Enter');
         await expect(compare).toBeFocused();
         const comparison = page.locator('[aria-live="polite"]').filter({ hasText: 'النص المشطوب' });
-        await expect(comparison.locator('del')).toHaveText(canonicalTitle);
-        await expect(comparison.locator('ins')).toHaveText(localTitle);
+        await expect(comparison.locator('del').filter({ hasText: canonicalTitle })).toBeVisible();
+        await expect(comparison.locator('ins').filter({ hasText: localTitle })).toBeVisible();
+        await expect(restore).toBeDisabled();
+        const embargo = comparison.getByRole('checkbox', { name: 'موعد حظر النشر' });
+        await expect(embargo).not.toBeChecked();
+        if (selective) await comparison.getByRole('checkbox', { name: 'عنوان الشريط' }).check();
+        else {
+          await comparison.getByRole('checkbox', { name: 'العنوان', exact: true }).check();
+          await embargo.check();
+        }
         await expect(title).toHaveValue(canonicalTitle);
 
         await restore.click();
@@ -111,6 +123,25 @@ test.describe('saved story with a conflicting device draft', () => {
 
         await restore.click();
         await confirm.getByRole('button', { name: 'استعادة للمراجعة', exact: true }).click();
+        if (selective) {
+          await expect(shortTitle).toHaveValue('تصحيح عنوان الشريط');
+          await expect(title).toHaveValue(canonicalTitle);
+          const localDraft = () => page.evaluate(id => {
+            const key = Object.keys(localStorage).find(k => k.includes(id) && k.includes('draft'));
+            return key ? JSON.parse(localStorage.getItem(key)!) : null;
+          }, id);
+          await expect.poll(async () => (await localDraft())?.originalDraft?.title).toBe(localTitle);
+          await page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).click();
+          await expect.poll(localDraft).toBeNull();
+          await page.reload();
+          await expect(shortTitle).toHaveValue('تصحيح عنوان الشريط');
+          await expect(title).toHaveValue(canonicalTitle);
+          const saved = (await snapshot()).find(row => row.id === id)!;
+          expect(saved.d.embargoUntil).toBe('2028-01-02T10:15:00.000Z');
+          expect(errors).toEqual([]);
+          await close();
+          return;
+        }
         await expect(title).toHaveValue(localTitle);
         await expect(page.locator('#news-embargo')).toHaveValue('2027-01-01T09:00');
         await expect(comparison).toHaveCount(0);

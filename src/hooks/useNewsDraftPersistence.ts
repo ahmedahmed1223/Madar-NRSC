@@ -19,6 +19,7 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
   const renderBaseline = baseline.current;
   const persistRef = useRef<(key: string, report: boolean) => boolean>(() => false);
   const cleared = useRef<{ key: string; snapshot: string } | undefined>(undefined);
+  const recovery = useRef<{ key: string; original: Record<string, unknown> } | undefined>(undefined);
 
   // An editor switching keys during a commit must flush its previous, committed snapshot, not
   // fields from the next route's render. The key effect below cleans up before this one is updated.
@@ -31,7 +32,8 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
       if (key !== draftKey || !baseline.current || baseline.current !== renderBaseline || !canPersist) return false;
       try {
         const savedAt = new Date();
-        localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt }));
+        const originalDraft = recovery.current?.key === key ? recovery.current.original : undefined;
+        localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt, originalDraft }));
         if (report) {
           setDraftStorageFailed(false);
           setDraftSavedMinute(Math.floor(savedAt.getTime() / 60_000));
@@ -59,11 +61,12 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
         // An old in-flight save must not clear a newer edit written after this editor was left.
         const raw = localStorage.getItem(draftKey);
         if (raw) {
-          const { savedAt: _saved, baseUpdatedAt: _base, ...storedFields } = JSON.parse(raw);
+          const { savedAt: _saved, baseUpdatedAt: _base, originalDraft: _original, ...storedFields } = JSON.parse(raw);
           if (JSON.stringify(storedFields) !== expectedSnapshot) return false;
         }
       }
       localStorage.removeItem(draftKey);
+      recovery.current = undefined;
       return true;
     } catch {
       // Storage may be unavailable, or the snapshot may be corrupt; never remove a different draft.
@@ -71,5 +74,8 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
     }
   };
 
-  return { isDirty, draftSavedMinute, draftStorageFailed, clearDraft, persistNow: () => persistRef.current(draftKey, true), fieldsRef };
+  const preserveOriginal = (original: Record<string, unknown>) => {
+    recovery.current = { key: draftKey, original };
+  };
+  return { isDirty, draftSavedMinute, draftStorageFailed, clearDraft, persistNow: () => persistRef.current(draftKey, true), fieldsRef, preserveOriginal };
 }

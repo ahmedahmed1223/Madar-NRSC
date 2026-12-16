@@ -4,7 +4,7 @@ import { Archive, ArchiveRestore, Copy, ListChecks, Pin, PinOff, Plus, Search, S
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
 import { PersonalNoteEditor, noteAction, noteInput, notePrimary, noteSecondary } from '../components/notes/PersonalNoteEditor';
-import { checkNoteDraftVersion, type PersonalNoteDraft, type PersonalNotesModel, type PersonalNoteWriteResult } from '../components/notes/personalNotesModel';
+import { readNoteDrafts, updateNoteDraft, type PersonalNoteDraft, type PersonalNotesModel, type PersonalNoteWriteResult } from '../components/notes/personalNotesModel';
 import { useLiveData } from '../hooks/useLiveData';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -45,6 +45,10 @@ function ConnectedNotes({ userId, ...focus }: { userId: string } & FocusProps) {
   return <AccountNotes userId={userId} {...focus} model={{
     notes: apiService.getPersonalNotes(),
     pending: id => dataStore.hasPendingWrite('personalNotes', id),
+    syncStatus: id => {
+      const row = dataStore.confirmedRow('personalNotes', id);
+      return row?.d.ownerId === userId ? 'آخر نسخة مؤكدة من الخادم · ' + row.v : 'بانتظار التحقق من النسخة';
+    },
     save: note => {
       assertCurrent();
       apiService.savePersonalNote(note);
@@ -55,17 +59,22 @@ function ConnectedNotes({ userId, ...focus }: { userId: string } & FocusProps) {
       apiService.deletePersonalNote(id);
       return dataStore.awaitWrite('personalNotes', id);
     },
-    loadDraft: async () => {
-      assertCurrent();
-      const stored = localStorage.getItem(draftKey);
-      return stored ? JSON.parse(stored) as PersonalNoteDraft : null;
+    loadDrafts: async () => {
+      const load = () => {
+        assertCurrent();
+        const stored = JSON.parse(localStorage.getItem(draftKey) ?? 'null');
+        const drafts = readNoteDrafts(stored);
+        if (stored && !Array.isArray(stored)) localStorage.setItem(draftKey, JSON.stringify(drafts));
+        return drafts;
+      };
+      return navigator.locks ? navigator.locks.request(draftKey, load) : load();
     },
-    storeDraft: async (draft, expected) => {
+    storeDraft: async (id, draft, expected) => {
       const save = () => {
         assertCurrent();
-        const stored = localStorage.getItem(draftKey);
-        checkNoteDraftVersion(stored ? JSON.parse(stored) : null, expected);
-        if (draft) localStorage.setItem(draftKey, JSON.stringify(draft));
+        const stored = JSON.parse(localStorage.getItem(draftKey) ?? 'null');
+        const drafts = updateNoteDraft(stored, id, draft, expected);
+        if (drafts) localStorage.setItem(draftKey, JSON.stringify(drafts));
         else localStorage.removeItem(draftKey);
       };
       if (navigator.locks) await navigator.locks.request(draftKey, save);
@@ -81,15 +90,16 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
   const [sort, setSort] = useState('recent');
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [draft, setDraft] = useState<PersonalNoteDraft | null>(null);
-  const [recoverableDraft, setRecoverableDraft] = useState<PersonalNoteDraft | null>(null);
+  const [drafts, setDrafts] = useState<PersonalNoteDraft[]>([]);
+  const recoverableDraft = drafts.find(value => value.id === draft?.id);
   const [draftStorage, setDraftStorage] = useState<'saving' | 'saved' | 'error' | null>(null);
-  const [draftReady, setDraftReady] = useState(!model.loadDraft);
+  const [draftReady, setDraftReady] = useState(!model.loadDrafts);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [undo, setUndo] = useState<{ note: PersonalNote; id: string } | null>(null);
   const running = useRef(false);
   const draftWrites = useRef(Promise.resolve());
-  const persistedDraft = useRef<PersonalNoteDraft | null>(null);
+  const persistedDrafts = useRef(new Map<string, PersonalNoteDraft>());
   const draftWriteCount = useRef(0);
   const search = useRef<HTMLInputElement>(null);
   const records = model.notes.filter(note => note.ownerId === userId);
@@ -100,13 +110,13 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
       (sort === 'title' ? a.title.localeCompare(b.title, 'ar') : sort === 'oldest' ? a.updatedAt.localeCompare(b.updatedAt) : b.updatedAt.localeCompare(a.updatedAt)) || a.id.localeCompare(b.id));
   const pending = (id: string) => model.pending?.(id) === true;
 
-  const loadDraft = useEffectEvent(() => model.loadDraft?.());
+  const loadDraft = useEffectEvent(() => model.loadDrafts?.());
   useEffect(() => {
     let mounted = true;
     void loadDraft()?.then(saved => {
       if (mounted && draftWriteCount.current === 0) {
-        persistedDraft.current = saved;
-        setRecoverableDraft(saved);
+        persistedDrafts.current = new Map(saved.map(value => [value.id, value]));
+        setDrafts(saved);
       }
     }).catch(() => {
       if (mounted && draftWriteCount.current === 0) setDraftStorage('error');
@@ -116,15 +126,20 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
     return () => { mounted = false; };
   }, []);
 
-  function persistDraft(value: PersonalNoteDraft | null) {
-    setRecoverableDraft(value);
+  function persistDraft(value: PersonalNoteDraft | null, id = value?.id ?? draft?.id) {
+    if (!id) return;
+    setDrafts(previous => {
+      const rest = previous.filter(item => item.id !== id);
+      return value ? [value, ...rest] : rest;
+    });
     const storeDraft = model.storeDraft;
     if (!storeDraft) return;
     const write = ++draftWriteCount.current;
     setDraftStorage(value ? 'saving' : null);
     draftWrites.current = draftWrites.current.then(async () => {
-      await storeDraft(value, persistedDraft.current);
-      persistedDraft.current = value;
+      await storeDraft(id, value, persistedDrafts.current.get(id) ?? null);
+      if (value) persistedDrafts.current.set(id, value);
+      else persistedDrafts.current.delete(id);
     }).then(() => {
       if (draftWriteCount.current === write) setDraftStorage(value ? 'saved' : null);
     }).catch(() => {
@@ -139,20 +154,8 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
 
   async function begin(note?: PersonalNote) {
     if (running.current || !draftReady) return;
-    const previous = recoverableDraft;
-    if (previous && (previous.id === note?.id || (!note && !previous.editing))) {
-      setFeedback(null);
-      setDraft(previous);
-      return;
-    }
-    if (previous && !(await confirmDialog({
-      title: 'مسودة ملاحظة محفوظة',
-      message: 'لديك مسودة لملاحظة أخرى. يمكنك متابعة المسودة من قائمة الملاحظات أو استبدالها.',
-      confirmLabel: 'استبدال المسودة', cancelLabel: 'الاحتفاظ بها', danger: true,
-    }))) return;
-    if (previous) persistDraft(null);
     setFeedback(null);
-    setDraft(createDraft(note));
+    setDraft(drafts.find(item => item.id === note?.id) ?? createDraft(note));
   }
 
   const openFocus = useEffectEvent((id: string) => {
@@ -231,7 +234,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
     </button>}
   </div>;
 
-  const firstNote = records.length === 0 && !recoverableDraft && !undo && !query && !labelFilter && !pinnedOnly && section === 'active';
+  const firstNote = records.length === 0 && !drafts.length && !undo && !query && !labelFilter && !pinnedOnly && section === 'active';
   const createNote = <button type="button" onClick={() => void begin()} disabled={!draftReady || busy} className={notePrimary}>
     <Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة
   </button>;
@@ -246,15 +249,15 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
         {!firstNote && createNote}
       </header>
 
-      {!draft && recoverableDraft && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-2xs">
+      {!draft && drafts.map(recoverableDraft => <div key={recoverableDraft.id} role="group" aria-label={'مسودة ' + recoverableDraft.title} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-2xs">
         <p className="min-w-0 text-sm text-amber-900 [overflow-wrap:anywhere]">{recoverableDraft.title || 'مسودة ملاحظة بدون عنوان'}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={noteSecondary} onClick={() => { setFeedback(null); setDraft(recoverableDraft); }}>متابعة المسودة</button>
           <button type="button" className={noteAction} onClick={async () => {
-            if (await confirmDialog({ title: 'حذف المسودة', message: 'سيُحذف النص غير المحفوظ من هذا الجهاز.', confirmLabel: 'حذف المسودة', danger: true })) persistDraft(null);
+            if (await confirmDialog({ title: 'حذف المسودة', message: 'سيُحذف النص غير المحفوظ من هذا الجهاز.', confirmLabel: 'حذف المسودة', danger: true })) persistDraft(null, recoverableDraft.id);
           }}>حذف المسودة</button>
         </div>
-      </div>}
+      </div>)}
 
       {!firstNote && <div className="flex flex-wrap items-center gap-3">
         <div role="group" aria-label="عرض حالة الملاحظات" className="inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto">
@@ -310,7 +313,8 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
               <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                 <time dateTime={note.updatedAt}>{new Date(note.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}</time>
                 {checks > 0 && <span className="inline-flex items-center gap-1"><ListChecks className="size-4" aria-hidden="true" /> {done} من {checks} مكتملة</span>}
-                {waiting && <span className="text-amber-800">بانتظار المزامنة</span>}
+                {waiting ? <span className="text-amber-800">بانتظار المزامنة</span>
+                  : <span>{model.syncStatus?.(note.id) || 'آخر نسخة من الخادم'}</span>}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 max-sm:justify-end sm:max-w-[45%]">

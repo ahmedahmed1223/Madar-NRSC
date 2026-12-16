@@ -84,11 +84,15 @@ const CHECKS: LiveCheck[] = [
     category: 'تعدد المستخدمين',
     run: async () => {
       if (!dataStore.isReady()) return fail('مخزن البيانات غير محمّل');
-      await dataStore.pull();
-      const pending = dataStore.pendingCount();
-      return pending === 0
-        ? ok('جميع التعديلات المحلية وصلت إلى الخادم، وآخر تغييرات الزملاء محمّلة')
-        : warn(`${pending} تعديل بانتظار الإرسال إلى الخادم (سيُعاد المحاولة تلقائياً)`);
+      const check = await dataStore.verifySync();
+      if (!check) return warn('تعذّر تأكيد حساب المزامنة وقاعدة البيانات. أعد الفحص.');
+      const time = (value: number) => new Date(value).toLocaleString('ar');
+      const sent = check.pending ? `${check.pending} تعديل بانتظار الإرسال` : 'طابور الإرسال فارغ';
+      const ack = check.lastSentAt ? 'آخر تأكيد إرسال ' + time(check.lastSentAt) : 'لا يوجد تأكيد إرسال في هذه الجلسة';
+      const received = check.lastReceivedAt ? `آخر نسخة مستلمة ${check.revision} في ${time(check.lastReceivedAt)}` : 'لم تصل نسخة بعد';
+      const summary = [sent, ack, received].join(' · ');
+      return !check.current ? warn(summary + ` · لم يتأكد الاستقبال حتى النسخة ${check.expected}. أعد الفحص.`)
+        : check.pending ? warn(summary) : ok(summary);
     },
   },
   {

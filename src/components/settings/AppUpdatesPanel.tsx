@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
-import { isNewerVersion, type AppUpdateStatus } from '../../shared/appUpdates';
+import { deviceVersionStatus, isNewerVersion, type AppUpdateStatus } from '../../shared/appUpdates';
 import { apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
@@ -35,7 +35,8 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
     return data;
   };
 
-  const canReload = !!status && isNewerVersion(status.deployedVersion, localVersion);
+  const compatibility = status && deviceVersionStatus(localVersion, status.deployedVersion);
+  const canReload = compatibility === 'older' || compatibility === 'ahead';
   const newer = status?.latest && isNewerVersion(status.latest.version, status.deployedVersion) ? status.latest : null;
   const requested = status?.requestedVersion;
   const tracking = status?.tracking;
@@ -52,8 +53,12 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
   const applyBrowser = () => run(async () => {
     const current = await verifiedStatus();
     if (current.broadcastActive) throw new Error('توجد جلسة بث نشطة. أعد التحقق بعد انتهائها.');
-    if (dataStore.pendingCount()) throw new Error('انتظر تأكيد المزامنة قبل إعادة تحميل الواجهة.');
-    if (isNewerVersion(current.deployedVersion, localVersion)) window.location.reload();
+    const sync = await dataStore.verifySync();
+    if (!sync?.current || sync.pending) throw new Error('انتظر تأكيد الإرسال واستلام آخر نسخة قبل إعادة تحميل الواجهة.');
+    const checked = await verifiedStatus();
+    if (checked.broadcastActive || dataStore.pendingCount()) throw new Error('تعذّر التحديث أثناء البث أو انتظار الإرسال.');
+    const difference = deviceVersionStatus(localVersion, checked.deployedVersion);
+    if (difference === 'older' || difference === 'ahead') window.location.reload();
   });
 
   const deploy = () => run(async () => {
@@ -66,6 +71,7 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
       danger: true,
     });
     if (!confirmed) return;
+    if (dataStore.pendingCount()) throw new Error('ظهرت تعديلات قيد الإرسال. انتظر تأكيدها قبل النشر.');
     await apiFetch('/api/v1/updates/deploy', { method: 'POST', json: { version: newer.version, localAirEnded: true } });
     setStatus((current) => current ? { ...current, requestedVersion: newer.version } : current);
   });
@@ -102,6 +108,13 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
       </div>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {status && <div role="status" className="text-sm text-slate-700">
+        <p className={compatibility === 'matching' ? 'text-emerald-800' : 'font-semibold text-amber-900'}>
+          {compatibility === 'matching' ? 'إصدار هذا الجهاز مطابق للخادم.'
+            : compatibility === 'older' ? 'واجهة هذا الجهاز أقدم من الخادم. احفظ العمل وحدّث الواجهة بعد انتهاء البث.'
+              : compatibility === 'ahead' ? 'واجهة هذا الجهاز أحدث من الخادم. راجع نقطة الرجوع وحمّل واجهة الخادم قبل مواصلة التحرير.'
+                : 'تعذّرت مطابقة إصدار هذا الجهاز مع الخادم.'}
+        </p>
+        {backupAccess && <p className="my-2">قبل الرجوع، أوقف الكتابات وراجع السجلات المتغيّرة منذ نقطة الاستعادة في «تجربة الاستعادة». وثّق ما ستعيد إدخاله بعد التبديل، ثم افحص إصدار كل جهاز.</p>}
         {!status.latest ? 'تعذر الوصول إلى أحدث إصدار منشور.' : newer
           ? <>أحدث إصدار منشور <b dir="ltr">v{newer.version}</b>.</>
           : 'الخادم يشغّل أحدث إصدار منشور أو إصدارًا أحدث.'}
@@ -121,7 +134,7 @@ export function AppUpdatesPanel({ canManage }: { canManage: boolean }) {
       </div>}
       <div className="flex flex-wrap items-center gap-2">
         {canReload && <button type="button" className={btnCls} disabled={busy || status?.broadcastActive} onClick={() => void applyBrowser()}>
-          <Download size={16} aria-hidden="true" /> تحميل الواجهة الجديدة
+          <Download size={16} aria-hidden="true" /> {compatibility === 'ahead' ? 'تحميل واجهة الخادم' : 'تحميل الواجهة الجديدة'}
         </button>}
         {canManage && newer && status?.deployment && <button type="button" className={btnCls} disabled={busy || status.broadcastActive || !!requested || status.backupRequired} onClick={() => void deploy()}>طلب نشر الإصدار على الخادم</button>}
         {newer && <a href={newer.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center px-2 text-sm font-bold text-blue-700 hover:underline">ملاحظات الإصدار على GitHub</a>}

@@ -4,6 +4,8 @@ import { ShieldCheck } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiService } from '../../services/api';
 import type { DbStats } from '../../types';
+import type { BackupRehearsal } from '../../shared/databaseDiagnostics';
+import { BackupScopeReview } from './BackupScopeReview';
 
 export type DatabaseOperation = 'restore' | 'reset' | 'download' | 'export';
 
@@ -19,8 +21,9 @@ const TITLES: Record<DatabaseOperation, string> = {
  * before restoring, resetting, or taking a full copy of the database off the server. A download
  * starts after the server accepts the one-time confirmation; every download is audited.
  */
-export function DatabaseOperationConfirmation({ action, fileName, totpRequired, onClose, onComplete }: {
+export function DatabaseOperationConfirmation({ action, fileName, rehearsal, totpRequired, onClose, onComplete }: {
   action: DatabaseOperation; fileName?: string; totpRequired: boolean;
+  rehearsal?: BackupRehearsal | null;
   onClose: () => void; onComplete: (stats?: DbStats) => void;
 }) {
   const isDownload = action === 'download' || action === 'export';
@@ -71,6 +74,8 @@ export function DatabaseOperationConfirmation({ action, fileName, totpRequired, 
     }}>
       <p className="text-sm text-slate-700">{isDownload ? 'الملف يحوي كل البيانات ومعها بصمات كلمات المرور وأسرار التحقق بخطوتين؛ احفظه في مكان آمن. يُسجَّل التنزيل في سجل التدقيق.' : 'سيتم استبدال بيانات المحتوى الحالية بعد إنشاء نسخة أمان. لا تنفذ العملية أثناء الهواء.'}</p>
       {fileName && <p dir="ltr" className="font-mono text-xs break-all text-slate-600">{fileName}</p>}
+      {action === 'restore' && (rehearsal ? <BackupScopeReview rehearsal={rehearsal} /> :
+        <p className="text-sm text-amber-900">لم تُراجع التغييرات بعد نقطة الرجوع هنا. ارجع إلى «تجربة الاستعادة» وافحص الملفات وسجّل ما يلزم تسويته قبل التبديل.</p>)}
       <label className="block text-sm font-medium">كلمة المرور الحالية<input ref={passwordInput} type="password" autoComplete="current-password" required maxLength={200} disabled={busy} value={password} onChange={event => setPassword(event.target.value)} className="mt-2 w-full min-h-11 border border-slate-300 rounded-md px-3"/></label>
       {totpRequired && <label className="block text-sm font-medium">رمز المصادقة الثنائية<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} value={totp} onChange={event => setTotp(event.target.value.replace(/\D/g, ''))} className="mt-2 w-full min-h-11 border border-slate-300 rounded-md px-3" dir="ltr"/></label>}
       {!isDownload && <label className="flex items-start gap-3 min-h-11 text-sm leading-6"><input type="checkbox" checked={airEnded} disabled={busy} onChange={event => setAirEnded(event.target.checked)} className="mt-1 h-5 w-5 shrink-0"/><span>أكدت انتهاء جميع جلسات الهواء، بما فيها الجلسات المحلية غير المتصلة</span></label>}
