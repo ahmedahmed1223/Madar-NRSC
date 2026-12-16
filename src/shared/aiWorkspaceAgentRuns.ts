@@ -88,7 +88,23 @@ export const agentRun = agentPlan.extend({
 export type AgentPlan = z.infer<typeof agentPlan>;
 export type AgentRun = z.infer<typeof agentRun>;
 export type AgentStageDraft = z.infer<typeof agentStageDraft>;
-export type AgentRunView = AgentRun & { draftScope: string; draft?: AgentStageDraft };
+export type AgentRunView = AgentRun & {
+  draftScope: string;
+  draft?: AgentStageDraft;
+  canPreviewCard?: boolean;
+  peerReview?: { canRespond: boolean; ready: number; revise: number; mine?: 'ready' | 'revise' };
+};
+
+// Only reviewed outputs enter the handover, even when a stage has earlier returned attempts.
+export function agentHandoverDigest(runs: AgentRunView[]) {
+  const seen = new Set<string>();
+  return runs.flatMap(run => run.phase === 'cancelled' ? [] : run.attempts.flatMap(attempt => {
+    const key = attempt.text.trim().replace(/\s+/g, ' ');
+    if (attempt.status !== 'approved' || !key || seen.has(key)) return [];
+    seen.add(key);
+    return [{ task: run.task, text: attempt.text }];
+  }));
+}
 export type AgentRunCommand = z.infer<typeof agentRunCommand>;
 
 // Re-read the same authorized job before opening the existing editor's draft preview.

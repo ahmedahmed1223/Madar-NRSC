@@ -63,9 +63,10 @@ function subscribeToWorkLogLayout(update: () => void) {
   return () => layout.removeEventListener('change', update);
 }
 
-export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone,
+export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone, reportRange,
   originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId }: {
   employeeId?: string;
+  reportRange?: { from: string; to: string; reset: (all: boolean) => void };
   initialEntryId?: string | null;
   groups?: GroupOptions;
   refreshVersion: number;
@@ -102,7 +103,10 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   useEffect(() => { setExpanded(initialEntryId ? 'entry:' + initialEntryId : null); }, [initialEntryId]);
   const desktopLayout = useSyncExternalStore(subscribeToWorkLogLayout, desktopWorkLogLayout, () => false);
   const bounds = initialEntryId ? undefined : workLogPeriodBounds(date, period);
-  const range = period === 'custom' ? custom : bounds;
+  const range = reportRange ? { from: reportRange.from, to: reportRange.to } : period === 'custom' ? custom : bounds;
+  useEffect(() => {
+    if (reportRange) { setPage(1); setExpanded(null); }
+  }, [reportRange?.from, reportRange?.to]);
   const invalidRange = (range?.from && range.to && range.from > range.to) ||
     (time.timeFrom && time.timeTo && time.timeFrom > time.timeTo);
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), sort,
@@ -159,10 +163,13 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const pending = result?.data?.pending ?? 0;
   const hasPhotography = result?.data?.hasPhotography ?? photographyOnly;
   const count = new Intl.NumberFormat(appLocale());
-  const resetFilters = () => {
+  const resetFilters = (all = false) => {
     setSource(''); setStatus(''); setQuery(''); setSort('recent'); setPhotographyOnly(false); setOwnReview(false); setGroupsFilter(emptyGroups);
     setTime({ timeFrom: '', timeTo: '' }); setCustom({ from: '', to: '' });
-    setPeriod('week'); onDateChange(stationWall(Date.now(), zone).date); setPage(1);
+    setPeriod(all ? 'all' : 'week');
+    if (reportRange) reportRange.reset(all);
+    else onDateChange(stationWall(Date.now(), zone).date);
+    setPage(1);
   };
   const shiftPeriod = (direction: -1 | 1) => {
     onDateChange(period === 'month' ? moveWorkLogMonth(date, direction) : addDaysIso(date, direction * (period === 'week' ? 7 : 1)));
@@ -186,7 +193,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         {actions}
         {showReviewFilter && pending > 0 && <button type="button" aria-pressed={ownReview}
           className={ownReview ? 'min-h-11 rounded-lg border border-blue-200 bg-blue-50 px-3 font-semibold text-blue-700' : button}
-          onClick={() => { resetFilters(); setPeriod('all'); setSource('manual'); setStatus('pending'); setOwnReview(true); }}>
+          onClick={() => { resetFilters(true); setSource('manual'); setStatus('pending'); setOwnReview(true); }}>
           بانتظار اعتمادك · {count.format(pending)}
         </button>}
       </div>
@@ -207,8 +214,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           </select>
         </label>
       </div>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]">
-        <div className="grid min-w-0 gap-2 sm:col-span-2 lg:col-span-1">
+      <div className={'grid min-w-0 gap-3 sm:grid-cols-2' + (reportRange ? '' : ' lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]')}>
+        {!reportRange && <div className="grid min-w-0 gap-2 sm:col-span-2 lg:col-span-1">
           <FilterTabs<Period> label="عرض سجل العمل" tabs={periods} active={period} onChange={next => { setPeriod(next); setPage(1); }} />
           {period === 'custom' && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <label className="grid min-w-0 gap-1 text-xs font-semibold">بداية الفترة
@@ -233,7 +240,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
               {bounds.to !== bounds.from && <> إلى <time dateTime={bounds.to}>{arabicDate(bounds.to)}</time></>}
             </p>
           </div>}
-        </div>
+        </div>}
         <label className="grid min-w-0 content-start gap-1 text-xs font-semibold">نوع العمل
           <select className={control} value={source} onChange={event => { setSource(event.target.value as Kind | ''); setPhotographyOnly(false); setOwnReview(false); setPage(1); }}>
             <option value="">كل الأنواع</option>
@@ -291,7 +298,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       </details>
       {(query || sort !== 'recent' || period !== 'week' || source || status || photographyOnly || time.timeFrom || time.timeTo ||
         Object.values(groupsFilter).some(Boolean)) &&
-        <button type="button" className={button + ' justify-self-start'} onClick={resetFilters}>مسح التصفية</button>}
+        <button type="button" className={button + ' justify-self-start'} onClick={() => resetFilters()}>مسح التصفية</button>}
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
       </>}
     </header>

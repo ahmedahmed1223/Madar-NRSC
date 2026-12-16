@@ -28,7 +28,7 @@ function fixture(path = ':memory:') {
   db.exec(`CREATE TABLE IF NOT EXISTS receipts (connection TEXT, id TEXT, value TEXT, PRIMARY KEY(connection,id));
     CREATE TABLE IF NOT EXISTS achievements (connection TEXT, id TEXT, digest TEXT, employee TEXT, PRIMARY KEY(connection,id));
     CREATE TABLE IF NOT EXISTS links (connection TEXT, id INTEGER, employee TEXT, PRIMARY KEY(connection,id));
-    CREATE TABLE IF NOT EXISTS pending (connection TEXT, id TEXT, aqUserId INTEGER, PRIMARY KEY(connection,id));`);
+    CREATE TABLE IF NOT EXISTS pending (connection TEXT, id TEXT, aqUserId INTEGER, fingerprint TEXT, PRIMARY KEY(connection,id));`);
   let opened = 0;
   let breakReceipt = false;
   const store: AqReceiptStore = {
@@ -46,9 +46,9 @@ function fixture(path = ':memory:') {
         insertItem: (achievement, fingerprint, employee) => {
           db.prepare('INSERT INTO achievements VALUES(?,?,?,?)').run(connection, achievement.itemId, fingerprint, employee);
         },
-        getPendingEmployee: id => (db.prepare('SELECT aqUserId FROM pending WHERE connection=? AND id=?').get(connection, id) as {aqUserId: number} | undefined)?.aqUserId,
-        insertPending: (id, employeeId) => {
-          db.prepare('INSERT INTO pending VALUES(?,?,?)').run(connection, id, employeeId);
+        getPending: id => db.prepare('SELECT aqUserId, fingerprint FROM pending WHERE connection=? AND id=?').get(connection, id) as {aqUserId: number; fingerprint: string} | undefined,
+        insertPending: (id, employeeId, fingerprint) => {
+          db.prepare('INSERT INTO pending VALUES(?,?,?,?)').run(connection, id, employeeId, fingerprint);
         },
         clearPending: id => {
           db.prepare('DELETE FROM pending WHERE connection=? AND id=?').run(connection, id);

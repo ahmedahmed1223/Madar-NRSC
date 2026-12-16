@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, SlidersHorizontal, Zap, Newspaper, Megaphone, Workflow } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play, SlidersHorizontal, Zap, Newspaper, Megaphone, Workflow, Target } from 'lucide-react';
 import type { TickerEntry } from '../../shared/followTicker';
 import './TickerStrip.css';
 
-const icons = { breaking: Zap, notice: Megaphone, automation: Workflow, source: Newspaper };
-const rank = { breaking: 0, automation: 1, notice: 2, source: 3 };
+const icons = { breaking: Zap, notice: Megaphone, automation: Workflow, focus: Target, source: Newspaper };
+const rank = { breaking: 0, automation: 1, notice: 2, focus: 3, source: 4 };
 const pixelsPerSecond = 42;
 const startHold = 1400;
 const endHold = 1800;

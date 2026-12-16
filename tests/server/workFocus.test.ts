@@ -24,6 +24,7 @@ it('protects scope changes and revisions and closes links after the deadline or 
   const head = await loginAgent(app, lead.d.email);
   const staff = await loginAgent(app, worker.d.email);
   await request(app).get(api).expect(401);
+  await request(app).get(api + '?view=ticker').expect(401);
   await staff.post(api).set(web).send(draft).expect(403);
   await head.post(api).set(web).send(draft).expect(403);
   await head.post(api).set(web).send({ ...draft, stationIds: ['gaza'], departmentIds: ['digital'] }).expect(403);
@@ -31,6 +32,9 @@ it('protects scope changes and revisions and closes links after the deadline or 
   await admin.post(api).set(web).send({ ...draft, stationIds: ['unknown-station'] }).expect(400);
   const item = (await head.post(api).set(web).send({ ...draft, stationIds: ['gaza'], departmentIds: ['transport'] }).expect(201)).body;
   expect(item.canManage).toBe(true);
+  const ticker = api + '?view=ticker';
+  expect((await head.get(ticker).expect(200)).body.items).toContainEqual({ id: item.id, title: item.title });
+  expect((await staff.get(ticker).expect(200)).body.items).not.toContainEqual(expect.objectContaining({ id: item.id }));
   expect((await staff.get(api)).body.items).toEqual([]);
   await staff.get(api + '/' + item.id).expect(404);
   await head.patch(api + '/' + item.id).set(web).send({ revision: 1, departmentIds: [] }).expect(403);
@@ -41,7 +45,9 @@ it('protects scope changes and revisions and closes links after the deadline or 
   await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(200);
   await head.patch(api + '/' + item.id).set(web).send({ revision: 2, endsOn: '2020-12-31' }).expect(200);
   await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(409);
+  expect((await head.get(ticker).expect(200)).body.items).not.toContainEqual(expect.objectContaining({ id: item.id }));
   const result = await head.patch(api + '/' + item.id).set(web).send({ revision: 3, state: 'CLOSED' }).expect(200);
+  expect((await head.get(ticker).expect(200)).body.items).not.toContainEqual(expect.objectContaining({ id: item.id }));
   await head.patch(api + '/' + item.id).set(web).send({ revision: result.body.revision, state: 'OPEN' }).expect(409);
   await head.patch(api + '/' + item.id).set(web).send({ revision: result.body.revision, state: 'ARCHIVED' }).expect(200);
   await head.patch(api + '/' + item.id).set(web).send({ revision: result.body.revision + 1, state: 'OPEN' }).expect(409);

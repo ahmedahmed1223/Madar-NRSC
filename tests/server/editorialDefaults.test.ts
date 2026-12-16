@@ -16,7 +16,7 @@ function check(editorialByStation: unknown, allowed = true) {
   });
 }
 
-const desk = { deskDutyPolicy: 'auto', deskBackupMinutes: 2, deskChiefMinutes: 5, deskBackupId: '', deskChiefId: '',
+const desk = { deskDutyPolicy: 'auto', deskBackupMinutes: 2, deskChiefMinutes: 5, bulletinReminderMinutes: 0, deskBackupId: '', deskChiefId: '',
   newsApprovalPolicy: 'direct', urgentApprovalException: false };
 it('inherits per key, retains false, and removes individual overrides without changing other stations', () => {
   expect(editorialDefaults(settings, 'gaza')).toEqual({ defaultSegmentDurationSeconds: 90, defaultNewsPriority: 'HIGH',

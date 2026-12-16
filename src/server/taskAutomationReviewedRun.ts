@@ -7,7 +7,7 @@ import { canRead } from './policy';
 import { BusinessWriteError } from './postgres/businessCommands';
 import { readTaskRuleDrafts } from './taskAutomationDrafts';
 import { rehearseRule } from './taskRuleRehearsal';
-import { canActAtTaskStation, taskAutomationActor, taskAutomationOwner, taskAutomationPublicationActive } from './taskAutomationRuntimePolicy';
+import { canActAtTaskStation, taskAutomationActor, taskAutomationInScope, taskAutomationOwner, taskAutomationPublicationActive } from './taskAutomationRuntimePolicy';
 
 // Read the same explicit gate in the HTTP process and the scheduled worker. No production option.
 export const reviewedTaskRunsEnabled = () => process.env.EXPERIMENTAL_TASK_REVIEWED_RUNS === '1' &&
@@ -20,7 +20,7 @@ function eligible(db: NewsroomDatabase, actor: AuthContext, task: EditorialTask)
 
 function approversStillEligible(db: NewsroomDatabase, publication: TaskAutomationPublication, task: EditorialTask) {
   const target = publication.reviewed;
-  if (!target || target.targetStationId !== task.stationId || target.rejectedBy) return false;
+  if (!target || target.targetStationId !== task.stationId || target.rejectedBy || !taskAutomationInScope(publication, task)) return false;
   const participants = new Set([publication.ownerId]);
   for (const stamp of [target.reviewer, target.finalApprover]) {
     if (!stamp) continue;
@@ -75,6 +75,7 @@ export function pendingTaskDecision(db: NewsroomDatabase, actor: AuthContext, pu
     publicationId: publication.id, draftId: publication.draftId, revision: publication.revision,
     ownerId: publication.ownerId, reviewerId: target.reviewer?.userId, stage: target.stage,
     taskId: target.taskId, targetStationId: target.targetStationId, expiresAt: publication.expiresAt,
+    targetDepartmentId: target.targetDepartmentId,
     branch: target.branch, actions: target.branch === 'then' ? plan.rule.actions : plan.rule.otherwiseActions,
   };
   return { item, task: plan.task };

@@ -22,6 +22,9 @@ test('admin reviews web search per OpenAI chat model and removing a route remove
     const toggles = settings.getByRole('checkbox', { name: /بحث الويب تلقائيًا/ });
     await expect(toggles).toHaveCount(2);
     await expect(toggles.first()).not.toBeChecked();
+    const session = settings.getByRole('checkbox', { name: /السماح للجميع بموافقة واحدة/ });
+    await expect(session).toBeChecked();
+    await session.uncheck();
     const features = settings.getByRole('group', { name: 'المحادثة والعرض' }).getByRole('checkbox');
     await expect(features).toHaveCount(4);
     for (const feature of await features.all()) {
@@ -39,7 +42,8 @@ test('admin reviews web search per OpenAI chat model and removing a route remove
     await confirm.click();
     await expect(settings.getByText(/حُفظت سياسة المحادثة/)).toBeVisible();
     await expect(features.first()).not.toBeChecked();
-    expect(saved[0]).toMatchObject({ allowContext: false, webSearchModels: ['a'] });
+    expect(saved[0]).toMatchObject({ allowContext: false, allowSessionApproval: false, webSearchModels: ['a'] });
+    await expect(session).not.toBeChecked();
     await settings.getByLabel('معرّف النموذج').first().fill('c');
     await expect(toggles.first()).not.toBeChecked();
     await settings.getByRole('button', { name: 'إلغاء التغييرات' }).click();
@@ -48,7 +52,7 @@ test('admin reviews web search per OpenAI chat model and removing a route remove
     await review.click();
     await confirm.click();
     await expect(settings.getByText(/حُفظت سياسة المحادثة/)).toBeVisible();
-    expect(saved[1]).toEqual({ allowContext: false, routes: [{ provider: 'openai', model: 'b' }, { provider: 'gemini', model: 'a' }] });
+    expect(saved[1]).toEqual({ allowContext: false, allowSessionApproval: false, routes: [{ provider: 'openai', model: 'b' }, { provider: 'gemini', model: 'a' }] });
   } finally { await close(); }
 });
 

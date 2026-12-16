@@ -90,7 +90,7 @@ export function taskAutomationRuntimeRouter(db: NewsroomDatabase, allowPilot = f
         const action = rejecting ? 'TASK_AUTOMATION_RUN_REJECTED' :
           stage === 'final' ? 'TASK_AUTOMATION_RUN_REVIEWED' : 'TASK_AUTOMATION_RUN_APPROVED';
         recordAuditEntry(db, actor.user, action, 'TASK_AUTOMATION', anchor.id, 'INFO',
-          [anchor.draftId, anchor.revision, target.targetStationId, target.taskId, target.branch, input.stage].join(' · '), req.ip);
+          [anchor.draftId, anchor.revision, target.targetStationId, target.targetDepartmentId, target.taskId, target.branch, input.stage].filter(Boolean).join(' · '), req.ip);
         return { version, publicationId: anchor.id, stage };
       }
       if (anchor && !sameScope(anchor)) throw new BusinessWriteError(404, 'القاعدة غير متاحة لهذا النطاق.');
@@ -121,7 +121,7 @@ export function taskAutomationRuntimeRouter(db: NewsroomDatabase, allowPilot = f
           ownerId: actor.user.id, stationId: actor.user.stationId!, departmentId: actor.user.departmentId ?? null,
           publishedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString(), disabledAt: null,
           reviewed: { taskId: input.taskId, taskVersion: plan.taskVersion, cursor: input.cursor, branch: input.branch,
-            stage: 'review', targetStationId: plan.task.stationId },
+            stage: 'review', targetStationId: plan.task.stationId, targetDepartmentId: plan.task.departmentId ?? null },
         };
         publications = [...remaining, publication];
       } else if (input.action === 'publish') {
@@ -150,7 +150,7 @@ export function taskAutomationRuntimeRouter(db: NewsroomDatabase, allowPilot = f
         : input.action === 'publish' ? 'TASK_AUTOMATION_PUBLISHED' : 'TASK_AUTOMATION_DISABLED';
       const detail = 'إصدار قاعدة المهام ' + publication.revision +
         (publication.reviewed ? ' · ' + [publication.draftId, publication.reviewed.branch, publication.reviewed.targetStationId,
-          publication.reviewed.taskId].join(' · ') : '');
+          publication.reviewed.targetDepartmentId, publication.reviewed.taskId].filter(Boolean).join(' · ') : '');
       recordAuditEntry(db, actor.user, action, 'TASK_AUTOMATION', publication.id, 'INFO', detail, req.ip);
       return { version, publication };
     });

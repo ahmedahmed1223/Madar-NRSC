@@ -98,6 +98,10 @@ test('restores saved replies on another device and scopes history disclosure to 
   }
   try {
     const first = await open(1440);
+    const context = first.dock.getByRole('group', { name: 'خيارات الطلب التالي' });
+    await expect(context).toContainText('بحث الويب متاح');
+    await expect(context).toContainText('متابعة السياق متاحة');
+    expect(calls).toEqual([]);
     await first.dock.getByRole('button', { name: 'إنشاء محادثة جديدة' }).click();
     await expect(first.model).toHaveValue('openai/' + alpha);
     await expect(first.dock.getByRole('checkbox', { name: 'بحث الويب لهذه الرسالة' })).toBeChecked();
@@ -223,6 +227,34 @@ test('restores saved replies on another device and scopes history disclosure to 
     await expect(other.review).toContainText('الرد التجريبي 9');
     await other.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
     expect(calls).toHaveLength(9);
+    await other.dock.getByRole('button', { name: 'خيارات المحادثة' }).click();
+    await other.ask('أكمل الحوار ضمن الجلسة');
+    await other.review.getByRole('checkbox', { name: /موافقة واحدة للجلسة/ }).check();
+    await other.approve(10);
+    const background = async (prompt: string, n: number) => {
+      await other.composer.fill(prompt);
+      await other.dock.getByRole('button', { name: 'إرسال', exact: true }).click();
+      await expect(other.dock).toContainText('التجريبي ' + n);
+      await expect(other.composer).toHaveValue('');
+      await expect(other.review).toBeHidden();
+    };
+    await background('اختصر ما سبق في سطر', 11);
+    expect(calls[10].contents).toContain('الرد التجريبي 10');
+    await background('ما آخر أخبار اليوم؟', 12);
+    expect(webCalls.at(-1)?.slice(1)).toEqual(['ما آخر أخبار اليوم؟']);
+    await first.ask('جهاز آخر');
+    await first.review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await other.dock.getByRole('button', { name: 'إلغاء موافقة الجلسة' }).click();
+    await other.ask('أعد التأكيد بعد الإلغاء');
+    await other.review.getByRole('checkbox', { name: /موافقة واحدة للجلسة/ }).check();
+    await other.approve(13);
+    const policyKey = 'integrations.aiWorkspace.localPolicy.v1';
+    const policy = JSON.parse(db.getMeta(policyKey)!);
+    policy.values.remote.allowSessionApproval = false;
+    db.transaction(() => db.setMeta(policyKey, JSON.stringify({ ...policy, revision: randomUUID() })));
+    await other.ask('بعد إيقاف المدير للموافقة');
+    await expect(other.review.getByRole('checkbox', { name: /موافقة واحدة للجلسة/ })).toHaveCount(0);
+    expect(calls).toHaveLength(13);
   } finally {
     finishReply();
     await Promise.all(devices.map(device => device.close()));

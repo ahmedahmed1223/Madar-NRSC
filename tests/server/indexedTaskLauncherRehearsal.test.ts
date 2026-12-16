@@ -61,7 +61,7 @@ async function alignImportedRevisions(sql: Client, schema: string) {
 }
 
 async function measure(seed: 'legacy' | 'aligned') {
-    if (![10_000, 50_000, 100_000, 500_000].includes(fixtureSize) || ![12, 60].includes(rounds))
+    if (![10_000, 50_000, 100_000, 500_000].includes(fixtureSize) || ![12, 60, 300].includes(rounds))
       throw new Error('Unsupported search rehearsal dataset or sample count');
     const connectionString = process.env.POSTGRES_TEST_URL;
     if (!connectionString || new URL(connectionString).hostname !== '127.0.0.1') {
@@ -268,7 +268,7 @@ async function measure(seed: 'legacy' | 'aligned') {
       const maintenance = await compareIndexWrites(sql, indexed.baseUrl, writer);
       console.log('Isolated index maintenance:', JSON.stringify({ seed, ...maintenance }));
       if (process.env.MADAR_SEARCH_ENFORCE_BUDGET === '1') {
-        expect(rounds).toBe(60);
+        expect([60, 300]).toContain(rounds);
         expect(gate).toBe(true);
       }
     } finally {

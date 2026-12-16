@@ -7,6 +7,7 @@ import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { stationBindingVisible } from './policy';
 import { stationGroupsOf, stationsOf } from '../shared/stations';
+import { departmentsAtStation, departmentsLedBy, departmentsOf } from '../shared/departments';
 
 export const taskAutomationPolicyKey = 'task_automation_publications:v1';
 const persisted = z.strictObject({
@@ -51,10 +52,15 @@ export function taskAutomationOwner(db: NewsroomDatabase, publication: TaskAutom
 export function canActAtTaskStation(db: NewsroomDatabase, actor: AuthContext, task: EditorialTask) {
   const station = task.stationId;
   const user = actor.user;
-  if (!station || (user.departmentId && user.departmentId !== task.departmentId) ||
+  if (!station ||
       !actor.moduleAllowsNewWork?.('tasks', station) || !moduleAllowed(actor, 'tasks', station)) return false;
   const settings = db.getRow('settings', 'singleton')?.d;
   if (!stationsOf(settings).some(row => row.id === station) || !stationBindingVisible(actor, station, settings)) return false;
+  // A station grant alone cannot move an operator into another department.
+  const active = departmentsAtStation(station, departmentsOf(settings));
+  if (task.departmentId && !active.some(row => row.id === task.departmentId)) return false;
+  if (user.departmentId && user.departmentId !== task.departmentId &&
+      !departmentsLedBy(user.id, active).some(row => row.id === task.departmentId)) return false;
   return station === user.stationId || user.managedStationIds?.includes(station) === true ||
     stationGroupsOf(settings).some(group => user.managedGroupIds?.includes(group.id) && group.stationIds.includes(station));
 }
@@ -65,5 +71,8 @@ export function taskAutomationPublicationActive(publication: TaskAutomationPubli
 
 export function taskAutomationInScope(publication: TaskAutomationPublication, task: EditorialTask) {
   if (task.stationId !== (publication.reviewed?.targetStationId ?? publication.stationId)) return false;
+  if (publication.reviewed?.targetDepartmentId !== undefined) {
+    return publication.reviewed.targetDepartmentId === (task.departmentId ?? null);
+  }
   return !publication.departmentId || task.departmentId === publication.departmentId;
 }

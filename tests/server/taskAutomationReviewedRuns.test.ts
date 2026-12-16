@@ -66,10 +66,10 @@ async function submitAndApprove(command: { requestId: string }) {
   await approve(command.requestId);
 }
 
-async function rehearse(status = 'IN_PROGRESS', rule: object = branch, stationId = 'gaza') {
+async function rehearse(status = 'IN_PROGRESS', rule: object = branch, stationId = 'gaza', departmentId = 'newsroom') {
   const taskId = 'once-' + randomUUID();
   db.writeRow('tasks', taskId, { id: taskId, title: 'مهمة معتمدة', status, priority: 'NORMAL', stationId,
-    assigneeId: stationId === 'gaza' ? 'usr-1' : 'usr-3', departmentId: 'newsroom', dueDate: new Date(Date.now() - 60_000).toISOString() }, 0, 'usr-1');
+    assigneeId: stationId === 'gaza' ? 'usr-1' : 'usr-3', departmentId, dueDate: new Date(Date.now() - 60_000).toISOString() }, 0, 'usr-1');
   const draftId = randomUUID();
   const path = drafts + '/' + draftId;
   const headers = { ...web, 'X-NRCS-Rule-Draft-Scope': encodeURIComponent(JSON.stringify((await agent.get(drafts + '/scope')).body.scope)) };
@@ -141,6 +141,37 @@ it('requires explicit authority over the destination at every stage and displays
   update('usr-2', { managedStationIds: [] });
   expect(drainTaskAutomation(db)).toBe(0);
   expect(notices().map(r => r.d.userId)).toEqual(['usr-3']);
+});
+
+it('pins the destination department and stops between steps if its delegated leadership is revoked', async () => {
+  const configure = (headUserId: string, stationIds = ['beirut']) => {
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, departments: [
+      { id: 'newsroom', name: 'المركز' },
+      { id: 'editing', name: 'التحرير', headUserId, stationIds },
+    ] }, settings.p, null);
+  };
+  configure('usr-2');
+  for (const id of ['usr-1', 'usr-2', 'usr-3']) {
+    const user = db.getRow('users', id)!;
+    const scope = id === 'usr-1' ? { managedStationIds: ['beirut'] } : { stationId: 'beirut', departmentId: 'editing' };
+    db.writeRow('users', id, { ...user.d, ...scope }, user.p, null);
+  }
+  const { command } = await rehearse('IN_PROGRESS', branch, 'beirut', 'editing');
+  await put(command).expect(409);
+  configure('usr-1', ['gaza']);
+  await put({ ...command, scope: (await snapshot()).scope }).expect(409);
+  configure('usr-1');
+  await put({ ...command, scope: (await snapshot()).scope }).expect(200);
+  const reviewer = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  expect((await reviewer.get(root)).body.data.inbox).toMatchObject([{ targetStationId: 'beirut', targetDepartmentId: 'editing' }]);
+  await approve(command.requestId);
+  expect(drainTaskAutomation(db)).toBe(1);
+  expect(notices().map(row => row.d.userId)).toEqual(['usr-3']);
+  configure('usr-2');
+  expect(drainTaskAutomation(db)).toBe(0);
+  expect(notices().map(row => row.d.userId)).toEqual(['usr-3']);
+  expect((await snapshot()).recent).toMatchObject([{ result: 'rule-not-matched', stationId: 'beirut', targetDepartmentId: 'editing' }]);
 });
 
 it('does not let a superseded reviewed revision reach final approval', async () => {

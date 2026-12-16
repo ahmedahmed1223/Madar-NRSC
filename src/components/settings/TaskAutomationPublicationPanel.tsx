@@ -7,6 +7,7 @@ import { dataStore } from '../../services/dataStore';
 import { reviewedNoticeRuleSchema, taskAutomationRuleSchema, type taskAutomationDraftRuleSchema } from '../../shared/automationSimulation';
 import { taskAutomationExecutionResult, taskAutomationInboxItemSchema, taskAutomationPublicationSchema, taskAutomationPublicationsSchema, type ReviewedTaskTarget, type TaskAutomationPublication } from '../../shared/taskAutomationRuntime';
 import { stationsOf } from '../../shared/stations';
+import { departmentsOf } from '../../shared/departments';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
 
 type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
@@ -33,7 +34,7 @@ const runResultLabel = {
 } satisfies Record<z.infer<typeof taskAutomationExecutionResult>, string>;
 const jobSchema = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{64}$/), publicationId: z.uuid(), draftId: z.uuid(), ruleRevision: z.int().positive(),
-  taskId: z.string().min(1).max(200), stationId: z.string().min(1).max(200), occurredAt: z.iso.datetime(),
+  taskId: z.string().min(1).max(200), stationId: z.string().min(1).max(200), targetDepartmentId: z.string().nullable().optional(), occurredAt: z.iso.datetime(),
   event: z.enum(['task.deadline_passed', 'task.blocked']), taskVersion: z.int().positive().optional(),
   sourceEventId: z.int().positive().optional(), dueDate: z.string().max(70).optional(),
   attempts: z.int().min(0).max(3), nextAttemptAt: z.iso.datetime(),
@@ -58,10 +59,12 @@ const decisionLabel = (stage: InboxItem['stage'], decision: DecisionReview['deci
 function RequestSummary({ item, title }: { item: InboxItem; title: string }) {
   const users = apiService.getUsers();
   const name = (id: string) => users.find(user => user.id === id)?.fullName || id;
-  const station = stationsOf(apiService.getSettings()).find(value => value.id === item.targetStationId);
+  const settings = apiService.getSettings();
+  const station = stationsOf(settings).find(value => value.id === item.targetStationId);
+  const department = departmentsOf(settings).find(value => value.id === item.targetDepartmentId);
   return <div className="grid min-w-0 gap-1 break-words text-sm text-slate-900">
     <strong>{title}</strong>
-    <p className="text-xs text-slate-700">{station?.name ?? item.targetStationId} · الإصدار {item.revision} · {item.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
+    <p className="text-xs text-slate-700">{station?.name ?? item.targetStationId}{item.targetDepartmentId && ' / ' + (department?.name ?? item.targetDepartmentId)} · الإصدار {item.revision} · {item.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
     <ol className="list-decimal ps-5">{item.actions.map(action =>
       <li key={action}>{action === 'assignee_reminder' ? 'تذكير المكلّف' : 'رفع تنبيه إلى القسم'}</li>)}</ol>
     <p className="text-xs text-slate-700">طلبه {name(item.ownerId)}{item.reviewerId && ' · راجعه ' + name(item.reviewerId)} · تنتهي المهلة {timestamp.format(new Date(item.expiresAt))}</p>
@@ -75,7 +78,11 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
   useLiveData(['tasks', 'users', 'settings']);
   const tasks = apiService.getTasks();
   const stations = stationsOf(apiService.getSettings());
-  const stationName = (id?: string) => stations.find(value => value.id === id)?.name || id;
+  const departments = departmentsOf(apiService.getSettings());
+  const destination = (id?: string, departmentId?: string | null) => {
+    const station = stations.find(value => value.id === id)?.name || id;
+    return departmentId ? station + ' / ' + (departments.find(row => row.id === departmentId)?.name ?? departmentId) : station;
+  };
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -400,7 +407,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
             : review.item.stage === 'review' ? 'ينتقل الطلب إلى معتمد نهائي آخر قبل إرسال أي تنبيه.'
             : 'سيُضاف هذا المسار إلى طابور التنفيذ لمرة واحدة.'}</p>
         </> : review.action === 'run-once' ? <>
-          <p className="break-words text-sm font-bold">{review.title} · {stationName(target?.stationId)} · الإصدار {review.revision} · {review.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
+          <p className="break-words text-sm font-bold">{review.title} · {destination(target?.stationId, target?.departmentId)} · الإصدار {review.revision} · {review.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}</p>
           <ol className="list-decimal ps-5 text-sm">{(review.branch === 'then' ? review.rule.actions : review.rule.otherwiseActions!).map(action =>
             <li key={action}>{action === 'assignee_reminder' ? 'تذكير المكلّف' : 'رفع تنبيه إلى القسم'}</li>)}</ol>
           <p className="text-sm">يتطلب التنفيذ لمرة واحدة موافقة مراجع ثم معتمد نهائي. يجب أن يكونا شخصين آخرين. لا تُرسل التنبيهات عند تقديم الطلب.</p>
@@ -441,7 +448,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
                     {status}
                   </span></div>
                 {grant && <p className="mt-1 break-words text-sm font-bold">
-                  {tasks.find(task => task.id === grant.taskId)?.title ?? 'مهمة غير ظاهرة في حسابك'} · {stationName(grant.targetStationId ?? publication.stationId)} · {grant.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}
+                  {tasks.find(task => task.id === grant.taskId)?.title ?? 'مهمة غير ظاهرة في حسابك'} · {destination(grant.targetStationId ?? publication.stationId, grant.targetDepartmentId)} · {grant.branch === 'then' ? 'المسار الأساسي' : 'المسار البديل'}
                 </p>}
                 <p className="mt-1 text-xs text-slate-600">{grant ? 'تاريخ الطلب ' : 'نُشرت '}{timestamp.format(new Date(publication.publishedAt))} · نهاية المهلة {timestamp.format(new Date(publication.expiresAt))}</p>
                 <div className="mt-2"><TaskAutomationRuleDisplay rule={publication.rule} /></div>
@@ -458,7 +465,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
             {snapshot.pending.map(job => {
               const task = tasks.find(item => item.id === job.taskId);
               return <li key={job.id} className="py-2 text-sm"><strong>{task?.title || 'مهمة غير ظاهرة في قائمة حسابك'}</strong>
-                <p className="mt-1 text-xs text-slate-600">{stationName(job.stationId)} · {taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {job.attempts ? `إعادة المحاولة ${job.attempts + 1} من 3` : job.completedSteps ? 'بانتظار الخطوة التالية' : 'بانتظار المحاولة الأولى'} · الموعد {timestamp.format(new Date(job.nextAttemptAt))}</p>
+                <p className="mt-1 text-xs text-slate-600">{destination(job.stationId, job.targetDepartmentId)} · {taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {job.attempts ? `إعادة المحاولة ${job.attempts + 1} من 3` : job.completedSteps ? 'بانتظار الخطوة التالية' : 'بانتظار المحاولة الأولى'} · الموعد {timestamp.format(new Date(job.nextAttemptAt))}</p>
                 {job.completedSteps !== undefined && <p className="mt-1 text-xs text-slate-700">الخطوات المكتملة {job.completedSteps} · الإشعارات المرسلة {job.delivered ?? 0}</p>}
               </li>;
             })}
@@ -471,7 +478,7 @@ export function TaskAutomationPublicationPanel({ dbId, userId, stationId, depart
               const reviewed = snapshot.publications.find(item => item.id === job.publicationId)?.reviewed;
               const task = tasks.find(item => item.id === job.taskId);
               return <li key={job.id} className="py-2 text-sm"><strong>{task?.title || 'مهمة غير ظاهرة في قائمة حسابك'}</strong>
-                <p className="mt-1 text-xs text-slate-600">{stationName(job.stationId)} · {taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {reviewed &&
+                <p className="mt-1 text-xs text-slate-600">{destination(job.stationId, job.targetDepartmentId)} · {taskAutomationEventLabel(job.event)} · الإصدار {job.ruleRevision} · {reviewed &&
                   (reviewed.branch === 'then' ? 'المسار الأساسي · ' : 'المسار البديل · ')}{job.result ? runResultLabel[job.result] : 'النتيجة غير متاحة'} · {timestamp.format(new Date(job.completedAt || job.occurredAt))} · إشعارات {job.notifications ?? 0}</p>
               </li>;
             })}

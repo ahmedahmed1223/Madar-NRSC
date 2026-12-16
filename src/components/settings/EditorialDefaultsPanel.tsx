@@ -17,6 +17,7 @@ const descriptions: Record<EditorialKey, string> = {
   deskChiefId: 'يصل التصعيد إلى رئيس التحرير المخوّل بالاعتماد إذا استمر الانتظار. لا يتكرر التنبيه للمستلم نفسه.',
   deskBackupMinutes: 'من لحظة تسجيل العاجل على الخادم. اترك البديل دون اختيار لإيقاف هذه المرحلة.',
   deskChiefMinutes: 'من لحظة تسجيل العاجل على الخادم. اترك الرئيس دون اختيار لإيقاف هذه المرحلة.',
+  bulletinReminderMinutes: 'تنبيه واحد للمحرر المسؤول إذا غابت القصص أو بقيت قصص بانتظار الاعتماد. اختر من ١ إلى ١٢٠ دقيقة أو صفرًا للإيقاف.',
   defaultNewsPriority: 'القيمة الأولية عند إنشاء خبر.',
   defaultSegmentDurationSeconds: 'المدة المقترحة للفقرة الجديدة.',
   breakingDurationHours: 'مدة بقاء الخبر عاجلًا عند تشغيله.',
@@ -31,6 +32,7 @@ const ids: Record<EditorialKey, string> = {
   defaultNewsPriority: 'station-priority-select', defaultSegmentDurationSeconds: 'station-duration-input',
   editorAssistantEnabled: 'station-assistant-checkbox', breakingDurationHours: 'station-breaking-input',
   fieldBreakingLineLimit: 'station-field-line-limit',
+  bulletinReminderMinutes: 'station-bulletin-reminder',
 };
 
 interface Props {
@@ -83,6 +85,9 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
       className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as typeof values.defaultNewsPriority)}>
       {Object.entries(priorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>;
+    if (key === 'bulletinReminderMinutes') return <input id={id} aria-describedby={described} type="number"
+      inputMode="numeric" min={0} max={120} step={1} placeholder="معطّل" value={values[key] || ''}
+      onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;
     if (key === 'fieldBreakingLineLimit') return <input id={id} aria-describedby={described} type="number"
       inputMode="numeric" min={0} step={1} placeholder="بلا حد" value={values[key] || ''}
       onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;

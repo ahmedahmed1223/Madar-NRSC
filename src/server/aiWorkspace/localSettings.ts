@@ -101,7 +101,7 @@ export function aiWorkspaceLocalSettingsRouter(
         const blocked = Object.entries(next.values.capabilities ?? {}).filter(([, allowed]) => !allowed).map(([name]) => name);
         db.setMeta(policyKey, JSON.stringify(next));
         recordAuditEntry(db, actor.user, 'AI_WORKSPACE_LOCAL_POLICY_UPDATED', 'settings', policyKey, 'INFO',
-          `${next.values.enabled ? 'تفعيل' : 'إيقاف'} التوليد المحلي؛ ${next.values.allowedModels.length} نموذجًا محليًا، ${next.values.remote?.routes.length ?? 0} نموذجًا خارجيًا، بحث ويب تلقائي ${next.values.remote?.webSearchModels?.length ?? 0}، سياق خارجي ${next.values.remote?.allowContext ? "بمراجعة" : next.values.remote?.allowHistoryOnly ? "سجل المحادثة بمراجعة" : "معطّل"}، القدرات المعطّلة ${blocked.join(", ") || "لا توجد"}`, req.ip);
+          `${next.values.enabled ? 'تفعيل' : 'إيقاف'} التوليد المحلي؛ ${next.values.allowedModels.length} نموذجًا محليًا، ${next.values.remote?.routes.length ?? 0} نموذجًا خارجيًا، بحث ويب تلقائي ${next.values.remote?.webSearchModels?.length ?? 0}، سياق خارجي ${next.values.remote?.allowContext ? "بمراجعة" : next.values.remote?.allowHistoryOnly ? "سجل المحادثة بمراجعة" : "معطّل"}، موافقة الجلسة ${next.values.remote?.allowSessionApproval === false ? "معطّلة" : "متاحة"}، القدرات المعطّلة ${blocked.join(", ") || "لا توجد"}`, req.ip);
         return { kind: 'saved' as const, data: state(actor) };
       });
       if (result.kind === 'forbidden') return failure(res, 403, 'FORBIDDEN', 'لم تعد صلاحية إدارة الإعداد متاحة.');

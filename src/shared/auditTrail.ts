@@ -267,13 +267,14 @@ const SETTING_LABELS: Record<string, string> = {
   newsApprovalPolicy: 'مسار اعتماد الأخبار', urgentApprovalException: 'استثناء التدقيق للعاجل',
   deskDutyPolicy: 'تنبيه الديسك', deskBackupId: 'المحرر البديل', deskChiefId: 'رئيس التحرير',
   deskBackupMinutes: 'مهلة البديل', deskChiefMinutes: 'مهلة رئيس التحرير',
+  bulletinReminderMinutes: 'تذكير محرر النشرة قبل البث',
   breakingDurationHours: 'مدة العاجل', newsTemplates: 'قوالب الأخبار', cardStepTypes: 'أنواع مهام البطاقات', setup: 'الإعداد السريع',
   storage: 'التخزين', onAirDisplayMode: 'عرض الهواء', studioDisplayMode: 'عرض الاستديو', allowOfflineScriptEdits: 'تعديل النصوص وموجز الحلقة دون اتصال',
   moduleAccess: 'إتاحة الوحدات', colorPalette: 'ألوان الواجهة',
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };
 const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'editorAssistantEnabled', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
-const deskKeys = ['deskDutyPolicy', 'deskBackupId', 'deskChiefId', 'deskBackupMinutes', 'deskChiefMinutes', 'newsApprovalPolicy', 'urgentApprovalException'];
+const deskKeys = ['deskDutyPolicy', 'deskBackupId', 'deskChiefId', 'deskBackupMinutes', 'deskChiefMinutes', 'newsApprovalPolicy', 'urgentApprovalException', 'bulletinReminderMinutes'];
 for (const key of deskKeys) SCALAR.add(key);
 /** Sections described elsewhere (stations, departments) or not worth an entry. */
 const NOT_SETTINGS = new Set(['stations', 'stationsArchive', 'stationGroups', 'departments', 'id', 'updatedAt']);

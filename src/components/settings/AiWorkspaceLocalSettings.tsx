@@ -86,7 +86,7 @@ function ChatFeatures({ values, disabled, onChange }: CapabilityProps) {
 export function AiWorkspaceCapabilities({ values, disabled, onChange }: CapabilityProps) {
   return <fieldset disabled={disabled} className="space-y-2 border-b border-slate-200 pb-4">
     <legend className="text-sm font-bold">قدرات النماذج المحلية والخارجية</legend>
-    <p className="text-sm leading-6 text-slate-700">حدّد ما يمكن للنموذج استخدامه ضمن صلاحيات الموظف. يتطلب إرفاق السياق بنموذج خارجي السماح به أدناه ومراجعة الموظف لكل إرسال. تظل سياسة المؤسسة الأساسية سارية.</p>
+    <p className="text-sm leading-6 text-slate-700">حدّد ما يمكن للنموذج استخدامه ضمن صلاحيات الموظف. اختر بين موافقة واحدة للجلسة أو مراجعة الموظف لكل إرسال خارجي.</p>
     <div className="grid gap-x-4 sm:grid-cols-2">
       {contextGroups.map(group => <div key={group.title}>
       <strong className="text-xs text-slate-600">{group.title}</strong>
@@ -302,12 +302,17 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         {!!routes.length && <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={remote.allowContext}
             onChange={event => setDraft({ ...draft, remote: { ...remote, allowContext: event.target.checked, allowHistoryOnly: undefined } })} />
-          السماح بإرفاق سجل المحادثة والتعليمات والذاكرة بعد اختيار الموظف ومراجعته لكل إرسال
+          السماح بسجل المحادثة وإرفاق التعليمات والذاكرة التي يختارها الموظف
         </label>}
         {!!routes.length && !remote.allowContext && <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={!!remote.allowHistoryOnly}
             onChange={event => setDraft({ ...draft, remote: { ...remote, allowHistoryOnly: event.target.checked || undefined } })} />
-          السماح بمتابعة سياق المحادثة فقط بعد مراجعة كل إرسال، دون إضافة ذاكرة المؤسسة أو ملفاتها
+          السماح بمتابعة سجل المحادثة فقط دون ذاكرة المؤسسة أو ملفاتها
+        </label>}
+        {!!routes.length && <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={remote.allowSessionApproval !== false}
+            onChange={event => setDraft({ ...draft, remote: { ...remote, allowSessionApproval: event.target.checked } })} />
+          السماح للجميع بموافقة واحدة للجلسة في المحادثات المحفوظة. عند الإيقاف يراجع الموظف كل إرسال خارجي. تبقى صلاحيات البحث والسجل والذاكرة مستقلة.
         </label>}
       </fieldset>
       <details open className="space-y-3 rounded-xl border border-slate-200 p-4">
@@ -353,7 +358,7 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         <p className="mt-1 text-sm">النماذج الخارجية · {routes.map(r => providerName[r.provider] + ' / ' + r.model).join('، ') || 'معطّلة'}</p>
         {(webModels.length > 0 || !!snapshot.policy.remote?.webSearchModels?.length) &&
           <p className="mt-1 text-sm">بحث الويب التلقائي · <bdi>{webModels.join('، ') || 'معطّل'}</bdi></p>}
-        {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري بعد المراجعة' : remote.allowHistoryOnly ? 'آخر الرسائل بعد المراجعة دون سياق المؤسسة' : 'الرسالة الحالية فقط'}</p>}
+        {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري' : remote.allowHistoryOnly ? 'آخر الرسائل دون سياق المؤسسة' : 'الرسالة الحالية فقط'} · {remote.allowSessionApproval === false ? 'مراجعة كل إرسال' : 'موافقة الجلسة متاحة'}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void save()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد الحفظ'}</button>
           <button type="button" className={button} disabled={busy} onClick={() => setReview(false)}>العودة إلى التحرير</button>

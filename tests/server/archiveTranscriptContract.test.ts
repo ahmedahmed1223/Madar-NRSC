@@ -2,6 +2,18 @@ import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import express from 'express';
 import { expect, it, vi } from 'vitest';
 import { createTestServer, listen, loginAgent } from '../helpers';
+import { verifyTranscriptEvidence } from '../../src/server/aiWorkspace/transcriptEvidence';
+import { archiveProjectBinding } from '../../src/server/mediaArchiveConnection';
+import { rankArchivePassages } from '../../src/server/studioEvidenceReplay';
+
+it('ranks matching archive materials locally while keeping cues intact and falls back on bad scores', async () => {
+  const rows = ['الأولى', 'الثانية'].map((title, i) => ({ title, matches: [{ text: 'مياه الشرب', startMs: i * 1300 }] }));
+  const signal = new AbortController().signal;
+  for (const order of ['semantic', 'hybrid'] as const) {
+    expect(await rankArchivePassages(async () => [0, 1], 'مياه', rows, signal, order)).toEqual([rows[1], rows[0]]);
+    expect(await rankArchivePassages(async () => [1, NaN], 'مياه', rows, signal, order)).toBe(rows);
+  }
+});
 
 it('keeps signed Arabic transcript citations exact and read-only, and honors revoked archive access', async () => {
   const path = '/api/v1/media-archive';
@@ -87,6 +99,11 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
       .query({ binding, q: q.normalize('NFD'), state: 'active', actorId: support.id, stationId: 'another-station' }).expect(200);
     expect(response.body).toEqual({ items: [{ ...material, mediaKind: 'video', contentType: 'video/mp4', canThumbnail: true }], nextCursor: null });
     expect(calls.at(-1)).toEqual({ subject: authorized, method: 'GET', path: '/internal/v1/archive/transcripts', query: { q, state: 'active' } });
+    const citation = { kind: 'transcript' as const, materialId: material.materialId, title: material.title,
+      binding: archiveProjectBinding(new URL(remote.baseUrl)), query: q, startMs: matches[0].startMs, quote: matches[0].text };
+    expect(await verifyTranscriptEvidence(db, authorized, [citation, citation])).toBe(true);
+    expect(await verifyTranscriptEvidence(db, authorized, [{ ...citation, quote: 'نص آخر' }])).toBe(false);
+    expect(await verifyTranscriptEvidence(db, authorized, [{ ...citation, startMs: 999999 }])).toBe(false);
     malformed = true;
     await editor.get(path + '/transcripts').query({ q })
       .expect('Cache-Control', 'private, no-store').expect(503, { code: 'ARCHIVE_UNAVAILABLE' });
@@ -98,6 +115,7 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
     await editor.get(path + '/transcripts').query({ q })
       .expect('Cache-Control', 'private, no-store').expect(503, { code: 'ARCHIVE_UNAVAILABLE' });
     allowed = false;
+    expect(await verifyTranscriptEvidence(db, authorized, [citation])).toBe(false);
     await editor.get(path + '/transcripts').query({ q }).expect(403, { code: 'ARCHIVE_FORBIDDEN' });
     await editor.get(stream).set('Range', 'bytes=0-3').expect(403, { code: 'ARCHIVE_FORBIDDEN' });
     expect(calls.every(call => call.method === 'GET')).toBe(true);

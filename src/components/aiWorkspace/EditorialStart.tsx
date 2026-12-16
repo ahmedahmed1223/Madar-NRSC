@@ -36,6 +36,7 @@ export function TurnContext(props: {
   optionsOpen: boolean; toggleOptions: () => void;
   model: string; remote: boolean; temporary: boolean; include: boolean; history: boolean;
   onFollow?: () => void; following?: boolean; localHistory?: boolean; webEnabled?: boolean;
+  starting?: boolean; historyAvailable?: boolean; webAvailable?: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
   activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
   evidence: readonly StudioEvidenceHit[];
@@ -49,7 +50,9 @@ export function TurnContext(props: {
     model && memory.length && 'ذاكرة ' + memory.join('، '),
     props.webEnabled && 'بحث تلقائي',
     props.include && props.agent, remote && props.history && !props.following && 'آخر الرسائل',
-    model && !props.onFollow && (props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط'),
+    props.starting && props.webAvailable && 'بحث الويب متاح',
+    props.starting && (props.historyAvailable || props.localHistory) && 'متابعة السياق متاحة',
+    model && !props.starting && !props.onFollow && (props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط'),
     props.include && activeRecordAttached && 'السجل المفتوح',
     props.include && useTools && 'أدوات مدار',
     totalRefs > 0 && (props.include ? totalRefs + ' مصادر' : 'المصادر غير مرفقة'),
@@ -64,7 +67,7 @@ export function TurnContext(props: {
     </div>}
     <span title={model}>{summary}</span>
     {props.onFollow && <button type="button" aria-label="متابعة سياق المحادثة" aria-pressed={props.following}
-      title={props.following ? 'إيقاف متابعة السياق' : 'راجع آخر الرسائل مع كل سؤال متابعة. يُستثنى السجل من بحث الويب.'}
+      title={props.following ? 'إيقاف متابعة السياق' : 'إرفاق آخر الرسائل مع أسئلة المتابعة. يُستثنى السجل من بحث الويب.'}
       disabled={props.sending} onClick={props.onFollow}>
       <MessagesSquare size={16} aria-hidden/>{props.following ? 'متابعة مفعّلة' : 'متابعة السياق'}
     </button>}

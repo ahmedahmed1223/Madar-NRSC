@@ -49,23 +49,35 @@ export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
   let notifyIdle = () => {};
+  let priorityTimer: ReturnType<typeof setTimeout> | undefined;
   let admissionWindow: Promise<void> | undefined;
   let burst: Promise<boolean> | undefined;
+  function endPriority() {
+    clearTimeout(priorityTimer);
+    priorityTimer = undefined;
+    if (!idle) return;
+    idle = undefined;
+    notifyIdle();
+  }
   function startWrite() {
-    if (pendingWrites++ === 0) idle = new Promise(resolve => { notifyIdle = resolve; });
+    if (pendingWrites++ === 0) {
+      idle = new Promise(resolve => { notifyIdle = resolve; });
+      // Priority is a scheduling hint, never a lock or an authorization proof.
+      // Reserve at most 100 ms of the 500 ms search target for one continuous
+      // writer wave. A stalled commit must not expire all 50 waiting readers.
+      // Reads still require both snapshots and the current authority fence.
+      priorityTimer = setTimeout(endPriority, 100);
+    }
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      if (--pendingWrites === 0) {
-        notifyIdle();
-        idle = undefined;
-      }
+      if (--pendingWrites === 0) endPriority();
     };
   }
   return {
     startWrite,
-    get writing() { return pendingWrites > 0; },
+    get writerHasPriority() { return idle !== undefined; },
     // Coalesce readers arriving in the same burst before they contend with a foreground save.
     yieldAdmission() {
       admissionWindow ??= new Promise<void>(resolve => {
@@ -137,7 +149,7 @@ export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSave
     const { req, res, deadline, dispatch } = waiting[0];
     // Recheck synchronously on every turn. A new writer can acquire priority
     // between the previous writer resolving its waiters and the next poll.
-    if (gate.writing && !req.aborted && !res.destroyed && performance.now() < deadline) {
+    if (gate.writerHasPriority && !req.aborted && !res.destroyed && performance.now() < deadline) {
       void gate.waitUntilIdle(deadline).then(() => setImmediate(dispatchNext));
       return;
     }
@@ -226,21 +238,37 @@ export function createIndexedTaskLauncherReader(
  */
 export function queueIndexedTaskLauncherReads(read: NativeTaskLauncherTestReader): NativeTaskLauncherTestReader {
   const maxPending = 50;
-  const slots = Array.from({ length: indexedTaskLauncherConcurrency }, () => ({
-    pending: 0, retired: false, drain: Promise.resolve(),
-  }));
+  // Keep one FIFO, not a promise chain per connection. A slow drain should
+  // occupy only its own slot, never the next 1/N of unrelated applicants.
+  type Result = Awaited<ReturnType<NativeTaskLauncherTestReader>>;
+  type Job = { input: Parameters<NativeTaskLauncherTestReader>[0]; resolve: (value: Result) => void; reject: (reason: unknown) => void };
+  const waiting: Job[] = [];
+  let capacity: number = indexedTaskLauncherConcurrency;
+  let active = 0;
+  async function drain() {
+    active++;
+    try {
+      while (waiting.length) {
+        const { input, resolve, reject } = waiting.shift()!;
+        if (input.signal.aborted || performance.now() >= input.deadlineAt) {
+          resolve(undefined);
+          continue;
+        }
+        try { resolve(await read(input)); }
+        catch (error) {
+          capacity--;
+          reject(error);
+          if (capacity === 0) for (const job of waiting.splice(0)) job.resolve(undefined);
+          return;
+        }
+      }
+    } finally { active--; }
+  }
   return input => {
-    if (slots.reduce((total, slot) => total + slot.pending, 0) >= maxPending) return Promise.resolve(undefined);
-    const slot = slots.filter(item => !item.retired).sort((a, b) => a.pending - b.pending)[0];
-    if (!slot) return Promise.resolve(undefined);
-    slot.pending++;
-    const result = slot.drain.then(() => {
-      if (!slot.retired && !input.signal.aborted && performance.now() < input.deadlineAt) return read(input);
+    if (!capacity || active + waiting.length >= maxPending) return Promise.resolve(undefined);
+    return new Promise<Result>((resolve, reject) => {
+      waiting.push({ input, resolve, reject });
+      if (active < capacity) void drain();
     });
-    slot.drain = result.then(
-      () => { slot.pending--; },
-      () => { slot.pending--; slot.retired = true; },
-    );
-    return result;
   };
 }

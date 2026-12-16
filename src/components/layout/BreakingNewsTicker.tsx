@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCollection } from '../../hooks/useCollection';
 import { apiService } from '../../services/api';
+import { apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import type { AnnouncementRecord } from '../../shared/announcements';
@@ -42,6 +43,32 @@ export function BreakingNewsTicker(props: Props) {
   const canWires = can('wires');
   const allowNotices = can('announcements');
   const visible = !hidden && preferences.enabled;
+  const showFocus = visible && preferences.focus && can('work-focus');
+  const [focuses, setFocuses] = useState<{ id: string; title: string }[]>([]);
+  useEffect(() => {
+    if (!showFocus) { setFocuses([]); return; }
+    let request: AbortController | undefined;
+    const refresh = async () => {
+      request?.abort();
+      if (document.hidden) return;
+      const current = request = new AbortController();
+      try {
+        const result = await apiFetch<{ items: typeof focuses }>('/api/v1/work-focus?view=ticker',
+          { cache: 'no-store', signal: current.signal });
+        if (!current.signal.aborted) setFocuses(result.items);
+      } catch {
+        if (!current.signal.aborted) setFocuses([]);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [showFocus, database, account.id, account.stationId, account.departmentId, account.role]);
   useEffect(() => {
     if (!visible) return;
     const update = () => { if (!document.hidden) setNow(Date.now()); };
@@ -69,10 +96,11 @@ export function BreakingNewsTicker(props: Props) {
     };
     return tickerItems({ userId: account.id, preferences, now: time, items, wires: canWires ? wires : [],
       announcements: allowNotices ? announcements : [],
+      focuses: showFocus ? focuses : [],
       notices: notifications.filter(item => !isNotificationSnoozed(item, snoozed, time)
         && !!notificationInboxPath(item.linkUrl, permitted)),
     }).filter(item => !!notificationInboxPath(item.link, permitted));
-  }, [visible, preferences, account, items, wires, canWires, announcements, allowNotices, notifications, now]);
+  }, [visible, preferences, account, items, wires, canWires, announcements, allowNotices, notifications, now, showFocus, focuses]);
 
   const close = () => setSettingsOpen(false);
   const save = (next: TickerPreferences) => {

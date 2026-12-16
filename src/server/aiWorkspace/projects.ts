@@ -133,6 +133,10 @@ function editable(role: string) {
 
 function projectAt(db: NewsroomDatabase, req: Request, id: string, write: boolean) {
   const actor = currentActor(db, req, write);
+  return projectForActor(db, actor, id, write);
+}
+
+export function projectForActor(db: NewsroomDatabase, actor: AuthContext, id: string, write: boolean) {
   const stored = parseStoredProject(write ? db.lockMeta(projectKey(id)) : db.getMeta(projectKey(id)));
   if (!stored) throw new BusinessWriteError(404, 'المشروع غير متاح.');
   const role = assertProjectReadable(db, actor, stored.project);

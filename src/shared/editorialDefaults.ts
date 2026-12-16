@@ -17,6 +17,7 @@ export function editorialDefaults(settings: Partial<SystemSettings> = {}, statio
     deskChiefId: local?.deskChiefId ?? settings.deskChiefId ?? '',
     deskBackupMinutes: local?.deskBackupMinutes ?? settings.deskBackupMinutes ?? 2,
     deskChiefMinutes: local?.deskChiefMinutes ?? settings.deskChiefMinutes ?? 5,
+    bulletinReminderMinutes: local?.bulletinReminderMinutes ?? settings.bulletinReminderMinutes ?? 0,
     editorAssistantEnabled: local?.editorAssistantEnabled ?? settings.editorAssistantEnabled ?? true,
   };
 }
@@ -28,6 +29,8 @@ export function fieldBreakingLineError(line: unknown, limit: number): string | n
 }
 
 function invalidDefaults(settings: StationEditorialDefaults) {
+  const lead = settings.bulletinReminderMinutes;
+  if (lead !== undefined && (!Number.isSafeInteger(lead) || lead < 0 || lead > 120)) return 'اختر مهلة تذكير النشرة بين صفر و١٢٠ دقيقة.';
   if (settings.deskDutyPolicy !== undefined && !['all', 'auto', 'required'].includes(settings.deskDutyPolicy)) return 'اختر سياسة صالحة لتنبيهات الديسك.';
   for (const id of [settings.deskBackupId, settings.deskChiefId]) {
     if (id !== undefined && (typeof id !== 'string' || id.length > 200 || id !== id.trim())) return 'اختر حسابًا صالحًا للتصعيد.';

@@ -4,6 +4,7 @@ import {
 	ChevronDown,
 	ChevronUp,
 	Copy,
+	Eraser,
 	GitBranch,
 	Globe,
 	Maximize2,
@@ -1364,24 +1365,26 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</button>
 								</div>
 							)}
+							<div className="aiw-composer-footer">
 							{composerDraft && (
-								<div className="aiw-draft-actions">
+								<div className="aiw-draft-actions" role="group" aria-label="أدوات الرسالة">
 								{onWebSearch && <button type="button" className="aiw-search-now"
 									disabled={!canDraft || !composerDraft.trim() || sending || (!temporary && !!list.incoming)}
 									title="البحث بالرسالة فقط دون السجل أو المرفقات"
 									onClick={() => submit(onWebSearch)}>
-									<Globe size={16} aria-hidden /> بحث الويب الآن
+									<Globe size={18} aria-hidden /><span>بحث الويب الآن</span>
 								</button>}
 								<button
 									className="aiw-clear-draft"
+									title="مسح النص"
+									aria-label="مسح النص"
 									type="button"
 									onClick={() => changeComposerDraft("")}
 								>
-									مسح النص
+									<Eraser size={18} aria-hidden />
 								</button>
 								</div>
 							)}
-							<div className="aiw-composer-footer">
 								<small id="aiw-compose-hint">
 									{temporary && !onSend && "لا يُحفظ النص المؤقت. "}
 									{!onSend ? modelHint : temporary

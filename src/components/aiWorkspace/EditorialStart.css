@@ -91,6 +91,53 @@
 }
 .aiw-dock .aiw-history-top button { font-size: .825rem; color: var(--color-blue-800); }
 .aiw-dock .aiw-composer-footer .aiw-begin { min-width: max-content; }
+.aiw-dock .aiw-composer-footer {
+  gap: .5rem;
+  padding-block: .25rem;
+  align-items: center;
+}
+.aiw-dock .aiw-composer-footer > button {
+  min-block-size: 44px;
+  border-radius: .85rem;
+  gap: .45rem;
+}
+.aiw-dock .aiw-draft-actions {
+  flex: none;
+  gap: .25rem;
+}
+.aiw-dock .aiw-draft-actions .aiw-clear-draft {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border-radius: .75rem;
+  color: var(--color-slate-700);
+}
+.aiw-dock .aiw-draft-actions .aiw-clear-draft:hover {
+  color: var(--color-rose-800);
+  background: var(--color-rose-50);
+}
+@container aiw-dock (max-width: 34rem) {
+  .aiw-dock .aiw-draft-actions .aiw-search-now {
+    inline-size: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .aiw-dock .aiw-draft-actions .aiw-search-now span {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+  .aiw-dock .aiw-composer-footer { flex-wrap: wrap; }
+  .aiw-dock .aiw-composer-footer .aiw-draft-actions + small {
+    order: 1;
+    flex-basis: 100%;
+    line-height: 1.3;
+  }
+}
 .aiw-start-actions { margin-bottom: .5rem; }
 @container aiw-dock (max-width: 700px) {
   .aiw-dock .aiw-areas { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1px; padding: .2rem; overflow-x: hidden; }

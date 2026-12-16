@@ -39,7 +39,7 @@ function candidates(query: string, items: StudioEvidenceHit[]) {
 }
 
 // Weighted reciprocal rank fusion. Similarity never decides whether a result exists.
-function fuse(items: StudioEvidenceHit[], eligible: ReturnType<typeof candidates>, scores: number[], order: 'semantic' | 'hybrid' = 'hybrid') {
+function fuse<T>(items: T[], eligible: { hit: T; index: number }[], scores: number[], order: 'semantic' | 'hybrid' = 'hybrid') {
   if (!Array.isArray(scores) || scores.length !== eligible.length ||
       eligible.some((_, i) => !Number.isFinite(scores[i]) || Math.abs(scores[i]!) > 1.000001)) return items;
   const ranked = eligible.map(({ hit, index }, i) => ({ hit, index, similarity: scores[i]!, score: 0 }));
@@ -83,6 +83,21 @@ export function replayEvidenceRanking(replay: EvidenceReplay, scope: Scope, quer
 }
 
 export type EvidenceLocalScorer = (query: string, passages: string[], signal: AbortSignal) => Promise<number[]>;
+
+export async function rankArchivePassages<T extends { title: string; matches: { text: string }[] }>(
+  score: EvidenceLocalScorer, query: string, items: T[], closed: AbortSignal, order: 'semantic' | 'hybrid',
+) {
+  const parsed = parseQuery(query);
+  if (closed.aborted || parsed.empty || parsed.phrases.length || parsed.excluded.length || items.length < 2) return items;
+  const pool = items.slice(0, 30).map((hit, index) => ({ hit, index }));
+  const passages = pool.map(({ hit }) => (hit.title + '. ' + hit.matches.slice(0, 3).map(m => m.text).join(' ')).slice(0, 1000));
+  const signal = AbortSignal.any([closed, AbortSignal.timeout(8000)]);
+  try {
+    const scores = await Promise.race([score(query, passages, signal),
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
+    return signal.aborted ? items : fuse(items, pool, scores, order);
+  } catch { return items; }
+}
 
 export function rankLocalEvidence(score: EvidenceLocalScorer, query: string, items: StudioEvidenceHit[], closed: AbortSignal,
   order: 'semantic' | 'hybrid' = 'hybrid') {

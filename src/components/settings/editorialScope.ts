@@ -16,6 +16,7 @@ export const editorialLabels: Record<EditorialKey, string> = {
   deskBackupMinutes: 'مهلة تنبيه البديل (دقيقة)',
   deskChiefId: 'رئيس التحرير',
   deskChiefMinutes: 'مهلة التصعيد لرئيس التحرير (دقيقة)',
+  bulletinReminderMinutes: 'تذكير محرر النشرة قبل البث (دقيقة)',
   editorAssistantEnabled: 'إظهار المساعد في محرري الأخبار والنشرات',
 };
 export const editorialKeys = Object.keys(editorialLabels) as EditorialKey[];
@@ -30,6 +31,7 @@ export function displayEditorialValue(key: EditorialKey, value: unknown, account
   if (key === 'deskDutyPolicy') return deskDutyLabels[value as keyof typeof deskDutyLabels];
   if (key === 'deskBackupId' || key === 'deskChiefId') return value ? accountName?.(String(value)) ?? 'حساب غير متاح' : 'بلا تصعيد';
   if (key === 'fieldBreakingLineLimit' && value === 0) return 'بلا حد';
+  if (key === 'bulletinReminderMinutes') return value ? String(value) + ' د' : 'معطّل';
   if (key === 'editorAssistantEnabled') return value ? 'مفعّل' : 'معطّل';
   if (key === 'defaultNewsPriority') return priorityLabels[value as NewsPriority];
   return String(value);

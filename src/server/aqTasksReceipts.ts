@@ -40,8 +40,8 @@ type ReceiptTransaction = {
   getItemDigest(itemId: string): string | undefined;
   resolveEmployee(aqUserId: number): string | undefined;
   insertItem(item: Achievement, fingerprint: string, employeeId: string): void;
-  getPendingEmployee(itemId: string): number | undefined;
-  insertPending(itemId: string, aqUserId: number): void;
+  getPending(itemId: string): { aqUserId: number; fingerprint?: string } | undefined;
+  insertPending(itemId: string, aqUserId: number, fingerprint: string): void;
   clearPending(itemId: string): void;
   insertReceipt(batchId: string, stored: StoredReceipt): void;
 };
@@ -105,20 +105,22 @@ export function receiveAqBatch(
         else rejected.push({ index, code: 'item_conflict' });
         return;
       }
-      // Keep only the source identity needed for reconciliation, not the rejected item body.
-      const pendingEmployee = transaction.getPendingEmployee(item.itemId);
-      if (pendingEmployee !== undefined && pendingEmployee !== item.employeeAqId) {
+      // Pin the original event across mapping delays without retaining rejected content.
+      // Older pending markers only recorded the source employee.
+      const pending = transaction.getPending(item.itemId);
+      if (pending && (pending.aqUserId !== item.employeeAqId ||
+          (pending.fingerprint !== undefined && pending.fingerprint !== itemDigest))) {
         rejected.push({ index, code: 'item_conflict' });
         return;
       }
       const employee = transaction.resolveEmployee(item.employeeAqId);
       if (employee === undefined) {
-        if (pendingEmployee === undefined) transaction.insertPending(item.itemId, item.employeeAqId);
+        if (!pending) transaction.insertPending(item.itemId, item.employeeAqId, itemDigest);
         rejected.push({ index, code: 'unknown_employee' });
         return;
       }
       transaction.insertItem(item, itemDigest, employee);
-      if (pendingEmployee !== undefined) transaction.clearPending(item.itemId);
+      if (pending) transaction.clearPending(item.itemId);
       accepted++;
     });
     const receipt: PersistedReceipt = {batchId, accepted, duplicate, rejected};

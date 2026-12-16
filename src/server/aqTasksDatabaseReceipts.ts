@@ -65,8 +65,8 @@ export function createAqDatabaseReceiptStore(db: NewsroomDatabase, config: Trust
               if (resolveEmployee(item.employeeAqId) !== employeeId) throw new Error('aq_invalid_employee_scope');
               insert(key('item', item.itemId), { fingerprint, employeeId, stationId, item });
             },
-            getPendingEmployee: id => read<{ aqUserId: number } | null>(key('pending', id))?.aqUserId,
-            insertPending: (id, aqUserId) => insert(key('pending', id), { aqUserId }),
+            getPending: id => read<{ aqUserId: number; fingerprint?: string } | null>(key('pending', id)) ?? undefined,
+            insertPending: (id, aqUserId, fingerprint) => insert(key('pending', id), { aqUserId, fingerprint }),
             // A reconciliation leaves a value-free marker, never the prior pending identity.
             clearPending: id => write(key('pending', id), null),
             insertReceipt: (id, receipt) => insert(key('receipt', id), receipt),

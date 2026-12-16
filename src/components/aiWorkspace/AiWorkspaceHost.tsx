@@ -105,7 +105,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const [knowledgeWorkspace, setKnowledgeWorkspace] = useState<StudioEvidenceWorkspace>(canOpenNewsroom ? 'newsroom' : 'programmes');
   const [thread, setThread] = useState<AiWorkspaceThread | null>(null);
   const [evidenceSelection, setEvidenceSelection] = useState<{ scope: string; items: StudioEvidenceHit[] } | null>(null);
-  const [attachedTranscripts, setAttachedTranscripts] = useState<{ scope: string; items: { materialId: string; title: string; startMs: number | null; quote: string }[] } | null>(null);
+  const [attachedTranscripts, setAttachedTranscripts] = useState<{ scope: string; items: Omit<Extract<AiWorkspaceEvidenceReference, { kind: 'transcript' }>, 'kind'>[] } | null>(null);
   const [attachActiveRecord, setAttachActiveRecord] = useState(false);
   const [useTools, setUseTools] = useState(false);
   const [quickCheckResult, setQuickCheckResult] = useState<{ label: string; answer: WorkspaceAnswer } | null>(null);
@@ -213,7 +213,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const includeInstructions = canInclude && consent?.key === contextKey && consent.instructions && !isTemporary;
   const [skipWebFor, setSkipWebFor] = useState<string | null>(null);
   const webScope = JSON.stringify([userId, entryScope, projectId, isTemporary ? 'temporary' : threadId]);
-  const webAvailable = (isTemporary || !!threadId) && remote?.provider === 'openai' && remote.webSearch === true;
+  const modelHasWeb = remote?.provider === 'openai' && remote.webSearch === true;
+  const webAvailable = (isTemporary || !!threadId) && modelHasWeb;
   const seenWarnings = useRef(new Set<string>());
   useEffect(() => {
     if (!canConfigureChat || !conversationOpen || !remote?.webSearchUnavailable) return;
@@ -518,7 +519,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
           : []
     );
     const transcriptRefs: AiWorkspaceEvidenceReference[] = transcriptItems.map(item => ({ kind: 'transcript' as const, ...item }));
-    const references: AiWorkspaceEvidenceReference[] = [...docRefs, ...transcriptRefs].slice(0, 6);
+    if (docRefs.length + transcriptRefs.length > 6) {
+      notify({ type: 'warning', message: 'اختر ستة أدلة كحد أقصى. أزل بعض المراجع قبل الإرسال.' });
+      return false;
+    }
+    const references: AiWorkspaceEvidenceReference[] = [...docRefs, ...transcriptRefs];
     const hasAttachments = !!(references.length || selectedAgent || effectiveActiveRecord || effectiveUseTools);
     // A web turn has its own review. Never merge a project, attachment or previous
     // turn into the search. Following resumes unchanged after this one question.
@@ -615,11 +620,13 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       محادثة مؤقتة
     </label>}
     {remote && <div className="aiw-remote-context">
-      <span>{includeHistory || includeInstructions ? 'ستراجع البيانات المختارة قبل الإرسال.' : 'خارج مدار · الرسالة الحالية فقط بعد المراجعة'}</span>
+      {!isTemporary && generation.sessionApproval ? <button type="button" disabled={generation.sending}
+        className="min-h-11 text-sm font-semibold underline" onClick={generation.forgetSession}>إلغاء موافقة الجلسة</button>
+        : <span>يُراجع الإرسال الخارجي قبل المتابعة.</span>}
       {historyAllowed && !following && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeHistory} onChange={event => setConsent({ key: contextKey, history: event.target.checked, instructions: !!includeInstructions })} />
         إرفاق آخر الرسائل لهذه المحاولة</label>}
-      {following && <small>ستراجع آخر الرسائل قبل إرسالها. يستخدم بحث الويب سؤالك الحالي فقط.</small>}
+      {following && <small>تُرفق آخر رسائل هذه المحادثة. يستخدم بحث الويب سؤالك الحالي فقط.</small>}
       {canInclude && !isTemporary && !freeMode && <label className="aiw-option-check"><input type="checkbox" disabled={generation.sending}
         checked={!!includeInstructions} onChange={event => setConsent({ key: contextKey, history: !!includeHistory, instructions: event.target.checked })} />
         السياق المسموح والمصادر المختارة</label>}
@@ -711,6 +718,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
   const contextStrip = <TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
+    starting={!threadId && !isTemporary} historyAvailable={historyAllowed} webAvailable={modelHasWeb}
     following={following} webEnabled={webSearch} localHistory={!remote && capabilities.history}
     onFollow={followKey ? () => {
       setFollowChoice({ key: followKey, active: !following });
@@ -800,15 +808,22 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
               {canOpenArchive && <button type="button" className="mb-3 min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-700"
             onClick={() => { onNavigate('/media-archive'); setPresentation('quick'); }}>فتح أرشيف الوسائط</button>}
           {canOpenArchive && <AiWorkspaceTranscriptSearch userId={userId} entry={entryScope}
-            onAttachTranscript={item => {
-              if (!thread || !enabled || isTemporary || !capabilities.evidence || freeMode || !correctDesk) return;
+            onAttachTranscript={thread && enabled && !isTemporary && capabilities.evidence && !freeMode && correctDesk && !projectOpen ? item => {
+              if (transcriptItems.some(existing => existing.materialId === item.materialId && existing.startMs === item.startMs)) {
+                notify({ type: 'info', message: 'المقطع مرفق بالفعل.' });
+                return;
+              }
+              if (transcriptItems.length >= 4) {
+                notify({ type: 'warning', message: 'أزل مقطعًا من المقاطع الأربعة قبل إضافة آخر.' });
+                return;
+              }
               setAttachedTranscripts(prev => {
                 const current = prev?.scope === evidenceScope ? prev.items : [];
                 if (current.some(existing => existing.materialId === item.materialId && existing.startMs === item.startMs)) return prev ?? { scope: evidenceScope, items: current };
-                return { scope: evidenceScope, items: [...current, item].slice(-4) };
+                return { scope: evidenceScope, items: [...current, item] };
               });
               notify({ type: 'info', message: `أُرفق مقطع «${item.title}» لسياق الإرسال التالي.` });
-            }}
+            } : undefined}
             onOpen={path => { onNavigate(path); setPresentation('quick'); }} />}
           {(canOpenNewsroom || canOpenProgrammes) && <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
             readOnly={!enabled || !thread || isTemporary || freeMode || !correctDesk || !capabilities.evidence} showArchive={canOpenArchive} publishedOnly allowWires={capabilities.evidence} selectedEvidence={evidence}
