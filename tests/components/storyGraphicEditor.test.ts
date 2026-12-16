@@ -1,9 +1,8 @@
 import { createElement } from 'react';
-import { switchGraphicTemplate } from '../../src/shared/bulletins';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { StoryGraphicEditor } from '../../src/components/bulletins/StoryGraphicEditor';
-import { graphicForKind, type GraphicKindDefinition, type StoryGraphic } from '../../src/shared/bulletins';
+import { graphicForKind, switchGraphicTemplate, type GraphicKindDefinition, type StoryGraphic } from '../../src/shared/bulletins';
 
 const template: GraphicKindDefinition = { id: 'STRAP', name: 'شارة اسم', base: 'STRAP', fields: ['الاسم', 'الصفة'] };
 it('keeps the name attached to its field after reordering and preserves additional text', () => {
@@ -34,4 +33,25 @@ it('keeps historic labels without offering edits to read-only users', () => {
   expect(html).toContain('المدينة');
   expect(html).toMatch(/<textarea[^>]*readonly/i);
   expect(html).not.toContain('<button');
+});
+
+it('renders native date, time and link inputs, a longer textarea and an Arabic-friendly decimal control', () => {
+  const html = render(graphicForKind({
+    ...template, fields: ['التاريخ', 'الوقت', 'الرابط', 'التفاصيل', 'العدد'],
+    fieldTypes: ['date', 'time', 'url', 'long', 'number'],
+  }, ['2026-12-02', '17:40', 'https://example.org', 'تفاصيل القصة', '١٢٫٥']));
+  for (const type of ['date', 'time', 'url']) expect(html).toContain(`type="${type}"`);
+  expect(html).toMatch(/<textarea[^>]*rows="4"[^>]*>تفاصيل القصة/);
+  expect(html).toMatch(/<input[^>]*inputmode="decimal"[^>]*value="١٢٫٥"/i);
+  expect(html).not.toContain('aria-invalid="true"');
+});
+
+it('offers migration when only the type changed and keeps incompatible transferred text visible', () => {
+  const current = { ...template, fieldTypes: ['date', 'number'] } satisfies GraphicKindDefinition;
+  const html = render(switchGraphicTemplate(current, graphicForKind(template, ['الأحد القادم', 'عشرة'])));
+  expect(html).toContain('استخدام حقول القالب الحالية');
+  expect(html).toContain('value="الأحد القادم"');
+  expect(html).not.toContain('type="date"');
+  expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
+  expect(html.match(/aria-describedby=/g)).toHaveLength(2);
 });

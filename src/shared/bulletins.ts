@@ -54,12 +54,21 @@ export const GRAPHIC_KINDS = [
   { id: 'MAP', name: 'خريطة' },
 ] as const;
 export type GraphicKind = (typeof GRAPHIC_KINDS)[number]['id'];
-export interface GraphicKindDefinition { id: string; name: string; base: GraphicKind; archived?: boolean; fields?: string[] }
+export const GRAPHIC_FIELD_TYPES = ['text', 'long', 'number', 'date', 'time', 'url'] as const;
+export type GraphicFieldType = (typeof GRAPHIC_FIELD_TYPES)[number];
+export interface GraphicKindDefinition {
+  id: string;
+  name: string;
+  base: GraphicKind;
+  archived?: boolean;
+  fields?: string[];
+  fieldTypes?: GraphicFieldType[];
+}
 export const GRAPHIC_FIELD_MAX = 8;
-export const GRAPHIC_FIELD_PRESETS: { name: string; base: GraphicKind; fields: string[] }[] = [
-  { name: 'الأماكن', base: 'TITLE', fields: ['المكان', 'المنطقة'] },
-  { name: 'الاتصال', base: 'STRAP', fields: ['اسم المتصل', 'الصفة', 'مكان الاتصال'] },
-  { name: 'بتر الخبر', base: 'TITLE', fields: ['العنوان', 'التفاصيل'] },
+const factoryGraphics: GraphicKindDefinition[] = [
+  { id:'bgk-default-place', name: 'الأماكن', base: 'TITLE', fields: ['المكان', 'المنطقة'] },
+  { id:'bgk-default-call', name: 'الاتصال', base: 'STRAP', fields: ['اسم المتصل', 'الصفة', 'مكان الاتصال'] },
+  { id:'bgk-default-news', name: 'بتر الخبر', base: 'TITLE', fields: ['العنوان', 'التفاصيل'] },
 ];
 
 export interface StoryGraphic {
@@ -68,6 +77,7 @@ export interface StoryGraphic {
   graphicKindId?: string;
   /** Snapshot of positional labels. Older, free-form graphics have only lines. */
   fields?: string[];
+  fieldTypes?: GraphicFieldType[];
   lines: string[];
 }
 
@@ -77,6 +87,7 @@ export function graphicForKind(choice: GraphicKindDefinition, lines: string[] = 
   if (!fields?.length) return { ...target, lines: [...lines] };
   return {
     ...target, fields: [...fields],
+    ...(choice.fieldTypes && { fieldTypes: [...choice.fieldTypes] }),
     lines: fields.map((_, i) => i === fields.length - 1 ? lines.slice(i).join('\n') : lines[i] ?? ''),
   };
 }
@@ -95,6 +106,31 @@ export function prepareStoryGraphics(graphics: StoryGraphic[]): StoryGraphic[] {
     const lines = graphic.lines.map(line => line.trim());
     return { ...graphic, lines: graphic.fields ? lines : lines.filter(Boolean) };
   }).filter(graphic => graphic.lines.some(Boolean));
+}
+
+/** Validate numeric input without changing the numerals sent to the graphics desk. */
+export function normalizeGraphicNumber(value: string): string {
+  return value.trim().replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15)).replace(/٫/g, '.');
+}
+
+export function graphicFieldValueError(type: GraphicFieldType | undefined, value: string): string | null {
+  const text = value.trim();
+  if (!text) return null;
+  switch (type) {
+    case 'number':
+      return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalizeGraphicNumber(text)) ? null : 'أدخل رقمًا صحيحًا أو عشريًا';
+    case 'date': {
+      const day = new Date(text + 'T00:00:00Z');
+      return /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(text) && Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === text
+        ? null : 'أدخل تاريخًا صالحًا';
+    }
+    case 'time':
+      return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? null : 'أدخل وقتًا صالحًا بالساعات والدقائق';
+    case 'url':
+      return validClipUrl(text) ? null : 'أدخل رابطًا صالحًا يبدأ بـ https:// أو http:// دون بيانات دخول';
+    default:
+      return null;
+  }
 }
 
 /** For operator-facing sheets only. MOS consumes raw lines without labels. */
@@ -120,6 +156,10 @@ export interface BulletinTypeSettings {
   bulletinStoryCodes?: Partial<Record<StoryType, string>>;
   bulletinGraphicLabels?: Partial<Record<GraphicKind, string>>;
   bulletinGraphicFields?: Partial<Record<GraphicKind, string[]>>;
+  bulletinGraphicFieldTypes?: Partial<Record<GraphicKind, GraphicFieldType[]>>;
+  bulletinGraphicOrder?: string[];
+  bulletinGraphicDeleted?: string[];
+  bulletinGraphicArchivedBases?: GraphicKind[];
   bulletinGraphicKinds?: GraphicKindDefinition[];
 }
 type BulletinCatalog = BulletinTypeSettings | null | undefined;
@@ -165,14 +205,39 @@ export function bulletinStoryPresentation(story: { type: StoryType; storyKindId?
   const kind = story.storyKindId ? settings?.bulletinStoryKinds?.find(item => item.id === story.storyKindId && item.base === story.type) : undefined;
   return kind ? { ...base, name: kind.name, code: kind.code || '' } : base;
 }
+/** Seed missing templates for older stations without replacing renamed, archived or similarly named entries. */
+export function editableGraphicTemplates(settings?: BulletinCatalog): GraphicKindDefinition[] {
+  const saved = settings?.bulletinGraphicKinds ?? [];
+  const names = [...saved.map(k=>k.name), ...Object.values(settings?.bulletinGraphicLabels ?? {})]
+    .map(name=>normalizeArabic(name ?? '').trim());
+  const missing = factoryGraphics.filter(g=>!saved.some(k=>k.id===g.id) && !names.includes(normalizeArabic(g.name).trim()));
+  const deleted = new Set(settings?.bulletinGraphicDeleted);
+  const room = Math.max(0, 40 - saved.filter(kind => !deleted.has(kind.id)).length);
+  return [...saved, ...missing.slice(0, room).map(g => ({ ...g, fields: g.fields?.slice() }))];
+}
+
 export function bulletinGraphicKindsOf(settings?: BulletinCatalog): GraphicKindDefinition[] {
-  return [
+  const definitions = [
     ...GRAPHIC_KINDS.map(item => ({
       id: item.id, base: item.id, name: settings?.bulletinGraphicLabels?.[item.id] || item.name,
       fields: settings?.bulletinGraphicFields?.[item.id],
+      fieldTypes: settings?.bulletinGraphicFieldTypes?.[item.id],
+      archived: settings?.bulletinGraphicArchivedBases?.includes(item.id) || undefined,
     })),
-    ...(settings?.bulletinGraphicKinds || []),
+    ...editableGraphicTemplates(settings),
   ];
+  if (!settings?.bulletinGraphicOrder?.length) return definitions;
+  const rank = new Map(settings.bulletinGraphicOrder.map((id, i) => [id, i]));
+  return definitions.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+}
+
+function validGraphicTypes({ fields, fieldTypes }: Pick<StoryGraphic, 'fields' | 'fieldTypes'>): boolean {
+  return fieldTypes === undefined || (Array.isArray(fieldTypes) && fieldTypes.length === fields?.length &&
+    fieldTypes.every(type => GRAPHIC_FIELD_TYPES.includes(type)));
+}
+
+function graphicLayout({ fields, fieldTypes }: Pick<StoryGraphic, 'fields' | 'fieldTypes'>): string {
+  return JSON.stringify([fields, fieldTypes]);
 }
 
 const validTypeName = (value: unknown): value is string => typeof value === 'string' && !!normalizeArabic(value).trim() && value.length <= 80;
@@ -186,14 +251,14 @@ export const normalizeBulletinStoryCode = (value: string) => value.trim().toUppe
 const validStoryCode = (value: unknown): value is string => typeof value === 'string' && value.length <= BULLETIN_STORY_CODE_MAX &&
   /^[A-Z0-9]+(?:[ /._-][A-Z0-9]+)*$/.test(value);
 
-function typeLabelsError(value: unknown, fixed: readonly { id: string; name: string }[]) {
+function typeLabelsError(value: unknown, fixed: readonly { id: string; name: string }[], deleted?: Set<string>) {
   if (value === undefined) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.entries(value).some(([key, name]) => !fixed.some(item => item.id === key) || !validTypeName(name))) {
     return 'أسماء أنواع الفقرات أو الشارات غير صالحة';
   }
   const overrides = value as Record<string, string>;
-  const names = fixed.map(item => normalizeArabic(overrides[item.id] || item.name).trim());
+  const names = fixed.filter(item => !deleted?.has(item.id)).map(item => normalizeArabic(overrides[item.id] || item.name).trim());
   return new Set(names).size === names.length ? null : 'يوجد اسم عرض مكرر في هذه القائمة';
 }
 
@@ -220,25 +285,51 @@ export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previo
   const names = known.map(item => normalizeArabic(item.name).trim());
   if (new Set(names).size !== names.length) return 'اسم نوع النشرة موجود بالفعل';
   if (bulletinKindsOf(previous).some(item => !known.some(kind => kind.id === item.id))) return 'يمكن تعديل أسماء الأنواع مع الحفاظ على ارتباط النشرات والقوالب بها';
-  const invalidLabels = typeLabelsError(settings.bulletinStoryLabels, STORY_TYPES) || typeLabelsError(settings.bulletinGraphicLabels, GRAPHIC_KINDS);
+  for (const ids of [settings.bulletinGraphicOrder, settings.bulletinGraphicDeleted]) {
+    if (ids !== undefined && (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length)) {
+      return 'قائمة ترتيب الشارات أو حذفها غير صالحة';
+    }
+  }
+  const deleted = new Set(settings.bulletinGraphicDeleted);
+  const invalidLabels = typeLabelsError(settings.bulletinStoryLabels, STORY_TYPES) || typeLabelsError(settings.bulletinGraphicLabels, GRAPHIC_KINDS, deleted);
   if (invalidLabels) return invalidLabels;
   const graphics = settings.bulletinGraphicKinds === undefined ? [] : settings.bulletinGraphicKinds;
-  if (!Array.isArray(graphics) || graphics.length > 40 || graphics.some(item =>
+  if (!Array.isArray(graphics) || graphics.some(item =>
     !item || typeof item.id !== 'string' || !/^bgk-[A-Za-z0-9_-]{1,64}$/.test(item.id) || !validTypeName(item.name) ||
     !GRAPHIC_KINDS.some(base => base.id === item.base) || (item.archived !== undefined && typeof item.archived !== 'boolean')) ||
+    graphics.filter(item => !deleted.has(item.id)).length > 40 ||
     new Set(graphics.map(item => item.id)).size !== graphics.length) return 'أنواع الشارات غير صالحة أو تتجاوز الحد المسموح';
-  const fieldMap = settings.bulletinGraphicFields;
-  if (fieldMap !== undefined && (!fieldMap || typeof fieldMap !== 'object' || Array.isArray(fieldMap) ||
-    Object.keys(fieldMap).some(id => !GRAPHIC_KINDS.some(kind => kind.id === id)))) return 'نوع الشارة المرتبط بالحقول غير صالح';
+  const archived = settings.bulletinGraphicArchivedBases;
+  if (archived !== undefined && (!Array.isArray(archived) || archived.length > GRAPHIC_KINDS.length ||
+    archived.some(id=>!GRAPHIC_KINDS.some(k=>k.id===id)) || new Set(archived).size !== archived.length))
+    return 'قائمة الشارات المؤرشفة غير صالحة';
+  for (const fieldMap of [settings.bulletinGraphicFields, settings.bulletinGraphicFieldTypes]) {
+    if (fieldMap !== undefined && (!fieldMap || typeof fieldMap !== 'object' || Array.isArray(fieldMap) ||
+      Object.keys(fieldMap).some(id => !GRAPHIC_KINDS.some(kind => kind.id === id)))) return 'نوع الشارة المرتبط بالحقول غير صالح';
+  }
   const definitions = bulletinGraphicKindsOf(settings);
   if (definitions.some(kind => kind.fields !== undefined && !validGraphicFields(kind.fields))) {
     return `اختر من حقل واحد إلى ${GRAPHIC_FIELD_MAX} حقول للشارة بأسماء مختلفة لا تتجاوز 80 حرفًا`;
   }
-  const graphicNames = definitions.map(item => normalizeArabic(item.name).trim());
-  if (new Set(graphicNames).size !== graphicNames.length) return 'اسم الشارة موجود بالفعل';
-  if (previous?.bulletinGraphicKinds?.some(old => !graphics.some(item => item.id === old.id && item.base === old.base))) {
-    return 'يمكن أرشفة الشارة مع الحفاظ على نوعها الأساسي وارتباطها بالقصص السابقة';
+  if (definitions.some(kind => !validGraphicTypes(kind))) return 'اختر نوعًا صالحًا لكل حقل في قالب الشارة';
+  const byId = new Map(definitions.map(kind => [kind.id, kind]));
+  if (settings.bulletinGraphicOrder?.some(id => !byId.has(id))) return 'يتضمن الترتيب شارة غير معروفة';
+  if ([...deleted].some(id => !byId.get(id)?.archived)) return 'يجب أرشفة الشارة عند حذفها';
+  if (previous) {
+    const original = bulletinGraphicKindsOf(previous);
+    const savedIds = new Set(graphics.map(item => item.id));
+    // A removed, customized factory template must not silently reappear as its default.
+    if (previous.bulletinGraphicKinds?.some(old => !savedIds.has(old.id)) ||
+      original.some(old => byId.get(old.id)?.base !== old.base)) {
+      return 'يمكن أرشفة الشارة مع الحفاظ على نوعها الأساسي وارتباطها بالقصص السابقة';
+    }
+    if (previous.bulletinGraphicDeleted?.some(id => !deleted.has(id)) || original.some(old => {
+      const next = byId.get(old.id)!;
+      return deleted.has(old.id) && (next.name !== old.name || graphicLayout(old) !== graphicLayout(next));
+    })) return 'احتفظ بتعريف الشارة المحذوفة لحماية القصص السابقة';
   }
+  const graphicNames = definitions.filter(item => !deleted.has(item.id)).map(item => normalizeArabic(item.name).trim());
+  if (new Set(graphicNames).size !== graphicNames.length) return 'اسم الشارة موجود بالفعل';
   const codes = settings.bulletinStoryCodes;
   if (codes !== undefined && (!codes || typeof codes !== 'object' || Array.isArray(codes) ||
     Object.entries(codes).some(([id, code]) => !STORY_TYPES.some(type => type.id === id) || !validStoryCode(code)))) {
@@ -622,18 +713,23 @@ export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<
   // Consume each historical layout once, even if the user reordered the graphics.
   const retained = [...(before?.graphics ?? [])];
   for (const graphic of (s.graphics ?? []) as StoryGraphic[]) {
-    if (graphic.lines.some(line => typeof line !== 'string') ||
+    if (graphic.lines.some(line => typeof line !== 'string') || !validGraphicTypes(graphic) ||
       (graphic.fields !== undefined && (!validGraphicFields(graphic.fields) || graphic.fields.length !== graphic.lines.length))) {
       return 'قيم الشارة لا تطابق حقول القالب';
     }
+    for (const [i, type] of (graphic.fieldTypes ?? []).entries()) {
+      const error = graphicFieldValueError(type, graphic.lines[i]);
+      if (error) return `حقل «${graphic.fields![i]}» — ${error}`;
+    }
     const kind = graphic.graphicKindId === undefined
-      ? { fields: settings?.bulletinGraphicFields?.[graphic.kind], archived: false }
-      : settings?.bulletinGraphicKinds?.find(item => item.id === graphic.graphicKindId && item.base === graphic.kind);
+      ? { fields: settings?.bulletinGraphicFields?.[graphic.kind], fieldTypes: settings?.bulletinGraphicFieldTypes?.[graphic.kind],
+          archived: settings?.bulletinGraphicArchivedBases?.includes(graphic.kind) }
+      : editableGraphicTemplates(settings).find(item => item.id === graphic.graphicKindId && item.base === graphic.kind);
     if (!kind) return 'نوع الشارة غير معروف أو لا يطابق نوعها الأساسي';
-    const layout = JSON.stringify(graphic.fields);
-    if (kind.archived || layout !== JSON.stringify(kind.fields)) {
+    const layout = graphicLayout(graphic);
+    if (kind.archived || layout !== graphicLayout(kind)) {
       const index = retained.findIndex(old => old.kind === graphic.kind && old.graphicKindId === graphic.graphicKindId &&
-        JSON.stringify(old.fields) === layout);
+        graphicLayout(old) === layout);
       if (index < 0) return kind.archived ? 'لا يمكن إضافة شارة مؤرشفة. اختر شارة متاحة' : 'تغيّرت حقول الشارة. أعد اختيار القالب';
       retained.splice(index, 1);
     }

@@ -42,6 +42,7 @@ import {
   BulletinStory,
   bulletinGraphicKindsOf,
   graphicDisplayLines,
+  graphicFieldValueError,
   graphicForKind,
   prepareStoryGraphics,
   bulletinStoryChoice,
@@ -216,6 +217,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   const editorialSettings = apiService.getSettings();
   const graphicKinds = bulletinGraphicKindsOf(editorialSettings);
+  const defaultGraphic = graphicKinds.find(k => !k.archived);
   const fieldType = storyKindId || type;
   const customFields = editorialSettings.bulletinStoryFields?.[fieldType] ?? [];
   const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
@@ -276,8 +278,24 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   // A save can change the recovery snapshot while the server acknowledges each step.
   const clearSavedDraft = useRef(recovery.clearDraft);
   clearSavedDraft.current = recovery.clearDraft;
+  const validateGraphics = () => {
+    for (const [i, graphic] of graphics.entries()) {
+      const controls = editorForm.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        `[data-graphic-index="${i}"] [data-graphic-text]`
+      );
+      for (const [j, label] of (graphic.fields || []).entries()) {
+        const error = graphicFieldValueError(graphic.fieldTypes?.[j], graphic.lines[j] || '');
+        const control = controls?.[j];
+        if (!error && !control?.validity.badInput) continue;
+        setError(`الشارة ${i + 1} · ${label} — ${error || 'أكمل إدخال القيمة أو امسحها.'}`);
+        control?.focus();
+        return false;
+      }
+    }
+    return true;
+  };
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
-    if (saving || !canEdit) return;
+    if (saving || !canEdit || !validateGraphics()) return;
     setSaving(true); setError(null);
     const approveNew = isNew && statusChange === 'APPROVED';
     let saveBase = base;
@@ -384,17 +402,18 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
 
   const replaceGraphic = (i: number, next: StoryGraphic) => setGraphics(graphics.map((g, j) => j === i ? next : g));
-  const addGraphic = (graphic: StoryGraphic, focusText = false) => {
+  const addGraphic = (graphic: StoryGraphic, focusField?: number) => {
     if (graphics.length >= 20) { setError('يمكن إضافة ٢٠ شارة لكل قصة. احذف شارة قبل إضافة أخرى.'); return; }
     setGraphics([...graphics, graphic]);
-    requestAnimationFrame(() => editorForm.current?.querySelector<HTMLElement>(
-      `[data-graphic-index="${graphics.length}"] ${focusText ? '[data-graphic-text]' : 'select'}`
-    )?.focus());
+    requestAnimationFrame(() => editorForm.current?.querySelectorAll<HTMLElement>(
+      `[data-graphic-index="${graphics.length}"] ${focusField == null ? 'select' : '[data-graphic-text]'}`
+    )[focusField ?? 0]?.focus());
   };
 
   const sendGraphics = async () => {
+    if (!story?.id || saving || !validateGraphics()) return;
     const lines = prepareStoryGraphics(graphics).flatMap(graphicDisplayLines);
-    if (!lines.length || !story?.id || saving) return;
+    if (!lines.length) return;
     setSaving(true); setError(null);
     try {
       const request = apiService.createRequest({
@@ -424,7 +443,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     if (!showAssistant) setAssistantTool(mode);
     else if (!scriptTool.current?.(mode)) setError('انتظر انتهاء الطلب الحالي قبل تغيير الأداة.');
   };
-  const strapKind = graphicKinds.find(k => !k.archived && k.base === 'TITLE');
+  const titleField = (kind: typeof graphicKinds[number]) =>
+    kind.fieldTypes?.findIndex(type => type === 'text' || type === 'long') ?? 0;
+  const strapKind = graphicKinds.find(k => !k.archived && k.base === 'TITLE' && titleField(k) >= 0);
   const showRundown = !!rundown && !!storyId;
   const assistantRevision = () => {
     const user = authClient.getSession()?.user;
@@ -717,8 +738,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 onRemove={() => setGraphics(graphics.filter((_, j) => j !== index))} />
             ))}
             <div className="flex flex-wrap gap-3">
+              {canEdit && !defaultGraphic && <span className="text-xs text-slate-600">لا توجد قوالب نشطة. راجع إعدادات الشارات والجرافيك.</span>}
               {canEdit && (
-                <button type="button" disabled={graphics.length >= 20} onClick={() => addGraphic(graphicForKind(graphicKinds.find(k => k.id === 'STRAP')!))}
+                <button type="button" disabled={!defaultGraphic || graphics.length >= 20} onClick={() => defaultGraphic && addGraphic(graphicForKind(defaultGraphic))}
                   className="flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 hover:underline disabled:text-slate-500">
                   <Plus className="w-3.5 h-3.5" /> شارة
                 </button>
@@ -811,7 +833,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         onAddStrap={strapKind ? text => {
           if (!assistantRevision()) return;
           if (graphics.some(g => g.lines.join('\n').trim() === text)) { setError('هذه الشارة موجودة في القصة.'); return; }
-          addGraphic(graphicForKind(strapKind, [text]), true);
+          const index = titleField(strapKind);
+          const graphic = graphicForKind(strapKind);
+          graphic.lines[index] = text;
+          addGraphic(graphic, index);
         } : undefined}
         currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
         getEditorRevision={assistantRevision}

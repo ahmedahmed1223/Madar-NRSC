@@ -3,10 +3,74 @@ import { createTestServer, loginAgent } from '../helpers';
 import { bulletinGraphicsDoc } from '../../src/services/documents/builders';
 import {
   bulletinGraphicKindsOf, bulletinTypeSettingsError, graphicForKind, prepareStoryGraphics, storyError,
+  graphicFieldValueError, switchGraphicTemplate, type BulletinTypeSettings, type GraphicKindDefinition,
 } from '../../src/shared/bulletins';
 
 const variant = { id: 'bgk-location', name: 'اسم الموقع', base: 'TITLE' as const };
 const settings = { bulletinGraphicLabels: { TITLE: 'الشريط السفلي' }, bulletinGraphicKinds: [variant] };
+
+it('validates and snapshots positional types even when only the field type changes', () => {
+  const typed: GraphicKindDefinition = { ...variant, fields: ['السعر', 'النص'], fieldTypes: ['number', 'long'] };
+  const config: BulletinTypeSettings = {
+    bulletinGraphicKinds: [typed], bulletinGraphicFields: { MAP: ['اليوم'] }, bulletinGraphicFieldTypes: { MAP: ['date'] },
+  };
+  expect(bulletinTypeSettingsError(config)).toBeNull();
+  expect(bulletinTypeSettingsError({ ...config, bulletinGraphicFieldTypes: { MAP: [] } })).toBeTruthy();
+  expect(bulletinTypeSettingsError({ bulletinGraphicKinds: [{ ...typed, fieldTypes: ['text', 'bad' as never] }] })).toBeTruthy();
+  expect(bulletinTypeSettingsError({ bulletinGraphicFieldTypes: { MAP: ['long'] } })).toBeTruthy();
+  const map = bulletinGraphicKindsOf(config).find(item => item.id === 'MAP')!;
+  const graphics = [graphicForKind(typed, ['١٢٫۵', 'تفاصيل']), graphicForKind(map, ['2028-02-29'])];
+  expect(prepareStoryGraphics(graphics)[0].lines[0]).toBe('١٢٫۵');
+  expect(graphics[1].fieldTypes).toEqual(['date']);
+  const story = { bulletinId: 'b', slug: 'محلي', rank: 1, type: 'READER', status: 'DRAFT', script: '', graphics };
+  expect(storyError(story, config)).toBeNull();
+  expect(storyError({ ...story, graphics: [graphicForKind(typed, ['خبر'])] }, config)).toContain('السعر');
+  expect(storyError({ ...story, graphics: [graphicForKind(map, ['2026-02-29'])] }, config)).toContain('اليوم');
+  const next: GraphicKindDefinition = { ...typed, fieldTypes: ['text', 'long'] };
+  const after = { ...config, bulletinGraphicKinds: [next] };
+  expect(storyError(story, after)).toBeTruthy();
+  expect(storyError(story, after, { graphics })).toBeNull();
+  expect(switchGraphicTemplate(next, graphics[0])).toEqual({ ...graphics[0], fieldTypes: next.fieldTypes });
+  expect(graphicFieldValueError('date', '0000-01-01')).toBeTruthy();
+  expect(graphicFieldValueError('time', '23:59')).toBeNull();
+  expect(graphicFieldValueError('time', '24:01')).toBeTruthy();
+  expect(graphicFieldValueError('url', 'https://example.com/خبر')).toBeNull();
+  expect(graphicFieldValueError('url', 'ftp://example.com/')).toBeTruthy();
+});
+
+it('sorts templates, retires names for reuse and keeps historical definitions immutable', () => {
+  const order = [variant.id, 'MAP'];
+  const sorted = { ...settings, bulletinGraphicOrder: order };
+  expect(bulletinGraphicKindsOf(sorted).slice(0, 2).map(item => item.id)).toEqual(order);
+  expect(bulletinTypeSettingsError({ ...settings, bulletinGraphicOrder: [...order, 'MAP'] })).toBeTruthy();
+  expect(bulletinTypeSettingsError({ ...settings, bulletinGraphicOrder: ['unknown'] })).toBeTruthy();
+  const bulletinGraphicDeleted = [variant.id, 'TITLE'];
+  expect(bulletinTypeSettingsError({ ...sorted, bulletinGraphicDeleted })).toBeTruthy();
+  const retired: BulletinTypeSettings = {
+    ...sorted, bulletinGraphicDeleted, bulletinGraphicArchivedBases: ['TITLE'],
+    bulletinGraphicKinds: [{ ...variant, archived: true }, { ...variant, id: 'bgk-new' }],
+  };
+  expect(bulletinTypeSettingsError(retired, sorted)).toBeNull();
+  expect(bulletinTypeSettingsError({ ...retired, bulletinGraphicDeleted: [] }, retired)).toBeTruthy();
+  expect(bulletinTypeSettingsError({ ...retired, bulletinGraphicLabels: { TITLE: 'تعديل' } }, retired)).toBeTruthy();
+  const graphics = [graphicForKind(variant, ['القدس']), { kind: 'TITLE' as const, lines: ['نابلس'] }];
+  const story = { bulletinId: 'b', slug: 'محلي', rank: 1, type: 'READER', status: 'DRAFT', script: '', graphics };
+  expect(storyError(story, retired)).toBeTruthy();
+  expect(storyError(story, retired, { graphics })).toBeNull();
+  const forty = Array.from({ length: 40 }, (_, i) => ({ ...variant, name: 'موقع ' + i, id: 'bgk-' + i }));
+  expect(bulletinTypeSettingsError({ ...retired, bulletinGraphicKinds: [{ ...variant, archived: true }, ...forty] })).toBeNull();
+});
+
+it('does not silently overwrite a customized factory template or lose an existing factory link', () => {
+  const place = bulletinGraphicKindsOf().find(item => item.id === 'bgk-default-place')!;
+  const saved = { bulletinGraphicKinds: [{ ...place, name: 'موقع الحدث' }] };
+  expect(bulletinTypeSettingsError(saved, {})).toBeNull();
+  expect(bulletinTypeSettingsError({}, saved)).toBeTruthy();
+  const legacy = { bulletinGraphicKinds: [{ ...variant, name: place.name }] };
+  expect(bulletinTypeSettingsError(legacy)).toBeNull();
+  expect(bulletinTypeSettingsError(legacy, {})).toBeTruthy();
+  expect(bulletinGraphicKindsOf(legacy).filter(item => item.name === place.name)).toEqual(legacy.bulletinGraphicKinds);
+});
 
 it('keeps positional values and prior labels when the station reconfigures a template', () => {
   const fields = ['الاسم', 'الصفة', 'المكان'];

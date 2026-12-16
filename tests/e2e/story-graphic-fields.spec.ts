@@ -9,7 +9,7 @@ test('station templates retain field order and story values with an external cli
     await page.route('https://media.example.org/**',route=>{fetched=true;return route.abort();});
     await page.goto('/settings/bulletins');
     const graphics=page.getByRole('region',{name:'الشارات والجرافيك',exact:true});
-    await graphics.getByRole('button',{name:'الأماكن',exact:true}).click();
+    await graphics.getByRole('button',{name:'حقول شارة الأماكن',exact:true}).click();
     const field=(index:number)=>graphics.getByLabel('اسم حقل الشارة '+index,{exact:true});
     await field(1).fill('اسم الموقع');
     await field(2).fill('المدينة');
@@ -17,12 +17,12 @@ test('station templates retain field order and story values with an external cli
     await expect(field(1)).toHaveValue('المدينة');
     await graphics.getByRole('button',{name:'إضافة حقل للشارة'}).click();
     await field(3).fill('المدينة');
-    await graphics.getByRole('button',{name:'إضافة شارة',exact:true}).click();
+    await graphics.getByRole('button',{name:'حفظ قالب الشارة',exact:true}).click();
     await expect(graphics.getByRole('alert')).toBeVisible();
     await graphics.getByRole('button',{name:'إزالة الحقل 3'}).click();
     await graphics.screenshot({path:test.info().outputPath('templates.png')});
-    await graphics.getByRole('button',{name:'إضافة شارة',exact:true}).click();
-    await expect(graphics.getByRole('status')).toContainText('أُضيفت الشارة');
+    await graphics.getByRole('button',{name:'حفظ قالب الشارة',exact:true}).click();
+    await expect(graphics.getByRole('status')).toContainText('حُفظ قالب الشارة');
     await page.goto('/bulletins');
     await page.getByRole('tab',{name:'نشرات اليوم'}).click();
     await page.getByRole('button',{name:'نشرة جديدة',exact:true}).click();

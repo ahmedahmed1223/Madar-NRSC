@@ -1,5 +1,6 @@
+import { useId, type ChangeEvent } from 'react';
 import { X } from 'lucide-react';
-import { switchGraphicTemplate, type GraphicKindDefinition, type StoryGraphic } from '../../shared/bulletins';
+import { graphicFieldValueError, switchGraphicTemplate, type GraphicKindDefinition, type StoryGraphic } from '../../shared/bulletins';
 import { SearchableSelect } from '../common/SearchableSelect';
 
 interface Props {
@@ -12,11 +13,13 @@ interface Props {
 }
 
 export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onChange, onRemove }: Props) {
+  const id = useId();
   const selected = kinds.find(k => k.id === (g.graphicKindId || g.kind));
   // Keep the saved field order until the editor explicitly adopts the current template.
   const fields = g.fields || [];
   const current = selected?.fields || [];
-  const changedFields = fields.length !== current.length || fields.some((label, index) => label !== current[index]);
+  const changedFields = fields.length !== current.length || fields.some((label, index) =>
+    label !== current[index] || (g.fieldTypes?.[index] ?? 'text') !== (selected?.fieldTypes?.[index] ?? 'text'));
   return (
     <div role="group" aria-label={`الشارة ${i + 1}`} data-graphic-index={i}
       className="flex min-w-0 flex-wrap items-start gap-3 border-b border-slate-200 pb-3">
@@ -35,7 +38,7 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
           label={`نوع الشارة ${i + 1}`} aria-label={`نوع الشارة ${i + 1}`}
           disabled={!canEdit}
           value={g.graphicKindId || g.kind}
-          options={kinds.filter(k => !k.archived || k.id === g.graphicKindId).map(k => ({
+          options={kinds.filter(k => !k.archived || k.id === (g.graphicKindId || g.kind)).map(k => ({
             value: k.id, label: k.archived ? k.name + ' (مؤرشفة)' : k.name, keywords: [k.base, ...(k.fields || [])].join(' '), disabled: k.archived,
           }))}
           onChange={id => {
@@ -49,17 +52,39 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
             onClick={() => onChange(switchGraphicTemplate(selected, g))}>استخدام حقول القالب الحالية</button>
         )}
       </div>
-      {fields?.length ? (
+      {fields.length ? (
         <div className="grid min-w-0 flex-1 basis-56 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
-          {fields.map((field, index) => (
-            <label key={index} className="min-w-0 text-xs font-semibold text-slate-700 [overflow-wrap:anywhere]">
-              {field}
-              <textarea data-graphic-text dir="auto" readOnly={!canEdit} rows={2}
-                value={g.lines[index] || ''}
-                onChange={event => onChange({ ...g, lines: fields.map((_, j) => j === index ? event.target.value : g.lines[j] || '') })}
-                className="mt-1 block min-h-11 w-full resize-y rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal text-slate-800" />
-            </label>
-          ))}
+          {fields.map((field, index) => {
+            const type = g.fieldTypes?.[index] ?? 'text';
+            const value = g.lines[index] || '';
+            const error = graphicFieldValueError(type, value);
+            const errorId = `${id}-error-${index}`;
+            const control = {
+              value, readOnly: !canEdit, 'data-graphic-text': true, 'aria-invalid': !!error,
+              'aria-describedby': error ? errorId : undefined,
+              onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+                onChange({ ...g, lines: fields.map((_, j) => j === index ? event.target.value : g.lines[j] || '') }),
+              className: 'mt-1 block min-h-11 w-full min-w-0 resize-y rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal text-slate-800 aria-invalid:border-amber-700',
+            };
+            // Native pickers discard incompatible text transferred from an older template.
+            const incompatible = (type === 'date' || type === 'time') && !!error;
+            return (
+              <div key={index} className={type === 'long' ? 'col-span-full min-w-0' : 'min-w-0'}>
+                <label className="block text-xs font-semibold text-slate-700 [overflow-wrap:anywhere]">
+                  {field}
+                  {type === 'text' || type === 'long' || /[\r\n]/.test(value) ? (
+                    <textarea {...control} dir="auto" rows={type === 'long' ? 4 : 2} />
+                  ) : (
+                    <input {...control} value={type === 'date' || type === 'time' ? value.trim() : value}
+                      dir="ltr" type={type === 'number' || incompatible ? 'text' : type}
+                      inputMode={type === 'number' ? 'decimal' : undefined}
+                      placeholder={type === 'number' ? '١٢٫٥' : type === 'url' ? 'https://…' : undefined} />
+                  )}
+                </label>
+                {error && <p id={errorId} className="mt-1 text-xs font-semibold text-amber-800">{error}</p>}
+              </div>
+            );
+          })}
         </div>
       ) : <textarea
         data-graphic-text dir="auto"
