@@ -428,7 +428,47 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         if (collection === 'episodes' && !after.deletedAt) checkEpisodeNewsLinks(context.db, auth, before, after);
-        if (collection === 'onAir') after = stampOnAir(before, after, auth, findShow(String(after.episodeId), context.listData));
+        if (collection === 'onAir') {
+          const action = after.controlAction;
+          const request = before?.controlRequest;
+          const owner = before?.operatorId;
+          if (action !== undefined) {
+            if (before?.status !== 'LIVE' || !owner || after.status !== 'LIVE' || after.episodeId !== before.episodeId ||
+                after.currentSegmentId !== before.currentSegmentId || !auth.can('onair.control') || !moduleAllowed(auth, 'air')) {
+              throw new SyncReject('FORBIDDEN', 'تعذّر تسليم التحكم. راجع حالة الهواء وصلاحياتك.');
+            }
+            // A handover must never move the rundown or change its log or timings.
+            after = { ...before };
+            if (action === 'request' && owner !== auth.user.id && !request) {
+              after.controlRequest = { userId: auth.user.id, name: auth.user.fullName, at: new Date().toISOString() };
+            } else if (action === 'accept' && request && owner === auth.user.id) {
+              const user = context.db.getRow('users', request.userId)?.d;
+              const recipient = user && !user.deletedAt && user.isActive !== false && buildAuthContext(context.db, user, 'air-recipient');
+              if (!recipient || !recipient.can('onair.control') || !moduleAllowed(recipient, 'air') ||
+                  !canRead(recipient, 'onAir', before, context.lookup)) {
+                throw new SyncReject('FORBIDDEN', 'لم يعد المستلم مخوّلًا للتحكم في البث.');
+              }
+              after.operatorId = user.id;
+              after.operatorName = user.fullName;
+              after.transferredAt = new Date().toISOString();
+              delete after.controlRequest;
+            } else if (request && ((action === 'decline' && owner === auth.user.id) ||
+                       (action === 'cancel' && request.userId === auth.user.id))) {
+              delete after.controlRequest;
+            } else {
+              return { ok: false, code: 'CONFLICT', message: 'تغيّر طلب تسليم التحكم. حدّث شاشة الهواء.', current };
+            }
+          } else {
+            if (before?.status === 'LIVE' && owner && owner !== auth.user.id) {
+              return { ok: false, code: 'CONFLICT', message: 'يتحكم زميل آخر في البث. اطلب تسلّم التحكم أولًا.', current };
+            }
+            after = stampOnAir(before, after, auth, findShow(String(after.episodeId), context.listData));
+            if (before?.status === 'LIVE' && after.status === 'LIVE') {
+              if (request) after.controlRequest = request;
+              if (before.transferredAt) after.transferredAt = before.transferredAt;
+            }
+          }
+        }
         if (collection === 'bulletins' && !after.deletedAt) {
           // The editor's name comes from the directory, never from the client.
           const editor = after.editorId ? context.db.getRow('users', String(after.editorId))?.d : null;
@@ -868,7 +908,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           notifyUser(context.db, after.editorId, `أنت محرر النشرة: ${after.title}`, `${after.date} ${after.startTime} — تعتمد قصصها قبل الهواء`, `/bulletins/${after.id}`, 'bulletin');
         }
         if (collection === 'onAir') {
-          if (after.status === 'LIVE') recordOneTimeMediaUse(context.db, { showId: after.episodeId, startedAt: after.startedAt, segmentId: after.currentSegmentId, recordedAt: after.segmentStartedAt }, auth.user.id);
+          if (after.status === 'LIVE' && (before?.status !== 'LIVE' || before.currentSegmentId !== after.currentSegmentId)) recordOneTimeMediaUse(context.db, { showId: after.episodeId, startedAt: after.startedAt, segmentId: after.currentSegmentId, recordedAt: after.segmentStartedAt }, auth.user.id);
           // The episode (or bulletin) follows the live state: on air while live, broadcast once ended.
           const ep = context.db.getRow('episodes', String(after.episodeId));
           const status = after.status === 'LIVE' ? 'ON_AIR' : 'BROADCASTED';

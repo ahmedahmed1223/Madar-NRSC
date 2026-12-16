@@ -24,8 +24,12 @@ export interface OnAirState {
   segmentStartedAt: string;
   operatorId?: string;
   operatorName?: string;
+  controlRequest?: { userId: string; name: string; at: string };
+  transferredAt?: string;
   log: OnAirLogEntry[];
 }
+
+export type AirControlAction = 'request' | 'accept' | 'decline' | 'cancel';
 
 export function canControlOnAir(user: { id: string } | null | undefined, can: (p: string) => boolean): boolean {
   return !!user && can('onair.control');

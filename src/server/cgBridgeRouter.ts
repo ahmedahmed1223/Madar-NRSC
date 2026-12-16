@@ -242,6 +242,30 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     res.status(status).json(status === 200 ? { ok: true, connected: true } :
       subject && status === 424 ? linkedIdentityError : { error: 'تعذّر التحقق من الجسر. راجع واجهة التكامل ورمز API وصلاحيات حساب الجسر.' });
   });
+  const observation = z.object({
+    source: z.enum(['main', 'backup', 'recording']),
+    decision: z.enum(['observed', 'absent', 'unresolved']),
+  }).strict();
+  const lastObservation = (id: string) => db.listAuditEntriesForTarget('CG_REVIEW', id, 1)[0]?.d;
+  router.post('/:stationId/history/:id/observation', (req, res) => {
+    const auth = req.auth!;
+    const { stationId, id } = req.params;
+    if (!chosen(auth, stationId) || !canReadHistory(auth, stationId) || !capabilities(auth).canAir) {
+      res.status(403).json({ error: 'تحتاج صلاحية البث ومراجعة سجل المحطة.' }); return;
+    }
+    const entry = db.getRow('auditLogs', id)?.d;
+    const stamp = entry?.cgHistory;
+    if (entry?.actionType !== 'CG_COMMAND' || entry.stationId !== stationId || stamp?.stationId !== stationId ||
+        stamp.category !== 'send' || stamp.outcome !== 'uncertain' || (entry.userId !== auth.user.id && !auth.can('audit.view_all'))) {
+      res.status(404).json({ error: 'الأمر غير متاح للمراجعة.' }); return;
+    }
+    const parsed = observation.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'اختر مصدر التحقق ونتيجة المراجعة.' }); return; }
+    if (lastObservation(id)) { res.status(409).json({ error: 'تمت مراجعة الأمر. حدّث السجل.' }); return; }
+    audit(auth.user, 'CG_OBSERVATION', 'CG_REVIEW', id, 'SECURITY',
+      [stationId, parsed.data.source, parsed.data.decision].join(' · '), undefined, { ...stamp, observation: parsed.data });
+    res.json({ ok: true });
+  });
   router.get('/:stationId/history', (req, res) => {
     const auth = req.auth!;
     const stationId = req.params.stationId;
@@ -259,10 +283,14 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       from: from ? from + 'T00:00:00.000Z' : null, to: to ? to + 'T23:59:59.999Z' : null, limit: limit + 1, offset });
     const items: CgHistoryItem[] = rows.slice(0, limit).map(({ d }) => {
       const identified = canReadAll || d.userId === auth.user.id;
+      const uncertainSend = identified && d.cgHistory.category === 'send' && d.cgHistory.outcome === 'uncertain';
+      const review = uncertainSend && lastObservation(d.id);
       return {
         id: d.id, stationId, actorName: identified ? d.userName : 'عضو الفريق', at: d.timestamp,
         action: d.cgHistory.action, category: d.cgHistory.category, entity: d.cgHistory.entity, outcome: d.cgHistory.outcome,
         targetId: identified && d.targetId !== stationId ? d.targetId : undefined,
+        ...(uncertainSend && { canReview: !review && capabilities(auth).canAir }),
+        ...(review && { reviewed: { ...review.cgHistory.observation, at: review.timestamp, by: review.userName } }),
       };
     });
     res.json({ items, hasMore: rows.length > limit && offset + limit <= 10_000 });

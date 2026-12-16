@@ -64,6 +64,20 @@ it('lists sanitized graphics audit by station, actor and action without mistakin
     expect(station.every((item: { actorName: string; targetId?: string }) => item.actorName === 'عضو الفريق' && !item.targetId)).toBe(true);
     expect((await client.get(base + '/history').set('X-Scope', 'all').expect(200)).body.items).toHaveLength(4);
     await client.get('/api/v1/cg/beirut/history').set('X-Scope', 'all').expect(403);
+    const pending = history.items.find((item: { action: string }) => item.action === 'hide');
+    const path = base + '/history/' + pending.id + '/observation';
+    expect(pending.canReview).toBe(true);
+    const observation = { source: 'main', decision: 'observed' };
+    await client.post(path).set('X-Scope', 'all').send(observation).expect(403);
+    await client.post(path.replace('gaza', 'beirut')).send(observation).expect(404);
+    await client.post(path).send({ ...observation, review: 'PRIVATE-REVIEW' }).expect(400);
+    await client.post(path).send(observation).expect(200);
+    await client.post(path).send(observation).expect(409);
+    const updated = (await client.get(base + '/history').expect(200)).body.items;
+    expect(updated).toHaveLength(4);
+    expect(updated.find((item: { id: string }) => item.id === pending.id)).toMatchObject({
+      outcome: 'uncertain', canReview: false, reviewed: { ...observation, by: admin.fullName },
+    });
     expect(transport.mock.calls).toHaveLength(before);
   } finally {
     fixture.close();

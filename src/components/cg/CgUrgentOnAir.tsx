@@ -75,7 +75,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   const [fields, setFields] = useState<TextField[]>([]);
   const [values, setValues] = useState<Values>({});
   const [review, setReview] = useState<Review>();
-  const [timerAvailable, setTimerAvailable] = useState(false);
+  const [timerDeadline, setTimerDeadline] = useState<number>();
   const operation = useCgCommand();
   const ready = canEdit && canAir && !activeRun && !blocked;
   const active = actions.find(item => item.id === action);
@@ -230,11 +230,11 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   }
 
   const shownAt = timerTimestamp(scene.at);
-  const scheduledAt = timerTimestamp(scene.hideAt);
+  const scheduledAt = timerDeadline ?? timerTimestamp(scene.hideAt);
   const elapsed = scheduledAt !== undefined && scheduledAt <= now;
   useEffect(() => {
-    if (elapsed) void refresh();
-  }, [elapsed, refresh]);
+    if (elapsed && (!timerDeadline || !fresh)) void refresh();
+  }, [elapsed, refresh, timerDeadline, fresh]);
 
   const visibleFields = !activeRun ? airFields.filter(field => field.lastKnownValue?.trim()) : [];
   const reviewTitle = visibleFields.find(field => field.name.toLowerCase() === 'title')?.lastKnownValue
@@ -263,14 +263,14 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       <p>وقت العرض <time dateTime={new Date(shownAt).toISOString()}><bdi>{timerClock(shownAt)}</bdi></time></p>
       {fresh && <p role="timer" aria-label="مدة عرض العاجل">مدة العرض <bdi dir="ltr">{elapsedClock(now - shownAt)}</bdi></p>}
     </div>}
-    {scheduledAt && !timerAvailable && <p className="text-sm">
+    {scheduledAt && !timerDeadline && <p className="text-sm">
       {elapsed ? 'بانتظار التحقق من الخروج' : <>الموعد المجدول <time dateTime={new Date(scheduledAt).toISOString()}><bdi>{timerClock(scheduledAt)}</bdi></time>
         {fresh && <> · <bdi role="timer" aria-label="الوقت المتبقي للعاجل" dir="ltr">{elapsedClock(scheduledAt - now + 999)}</bdi></>}</>}
     </p>}
     {!activeRun && <div className={cgRow} role="group" aria-label="التحكم في العاجل المعروض">
-      {canEdit && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key}
+      {canEdit && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key} shownAt={shownAt} fresh={fresh}
         verifyTarget={verify} statusKnown canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
-        onDeadline={setTimerAvailable} />}
+        onDeadline={setTimerDeadline} />}
       {actions.map(item => <CgIconButton key={item.id} icon={item.icon} label={item.label}
         tone={item.id === 'text' ? 'signal' : 'danger'} disabled={!ready || operation.busy} onClick={() => open(item.id)} />)}
     </div>}
@@ -285,6 +285,11 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         setReview(undefined);
       }}>
       <div className="space-y-3 text-sm">
+        <p>القالب <bdi>{scene.key}</bdi>
+          {shownAt && <> · بدأ العرض <time dateTime={new Date(shownAt).toISOString()}>{timerClock(shownAt)}</time></>}
+          {scheduledAt && <> · موعد الخروج <time dateTime={new Date(scheduledAt).toISOString()}>{timerClock(scheduledAt)}</time>
+            {(!fresh || elapsed) && ' · بانتظار التحقق من الخروج'}</>}
+        </p>
         {reviewTitle && <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
           <p className="text-xs text-slate-600">{visibleFields.length ? 'آخر نص أبلغ عنه الجسر' : fallbackLabel || 'العاجل المستهدف'}</p>
           <p dir="auto" className="wrap-anywhere font-semibold">{reviewTitle}</p>

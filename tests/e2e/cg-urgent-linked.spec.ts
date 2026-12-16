@@ -105,7 +105,12 @@ for (const identityMode of ['linked', 'service'] as const) {
 
       stale = true;
       await expect(air.getByText('القراءة قديمة', { exact: true })).toBeVisible();
-      await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toBeVisible();
+      await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toHaveCount(0);
+      await expect(air.getByText(/بانتظار التحقق من الخروج/)).toBeVisible();
+      await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
+      await expect(text.locator('time[datetime="' + new Date(scene.at).toISOString() + '"]')).toBeVisible();
+      await expect(text.locator('time[datetime="' + new Date(scene.hideAt).toISOString() + '"]')).toBeVisible();
+      await page.keyboard.press('Escape');
       await air.getByRole('button', { name: 'إخفاء العاجل', exact: true }).click();
       const hide = page.getByRole('button', { name: 'تأكيد الإخفاء' });
       await expect(hide).toBeVisible();

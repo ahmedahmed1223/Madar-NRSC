@@ -95,6 +95,25 @@ describe('concurrent newsroom work', () => {
     const winner = results.find(result => result.ok).row;
     expect(server.db.getRow('onAir', episode.id)!.d.currentSegmentId).toBe(winner.d.currentSegmentId);
     expect(server.db.getRow('onAir', episode.id)!.d.log).toHaveLength(2);
+    expect(winner.d.currentSegmentId).toBe(second.id);
+    const transfer = (controlAction: string, baseV: number) => ({
+      ...op(second.id, baseV), d: { ...op(second.id).d, controlAction, operatorId: 'forged' },
+    });
+    const request = (await sync(admin, transfer('request', winner.v))).body.results[0].row;
+    expect(request.d.operatorId).toBe(winner.d.operatorId);
+    expect((await sync(admin, transfer('accept', request.v))).body.results[0].ok).toBe(false);
+    const accepted = (await sync(control, transfer('accept', request.v))).body.results[0].row;
+    expect(accepted.d.operatorId).toBe(request.d.controlRequest.userId);
+    expect(accepted.d.segmentStartedAt).toBe(winner.d.segmentStartedAt);
+    expect(accepted.d.log).toEqual(winner.d.log);
+    expect(accepted.d.controlRequest).toBeUndefined();
+    expect((await sync(control, op(third.id, accepted.v))).body.results[0].code).toBe('CONFLICT');
+    const last = (await sync(admin, op(third.id, accepted.v))).body.results[0].row;
+    expect(last.d.log).toHaveLength(3);
+    for (const account of [control, admin]) {
+      const snapshot = (await account.get('/api/v1/data')).body.collections.onAir.find((row: { id: string }) => row.id === episode.id);
+      expect(snapshot.d).toEqual(last.d);
+    }
   });
 });
 

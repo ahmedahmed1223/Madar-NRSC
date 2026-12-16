@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { appLocale } from '../../shared/dateFormat';
-import { cgHistoryCategories, type CgHistoryItem } from '../../shared/cgHistory';
-import { bridgePath, useCgQuery } from './cgApi';
+import { cgDecisions, cgEvidenceSources, cgHistoryCategories, type CgHistoryItem } from '../../shared/cgHistory';
+import { bridgePath, cgCommand, useCgCommand, useCgQuery } from './cgApi';
 import { CgError, cgButton, cgInput, cgPanel } from './CgControls';
 
 const pageSize = 30;
@@ -19,6 +19,37 @@ const actions: Record<string, string> = {
   'save-image': 'حفظ صورة', rehearse: 'بروفة', 'rehearse-preview': 'مراجعة البروفة',
 };
 const entities: Record<string, string> = { urgent: 'العواجل', bulletins: 'الموجز', ticker: 'شريط الأخبار', output: 'خرج البث' };
+
+function ReviewObservation({ item, refresh }: { item: CgHistoryItem; refresh: () => Promise<unknown> }) {
+  const command = useCgCommand();
+  const [saved, setSaved] = useState(false);
+  const review = item.reviewed;
+  if (review) return <p className="sm:col-span-3 text-sm">مراجعة بشرية · {cgEvidenceSources[review.source]} · {cgDecisions[review.decision]} · <bdi>{review.by}</bdi> · <time dateTime={review.at}>{review.at}</time></p>;
+  if (!item.canReview) return null;
+  if (saved) return <p role="status">حُفظت المراجعة دون إعادة إرسال الأمر.</p>;
+  return <form className="sm:col-span-3 flex flex-wrap items-center gap-2" onSubmit={event => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void command.run(async () => {
+      await cgCommand(item.stationId, '/history/' + encodeURIComponent(item.id) + '/observation',
+        { source: data.get('source'), decision: data.get('decision') });
+      setSaved(true);
+      await refresh();
+    });
+  }}>
+    <p className="w-full text-sm">راجع خرج المحطة في وقت الأمر. يحفظ القرار دون إعادة إرسال الأمر.</p>
+    <select required name="source" aria-label="مصدر التحقق" className={cgInput} defaultValue="">
+      <option disabled value="">مصدر التحقق</option>
+      {Object.entries(cgEvidenceSources).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+    </select>
+    <select required name="decision" aria-label="نتيجة المراجعة" className={cgInput} defaultValue="">
+      <option disabled value="">نتيجة المراجعة</option>
+      {Object.entries(cgDecisions).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+    </select>
+    <button type="submit" disabled={command.busy} className={cgButton}>حفظ المراجعة</button>
+    <CgError error={command.error}/>
+  </form>;
+}
 
 export function CgOperationHistory({ stationId, stationName }: { stationId: string; stationName: string }) {
   const [category, setCategory] = useState('');
@@ -73,6 +104,7 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
             <time dateTime={item.at} className="tabular-nums"><bdi>{date.format(new Date(item.at))}</bdi></time>
           </div>
           <span className={'justify-self-start rounded-full px-2 py-1 text-xs font-semibold ' + outcomes[item.outcome][1]}>{outcomes[item.outcome][0]}</span>
+          {item.outcome === 'uncertain' && item.category === 'send' && <ReviewObservation item={item} refresh={history.refresh} />}
         </li>)}
       </ul>)}
     {(offset > 0 || history.data?.hasMore) && <nav aria-label="صفحات سجل الجرافيك" className="flex flex-wrap items-center justify-between gap-2">
