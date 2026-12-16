@@ -14,6 +14,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { confirmSaved } from '../services/confirmSave';
 import { FormPage } from '../components/common/FormPage';
 import { BookingForm } from '../components/planning/BookingForm';
+import { diaryBooking } from '../shared/planning';
 import { arabicDate, localDateString } from '../shared/dates';
 import { stationWorkDay } from '../shared/myWork';
 import { matchesQuery } from '../shared/search';
@@ -309,15 +310,13 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ trashLink, currentUser, us
           canManage={canManage}
           onCreateNews={onCreateNews}
           onOpenNews={onOpenNews}
-          onBook={(b) => {
-            setEditing(null);
-            setBooking(b);
-          }}
+          onBook={setBooking}
         />
       )}
       {booking && (
         <BookingForm
           isOpen
+          confirmOnSave
           onClose={() => setBooking(null)}
           currentUser={currentUser}
           users={users}
@@ -386,11 +385,10 @@ const DiaryEntryPage: React.FC<{
     });
   };
 
-  const startIso = () => {
-    const [y, m, d] = (draft.date || localDateString()).split('-').map(Number);
-    const [hh, mm] = (draft.startTime || '09:00').split(':').map(Number);
-    return new Date(y, m - 1, d, hh, mm).toISOString();
-  };
+  const [setup, setSetup] = useState(0);
+  const [assignee, setAssignee] = useState('');
+  const window = entry.id ? diaryBooking(draft, setup) : null;
+  const choices = draft.assigneeIds || [];
 
   const field = 'mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white disabled:bg-slate-50 disabled:text-slate-600';
 
@@ -535,14 +533,19 @@ const DiaryEntryPage: React.FC<{
                 </a>
               ))}
               {(RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage')) && (
+                <>
+                <label className="block">التجهيز قبل الحدث بالدقائق<input className={field} type="number" min={0} max={1440} value={setup} onChange={e => setSetup(Number(e.target.value))} /></label>
+                {choices.length > 1 && <label>المكلّف بالحجز<select className={field} value={assignee} onChange={e => setAssignee(e.target.value)}>
+                  <option value="">اختر مكلّفًا</option>{choices.map(id => <option key={id} value={id}>{users.find(u => u.id === id)?.fullName || 'زميل'}</option>)}
+                </select></label>}
                 <button
                   type="button"
+                  disabled={!window || (choices.length > 1 && !choices.includes(assignee))}
                   onClick={() =>
                     onBook({
                       title: entry.title,
-                      start: startIso(),
-                      end: new Date(Date.parse(startIso()) + 3 * 3600_000).toISOString(),
-                      assigneeId: entry.assigneeIds?.[0],
+                      ...window,
+                      assigneeId: choices.length > 1 ? assignee : choices[0],
                       link: { kind: 'diary', id: entry.id!, title: entry.title || '' },
                     })
                   }
@@ -550,6 +553,7 @@ const DiaryEntryPage: React.FC<{
                 >
                   <CalendarPlus className="w-3.5 h-3.5" /> حجز كاميرا / طاقم / وحدة بث
                 </button>
+                </>
               )}
             </div>
           </section>

@@ -13,9 +13,14 @@ export type PersonalRosterShift = {
   stationId?: string;
   stationLabel?: string;
   isLead?: boolean;
+  leadName?: string;
 };
 export type SavedRosterMonth = RosterDateRange & { fetchedAt: string; shifts: PersonalRosterShift[] };
-export type PersonalRosterResponse = SavedRosterMonth & { userId: string; dbId: string };
+export type RosterReview = {
+  revision: string;
+  changes: { date: string; before: string; after: string }[];
+};
+export type PersonalRosterResponse = SavedRosterMonth & { userId: string; dbId: string; review?: RosterReview };
 
 function calendarMonth(date: string, offset = 0): RosterDateRange {
   return { from: moveWorkLogMonth(date, offset), to: addDaysIso(moveWorkLogMonth(date, offset + 1), -1) };

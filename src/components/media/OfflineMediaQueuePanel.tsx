@@ -1,7 +1,7 @@
 import { CloudUpload, FolderOpen, Pause, Play, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { confirmDialog } from '../../services/dialogs';
-import { controlFieldUpload, FieldUploadQueueQuotaError, fieldUploadProgress, lastFieldScope, observeFieldUploads, queueFieldFile, reselectFieldFile, verifyFieldScope } from '../../services/fieldUploadQueue';
+import { compareFieldUploads, controlFieldUpload, FieldUploadQueueQuotaError, fieldUploadProgress, lastFieldScope, observeFieldUploads, queueFieldFile, reselectFieldFile, verifyFieldScope } from '../../services/fieldUploadQueue';
 import { listFieldUploads, type FieldScope, type FieldUpload, type FieldUploadContext } from '../../services/fieldUploadStore';
 import { ACCEPTED_UPLOAD_TYPES, mediaUploadFolder } from '../../services/mediaUpload';
 import { navigateTo } from '../../services/uiEvents';
@@ -81,7 +81,7 @@ export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = fals
       const attempt = ++request;
       void listFieldUploads(scoped).then(entries => {
         if (live && attempt === request) setRows(entries.filter(entry => entry.state !== 'cancelled')
-          .sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done') || b.createdAt.localeCompare(a.createdAt)));
+          .sort(compareFieldUploads));
       }).catch(() => { if (live) setError('تعذّر فتح قائمة الرفع المحلية على هذا الجهاز.'); });
     };
     read();
@@ -176,7 +176,8 @@ export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = fals
           <div className="min-w-0 space-y-1">
             <p dir="auto" className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">{entry.name}</p>
             <p className={'text-xs font-semibold ' + (entry.state === 'done' ? 'text-emerald-800' : 'text-slate-700')}>
-              {status} · {byteLabel(entry.size)}
+              {entry.urgent && 'عاجل · '}{status} · {byteLabel(entry.size)}
+              {percent !== undefined && percent < 99 && ' · المتبقي تقريبًا ' + byteLabel(entry.size * (100 - percent) / 100)}
             </p>
             {place && <p className="text-xs text-slate-700">
               {entry.uploaded?.storageLocation ? 'مكان الحفظ الفعلي · ' : 'الوجهة المطلوبة · '}<StoragePlaceLine place={place} />
@@ -190,6 +191,8 @@ export function OfflineMediaQueuePanel({ userId, dbId, stationId, offline = fals
               onClick={() => navigateTo.emit('/media/' + encodeURIComponent(entry.assetId!))}>
               <FolderOpen size={16} aria-hidden="true" /> عرض المادة
             </button>}
+            {entry.state !== 'done' && percent === undefined && <button className={secondary} type="button" aria-pressed={!!entry.urgent}
+              onClick={() => void act(entry, entry.urgent ? 'normal' : 'urgent')}>{entry.urgent ? 'إلغاء الأولوية' : 'رفع عاجل'}</button>}
             {entry.state === 'waiting' && <button className={secondary} type="button" disabled={percent === 99} onClick={() => void act(entry, 'pause')}>
               <Pause size={16} aria-hidden="true" /> إيقاف مؤقت
             </button>}

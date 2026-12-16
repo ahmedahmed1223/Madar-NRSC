@@ -20,6 +20,7 @@ export type OfflinePersonalWorkspace = {
   snapshot?: Snapshot;
   updatedAt?: number;
   pending: Record<string, Pending>;
+  receipts?: { id: string; collection: Collection; action: SyncOp['op']; revision: number; at: number }[];
   confirmedNoteDeletes?: [id: string, token: string][];
 };
 const stateKey = 'personal';
@@ -204,7 +205,8 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
   const response = await apiFetch<{ results: SyncOpResult[]; dbId: string; rev: number }>('/api/v1/data/sync', {
     method: 'POST', signal, json: { offlineWorkspace: binding, ops: waiting.map(([, entry]) => entry.operation) },
   });
-  if (response.dbId !== binding.dbId || !Array.isArray(response.results) || response.results.length !== waiting.length ||
+  if (response.dbId !== binding.dbId || !Number.isSafeInteger(response.rev) || response.rev < remote.rev ||
+      !Array.isArray(response.results) || response.results.length !== waiting.length ||
       waiting.some(([, { operation }], index) => {
         const result = response.results[index];
         return !result || (result.ok !== true && result.ok !== false) ||
@@ -217,6 +219,7 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
     if (!current.snapshot) return current;
     const pending = { ...current.pending };
     let snapshot = current.snapshot;
+    const receipts = [...(current.receipts ?? [])];
     const deletes = new Map(current.confirmedNoteDeletes);
     for (const [index, [key, entry]] of waiting.entries()) {
       const latest = pending[key];
@@ -230,6 +233,7 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
         : server && JSON.stringify(content(operation.c, operation.d)) === JSON.stringify(content(operation.c, server.d));
       const confirmed = result.ok === true || (result.code === 'CONFLICT' && operation.op === 'upsert' && equivalent);
       if (confirmed) {
+        receipts.unshift({ id: operation.id, collection: operation.c, action: operation.op, revision: response.rev, at: Date.now() });
         if (operation.c === 'personalNotes') {
           if (operation.op === 'delete') deletes.set(operation.id, entry.token);
           else confirmedNotes.set(operation.id, JSON.stringify(content('personalNotes', server?.d)));
@@ -245,7 +249,7 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
       }
     }
     return { ...current, snapshot: { ...snapshot, rev: Math.max(snapshot.rev, response.rev) }, pending,
-      confirmedNoteDeletes: deletes.size ? [...deletes] : undefined };
+      receipts: receipts.slice(0, 50), confirmedNoteDeletes: deletes.size ? [...deletes] : undefined };
   });
   // The encrypted workspace and online Notes are separate projections. Ask the
   // current authenticated store to read canonical changes even if SSE is delayed.

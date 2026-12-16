@@ -195,7 +195,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
     setCancelling(false);
   }
 
-  async function projectAction(response?: 'ready' | 'revise') {
+  async function projectAction(response?: 'ready' | 'revise' | 'claim' | 'release') {
     if (!sharedProjectFilter || busy || uncertain || disabled || executing.current || unsaved) return;
     const path = base + '/project/' + encodeURIComponent(sharedProjectFilter);
     executing.current = true;
@@ -205,7 +205,7 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
     setDigest(undefined);
     setError('');
     try {
-      if (response && run?.peerReview?.canRespond) {
+      if (response && (response === 'release' ? run?.peerReview?.canRelease : run?.peerReview?.canRespond) && run) {
         await apiFetch(path + '/review', { method: 'POST', signal: controller.signal,
           json: { id: run.id, revision: run.revision, response } });
       }
@@ -508,7 +508,10 @@ export function AiWorkspaceAgentRuns({ profiles, disabled, onPrompt, onUseOutput
         </section>}
         {run.peerReview && <section className="grid gap-2 text-sm" aria-label="رأي الفريق">
           <p>رأي الفريق · جاهز {run.peerReview.ready} · يحتاج تعديلًا {run.peerReview.revise}</p>
+          {run.peerReview.held && <p>{run.peerReview.held === 'mine' ? 'المراجعة بعهدتك' : 'استلم المراجعة زميل في المشروع'}</p>}
+          {run.peerReview.canRelease && <button type="button" className={control} disabled={!!unsaved || busy} onClick={() => void projectAction('release')}>إتاحة المراجعة لبديل</button>}
           {run.peerReview.canRespond && <div className="flex flex-wrap gap-2">
+            {!run.peerReview.held && <button type="button" className={control} disabled={!!unsaved || busy} onClick={() => void projectAction('claim')}>استلام المراجعة</button>}
             <button type="button" className={control} aria-pressed={run.peerReview.mine === 'ready'} disabled={!!unsaved} onClick={() => void projectAction('ready')}>أقترح الاعتماد</button>
             <button type="button" className={control} aria-pressed={run.peerReview.mine === 'revise'} disabled={!!unsaved} onClick={() => void projectAction('revise')}>أقترح التعديل</button>
           </div>}

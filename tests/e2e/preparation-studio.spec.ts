@@ -91,6 +91,13 @@ test('editors and producers have independent preparation screens and can resume 
     await editor.page.keyboard.press('Escape');
     await editor.page.reload();
     await expect(editor.page.getByRole('heading', { exact: true, name: newsTitle })).toBeVisible();
+    const searchNews = editor.page.getByRole('searchbox', { name: 'ابحث في الأخبار' });
+    await searchNews.fill('exclude-preparation-target');
+    await expect(editor.page.getByRole('button', { name: 'مراجعة النص' })).toHaveCount(0);
+    await searchNews.fill('الامطار');
+    await expect(editor.page.getByRole('button', { name: new RegExp(newsTitle) })).toHaveAttribute('aria-pressed', 'false');
+    await expect(editor.page.getByRole('button', { name: 'مراجعة النص' })).toHaveCount(0);
+    await editor.page.getByRole('button', { name: new RegExp(newsTitle) }).click();
 
     const evidenceRequests: Record<string, unknown>[] = [];
     await editor.page.route(/\/api\/v1\/studio\/evidence\?/, async route => {
@@ -165,6 +172,14 @@ test('editors and producers have independent preparation screens and can resume 
     await expect(producer.page.getByRole('dialog', { name: 'المساعد الذكي لإعداد الحلقة' })).toBeVisible();
     await expect(producer.page.getByRole('dialog').getByRole('button', { name: 'الصياغة التلفزيونية' })).toHaveCount(0);
     await producer.page.keyboard.press('Escape');
+    const sections = producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' });
+    await sections.getByRole('button', { name: 'قائمة العمل' }).click();
+    const searchEpisodes = producer.page.getByRole('searchbox', { name: 'ابحث في الحلقات' });
+    await searchEpisodes.fill('exclude-preparation-target');
+    await expect(producer.page.getByRole('button', { name: 'اقتراح أسئلة' })).toHaveCount(0);
+    await searchEpisodes.fill('شبكة المراسلين');
+    await expect(producer.page.getByRole('button', { name: new RegExp(episodeTitle) })).toHaveAttribute('aria-pressed', 'false');
+    await producer.page.getByRole('button', { name: new RegExp(episodeTitle) }).click();
     await producer.page.getByRole('navigation', { name: 'أجزاء مساحة الإعداد' }).getByRole('button', { name: 'المصادر' }).click();
     await expect(producer.page.getByRole('heading', { name: 'مراجع الإعداد' })).toBeVisible();
 

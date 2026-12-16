@@ -110,6 +110,13 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	const [cloudStatus, setCloudStatus] = useState<CloudVoiceStatus | null>(null);
 	const [cloudConsent, setCloudConsent] = useState(false);
 	const [cloudRecording, setCloudRecording] = useState(false);
+	const [secondsLeft, setSecondsLeft] = useState(60);
+	useEffect(() => {
+		if (!cloudRecording) return;
+		const end = Date.now() + 60_000;
+		const tick = window.setInterval(() => setSecondsLeft(Math.max(0, Math.ceil((end - Date.now()) / 1000))), 1000);
+		return () => window.clearInterval(tick);
+	}, [cloudRecording]);
 	const [transcribing, setTranscribing] = useState(false);
 	const recognitionRef = useRef<LocalRecognition | null>(null);
 	const recorderRef = useRef<MediaRecorder | null>(null);
@@ -132,12 +139,8 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
 		let disposed = false;
 		const statusAbort = new AbortController();
-		setRecognitionAvailable(null);
-		void hasInstalledLocalRecognition(recognitionApi, language).then(
-			(available) => {
-				if (!disposed) setRecognitionAvailable(available);
-			},
-		);
+		// Probe the installed language pack only when local dictation is requested.
+		setRecognitionAvailable(typeof recognitionApi?.available === "function");
 		if (
 			allowCloudDictation &&
 			typeof MediaRecorder !== "undefined" &&
@@ -405,6 +408,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 					});
 			};
 			recorderRef.current = recorder;
+			setSecondsLeft(60);
 			setCloudRecording(true);
 			setStatus("جارٍ التسجيل الصوتي. اضغط إيقاف التسجيل عند الانتهاء.");
 			recorder.start();
@@ -478,6 +482,10 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 							أوافق على إرسال الصوت للتفريغ ({cloudStatus.provider})
 						</label>
 					)}
+					{cloudRecording && <span className="tabular-nums text-xs">
+						متبقٍ {secondsLeft} ث
+						<span role="status">{secondsLeft <= 10 ? " · سيتوقف التسجيل قريبًا. يمكنك متابعة الإملاء بمقطع جديد." : ""}</span>
+					</span>}
 					{cloudRecording ? (
 						<button
 							type="button"
@@ -496,10 +504,10 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 								(cloudStatus?.consentRequired === true && !cloudConsent)
 							}
 							onClick={() => void startCloudDictation()}
-							aria-label="إملاء سحابي"
+							aria-label={transcript ? "متابعة الإملاء السحابي بمقطع جديد" : "إملاء سحابي"}
 						>
 							<Mic size={16} aria-hidden="true" />{" "}
-							{transcribing ? "جارٍ التفريغ…" : "إملاء سحابي"}
+							{transcribing ? "جارٍ التفريغ…" : transcript ? "متابعة بمقطع جديد" : "إملاء سحابي"}
 						</button>
 					)}
 				</div>

@@ -6,6 +6,7 @@ interface UrgentTimerState {
   hideAt?: number;
   capAt?: number;
   rejectPreview?: string;
+  delayedApply?: Promise<void>;
   manualReads: number;
   playbackReads: number;
   actions: { layer: number; action: string; seconds?: number; review?: string }[];
@@ -39,7 +40,8 @@ async function mockTimer(page: Page, state: UrgentTimerState) {
         return route.fulfill({ json: { plan: { ...plan, proposedHideAt: Date.now() + body.seconds * 1000, review: 'exit-' + body.seconds } } });
       }
       if (body.action === 'applyExit') {
-        state.hideAt = Date.now() + 8_000;
+        await state.delayedApply;
+        state.hideAt = Date.now() + (body.seconds === 180 ? 180_000 : 8_000);
         return route.fulfill({ json: { hideAt: state.hideAt } });
       }
     }
@@ -93,6 +95,40 @@ test('applies the reviewed exit deadline, recovers it on reload and verifies exp
     bridge.item = undefined;
     await air.getByRole('button', { name: 'تحديث حالة العرض' }).click();
     await expect(air.getByText('بانتظار التحقق من الخروج', { exact: true })).toHaveCount(0);
+  } finally { await close(); }
+});
+
+test('replacement after one minute cannot inherit a three-minute deadline on the same layer', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const bridge = state();
+    await mockTimer(page, bridge);
+    await page.clock.install();
+    let acknowledge!: () => void;
+    bridge.delayedApply = new Promise<void>(resolve => { acknowledge = resolve; });
+    await page.goto('/breaking');
+    const air = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
+    await air.getByRole('button', { name: 'مؤقت خروج العاجل', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'مؤقت خروج العاجل' });
+    await dialog.getByRole('spinbutton').fill('180');
+    await dialog.getByRole('button', { name: 'مراجعة المؤقّت' }).click();
+    await dialog.getByRole('button', { name: 'تأكيد المؤقّت' }).click();
+    await expect(dialog.getByText(/موعد الخروج قيد التحقق/)).toBeVisible();
+    await expect(air.getByRole('timer')).toHaveCount(0);
+    acknowledge();
+    await expect(air.getByRole('timer')).toBeVisible();
+    await page.clock.fastForward(60_000);
+    bridge.item = { itemId: 'urgent-B', layer: 7, review: 'manual-B' };
+    bridge.hideAt = undefined;
+    await air.getByRole('button', { name: 'تحديث حالة العرض' }).click();
+    await expect(air.getByRole('timer')).toHaveCount(0);
+    await expect(air.getByText('عاجل بديل', { exact: true })).toBeVisible();
+    await page.clock.fastForward(121_000);
+    await expect(air.getByRole('timer')).toHaveCount(0);
+    await expect(air.getByText('عاجل بديل', { exact: true })).toBeVisible();
+    expect(bridge.actions.filter(entry => entry.action === 'applyExit')).toEqual([
+      { layer: 7, action: 'applyExit', seconds: 180, review: 'exit-180' },
+    ]);
   } finally { await close(); }
 });
 

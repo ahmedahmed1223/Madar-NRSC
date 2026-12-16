@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildWorkCalendar,
+	dayWorkload,
 	calendarEventOnDay,
 	workCalendarDays,
 	workCalendarIcs,
@@ -10,6 +11,17 @@ import {
 } from "../../src/shared/workCalendar";
 import { canOpenScreen } from "../../src/shared/screens";
 import { NAV_SECTIONS } from "../../src/shared/navigation";
+it("counts estimated time against merged shift windows", () => {
+	const shift = { kind: 'roster', assigneeId: 'a', start: '2026-01-01T08:00:00Z', end: '2026-01-01T14:00:00Z' } as WorkCalendarEvent;
+	const tasks = (n: number, estimateMinutes: number) => Array.from({ length: n }, () => ({ kind: 'tasks', estimateMinutes } as WorkCalendarEvent));
+	expect(dayWorkload([shift, ...tasks(6, 10)])).toMatchObject({ minutes: 60, capacity: 360, excess: 0, percent: 17 });
+	expect(dayWorkload([shift, shift, ...tasks(2, 240)])).toMatchObject({ minutes: 480, capacity: 360, excess: 120, percent: 133 });
+});
+it("splits a night shift at station midnight without counting hours twice", () => {
+	const night = { kind: 'roster', assigneeId: 'a', start: '2026-01-01T19:00:00Z', end: '2026-01-02T03:00:00Z' } as WorkCalendarEvent;
+	expect(dayWorkload([night], '2026-01-01', 'Asia/Riyadh').capacity).toBe(120);
+	expect(dayWorkload([night], '2026-01-02', 'Asia/Riyadh').capacity).toBe(360);
+});
 const access: WorkCalendarAccess = {
 	userId: "me",
 	assignedOnly: false,

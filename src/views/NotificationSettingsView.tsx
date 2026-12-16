@@ -3,6 +3,7 @@ import { BellRing, Mail, Moon, Newspaper, Plus, Radio, Save, Send, Smartphone, T
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { ApiError } from '../services/http';
+import { readTrials, startTrial, updateTrial, watchTrials } from '../services/pushTrials';
 import { notify } from '../services/notify';
 import { confirmSaved } from '../services/confirmSave';
 import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
@@ -126,6 +127,8 @@ export const NotificationSettingsView: React.FC<{ currentUser: User }> = ({ curr
 
 function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
   const revision = useLiveData(['notificationPrefs']);
+  const [trials, setTrials] = useState(() => readTrials(currentUser.id));
+  useEffect(() => watchTrials(() => setTrials(readTrials(currentUser.id))), [currentUser.id]);
   const [prefs, setPrefs] = useState<NotificationPrefs>(() => apiService.getMyNotificationPrefs());
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -230,7 +233,10 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
       throw new Error('تغيّر إذن هذا الجهاز أو اشتراكه. حدّث الحالة ثم أعد المحاولة.');
     }
     try {
-      if (!await apiService.testPushDevice(fresh.endpoint)) {
+      const trial = startTrial(currentUser.id);
+      const accepted = await apiService.testPushDevice(fresh.endpoint, trial);
+      updateTrial(currentUser.id, trial, { accepted });
+      if (!accepted) {
         throw new Error('لم تؤكد خدمة الدفع قبول التجربة لهذا الجهاز. حدّث الحالة وجدّد تسجيله عند الحاجة.');
       }
     } catch (error) {
@@ -290,6 +296,20 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
           <div className="p-3 rounded-xl border border-slate-200 space-y-2">
             <p className="text-xs font-bold text-slate-700">تنبيهات هذا الجهاز (هاتف / حاسوب)</p>
             {testStatus?.key === 'test-push' && <p role={testStatus.ok ? 'status' : 'alert'} className={`text-xs ${testStatus.ok ? 'text-emerald-800' : 'text-rose-800'}`}>{testStatus.message}</p>}
+            {!!trials.length && <details className="text-xs">
+              <summary className="cursor-pointer py-3 font-bold">سجل التجارب على هذا الجهاز ({trials.length})</summary>
+              <ol className="divide-y">{trials.map(trial => <li key={trial.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>{new Date(trial.sentAt).toLocaleString('ar')} · {trial.accepted ? 'قُبل الطلب' : 'القبول غير مؤكد'} · {trial.openedAt ? 'فُتح رابط التجربة ' + new Date(trial.openedAt).toLocaleTimeString('ar') : 'الفتح غير مؤكد'}</span>
+                <label>إفادتي
+                  <select className="ms-2 min-h-11 rounded-lg border px-2" value={trial.feedback || ''} onChange={event => updateTrial(currentUser.id, trial.id, { feedback: event.target.value })}>
+                    <option value="">الظهور والصوت غير مؤكدين</option>
+                    <option value="sound">ظهر مع صوت</option>
+                    <option value="silent">ظهر دون صوت</option>
+                    <option value="missing">لم أره</option>
+                  </select>
+                </label>
+              </li>)}</ol>
+            </details>}
             {support.ok && <dl className="space-y-1 text-xs leading-relaxed text-slate-700" aria-label="تشخيص إشعارات الجهاز">
               <div><dt className="inline font-bold">إذن المتصفح: </dt><dd className="inline">{permission === 'granted' ? 'مسموح' : permission === 'denied' ? 'محظور' : 'لم يُمنح بعد'}</dd></div>
               <div><dt className="inline font-bold">اشتراك هذا الجهاز: </dt><dd className="inline">{deviceReadError ? 'تعذرت قراءته' : thisDevice === undefined ? 'جارٍ التحقق…' : !thisDevice ? 'غير موجود في هذا المتصفح' : !delivery ? 'تعذّر التأكد من تسجيله لدى مدار' : thisRegistered ? 'مسجّل لدى مدار' : 'موجود في المتصفح ولم يُسجّل لدى مدار'}</dd></div>

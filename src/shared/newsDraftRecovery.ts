@@ -1,0 +1,70 @@
+import { DIGITAL_FIELDS, digitalCopyOf } from './digitalPublishing';
+import { videosOf } from './newsVideos';
+import { wordDiff, type DiffRun } from './textDiff';
+import { plainText } from './bulletins';
+
+const labels = {
+  title: 'العنوان', shortTitle: 'عنوان الشريط', summary: 'المقدمة', content: 'النص',
+  embargoUntil: 'موعد حظر النشر', embargoNote: 'ملاحظة الحظر',
+  categoryId: 'التصنيف', editorialFlagId: 'العلامة التحريرية', sourceId: 'المصدر',
+  priority: 'الأولوية', locationName: 'الموقع', eventDate: 'وقت الحدث',
+  mainImageUrl: 'الصورة الرئيسية', videos: 'مقاطع الفيديو', keywords: 'الكلمات المفتاحية',
+  isBreaking: 'عاجل', internalNotes: 'الملاحظات الداخلية', storyId: 'القصة',
+  mediaIds: 'الوسائط', tagInput: 'كلمة قيد الإدخال', fieldBreaking: 'نموذج العاجل', fieldLine: 'سطر العاجل',
+};
+
+export interface DraftDifference {
+  key: string;
+  label: string;
+  runs: DiffRun[];
+  value: unknown;
+}
+
+function display(value: unknown) {
+  if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
+  if (typeof value === 'string') return value || 'فارغ';
+  return JSON.stringify(value);
+}
+
+export function draftDifferences(current: Record<string, unknown>, draft: Record<string, unknown>, allowFieldForm: boolean) {
+  const result: DraftDifference[] = [];
+  function add(key: string, label: string, before: unknown, value: unknown) {
+    if (typeof before !== typeof value || value == null || JSON.stringify(before) === JSON.stringify(value)) return;
+    if (Array.isArray(before)) {
+      if (!Array.isArray(value) || !value.every(v => key === 'videos'
+        ? v && typeof v.id === 'string' && typeof v.title === 'string' && ['library', 'link', 'location'].includes(v.kind)
+        : typeof v === 'string')) return;
+    } else if (typeof value === 'object') return;
+    const from = display(before);
+    const to = display(value);
+    const runs = key === 'content' ? wordDiff(plainText(from), plainText(to)) : wordDiff(from, to);
+    result.push({ key, label, value, runs: runs.some(r => r.kind !== 'same')
+      ? runs : [{ kind: 'del', text: from }, { kind: 'add', text: to }] });
+  }
+  for (const [key, label] of Object.entries(labels)) {
+    if (!allowFieldForm && (key === 'fieldBreaking' || key === 'fieldLine')) continue;
+    if (key === 'priority' && !['CRITICAL', 'URGENT', 'HIGH', 'NORMAL', 'LOW', 'MEDIUM'].includes(String(draft[key]))) continue;
+    const value = key === 'videos' && !draft.videos && typeof draft.videoUrl === 'string'
+      ? videosOf({ videoUrl: draft.videoUrl }) : draft[key];
+    add(key, label, current[key], value);
+  }
+  const digital = digitalCopyOf(current.digitalDraft as ReturnType<typeof digitalCopyOf>);
+  if (draft.digitalDraft && typeof draft.digitalDraft === 'object') {
+    for (const { key, label } of DIGITAL_FIELDS) {
+      add('digitalDraft.' + key, label, digital[key], (draft.digitalDraft as Record<string, unknown>)[key]);
+    }
+  }
+  return result;
+}
+
+/** Only explicitly reviewed values may cross into the editor, including individual digital channels. */
+export function selectedDraftFields<T extends Record<string, unknown>>(current: T, differences: DraftDifference[], keys: string[]): Partial<T> {
+  const fields: Record<string, unknown> = {};
+  for (const { key, value } of differences) {
+    if (!keys.includes(key)) continue;
+    if (key.startsWith('digitalDraft.')) {
+      fields.digitalDraft = { ...((fields.digitalDraft ?? current.digitalDraft) as object), [key.slice('digitalDraft.'.length)]: value };
+    } else fields[key] = value;
+  }
+  return fields as Partial<T>;
+}

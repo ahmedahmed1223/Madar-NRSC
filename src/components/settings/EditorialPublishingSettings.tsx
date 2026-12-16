@@ -3,6 +3,7 @@ import { FormSaveBar } from '../common/FormSaveBar';
 import { SettingsDiscardButton } from './SettingsDiscardButton';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useState } from 'react';
+import { lintStylebook } from '../../shared/editorialStylebook';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { SINGLETON_ID } from '../../shared/collections';
 import { NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES, NEWS_DRAFT_TITLE_UNDO_MAX_MINUTES, editorialPublishingError, emptyEditorialPublishing, MAX_STYLEBOOK_TERMS, type StylebookRules } from '../../shared/editorialStylebook';
@@ -16,6 +17,7 @@ const read = () => apiService.getSettings().editorialPublishing ?? emptyEditoria
 export function EditorialPublishingSettings() {
   const [baseline, setBaseline] = useState(read);
   const [stylebook, setStylebook] = useState(baseline.stylebook);
+  const [sample, setSample] = useState('');
   const [draftTitleUndo, setDraftTitleUndo] = useState(baseline.draftTitleUndo);
   const [tags, setTags] = useState(() => baseline.preferredTags.join(' '));
   const [saving, setSaving] = useState(false);
@@ -99,6 +101,12 @@ export function EditorialPublishingSettings() {
     </header>
     <SettingsChangeReview changes={changes} saving={saving}>
     <fieldset disabled={saving} className="min-w-0 space-y-4">
+      <details className="rounded-lg border bg-slate-50 p-3 text-sm">
+        <summary className="cursor-pointer font-bold">تجربة مسودة دليل الأسلوب</summary>
+        <label>نص تجريبي لا يُحفظ<textarea className={field} maxLength={4000} value={sample} onChange={event => setSample(event.target.value)} /></label>
+        {sample && <ul>{lintStylebook(sample, stylebook).map(hit =>
+          <li key={hit.start + hit.label}>{hit.label} · {hit.original} ← {hit.replacement}</li>)}</ul>}
+      </details>
       <label className="block text-sm font-medium">
         الوسوم المفضلة لـ X وTelegram
         <input className={field} value={tags} maxLength={1500} onChange={event => { setTags(event.target.value); setError(''); }} placeholder="#الأخبار #غرفة_الأخبار" />

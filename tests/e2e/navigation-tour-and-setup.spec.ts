@@ -25,6 +25,10 @@ test('the rail follows each role, folds its sections and remembers the fold', as
   // The section of the open screen always shows.
   await reporter.page.goto('/news');
   await expect(nav.getByRole('button', { name: /^الأخبار/ })).toHaveAttribute('aria-current', 'page');
+  await nav.getByText('ترتيب الأقسام', { exact: true }).click();
+  await nav.getByRole('button', { name: 'تقديم غرفة الأخبار' }).click();
+  await reporter.page.reload();
+  await expect(sections.first()).toHaveAttribute('aria-label', 'غرفة الأخبار');
   expect(reporter.errors).toEqual([]);
   await reporter.close();
 
@@ -86,10 +90,16 @@ test('the administrator sets the system up from the quick-setup wizard', async (
 
   // A colleague with a role, a station and a first password; they can sign in with it.
   await steps.getByRole('button', { name: /الفريق/ }).click();
+  const teamCount = async () => (await (await page.request.get('/api/v1/data')).json()).collections.users.length;
+  const before = await teamCount();
+  await page.getByText('بروفة إعداد الفريق دون إنشاء حسابات').click();
+  await page.getByLabel('إضافة محرر للتجربة').check();
+  await expect(page.getByText('جاهز للتجربة · مسؤول ومحرر')).toBeVisible();
+  expect(await teamCount()).toBe(before);
   await page.getByLabel('الاسم الكامل *').fill('منى الخطيب');
   await page.getByLabel('البريد الإلكتروني *').fill('mona.setup@akhbar.tv');
   await page.getByLabel('الدور').selectOption({ label: 'موظف مونتاج' });
-  await page.getByLabel('المحطة').selectOption({ label: 'غزة' });
+  await page.getByLabel('المحطة', { exact: true }).selectOption({ label: 'غزة' });
   const password = await page.getByLabel('كلمة المرور الأولى').inputValue();
   await page.getByRole('button', { name: 'إضافة الزميل' }).click();
   await expect(page.getByText('أُضيف الحساب')).toBeVisible();

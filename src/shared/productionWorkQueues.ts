@@ -1,4 +1,4 @@
-import type { Booking, Resource } from './planning';
+import { bookingConflicts, type Booking, type Resource } from './planning';
 import type { DeptRequest, RequestType } from './production';
 import type { Episode } from '../types';
 import { fromLocalInputValue, localDateString } from './dates';
@@ -21,6 +21,35 @@ export function episodeStudioBookings(episodeId: string, bookings: Booking[], re
   return bookings
     .filter(booking => !booking.deletedAt && booking.status !== 'CANCELLED' && booking.link?.kind === 'episode' && booking.link.id === episodeId && studios.has(booking.resourceId))
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.id.localeCompare(b.id));
+}
+
+/** Check one studio at a time. A proposal fills only the first gap and never moves another booking. */
+export function studioCoverage(resourceId: string, scheduledStart: string, durationMinutes: number, linked: Booking[], all: Booking[]) {
+  const start = Date.parse(scheduledStart);
+  const end = start + (durationMinutes > 0 ? durationMinutes : 60) * 60_000;
+  const slots = linked.filter(b => b.resourceId === resourceId && !b.deletedAt && b.status === 'CONFIRMED' && Date.parse(b.start) < Date.parse(b.end))
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  let cursor = start;
+  let missing = 0;
+  let previous: Booking | undefined;
+  let proposal: Booking | undefined;
+  for (const slot of slots) {
+    const from = Math.max(start, Date.parse(slot.start));
+    const to = Math.min(end, Date.parse(slot.end));
+    if (to <= cursor || from >= end) continue;
+    if (from > cursor) {
+      missing += from - cursor;
+      proposal ??= previous ? { ...previous, end: slot.start } : { ...slot, start: scheduledStart };
+    }
+    cursor = to;
+    previous = slot;
+  }
+  if (cursor < end) {
+    missing += end - cursor;
+    if (previous) proposal ??= { ...previous, end: new Date(end).toISOString() };
+  }
+  const conflict = !!proposal && bookingConflicts(proposal, all).length > 0;
+  return { missingMinutes: Math.ceil(missing / 60_000), extension: conflict ? undefined : proposal, conflict };
 }
 
 const mediaRequestTypes = new Set<RequestType>(['MONTAGE', 'GRAPHICS', 'ARCHIVE']);

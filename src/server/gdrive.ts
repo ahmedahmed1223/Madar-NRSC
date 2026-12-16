@@ -48,6 +48,7 @@ function serviceAssertion(creds: DriveServiceAccount, audience: string): string 
 }
 
 export interface DriveEntry {
+  version?: string;
   id: string;
   name: string;
   size: number;
@@ -113,6 +114,7 @@ const q = (value: string) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'
 
 function toEntry(f: any): DriveEntry {
   return {
+    ...(f.version && { version: String(f.version) }),
     id: String(f.id || ''),
     name: String(f.name || ''),
     size: Number(f.size || 0),
@@ -316,10 +318,10 @@ export class DriveClient {
     });
   }
 
-  async download(id: string, range?: string): Promise<Response> {
+  async download(id: string, range?: string, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = {};
     if (range) headers.range = range;
-    return this.request(`${this.hosts.api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers });
+    return this.request(`${this.hosts.api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers, signal });
   }
 
   async get(id: string, signal = AbortSignal.timeout(10_000)): Promise<DriveEntry> {
@@ -388,13 +390,18 @@ export class DriveClient {
     throw new DriveError(422, 'بحث Drive واسع. اكتب اسمًا أدق أو افتح المجلد الذي يحتوي الملف.');
   }
 
-  async list(folderId: string, exactName?: string): Promise<{ entries: DriveEntry[]; hasMore: boolean }> {
+  async list(folderId: string, exactName?: string, complete = false): Promise<{ entries: DriveEntry[]; hasMore: boolean }> {
     const query = q(folderId) + ' in parents and trashed = false' + (exactName !== undefined ? ' and name = ' + q(exactName) : '');
-    const params = new URLSearchParams({ pageSize: '1000', fields: 'nextPageToken,files(' + FILE_FIELDS + ')', orderBy: 'folder,name', q: query });
+    const fields = complete ? 'incompleteSearch,nextPageToken,files(version,' + FILE_FIELDS + ')' : 'nextPageToken,files(' + FILE_FIELDS + ')';
+    const params = new URLSearchParams({ pageSize: '1000', fields, orderBy: 'folder,name', q: query });
     const signal = AbortSignal.timeout(10_000);
     const entries: DriveEntry[] = [];
     for (let page = 0; page < 10; page++) {
       const body = await this.json(this.hosts.api + '/files?' + this.common + '&' + params, { signal });
+      if (complete && (body.incompleteSearch || !Array.isArray(body.files) ||
+        body.files.some((f: any) => !f.mimeType || (f.mimeType !== FOLDER && f.size == null)))) {
+        throw new DriveError(409, 'تعذّر التحقق من كل محتويات المجلد. أعد المعاينة.');
+      }
       entries.push(...(body.files || []).map(toEntry));
       if (entries.length >= 1000 || !body.nextPageToken) {
         return { entries: entries.slice(0, 1000), hasMore: entries.length > 1000 || !!body.nextPageToken };

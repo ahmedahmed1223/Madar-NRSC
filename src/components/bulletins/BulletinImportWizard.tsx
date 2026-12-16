@@ -4,7 +4,7 @@ import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinSto
 import { stationPlacementLabel, stationsOf } from '../../shared/stations';
 import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, bulletinImportTiming, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP,
   resolveBulletinImportTaskMode, resolveImportedColleague, type BulletinColumnMap, type BulletinImportField,
-  type BulletinImportStatus, type BulletinImportTaskMode, type BulletinSheetRow } from '../../shared/bulletinImport';
+  type BulletinImportStatus, type BulletinImportTaskMode, type BulletinSheetRow, type BulletinReimportPlan } from '../../shared/bulletinImport';
 import { FormPage } from '../common/FormPage';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
@@ -59,6 +59,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
+  const [comparison, setComparison] = useState<{ payload: object; plan: BulletinReimportPlan; selected: number[] }>();
   useEffect(() => {
     let active = true;
     setError('');
@@ -146,9 +147,23 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
         ...typeFor(row), durationSeconds: row.durationSeconds, notes,
         ...(taskMode !== 'none' && { editorId: matched(row, 'editor') || undefined, montageId: matched(row, 'montage') || undefined }) };
     });
-    const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
-      key, taskMode: mode, bulletinStatus, includeVideoDurations, rows: rowsToImport });
+    const payload = { ...target, programmeId: target.programmeId || undefined,
+      key, taskMode: mode, bulletinStatus, includeVideoDurations, rows: rowsToImport };
+    const { plan } = await importRequest<{ plan: BulletinReimportPlan | null }>('/compare', payload);
+    if (plan) {
+      setComparison({ payload, plan, selected: [] });
+      return;
+    }
+    const result = await importRequest<Result>('', payload);
     await onImported(result);
+  });
+  const applyChanges = () => perform(async () => {
+    if (!comparison?.selected.length) return;
+    const { payload, plan, selected } = comparison;
+    setComparison(undefined);
+    await onImported(await importRequest<Result>('', { ...payload,
+      reimport: { bulletinId: plan.bulletinId, revision: plan.revision, selected },
+    }));
   });
   async function cancelImport() {
     if (busy) return false;
@@ -340,6 +355,23 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
           onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : taskCount ? 'حفظ النشرة والتكليفات' : 'حفظ النشرة فقط'}</button>}
       <button type="button" className={button} disabled={busy} onClick={() => void cancelImport()}>إلغاء الاستيراد</button>
     </div>
+    <Modal isOpen={!!comparison} onClose={() => setComparison(undefined)} title="مقارنة مع العدد المحفوظ" subtitle={target.title}>
+      {comparison && <div className="space-y-3 text-sm">
+        <p>العدد <bdi>{comparison.plan.bulletinId}</bdi> · {target.date} · {target.time}</p>
+        <p>اختر المدد المصححة والصفوف المراد إلحاقها. تبقى النصوص والتكليفات الحالية وحالة النشرة كما هي.</p>
+        {!comparison.plan.changes.length && <p role="status">لا توجد فروق في المدد أو صفوف جديدة.</p>}
+        {comparison.plan.changes.map(change => <label key={change.row} className="flex min-h-11 items-center gap-2 border-b border-slate-200">
+          <input type="checkbox" disabled={change.kind === 'blocked'} checked={comparison.selected.includes(change.row)}
+            onChange={e => setComparison({ ...comparison, selected: e.target.checked
+              ? [...comparison.selected, change.row] : comparison.selected.filter(id => id !== change.row) })} />
+          {change.row} · {change.slug} · {change.kind === 'append' ? 'إلحاق فقرة' : change.kind === 'blocked'
+            ? 'تحتاج مراجعة يدوية بسبب التكرار أو اختلاف النص أو حالة القصة' : `تعديل المدة من ${change.from ?? '—'} إلى ${change.to} ثانية`}
+        </label>)}
+        <button type="button" className={primaryButton} disabled={busy || !comparison.selected.length} onClick={() => void applyChanges()}>
+          تطبيق الفروق المختارة ({comparison.selected.length})
+        </button>
+      </div>}
+    </Modal>
     <Modal isOpen={showSheet} onClose={() => setShowSheet(false)} title="معاينة ورقة العمل" subtitle={book?.names[sheet]} maxWidth="6xl">
       <p className="mb-3 break-words text-sm text-slate-600">{fileName} · {rows.length} صفًا</p>
       <div tabIndex={0} role="region" aria-label="بيانات Excel الأصلية" className="max-h-[55dvh] overflow-auto rounded-lg border border-slate-200">

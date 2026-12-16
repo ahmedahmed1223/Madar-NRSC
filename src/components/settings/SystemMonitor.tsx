@@ -8,7 +8,7 @@ import { navigateTo } from '../../services/uiEvents';
 import { RbacService } from '../../services/rbacService';
 import { confirmDialog } from '../../services/dialogs';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import { bytesLabel, type AdminOverview } from '../../shared/adminOverview';
+import { bytesLabel, supportSummary, type AdminOverview } from '../../shared/adminOverview';
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const TH = 'p-3 font-bold text-right whitespace-nowrap';
@@ -49,8 +49,13 @@ export function SystemMonitor() {
     }
   };
   useEffect(() => {
-    void load();
-  }, []);
+    if (loading) return;
+    const refresh = () => { if (!document.hidden) void load(); };
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [loading]);
+  useEffect(() => { void load(); }, []);
 
   const revoke = async (userId: string, name: string) => {
     const self = userId === me.id;
@@ -81,6 +86,9 @@ export function SystemMonitor() {
       {message && <p role="status" className="p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-sm font-bold text-emerald-800">{message}</p>}
       {!data && !error && <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة…</p>}
 
+      {data && <details><summary className="cursor-pointer py-3 font-bold">ملخص دعم منقّح دون بيانات الجلسات</summary>
+        <textarea dir="ltr" readOnly aria-label="ملخص الدعم" className="w-full rounded-lg border p-3 text-xs" rows={7} value={supportSummary(data)} />
+      </details>}
       <EditLockManager />
 
       {data && (
@@ -95,7 +103,11 @@ export function SystemMonitor() {
               {data.alerts.map((alert) => (
                 <li key={alert.text} className={`flex items-start gap-2 p-3 rounded-xl border text-sm font-bold ${alert.level === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{alert.level === 'error' ? 'خطأ: ' : 'تنبيه: '}{alert.text}</span>
+                  <div>{alert.level === 'error' ? 'خطأ: ' : 'تنبيه: '}{alert.text}
+                    <p>{alert.impact}</p>
+                    <p className="mt-1 font-normal">{alert.owner || 'مدير النظام'} · {alert.since ? 'منذ ' + when(alert.since) : 'رُصد عند الفحص ' + when(data.generatedAt)} · {alert.remedy || 'راجع إعدادات الخدمة وأعد الفحص.'}</p>
+                    {alert.lastSuccessAt && <p>آخر نجاح · {when(alert.lastSuccessAt)}</p>}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -157,10 +169,14 @@ export function SystemMonitor() {
                   <tbody>
                     {data.jobs.map((job) => (
                       <tr key={job.name} className="border-b border-slate-100 last:border-0">
-                        <th scope="row" className="p-3 text-right font-bold text-slate-900">{job.name}</th>
+                        <th scope="row" className="p-3 text-right font-bold text-slate-900">{job.name}
+                          {job.incident?.resolvedAt && <p className="text-xs text-emerald-800">تعافت بعد تنبيه {when(job.incident.since)} · أُغلق {when(job.incident.resolvedAt)}</p>}
+                        </th>
                         <td className="p-3 tabular-nums whitespace-nowrap">{job.everyMinutes === undefined ? '—' : job.everyMinutes >= 60 ? countLabel(Math.round(job.everyMinutes / 60), AR.hour) : job.everyMinutes >= 1 ? countLabel(Math.round(job.everyMinutes), AR.minute) : countLabel(Math.round(job.everyMinutes * 60), { one: 'ثانية واحدة', two: 'ثانيتان', few: 'ثوانٍ', many: 'ثانية' })}</td>
                         <td className="p-3 whitespace-nowrap">{when(job.lastRunAt)}</td>
-                        <td className={`p-3 font-bold ${job.ok === false ? 'text-rose-700' : job.ok ? 'text-emerald-700' : 'text-slate-600'}`}>{job.ok === false ? job.error : job.ok ? 'نجحت' : 'لم تعمل بعد'}</td>
+                        <td className="p-3 font-bold">{job.incident && !job.incident.resolvedAt
+                          ? <span className="text-rose-700">{job.error || 'متأخرة'}</span>
+                          : job.ok === false ? job.error : job.ok ? 'نجحت' : 'لم تعمل بعد'}</td>
                       </tr>
                     ))}
                   </tbody>

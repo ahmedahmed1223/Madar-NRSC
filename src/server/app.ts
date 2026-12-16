@@ -32,7 +32,7 @@ import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
 import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
-import { isLockActive, parseEditLockId } from '../shared/collections';
+import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
 import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
@@ -42,6 +42,7 @@ import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
+import { academyHandoffRouter } from './academyHandoff';
 import { dataReadRouter, TASK_LAUNCHER_BUDGET_MS, type TaskLauncherTestAuthority, type TaskLauncherTestReader } from './dataRead';
 import { stationsOf } from '../shared/stations';
 import { assistantArchiveSourceRouter } from './assistantArchiveSourceRouter';
@@ -53,7 +54,7 @@ import { followRouter } from './followRules';
 import { guestTransferRouter } from './guestTransfer';
 import { taskReportThresholdsRouter } from './taskReportThresholds';
 import { APP_VERSION } from '../shared/releaseVersion';
-import { correctionTarget, NewsCorrectionError } from './newsCorrections';
+import { correctionRecords, correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
 import { shiftHandoverTransferRouter } from './shiftHandoverTransfer';
 import { newsDraftUndoRouter } from './newsDraftUndo';
@@ -75,7 +76,7 @@ import { departmentsOf } from '../shared/departments';
 import { generateBulletinMosXml, generateEpisodeMosXml } from './mos';
 import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
 import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../shared/mediaEditorial';
-import type { Bulletin, BulletinStory } from '../shared/bulletins';
+import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
@@ -146,6 +147,7 @@ import { lastVerifiedExternalBackup } from './backupDelivery';
 import { stationUsage } from './stationRemoval';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
 import { readDepartmentWork } from './departmentWork';
+import { settingsWorkImpact } from './settingsWorkImpact';
 import { canOpenScreen } from '../shared/screens';
 import { findUserRole } from '../shared/rbac';
 import { createAppUpdates } from './appUpdates';
@@ -436,7 +438,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       const { row } = correctionTarget(db, req.auth!, req.params.id);
       if (!moduleAllowed(req.auth!, 'news', row.d.stationId)) throw new HttpError(403, MODULE_UNAVAILABLE);
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, data: { newsVersion: row.v, newsTitle: row.d.title || '', newsText: row.d.content || '', records: db.listCollection('newsCorrections').map(r => r.d).filter(r => r.newsId === row.id), historyVersions: db.listHistory('news', row.id).map(h => h.version) } });
+      res.json({ success: true, data: { newsVersion: row.v, newsTitle: row.d.title || '', newsText: row.d.content || '', ...correctionRecords(db, req.auth!, row.id), historyVersions: db.listHistory('news', row.id).map(h => h.version) } });
     } catch (error) { if (error instanceof NewsCorrectionError) throw new HttpError(error.status, error.message); throw error; }
   });
   app.post('/api/v1/news/:id/corrections', requireAuth, requireModule('news'), async (req: ApiRequest, res) => {
@@ -716,6 +718,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   });
 
   app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/academy/handoff', requireAuth, academyHandoffRouter());
   // The injected driver may publish only inside a disposable SQLite test app.
   // No real PostgreSQL driver or deployment option can enable this branch.
   const testReader = config.isTest && !config.isProduction && db.engine === 'sqlite' ? options?.taskLauncherTestReader : undefined;
@@ -836,6 +839,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.post('/api/v1/air-offline/apply-draft', requireAuth, async (req, res) => {
     const result = await sync.runBusiness(req.auth!, { kind: 'offlineDraft', input: { body: req.body } }, req.ip);
     res.json({ success: true, result });
+  });
+
+  app.get('/api/v1/settings/work-impact', requireAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.auth!.can('system.settings')) throw new HttpError(403, 'لا تملك صلاحية مراجعة أثر الإعدادات.');
+    res.json(settingsWorkImpact(db, req.auth!));
   });
 
   app.get('/api/v1/work/department', requireAuth, (req, res) => {
@@ -1105,6 +1114,24 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.send(generateEpisodeMosXml(episode));
   });
 
+  app.get('/api/v1/bulletins/:id/approval-scope', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
+    const auth = req.auth!;
+    const bulletin = db.getRow('bulletins', req.params.id);
+    const actor = { id: auth.user.id, role: auth.user.role, canApprove: auth.can('bulletins.approve'), canEdit: auth.can('bulletins.edit') };
+    if (!bulletin || bulletin.d.deletedAt || !canRead(auth, 'bulletins', bulletin.d) || !isApprover(bulletin.d, actor)) {
+      throw new HttpError(403, 'لا تملك صلاحية اعتماد هذه النشرة');
+    }
+    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+    const stories = db.listCollection('bulletinStories')
+      .filter(row => row.d.bulletinId === bulletin.id && !row.d.deletedAt && canRead(auth, 'bulletinStories', row.d, lookup))
+      .map(row => {
+        const lock = lookup('editLocks', lockIdFor('bulletinStories', row.id));
+        return { id: row.id, v: row.v, locked: isLockActive(lock) && lock.userId !== actor.id, approver: isApprover(bulletin.d, actor, row.d) };
+      });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ dbId: db.dbId, userId: actor.id, bulletinV: bulletin.v, stories });
+  });
+
   app.get('/api/v1/bulletins/:id/stories/:storyId/history', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
     const access = bulletinStoryVersionAccess(db, req.auth!, req.params.id, req.params.storyId);
     if (!access) throw new HttpError(404, 'قصة النشرة غير متاحة');
@@ -1170,13 +1197,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     if (!canOpenScreen('reports', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) {
       throw new HttpError(403, 'لا تملك صلاحية عرض التقارير');
     }
-    const { since, station = 'ALL', category = 'ALL' } = req.query;
+    const { since, until, station = 'ALL', category = 'ALL' } = req.query;
     if (typeof station !== 'string' || station.length > 210 || typeof category !== 'string' || category.length > 200
         || (since !== undefined && (typeof since !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(since) || !Number.isFinite(Date.parse(since))))) {
       throw new HttpError(400, 'فلاتر التقرير غير صالحة');
     }
     res.setHeader('Cache-Control', 'no-store');
-    const filters = { since: typeof since === 'string' ? since : undefined, station, category };
+    if (until !== undefined && (typeof until !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(until)
+      || !Number.isFinite(Date.parse(until)) || (typeof since === 'string' && until <= since))) {
+      throw new HttpError(400, 'نهاية فترة التقرير غير صالحة');
+    }
+    const filters = { since: typeof since === 'string' ? since : undefined, until: typeof until === 'string' ? until : undefined, station, category };
     if (req.query.records !== undefined) {
       const status = req.query.records;
       const page = Number(req.query.page ?? 1);
@@ -1299,11 +1330,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       const endpoint = req.body?.endpoint;
       if (typeof endpoint !== 'string' || !allowedPushEndpoint(endpoint)) throw new HttpError(400, 'اشتراك التنبيهات غير صالح');
       const userId = req.auth!.user.id;
+      const trial = typeof req.body?.trial === 'string' && /^trial-[a-z0-9-]{5,50}$/.test(req.body.trial) ? req.body.trial : '';
       const result = await sendPush(db, config, userId, {
         title: 'تنبيه تجريبي من مدار',
         body: 'وصل التنبيه التجريبي إلى هذا الجهاز.',
-        url: '/',
-        tag: 'madar-device-test',
+        url: trial ? '/?open=%2Falerts&deviceTest=' + trial : '/',
+        tag: trial ? 'madar-device-test-' + trial : 'madar-device-test',
       }, { endpoint, expiresAt: Date.now() + 60_000 });
       if (result === null) throw new HttpError(404, 'هذا الجهاز غير مسجّل لحسابك', 'PUSH_DEVICE_NOT_FOUND');
       res.json({ ok: true, accepted: result > 0 });

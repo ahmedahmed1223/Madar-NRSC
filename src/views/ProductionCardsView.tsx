@@ -47,6 +47,7 @@ import {
   currentStep,
   isCardLate,
   isStepOpen,
+  openStepLoads,
   isStepOwnLate,
   stepAssigneeLabel,
   stepStatusName,
@@ -204,18 +205,16 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
     blocked: mySteps.filter(({ step }) => step.status === 'BLOCKED').length,
     urgent: mySteps.filter(({ card }) => card.priority === 'URGENT').length,
   };
+  const [previewStep, setPreviewStep] = useState('');
   const colleagueOpenLoads = useMemo(() => {
-    const loads = new Map<string, number>();
-    for (const card of openCards) {
-      for (const step of card.steps) {
-        if (isStepOpen(step) && step.assigneeId) loads.set(step.assigneeId, (loads.get(step.assigneeId) || 0) + 1);
-      }
-    }
+    const loads = openStepLoads(openCards.flatMap(card => card.steps));
     return users
       .filter(user => user.isActive !== false && !user.deletedAt)
-      .map(user => ({ id: user.id, name: user.fullName, count: loads.get(user.id) || 0 }))
+      .map(user => ({ id: user.id, name: user.fullName, ...(loads.get(user.id) || { count: 0, minutes: 0, unknown: 0 }) }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ar'));
   }, [openCards, users]);
+  const openSteps = openCards.flatMap(card => card.steps.filter(isStepOpen).map(step => ({ key: JSON.stringify([card.id, step.id]), card, step })));
+  const projected = openSteps.find(item => item.key === previewStep)?.step;
 
   const board = useMemo(() => {
     const airing = openCards.filter((c) => c.airAt && stationDay(c.airAt) === today).sort((a, b) => a.airAt!.localeCompare(b.airAt!));
@@ -541,10 +540,18 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           </ul>
           {canManage && <details className="rounded-xl border border-slate-200 bg-white px-3">
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-bold text-slate-800">حمل الخطوات المفتوحة لكل زميل ({colleagueOpenLoads.length})</summary>
+            <label className="grid gap-1 text-xs font-bold">معاينة حمل كل زميل إذا أُسندت إليه الخطوة
+              <select className="min-h-11 min-w-0 rounded-lg border px-2" value={previewStep} onChange={e => setPreviewStep(e.target.value)}>
+                <option value="">بدون محاكاة</option>
+                {openSteps.map(({ key, card, step }) => <option key={key} value={key}>{card.title} · {step.title || step.type}</option>)}
+              </select>
+            </label>
             <ul className="divide-y divide-slate-100">
               {colleagueOpenLoads.map(user => <li key={user.id} className="flex min-h-10 items-center justify-between gap-3 py-2 text-sm">
                 <span>{user.name}</span>
-                <strong className="font-mono tabular-nums text-slate-900">{user.count}</strong>
+                <strong className="tabular-nums text-slate-900">{user.count} خطوات · {user.minutes} د متبقية · {user.unknown} بلا تقدير
+                  {projected && projected.assigneeId !== user.id && <span className="block text-blue-800">بعد الإسناد · {projected.estimateMinutes ? (user.minutes + Math.max(0, projected.estimateMinutes - (projected.spentMinutes || 0))) + ' د' : 'خطوة إضافية بلا تقدير'}</span>}
+                </strong>
               </li>)}
               {!colleagueOpenLoads.length && <li className="py-3 text-sm text-slate-500">لا يوجد زملاء نشطون لعرض حملهم.</li>}
             </ul>

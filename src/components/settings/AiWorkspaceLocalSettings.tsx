@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { apiService } from '../../services/api';
+import { stationsOf } from '../../shared/stations';
 import type { AiWorkspaceGenerationAvailability } from '../../shared/aiWorkspaceGeneration';
 import { z } from 'zod';
 import { aiServiceProviders, textRoute, type AiServicePreferences, type AiServiceTextRoute } from '../../shared/aiServicePreferences';
@@ -206,6 +208,8 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
   const remote: NonNullable<Draft['remote']> = draft.remote ?? { routes: [], allowContext: false };
   const routes = remote.routes;
   const webModels = remote.webSearchModels ?? [];
+  const blocked = remote.webBlockedStations ?? [];
+  const stations = webModels.length ? stationsOf(apiService.getSettings()) : [];
   function changeRoutes(next: typeof routes, selected = webModels) {
     const remaining = selected.filter(model => next.some(route => route.provider === 'openai' && route.model.trim() === model));
     const updated = { ...remote, routes: next };
@@ -299,6 +303,16 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
           if (!suggestions) void apiFetch<{ data: { values: AiServicePreferences } }>('/api/v1/admin/ai/service-settings')
             .then(response => setSuggestions(response.data.values)).catch(() => {});
         }}>إضافة نموذج خارجي</button>
+        {!!stations.length && <details className="rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">إيقاف بحث الويب لمحطات محددة ({blocked.length})</summary>
+          <p>يُمنع البحث إذا كانت محطة الموظف أو المشروع محددة. يبقى التحرير والمحادثة دون ويب متاحين وفق الصلاحيات.</p>
+          {stations.map(station => <label key={station.id} className="flex min-h-11 items-center gap-2">
+            <input type="checkbox" checked={blocked.includes(station.id)} onChange={event => {
+              const next = event.target.checked ? [...blocked, station.id] : blocked.filter(id => id !== station.id);
+              setDraft({ ...draft, remote: { ...remote, webBlockedStations: next.length ? next : undefined } });
+            }} /> إيقاف الويب في {station.name}
+          </label>)}
+        </details>}
         {!!routes.length && <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={remote.allowContext}
             onChange={event => setDraft({ ...draft, remote: { ...remote, allowContext: event.target.checked, allowHistoryOnly: undefined } })} />
@@ -358,6 +372,7 @@ export function AiWorkspaceLocalSettings({ onSaved }: { onSaved?: () => void }) 
         <p className="mt-1 text-sm">النماذج الخارجية · {routes.map(r => providerName[r.provider] + ' / ' + r.model).join('، ') || 'معطّلة'}</p>
         {(webModels.length > 0 || !!snapshot.policy.remote?.webSearchModels?.length) &&
           <p className="mt-1 text-sm">بحث الويب التلقائي · <bdi>{webModels.join('، ') || 'معطّل'}</bdi></p>}
+        {blocked.length > 0 && <p>محطات بلا بحث ويب · {blocked.map(id => stations.find(s => s.id === id)?.name ?? id).join('، ')}</p>}
         {!!routes.length && <p className="text-sm">{remote.allowContext ? 'السياق اختياري' : remote.allowHistoryOnly ? 'آخر الرسائل دون سياق المؤسسة' : 'الرسالة الحالية فقط'} · {remote.allowSessionApproval === false ? 'مراجعة كل إرسال' : 'موافقة الجلسة متاحة'}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void save()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد الحفظ'}</button>

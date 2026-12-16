@@ -140,13 +140,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   }, [episodes, bulletins.map((b) => `${b.id}@${b.updatedAt}`).join(','), missingKey]);
 
   // Bookings of the same studio with overlapping on-air windows (incl. past midnight).
-  const clashes = useMemo(() => findStudioClashes(slots), [slots]);
+  const [setupMinutes, setSetupMinutes] = useState(0);
+  const clashes = useMemo(() => findStudioClashes(slots, setupMinutes), [slots, setupMinutes]);
   const conflictIds = useMemo(() => new Set(clashes.flatMap((c) => [c.a.id, c.b.id])), [clashes]);
   const clashesOf = (slot: AirSlot) => clashes.filter((c) => c.a.id === slot.id || c.b.id === slot.id).map((c) => (c.a.id === slot.id ? c.b : c.a));
   const inPeriod = (c: StudioClash) => visibleDates.includes(c.a.broadcastDate || '') || visibleDates.includes(c.b.broadcastDate || '');
   const periodClashes = clashes.filter(inPeriod);
   const otherClashes = clashes.length - periodClashes.length;
-  const alternatives = new Map(periodClashes.map(clash => [clash.b.id, suggestedStudioStart(clash.b, slots)]));
+  const alternatives = new Map(periodClashes.map(clash => [clash.b.id, suggestedStudioStart(clash.b, slots, setupMinutes)]));
 
   // Studios list
   const studios = useMemo(() => {
@@ -526,6 +527,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       )}
 
       {/* Studio clashes this week, each with links to both bookings */}
+      <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
+        هامش تجهيز الاستوديو بالدقائق
+        <input type="number" min={0} max={240} value={setupMinutes} className="min-h-11 w-20 rounded-lg border border-slate-300 px-2"
+          onChange={event => setSetupMinutes(Math.min(240, Math.max(0, Math.trunc(Number(event.target.value)))))} />
+      </label>
       {(periodClashes.length > 0 || otherClashes > 0) && (
         <section role="alert" aria-label="تعارض الاستوديوهات" className="p-3.5 bg-rose-50 border-2 border-rose-300 rounded-xl text-rose-900 text-xs space-y-2">
           <h2 className="flex items-center gap-2 text-sm font-bold">
@@ -548,7 +554,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <SlotLink slot={c.b} {...linkProps} className="font-bold text-blue-800 underline hover:text-blue-950">
                     {kindLabel(c.b)} «{c.b.title}» {isClassic ? <span className="tabular-nums">{c.b.startTime}–{c.b.endTime}</span> : renderTimeRange(c.b.startTime, c.b.endTime)}
                   </SlotLink>
-                  <span className="text-rose-800">(تداخل {c.overlapMinutes} د)</span>
+                  <span className="text-rose-800">{c.setupShortfall ? `(ينقص التجهيز ${c.setupShortfall} د)` : `(تداخل ${c.overlapMinutes} د)`}</span>
                   {!isLiveSlot(c.b) && alternatives.get(c.b.id) && <span className="w-full text-xs text-slate-700">موعد بديل مقترح للقيد الثاني · {arabicDate(alternatives.get(c.b.id)!.date)} {alternatives.get(c.b.id)!.startTime}</span>}
                 </li>
               ))}

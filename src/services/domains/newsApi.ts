@@ -30,6 +30,8 @@ export interface WireFeedStatus {
   added: number;
   itemCount: number;
   checkedAt: string;
+  lastContentAt?: string;
+  watchingSince?: string;
 }
 
 export interface NewsArchivePage {

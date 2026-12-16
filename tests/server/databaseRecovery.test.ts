@@ -4,14 +4,71 @@ import Database from 'better-sqlite3';
 import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { cleanupRehearsals } from '../../src/server/databaseRecovery';
+import { cleanupRehearsals, rehearseBackup } from '../../src/server/databaseRecovery';
+import { deviceVersionStatus } from '../../src/shared/appUpdates';
 import { searchArchive } from '../../src/server/archiveSearch';
 import { MIGRATIONS } from '../../src/server/dbMigrations';
 import { POSTGRES_SCHEMA_VERSION } from '../../src/server/postgres/schema';
+import { checkBackupRead } from '../../src/server/storage';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); });
 afterEach(() => server.close());
+
+it('separates ten cloud metadata checks from database integrity and rehearses post-upgrade reconciliation', async () => {
+  const db = server.db;
+  expect(db.dbId).toBeTruthy();
+  db.writeRow('news', 'before-upgrade', { title: 'قبل' }, 0, null);
+  db.writeRow('news', 'deleted-after', { title: 'محذوف' }, 0, null);
+  for (let i = 0; i < 10; i++) {
+    const id = 'cloud-' + i;
+    db.insertUpload({ id, storedName: id + '.jpg', originalName: id + '.jpg', mimeType: 'image/jpeg',
+      sizeBytes: 100 + i, uploadedBy: 'usr-1', createdAt: new Date().toISOString(), localEvicted: true });
+    db.queueCopy(id, 'dropbox', 'DONE', '/private-fixture/' + id);
+  }
+  const snapshot = await db.createBackup();
+  expect(deviceVersionStatus('8.4.0', '8.5.0')).toBe('older');
+  db.writeRow('news', 'after-upgrade', { title: 'بعد' }, 0, null);
+  db.deleteRow('news', 'deleted-after', null);
+  const revision = db.currentRev();
+  const inspect = vi.fn(async (_db: unknown, item: { uploadId: string; bytes: number }) =>
+    item.uploadId === 'cloud-3' ? 'missing' as const : checkBackupRead(item.bytes, async range => {
+      expect(range).toBe('bytes=0-' + (item.bytes - 1));
+      return new Response(new Uint8Array(item.bytes));
+    }));
+  const result = await rehearseBackup(db, snapshot.fileName, path.join(server.dir, 'rehearsals'), inspect);
+  expect(inspect).toHaveBeenCalledTimes(10);
+  expect(result).toMatchObject({ compatible: true, mediaVerified: false,
+    mediaScope: { bundle: false, uploads: 10, externalOnly: 10, cloudReferences: 10 } });
+  expect(result.mediaScope?.sample.filter(item => item.status === 'missing')).toEqual([
+    { uploadId: 'cloud-3', target: 'dropbox', status: 'missing' },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('/private-fixture/');
+  expect(result.rollback?.affected).toContainEqual({ collection: 'news', count: 2, deleted: 1 });
+  expect(result.rollback?.records).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'after-upgrade', beforeRev: undefined, deleted: false }),
+    expect.objectContaining({ id: 'deleted-after', beforeRev: expect.any(Number), deleted: true }),
+  ]));
+  expect(db.currentRev()).toBe(revision);
+  const after = db.getRow('news', 'after-upgrade')!.d;
+  await db.restoreBackup(snapshot.fileName, 2, result.sha256);
+  expect(deviceVersionStatus('8.5.0', '8.4.0')).toBe('ahead');
+  expect(db.getRow('news', 'before-upgrade')?.d.title).toBe('قبل');
+  expect(db.getRow('news', 'after-upgrade')).toBeFalsy();
+  expect(db.getRow('news', 'deleted-after')?.d.title).toBe('محذوف');
+  db.writeRow('news', 'after-upgrade', after, 0, null);
+  db.deleteRow('news', 'deleted-after', null);
+  expect(db.getRow('news', 'after-upgrade')?.d.title).toBe('بعد');
+  expect(db.getRow('news', 'deleted-after')).toBeFalsy();
+});
+
+it('requires content and a valid bounded range even when metadata matches', async () => {
+  expect(await checkBackupRead(10, async () => new Response('short'))).toBe('mismatch');
+  expect(await checkBackupRead(100000, async () => new Response('ignored range'))).toBe('unverified');
+  expect(await checkBackupRead(100000, async () => new Response(new Uint8Array(65536), {
+    status: 206, headers: { 'content-range': 'bytes 0-65535/100000' },
+  }))).toBe('available');
+});
 
 it('rehearses an isolated copy without changing live data or revision', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');

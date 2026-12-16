@@ -9,7 +9,8 @@ test('local draft survives offline reload and applies only after comparison; jou
     const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
       { c: 'settings', id: setting.id, baseV: setting.v, op: 'upsert', d: { ...setting.d, allowOfflineScriptEdits: true } },
       { c: 'bulletins', id, op: 'upsert', d: { ...data.collections.bulletins[0].d, id, status: 'PLANNING', title: id } },
-      { c: 'bulletinStories', id: storyId, op: 'upsert', d: { ...data.collections.bulletinStories[0].d, id: storyId, bulletinId: id, status: 'DRAFT', script: 'نسخة الخادم', newsId: undefined } },
+      { c: 'bulletinStories', id: storyId, op: 'upsert', d: { ...data.collections.bulletinStories[0].d, id: storyId, bulletinId: id, rank: 100, status: 'DRAFT', script: 'نسخة الخادم', newsId: undefined } },
+      { c: 'bulletinStories', id: id + '-other', op: 'upsert', d: { id: id + '-other', bulletinId: id, rank: 200, status: 'DRAFT', type: 'BREAK', slug: 'فاصل النشرة', manualSeconds: 30, script: '' } },
     ] } });
     expect((await response.json()).results.every((row: any) => row.ok)).toBe(true);
     const packet = (await (await page.request.get(`/api/v1/air-offline/packet/${id}`)).json()).packet;
@@ -34,8 +35,18 @@ test('local draft survives offline reload and applies only after comparison; jou
     await expect.poll(async () => (await (await page.request.get('/api/v1/data')).json()).collections.bulletinStories.find((row: any) => row.id === storyId).d.script).toBe('النص المحلي المراجع');
     const before = (await (await page.request.get('/api/v1/data')).json()).collections.onAir;
     await page.getByRole('button', { name: 'تشغيل محلي', exact: true }).click();
+    const other = (await (await page.request.get('/api/v1/data')).json()).collections.bulletinStories.find((row: any) => row.id === id + '-other');
+    const moved = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
+      { c: 'bulletinStories', id: other.id, op: 'upsert', baseV: other.v, d: { ...other.d, rank: 10, manualSeconds: 45 } },
+    ] } });
+    expect((await moved.json()).results[0].ok).toBe(true);
     await page.getByRole('button', { name: 'إنهاء محلي', exact: true }).click();
     await page.getByRole('button', { name: 'فحص الاتصال ومقارنة البث', exact: true }).click();
+    const comparison = page.getByRole('region', { name: 'مراجعة الاتصال واستيراد السجل' });
+    await expect(comparison).toContainText('فروق الرانداون (2)');
+    const change = comparison.getByRole('listitem').filter({ hasText: other.id });
+    await expect(change).toContainText('#2 · فاصل النشرة · 30 ثانية');
+    await expect(change).toContainText('#1 · فاصل النشرة · 45 ثانية');
     await page.getByRole('checkbox', { name: 'أوافق على استيراد تقرير محلي منفصل دون تغيير بث الفريق', exact: true }).check();
     await page.getByRole('button', { name: 'استيراد السجل المحلي', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'استُورد السجل' })).toBeVisible();

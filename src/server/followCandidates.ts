@@ -5,6 +5,7 @@ import {
 import type { CollectionName } from '../shared/collections';
 import { departmentsOf } from '../shared/departments';
 import type { FollowCandidate, FollowChoice, FollowInput, FollowScope, FollowTrigger } from '../shared/followRules';
+import { isFlashWire } from '../shared/notifications';
 import { plainText } from '../shared/newsWorkflow';
 import { watchWordHits } from '../shared/notifications';
 import { normalizeArabic } from '../shared/search';
@@ -145,9 +146,9 @@ export function followCandidates(db: NewsroomDatabase, auth: AuthContext, input:
   const read = reader(db, auth, scope);
   const candidates: FollowCandidate[] = [];
   const now = Date.now();
-  function add(key: string, at: number, title: string, link: string, stationId?: string) {
+  function add(key: string, at: number, title: string, link: string, stationId?: string, urgent = false) {
     if (!Number.isFinite(at) || at > now || (stationId && input.stationId && stationId !== input.stationId)) return;
-    candidates.push({ key, at, title: title.slice(0, 240), link, stationId });
+    candidates.push({ key, at, title: title.slice(0, 240), link, stationId, ...(urgent && { urgent: true }) });
   }
   if (trigger === 'news') {
     const news = read.get<NewsItem>('news', sourceId);
@@ -155,7 +156,7 @@ export function followCandidates(db: NewsroomDatabase, auth: AuthContext, input:
     const log = news.workflowLogs?.filter(row => row.toStatus === condition && row.fromStatus !== condition && !row.action)
       .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))[0];
     const at = log?.timestamp || (condition === 'APPROVED' ? news.approvedAt : condition === 'PUBLISHED' ? news.publishDate : news.updatedAt);
-    add(`news:${news.id}:${condition}:${at}`, Date.parse(at || ''), news.title, '/news/' + encodeURIComponent(news.id), news.stationId);
+    add(`news:${news.id}:${condition}:${at}`, Date.parse(at || ''), news.title, '/news/' + encodeURIComponent(news.id), news.stationId, ['URGENT', 'CRITICAL'].includes(news.priority));
   } else if (trigger === 'folder') {
     const folder = read.get<MediaFolder>('mediaFolders', sourceId);
     if (!folder || !['video', 'image', 'audio', 'any'].includes(condition)) return [];
@@ -196,7 +197,7 @@ export function followCandidates(db: NewsroomDatabase, auth: AuthContext, input:
   } else if (trigger === 'keyword' && sourceId === 'news') {
     for (const news of read.recent<NewsItem>('news')) {
       if (matches(condition, news.title, news.shortTitle, plainText(news.summary), plainText(news.content), ...(news.keywords || []))) {
-        add('news:' + news.id, Date.parse(news.updatedAt || news.createdAt), news.title, '/news/' + encodeURIComponent(news.id), news.stationId);
+        add('news:' + news.id, Date.parse(news.updatedAt || news.createdAt), news.title, '/news/' + encodeURIComponent(news.id), news.stationId, ['URGENT', 'CRITICAL'].includes(news.priority));
       }
     }
   } else {
@@ -218,7 +219,7 @@ export function followCandidates(db: NewsroomDatabase, auth: AuthContext, input:
         }
       } else if (source && (trigger === 'whatsapp' || wire.sourceId !== source.id)) continue;
       if (!matches(condition, wire.title, wire.summary)) continue;
-      add('wire:' + wire.id, Date.parse(wire.fetchedAt), wire.title, '/wires/' + encodeURIComponent(wire.id));
+      add('wire:' + wire.id, Date.parse(wire.fetchedAt), wire.title, '/wires/' + encodeURIComponent(wire.id), undefined, isFlashWire(wire));
     }
   }
   return candidates.sort((a, b) => b.at - a.at);

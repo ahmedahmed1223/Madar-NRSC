@@ -21,6 +21,12 @@ let active: { claim: FieldUploadClaim; controller: AbortController; percent: num
 const sameScope = (a: FieldScope, b: FieldScope) => a.dbId === b.dbId && a.userId === b.userId && a.stationId === b.stationId;
 const scopeName = (scope: FieldScope) => JSON.stringify([scope.dbId, scope.userId]);
 
+export function compareFieldUploads(a: FieldUpload, b: FieldUpload) {
+  return Number(b.state === 'cancelled') - Number(a.state === 'cancelled')
+    || Number(a.state === 'done') - Number(b.state === 'done')
+    || Number(!!b.urgent) - Number(!!a.urgent) || a.createdAt.localeCompare(b.createdAt);
+}
+
 function updateLocal(mode: 'entries' | 'progress' = 'entries') { watchers.forEach(listener => listener(mode)); }
 function updateAll() { updateLocal(); channel?.postMessage('queue-change'); }
 
@@ -85,8 +91,9 @@ export async function queueFieldFile(scope: FieldScope, file: File, placement: P
 
 export const reselectFieldFile = copyFile;
 
-export async function controlFieldUpload(entry: FieldUpload, action: 'pause' | 'resume' | 'clear-context' | 'cancel') {
+export async function controlFieldUpload(entry: FieldUpload, action: 'pause' | 'resume' | 'clear-context' | 'cancel' | 'urgent' | 'normal') {
   const actedOn = await changeFieldUpload(entry, current => {
+    if (action === 'urgent' || action === 'normal') return { ...current, urgent: action === 'urgent' };
     // Retain the lease until its sender stops, but fence all further replies from it.
     const sendLease = current.sendLease && { ...current.sendLease, stopped: true as const };
     if (action === 'cancel') return current.state === 'done' ? null : {
@@ -101,6 +108,11 @@ export async function controlFieldUpload(entry: FieldUpload, action: 'pause' | '
     }
     return current;
   }, action === 'cancel');
+  // Release the sender without cancelling the resumable session or removing its local chunks.
+  if (action === 'urgent' && actedOn?.state === 'waiting' && active && active.percent < 99 &&
+    !active.claim.entry.urgent && active.claim.entry.queueId !== entry.queueId && sameScope(entry, active.claim.entry)) {
+    active.controller.abort();
+  }
   if ((action === 'pause' && actedOn?.state === 'paused' || action === 'cancel') &&
       active?.claim.entry.queueId === entry.queueId && sameScope(entry, active.claim.entry)) {
     active.controller.abort();
@@ -213,7 +225,7 @@ export function startFieldUploads(userId: string) {
   };
   async function drain(scope: FieldScope, underWebLock: boolean) {
     let candidates = (await listFieldUploads(scope)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
-    candidates = candidates.sort((a, b) => Number(b.state === 'cancelled') - Number(a.state === 'cancelled') || a.createdAt.localeCompare(b.createdAt));
+    candidates = candidates.sort(compareFieldUploads);
     let blocked = false;
     for (const candidate of candidates) {
       if (navigator.onLine === false || controller.signal.aborted || authClient.getSession()?.user.id !== userId) return blocked;
@@ -229,6 +241,8 @@ export function startFieldUploads(userId: string) {
         await releaseFieldUploadClaim(claim);
         updateAll();
       }
+      // Re-read priorities after each claim, including an interrupted large upload.
+      if (candidate.state === 'waiting') break;
     }
     return blocked;
   }

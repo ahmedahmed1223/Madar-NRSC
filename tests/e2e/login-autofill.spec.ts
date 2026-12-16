@@ -5,6 +5,7 @@ test('the browser can fill a login email before the form finishes rendering acco
   await page.goto('/');
   const email = page.locator('#login-email');
   await expect(email).toBeVisible();
+  await expect(page.getByText('هذا الجهاز غير مجهّز. اتصل بالخادم لتسجيل الدخول أولًا.')).toBeVisible();
   // Some autofill implementations populate the DOM before they dispatch
   // input/change. Switching remember-me must not wipe the visible address.
   await email.evaluate((element: HTMLInputElement) => { element.value = 'editor@akhbar.tv'; });

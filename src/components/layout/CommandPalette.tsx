@@ -13,7 +13,10 @@ import { RbacService } from '../../services/rbacService';
 import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentItems';
 import { currentRecentTitle } from '../../services/recentRecordAccess';
 import { QUICK_SCREENS, SHORTCUT_LIMIT, type RecentEntry, type RecentKind, visibleRecent } from '../../shared/commandPalette';
-import { NAV_SECTIONS, sectionOfScreen, sectionOrderFor } from '../../shared/navigation';
+import { NAV_SECTIONS, sectionOfScreen } from '../../shared/navigation';
+import { useSectionOrder } from '../../hooks/useSectionOrder';
+import { defaultLauncherFilters, launcherScope, matchesLauncherScope, type LauncherScope } from '../../shared/launcherScope';
+import { stationsOf } from '../../shared/stations';
 import { commandShortcutScopeKey, loadCommandShortcuts, saveCommandShortcuts } from '../../services/commandShortcuts';
 import { matchesQuery } from '../../shared/search';
 import { buildVocabulary, completeQuery, didYouMean, matchingRecentSearches, FEW_RESULTS } from '../../shared/arabicSearch';
@@ -58,6 +61,7 @@ interface Result {
   meta?: string;
   badge?: string;
   news?: NewsItem;
+  scope?: LauncherScope;
   screenNav?: string;
   open: () => void;
 }
@@ -109,6 +113,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const searchTerm = useDeferredValue(query);
   const [active, setActive] = useState(0);
   const [groupFilter, setGroupFilter] = useState('');
+  const [filters, setFilters] = useState(defaultLauncherFilters);
+  const [coverage, setCoverage] = useState<{ query: string; sources: { collection: string; hasMore: boolean }[] }>();
+  const { order: sectionOrder } = useSectionOrder(currentUser);
   const [limit, setLimit] = useState(40);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -171,22 +178,26 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     if (!isOpen || !searchTerm.trim()) return;
     const controller = new AbortController();
+    setCoverage(undefined);
     const timer = window.setTimeout(() => {
-      void dataStore.prefetchLauncherCatalog(searchTerm, controller.signal).catch(() => {});
+      void dataStore.prefetchLauncherCatalog(searchTerm, AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]))
+        .catch(() => undefined).then(sources => {
+          if (!controller.signal.aborted) setCoverage({ query: searchTerm, sources: sources ?? [] });
+        });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [isOpen, searchTerm, userId, recentDatabaseId]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!isOpen) return;
     openerRef.current = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('[role=alertdialog]')) { event.preventDefault(); onClose(); }
     };
-    window.addEventListener('keydown', escape);
+    window.addEventListener('keydown', escape, true);
     return () => {
-      window.removeEventListener('keydown', escape);
+      window.removeEventListener('keydown', escape, true);
       openerRef.current?.focus?.();
     };
   }, [isOpen]);
@@ -236,7 +247,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       screenById.delete(nav);
     };
     shortcutIds.forEach(nav => addScreen(nav, SHORTCUT_GROUP, Pin));
-    for (const section of sectionOrderFor(currentUser)) {
+    for (const section of sectionOrder) {
       // Reuse rail categories and order, not a second permission or navigation list.
       NAV_SECTIONS[section].items.forEach(nav => addScreen(nav, NAV_SECTIONS[section].label));
       for (const nav of screenById.keys()) if (sectionOfScreen(nav) === section) addScreen(nav, NAV_SECTIONS[section].label);
@@ -272,10 +283,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const matchingMedia = onOpenLink && canOpen('media') ? ApiService.getMedia().filter(asset =>
       matchesQuery(searchTerm, asset.title, asset.fileName, asset.description, ...(asset.tags || []))) : [];
     if (onOpenLink && currentUser) {
-      if (canOpen('personal-notes')) for (const note of ApiService.getPersonalNotes()) if (note.ownerId === currentUser.id && matchesQuery(searchTerm, note.title, note.body)) extra.push({ key: `note-${note.id}`, group: 'ملاحظاتي', icon: FileText, title: note.title, meta: note.body.slice(0, 150), open: run(() => onOpenLink(`/personal-notes/${encodeURIComponent(note.id)}`)) });
-      if (canOpen('personal-tasks')) for (const task of ApiService.getPersonalTasks()) if (task.ownerId === currentUser.id && matchesQuery(searchTerm, task.title, task.notes)) extra.push({ key: `pt-${task.id}`, group: 'مهامي الشخصية', icon: CheckSquare, title: task.title, meta: task.notes.slice(0, 150), open: run(() => onOpenLink(`/personal-tasks/${encodeURIComponent(task.id)}`)) });
+      if (canOpen('personal-notes')) for (const note of ApiService.getPersonalNotes()) if (note.ownerId === currentUser.id && matchesQuery(searchTerm, note.title, note.body)) extra.push({ scope: launcherScope(note), key: `note-${note.id}`, group: 'ملاحظاتي', icon: FileText, title: note.title, meta: note.body.slice(0, 150), open: run(() => onOpenLink(`/personal-notes/${encodeURIComponent(note.id)}`)) });
+      if (canOpen('personal-tasks')) for (const task of ApiService.getPersonalTasks()) if (task.ownerId === currentUser.id && matchesQuery(searchTerm, task.title, task.notes)) extra.push({ scope: launcherScope(task), key: `pt-${task.id}`, group: 'مهامي الشخصية', icon: CheckSquare, title: task.title, meta: task.notes.slice(0, 150), open: run(() => onOpenLink(`/personal-tasks/${encodeURIComponent(task.id)}`)) });
       if (canOpen('media')) {
-        for (const asset of matchingMedia) extra.push({ key: `media-${asset.id}`, group: 'الوسائط', icon: Video, title: asset.title || asset.fileName, meta: asset.description, open: run(() => onOpenLink(`/media/${encodeURIComponent(asset.id)}`)) });
+        for (const asset of matchingMedia) extra.push({ scope: launcherScope(asset), key: `media-${asset.id}`, group: 'الوسائط', icon: Video, title: asset.title || asset.fileName, meta: asset.description, open: run(() => onOpenLink(`/media/${encodeURIComponent(asset.id)}`)) });
         for (const folder of dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, [])) if (!folder.deletedAt && matchesQuery(searchTerm, folder.name)) extra.push({ key: `folder-${folder.id}`, group: 'مجلدات الوسائط', icon: ClipboardList, title: folder.name, open: run(() => onOpenLink(`/media/${encodeURIComponent(`folder:${folder.id}`)}`)) });
       }
     }
@@ -293,13 +304,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
     }
     return [
-      ...(canOpen('news') ? r.news : []).map((n) => ({ key: `n-${n.id}`, group: 'الأخبار', icon: FileText, title: n.title, meta: n.summary, badge: statusLabel(n.status, 'news'), news: n, open: pick('news', n.id) })),
-      ...bulletins.map((b) => ({ key: `b-${b.id}`, group: 'النشرات', icon: ListVideo, title: b.title, meta: [bulletinKindName(b.kind, ApiService.getSettings()), `${b.date} ${b.startTime}`, b.editorName && `المحرر: ${b.editorName}`].filter(Boolean).join(' · '), badge: BULLETIN_STATUSES.find((x) => x.id === b.status)?.name, open: pick('bulletin', b.id) })),
-      ...cards.map((c) => ({ key: `c-${c.id}`, group: 'التكليفات', icon: ClipboardList, title: c.title, meta: [cardKindName(c.kind, ApiService.getSettings().cardKinds), c.ownerName && `المسؤول: ${c.ownerName}`, c.brief].filter(Boolean).join(' · '), badge: CARD_STATUSES.find((x) => x.id === c.status)?.name, open: pick('card', c.id) })),
-      ...(canOpen('programs') ? r.programs : []).map((p) => ({ key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id) })),
-      ...(canOpen('episodes') ? r.episodes : []).map((e) => ({ key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id) })),
-      ...(canOpen('guests') ? r.guests : []).map((g) => ({ key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id) })),
-      ...typedTasks.hits.map(t => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title,
+      ...(canOpen('news') ? r.news : []).map((n) => ({ scope: launcherScope(n), key: `n-${n.id}`, group: 'الأخبار', icon: FileText, title: n.title, meta: n.summary, badge: statusLabel(n.status, 'news'), news: n, open: pick('news', n.id) })),
+      ...bulletins.map((b) => ({ scope: launcherScope(b), key: `b-${b.id}`, group: 'النشرات', icon: ListVideo, title: b.title, meta: [bulletinKindName(b.kind, ApiService.getSettings()), `${b.date} ${b.startTime}`, b.editorName && `المحرر: ${b.editorName}`].filter(Boolean).join(' · '), badge: BULLETIN_STATUSES.find((x) => x.id === b.status)?.name, open: pick('bulletin', b.id) })),
+      ...cards.map((c) => ({ scope: launcherScope(c), key: `c-${c.id}`, group: 'التكليفات', icon: ClipboardList, title: c.title, meta: [cardKindName(c.kind, ApiService.getSettings().cardKinds), c.ownerName && `المسؤول: ${c.ownerName}`, c.brief].filter(Boolean).join(' · '), badge: CARD_STATUSES.find((x) => x.id === c.status)?.name, open: pick('card', c.id) })),
+      ...(canOpen('programs') ? r.programs : []).map((p) => ({ scope: launcherScope(p), key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id) })),
+      ...(canOpen('episodes') ? r.episodes : []).map((e) => ({ scope: launcherScope(e), key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id) })),
+      ...(canOpen('guests') ? r.guests : []).map((g) => ({ scope: launcherScope(g), key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id) })),
+      ...typedTasks.hits.map(t => ({ scope: launcherScope(t), key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title,
         meta: t.assignee ? `المسند إليه: ${t.assignee}` : 'غير مسندة', badge: statusLabel(t.status, 'task'),
         open: () => typedTasks.open(t, pick('task', t.id)),
       })),
@@ -307,7 +318,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, catalogSearch.hits, selectedSource, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, shortcutKey, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [sectionOrder, searchTerm, dataVersion, catalogSearch.hits, selectedSource, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, shortcutKey, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
   const recordCount = results.filter((r) => !r.screenNav && RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
@@ -331,7 +342,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   };
 
   const searchUpdating = query.trim() !== searchTerm.trim();
-  const filteredResults = searchUpdating ? [] : results.filter(r => !groupFilter || (groupFilter === SCREENS_GROUP ? !!r.screenNav : !r.screenNav && r.group === groupFilter));
+  const searchingRecords = hasQuery && groupFilter !== SCREENS_GROUP && !searchUpdating;
+  const useFilters = searchingRecords && Object.values(filters).some(Boolean);
+  const scoped = searchUpdating ? [] : results.filter(r => !groupFilter || (groupFilter === SCREENS_GROUP ? !!r.screenNav : !r.screenNav && r.group === groupFilter));
+  const filteredResults = useFilters ? scoped.filter(result => matchesLauncherScope(result.scope, filters)) : scoped;
+  const stationNames = new Map(searchingRecords ? stationsOf(ApiService.getSettings()).map(station => [station.id, station.name]) : []);
+  const stationIds = [...new Set(scoped.flatMap(result => result.scope?.station ? [result.scope.station] : []))];
+  const owners = [...new Set(scoped.flatMap(result => result.scope?.owner ? [result.scope.owner] : []))].sort((a, b) => a.localeCompare(b, 'ar'));
   const visibleResults = filteredResults.slice(0, limit);
   const showsTaskResults = !groupFilter || groupFilter === 'المهام';
   const taskSearchPending = showsTaskResults && typedTasks.pending;
@@ -369,7 +386,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const restoreDefaultShortcuts = () => {
     if (persistShortcuts([], 'استُعيدت اختصارات البحث الافتراضية.')) inputRef.current?.focus({ preventScroll: true });
   };
-  useEffect(() => { setActive(0); setLimit(40); }, [query, dataVersion, groupFilter]);
+  useEffect(() => { setActive(0); setLimit(40); }, [query, dataVersion, groupFilter, filters]);
+  useEffect(() => { if (!hasQuery) setFilters(defaultLauncherFilters); }, [hasQuery]);
   useEffect(() => {
     document.getElementById(`cmdk-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [active]);
@@ -378,6 +396,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      if (e.defaultPrevented || e.nativeEvent.isComposing || document.querySelector('[role=alertdialog]')) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();
@@ -437,6 +456,36 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {searchingRecords && <details className="border-b border-slate-100 px-4 py-1 text-xs text-slate-700">
+          <summary className="cursor-pointer py-2 font-semibold">تصفية النتائج وتغطية المصادر{useFilters ? ' · تصفية نشطة' : ''}</summary>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <label>المحطة<select value={filters.station} onChange={event => setFilters({ ...filters, station: event.target.value })} className="block min-h-11 w-full rounded-md border">
+              <option value="">كل المحطات</option>
+              {stationIds.map(id => <option key={id} value={id}>{stationNames.get(id) || id}</option>)}
+            </select></label>
+            <label>المسؤول<select value={filters.owner} onChange={event => setFilters({ ...filters, owner: event.target.value })} className="block min-h-11 w-full rounded-md border">
+              <option value="">كل المسؤولين</option>
+              {owners.map(name => <option key={name}>{name}</option>)}
+            </select></label>
+            <label>من تاريخ<input type="date" value={filters.from} onChange={event => setFilters({ ...filters, from: event.target.value })} className="block min-h-11 w-full rounded-md border" /></label>
+            <label>إلى تاريخ<input type="date" value={filters.to} onChange={event => setFilters({ ...filters, to: event.target.value })} className="block min-h-11 w-full rounded-md border" /></label>
+          </div>
+          <p className="my-2">تُطبّق التصفية على السجلات ذات البيانات المعروفة. الفترة تخص الحدث أو البث، ثم آخر تعديل عند غياب الموعد.</p>
+          <p>البيانات المحلية · ضمن السجلات المحمّلة فقط</p>
+          {currentUser && [['episodes', 'الحلقات'], ['guests', 'الضيوف']].map(([screen, label]) => {
+            if (!RbacService.canOpenScreen(currentUser, screen) || (groupFilter && groupFilter !== label)) return null;
+            const source = coverage?.sources.find(item => item.collection === screen);
+            return <p key={screen}>{label} · {searchTerm.trim().length < 2 ? 'بحث محلي فقط'
+              : coverage?.query !== searchTerm ? 'جارٍ البحث' : !source ? 'تعذّر التحقق من المصدر'
+                : source.hasMore ? 'نتائج جزئية' : 'اكتمل بحث المصدر'}</p>;
+          })}
+          {showsTaskResults && currentUser && RbacService.canOpenScreen(currentUser, 'tasks') &&
+            <p>المهام · {taskSearchPending ? 'جارٍ التحقق' : taskSearchUnavailable ? 'تعذّر التحقق' : 'ضمن النتائج المتاحة'}</p>}
+          {selectedSource && <p>{groupFilter} · {catalogSearch.pending ? 'جارٍ البحث' : catalogSearch.unavailable ? 'تعذّر التحقق'
+            : catalogSearch.incomplete ? 'نتائج جزئية' : catalogSearch.hits ? 'اكتمل بحث المصدر' : 'بحث محلي فقط'}</p>}
+          {useFilters && <button type="button" onClick={() => setFilters(defaultLauncherFilters)} className="min-h-11 font-semibold text-blue-700">مسح التصفية</button>}
+        </details>}
 
         {(hints.length > 0 || (correction && visibleResults.length > 0)) && (
           <div className="px-4 py-2 border-b border-slate-100 space-y-1">
@@ -522,6 +571,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <Icon className={`w-4 h-4 shrink-0 ${i === active ? 'text-blue-600' : 'text-slate-500'}`} aria-hidden />
                       <span className="truncate flex-1 min-w-0">
                         <span className="text-sm font-semibold text-slate-800 block truncate" title={r.title}><Highlight text={r.title} query={searchTerm} /></span>
+                        {r.scope?.station && <span className="block truncate text-xs text-slate-600">{stationNames.get(r.scope.station) || r.scope.station}</span>}
                         {(contentMatch || r.meta) && (
                           <span className="text-2xs text-slate-600 block truncate">
                             {contentMatch && <span className="font-semibold">مطابقة في نص الخبر{r.meta ? ' · ' : ''}</span>}

@@ -24,17 +24,28 @@ it('combines independent edits on the latest revision without mutating either in
 
 it('requires explicit selection for competing changes including opposite endpoints on one clip', () => {
   const remote = { ...latest, title: 'تغطية', clips: [{ ...latest.clips[0], startMs: 4000 }, latest.clips[1]] };
-  expect(reviewMontage(base, local, remote, {})).toMatchObject({ resolved: false, conflicts: ['title', 'clips'] });
+  expect(reviewMontage(base, local, remote, {})).toMatchObject({ resolved: false, conflicts: ['title', 'cut:id:A'] });
   expect(reviewMontage(base, local, remote, { title: 'local' })?.resolved).toBe(false);
-  expect(reviewMontage(base, local, remote, { title: 'local', clips: 'latest' })).toMatchObject({
+  expect(reviewMontage(base, local, remote, { title: 'local', 'cut:id:A': 'latest' })).toMatchObject({
     resolved: true, draft: { title: local.title, clips: remote.clips, shared: remote.shared },
   });
 });
 
-it('does not silently resurrect removed clips or apply timings to reordered media', () => {
-  for (const clips of [latest.clips.slice(1), [...latest.clips].reverse()]) {
-    expect(reviewMontage(base, local, { ...latest, clips }, {})?.conflicts).toEqual(['clips']);
-  }
+it('preserves cuts by material identity through a reorder and flags a competing deletion', () => {
+  expect(reviewMontage(base, local, { ...latest, clips: latest.clips.slice(1) }, {})?.conflicts).toEqual(['clips']);
+  const merged = reviewMontage(base, local, { ...latest, clips: [...latest.clips].reverse() }, {});
+  expect(merged).toMatchObject({ resolved: true, draft: { clips: [{ id: 'B', startMs: 1000 }, { id: 'regenerated', endMs: 3000 }] } });
+});
+
+it('asks separately for competing orders and retains unrelated cuts', () => {
+  const c = { ...base.clips[0], id: 'C', mediaId: 'id:C' };
+  const original = { ...base, clips: [...base.clips, c] };
+  const ours = { ...local, clips: [c, ...local.clips] };
+  const theirs = { ...latest, clips: [...latest.clips].reverse().concat(c) };
+  expect(reviewMontage(original, ours, theirs, {})?.conflicts).toEqual(['order']);
+  expect(reviewMontage(original, ours, theirs, { order: 'local' })?.draft.clips).toMatchObject([
+    { id: 'C' }, { id: 'regenerated', endMs: 3000 }, { id: 'B', startMs: 1000 },
+  ]);
 });
 
 it('fails closed across projects, sources, revocation and ambiguous duplicate materials', () => {

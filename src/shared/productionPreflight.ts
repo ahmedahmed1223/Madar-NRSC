@@ -11,10 +11,10 @@ type ScheduledProgrammeEpisode = {
 
 const inactive = new Set(['CANCELLED', 'ARCHIVED', 'BROADCASTED', 'ON_AIR']);
 
-export function nextProgrammeEpisodes<Episode extends ScheduledProgrammeEpisode>(episodes: readonly Episode[], now: number, stationZone?: string): Map<string, Episode> {
+export function upcomingProgrammeEpisodes<Episode extends ScheduledProgrammeEpisode>(episodes: readonly Episode[], now: number, stationZone?: string): Episode[] {
   const wall = stationWall(now, stationZone);
   const nowKey = `${wall.date}T${wall.clock}`;
-  const next = new Map<string, { episode: Episode; slot: string }>();
+  const upcoming: { episode: Episode; slot: string }[] = [];
   for (const episode of episodes) {
     if (episode.deletedAt || inactive.has(episode.status) || !episode.broadcastDate || !episode.startTime) continue;
     const date = new Date(`${episode.broadcastDate}T00:00:00Z`);
@@ -23,8 +23,15 @@ export function nextProgrammeEpisodes<Episode extends ScheduledProgrammeEpisode>
     if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock)) continue;
     const slot = `${episode.broadcastDate}T${clock}:00`;
     if (slot < nowKey) continue;
-    const previous = next.get(episode.programId);
-    if (!previous || slot < previous.slot || (slot === previous.slot && episode.id < previous.episode.id)) next.set(episode.programId, { episode, slot });
+    upcoming.push({ episode, slot });
   }
-  return new Map([...next].map(([programId, entry]) => [programId, entry.episode]));
+  return upcoming.sort((a, b) => a.slot.localeCompare(b.slot) || a.episode.id.localeCompare(b.episode.id)).map(item => item.episode);
+}
+
+export function nextProgrammeEpisodes<Episode extends ScheduledProgrammeEpisode>(episodes: readonly Episode[], now: number, stationZone?: string): Map<string, Episode> {
+  const next = new Map<string, Episode>();
+  for (const episode of upcomingProgrammeEpisodes(episodes, now, stationZone)) {
+    if (!next.has(episode.programId)) next.set(episode.programId, episode);
+  }
+  return next;
 }

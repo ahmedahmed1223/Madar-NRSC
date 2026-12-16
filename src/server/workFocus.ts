@@ -14,6 +14,7 @@ import { linksForFocus, recordReader, sourceTarget, targetKey, type FocusTarget 
 import { summarizeWorkFocusUsage } from './workFocusReport';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import type { AuthContext } from './auth';
+import { canRead } from './policy';
 import type { NewsroomDatabase } from './db';
 
 const id = z.string().trim().min(1).max(160);
@@ -21,7 +22,8 @@ const ids = z.array(id).max(100).refine(values => new Set(values).size === value
 const fields = z.object({ title: z.string().trim().min(1).max(140), description: z.string().trim().max(4000).optional(),
   expectedOutcome: z.string().trim().max(2000).optional(), categoryId: id.nullable().optional(), parentId: id.nullable().optional(), stationIds: ids, departmentIds: ids, startsOn: z.iso.date(),
   endsOn: z.iso.date(), priority: z.enum(['NORMAL', 'URGENT']), state: z.enum(WORK_FOCUS_STATES) }).strict();
-const patch = fields.partial().extend({ revision: z.number().int().positive() }).strict();
+const patch = fields.partial().extend({ revision: z.number().int().positive(), followUpId: id.optional(),
+  closureReason: z.string().trim().min(1).max(1000).optional() }).strict();
 const ref = z.object({ kind: z.enum(WORK_FOCUS_RECORD_KINDS), recordId: id.regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..') }).strict();
 const reportQuery = z.object({
   days: z.enum(['7', '30', '90', '365']).default('30').transform(Number),
@@ -41,11 +43,15 @@ const categoryScope = (category: Partial<Scope>): Scope => ({
 const fitsTopic = (child: WorkFocusDraft, parent: WorkFocusDraft) =>
   focusWithinScope(child, parent) && child.startsOn >= parent.startsOn && child.endsOn <= parent.endsOn;
 const linksKey = (id: string) => 'work-focus:v1:links:' + id;
+const exceptionKey = (id: string) => 'work-focus:v1:exception:' + id;
 const inverseKey = (target: FocusTarget) => 'work-focus:v1:record:' + targetKey(target);
 
 export function workFocusRouter(db: NewsroomDatabase, error: (status: number, message: string) => Error) {
   const router = Router();
   const read = <T>(key: string): T[] => JSON.parse(db.getMeta(key) || '[]');
+  const covered = (children: WorkFocus[]) => new Set(children
+    .filter(child => child.state !== 'OPEN' && child.closureReason && child.followUpId)
+    .flatMap(child => read<string>(exceptionKey(child.id))));
   const catalog = (locked = false) => readWorkFocusCatalog(db, locked);
   const fail = (status: number, message: string): never => { throw error(status, message); };
   const validateCategory = (draft: WorkFocusDraft, previousId?: string | null) => {
@@ -175,7 +181,7 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     res.status(201).json(identified(focus));
   });
   router.patch('/:id', (req, res) => {
-    const { scope, identified, find } = request(req.auth!);
+    const { scope, identified, find, record } = request(req.auth!);
     const changes = patch.safeParse(req.body).data;
     if (!changes) return fail(400, 'بيانات تعديل المحدد أو رقم النسخة غير صالحة');
     const focus = db.transaction(() => {
@@ -188,6 +194,23 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
         return fail(409, 'المحدد مقفل. يمكن أرشفة المحدد المغلق');
       }
       const next = { ...old, ...changes, revision: old.revision + 1, updatedAt: new Date().toISOString() };
+      if (changes.closureReason && changes.state !== 'CLOSED') return fail(400, 'سبب الاستثناء خاص بإغلاق المحدد');
+      if (changes.followUpId) {
+        const user = db.getRow('users', changes.followUpId)?.d;
+        if (!user || user.deletedAt || user.isActive === false || !canRead(req.auth!, 'users', user)
+          || (next.stationIds.length && !next.stationIds.includes(user.stationId))) return fail(422, 'اختر مسؤول متابعة متاحًا للمحطة');
+      }
+      if (changes.state === 'CLOSED' && old.state === 'OPEN') {
+        const branches = all.filter(child => child.parentId === old.id && scope.visible(child));
+        const documented = covered(branches);
+        const links = [old, ...branches]
+          .flatMap(focus => linksForFocus(db, record, focus, read<FocusTarget>(linksKey(focus.id))));
+        const unresolved = links.filter(link => !documented.has(targetKey(link)) && workFocusLinkTotals([link], scope.today).overdue);
+        if (unresolved.length && (!changes.closureReason || !next.followUpId))
+          return fail(422, 'حدّد مسؤول متابعة وسبب إغلاق المحدد رغم وجود سجلات متأخرة');
+        if (unresolved.length) db.setMeta(exceptionKey(old.id), JSON.stringify([...new Set(unresolved.map(targetKey))]));
+        next.closedById = req.auth!.user.id;
+      }
       if (next.startsOn > next.endsOn || !scope.valid(next)) return fail(400, 'النطاق أو الفترة غير صالحين');
       if (!scope.manages(next)) return fail(403, 'النطاق الجديد يتجاوز المحطات أو الأقسام التي تديرها');
       validateCategory(next, old.categoryId);
@@ -230,9 +253,12 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     for (const child of children) {
       for (const link of linksFor(child)) combined.set(targetKey(link), link);
     }
+    const documented = covered(children);
+    const unresolved = [...combined.values()].filter(link => !documented.has(targetKey(link)));
     res.json({ focus: identified(current), links, totals: workFocusLinkTotals(links, scope.today),
+      unresolvedOverdue: workFocusLinkTotals(unresolved, scope.today).overdue,
       ...((parent || children.length) && { topic: { ...(parent && { parent: identified(parent) }),
-        children: children.map(identified), totals: workFocusLinkTotals([...combined.values()], scope.today) } }),
+        children: children.map(child => ({ ...identified(child), totals: workFocusLinkTotals(linksFor(child), scope.today) })), totals: workFocusLinkTotals([...combined.values()], scope.today) } }),
     });
   });
   function change(auth: AuthContext, focusId: string, target: FocusTarget, attach: boolean) {

@@ -3,7 +3,7 @@ import { MessageSquare, Check, RotateCcw, Send, Quote } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { useLiveData } from '../../hooks/useLiveData';
-import { anchorStatus, type ReviewThread } from '../../shared/reviewThreads';
+import { anchorStatus, threadAnchor, type ReviewThread } from '../../shared/reviewThreads';
 import { plainText } from '../../shared/bulletins';
 import { RbacService } from '../../services/rbacService';
 import { countLabel } from '../../shared/arabicPlural';
@@ -101,6 +101,7 @@ export function ReviewThreads({
   const addNote = () =>
     run(async () => {
       const at = content.indexOf(quote);
+      if (anchorStatus(content, quote) === 'ambiguous') throw new Error('المقتطف مكرر. أضف كلمات محيطة لتحديد الموضع المقصود.');
       if (at < 0) throw new Error('المقتطف غير موجود في النص المحفوظ؛ حدّد مقطعاً من النص كما هو');
       if (!pending.current || pending.current.quote !== quote || pending.current.version !== version) pending.current = { threadId: crypto.randomUUID(), commentId: crypto.randomUUID(), quote, version };
       const thread = apiService.createReviewThread(
@@ -157,7 +158,7 @@ export function ReviewThreads({
         {threads.length === 0 && !canPost && <p className="text-xs text-slate-500">لا توجد ملاحظات على هذا النص.</p>}
         <ul className="divide-y divide-slate-200">
           {threads.map((t) => {
-            const status = anchorStatus(content, t.quote);
+            const status = threadAnchor(content, t, version);
             const material = collection === 'news' ? apiService.getNews().find((n) => n.id === entityId) : apiService.getBulletinStories().find((s) => s.id === entityId);
             const owner = collection === 'news' ? (material as any)?.authorId : (material as any)?.writerId;
             const mayResolve =
@@ -175,7 +176,7 @@ export function ReviewThreads({
                 </blockquote>
                 <p className="text-xs text-slate-600">
                   <span className={`font-bold ${t.resolved ? 'text-emerald-700' : 'text-amber-700'}`}>{t.resolved ? 'معالجة' : 'مفتوحة'}</span>
-                  {status === 'stale' ? ' (المقتطف لم يعد موجوداً)' : status === 'ambiguous' ? ' (المقتطف مكرر؛ موضعه غير مؤكد)' : t.baseVersion !== version ? ' (تغيرت نسخة النص)' : ''}
+                  {status === 'stale' ? ' (المقتطف لم يعد موجوداً)' : status === 'ambiguous' ? ' (موضع المقتطف غير مؤكد، أعد تحديده مع سياقه)' : t.baseVersion !== version ? ' (تغيرت نسخة النص)' : ''}
                   {comments.length > 1 ? ` · ${countLabel(comments.length, { one: 'رد واحد', two: 'ردان', few: 'ردود', many: 'رداً' })}` : ''}
                 </p>
                 <ul className="space-y-1">

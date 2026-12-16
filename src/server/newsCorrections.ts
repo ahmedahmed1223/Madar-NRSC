@@ -5,6 +5,39 @@ import { canRead } from './policy';
 import { writeNotification } from './notifications';
 import { notifyBulletinSourceCorrections } from './bulletinSourceCorrectionNotices';
 import type { CreateCorrectionInput, NewsCorrection } from '../shared/newsCorrections';
+import type { CorrectionDestination, DestinationReview } from '../shared/newsCorrections';
+
+export function correctionDestinations(db: NewsroomDatabase, auth: AuthContext, id: string) {
+  const destinations: CorrectionDestination[] = [];
+  for (const row of db.listCollection('bulletinStories')) {
+    if (row.d.deletedAt || row.d.newsId !== id) continue;
+    const parent = db.getRow('bulletins', row.d.bulletinId);
+    if (!parent || parent.d.deletedAt || !canRead(auth, 'bulletins', parent.d) ||
+        !canRead(auth, 'bulletinStories', row.d, (c, key) => db.getRow(c, key)?.d)) continue;
+    destinations.push({ key: 'story-' + row.id, label: [parent.d.title, row.d.slug, parent.d.status].join(' · '),
+      owner: parent.d.editorName || row.d.writerName || 'غير محدد', version: parent.v + '/' + row.v });
+  }
+  for (const row of db.listCollection('episodes')) {
+    if (row.d.deletedAt || !canRead(auth, 'episodes', row.d)) continue;
+    for (const segment of row.d.rundown || []) {
+      if (!segment.id || segment.newsId !== id) continue;
+      destinations.push({ key: 'episode-' + row.id + '/' + segment.id, label: [row.d.title, segment.title, row.d.status].join(' · '),
+        owner: row.d.producerName || row.d.presenterName || 'غير محدد', version: String(row.v) });
+    }
+  }
+  return destinations;
+}
+// Destination names and assignees must never be synced to users with news-only access.
+function savedReviews(db: NewsroomDatabase, id: string): NonNullable<NewsCorrection['reviews']> {
+  return JSON.parse(db.getMeta('correction.reviews.' + id) || '[]');
+}
+export function correctionRecords(db: NewsroomDatabase, auth: AuthContext, newsId: string) {
+  const destinations = correctionDestinations(db, auth, newsId);
+  const keys = new Set(destinations.map(d => d.key));
+  const records = db.listCollection('newsCorrections').filter(r => r.d.newsId === newsId)
+    .map(r => ({ ...r.d, reviews: savedReviews(db, r.id).filter(review => keys.has(review.key)) }));
+  return { destinations, records };
+}
 
 export class NewsCorrectionError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -19,7 +52,9 @@ export function correctionTarget(db: NewsroomDatabase, auth: AuthContext, newsId
   return { row: row!, auth: current };
 }
 export function createNewsCorrection(db: NewsroomDatabase, auth: AuthContext, input: CreateCorrectionInput): NewsCorrection {
-  if (Object.keys(input).some(key => !['newsId', 'expectedVersion', 'reason', 'summary', 'requestId', 'relatedCorrectionId'].includes(key))) fail(400, 'حقول التصحيح غير صالحة؛ الهوية والتوقيت يحددهما الخادم');
+  if (Object.keys(input).some(key => !['newsId', 'expectedVersion', 'reason', 'summary', 'requestId', 'relatedCorrectionId', 'reviews'].includes(key))) fail(400, 'حقول التصحيح غير صالحة؛ الهوية والتوقيت يحددهما الخادم');
+  if (input.reviews !== undefined && (!Array.isArray(input.reviews) || input.reviews.some(r =>
+    !r || typeof r.key !== 'string' || typeof r.version !== 'string' || !['review', 'preserve', 'unaffected'].includes(r.decision)))) fail(400, 'راجع قرارات الوجهات');
   const { row, auth: current } = correctionTarget(db, auth, input.newsId);
   if (!current.can('news.review') && !current.can('news.edit_any')) fail(403, 'لا تملك صلاحية تسجيل التصحيح');
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 ||
@@ -30,6 +65,8 @@ export function createNewsCorrection(db: NewsroomDatabase, auth: AuthContext, in
   const id = 'correction-' + crypto.createHash('sha256').update(JSON.stringify([current.user.id, input.requestId])).digest('hex');
   const prior = db.getRow('newsCorrections', id)?.d as NewsCorrection | undefined;
   if (prior) {
+    const signature = (reviews: DestinationReview[]) => JSON.stringify(reviews.map(r => [r.key, r.version, r.decision]));
+    if (signature(savedReviews(db, id)) !== signature(input.reviews || [])) fail(409, 'تغيرت قرارات التصحيح');
     if (prior.newsId !== input.newsId || prior.newsVersion !== input.expectedVersion || prior.reason !== input.reason || prior.summary !== input.summary || prior.relatedCorrectionId !== input.relatedCorrectionId) fail(409, 'تغير محتوى طلب التصحيح؛ أرسل طلباً جديداً');
     return prior;
   }
@@ -37,6 +74,17 @@ export function createNewsCorrection(db: NewsroomDatabase, auth: AuthContext, in
   if (input.relatedCorrectionId && db.getRow('newsCorrections', input.relatedCorrectionId)?.d.newsId !== input.newsId) fail(400, 'التصحيح السابق لا ينتمي لهذا الخبر');
   const record: NewsCorrection = { id, newsId: row.id, newsVersion: row.v, reason: input.reason, summary: input.summary, actorId: current.user.id, actorName: current.user.fullName, createdAt: new Date().toISOString(), ...(input.relatedCorrectionId ? { relatedCorrectionId: input.relatedCorrectionId } : {}) };
   return db.transaction(() => {
+    if (input.reviews) {
+      const available = new Map(correctionDestinations(db, current, row.id).map(d => [d.key, d]));
+      const reviews = input.reviews.map(r => {
+        const target = available.get(r.key);
+        if (!target || target.version !== r.version) return fail(409, 'تغيّرت نسخة وجهة التصحيح. راجع الوجهات مجددًا');
+        available.delete(r.key);
+        return { ...target, decision: r.decision };
+      });
+      if (available.size) fail(409, 'تغيّرت الوجهات. أعد المراجعة');
+      if (reviews.length) db.setMeta('correction.reviews.' + id, JSON.stringify(reviews));
+    }
     db.writeRow('newsCorrections', id, record, db.positionBounds('newsCorrections').max + 1, current.user.id);
     const auditId = id + '-audit';
     db.writeRow('auditLogs', auditId, {

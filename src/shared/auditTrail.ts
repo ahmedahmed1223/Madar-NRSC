@@ -373,7 +373,11 @@ function departmentsAuditText(before: any, after: any): string | null {
     if (x.name !== d.name) parts.push(`إعادة تسمية ${q(x.name)} ← ${q(d.name)}`);
     if (!!x.archived !== !!d.archived) parts.push(`${d.archived ? 'أرشفة' : 'إعادة تفعيل'} ${q(d.name)}`);
     if ((x.parentId || '') !== (d.parentId || '')) parts.push(`${q(d.name)} تحت ${q(d.parentId ? name(a, d.parentId) : 'لا شيء')}`);
-    if ((x.headUserId || '') !== (d.headUserId || '')) parts.push(`رئيس ${q(d.name)} تغيّر`);
+    if ((x.headUserId || '') !== (d.headUserId || '')) parts.push(`رئيس ${q(d.name)} تغيّر · ${x.headUserId || 'غير محدد'} ← ${d.headUserId || 'غير محدد'}`);
+    if (!same(x.actingHead, d.actingHead)) {
+      const describe = (dept: Department) => dept.actingHead ? dept.actingHead.userId + ' حتى ' + dept.actingHead.until : 'بلا بديل';
+      parts.push('بديل ' + q(d.name) + ' · ' + describe(x) + ' ← ' + describe(d));
+    }
     if (!same(x.stationIds || [], d.stationIds || [])) parts.push(`محطات ${q(d.name)} تغيّرت`);
   }
   return parts.length ? `تعديل الأقسام الإدارية: ${parts.join('؛ ')}` : null;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/server/app';
 import { createTestServer, loginAgent } from '../helpers';
+import { taskRuleOverlaps, type RulePreview } from '../../src/shared/taskRuleOverlaps';
 
 const base = '/api/v1/task-rule-drafts';
 const web = { 'X-NRCS-Client': 'web' };
@@ -16,6 +17,25 @@ beforeEach(async () => {
   }, 0, null);
 });
 afterEach(() => server.close());
+
+it('explains twenty overlapping reminders against one task revision without dispatching anything', async () => {
+  const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+  const before = server.db.listCollection('notifications');
+  const rows: RulePreview[] = [];
+  for (let i = 0; i < 20; i++) {
+    const id = randomUUID();
+    const target = base + '/' + id;
+    await agent.post(target + '/versions').set(web).send({ requestId: randomUUID(), expectedRevision: 0, rule }).expect(200);
+    const { body } = await agent.post(target + '/preview').set(web).send({ taskId: 'draft-overdue', revision: 1 }).expect(200);
+    expect(body.executionEnabled).toBe(false);
+    rows.push({ draftId: id, event: 'task.deadline_passed', taskVersion: body.taskVersion, result: body.result });
+  }
+  const collisions = taskRuleOverlaps(rows);
+  expect(collisions).toHaveLength(20);
+  expect(collisions.every(row => row.others.length === 19 && row.kind === 'assignee_reminder' && row.target === 'usr-3')).toBe(true);
+  expect(server.db.listCollection('notifications')).toEqual(before);
+  expect(() => taskRuleOverlaps([...rows, { ...rows[0], taskVersion: rows[0].taskVersion + 1 }])).toThrow('تغيّرت المهمة');
+});
 
 it('records immutable revisions; binds preview to the exact saved version and restores only into a new draft revision', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');

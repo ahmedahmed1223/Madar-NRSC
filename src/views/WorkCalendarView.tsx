@@ -26,6 +26,7 @@ import {
 	calendarEventOnDay,
 	WORK_CALENDAR_LABELS,
 	type WorkCalendarEvent,
+	dayWorkload,
 	type WorkCalendarKind,
 	workCalendarDays,
 	workCalendarIcs,
@@ -670,11 +671,12 @@ function CalendarDay({
 	onDrop: (day: string) => void;
 	onChoose: (day: string) => void;
 }) {
-	const open = events.filter((event) => !event.completed).length;
+	const open = events.filter((event) => !event.completed && event.kind !== 'roster').length;
+	const load = dayWorkload(events, day, timezone);
 	const heat =
-		open >= 6
+		(load.percent ?? 0) > 100
 			? "bg-rose-50"
-			: open >= 3
+			: (load.percent ?? 0) >= 75
 				? "bg-amber-50"
 				: open
 					? "bg-blue-50/40"
@@ -713,8 +715,10 @@ function CalendarDay({
 				<span className="shrink-0 text-xs text-slate-500 tabular-nums"> ({events.length})</span>
 			</h2>
 			<p className="mb-2 text-xs text-slate-500">
-				{open >= 6 ? "عبء مرتفع" : open >= 3 ? "عبء متوسط" : "عبء خفيف"} ·{" "}
 				{open} مفتوح
+				<span className="block">{load.minutes} د مقدّرة · {load.percent === null ? 'مدة المناوبة غير متاحة' : `${load.percent}% من ${load.capacity} د متاحة`}</span>
+				{!!load.unknown && <span className="block">{load.unknown} بلا تقدير</span>}
+				{load.capacity > 0 && load.excess > 0 && <strong className="block text-rose-800">تجاوز {load.excess} د</strong>}
 			</p>
 			<div className="space-y-2">
 				{events.map((event) => (

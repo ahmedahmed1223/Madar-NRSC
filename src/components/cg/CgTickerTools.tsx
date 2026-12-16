@@ -5,6 +5,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, useCgCommand, useCgQuery } from './cgApi';
 import { CgError, CgPager, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
 import type { Draft } from './CgTicker';
+import { compareTicker } from '../../shared/tickerComparison';
 
 type Tool = 'paste' | 'txt' | 'sheet' | 'sets' | 'backups';
 const titles: Record<Tool, string> = {
@@ -46,6 +47,9 @@ function CgTickerTool({ stationId, tool, draft, canAir, onSaved, onClose }: {
   const sets = useCgQuery<SavedSets>(tool === 'sets' ? bridgePath(stationId, '/ticker/sets') : null);
   const backups = useCgQuery<BackupState>(tool === 'backups' ? bridgePath(stationId, '/ticker/backups?page=' + page) : null);
   const command = useCgCommand();
+  const current = preview?.currentItems ?? (tool === 'backups' || target === 'air' ? undefined : draft.items);
+  const comparison = preview && current ? compareTicker(current, preview.items) : undefined;
+  const snapshot = current?.length ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(current.join('\r\n')) : undefined;
 
   async function importData(confirm: boolean, selectedBackup = backupId): Promise<ImportPreview | undefined> {
     const review = confirm ? preview?.review : undefined;
@@ -130,8 +134,19 @@ function CgTickerTool({ stationId, tool, draft, canAir, onSaved, onClose }: {
         {backups.data?.list?.items.length === 0 && <p>لا توجد نسخ احتياطية.</p>}
       </>}
       {preview && <div className="grid gap-3 sm:grid-cols-2">
-        {preview.currentItems && <ReviewHeadlines title="الأخبار الحالية" items={preview.currentItems} />}
-        <ReviewHeadlines title="الأخبار المقترحة" items={preview.items} />
+        {current && <ReviewHeadlines title="الأخبار الحالية" items={current} />}
+        {comparison ? <div className="min-w-0 rounded-lg border border-slate-200 p-3">
+          <h3 className="font-bold">الأخبار المقترحة</h3>
+          <ol className="list-inside list-decimal">{comparison.changes.map(row => <li key={row.index} className="break-words py-1">
+            {row.duplicate ? <strong className="text-amber-800">مكرّر · </strong> : row.previous !== undefined
+              ? <><strong>تعديل · </strong><del>{row.previous}</del> ← </> : row.before === undefined && <strong>إضافة · </strong>}
+            <bdi>{row.text}</bdi>
+          </li>)}</ol>
+          {comparison.removed.length > 0 && <ReviewHeadlines title="خارج القائمة المقترحة" items={comparison.removed}/>}
+        </div> : <ReviewHeadlines title="الأخبار المقترحة" items={preview.items} />}
+        {snapshot && <a className={cgButton} href={snapshot} download={'ticker-' + stationId + '-' + new Date().toISOString().slice(0, 10) + '.txt'}>
+          حفظ نسخة من العناوين الحالية قبل التطبيق
+        </a>}
         {preview.duplicates ? <p>{preview.duplicates} عنوان مكرّر</p> : null}
         {preview.cancelsSchedule && <p className="text-amber-900">سيُلغى الموعد المجدول عند تطبيق التغيير.</p>}
       </div>}

@@ -6,7 +6,7 @@ const video = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZ
 const headers = { 'X-NRCS-Client': 'web' };
 
 async function withReview(browser: Browser, playback: 'native' | 'simulated', exercise: (args: {
-  page: Page; form: Locator; review: Locator; openStory: () => Promise<void>; storyId: string; alternativeId: string;
+  page: Page; form: Locator; review: Locator; openStory: () => Promise<void>; bulletinId: string; storyId: string; alternativeId: string;
 }) => Promise<void>) {
   const admin = await signIn(browser, 'admin@akhbar.tv');
   let editor: Awaited<ReturnType<typeof signIn>> | undefined;
@@ -53,7 +53,7 @@ async function withReview(browser: Browser, playback: 'native' | 'simulated', ex
         }, true);
       }
     });
-    await exercise({ page, form, review, openStory, storyId, alternativeId: alternative.id });
+    await exercise({ page, form, review, openStory, bulletinId: id, storyId, alternativeId: alternative.id });
   } finally {
     await editor?.close();
     await admin.close();
@@ -61,7 +61,7 @@ async function withReview(browser: Browser, playback: 'native' | 'simulated', ex
 }
 
 test('the bulletin editor can stop the initial preview and manually review a replacement', async ({ browser }) => {
-  await withReview(browser, 'native', async ({ page, form, review, openStory, storyId, alternativeId }) => {
+  await withReview(browser, 'native', async ({ page, form, review, openStory, bulletinId, storyId, alternativeId }) => {
     await expect(review.getByLabel('الوقت المتبقي للمعاينة')).toBeVisible();
     await expect(review.getByRole('button', { name: 'اعتماد المادة', exact: true })).toBeDisabled();
     await review.getByRole('button', { name: 'إيقاف المعاينة وطلب بديل', exact: true }).click();
@@ -81,8 +81,11 @@ test('the bulletin editor can stop the initial preview and manually review a rep
     await review.locator('video').evaluate(async (player: HTMLVideoElement) => { player.muted = true; await player.play(); });
     await review.getByRole('button', { name: 'اعتماد المادة', exact: true }).click();
     await expect(review.getByRole('status')).toContainText('اعتُمدت المادة يدويًا');
-    const state = await (await page.request.get('/api/v1/data')).json();
-    expect(state.collections.bulletinStories.find((row: { id: string }) => row.id === storyId)?.d)
+    // The initial data snapshot is paginated and can omit this bulletin's stories.
+    const context = await page.request.post('/api/v1/data/context', { headers, data: { collection: 'bulletins', id: bulletinId } });
+    expect(context.ok()).toBe(true);
+    const { rows } = await context.json();
+    expect(rows.find((row: { id: string }) => row.id === storyId)?.d)
       .toMatchObject({ rank: 1500, floated: true, status: 'DRAFT', mediaReview: { mediaId: alternativeId, decision: 'MANUAL' } });
   });
 });

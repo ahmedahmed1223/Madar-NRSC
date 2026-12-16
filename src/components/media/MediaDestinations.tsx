@@ -342,10 +342,23 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                 <button type="button" className={button} disabled={busy || !!file || !!move} title="نسخ إلى مجلد" aria-label={'نسخ ' + entry.name}
                   onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'copy' })}><Copy size={16} aria-hidden /></button>
                 <button type="button" className={button} disabled={entry.readOnly || busy || !!file || !!move} title={entry.folder ? (destination.canTrashFolders ? 'حذف المجلد ومحتوياته' : 'حذف مجلد فارغ') : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
-                  if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟' +
-                    (entry.folder && destination.canTrashFolders ? ' يشمل الحذف كل محتويات المجلد.' : ''), confirmLabel: 'حذف', danger: true })) {
-                    void command('/entry', 'POST', { folder, operation: entry.folder ? (destination.canTrashFolders ? 'delete-folder' : 'remove-empty-folder') : 'delete-file', name: entry.name }, 'تم الحذف');
-                  }
+                  const request = { folder, operation: entry.folder ? (destination.canTrashFolders ? 'delete-folder' : 'remove-empty-folder') : 'delete-file', name: entry.name };
+                  setBusy(true); setError(''); setNotice('');
+                  try {
+                    let summary = '';
+                    let confirmation = {};
+                    if (request.operation === 'delete-folder') {
+                      setNotice('جارٍ فحص كل محتويات المجلد…');
+                      const { data } = await apiFetch<{ data: { files: number; folders: number; bytes: number; review: string; expiresAt: number } }>(
+                        path + '/entry', { method: 'POST', json: { ...request, preview: true } });
+                      setNotice('');
+                      summary = `\nيشمل الحذف ${data.files} ملفًا و${data.folders} مجلدًا فرعيًا بحجم ${data.bytes.toLocaleString('ar')} بايت.`;
+                      confirmation = { review: data.review, expiresAt: data.expiresAt };
+                    }
+                    if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟' +
+                      summary, confirmLabel: 'حذف', danger: true })) await command('/entry', 'POST', { ...request, ...confirmation }, 'تم الحذف');
+                  } catch (error) { setNotice(''); setError(explain(error)); }
+                  finally { setBusy(false); }
                 }}><Trash2 size={16} aria-hidden /></button>
               </>}
             </div>}

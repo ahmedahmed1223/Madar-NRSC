@@ -57,6 +57,26 @@ async function save(agent: Client, item: { id: string }, baseV?: number) {
   return response.body.results[0];
 }
 
+it('M038 hands overdue dispatch to one on-duty backup and awaits explicit receipt', async () => {
+  const server = await createTestServer();
+  try {
+    const { client } = await fixture(server, 3);
+    const row = (await save(await client('usr-6'), dispatch('nws-overdue'))).row;
+    const due = Date.parse(row.d.breakingRequest.at) + minute;
+    expect(sendDueDeskEscalations(server.db, due)).toBe(0);
+    expect(sendDueDeskEscalations(server.db, due)).toBe(0);
+    const assigned = server.db.getRow('news', row.id)!;
+    expect(assigned.d.deskAssignment).toMatchObject({ userId: 'usr-7', reason: expect.stringContaining('مهلة') });
+    const reminders = server.db.listCollection('notifications').filter(n => n.d.userId === 'usr-7' && n.d.linkUrl === '/news/' + row.id);
+    expect(reminders).toHaveLength(1);
+    expect(reminders[0].d.title).toContain('انتهت المهلة');
+    expect(assigned.d.deskReceipt).toBeUndefined();
+    expect(assigned.d.workflowLogs.filter((l: { action: string }) => l.action === 'DESK_ASSIGNED')).toHaveLength(1);
+    const accepted = await save(await client('usr-7'), { ...assigned.d, deskReceipt: { userId: 'usr-7' } }, assigned.v);
+    expect(accepted.ok).toBe(true);
+    expect(sendDueDeskEscalations(server.db, due + 4 * minute)).toBe(0);
+  } finally { server.close(); }
+});
 it('M01/E05 · two on-duty editors out of six, backup then chief once, receipt halts escalation', async () => {
   const server = await createTestServer();
   try {

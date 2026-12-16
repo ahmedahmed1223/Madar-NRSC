@@ -1210,9 +1210,9 @@ export class NewsroomDatabase {
     return vocabulary;
   }
 
-  newsReportGroups(since?: string) {
+  newsReportGroups(since?: string, until?: string) {
     const revision = this.currentRev();
-    const cutoff = since ?? null;
+    const cutoff = JSON.stringify([since, until]);
     const cache = this.newsReportCache;
     if (cache.revision !== revision) {
       cache.revision = revision;
@@ -1228,7 +1228,7 @@ export class NewsroomDatabase {
         COUNT(CASE WHEN duration_ms >= 0 THEN 1 END) AS "approvalCount",
         COALESCE(SUM(CASE WHEN duration_ms >= 0 THEN duration_ms END), 0) AS "approvalMs"
       FROM report_news GROUP BY station_id, category_id, status
-    `).all({ since: cutoff }) as NewsReportGroup[];
+    `).all({ since: since ?? null, until: until ?? null }) as NewsReportGroup[];
     if (cache.periods.size >= 8) cache.periods.delete(cache.periods.keys().next().value!);
     cache.periods.set(cutoff, groups);
     return groups;
@@ -1246,10 +1246,11 @@ export class NewsroomDatabase {
       LEFT JOIN entities AS u ON u.collection = 'users' AND u.deleted = 0 AND u.id = json_extract(n.data, '$.authorId')
       WHERE n.collection = 'news' AND n.deleted = 0 AND COALESCE(json_extract(n.data, '$.deletedAt'), '') = ''
         AND (CAST(@since AS TEXT) IS NULL OR ${calendarDay}(COALESCE(NULLIF(json_extract(n.data, '$.updatedAt'), ''), json_extract(n.data, '$.createdAt'))) >= ${calendarDay}(@since))
+        AND (CAST(@until AS TEXT) IS NULL OR ${calendarDay}(COALESCE(NULLIF(json_extract(n.data, '$.updatedAt'), ''), json_extract(n.data, '$.createdAt'))) < ${calendarDay}(@until))
     )`;
   }
 
-  newsReportRecords(filters: { since?: string; stations: (string | null)[]; category: string; status: string; offset: number; limit: number }) {
+  newsReportRecords(filters: { since?: string; until?: string; stations: (string | null)[]; category: string; status: string; offset: number; limit: number }) {
     const postgres = this.engine === 'postgresql';
     const inScope = postgres ? 'jsonb_array_elements_text(CAST(@stations AS jsonb)) WHERE value IS NOT DISTINCT FROM station_id'
       : 'json_each(@stations) WHERE value IS station_id';
@@ -1261,7 +1262,7 @@ export class NewsroomDatabase {
         AND (@category = 'ALL' OR category_id = @category)
         AND (@status = 'ALL' OR status = @status)
       ORDER BY ${calendarDay}(report_updated_at) DESC${postgres ? ' NULLS LAST' : ''}, id LIMIT @limit OFFSET @offset
-    `).all({ ...filters, since: filters.since ?? null, stations: JSON.stringify(filters.stations) });
+    `).all({ ...filters, since: filters.since ?? null, until: filters.until ?? null, stations: JSON.stringify(filters.stations) });
   }
 
   countCollection(collection: CollectionName): number {
@@ -1285,6 +1286,19 @@ export class NewsroomDatabase {
       rows: raws.slice(0, limit).filter((r) => isCollectionName(r.collection)).map(this.decodeEntityRow),
       truncated,
     };
+  }
+
+  rollbackEditorialRows(since: number, through: number) {
+    return this.db.prepare(`SELECT collection, id, deleted, rev, updated_at AS changedAt FROM entities
+      WHERE rev > ? AND rev <= ? AND collection IN ('news','programs','episodes','bulletins','bulletinStories')
+      ORDER BY rev DESC, collection, id LIMIT 101`).all(since, through) as
+      { collection: string; id: string; deleted: number; rev: number; changedAt: string }[];
+  }
+
+  rollbackImpact(since: number, through: number) {
+    return this.db.prepare(`SELECT collection, COUNT(*) AS count, SUM(deleted) AS deleted FROM entities
+      WHERE rev > ? AND rev <= ? GROUP BY collection ORDER BY collection`).all(since, through) as
+      { collection: string; count: number; deleted: number }[];
   }
 
   /** Include tombstones. A notification through a known revision must match changesSince's upper bound. */
@@ -2026,6 +2040,11 @@ export class NewsroomDatabase {
       .run(new Date().toISOString()).changes;
   }
 
+  lastStorageCopies(): Record<string, { state: string; at: string }> {
+    const rows = this.db.prepare('SELECT target, state, MAX(updated_at) AS at FROM upload_copies GROUP BY target, state ORDER BY at').all() as { target: string; state: string; at: string }[];
+    return Object.fromEntries(rows.map(({ target, state, at }) => [target, { state, at }]));
+  }
+
   copyQueueSummary(): { pending: number; failed: number; done: number; lastErrors: { uploadId: string; target: string; error: string; updatedAt: string }[] } {
     const counts = this.db.prepare(`SELECT state, COUNT(*) AS n FROM upload_copies GROUP BY state`).all() as { state: string; n: number }[];
     const n = (s: string) => counts.find((c) => c.state === s)?.n || 0;
@@ -2170,7 +2189,7 @@ export class NewsroomDatabase {
   }
 
   /** Bounded, permission-scoped history scan for Arabic matching and attachments. */
-  chatSearchRows(channels: string[], cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
+  chatSearchRows(channels: string[] | { reader: string }, cursor: ChatSearchCursor, limit: number, groupMemberId?: string,
     direction: 'before' | 'after' = 'before'): ChatMessage[] {
     const comparison = direction === 'after' ? '>' : '<';
     const order = direction === 'after' ? 'ASC' : 'DESC';
@@ -2178,10 +2197,22 @@ export class NewsroomDatabase {
       ? "AND data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
       : "AND EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)"
       : '';
-    const params = [...channels, cursor.timestamp, cursor.timestamp, cursor.id, ...(groupMemberId ? [groupMemberId] : []), limit];
+    const channel = "json_extract(data, '$.channel')";
+    const membership = this.engine === 'postgresql'
+      ? "data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
+      : "EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)";
+    const scope = Array.isArray(channels)
+      ? channel + " IN (" + channels.map(() => '?').join(', ') + ")"
+      : `((${channel} NOT LIKE 'dm:%' AND ${channel} NOT LIKE 'grp:%')
+          OR (substr(${channel}, 1, ?) = ? OR (${channel} LIKE 'dm:%' AND substr(${channel}, length(${channel}) - ? + 1) = ?))
+          OR (${channel} LIKE 'grp:%' AND ${membership}))`;
+    const bindings = Array.isArray(channels) ? channels : [
+      channels.reader.length + 4, 'dm:' + channels.reader + ':', channels.reader.length + 1, ':' + channels.reader, channels.reader,
+    ];
+    const params = [...bindings, cursor.timestamp, cursor.timestamp, cursor.id, ...(groupMemberId ? [groupMemberId] : []), limit];
     const rows = this.db.prepare(
       "SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 " +
-      "AND json_extract(data, '$.channel') IN (" + channels.map(() => '?').join(', ') + ") " +
+      "AND " + scope + " " +
       `AND (json_extract(data, '$.timestamp') ${comparison} ? OR (json_extract(data, '$.timestamp') = ? AND id ${comparison} ?)) ` +
       audience + ` ORDER BY json_extract(data, '$.timestamp') ${order}, id ${order} LIMIT ?`
     ).all(...params) as { data: string }[];

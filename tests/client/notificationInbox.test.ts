@@ -9,6 +9,11 @@ const notice = (id: string, changes: Partial<AppNotification> = {}): AppNotifica
 });
 
 describe('notification inbox', () => {
+  it('combines ordinary matches in the same shift while keeping urgent matches separate', () => {
+    const items = Array.from({ length: 6 }, (_, i) => notice(String(i), { title: 'متابعة — الأخبار', urgent: i === 5 }));
+    const start = Date.parse(items[0].createdAt);
+    expect(groupNoticeTargets(items, () => null, [{ start, end: start + 1000 }]).map(row => row.length)).toEqual([5, 1]);
+  });
   it('keeps resolved reviews as history without nagging, claiming a read, or masking a newer review', () => {
     const done = notice('done', { category: 'assignment', actionKind: 'card-review', urgent: true, resolvedAt: '2026-12-15T12:00:00Z' });
     const story = notice('story', { category: 'bulletin', actionKind: 'story-review', title: 'قصة بانتظار اعتمادك: الختام', resolvedAt: done.resolvedAt });

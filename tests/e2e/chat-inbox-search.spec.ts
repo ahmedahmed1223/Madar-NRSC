@@ -38,6 +38,16 @@ test('mobile messaging organizes a conversation privately and searches its share
     await original.getByRole('button', { name: 'حفظ الرسالة', exact: true }).click();
     await expect(original.getByRole('button', { name: 'إزالة الرسالة من المحفوظة' })).toHaveAttribute('aria-pressed', 'true');
 
+    await thread.getByRole('button', { name: 'العودة إلى المحادثات' }).click();
+    await list.getByText('بحث في كل المحادثات').click();
+    const across = page.getByRole('dialog', { name: 'بحث في كل المحادثات' });
+    await across.getByRole('searchbox').fill('عفيفة');
+    await across.getByRole('button', { name: 'الروابط' }).click();
+    await across.getByText('عرض في المحادثة').first().click();
+    await page.getByText('العودة إلى نتائج البحث').click();
+    await expect(across.getByRole('searchbox')).toHaveValue('عفيفة');
+    await expect(across.getByText('عرض في المحادثة').first()).toBeFocused();
+    await page.keyboard.press('Escape');
     const composerShortcut = thread.getByLabel('نص الرسالة');
     await composerShortcut.focus();
     await composerShortcut.press('Control+f');

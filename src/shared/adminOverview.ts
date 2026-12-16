@@ -38,9 +38,17 @@ export interface AdminOverview {
     groups: number;
     notificationsWaiting: number;
   };
-  jobs: { name: string; lastRunAt?: string; ok?: boolean; error?: string; everyMinutes?: number }[];
+  jobs: { name: string; lastRunAt?: string; lastSuccessAt?: string; ok?: boolean; error?: string; everyMinutes?: number; incident?: { since: string; resolvedAt?: string } }[];
   /** Things that need the administrator's attention, most serious first. */
-  alerts: { level: 'error' | 'warning'; text: string }[];
+  alerts: { level: 'error' | 'warning'; text: string; owner?: string; since?: string; remedy?: string; impact?: string; lastSuccessAt?: string }[];
+}
+
+export function supportSummary(overview: AdminOverview) {
+  return JSON.stringify({
+    generatedAt: overview.generatedAt,
+    jobs: overview.jobs.map(({ name, lastRunAt, lastSuccessAt, everyMinutes, ok, incident }) => ({ name, lastRunAt, lastSuccessAt, everyMinutes, ok, incident })),
+    exceptions: overview.alerts.map(({ level, owner, since, impact, remedy }) => ({ level, owner, since, impact, remedy })),
+  }, null, 2);
 }
 
 export const bytesLabel = (bytes: number) => {

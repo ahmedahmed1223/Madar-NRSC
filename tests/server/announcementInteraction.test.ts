@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { announcementNeedsAcknowledgment, type AnnouncementRecord, type AnnouncementReport } from '../../src/shared/announcements';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -45,6 +46,31 @@ for (const engine of process.env.POSTGRES_TEST_URL ? ['sqlite', 'postgresql'] : 
       outside = await loginAgent(app, 'producer@akhbar.tv');
     }, 30_000);
     afterAll(() => server?.close());
+
+    it('rechecks the selected audience after the eighth answer and sends two reminders exactly once', async () => {
+      const { id } = (await publish(author, poll).expect(200)).body.row;
+      const row = server.db.getRow('announcements', id)!;
+      const ids = Array.from({ length: 10 }, (_, i) => 'reminder-fixture-' + i);
+      const answer = (userId: string) => {
+        const key = 'ack-' + createHash('sha256').update(JSON.stringify([id, userId])).digest('hex');
+        server.db.writeRow('announcementAcks', key, { id: key, announcementId: id, userId, response: { answer: 'الصباح' } }, 0, null);
+      };
+      try {
+        ids.forEach(userId => server.db.writeRow('users', userId, { id: userId, fullName: userId, isActive: true }, 0, null));
+        server.db.writeRow('announcements', id, { ...row.d, recipientIds: ids }, row.p, null);
+        ids.slice(0, 7).forEach(answer);
+        const selected = (await report(author, id)).recipients.filter(person => !person.response).map(person => person.userId);
+        expect(selected).toHaveLength(3);
+        answer(selected[0]);
+        const remind = (agent: Agent) => agent.post(root + '/' + id + '/remind').set(headers).send({ userIds: [...selected, selected[1]] });
+        await remind(recipient).expect(403);
+        expect((await remind(author).expect(200)).body).toMatchObject({ sent: 2, answered: 1 });
+        expect((await remind(author).expect(200)).body).toMatchObject({ sent: 0, alreadySent: 2 });
+        expect(server.db.listCollection('notifications').filter(item => item.id.startsWith('announcement-reminder-')).map(item => item.d.userId).sort()).toEqual(selected.slice(1).sort());
+      } finally {
+        ids.forEach(userId => server.db.deleteRow('users', userId, null));
+      }
+    });
 
     it('keeps inbox-only questions available without forcing a popup, including after a response', async () => {
       await publish(author, poll, 'unsupported').expect(400);

@@ -43,15 +43,18 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
   draftKey, draftSnapshot, persistDraft, onConfirmed, lineLimit,
 }) => {
   const [sending, setSending] = useState(false);
+  const [correction, setCorrection] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const submitting = useRef(false);
   const { error, setError, pending, savedId, alreadySent, send, forget, updateOf, setUpdateOf } = useFieldSubmission(
-    currentUser.id, { title, locationName, line, mediaIds },
+    currentUser.id, { title, locationName, line, mediaIds, correction },
     { draftKey, draftSnapshot, persistDraft, onConfirmed, hasFullOnlyChanges },
   );
   const stories = apiService.getNews().filter(item => deskOpen(item) && item.authorId === currentUser.id &&
     (!item.stationId || item.stationId === currentUser.stationId) && (item.breakingRequest || item.deskAlertCount !== undefined));
   const target = stories.find(item => item.id === updateOf);
+  const latest = stories.slice().sort((a, b) =>
+    (b.breakingRequest?.at || b.createdAt).localeCompare(a.breakingRequest?.at || a.createdAt))[0];
   const [validated, setValidated] = useState(false);
   const titleField = useRef<HTMLInputElement>(null);
   const placeField = useRef<HTMLInputElement>(null);
@@ -127,6 +130,12 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
       <p className="text-sm text-slate-600">أرسل المعلومة لمراجعة الديسك. يقرّر المحرّر المخوّل موعد بثّها.</p>
 
       {(stories.length > 0 || updateOf) && <div className="space-y-1">
+        {latest && !updateOf && <button type="button" disabled={sending || !!pending} onClick={() => setUpdateOf(latest.id)}
+          className="min-h-11 w-full rounded-lg bg-blue-50 px-3 py-2 text-start text-sm font-bold text-blue-800 disabled:opacity-50">
+          تحديث آخر بلاغ أو إرفاق مادة · {latest.title}
+        </button>}
+        {target && <p role="status" className="text-sm font-semibold text-blue-800">وجهة التحديث والمرفقات · {target.title}</p>}
+        {target && <label><input type="checkbox" checked={correction} onChange={e => setCorrection(e.target.checked)} /> تصحيح لتحديث سابق</label>}
         <SearchableSelect label="نوع الإرسال" aria-label="نوع الإرسال" className={field} value={updateOf} disabled={sending || !!pending} onChange={setUpdateOf}
           options={[{ value: '', label: 'خبر مستقل', fixed: true }, ...stories.map(item => ({
             value: item.id, label: 'تحديث · ' + item.title + (item.locationName ? ' · ' + item.locationName : ''),

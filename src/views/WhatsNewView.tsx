@@ -1,7 +1,9 @@
 import { exportDocument } from '../services/documents/exportDoc';
 import { changeLabels, filteredReleases, releaseDate, releaseNotesDocument } from '../services/documents/releaseNotes';
 import React, { useEffect, useState } from 'react';
-import { Printer, Search, Sparkles, X } from 'lucide-react';
+import { Bookmark, Printer, Search, Sparkles, X } from 'lucide-react';
+import { navigateTo } from '../services/uiEvents';
+import { dataStore } from '../services/dataStore';
 import type { User } from '../types';
 import { RELEASES, type ReleaseItem } from '../content/whatsNew';
 import { markWhatsNewSeen } from '../services/whatsNewSeen';
@@ -17,13 +19,19 @@ const KIND = {
 
 type ChangeKind = keyof typeof KIND;
 
-function ReleaseNotesList({ items }: { items: ReleaseItem[] }) {
+function ReleaseNotesList({ items, saved, toggle, can }: { items: ReleaseItem[]; saved: Set<string>; toggle: (text: string) => void; can: (screen: string) => boolean }) {
   return (
     <ul className="space-y-2">
       {items.map((item, index) => (
         <li key={index} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
           <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[item.kind]}`}>{changeLabels[item.kind]}</span>
-          <span>{item.text}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.text}
+            {item.screen && can(item.screen) && <button type="button" className="no-print mx-2 text-xs underline" onClick={() => navigateTo.emit('/' + item.screen)}>فتح القسم</button>}
+          </span>
+          <button type="button" className="no-print grid size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100"
+            aria-pressed={saved.has(item.text)} aria-label={'حفظ التغيير ' + item.text} onClick={() => toggle(item.text)}>
+            <Bookmark size={16} fill={saved.has(item.text) ? 'currentColor' : 'none'} />
+          </button>
         </li>
       ))}
     </ul>
@@ -37,7 +45,25 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | ChangeKind>('all');
 
-  const filtered = filteredReleases(RELEASES, query, kindFilter);
+  const [view, setView] = useState<'all' | 'role' | 'saved'>('all');
+  const key = JSON.stringify(['release-marks', dataStore.workspaceDatabase(currentUser.id), currentUser.id]);
+  const [saved, setSaved] = useState(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(key) || '[]')); }
+    catch { return new Set<string>(); }
+  });
+  const can = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
+  const toggle = (text: string) => {
+    const next = new Set(saved);
+    if (!next.delete(text)) next.add(text);
+    setSaved(next);
+    try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* available in this session */ }
+  };
+  const visible = (item: ReleaseItem) => view === 'saved' ? saved.has(item.text) : view === 'all' || !item.screen || can(item.screen);
+  const filtered = filteredReleases(RELEASES, query, kindFilter).map(release => ({
+    ...release, items: release.items.filter(visible), sections: release.sections?.map(section => ({
+      ...section, items: section.items.filter(visible),
+    })).filter(section => section.items.length),
+  })).filter(release => release.items.length);
 
   return (
     <div className={isClassic ? 'space-y-5 max-w-3xl' : 'space-y-5 max-w-4xl'}>
@@ -79,7 +105,12 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
       <div className={isClassic
         ? 'no-print flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-2.5'
         : 'no-print flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs'}>
-        <div className="relative flex-1 min-w-[12rem]">
+        <select aria-label="نطاق المستجدات" className="max-w-full min-w-0 min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => setView(e.target.value as typeof view)}>
+          <option value="all">سجل الإصدارات كاملًا</option>
+          <option value="role">العام والمتاح لدوري</option>
+          <option value="saved">المحفوظ على الجهاز ({saved.size})</option>
+        </select>
+        <div className="relative flex-1 min-w-[min(12rem,100%)]">
           <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
             type="search"
@@ -159,11 +190,11 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
                     {!isClassic && <span aria-hidden="true" className="inline-block h-3.5 w-1 rounded-full bg-blue-600 shrink-0" />}
                     {section.title}
                   </h3>
-                  <ReleaseNotesList items={section.items} />
+                  <ReleaseNotesList items={section.items} saved={saved} toggle={toggle} can={can} />
                 </section>
               ))}
             </div>
-          ) : <ReleaseNotesList items={r.items} />}
+          ) : <ReleaseNotesList items={r.items} saved={saved} toggle={toggle} can={can} />}
         </article>
       ))}
     </div>

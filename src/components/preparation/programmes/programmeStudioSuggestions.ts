@@ -35,6 +35,10 @@ export function programmeStudioSuggestions(episode: Episode, research?: EpisodeR
   });
 
   const productionDrafts: ProductionDraft[] = [
+    ...(episode.topics || []).filter(topic => topic.id && clean(topic.title)).map(topic => ({
+      key: `${episode.id}:topic:${topic.id}`, title: `إعداد محور: ${clean(topic.title)}`.slice(0, 180),
+      detail: clean(topic.title).slice(0, 1200), department: 'التحرير', source: 'episode' as const,
+    })),
     { key: `${episode.id}:research`, title: `استكمال بحث: ${episode.title}`, detail: clean(episode.brief?.idea || episode.brief?.angle) || 'جمع أدلة ومصادر قابلة للتحقق قبل التسجيل.', department: 'التحرير', source: 'episode' },
     ...segments.filter(segment => segment.segmentType === 'REPORT').map(segment => ({
       key: `${episode.id}:report:${segment.id}`, title: `إعداد تقرير: ${clean(segment.title) || episode.title}`,

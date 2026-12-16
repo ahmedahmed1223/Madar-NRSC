@@ -103,6 +103,7 @@ function configValue({ departmentId, graceDays, templates, requireApproval, fiel
 export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?: boolean; onDirtyChange?: (dirty: boolean) => void } = {}) {
   const { isClassic } = useUiStyle();
   const [presets, setPresets] = useState<WorkLogConfigScope[] | null>(null);
+  const [movements, setMovements] = useState<Data['report']['movements']>([]);
   const [scope, setScope] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [attempt, retry] = useState(0);
@@ -132,7 +133,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
 
   useEffect(() => {
     let active = true;
-    void request<Data>().then(value => { if (active) setPresets(value.manageable); })
+    void request<Data>().then(value => { if (active) { setPresets(value.manageable); setMovements(value.report?.movements ?? []); } })
       .catch(err => { if (active) setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل النماذج.'); });
     return () => { active = false; };
   }, [attempt]);
@@ -207,7 +208,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     setError('');
     try {
       const previous = presets?.find(item => item.departmentId === saved.departmentId);
-      const before = previous?.templates ?? [];
+      const before = previous ? normalize(previous).templates : [];
       const nameTemplate = (item: WorkLogTemplate) => ({ id: item.id, name: item.title });
       const nameField = (item: WorkLogField) => ({ id: item.id, name: item.label });
       const templateReview = describeNamedRows(before.map(nameTemplate), saved.templates.map(nameTemplate), 'نموذج سجل عمل', true);
@@ -222,6 +223,19 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
         (previous?.fieldPresets ?? []).map(nameField), (saved.fieldPresets ?? []).map(nameField), 'حقل من المكتبة',
       );
       const changes = [...templateReview.changes, ...fieldReview.flatMap(review => review.changes), ...libraryReview.changes];
+      for (const old of before) {
+        const next = saved.templates.find(row => row.id === old.id);
+        if (JSON.stringify(old) === JSON.stringify(next)) continue;
+        for (const field of next?.fields ?? []) {
+          const prior = old.fields.find(item => item.id === field.id);
+          if (JSON.stringify(prior?.options) !== JSON.stringify(field.options)) {
+            changes.push(field.label + ' · الخيارات من ' + (prior?.options?.join('، ') || 'بلا خيارات') + ' إلى ' + (field.options?.join('، ') || 'بلا خيارات'));
+          }
+          if (field.kind === 'duration' && (!prior || field.durationFrom !== prior.durationFrom || field.durationTo !== prior.durationTo)) {
+            changes.push(field.label + ' · تُحسب الدقائق للسجلات الجديدة فقط.');
+          }
+        }
+      }
       const destructive = templateReview.destructive || fieldReview.some(review => review.destructive) || libraryReview.destructive;
       if (destructive) changes.push('تبقى الإنجازات المسجّلة سابقًا محفوظة.');
       if (!await confirmNamedChanges(changes, destructive)) return;
@@ -343,6 +357,10 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
             libraryFull={library.length >= workLogLimit} onSaveField={saveFieldPreset} onReuseField={() => setReuse('field')}
             onChange={value => patch({ ...editing, templates: editing.templates.map(item => item.id === value.id ? value : item) })} />
         </div>}
+        {editing && scopeDirty && template && <p className="rounded-lg bg-blue-50 p-3 text-sm">
+          «{template.title}» · {movements.filter(row => row.departmentId === editing.departmentId && row.templateId === template.id).length} حركة في التقرير المحمّل.
+          تعرض السجلات السابقة أسماء الحقول وخياراتها المحفوظة وقت التسجيل.
+        </p>}
         {editing && <WorkLogFieldLibrary fields={library} onRemove={id =>
           patch({ ...editing, fieldPresets: library.filter(field => field.id !== id) })} />}
       </fieldset>

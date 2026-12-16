@@ -587,7 +587,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             ? 'إنجاز ' + (index + 1) + ' · ' + template.title + ' · ' + date : undefined}
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
-          onChange={source => patchEntry(index, { ...entry, source })} />}
+          onChange={(source, prefill) => patchEntry(index, { ...entry, source, values: template ? prefillWorkLogFields(template, entry.values, prefill) : entry.values })} />}
         <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة الإنجاز</button>
       </fieldset>})}
       {(entries.length > 0 || draftStatus.dirty) && <FormSaveBar draft={draftStatus} saving={busy} status={message}>

@@ -10,6 +10,8 @@ import { stepTypesOf } from '../../src/shared/productionCards';
 import { stationWall } from '../../src/shared/stationTime';
 import { createTestServer, listen, loginAgent } from '../helpers';
 import { webmFixture } from '../uploadFixtures';
+import { createHash } from 'node:crypto';
+import { INTAKE_CHUNK_BYTES } from '../../src/shared/intakeChunk';
 
 let fixture: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { fixture = await createTestServer(); });
@@ -18,6 +20,42 @@ afterEach(() => fixture.close());
 const headers = { 'X-NRCS-Client': 'web' };
 const prefix = '/api/v1/external-intake';
 const tokenFrom = (path: string) => path.split('#')[1];
+
+it('resumes at the last acknowledged chunk, validates bytes and replays one receipt until expiry', async () => {
+  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const issued = await admin.post(prefix + '/links').set(headers).send({ kind: 'upload' }).expect(200);
+  const token = tokenFrom(issued.body.data.path);
+  const external = request(fixture.app);
+  const first = Buffer.alloc(INTAKE_CHUNK_BYTES);
+  first.write('RIFF0000WAVEfmt ');
+  const last = Buffer.alloc(Math.ceil(first.length * 3 / 97), 5);
+  const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+  const metadata = { token, name: 'resumed.wav', size: first.length + last.length, mime: 'audio/wav', hashes: [hash(first), hash(last)] };
+  const progress = () => external.post(prefix + '/upload-progress').set(headers).send(metadata);
+  const part = (index: number, data: Buffer) => external.post(prefix + '/upload-chunk').set({
+    ...headers, 'X-Madar-Intake': token, 'X-Chunk-Index': String(index), 'Content-Type': 'application/octet-stream',
+  }).send(data);
+  const finish = () => external.post(prefix + '/upload').set({ ...headers, 'X-Madar-Intake': token, 'X-Intake-Complete': '1' });
+  expect((await progress().expect(200)).body.next).toBe(0);
+  await part(0, first).expect(200);
+  await part(1, Buffer.alloc(last.length)).expect(409);
+  expect((await progress().expect(200)).body.next).toBe(1);
+  await part(1, last).expect(200);
+  const receipt = (await finish().expect(201)).body.receipt;
+  expect(receipt).toBeTruthy();
+  expect((await finish().expect(200)).body.receipt).toBe(receipt);
+  expect((await progress().expect(200)).body.receipt).toBe(receipt);
+  await external.post(prefix + '/info').set(headers).send({ token }).expect(410);
+  await external.post(prefix + '/upload-progress').set(headers).send({ ...metadata, name: 'second.wav' }).expect(410);
+  const rows = fixture.db.listCollection('media').filter(row => row.d.title === metadata.name);
+  expect(rows).toHaveLength(1);
+  const upload = fixture.db.getUpload(rows[0].d.url.split('/').at(-1))!;
+  expect(hash(readFileSync(join(uploadsDir(fixture.config.dataDir), upload.storedName)))).toBe(hash(Buffer.concat([first, last])));
+  const key = 'external_intake:' + hash(Buffer.from(token));
+  fixture.db.setMeta(key, JSON.stringify({ ...JSON.parse(fixture.db.getMeta(key)!), expiresAt: new Date(0).toISOString() }));
+  await progress().expect(410);
+  await finish().expect(410);
+});
 
 it('accepts an eligible one-time audiovisual upload into the library without a session', async () => {
   const settings = fixture.db.getRow('settings', 'singleton')!;

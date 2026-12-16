@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { episodeStudioBookings, episodeStudioSlot, mediaDeliveryQueue } from '../../src/shared/productionWorkQueues';
+import { episodeStudioBookings, episodeStudioSlot, mediaDeliveryQueue, studioCoverage } from '../../src/shared/productionWorkQueues';
 import { configureDateFormat } from '../../src/shared/dateFormat';
 import type { Booking, Resource } from '../../src/shared/planning';
 import type { DeptRequest } from '../../src/shared/production';
@@ -36,6 +36,39 @@ it('suggests the recording day at midnight in the station time zone', () => {
   } finally {
     configureDateFormat(null);
   }
+});
+
+const midnight = (minutes: number) => new Date(Date.parse('2026-11-20T23:50Z') + minutes * 60000).toISOString();
+const slot = (id: string, from: number, to: number, extra: Partial<Booking> = {}) =>
+  booking(id, { start: midnight(from), end: midnight(to), ...extra });
+
+it('proposes a 40-minute extension across midnight without changing the original booking', () => {
+  const first = slot('first', -30, 10);
+  const linked = [first, slot('other', 10, 50, { resourceId: 'other' }), slot('tentative', 50, 60, { status: 'TENTATIVE' })];
+  const result = studioCoverage('studio', midnight(0), 50, linked, linked);
+  expect(result.missingMinutes).toBe(40);
+  expect(first.end).toBe(midnight(10));
+  expect(result.extension?.end).toBe(midnight(50));
+  expect(studioCoverage('studio', midnight(0), 50, [result.extension!], linked).missingMinutes).toBe(0);
+});
+
+it('merges overlapping bookings without double-counting the overlap', () => {
+  const linked = [slot('last', 35, 70), slot('a', -5, 15), slot('b', 10, 25)];
+  expect(studioCoverage('studio', midnight(0), 50, linked, linked).missingMinutes).toBe(10);
+});
+
+it('proposes filling a middle gap only up to the next booking', () => {
+  const linked = [slot('last', 35, 70), slot('b', -5, 25)];
+  expect(studioCoverage('studio', midnight(0), 50, linked, linked)).toMatchObject({
+    missingMinutes: 10, extension: { id: 'b', end: midnight(35) },
+  });
+});
+
+it('rejects an extension that collides with a different booking', () => {
+  const linked = [slot('first', 0, 10)];
+  expect(studioCoverage('studio', midnight(0), 50, linked, [...linked, slot('occupied', 30, 60)])).toEqual({
+    missingMinutes: 40, extension: undefined, conflict: true,
+  });
 });
 
 it('orders actionable media requests by urgency, real deadlines, age and stable ID', () => {

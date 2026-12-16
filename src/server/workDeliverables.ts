@@ -68,7 +68,7 @@ export function canUploadWorkDeliverable(auth: AuthContext): boolean {
 }
 
 export function receiveWorkUpload(
-  req: Request,
+  req: Parameters<typeof receiveStagedUpload>[0],
   db: NewsroomDatabase,
   dataDir: string,
   maxBytes: number,

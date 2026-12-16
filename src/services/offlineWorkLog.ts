@@ -22,7 +22,7 @@ export interface OfflineAchievement extends WorkLogDraftEntry {
 
 export type OfflineWorkLogProtection = { mode: 'device' } | { mode: 'passphrase'; secret: string };
 type DeviceBinding = { session: string; owner: string };
-type StoredProfile = OfflineEncryptedValue & { device?: DeviceBinding & { key: CryptoKey } };
+type StoredProfile = OfflineEncryptedValue & { verifiedAt?: number; device?: DeviceBinding & { key: CryptoKey } };
 type Vault = { profile: Profile; key: CryptoKey; salt: OfflineEncryptedValue['salt']; device?: DeviceBinding };
 const PROFILE = 'profile';
 const PREFIX = 'achievement:';
@@ -62,13 +62,15 @@ async function storage<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore)
 
 const loadProfile = () => storage<StoredProfile | undefined>('readonly', store => store.get(PROFILE));
 
-export async function offlineWorkLogProtection(userId?: string) {
+export async function offlineWorkLogProtection(userId?: string): Promise<{
+  mode: 'device' | 'passphrase'; verifiedAt?: number; canOpenOffline: boolean; ownerMatches?: boolean;
+} | null> {
   const record = await loadProfile();
   if (!record) return null;
   return record.device
-    ? { mode: 'device' as const, canOpenOffline: record.device.session === deviceSession(),
+    ? { mode: 'device' as const, verifiedAt: record.verifiedAt, canOpenOffline: record.device.session === deviceSession(),
       ownerMatches: !userId || record.device.owner === await deviceOwner(userId, record.salt) }
-    : { mode: 'passphrase' as const, canOpenOffline: true };
+    : { mode: 'passphrase' as const, verifiedAt: record.verifiedAt, canOpenOffline: true };
 }
 
 async function verifiedProfile(userId: string, signal?: AbortSignal) {
@@ -105,7 +107,7 @@ export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection
   await storage('readwrite', store => {
     signal?.throwIfAborted();
     assertVaultSession(vault);
-    return store.add(record, PROFILE);
+    return store.add({ ...record, verifiedAt: Date.now() }, PROFILE);
   });
   void navigator.storage?.persist?.().catch(() => {});
   return vault;
@@ -180,6 +182,7 @@ async function mutateVault(vault: Vault, mutate: (store: IDBObjectStore) => void
 
 async function updateVault(vault: Vault, key: string, value: unknown, expectedSession = vault.device?.session) {
   const record: StoredProfile = await encryptWithKey(value, vault.key, vault.salt);
+  if (key === PROFILE) record.verifiedAt = Date.now();
   if (key === PROFILE && vault.device) record.device = { ...vault.device, key: vault.key };
   await mutateVault(vault, store => store.put(record, key), expectedSession);
 }

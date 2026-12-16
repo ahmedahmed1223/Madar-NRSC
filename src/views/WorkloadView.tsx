@@ -27,7 +27,7 @@ import { stationName, stationsOf } from '../shared/stations';
 import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { departmentIdOf, departmentName, departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
-import { onDutyAt } from '../shared/roster';
+import { onDutyAt, rosterEntryWindow } from '../shared/roster';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 import { dmChannel, groupChannel, MAX_MESSAGE_CHARS, stationChannel } from '../shared/chat';
 import { AR, countLabel, countWithNumber } from '../shared/arabicPlural';
@@ -59,7 +59,7 @@ interface WorkloadViewProps {
 type Tab = 'LOAD' | 'OUTPUT' | 'FILE' | 'HANDOVER';
 type Range = 'today' | 'week' | 'month' | 'custom';
 type GroupBy = 'department' | 'station' | 'role';
-type Show = 'ALL' | 'FREE' | 'ISSUES';
+type Show = 'ALL' | 'AVAILABLE' | 'FREE' | 'ISSUES';
 type DrillKind = 'open' | 'late' | 'blocked';
 
 const SELECT = 'min-w-0 max-w-full min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
@@ -82,8 +82,8 @@ const DRILL_NAMES: Record<DrillKind, string> = { open: 'مفتوحة', late: 'م
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const points = (n: number) => countLabel(n, AR.point);
-/** «1 متفرغ»، «4 متفرغين»، «11 متفرغاً» for a team's summary line. */
-const FREE = { one: 'متفرغ', two: 'متفرغان', few: 'متفرغين', many: 'متفرغاً' };
+/** Includes off-duty people who have no open work. */
+const FREE = { one: 'فرد بلا أعمال', two: 'فردان بلا أعمال', few: 'أفراد بلا أعمال', many: 'فردًا بلا أعمال' };
 const NOTES_KEY = (userId: string) => `madar-handover-notes:${userId}`;
 
 /** A figure that opens the list of the items behind it (no button when there is nothing to list). */
@@ -154,6 +154,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const canViewAll = RbacService.hasPermission(currentUser, 'workload.view_all');
   const cardCompleteness = useCompleteCollections(["productionCards"]);
   const [version, setVersion] = useState(0);
+  const [, refreshShift] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => refreshShift(v => v + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [projectionAttempt, setProjectionAttempt] = useState(0);
   const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; error?: string; receivedAt?: string; actorId?: string; sourceRevision?: number }>({ status: "waiting", items: [] });
   useEffect(() => {
@@ -296,7 +301,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const comparedStations = groupedStations ? visibleStations.filter((s) => inStation(s.id)) : visibleStations;
   const stationRows = useMemo(() => loadByStation(teamItems, teamUsers, comparedStations, period), [teamItems, teamUsers, comparedStations, period]);
   const now = Date.now();
-  const onDuty = new Set(onDutyAt(apiService.getDutyRoster(now), now, undefined, stationTimeZone(settings.defaultTimezone) ?? 'UTC').map(entry => entry.userId));
+  const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
+  const onDuty = new Map<string, string>();
+  for (const entry of onDutyAt(apiService.getDutyRoster(now), now, undefined, zone)) {
+    const shift = rosterEntryWindow(entry, zone);
+    if (shift) onDuty.set(entry.userId, timeOnly(new Date(shift.end).toISOString()));
+  }
   const userById = new Map(visibleUsers.map((u) => [u.id, u]));
   const peopleRows = loadByPerson(filteredItems, peopleUsers, period).map((r) => {
     const u = userById.get(r.id);
@@ -306,11 +316,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       jobTitle: u?.jobTitle,
       departmentId: u ? departmentIdOf(u, departments) : '',
       roleName: u ? roleOf(u) : '',
-      onDuty: onDuty.has(r.id),
+      onDuty: onDuty.has(r.id), shiftEnd: onDuty.get(r.id),
     };
   });
   const heavy = heavyThreshold(peopleRows);
-  const shownRows = peopleRows.filter((r) => (show === 'FREE' ? r.open === 0 : show === 'ISSUES' ? r.overdue + r.blocked > 0 : true));
+  const shownRows = peopleRows.filter((r) => (show === 'AVAILABLE' ? r.onDuty && r.open === 0 : show === 'FREE' ? r.open === 0 : show === 'ISSUES' ? r.overdue + r.blocked > 0 : true));
   const teams = groupLoad(
     shownRows.filter(row => matchesQuery(peopleQuery, row.name, departmentName(row.departmentId))),
     (r) => String(groupBy === 'department' ? r.departmentId : groupBy === 'station' ? r.stationId || '' : r.roleName),
@@ -447,8 +457,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       ...trend.map((d) => [d.date, d.done, d.donePoints]),
       ['الفترة السابقة', comparison.previousDone, comparison.previousPoints],
       [],
-      ['الاسم', 'المحطة', 'القسم', 'الدور', 'مفتوحة', 'نقاط الحمل', 'متأخرة', 'متعطلة', 'أُنجز', 'نقاط منجزة', 'وقت فعلي (د)', 'الحالة'],
-      ...peopleRows.map((r) => [r.name, stationName(stations, r.stationId), departmentName(r.departmentId), r.roleName, r.open, r.openPoints, r.overdue, r.blocked, r.done, r.donePoints, r.spentMinutes, r.open === 0 ? 'متفرغ' : r.openPoints > heavy ? 'حمل مرتفع' : '']),
+      ['الاسم', 'المحطة', 'القسم', 'الدور', 'مفتوحة', 'نقاط الحمل', 'متأخرة', 'متعطلة', 'أُنجز', 'نقاط منجزة', 'وقت فعلي (د)', 'الحالة', 'نهاية المناوبة الحالية'],
+      ...peopleRows.map((r) => [r.name, stationName(stations, r.stationId), departmentName(r.departmentId), r.roleName, r.open, r.openPoints, r.overdue, r.blocked, r.done, r.donePoints, r.spentMinutes, r.open === 0 ? (r.onDuty ? 'مناوب بلا أعمال' : 'بلا أعمال مفتوحة') : r.openPoints > heavy ? 'حمل مرتفع' : '', r.shiftEnd ?? '']),
     ]);
 
   const exportOutput = () =>
@@ -600,7 +610,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             <Scale className="w-5 h-5 text-blue-600" />
             متابعة الفرق والتكليفات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">من يحمل ماذا الآن، وما المتأخر والمتعطل ومن المتفرغ، وما أنجزه كل فرد وكل محطة، محسوباً من العمل الموثّق في المنصة.</p>
+          <p className="text-xs text-slate-500 mt-1">من يحمل ماذا الآن، وما المتأخر والمتعطل ومن يناوب بلا أعمال مفتوحة، وما أنجزه كل فرد وكل محطة، محسوباً من العمل الموثّق في المنصة.</p>
         </div>
       </div>
 
@@ -655,15 +665,16 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </div>
           </div>
 
-          {/* Now, in five numbers: each opens the items behind it. */}
+          {/* Current workload: each opens the items behind it. */}
           <dl className={isClassic
-            ? 'grid grid-cols-2 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden'
-            : 'grid grid-cols-2 lg:grid-cols-5 gap-3'}>
+            ? 'grid grid-cols-2 lg:grid-cols-6 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden'
+            : 'grid grid-cols-2 lg:grid-cols-6 gap-3'}>
             {[
               { label: 'مهام مفتوحة', period: 'الآن', value: openNow.length, open: () => drillTo('كل المهام المفتوحة', openNow), tone: 'text-slate-900', accent: '' },
               { label: 'متأخرة', period: 'الآن', value: openNow.filter((i) => i.overdue).length, open: () => drillTo('المتأخرة', pick(filteredItems, 'late')), tone: 'text-amber-700', accent: 'border-amber-200' },
               { label: 'متعطلة', period: 'الآن', value: openNow.filter((i) => i.blocked).length, open: () => drillTo('المتعطلة', pick(filteredItems, 'blocked')), tone: 'text-rose-700', accent: 'border-rose-200' },
-              { label: 'متفرغون', period: 'الآن', value: freeNow.length, open: () => setShow('FREE'), tone: 'text-sky-800', note: countLabel(peopleRows.length, { ...AR.person, zero: 'لا أفراد' }), accent: '' },
+              { label: 'مناوبون بلا أعمال', period: 'الآن', value: freeNow.filter(r => r.onDuty).length, open: () => setShow('AVAILABLE'), tone: 'text-emerald-800', accent: '' },
+              { label: 'بلا أعمال مفتوحة', period: 'الآن', value: freeNow.length, open: () => setShow('FREE'), tone: 'text-sky-800', note: countLabel(peopleRows.length, { ...AR.person, zero: 'لا أفراد' }), accent: '' },
               { label: 'أُنجز', period: periodLabel, value: comparison.done, open: () => drillTo('المنجز في الفترة', filteredItems.filter(item => !item.open && inPeriod(item.doneAt, period))), tone: 'text-slate-900', note: points(comparison.donePoints), accent: '' },
             ].map((m) => (
               <div key={m.label} className={isClassic
@@ -785,7 +796,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 </select>
                 <select aria-label="عرض" value={show} onChange={(e) => setShow(e.target.value as Show)} className={isClassic ? SELECT : SELECT_MENU}>
                   <option value="ALL">كل الأفراد</option>
-                  <option value="FREE">المتفرغون الآن</option>
+                  <option value="AVAILABLE">المناوبون بلا أعمال مفتوحة</option>
+                  <option value="FREE">كل من بلا أعمال مفتوحة</option>
                   <option value="ISSUES">من لديه متأخر أو متعطل</option>
                 </select>
                 <button type="button" onClick={() => setOpenTeams(openTeams.size ? new Set() : new Set(teams.map((t) => t.id)))} className="text-2xs font-bold text-blue-700 hover:underline">
@@ -793,7 +805,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 </button>
               </span>
             </div>
-            <p className="text-2xs text-slate-500">«متفرغ»: لا مهام مفتوحة عليه الآن. «حمل مرتفع»: نقاطه المفتوحة أكثر من 1.5 ضعف متوسط الأفراد المعروضين. «مناوب»: ضمن المناوبة الحالية.</p>
+            <p className="text-2xs text-slate-500">يُحتسب المناوب عند وجود وردية جارية في الجدول. غياب المهام وحده لا يثبت التوفر. «حمل مرتفع»: نقاطه المفتوحة أكثر من 1.5 ضعف متوسط الأفراد المعروضين. «مناوب»: ضمن المناوبة الحالية.</p>
             {completeness.status === 'ready' && teamChartRows.some(row => row.value > 0) && (
               <ReportBarChart
                 title={`المهام المفتوحة لدى الأفراد حسب ${GROUP_NAMES[groupBy]}${teamChartRows.length > 8 ? ' · أعلى 8' : ''}`}
@@ -849,9 +861,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                             </th>
                             <td className="p-3 whitespace-nowrap">
                               <span className="flex flex-wrap gap-1">
-                                {row.open === 0 && <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 font-bold text-2xs">متفرغ</span>}
+                                {row.open === 0 && <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 font-bold text-2xs">بلا أعمال مفتوحة</span>}
                                 {row.open > 0 && row.openPoints > heavy && <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold text-2xs" title="نقاطه المفتوحة أكثر من 1.5 ضعف متوسط الأفراد المعروضين">حمل مرتفع</span>}
-                                {row.onDuty && <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold text-2xs">مناوب</span>}
+                                {row.onDuty === true && <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold text-2xs">مناوب حتى {String(row.shiftEnd)}</span>}
                               </span>
                             </td>
                             <td className={TD}><Count value={row.overdue} tone="text-amber-700 font-bold" label="متأخرة" onOpen={() => drillPerson(row, 'late')} /></td>

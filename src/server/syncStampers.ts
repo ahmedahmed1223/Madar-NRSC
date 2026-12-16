@@ -257,9 +257,11 @@ export function stampRequest(before: any, after: any, auth: AuthContext, departm
   };
   next.reviewAccepted = after.status === 'DONE' ? after.reviewAccepted === true : false;
   next.reviewedAt = before.reviewedAt; next.reviewedById = before.reviewedById;
+  const priorRounds = next.history.reduce((max: number, record: { reviewRound?: number }) => Math.max(max, record.reviewRound || 0), before.status === 'DONE' ? 1 : 0);
   if (next.reviewAccepted && !before.reviewAccepted) {
     next.reviewedAt = now; next.reviewedById = auth.user.id;
-    next.history = [...next.history, { status: after.status, ...by, note: after.reviewNote?.trim() || 'قُبل التسليم' }];
+    next.history = [...next.history, { status: after.status, ...by, note: after.reviewNote?.trim() || 'قُبل التسليم',
+      reviewRound: Math.max(1, priorRounds), mediaId: before.resultMediaId }];
   }
   if (after.status !== 'DONE') { next.reviewedAt = undefined; next.reviewedById = undefined; }
   if (!supportTrack(after.type) && after.addressedToId !== before.addressedToId) {
@@ -278,7 +280,12 @@ export function stampRequest(before: any, after: any, auth: AuthContext, departm
     next.proposedById = undefined;
   }
   if (after.status !== before.status) {
-    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : before.status === 'DONE' ? after.reviewNote : undefined }];
+    const delivered = after.status === 'DONE';
+    const returned = before.status === 'DONE' && after.status === 'ACCEPTED';
+    const cue = returned && typeof after.reviewNote === 'string' && /^\[(\d{1,6})\]/.exec(after.reviewNote);
+    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : before.status === 'DONE' ? after.reviewNote : undefined,
+      ...((delivered || returned) && { reviewRound: delivered ? priorRounds + 1 : priorRounds, mediaId: delivered ? after.resultMediaId : before.resultMediaId }),
+      ...(cue && { atSeconds: Number(cue[1]) }) }];
     if (after.status === 'ACCEPTED' && before.status === 'OPEN') {
       next.assigneeId = auth.user.id;
       next.assigneeName = auth.user.fullName;
@@ -300,7 +307,8 @@ export function stampOnAir(before: any, after: any, auth: AuthContext, episode: 
   const now = new Date().toISOString();
   const startEntry = (segmentId: string) => {
     const segment = (episode?.rundown || []).find((s: any) => s.id === segmentId);
-    return { segmentId, title: segment?.title || '', startedAt: now, reading: presenterReading(segment, episode?.presenterName) };
+    return { segmentId, title: segment?.title || '', startedAt: now, operatorName: auth.user.fullName,
+      reading: presenterReading(segment, episode?.presenterName) };
   };
   const base = {
     id: after.id,

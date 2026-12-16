@@ -23,14 +23,32 @@ test('text-only bulletin airs and follows saved script with configurable screen 
     }
     await openNav(page, 'الإعدادات');
     await page.getByRole('button', { name: /عرض الهواء/ }).click();
+    const snapshot = async () => (await (await page.request.get('/api/v1/data')).json()).collections.settings[0].d;
+    const original = await snapshot();
+    const displayPreview = page.getByRole('region', { name: 'معاينة العرض' });
+    for (const width of ['1280', '1920']) {
+      await displayPreview.getByLabel('مقاس الشاشة').selectOption(width);
+      const reader = displayPreview.getByLabel('قراءة نص المذيع', { exact: true });
+      await expect(reader).toContainText('نعود بعد الفاصل');
+      expect(await reader.evaluate(el => {
+        const screen = el.closest('svg')!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const line = [...range.getClientRects()].at(-1)!;
+        return line.width > 0 && line.bottom <= screen.bottom && el.scrollHeight <= el.clientHeight;
+      })).toBe(true);
+    }
+    expect(await snapshot()).toEqual(original);
     if (await page.getByLabel('عرض الكنترول الافتراضي', { exact: true }).inputValue() === 'TEXT') {
       await page.getByLabel('عرض الكنترول الافتراضي', { exact: true }).selectOption('OPERATIONAL');
       await page.getByRole('button', { name: 'حفظ إعدادات العرض', exact: true }).click();
       await expect(page.getByRole('status').filter({ hasText: 'حُفظت إعدادات العرض' })).toBeVisible();
     }
     await page.getByLabel('عرض الكنترول الافتراضي', { exact: true }).selectOption('TEXT');
+    expect((await snapshot()).onAirDisplayMode).not.toBe('TEXT');
     await page.getByRole('button', { name: 'حفظ إعدادات العرض', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'حُفظت إعدادات العرض' })).toBeVisible();
+    expect((await snapshot()).studioDisplayMode).toBe(original.studioDisplayMode);
     await page.route('**/api/v1/cg', route => route.fulfill({ json: { canCapture: true,
       stations: [{ id: 'gaza', name: 'غزة', configured: true, identityMode: 'service', captureEnabled: true }],
     } }));

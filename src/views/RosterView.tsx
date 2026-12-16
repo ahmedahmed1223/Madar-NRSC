@@ -1,3 +1,4 @@
+import { shiftDates } from '../shared/settingsImpact';
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { confirmDialog } from '../services/dialogs';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -161,12 +162,13 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       <div className="flex flex-col gap-1">
         {list.map((e) => e.generatedFrom ? <div key={e.id} className="min-w-0 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-blue-950">
           <span className="block break-words font-semibold">{e.userName}</span>
+          <small className="block break-words">{shiftDates(e, zone)}</small>
           <span className="block break-words text-xs">{getShiftTimes(e).name} · <bdi dir="ltr" className="tabular-nums">{getShiftTimes(e).start} – {getShiftTimes(e).end}</bdi></span>
           <span className="text-2xs font-semibold">{['خطة متكررة', stationNameFor(e), getShiftTimes(e).end < getShiftTimes(e).start && 'حتى اليوم التالي'].filter(Boolean).join(' · ')}</span>
         </div> : (
           <span
             key={e.id}
-            className={`inline-flex items-center justify-between gap-1 px-2 py-1 rounded-lg border ${
+            className={`inline-flex flex-wrap items-center justify-between gap-1 px-2 py-1 rounded-lg border ${
               e.isLead ? 'bg-amber-50 border-amber-200 text-amber-900 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
             }`}
           >
@@ -181,6 +183,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
               {e.isLead && <Crown className="w-3 h-3 text-amber-500 shrink-0" />}
               <span className="truncate">{e.userName}</span>
             </button>
+            <small className="order-last break-words empty:hidden">{shiftDates(e, zone)}</small>
             {manageableEntry(e, false) && (
               <button
                 type="button"
@@ -261,7 +264,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
               const times = getShiftTimes(entry);
               return [entry.userName, entry.isLead && 'مسؤول الوردية', stationNameFor(entry),
                 entry.generatedFrom && (times.name + ' ' + times.start + ' – ' + times.end),
-                times.end < times.start && 'حتى اليوم التالي'].filter(Boolean).join(' · ');
+                times.end < times.start && 'حتى اليوم التالي', shiftDates(entry, zone)].filter(Boolean).join(' · ');
             }).join('\n') || '—')],
         })),
       }],
@@ -331,9 +334,11 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
               <button
                 type="button"
                 onClick={async () => {
-                  if (!(await confirmDialog('نسخ مناوبات القسم المحدد إلى الأسبوع التالي؟'))) return;
+                  const plan = apiService.previewRosterWeek(weekStart, departmentId);
+                  if (!(await confirmDialog(['نسخ مناوبات القسم المحدد إلى الأسبوع التالي؟', 'للنسخ ' + plan.copies.length,
+                    'مستثناة ' + plan.skipped.length, ...plan.skipped, ...plan.gaps].join('\n')))) return;
                   run(() => {
-                    const count = apiService.copyRosterWeek(weekStart, departmentId);
+                    const count = apiService.copyRosterWeek(weekStart, departmentId, plan);
                     setMessage({ ok: true, text: count ? 'أُضيفت المناوبات للنسخ والمزامنة.' : 'لا توجد مناوبات جديدة للنسخ' });
                   });
                 }}

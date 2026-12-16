@@ -19,6 +19,24 @@ beforeEach(async () => {
 });
 afterEach(() => server.close());
 
+it('keeps timed quality notes tied to the reviewed upload after replacement', async () => {
+  const writer = await signIn('journalist');
+  const editor = await signIn('editor');
+  const media = server.db.getRow('media', 'first')!;
+  server.db.writeRow('media', 'first', { ...media.d, durationSeconds: 60 }, media.p, null);
+  const { mediaReview } = await save(writer, { clipMediaId: 'first' });
+  const note = (seconds: number) => editor.post(`/api/v1/bulletins/${bulletinId}/stories/${storyId}/media-review`)
+    .set(header).send({ action: 'NOTE', reviewId: mediaReview.id, text: 'تفاوت الصوت', seconds });
+  await note(12).expect(200);
+  await note(43).expect(200);
+  await note(43).expect(200);
+  await note(61).expect(400);
+  const replacement = (await save(writer, { clipMediaId: 'alternative' })).mediaReview;
+  expect(replacement.state).toBe('REPLACEMENT');
+  expect(replacement.notes).toMatchObject([12, 43].map(seconds => ({ seconds, reviewId: mediaReview.id, uploadId: 'first' })));
+  await note(21).expect(409);
+});
+
 const row = () => server.db.getRow('bulletinStories', storyId)!;
 const signIn = (role: 'journalist' | 'editor') => loginAgent(server.app, `${role}@akhbar.tv`);
 type Agent = Awaited<ReturnType<typeof signIn>>;

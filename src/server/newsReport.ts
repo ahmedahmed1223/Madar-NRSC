@@ -10,7 +10,7 @@ const statusKeys: Record<string, keyof Omit<NewsReportCounts, 'total'>> = {
   PUBLISHED: 'published', APPROVED: 'approved', UNDER_REVIEW: 'review', DRAFT: 'drafts',
 };
 
-type NewsReportFilters = { since?: string; station: string; category: string };
+type NewsReportFilters = { since?: string; until?: string; station: string; category: string };
 
 function newsReportScope(db: NewsroomDatabase, auth: AuthContext, filters: NewsReportFilters) {
   const settings = db.getRow('settings', 'singleton')?.d;
@@ -25,7 +25,7 @@ function newsReportScope(db: NewsroomDatabase, auth: AuthContext, filters: NewsR
 
 export function listNewsReportRecords(db: NewsroomDatabase, auth: AuthContext, filters: NewsReportFilters, status: string, page: number) {
   const { includes } = newsReportScope(db, auth, filters);
-  const stations = [...new Set(db.newsReportGroups(filters.since).map(row => row.stationId).filter(includes))];
+  const stations = [...new Set(db.newsReportGroups(filters.since, filters.until).map(row => row.stationId).filter(includes))];
   const rows = db.newsReportRecords({ ...filters, stations, status, offset: (page - 1) * 30, limit: 31 });
   return { rows: rows.slice(0, 30), hasMore: rows.length > 30 };
 }
@@ -38,7 +38,7 @@ export function summarizeNewsReport(db: NewsroomDatabase, auth: AuthContext, fil
   let categoryTotal = 0;
   let approvalCount = 0;
   let approvalMs = 0;
-  for (const row of db.newsReportGroups(filters.since)) {
+  for (const row of db.newsReportGroups(filters.since, filters.until)) {
     if (!includes(row.stationId)) continue;
     categoryTotal += row.total;
     if (row.categoryId) byCategory[row.categoryId] = (byCategory[row.categoryId] ?? 0) + row.total;

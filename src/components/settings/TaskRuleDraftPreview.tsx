@@ -12,6 +12,7 @@ import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
 import { TaskAutomationPublicationPanel } from './TaskAutomationPublicationPanel';
 import { stationsOf } from '../../shared/stations';
 import { TaskAutomationRuleDisplay, taskAutomationEventLabel } from './TaskAutomationRuleDisplay';
+import { taskRuleOverlaps, type RulePreview } from '../../shared/taskRuleOverlaps';
 
 type Rule = z.infer<typeof taskAutomationDraftRuleSchema>;
 type DraftSummary = { draftId: string; event: Rule['event']; revision: number; updatedAt: string };
@@ -71,6 +72,8 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
   const [revision, setRevision] = useState(0);
   const [taskId, setTaskId] = useState('');
   const [preview, setPreview] = useState<TaskAutomationPreview>();
+  const [overlaps, setOverlaps] = useState<string[]>([]);
+  useEffect(() => setOverlaps([]), [taskId, items, listReload]);
   const [progress, setProgress] = useState<RehearsalProgress>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -226,6 +229,37 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
     }
   }
 
+  const compareDrafts = async () => {
+    if (!scope || !items?.length || !taskAvailable || previewController.current || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+    const control = new AbortController();
+    previewController.current = control;
+    setPending(true); setOverlaps([]); setError('');
+    const results: RulePreview[] = [];
+    try {
+      for (const draft of items) {
+        const reply = await apiFetch<{ mode: string; executionEnabled: boolean; scope: unknown; draftId: string; revision: number; taskId: string; taskVersion: number; result: TaskAutomationPreview }>(
+          endpoint + '/' + encodeURIComponent(draft.draftId) + '/preview',
+          { method: 'POST', json: { taskId, revision: draft.revision }, signal: control.signal, headers: ruleDraftHeaders(scope) });
+        if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+        requireRuleDraftScope(reply.scope, scope, scope);
+        if (reply.mode !== 'preview' || reply.executionEnabled !== false || reply.taskId !== taskId || reply.revision !== draft.revision || reply.draftId !== draft.draftId)
+          throw new Error('تغيّرت بيانات المعاينة. أعد المحاكاة.');
+        results.push({ ...draft, result: reply.result, taskVersion: reply.taskVersion });
+      }
+      const duplicates = taskRuleOverlaps(results).map(row => {
+        const reason = row.kind === 'assignee_reminder' ? 'تذكير المكلّف نفسه' : row.kind === 'department_escalation'
+          ? 'تصعيد للقسم نفسه' : 'طلب موافقة للمهمة نفسها';
+        return 'المسودة ' + row.number + ' (' + row.draftId.slice(0, 8) + ') · ' + taskAutomationEventLabel(row.event) +
+          ' · ' + (row.branch === 'otherwise' ? 'الفرع البديل' : 'الفرع الأساسي') + ' · ' + reason + ' مع المسودات ' + row.others.join('، ');
+      });
+      setOverlaps(duplicates.length ? duplicates : ['لا توجد آثار متكررة للمهمة في المسودات المفحوصة.']);
+    } catch (failure) { if (!control.signal.aborted) handleError(failure); }
+    finally {
+      if (previewController.current === control) previewController.current = null;
+      if (!control.signal.aborted) setPending(false);
+    }
+  };
+
   const simulate = async (decision?: RehearsalDecision) => {
     if (decision && (!progress || !preview || locked || reviewing)) return;
     if (!scope || !selected || !taskAvailable || previewController.current || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
@@ -350,6 +384,11 @@ function PrivateDrafts({ dbId, userId, stationId, departmentId, canManageAutomat
         completed={taskAvailable && preview?.status === 'matched' && preview.branch && progress?.status === 'completed'
           ? { taskId, branch: preview.branch, cursor: progress.cursor } : undefined}
         disabled={locked} onReviewChange={setReviewing} />}
+      {!editing && taskAvailable && (items?.length || 0) > 1 && <button type="button" className={secondary} disabled={locked || pending}
+        onClick={() => void compareDrafts()}>فحص تداخل آثار المسودات على المهمة ({items?.length})</button>}
+      {!editing && taskAvailable && !!overlaps.length && <ul className="break-words text-sm" aria-label="نتائج مقارنة القواعد">
+        {overlaps.map(text => <li key={text}>{text}</li>)}
+      </ul>}
       {preview && !editing && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
         <p className="font-bold">نتيجة معاينة الإصدار {revision}</p>
         {preview.status === 'blocked' ? <p>لم تنطبق القاعدة: {blockedText[preview.reason]}

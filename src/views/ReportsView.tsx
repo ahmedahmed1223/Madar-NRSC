@@ -153,16 +153,18 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
   }, [selectedPeriod, today]);
   const periodLabel = { today: 'اليوم', week: 'آخر 7 أيام', month: 'آخر 30 يوماً', all: 'كل الفترات' }[selectedPeriod];
 
+  const periodEnd = periodStart ? Date.parse(fromLocalInputValue(`${addDaysIso(today, 1)}T00:00`)) : null;
   const inPeriod = (value?: string) => {
     if (!periodStart) return true;
     if (!value) return false;
     const t = Date.parse(value.length === 10 ? fromLocalInputValue(`${value}T00:00`) : value);
-    return Number.isFinite(t) && t >= periodStart.getTime();
+    return Number.isFinite(t) && t >= periodStart.getTime() && periodEnd !== null && t < periodEnd;
   };
 
   const since = periodStart?.toISOString();
   const params = new URLSearchParams({ category: selectedCategory, station: selectedStation });
   if (since) params.set('since', since);
+  if (periodEnd !== null) params.set('until', new Date(periodEnd).toISOString());
   const reportUrl = `/api/v1/reports/news?${params}`;
   const [records, setRecords] = useState<{ status: 'ALL' | 'PUBLISHED'; page: number } | null>(null);
   const focusReportRecords = useRef(false);
@@ -207,7 +209,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
   const avgApprovalMinutes = report?.avgApprovalMinutes ?? null;
 
   // Per station: the stories its writers worked on in the period, and the production cards it finished.
-  const periodRange = useMemo(() => ({ from: periodStart ? periodStart.getTime() : 0, to: Date.now() + 1 }), [periodStart]);
+  const periodRange = useMemo(() => ({ from: periodStart ? periodStart.getTime() : 0, to: periodEnd ?? Date.now() + 1 }), [periodStart, periodEnd]);
   const production = useMemo(() => productionSummary(apiService.getCards(), stepTypesOf(settings), periodRange), [periodRange, settings, reportRevision]);
   const stationBreakdown = stations
     .filter((st) => inStation(st.id))
@@ -229,7 +231,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
 
   const periodEpisodes = useMemo(
     () => episodes.filter((e) => inPeriod(e.broadcastDate)),
-    [episodes, periodStart]
+    [episodes, periodStart, periodEnd]
   );
 
   // Share of episodes whose rundown adds up to within a minute of the planned duration.
@@ -263,6 +265,10 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
       ['المؤسسة', settings?.organizationName || ''],
       ['أُعدّ في', preparedAt],
       ['الفترة', periodLabel],
+      ['نطاق الأخبار', 'آخر تحديث أو تاريخ الإنشاء عند غياب التحديث'],
+      ['نطاق الحلقات', 'تاريخ البث ضمن الفترة'],
+      ['نطاق التكليفات', 'الإنجاز خلال الفترة'],
+      ...(since && periodEnd ? [['البداية المشمولة UTC', since], ['النهاية غير المشمولة UTC', new Date(periodEnd).toISOString()]] : []),
       ['تصنيف الأخبار', categoryLabel],
       ['المحطة', stationLabel],
       ['إجمالي الأخبار المرشحة', newsTotal],

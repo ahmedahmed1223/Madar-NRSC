@@ -59,6 +59,29 @@ export const AuditLogsView: React.FC = () => {
   const [userId, setUserId] = useState('ALL');
   const [entity, setEntity] = useState('ALL');
   const [direction, setDirection] = useState<'asc' | 'desc'>('desc');
+  const [recordId, setRecordId] = useState('');
+  const accountId = apiService.getCurrentUser().id;
+  const filterKey = JSON.stringify(['audit-filter-v1', dataStore.workspaceDatabase(accountId), accountId]);
+  const [savedFilter, setSavedFilter] = useState(() => {
+    try { return sessionStorage.getItem(filterKey) || ''; } catch { return ''; }
+  });
+  const saveFilter = () => {
+    try {
+      const raw = JSON.stringify({ recordId, fromDay, toDay, entity, selectedAction, category, direction, userId, searchQuery });
+      sessionStorage.setItem(filterKey, raw);
+      setSavedFilter(raw);
+    } catch { setSavedFilter(''); }
+  };
+  const restoreFilter = () => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(filterKey) || 'null');
+      if (!saved || !Object.values(saved).every(v => typeof v === 'string')) return;
+      setRecordId(saved.recordId || ''); setFromDay(saved.fromDay || ''); setToDay(saved.toDay || '');
+      setEntity(saved.entity || 'ALL'); setSelectedAction(saved.selectedAction || 'ALL');
+      setCategory(saved.category || 'ALL'); setDirection(saved.direction === 'asc' ? 'asc' : 'desc');
+      setUserId(saved.userId || 'ALL'); setSearchQuery(saved.searchQuery || '');
+    } catch { setSavedFilter(''); }
+  };
 
   // The activity log (who did what in the newsroom) is read here and follows live changes.
   const [activity, setActivity] = useState<ActivityLog[]>(() => apiService.getActivityLogs());
@@ -79,6 +102,7 @@ export const AuditLogsView: React.FC = () => {
     () =>
       filterLogRows(categoryLogs, filter, timeOf, (l) => l.userId, direction).filter((log) => {
         if (entity !== 'ALL' && entityOf(log) !== entity) return false;
+        if (recordId.trim() && log.targetId !== recordId.trim()) return false;
         if (selectedAction !== 'ALL' && actionOf(log) !== selectedAction) return false;
         if (searchQuery.trim()) {
           return matchesQuery(searchQuery, log.userName, readableAuditDetails(log.details), entityOf(log), ENTITY_LABELS[entityOf(log)], actionOf(log), ACTION_LABELS[actionOf(log)], AUDIT_CATEGORIES[categoryOf(log)]);
@@ -86,7 +110,7 @@ export const AuditLogsView: React.FC = () => {
         return true;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [categoryLogs, fromDay, toDay, userId, selectedAction, searchQuery, entity, direction]
+    [categoryLogs, fromDay, toDay, userId, selectedAction, searchQuery, entity, direction, recordId]
   );
   const filteredActivity = useMemo(
     () =>
@@ -97,7 +121,7 @@ export const AuditLogsView: React.FC = () => {
     [activity, fromDay, toDay, userId, searchQuery, entity, direction]
   );
   const resetKey = `${tab}|${fromDay}|${toDay}|${userId}|${category}|${selectedAction}|${searchQuery}|${entity}|${direction}`;
-  const auditPage = useIncremental(filteredLogs, 100, resetKey);
+  const auditPage = useIncremental(filteredLogs, 100, JSON.stringify([resetKey, recordId]));
   const activityPage = useIncremental(filteredActivity, 100, resetKey);
 
   const userOptions = useMemo(() => {
@@ -145,9 +169,10 @@ export const AuditLogsView: React.FC = () => {
     }
   };
 
-  const hasActiveFilters = searchQuery.trim() !== '' || selectedAction !== 'ALL' || (tab === 'AUDIT' && category !== 'ALL') || !!fromDay || !!toDay || userId !== 'ALL' || entity !== 'ALL' || direction === 'asc';
+  const hasActiveFilters = searchQuery.trim() !== '' || selectedAction !== 'ALL' || (tab === 'AUDIT' && (category !== 'ALL' || !!recordId)) || !!fromDay || !!toDay || userId !== 'ALL' || entity !== 'ALL' || direction === 'asc';
 
   const handleResetFilters = () => {
+    setRecordId('');
     setSearchQuery('');
     setSelectedAction('ALL');
     setCategory('ALL');
@@ -299,6 +324,14 @@ export const AuditLogsView: React.FC = () => {
       {/* Filter Bar */}
       <div className={isClassic ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-3' : 'bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3'}>
         <div className="flex flex-col sm:flex-row sm:items-end flex-wrap gap-3">
+          {tab === 'AUDIT' && <div className="flex flex-wrap items-end gap-2 text-xs">
+            <label className="grid gap-1">معرّف العنصر
+              <input dir="ltr" type="search" value={recordId} onChange={event => setRecordId(event.target.value)}
+                className="min-h-11 w-44 rounded-lg border border-slate-300 px-2" />
+            </label>
+            <button type="button" className="min-h-11 text-blue-700" onClick={saveFilter}>حفظ المرشحات للجلسة</button>
+            {savedFilter && <button type="button" className="min-h-11 text-blue-700" onClick={restoreFilter}>استرجاع المرشحات</button>}
+          </div>}
           <div className="relative w-full sm:flex-1 sm:min-w-64">
             <label htmlFor="audit-search-input" className="sr-only">بحث في سجل التدقيق</label>
             <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -486,6 +519,11 @@ export const AuditLogsView: React.FC = () => {
                       <span className={isClassic ? 'bg-slate-100 px-2 py-0.5 rounded text-2xs' : 'bg-slate-100 px-2 py-0.5 rounded-md text-2xs whitespace-nowrap'}>
                         {entityName(entityOf(log))}
                       </span>
+                      {log.targetId && <button type="button" dir="ltr" title="تتبّع هذا العنصر من الأقدم"
+                        className="block max-w-40 truncate py-2 text-xs text-blue-700 underline"
+                        onClick={() => { handleResetFilters(); setEntity(entityOf(log)); setRecordId(log.targetId!); setDirection('asc'); }}>
+                        {log.targetId}
+                      </button>}
                     </td>
                     <td className="py-3 px-4 text-slate-700 leading-relaxed max-w-md">
                       {log.severity === 'SECURITY' && (

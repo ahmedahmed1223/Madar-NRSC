@@ -1,3 +1,4 @@
+import { relatedIdea } from '../../shared/editorialIdeaBank';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Clock3, Edit2, Plus, RefreshCw, Search, UserRound, Users, X } from 'lucide-react';
 import { Badge } from '../common/Badge';
@@ -115,6 +116,12 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
     refresh();
     return () => { running.current?.abort(); running.current = undefined; };
   }, [refresh]);
+  useEffect(() => {
+    const due = (list?.ideas || []).flatMap(i => i.status === 'deferred' && i.decision ? [Date.parse(i.decision.at) + 86400000] : []);
+    if (!due.length || busy) return;
+    const timer = setTimeout(refresh, Math.max(1000, Math.min(...due) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [list, busy, refresh]);
 
   useEffect(() => {
     if (!seed || !list?.canCreate || consumedSeed.current === seed) return;
@@ -242,6 +249,7 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
             <article className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant={badge[idea.status]} size="sm">{labels[idea.status]}</Badge>
+                {idea.status === 'deferred' && idea.decision && <small>تعود عند تغيّر المصدر أو {new Date(Date.parse(idea.decision.at) + 86400000).toLocaleString('ar')}</small>}
                 <span className="inline-flex items-center gap-1 text-xs text-slate-600">
                   {idea.visibility === 'team' ? <Users size={14} aria-hidden="true" /> : <UserRound size={14} aria-hidden="true" />}
                   {idea.visibility === 'team' ? 'مشتركة مع الفريق' : 'خاصة'}
@@ -293,6 +301,8 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
               : <textarea required maxLength={limits[key]} rows={3} className={field} value={form.draft[key]}
                 onChange={event => setForm({ ...form, draft: { ...form.draft, [key]: event.target.value } })} />}
           </label>)}
+          {list?.ideas.filter(i => i.id !== form.existing?.id && relatedIdea(i.title, form.draft.title)).map(i =>
+            <p key={i.id} className="bg-amber-50 p-2 text-sm">فكرة مشابهة · {i.title} — {i.angle}</p>)}
           {form.source && <p className="text-xs text-slate-600">يرتبط الاقتراح بنسخة من المادة الواردة التي راجعتها.</p>}
           {form.existing?.source && form.existing.source.reviewedVersion !== form.existing.source.version && <div className="space-y-1 rounded-lg border border-amber-200 p-2 text-sm text-slate-700">
             <p>تغيّرت مادة المصدر. راجعها قبل ربط نسختها الحالية بالفكرة.</p>

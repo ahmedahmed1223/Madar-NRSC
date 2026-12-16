@@ -20,6 +20,7 @@ interface Props {
 export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run }: Props) {
   const [assigning, setAssigning] = useState(false);
   const [editorId, setEditorId] = useState('');
+  const [reason, setReason] = useState('');
   const mayAssign = canAssignDesk(can, item);
   const mayReceive = canReceiveDesk(can, actorId, item);
   const receipt = item.deskReceipt;
@@ -36,6 +37,7 @@ export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run 
     <div className="min-w-0 flex-1 basis-56 break-words" role="status">
       <strong>الديسك</strong>
       {assignment && <span> · المحرر المكلّف {assignment.userName}</span>}
+      {assignment?.reason && <span> · سبب النقل {assignment.reason}</span>}
       {pending ? <span className="text-amber-800"> · بانتظار تأكيد الخادم</span> : <>
         {receipt ? <span> · أكّد الاستلام {receipt.userName} في {new Date(receipt.at).toLocaleString(appLocale(), zoneOptions())}</span>
           : item.breakingRequest && <span> · {fieldDeskMessage(item.id)}</span>}
@@ -52,11 +54,12 @@ export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run 
     </button>}
     {mayAssign && assigning && <div className="flex basis-full flex-wrap items-end gap-2">
       {candidates.length ? <>
+        {assignment && <label>سبب النقل<input maxLength={300} className="block min-h-11 border rounded-lg" value={reason} onChange={e => setReason(e.target.value)} /></label>}
         <div className="min-w-0 flex-1 basis-60"><SearchableSelect label="المحرر المكلّف" aria-label="المحرر المكلّف" value={editorId} onChange={setEditorId}
           disabled={busy || pending} className="w-full rounded-lg border border-slate-300 bg-white px-2"
           options={[{ value: '', label: 'اختر المحرر', fixed: true }, ...candidates.map(user => ({ value: user.id, label: user.fullName }))]} /></div>
-        <button type="button" className={button} disabled={blocked || !candidates.some(user => user.id === editorId)}
-          onClick={async () => { if (await run(() => assignDeskEditor(item.id, editorId), 'حُفظ إسناد الخبر للمحرر')) setAssigning(false); }}>
+        <button type="button" className={button} disabled={blocked || !!assignment && !reason.trim() || !candidates.some(user => user.id === editorId)}
+          onClick={async () => { if (await run(() => assignDeskEditor(item.id, editorId, reason), 'حُفظ إسناد الخبر للمحرر')) { setAssigning(false); setReason(''); } }}>
           تأكيد الإسناد
         </button>
       </> : <span>لا يوجد محرر آخر مؤهل لهذا الخبر ضمن نطاقك.</span>}

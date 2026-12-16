@@ -43,6 +43,19 @@ beforeAll(async () => {
   foreign = await loginAgent(server.app, 'journalist@akhbar.tv');
 });
 afterAll(() => server.close());
+it('M043 checks 25 linked articles in three requests and identifies the final responsible editor', async () => {
+  const ids = Array.from({ length: 25 }, (_, i) => 'batch-' + i);
+  ids.forEach((id, i) => server.db.writeRow('news', id, { id, storyId: origin, stationId: 'gaza', status: 'DRAFT', title: id,
+    wireId: i === 24 ? undefined : originalSource, deskAssignment: { userName: 'مسؤول ' + i } }, i, null));
+  const { combineCoverageReviews, COVERAGE_REVIEW_ARTICLE_LIMIT: size } = await import('../../src/shared/coverageResearch');
+  const pages = [];
+  for (let i = 0; i < ids.length; i += size) pages.push((await review(local, origin, ids.slice(i, i + size)).expect(200)).body.data);
+  expect(pages).toHaveLength(3);
+  const result = combineCoverageReviews(pages);
+  expect(result.articles.map(item => item.id)).toEqual(ids);
+  expect(result.gaps.find(g => g.kind === 'missing-source-record')?.articleIds).toEqual(['batch-24']);
+  expect(result.articles.at(-1)?.responsible).toBe('مسؤول 24');
+});
 
 it('returns authorized existing sources and question-based gaps without adding facts or changing records', async () => {
   const before = server.db.currentRev();

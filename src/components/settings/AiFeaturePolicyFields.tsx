@@ -15,7 +15,25 @@ const workModes: Record<Mode, string> = {
 };
 const field = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
 
-export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChange }: {
+export function routeExplanation(settings: AiServicePreferences, route: AiServiceTextRoute | null | undefined, now: number) {
+  if (!settings.generationEnabled) return 'التوليد متوقف للمؤسسة';
+  if (route === null) return 'الوظيفة متوقفة';
+  const provider = route?.provider ?? settings.defaultProvider;
+  if (!provider) return 'لم يُحدّد مزوّد افتراضي';
+  const model = route?.model ?? settings.models[provider];
+  const label = providerNames[provider] + ' / ' + model + ' · ';
+  if (!settings.providerEnabled[provider]) return label + 'المزوّد متوقف';
+  if (!model.trim()) return label + 'اختر نموذجًا';
+  const tariff = settings.textTariffs?.find(t => t.provider === provider && t.modelId === model &&
+    Date.parse(t.pricedAt) <= now && now < Date.parse(t.validUntil));
+  if (settings.requireKnownAttemptCost || settings.monetaryBudgets.USD?.daily || settings.monetaryBudgets.USD?.monthly) {
+    if (!tariff?.maxChargePerAttempt) return label + 'يلزم التحقق من التعرفة وسقف المحاولة';
+  }
+  return label + (tariff ? 'تعرفة سارية' : 'بلا تعرفة نصية سارية');
+}
+
+export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChange, preview }: {
+  preview?: AiServicePreferences;
   routes: Routes; models: AiServicePreferences['models']; enabledProviders: AiServicePreferences['providerEnabled'];
   onChange: (routes: Routes) => void;
 }) {
@@ -29,6 +47,18 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
 
   return <section className="space-y-2 border-t border-slate-200 pt-4" aria-label="المزوّد والنموذج لكل ميزة">
     <h3 className="text-sm font-bold text-slate-900">المزوّد والنموذج لكل ميزة</h3>
+    {preview && <details className="rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-bold">معاينة المسارات والحصص قبل الحفظ</summary>
+      <p>تقدير من الإعدادات الحالية دون إرسال طلب. يتحقق الخادم من صلاحية الموظف والاتصال والرصيد عند الاستخدام.</p>
+      <p>الحصة اليومية العامة · {preview.dailyRequests}</p>
+      {Object.entries(preview.roleLimits).map(([role, limit]) => <p key={role}><bdi>{role}</bdi> · {limit} طلب يوميًا</p>)}
+      {(Object.keys(workspaces) as Workspace[]).map(workspace => <div key={workspace} className="mt-2">
+        <strong>معاينة مسارات {workspaces[workspace]}</strong>
+        {aiServiceFeatureModes[workspace].map(mode => <p className="break-words border-t py-1" key={mode}>
+          {workModes[mode]} · <bdi>{routeExplanation(preview, (routes[workspace] as AiServiceFeatureStatus | undefined)?.[mode], Date.now())}</bdi>
+        </p>)}
+      </div>)}
+    </details>}
     <p className="text-xs leading-relaxed text-slate-700">يمكن استخدام الإعداد العام، تثبيت مزوّد ونموذج محددين، أو إيقاف الميزة.</p>
     {(Object.keys(workspaces) as Workspace[]).map(workspace => (
       <details key={workspace} className="border-b border-slate-200">

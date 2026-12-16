@@ -103,6 +103,24 @@ it.runIf(process.env.MADAR_E5_FIXTURE && process.env.MADAR_E5_PG_PORT)('runs pin
   expect(completed.every(scores => scores.length === 2 && scores[1] > scores[0])).toBe(true);
 }, 40_000);
 
+it('retrieves a synonym beyond the first 2000 rows locally and rechecks station access', async () => {
+  server.db.transaction(() => {
+    for (let i = 0; i < 2000; i++) server.db.writeRow('news', 'buffer-' + i,
+      { id: 'buffer-' + i, title: 'قيد التحرير', status: 'DRAFT', stationId: 'a' }, -2, null);
+    for (const area of ['a', 'b']) server.db.writeRow('news', 'later-' + area,
+      { id: 'later-' + area, title: 'المركبات ' + area, summary: 'حركة المرور', status: 'PUBLISHED', stationId: area }, -1, null);
+  });
+  const score = vi.fn(async (_: string, passages: string[]) => passages.map(p => p.includes('المركبات') ? 0.96 : 0.1));
+  const app = createApp(server.db, server.config, { evidenceLocalScorer: score }).app;
+  const agent = await loginAgent(app, 'editor@akhbar.tv');
+  const read = async () => (await agent.get('/api/v1/studio/evidence')
+    .query({ workspace: 'newsroom', q: 'السيارات', ranking: 'semantic', limit: 10 }).expect(200)).body.data;
+  expect((await read()).items[0]?.id).toBe('later-a');
+  expect(JSON.stringify(score.mock.calls)).not.toContain('المركبات b');
+  station('b');
+  expect((await read()).items[0]?.id).toBe('later-b');
+});
+
 it('offers local reranking only on pilot servers, distinguishes fallback and never scores on first search', async () => {
   const score = vi.fn().mockResolvedValueOnce([0.1, 0.9]).mockRejectedValueOnce(new Error('offline'));
   const app = createApp(server.db, server.config, { evidenceLocalScorer: score }).app;

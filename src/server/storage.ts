@@ -57,7 +57,7 @@ export function cloudUploadDayFolder(db: NewsroomDatabase, root: string, station
   return last === segment.toLowerCase() || (last && last === station?.name.toLowerCase()) ? datePath : segment + '/' + datePath;
 }
 
-export const BRIDGE_VERSION = '1.1.0';
+export const BRIDGE_VERSION = '1.2.0';
 const BRIDGE_ONLINE_MS = 90_000;
 const EXT_TO_MIME = Object.fromEntries(Object.entries(ALLOWED_UPLOAD_TYPES).map(([mime, ext]) => [ext, mime]));
 /** Extensions not in the upload list that are still useful to bring in from a share/cloud. */
@@ -178,6 +178,57 @@ function driveClient(db: NewsroomDatabase, legacy = false): DriveClient | null {
   return clients[cache].client;
 }
 
+// Read a bounded sample in memory. Never return content, provider paths or credentials in the rehearsal report.
+export async function checkBackupRead(bytes: number, read: (range: string) => Promise<globalThis.Response>) {
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) return 'unverified' as const;
+  const size = Math.min(bytes, 65536);
+  const response = await read('bytes=0-' + (size - 1));
+  const stream = response.body?.getReader();
+  if (!stream) return 'unverified' as const;
+  try {
+    if (response.status === 206) {
+      if (response.headers.get('content-range') !== `bytes 0-${size - 1}/${bytes}`) return 'mismatch' as const;
+    } else if (response.status !== 200 || size !== bytes) return 'unverified' as const;
+    let total = 0;
+    while (total <= size) {
+      const chunk = await stream.read();
+      if (chunk.done) break;
+      total += chunk.value.byteLength;
+    }
+    return total === size ? 'available' as const : 'mismatch' as const;
+  } finally {
+    await stream.cancel().catch(() => {});
+  }
+}
+
+/** Only inspect managed copies. Snapshot paths never select a provider or URL. */
+export async function checkBackupCloudCopy(db: NewsroomDatabase, copy: {
+  uploadId: string; target: 'dropbox' | 'gdrive'; path: string; bytes: number;
+}, signal: AbortSignal): Promise<'available' | 'missing' | 'mismatch' | 'unverified'> {
+  if (!db.copiesOf(copy.uploadId).some(item => item.target === copy.target && item.state === 'DONE' && item.remotePath === copy.path)) {
+    return 'unverified';
+  }
+  try {
+    if (copy.target === 'dropbox') {
+      const client = dropboxClient(db);
+      if (!client) return 'unverified';
+      const entry = await client.metadata(copy.path, signal);
+      if (entry.isFolder || entry.path.toLowerCase() !== copy.path.toLowerCase() || entry.size !== copy.bytes) return 'mismatch';
+      return await checkBackupRead(copy.bytes, range => client.download(copy.path, range, signal));
+    }
+    const client = driveClient(db);
+    if (!client) return 'unverified';
+    const entry = await client.get(copy.path, signal);
+    if (entry.trashed) return 'missing';
+    if (entry.isFolder || entry.id !== copy.path || entry.size !== copy.bytes) return 'mismatch';
+    return await checkBackupRead(copy.bytes, range => client.download(copy.path, range, signal));
+  } catch (error) {
+    if (error instanceof DropboxError && [404, 409].includes(error.status) && /^path\/not_found(\/|$)/.test(error.summary ?? '')) return 'missing';
+    // A Drive 404 can also mean the account has no access to the file.
+    return 'unverified';
+  }
+}
+
 /** Keep existing OAuth-backed media playable during a service-account cutover. */
 async function downloadDriveCopy(db: NewsroomDatabase, id: string, range?: string) {
   const client = driveClient(db);
@@ -214,7 +265,7 @@ export function shareMode(db: NewsroomDatabase): 'direct' | 'bridge' | 'none' {
   return 'none';
 }
 
-function bridgeHeartbeat(db: NewsroomDatabase): { at: string; version?: string } | null {
+function bridgeHeartbeat(db: NewsroomDatabase): { at: string; version?: string; writeProbe?: { ok: boolean; at: string } } | null {
   return readMetaJson(db, 'storage.bridge.heartbeat');
 }
 
@@ -601,7 +652,12 @@ export function storageStatus(db: NewsroomDatabase, req: Request, includeSensiti
   const gd = driveCredentials(db);
   const hb = bridgeHeartbeat(db);
   const q = db.copyQueueSummary();
+  const delivery = includeSensitive ? readMetaJson<NonNullable<StorageStatus['lastBackupDelivery']>>(db, 'backup_last_delivery') : null;
   return {
+    lastCopies: includeSensitive ? db.lastStorageCopies() : undefined,
+    lastBackupDelivery: delivery && delivery.target && delivery.target === s.primaryBackups &&
+      (delivery.status === 'ok' || delivery.status === 'failed') && typeof delivery.at === 'string' && Number.isFinite(Date.parse(delivery.at))
+      ? { target: delivery.target, status: delivery.status, at: new Date(delivery.at).toISOString(), external: delivery.external === true } : undefined,
     primaryMedia: s.primaryMedia,
     primaryBackups: s.primaryBackups,
     dropbox: {
@@ -625,6 +681,8 @@ export function storageStatus(db: NewsroomDatabase, req: Request, includeSensiti
       bridgeOnline: bridgeOnline(db),
       bridgeLastSeen: includeSensitive ? hb?.at : undefined,
       bridgeVersion: includeSensitive ? hb?.version : undefined,
+      writeProbe: includeSensitive ? hb?.writeProbe : undefined,
+      lastReceipt: includeSensitive ? readMetaJson<{ uploadId: string; at: string }>(db, 'storage.bridge.receipt') ?? undefined : undefined,
       hasBridgeToken: includeSensitive ? !!db.getMeta('storage.bridge.tokenHash') : false,
       displayPath: includeSensitive ? s.share.displayPath : undefined,
       indexedFiles: includeSensitive ? db.shareIndexCount() : 0,
@@ -1066,6 +1124,8 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   app.post('/api/v1/storage/bridge/token', admin, (req, res) => {
     const token = `mdb_${crypto.randomBytes(32).toString('base64url')}`;
     db.setMeta('storage.bridge.tokenHash', hashToken(token));
+    db.setMeta('storage.bridge.heartbeat', '');
+    db.setMeta('storage.bridge.receipt', '');
     audit(req.auth!.user, 'BRIDGE_TOKEN_CREATED', 'SETTINGS', 'bridge', 'SECURITY', 'إصدار رمز جديد لجسر مدار (الرمز السابق لم يعد صالحاً)', req.ip);
     res.json({ success: true, data: { token } });
   });
@@ -1080,6 +1140,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
 
   app.post('/api/v1/storage/bridge/revoke', admin, (req, res) => {
     db.setMeta('storage.bridge.tokenHash', '');
+    db.setMeta('storage.bridge.receipt', '');
     db.setMeta('storage.bridge.heartbeat', '');
     audit(req.auth!.user, 'BRIDGE_TOKEN_REVOKED', 'SETTINGS', 'bridge', 'SECURITY', 'إلغاء رمز جسر مدار', req.ip);
     res.json({ success: true });
@@ -1097,7 +1158,12 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   };
 
   app.post('/api/v1/bridge/heartbeat', bridgeOnly, (req, res) => {
-    db.setMeta('storage.bridge.heartbeat', JSON.stringify({ at: new Date().toISOString(), version: str(req.body?.version, 20) }));
+    const at = new Date().toISOString();
+    const version = str(req.body?.version, 20);
+    const previous = bridgeHeartbeat(db);
+    const writeProbe = typeof req.body?.writeOk === 'boolean' ? { ok: req.body.writeOk, at }
+      : previous?.version === version ? previous?.writeProbe : undefined;
+    db.setMeta('storage.bridge.heartbeat', JSON.stringify({ at, version, writeProbe }));
     const s = settingsOf(db).share;
     res.json({ success: true, data: { enabled: s.enabled, serverVersion: BRIDGE_VERSION } });
   });
@@ -1123,8 +1189,13 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   app.post('/api/v1/bridge/copies/:id', bridgeOnly, (req: Request<Record<string, string>>, res) => {
     const id = req.params.id;
     const p = str(req.body?.path, 1000).replace(/\\/g, '/');
+    const copy = db.copiesOf(id).find(item => item.target === 'share');
+    if (!copy || copy.state === 'DONE') return res.json({ success: true });
     if (req.body?.ok === true && p && !p.split('/').includes('..')) {
-      db.finishCopy(id, 'share', p);
+      db.transaction(() => {
+        db.finishCopy(id, 'share', p);
+        db.setMeta('storage.bridge.receipt', JSON.stringify({ uploadId: id, at: new Date().toISOString() }));
+      });
       maybeEvict(db, config, id);
     } else {
       db.failCopy(id, 'share', str(req.body?.error, 300) || 'تعذر الحفظ في المجلد المشترك');

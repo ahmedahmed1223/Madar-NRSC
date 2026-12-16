@@ -72,8 +72,7 @@ import { NewsEditorEvidence } from '../components/editor/NewsEditorEvidence';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { FieldTool } from '../components/editor/FieldTool';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
-import { wordDiff, type DiffRun } from '../shared/textDiff';
-import { plainText } from '../shared/bulletins';
+import { draftDifferences, selectedDraftFields, type DraftDifference } from '../shared/newsDraftRecovery';
 import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
 import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
@@ -176,7 +175,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [summary, setSummary] = useState('');
   const [content, setContent] = useState('');
   const [digitalDraft, setDigitalDraft] = useState(() => digitalCopyOf(newsItem?.digitalPackage));
-  const categoryOptions = useMemo(() => categoryTree(categories), [categories]);
+  const categoryOptions = useMemo(() => categoryTree(categories).filter(({ category }) => !category.mergedIntoId || category.id === newsItem?.categoryId), [categories, newsItem?.categoryId]);
   const [categoryId, setCategoryId] = useState('');
   const [editorialFlagId, setEditorialFlagId] = useState('');
   const [sourceId, setSourceId] = useState('');
@@ -214,7 +213,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [workspaceAiInsertion, setWorkspaceAiInsertion] = useState<{ key: number; text: string; original: WorkspaceAiInsertionOriginal } | null>(null);
   const workspaceAiInsertionKey = useRef(0);
   const [hasEmergencyDraft, setHasEmergencyDraft] = useState(false);
-  const [draftComparison, setDraftComparison] = useState<{ key: string; fields: { label: string; runs: DiffRun[] }[] }>();
+  const [draftComparison, setDraftComparison] = useState<{
+    key: string; raw: string; snapshot: string; version?: string; fields: DraftDifference[];
+    selected: string[]; hasOriginal: boolean; original: boolean;
+  }>();
   const [draftVersionChanged, setDraftVersionChanged] = useState(false);
   const [copiedPrompter, setCopiedPrompter] = useState(false);
 
@@ -290,7 +292,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     fieldBreaking,
     fieldLine,
   });
-  const { isDirty, draftSavedMinute, draftStorageFailed, clearDraft: clearPersistedDraft, persistNow: persistDraft, fieldsRef: formFieldsRef } = useNewsDraftPersistence({
+  const { isDirty, preserveOriginal, draftSavedMinute, draftStorageFailed, clearDraft: clearPersistedDraft, persistNow: persistDraft, fieldsRef: formFieldsRef } = useNewsDraftPersistence({
     draftKey,
     fields: formFields(),
     baseline: loadedSnapshotRef,
@@ -305,23 +307,23 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     return cleared;
   };
 
-  const compareEmergencyDraft = () => {
-    const raw = localStorage.getItem(draftKey);
-    if (!raw) return;
+  const compareEmergencyDraft = (original = false) => {
     try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) throw new Error();
       const draft = JSON.parse(raw);
-      const fields = [
-        { label: 'العنوان', runs: wordDiff(title, typeof draft.title === 'string' ? draft.title : title) },
-        { label: 'المقدمة', runs: wordDiff(summary, typeof draft.summary === 'string' ? draft.summary : summary) },
-        { label: 'النص', runs: wordDiff(plainText(content), plainText(typeof draft.content === 'string' ? draft.content : content)) },
-      ].filter(({ runs }) => runs.some(({ kind }) => kind !== 'same'));
-      setDraftComparison({ key: draftKey, fields });
+      const current = formFields();
+      const fields = draftDifferences(current, original ? draft.originalDraft : draft, !newsItem && canRequestBreaking(can));
+      setDraftVersionChanged(!!newsItem && draft.baseUpdatedAt !== newsItem.updatedAt);
+      setDraftComparison({
+        key: draftKey, raw, snapshot: JSON.stringify(current), version: newsItem?.updatedAt, fields,
+        selected: [], hasOriginal: !!draft.originalDraft, original,
+      });
     } catch {
       setDraftComparison(undefined);
+      notify({ type: 'warning', message: 'تعذّرت قراءة المسودة المحلية. أعد فتح الخبر.' });
     }
   };
-
-  // Offer a local draft only if it was based on the server version now loaded and holds different text.
   const checkForDraft = (serverUpdatedAt: string | undefined) => {
     if (!supportsLocalDraft) return;
     try {
@@ -330,9 +332,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const draft = JSON.parse(raw);
       if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return;
       const sameBase = !newsItem?.id || draft.baseUpdatedAt === serverUpdatedAt;
-      const { savedAt: _s, baseUpdatedAt: _b, ...fields } = draft;
+      const { savedAt: _s, baseUpdatedAt: _b, originalDraft, ...fields } = draft;
       const differs = JSON.stringify({ ...JSON.parse(loadedSnapshotRef.current || '{}'), ...fields }) !== loadedSnapshotRef.current;
-      if (!differs) {
+      if (!differs && !originalDraft) {
         // The server already holds this text (e.g. sent after the connection came back): nothing to recover.
         if (newsItem?.id) localStorage.removeItem(draftKey);
       } else if ((workspaceDraftId || standaloneFieldDraft) && !newsItem?.id) {
@@ -350,7 +352,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     }
   };
 
-  const restoreDraftFields = (parsed: ReturnType<typeof formFields> & { videoUrl?: string }) => {
+  const restoreDraftFields = (parsed: Partial<ReturnType<typeof formFields>> & { videoUrl?: string }) => {
     if (parsed.title !== undefined) setTitle(parsed.title);
     if (parsed.shortTitle !== undefined) setShortTitle(parsed.shortTitle);
     if (parsed.summary !== undefined) setSummary(parsed.summary);
@@ -379,22 +381,42 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     }
   };
 
+  const recoveryContext = useRef('');
+  const context = JSON.stringify([draftKey, newsItem?.updatedAt, baseUpdatedAt, lock.status, editableStory, lockedByOther]);
+  recoveryContext.current = context;
+  const comparison = draftComparison?.key === draftKey && draftComparison.version === newsItem?.updatedAt &&
+    draftComparison.snapshot === JSON.stringify(formFields()) ? draftComparison : undefined;
+
   const handleRestoreEmergencyDraft = async () => {
-    if (draftVersionChanged && !(await confirmDialog({
-      title: 'استعادة مسودة من إصدار سابق',
-      message: 'تم تحديث الخبر بعد إنشاء هذه المسودة. استعادتها ستضع نص المسودة في المحرر؛ راجع الفروق قبل حفظ التغييرات.',
-      confirmLabel: 'استعادة للمراجعة',
-    }))) return;
+    if (!canEditContent || newerVersionAvailable || saving) return;
     try {
-      const savedDraft = localStorage.getItem(draftKey);
-      if (savedDraft) {
-        const parsed = JSON.parse(savedDraft);
-        restoreDraftFields(parsed);
-        setHasEmergencyDraft(false);
+      const raw = localStorage.getItem(draftKey);
+      if (!raw || (comparison && raw !== comparison.raw)) return compareEmergencyDraft();
+      const draft = JSON.parse(raw);
+      const conflict = !!newsItem && draft.baseUpdatedAt !== newsItem.updatedAt;
+      if (!comparison && (conflict || draftComparison || draft.originalDraft)) return compareEmergencyDraft();
+      const current = formFields();
+      const fields = comparison?.fields ?? draftDifferences(current, draft, !newsItem && canRequestBreaking(can));
+      const keys = comparison?.selected ?? fields.map(field => field.key);
+      if (!keys.length) return;
+      if (comparison && !(await confirmDialog({
+        title: conflict ? 'استعادة مسودة من إصدار سابق' : 'استعادة الحقول المحددة',
+        message: 'سيُستبدل في المحرر فقط ما اخترته من الحقول التالية. ' +
+          fields.filter(field => keys.includes(field.key)).map(field => field.label).join('، '),
+        confirmLabel: 'استعادة للمراجعة',
+      }))) return;
+      if (context !== recoveryContext.current || JSON.stringify(formFieldsRef.current()) !== JSON.stringify(current) ||
+          raw !== localStorage.getItem(draftKey) || savingRef.current) {
         setDraftComparison(undefined);
+        notify({ type: 'warning', message: 'تغيّرت النسخة أثناء المراجعة. قارن الحقول مجددًا.' });
+        return;
       }
+      if (comparison) preserveOriginal(draft.originalDraft ?? draft);
+      restoreDraftFields(selectedDraftFields(current, fields, keys));
+      setHasEmergencyDraft(false);
+      setDraftComparison(undefined);
     } catch {
-      // ignore
+      notify({ type: 'warning', message: 'تعذّرت استعادة المسودة المحلية.' });
     }
   };
 
@@ -484,7 +506,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         summary: '',
         content: '',
         digitalDraft: digitalCopyOf(),
-        categoryId: categories[0]?.id || '',
+        categoryId: categories.find(row => !row.mergedIntoId)?.id || '',
         editorialFlagId: '',
         sourceId: sources[0]?.id || '',
         priority: defaults.defaultNewsPriority,
@@ -1210,11 +1232,18 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       </Modal>
       {hasEmergencyDraft && (
         <NewsDraftRecoveryPanel
-          versionChanged={draftVersionChanged}
-          comparison={draftComparison?.key === draftKey ? draftComparison.fields : undefined}
+          versionChanged={draftVersionChanged || (!!draftComparison && !comparison)}
+          comparison={comparison}
+          disabled={!canEditContent || newerVersionAvailable || saving}
+          onToggle={key => setDraftComparison(previous => previous && ({
+            ...previous, selected: previous.selected.includes(key)
+              ? previous.selected.filter(item => item !== key) : [...previous.selected, key],
+          }))}
           onCompare={compareEmergencyDraft}
           onRestore={handleRestoreEmergencyDraft}
-          onDiscard={() => clearDraft()}
+          onDiscard={async () => {
+            if (await confirmDialog({ title: 'حذف النسخة المحلية', message: 'سيُحذف ما لم يُحفظ من هذه المسودة على الجهاز.', confirmLabel: 'حذف' })) clearDraft();
+          }}
         />
       )}
 
@@ -1767,6 +1796,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               { label: 'نص الخبر', text: content, html: true, change: setContent },
             ]}
             copy={digitalDraft}
+            origins={newsItem?.digitalPackage?.origins}
             settings={apiService.getSettings().editorialPublishing ?? emptyEditorialPublishing()}
             readOnly={ro}
             saving={saving}

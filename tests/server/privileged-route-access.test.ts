@@ -93,6 +93,56 @@ describe('Privileged operations and scoped server routes', () => {
       id: 'personal-roster-own', label: 'الليلية', start: '22:00', end: '06:00', departmentLabel: expect.any(String),
     })]));
     expect(res.body.shifts.some((shift: { id: string }) => shift.id === 'personal-roster-colleague')).toBe(false);
+    const range = { from: res.body.from, to: res.body.to };
+    const review = (revision: string, baseline = false) => journalist.post('/api/v1/my-roster').set(H).send({ ...range, revision, baseline });
+    await review(res.body.review.revision, true).expect(200);
+    const row = server.db.getRow('roster', 'personal-roster-own')!;
+    server.db.writeRow('roster', row.id, { ...row.d, shift: 'EVENING', isLead: true }, row.v, own.id);
+    await review(res.body.review.revision).expect(409);
+    const updated = await journalist.get('/api/v1/my-roster').query(range).expect(200);
+    expect(updated.body.review.changes).toMatchObject([{ date: '2026-12-03', before: expect.stringContaining('22:00'), after: expect.stringContaining('14:00') }]);
+    expect((await review(updated.body.review.revision).expect(200)).body.recorded).toBe(true);
+    expect((await review(updated.body.review.revision).expect(200)).body.recorded).toBe(false);
+    expect((await journalist.get('/api/v1/my-roster').query(range).expect(200)).body.review).toBeUndefined();
+  });
+
+  it('rechecks a previous shift lead after station access changes, without exposing stored roster names', async () => {
+    const { db } = server;
+    const employee = db.getRow('users', 'usr-3')!.d;
+    const lead = db.getRow('users', 'usr-2')!;
+    const date = '2026-12-16';
+    const range = { from: date, to: date };
+    const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const shift = { date, shift: 'MORNING', departmentId: 'newsroom', stationId: employee.stationId };
+    const oldName = 'مسؤول الوردية التجريبي';
+    try {
+      db.writeRow('users', lead.id, { ...lead.d, stationId: employee.stationId, fullName: oldName }, lead.p, null);
+      db.writeRow('roster', 'lead-check', { ...shift, id: 'lead-check', userId: lead.id, isLead: true, userName: 'cached-label' }, 0, null);
+      db.writeRow('roster', 'own-check', { ...shift, id: 'own-check', userId: employee.id }, 0, null);
+      const first = await journalist.get('/api/v1/my-roster').query(range).expect(200);
+      expect(first.body.shifts.find((row: { id: string }) => row.id === 'own-check')?.leadName).toBe(oldName);
+      await journalist.post('/api/v1/my-roster').set(H).send({ ...range, revision: first.body.review.revision, baseline: true }).expect(200);
+      for (const id of ['lead-check', 'own-check']) {
+        const current = db.getRow('roster', id)!;
+        db.writeRow('roster', id, { ...current.d, isLead: id === 'own-check', startTime: '07:00', endTime: '15:00' }, current.p, null);
+      }
+      const read = () => journalist.get('/api/v1/my-roster').query(range).expect(200);
+      const updated = await read();
+      expect(updated.body.review.changes[0].before).toContain(oldName);
+      expect(updated.body.review.changes[0].before).toContain('06:00');
+      expect(updated.body.review.changes[0].after).toContain('07:00');
+      expect(updated.body.review.changes[0].after).toContain('أنت المسؤول');
+      expect((await read()).body.review).toEqual(updated.body.review);
+      db.writeRow('users', lead.id, { ...lead.d, stationId: 'outside-roster-scope', fullName: oldName }, lead.p, null);
+      const changed = await journalist.get('/api/v1/my-roster').query(range).expect(200);
+      expect(changed.body.review.changes).toHaveLength(1);
+      expect(changed.text).not.toContain(oldName);
+      expect(changed.text).not.toContain('cached-label');
+    } finally {
+      db.writeRow('users', lead.id, lead.d, lead.p, null);
+      db.deleteRow('roster', 'lead-check', null);
+      db.deleteRow('roster', 'own-check', null);
+    }
   });
 
   it('P1-4: runs the read-only SQL console on a bounded snapshot', async () => {

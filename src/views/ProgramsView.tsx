@@ -64,6 +64,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<Program['status'] | 'ALL'>('ALL');
+  const [missingCrew, setMissingCrew] = useState(false);
   const [order, setOrder] = useState<'default' | 'title' | 'newest' | 'next'>('default');
   const [layout, setLayout] = useState<'list' | 'cards'>('list');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -247,6 +248,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   };
 
   const filteredPrograms = (programs || []).filter((p) => {
+    if (missingCrew && (p.producerAssignment || (p.producerName ? 'ASSIGNED' : 'LATER')) === 'ASSIGNED'
+      && (p.presenterAssignment || (p.presenterName ? 'ASSIGNED' : 'LATER')) === 'ASSIGNED') return false;
     if ((selectedType !== 'ALL' && p.typeId !== selectedType) || (statusFilter !== 'ALL' && (p.status || 'ACTIVE') !== statusFilter)) return false;
     if (searchQuery.trim()) {
       return matchesQuery(searchQuery, p.name, p.shortName, p.presenterName, p.producerName, p.channelName, p.studioName);
@@ -375,6 +378,10 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             إدارة أنواع البرامج
           </button>}
         </div>
+        <label className="inline-flex min-h-11 items-center gap-2 text-xs font-semibold text-slate-700">
+          <input type="checkbox" checked={missingCrew} onChange={event => setMissingCrew(event.target.checked)} />
+          طاقم ناقص (منتج أو مقدّم)
+        </label>
         {isClassic ? (
           <>
             <label className="grid min-w-24 gap-1 text-2xs font-semibold text-slate-600">حالة البرنامج
@@ -423,7 +430,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       {isClassic && <p className="text-sm text-slate-700" role="status">{filteredPrograms.length} من {programs.length} برنامجًا</p>}
       {!filteredPrograms.length && <ListEmptyState
         message={programs.length ? 'لا توجد برامج مطابقة للبحث.' : 'لا توجد برامج في الدليل بعد.'}
-        action={searchQuery || selectedType !== 'ALL' || statusFilter !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
+        action={missingCrew || searchQuery || selectedType !== 'ALL' || statusFilter !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
+          setMissingCrew(false);
           setSearchQuery('');
           setSelectedType('ALL');
           setStatusFilter('ALL');
@@ -450,7 +458,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-700">المنتج</p>
-                <p className="text-sm text-slate-900 mt-1 break-words">{episode?.producerName || program.producerName || 'غير مسند'}</p>
+                <p className="text-sm text-slate-900 mt-1 break-words">{programAssignmentLabel(program.producerName, program.producerAssignment, 'بلا منتج')}</p>
                 <div className="flex flex-wrap items-center gap-2">
                   {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="min-h-11 text-xs font-semibold text-blue-700 hover:underline" aria-label={`تعديل بيانات البرنامج: ${program.name}`}>تعديل</button>}
                   {canManage && onDeleteProgram && <button type="button" onClick={async () => { if (await confirmDialog(`هل أنت متأكد من حذف البرنامج: "${program.name}"؟`)) onDeleteProgram(program.id); }} className="min-h-11 text-xs font-semibold text-rose-700 hover:underline" aria-label={`حذف البرنامج: ${program.name}`}>حذف</button>}
@@ -482,7 +490,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-2xs font-semibold text-slate-500 mb-0.5">المنتج</p>
-              <p className="text-xs font-bold text-slate-800 break-words">{episode?.producerName || program.producerName || 'غير مسند'}</p>
+              <p className="text-xs font-bold text-slate-800 break-words">{programAssignmentLabel(program.producerName, program.producerAssignment, 'بلا منتج')}</p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
               {canManage && <button type="button" onClick={() => handleOpenEditModal(program)} className="inline-flex min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 items-center justify-center rounded-lg text-slate-600 hover:text-blue-700 hover:bg-blue-50 transition-colors" title="تعديل بيانات البرنامج" aria-label={`تعديل بيانات البرنامج: ${program.name}`}><Edit2 size={16} aria-hidden /></button>}
@@ -510,6 +518,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
                 />}
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
                 <div className="absolute top-3 right-3 flex items-center gap-2">
+                  {prog.status === 'ARCHIVED' && <Badge size="sm">مؤرشف</Badge>}
                   <Badge variant="primary" size="sm">
                     {prog.typeName}{prog.broadcastCadence ? ' · ' + PROGRAM_CADENCES[prog.broadcastCadence] : ''}{prog.isExclusive ? ' · حصري' : ''}
                   </Badge>

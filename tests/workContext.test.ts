@@ -1,4 +1,10 @@
 import { expect, it } from 'vitest';
+
+it('M039 restores the expanded deadlines, editor filter and position without storing news text', () => {
+  const context = { schemaVersion: 1, deadlineLimit: 15, deskEditor: 'editor-123', loadOpen: true, anchorId:'news-8', anchorOffset:45 };
+  expect(sanitizeWorkContext(context)).toMatchObject(context);
+  expect(sanitizeWorkContext({...context, deskEditor:'<invalid>', deadlineLimit:-1})).not.toHaveProperty('deskEditor');
+});
 import { workContextPage, readWorkContext, writeWorkContext, sanitizeWorkContext, sanitizeWorkSections } from '../src/shared/workContext';
 
 it('bounds context and excludes content and selection', () => {

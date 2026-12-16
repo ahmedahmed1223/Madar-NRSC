@@ -1,6 +1,7 @@
 import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, apiFetch } from '../services/http';
+import { apiService } from '../services/api';
 import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
@@ -203,6 +204,8 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const url = endpoint + '/' + encodeURIComponent(focusId);
   const detail = useFocusRead<WorkFocusDetail>(url);
   const [localFocus, setLocalFocus] = useState<WorkFocus>();
+  const [followUp, setFollowUp] = useState('');
+  const [closureReason, setClosureReason] = useState('');
   const [editing, setEditing] = useState(false);
   const [addingBranch, setAddingBranch] = useState(false);
   const [error, setError] = useState('');
@@ -214,9 +217,11 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const canManage = item.canManage && item.state !== 'ARCHIVED' && !detail.error;
   const hasOpenManagement = canManage && item.state === 'OPEN';
   const topic = detail.data.topic;
+  const overdue = detail.data.unresolvedOverdue ?? (topic?.totals ?? detail.data.totals).overdue;
+  const staff = apiService.getUsers().filter(user => !user.deletedAt && user.isActive !== false && (!item.stationIds.length || item.stationIds.includes(user.stationId || '')));
   const today = localDateString();
   const canCreateLinked = hasOpenManagement && today >= item.startsOn && today <= item.endsOn;
-  async function update(draft: Partial<WorkFocusDraft>) {
+  async function update(draft: Partial<WorkFocus>) {
     const saved = await apiFetch<WorkFocus>(url, { method: 'PATCH', json: { ...draft, revision: item.revision } });
     setLocalFocus({ ...saved, canManage: saved.canManage ?? item.canManage });
     setEditing(false);
@@ -237,6 +242,8 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
         </div>
       </div>
       <FocusMetadata item={item} catalog={catalog} />
+      <p className="text-sm">مسؤول المتابعة · {staff.find(user => user.id === (item.followUpId || item.ownerId))?.fullName || 'غير متاح'}</p>
+      {item.closureReason && <p className="break-words text-sm">سبب استثناء الإغلاق · {item.closureReason}</p>}
       {item.description && <p className="whitespace-pre-wrap break-words text-slate-700">{item.description}</p>}
       {item.expectedOutcome && <dl><dt className="text-sm font-bold">النتيجة المتوقعة</dt><dd className="whitespace-pre-wrap break-words text-slate-700">{item.expectedOutcome}</dd></dl>}
       {detail.error && <p role="alert">{detail.error}</p>}
@@ -248,15 +255,26 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
       </div>}
       {confirm && canManage && <div className="rounded-xl bg-slate-50 p-3">
         <p className="mb-2 font-semibold">{confirm === 'CLOSED' ? 'تأكيد إغلاق المحدد' : 'تأكيد أرشفة المحدد'}</p>
+        {confirm === 'CLOSED' && <div className="grid gap-2 text-sm">
+          <p>{topic?.children.length || 0} فروع · {(topic?.totals ?? detail.data.totals).linked} روابط · {overdue} متأخرة دون استثناء موثّق</p>
+          <label>مسؤول المتابعة<select className={field} value={followUp || item.followUpId || ''} onChange={e => setFollowUp(e.target.value)}>
+            <option value="">اختر مسؤولًا</option>
+            {staff.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
+          </select></label>
+          {overdue > 0 && <label>سبب الإغلاق رغم التأخير<textarea className={field} maxLength={1000} value={closureReason} onChange={e => setClosureReason(e.target.value)} /></label>}
+          {overdue > 0 && (!closureReason.trim() || !(followUp || item.followUpId)) && <p role="status" className="text-amber-900">اختر مسؤول المتابعة واكتب سبب الإغلاق قبل التأكيد.</p>}
+        </div>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} className={button} onClick={async () => {
+          <button type="button" disabled={busy || confirm === 'CLOSED' && overdue > 0 && (!closureReason.trim() || !(followUp || item.followUpId))} className={button} onClick={async () => {
             setBusy(true);
             setError('');
-            try { await update({ state: confirm }); }
+            try { await update({ state: confirm, ...(confirm === 'CLOSED' && {
+              followUpId: followUp || item.followUpId, closureReason: overdue ? closureReason.trim() : undefined,
+            }) }); }
             catch (reason) { setError(errorText(reason)); }
             finally { setBusy(false); }
           }}>تأكيد</button>
-          <button type="button" disabled={busy} className={button} onClick={() => { setConfirm(undefined); setError(''); }}>إلغاء</button>
+          <button type="button" disabled={busy} className={button} onClick={() => { setConfirm(undefined); setClosureReason(''); setFollowUp(''); setError(''); }}>إلغاء</button>
         </div>
       </div>}
       {editing && hasOpenManagement && <div className="border-t border-slate-200 pt-4">
@@ -285,6 +303,8 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
             className="flex flex-wrap items-center justify-between gap-2">
             <InternalLink path={location(child.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center wrap-anywhere font-semibold text-blue-800 hover:underline">{child.title}</InternalLink>
             <span className="text-sm text-slate-700">{stateNames[child.state]}</span>
+            {child.closureReason && <span className="text-sm text-amber-800">استثناء موثّق · {child.closureReason}</span>}
+            {child.totals && <span className="text-xs">{child.totals.linked} روابط · {child.totals.overdue} متأخرة · {staff.find(user => user.id === (child.followUpId || child.ownerId))?.fullName || 'غير متاح'}</span>}
           </li>)}</ul>
         </div>}
         {!topic?.parent && !topic?.children.length && !addingBranch && <p className="text-sm text-slate-600">أضف فرعًا جديدًا، أو اختر هذا الموضوع عند تعديل محدد قائم.</p>}

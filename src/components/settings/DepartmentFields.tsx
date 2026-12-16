@@ -65,6 +65,18 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
           <option value="">بلا رئيس محدد</option>
           {people.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
         </select>
+        <label className="mt-2 block text-xs font-bold">بديل إداري مؤقت
+          <select className={INPUT} value={d.actingHead?.userId ?? ''} onChange={event =>
+            patch(d.id, { actingHead: event.target.value ? { userId: event.target.value, until: d.actingHead?.until || '' } : undefined })}>
+            <option value="">بلا بديل</option>
+            {people.filter(person => person.id !== d.headUserId).map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
+          </select>
+        </label>
+        {d.actingHead && <label className="mt-2 block text-xs">يتولى صلاحيات رئيس القسم حتى (بتوقيت الجهاز)
+          <input className={INPUT} required type="datetime-local" value={d.actingHead.until
+            ? new Date(Date.parse(d.actingHead.until) - new Date(d.actingHead.until).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}
+            onChange={event => patch(d.id, { actingHead: { userId: d.actingHead!.userId, until: event.target.value ? new Date(event.target.value).toISOString() : '' } })} />
+        </label>}
       </div>
       <div className="flex gap-2 sm:justify-end">
         <button

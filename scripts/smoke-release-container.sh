@@ -44,8 +44,8 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   # still have the same package version.
   pinned_tag=""
   pinned_sha=""
-  if [[ "$RELEASE_VERSION" == 8.0.* || "$RELEASE_VERSION" == 8.1.* || "$RELEASE_VERSION" == 8.2.* || "$RELEASE_VERSION" == 8.3.0 || "$RELEASE_VERSION" == 8.4.0 ]]; then
-    # Releases through v8.3.0 have no newer container asset. Keep the last published checksum-pinned image.
+  if [[ "$RELEASE_VERSION" == 8.0.* || "$RELEASE_VERSION" == 8.1.* || "$RELEASE_VERSION" == 8.2.* || "$RELEASE_VERSION" == 8.3.0 || "$RELEASE_VERSION" == 8.4.0 || "$RELEASE_VERSION" == 8.5.0 ]]; then
+    # Releases through v8.4.0 have no newer container asset. Keep the last published checksum-pinned image.
     pinned_tag="v7.11.0"
     pinned_sha="c3adc2db138ce700ed0249d99ea94e523f3719f93165206f667ed5155d190f23"
   elif [[ "$RELEASE_VERSION" == 7.12.* ]]; then

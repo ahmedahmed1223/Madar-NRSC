@@ -5,7 +5,7 @@ import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { apiService } from '../services/api';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { stationTimeZone } from '../shared/dates';
-import { isBreakingLive } from '../shared/newsWorkflow';
+import { wallboardCycle } from '../shared/newsWorkflow';
 import { formatClock, liveTiming } from '../shared/onair';
 import { secondsUntilStart } from '../shared/stationTime';
 import { isTaskClosed } from '../shared/taskWorkflow';
@@ -42,7 +42,7 @@ export function WallboardView() {
     return !show.deletedAt && !liveIds.has(show.id) && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(show.status) && remaining !== null && remaining >= 0
       ? [{ show, remaining }] : [];
   }).sort((a, b) => a.remaining - b.remaining).slice(0, 3);
-  const breaking = data.news.filter(item => isBreakingLive(item, now)).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 3);
+  const { activeBreaking, breaking } = wallboardCycle(data.news, now);
   const lateTasks = data.tasks.filter(task => !isTaskClosed(task.status) && Date.parse(task.dueDate || '') < now);
   const lateCards = data.cards.filter(card => card.status === 'OPEN' && Date.parse(card.dueAt || card.airAt || '') < now);
   const liveReports = live.flatMap(session => {
@@ -97,7 +97,7 @@ export function WallboardView() {
             )}
           </section>
           <section className="min-w-0">
-            <h2 className="text-lg font-semibold text-rose-300 md:text-2xl">العاجل</h2>
+            <h2 className="text-lg font-semibold text-rose-300 md:text-2xl">العاجل · {activeBreaking.length}</h2>
             {!breaking.length ? <p className="mt-4 text-slate-400">لا عواجل نشطة.</p> : <ul className="mt-3 space-y-3">
               {breaking.map(item => <li key={item.id} className="border-s-2 border-rose-400 ps-3 [overflow-wrap:anywhere] text-lg">{item.title}</li>)}
             </ul>}
@@ -189,7 +189,7 @@ export function WallboardView() {
         <section className="rounded-2xl border border-slate-800/90 border-t-2 border-t-red-500/80 bg-[#0C181C] p-5 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500" aria-hidden="true" />
-            <h2 className="text-lg font-bold text-rose-300 md:text-2xl">العاجل</h2>
+            <h2 className="text-lg font-bold text-rose-300 md:text-2xl">العاجل · {activeBreaking.length}</h2>
           </div>
           {!breaking.length ? (
             <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-[#102026]/80 p-6 text-center text-slate-300">

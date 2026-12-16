@@ -118,6 +118,13 @@ export function filterWorkLogReportEntries<T extends WorkLogReportEntry>(entries
 export function workLogReport(entries: readonly WorkLogReportEntry[], filter: WorkLogReportFilter, authorizedContext = entries) {
   const rows = filterWorkLogReportEntries(entries, filter);
   const deliveryKeys = confirmedDeliveryKeys(authorizedContext);
+  const materials = new Map<string, number>();
+  const movements = rows.map(row => {
+    const key = row.source && JSON.stringify([row.countStationId ?? row.stationId, row.source.kind, row.source.id]);
+    if (key && !materials.has(key)) materials.set(key, materials.size + 1);
+    return { material: key ? materials.get(key) : undefined, employeeId: row.employeeId, departmentId: row.departmentId,
+      workDate: row.workDate, templateId: row.templateId, status: row.status };
+  });
   const group = (key: (row: WorkLogReportEntry) => string | undefined) => {
     const groups = new Map<string, WorkLogReportEntry[]>();
     for (const row of rows) {
@@ -130,6 +137,7 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
   };
   return {
     totals: summarize(rows, deliveryKeys),
+    movements, uniqueMaterials: materials.size,
     employees: group(row => row.employeeId),
     departments: group(row => row.departmentId),
     stations: group(row => row.stationId),

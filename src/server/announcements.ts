@@ -377,6 +377,42 @@ export function announcementsRouter(
 	router.post("/:id/open", recordEvent("openedAt"));
 	router.post("/:id/ack", recordEvent("acknowledgedAt"));
 	router.post("/:id/respond", recordEvent("response"));
+	router.post(
+		"/:id/remind",
+		endpoint((auth, req) => {
+			requirePublisher(auth);
+			const row = getAnnouncement(String(req.params.id), auth, true);
+			if (!row.d.interaction || (row.d.authorId !== auth.user.id && !auth.can("system.settings")))
+				throw new AnnouncementError(403, "لا تستطيع تذكير مستلمي هذا التعميم");
+			const selected = z.array(z.string().min(1).max(128)).min(1).safeParse(req.body?.userIds);
+			if (!selected.success) throw new AnnouncementError(400, "حدد مستلمين للتذكير");
+			const audience = new Set(recipientsFor(row.d));
+			const counts = { sent: 0, answered: 0, alreadySent: 0, unavailable: 0 };
+			for (const userId of new Set(selected.data)) {
+				if (!audience.has(userId) || !active(db.getRow("users", userId)?.d)) {
+					counts.unavailable++;
+					continue;
+				}
+				const key = recipientKey(row.id, userId);
+				if (db.getRow("announcementAcks", "ack-" + key)?.d.response) {
+					counts.answered++;
+					continue;
+				}
+				const id = "announcement-reminder-" + key;
+				if (db.getRow("notifications", id, true)) {
+					counts.alreadySent++;
+					continue;
+				}
+				writeNotification(db, {
+					userId, senderId: auth.user.id, title: "تذكير بالرد على التعميم",
+					message: row.d.title, category: "system", type: "ANNOUNCEMENT",
+					linkUrl: "/announcements/" + encodeURIComponent(row.id),
+				}, { id, createdAt: new Date().toISOString() });
+				counts.sent++;
+			}
+			return counts;
+		}, true),
+	);
 
 	router.get(
 		"/:id/report",

@@ -28,7 +28,7 @@ import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
 import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
-import { canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
+import { type AirControlAction, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
 import { usePresenterPaces } from '../hooks/usePresenterPaces';
 import { estimatedSegmentRead, presenterKey, rundownBackTimes } from '../shared/presenterTiming';
 import { bulletinTiming, clockOf, minutesOfDay, storyTiming, storyTypeOf } from '../shared/bulletins';
@@ -78,7 +78,7 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
         <div>
           <h1 className="text-xl font-bold text-slate-900">وضع الهواء</h1>
           <p className="text-xs text-slate-500 mt-1">
-            {canControl ? 'أنت تتحكم في البث: الانتقال بين الفقرات يظهر فوراً لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
+            {canControl ? 'يظهر الانتقال بين الفقرات لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
           </p>
         </div>
         <div role="tablist" aria-label="وضع الهواء" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-bold">
@@ -117,7 +117,7 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">وضع الهواء</h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {canControl ? 'أنت تتحكم في البث: الانتقال بين الفقرات يظهر فوراً لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
+            {canControl ? 'يظهر الانتقال بين الفقرات لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
           </p>
         </div>
         <div role="tablist" aria-label="وضع الهواء" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs text-xs font-bold">
@@ -162,7 +162,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const labelDepartment = createDepartmentLabeler();
   const [displayOverride, setDisplayOverride] = useState<AirDisplayMode | null>(null);
   const displayMode = displayOverride || airDisplayDefault(settings, 'onAir');
-  const canControl = canControlOnAir(currentUser, (p) => RbacService.hasPermission(currentUser, p));
+  const authorized = canControlOnAir(currentUser, (p) => RbacService.hasPermission(currentUser, p));
   const connected = useAirConnection();
   // The station's clock and date, whatever zone this computer runs in.
   const stationZone = stationTimeZone(settings?.defaultTimezone);
@@ -198,6 +198,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const state = episode ? apiService.getOnAir(episode.id) : null;
   const rundown = (episode?.rundown || []).filter((s) => s && s.id);
   const live = state?.status === 'LIVE';
+  const canControl = authorized && (!live || !state.operatorId || state.operatorId === currentUser.id);
   const pastShow = !!episode && episode.broadcastDate < today && !live;
   const timing = liveTiming(state, episode);
   const rundownRows = rundown.map((segment, position) => ({ segment, position })).filter(({ segment, position }) =>
@@ -275,9 +276,40 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   };
 
   const goTo = (index: number) => {
-    if (!episode || !live || index < 0 || index >= rundown.length) return;
+    if (!episode || !live || !canControl || index < 0 || index >= rundown.length) return;
     run(() => apiService.setOnAir(episode.id, 'LIVE', rundown[index].id));
   };
+
+  const handover = async (controlAction: AirControlAction) => {
+    if (!live || !authorized || !connected || commandPending) return;
+    const row = dataStore.confirmedRow('onAir', state.id);
+    if (!row) return setError('انتظر تأكيد حالة الهواء ثم أعد المحاولة.');
+    if (controlAction === 'accept' && !await confirmDialog({
+      title: 'تسليم التحكم في البث',
+      message: 'سينتقل التحكم إلى ' + state.controlRequest?.name + ' مع بقاء الفقرة الحالية ووقتها.',
+      confirmLabel: 'تأكيد التسليم', focusCancel: true,
+    })) return;
+    await run(() => {
+      if (row.v !== dataStore.confirmedRow('onAir', row.id)?.v) throw new Error('تغيّرت حالة الهواء. راجع طلب التسليم مجددًا.');
+      dataStore.queueVersionedRow({ ...row, d: { ...row.d, controlAction } });
+      return row;
+    });
+  };
+  const controlStatus = live && <section aria-label="تسليم التحكم في البث" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-800">
+    <p>المتحكم الحالي · <strong>{state.operatorName || 'غير محدد'}</strong></p>
+    <p>آخر انتقال · <time dateTime={state.segmentStartedAt} dir="ltr">{stationWall(Date.parse(state.segmentStartedAt), stationZone).clock}</time></p>
+    {state.transferredAt && <p>آخر تسليم · <time dateTime={state.transferredAt} dir="ltr">{stationWall(Date.parse(state.transferredAt), stationZone).clock}</time></p>}
+    {authorized && state.operatorId && <fieldset disabled={!connected || commandPending} className="flex flex-wrap items-center gap-2 disabled:opacity-60">
+      {state.controlRequest ? <>
+        <p role="status">طلب تسلّم التحكم · {state.controlRequest.name}</p>
+        {canControl ? <>
+          <button type="button" className="min-h-11 px-2 font-bold text-blue-700" onClick={() => void handover('accept')}>تسليم التحكم</button>
+          <button type="button" className="min-h-11 px-2 font-bold text-slate-700" onClick={() => void handover('decline')}>رفض الطلب</button>
+        </> : state.controlRequest.userId === currentUser.id &&
+          <button type="button" className="min-h-11 px-2 font-bold text-slate-700" onClick={() => void handover('cancel')}>سحب الطلب</button>}
+      </> : !canControl && <button type="button" className="min-h-11 px-2 font-bold text-blue-700" onClick={() => void handover('request')}>طلب تسلّم التحكم</button>}
+    </fieldset>}
+  </section>;
 
   // Keyboard: Space/Left = next, Right = previous (RTL), while live.
   useEffect(() => {
@@ -382,6 +414,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
         </div>
 
         <AirSourceStatus connected={connected} control={canControl} />
+        {controlStatus}
         {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
         {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
         {bulletinPreflight}
@@ -715,6 +748,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
         </div>
         <div className="border-t border-slate-100 pt-3">
           <AirSourceStatus connected={connected} control={canControl} tone="light" />
+          {controlStatus}
         </div>
       </div>
 

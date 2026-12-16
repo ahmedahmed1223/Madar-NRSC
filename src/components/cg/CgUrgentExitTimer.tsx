@@ -11,8 +11,10 @@ interface Props {
   stationId: string;
   layer: number;
   templateKey?: string;
+  shownAt?: number;
+  fresh?: boolean;
   verifyTarget: (signal?: AbortSignal) => Promise<void>;
-  onDeadline?: (scheduled: boolean) => void;
+  onDeadline?: (scheduled?: number) => void;
   statusKnown: boolean;
   canAir: boolean;
   blocked: boolean;
@@ -52,7 +54,7 @@ function TimerCountdown({ hideAt, onElapsed }: { hideAt: number; onElapsed: () =
 }
 
 /** Mount once per observed manual scene so a replacement cannot inherit its deadline or review. */
-export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget, onDeadline, statusKnown, canAir, blocked, refresh }: Props) {
+export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fresh = true, verifyTarget, onDeadline, statusKnown, canAir, blocked, refresh }: Props) {
   const path = '/urgent/layers/' + layer + '/exit-timer';
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState(15);
@@ -61,6 +63,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
   const [inspecting, setInspecting] = useState(true);
   const [revision, retry] = useState(0);
   const [hideAt, setHideAt] = useState<number>();
+  const [applying, setApplying] = useState(false);
   const [review, setReview] = useState<Review>();
   const command = useCgCommand();
 
@@ -88,7 +91,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
     return () => verify.abort();
   }, [layer, path, refresh, revision, stationId, statusKnown, templateKey]);
 
-  useEffect(() => { onDeadline?.(Boolean(hideAt)); return () => onDeadline?.(false); }, [hideAt, onDeadline]);
+  useEffect(() => { onDeadline?.(hideAt); return () => onDeadline?.(undefined); }, [hideAt, onDeadline]);
 
   const ready = statusKnown && !inspecting && !inspectionError && !command.busy && !blocked;
   const maximum = timerTimestamp(inspection?.maximumHideAt);
@@ -128,6 +131,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
   const apply = () => command.run(async () => {
     if (!review || !canAir || !ready || review.seconds !== seconds) return;
     setReview(undefined);
+    setApplying(true);
     try {
       await verifyTarget();
       const result = await cgCommand<UrgentTimerResult>(stationId, path, {
@@ -142,12 +146,15 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
     } catch (error) {
       handleError(error);
     } finally {
+      setApplying(false);
       await refresh();
     }
   });
 
   return <div className={cgRow}>
-    {hideAt && <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />}
+    {hideAt && (fresh && statusKnown && !applying
+      ? <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />
+      : <p role="status">بانتظار التحقق من الخروج · آخر موعد معروف <bdi>{timerClock(hideAt)}</bdi></p>)}
     <CgIconButton icon={Clock3} label="مؤقت خروج العاجل" tooltip="ضبط توقيت خروج العاجل المعروض" tone="signal" disabled={!statusKnown || blocked} onClick={() => {
       command.clearError();
       setReview(undefined);
@@ -158,6 +165,8 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
       if (!command.busy) { setOpen(false); setReview(undefined); }
     }}>
       <div className="space-y-3 text-sm">
+        {applying && <p role="status">موعد الخروج قيد التحقق من الجسر. لم يتأكد تغيير المؤقّت بعد.</p>}
+        {templateKey && <p>القالب <bdi>{templateKey}</bdi>{shownAt && <> · بدأ العرض <time dateTime={new Date(shownAt).toISOString()}>{timerClock(shownAt)}</time></>}</p>}
         {statusKnown && inspecting && <p role="status">جارٍ الفحص…</p>}
         {!statusKnown && <p role="status">جارٍ التحقق من مشهد العاجل. حدّث حالة العرض قبل المتابعة.</p>}
         <CgError error={command.error || inspectionError} />

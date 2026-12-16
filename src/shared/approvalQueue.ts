@@ -3,6 +3,9 @@ import { canReviewCardStep, type ProductionCard } from "./productionCards";
 import type { DeptRequest } from "./production";
 import { isRequestClosed } from "./production";
 import { transitionDenial } from "./newsWorkflow";
+export function orderDecisions<T extends { air: number; requestedAt?: string }>(rows: T[], impact: boolean) {
+	return [...rows].sort((a, b) => (impact ? a.air - b.air : 0) || (a.requestedAt || "9").localeCompare(b.requestedAt || "9"));
+}
 export interface ApprovalQueueItem {
 	key: string;
 	kind: "task" | "step" | "deadline" | "news";
@@ -11,6 +14,7 @@ export interface ApprovalQueueItem {
 	title: string;
 	preview: string;
 	dueAt?: string;
+	requestedAt?: string;
 	assignee?: string;
 }
 export function approvalQueue(
@@ -48,6 +52,7 @@ export function approvalQueue(
 						.filter(Boolean)
 						.join("\n"),
 					dueAt: t.dueDate,
+					requestedAt: t.statusHistory?.slice().reverse().find(change => change.status === 'IN_REVIEW')?.at || t.createdAt,
 					assignee: t.assigneeName || t.assignedToName,
 				});
 	if (access.canOpen("cards"))
@@ -66,6 +71,7 @@ export function approvalQueue(
 							title: `${c.title} — ${s.title || s.type}`,
 							preview: [c.brief, s.note].filter(Boolean).join("\n"),
 							dueAt: s.dueAt,
+							requestedAt: c.log?.slice().reverse().find(change => change.stepId === s.id && change.toStatus === 'IN_REVIEW')?.at || c.updatedAt || c.createdAt,
 							assignee: s.assigneeName,
 						});
 	if (access.canOpen("requests"))
@@ -85,6 +91,7 @@ export function approvalQueue(
 						.filter(Boolean)
 						.join("\n"),
 					dueAt: r.proposedDueAt,
+					requestedAt: r.updatedAt || r.createdAt,
 					assignee: r.assigneeName,
 				});
 	if (access.canOpen("news"))
@@ -102,6 +109,7 @@ export function approvalQueue(
 					title: n.title,
 					preview: [n.summary, n.content].filter(Boolean).join("\n"),
 					assignee: n.authorName,
+					requestedAt: n.updatedAt || n.createdAt,
 				});
 	return out.sort(
 		(a, b) =>

@@ -21,7 +21,10 @@ test('E10 reporter adds an update on mobile and the desk finds it outside the de
     await form.getByLabel('سطر واحد', { exact: true }).fill(line);
     await form.locator('button[type=submit]').click();
     await expect(form).toHaveCount(0);
-    await start();
+    await page.getByRole('navigation', { name: 'التنقل السفلي السريع' }).getByRole('button', { name: 'بلاغ ميداني' }).click();
+    await form.getByRole('button', { name: /تحديث آخر بلاغ/ }).click();
+    await expect(form.getByText('وجهة التحديث والمرفقات · ' + title)).toBeVisible();
+    await form.getByRole('combobox', { name: 'نوع الإرسال' }).selectOption({ label: 'خبر مستقل' });
     await form.getByRole('combobox', { name: 'نوع الإرسال' }).selectOption({ label: 'تحديث · ' + title + ' · غزة' });
     await form.getByLabel('سطر واحد', { exact: true }).fill(update);
     const save = form.getByRole('button', { name: 'إرسال التحديث للديسك' });

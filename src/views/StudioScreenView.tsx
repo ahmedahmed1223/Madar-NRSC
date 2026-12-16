@@ -14,7 +14,7 @@ import { appLocale } from '../shared/dateFormat';
 import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner } from '../components/onair/StudioTimers';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
-import { STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
+import { displayProtocols, STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
 import { useUiStyle } from '../hooks/useUiStyle';
 
 interface StudioScreenViewProps {
@@ -52,9 +52,23 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
   const shows = apiService.getAirShows();
   const liveStates = apiService.getOnAirStates().filter((s) => s.status === 'LIVE');
-  const effectiveId = selectedShowId || liveStates[0]?.episodeId || '';
-  const anotherShowLive = Boolean(selectedShowId && liveStates.length > 0 && !liveStates.some((l) => l.episodeId === selectedShowId));
-  const episode = shows.find((e) => e.id === effectiveId);
+  const [studio, setStudio] = useState('');
+  const studioOf = (show: typeof shows[number]) => ('studioName' in show && typeof show.studioName === 'string' && show.studioName.trim()) || 'استديو غير محدد';
+  const studios = [...new Set(shows.filter(show => !show.deletedAt).map(studioOf))].sort();
+  const available = shows.filter(show => !show.deletedAt && (!studio || studioOf(show) === studio)
+    && (show.status !== 'BROADCASTED' || show.id === selectedShowId || liveStates.some(state => state.episodeId === show.id)));
+  const episode = available.find(show => show.id === selectedShowId);
+  const effectiveId = episode?.id ?? '';
+  const liveShows = available.filter(show => liveStates.some(state => state.episodeId === show.id));
+  const anotherShowLive = liveShows.length === 1 && liveShows[0].id !== effectiveId;
+  const studioPicker = <select aria-label="الاستديو" className="min-h-11 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+    value={studio} onChange={event => {
+      setStudio(event.target.value);
+      if (episode && event.target.value && studioOf(episode) !== event.target.value) onSelectShow('');
+    }}>
+    <option value="">كل الاستديوهات</option>
+    {studios.map(name => <option key={name} value={name}>{name}</option>)}
+  </select>;
   const state = effectiveId ? apiService.getOnAir(effectiveId) : null;
   const timing = liveTiming(state, episode);
   const seg = timing?.current;
@@ -86,28 +100,53 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   const stationZone = stationTimeZone(apiService.getSettings()?.defaultTimezone);
   const live = state?.status === 'LIVE';
   const nextSegment = timing?.next ?? (!live && state?.status !== 'ENDED' ? episode?.rundown?.[0] : undefined);
-  const fullTitle = episode ? `${episode.programName} — ${episode.title}` : '';
+  const fullTitle = episode ? `${studioOf(episode)} · ${episode.programName} — ${episode.title}` : 'اختر الاستديو والعرض لمتابعة البث';
+  const capabilities = profile.preferences.device;
+  const devicePanel = profile.id && <details className="rounded-xl border border-slate-200 bg-white px-3 text-sm">
+    <summary className="cursor-pointer py-3 font-semibold">قدرات شاشة العرض · {STUDIO_DISPLAY_PROFILES.find(item => item.id === profile.id)?.name}</summary>
+    <p>يُحفظ الفحص لهذا الملف على المتصفح الحالي.</p>
+    {capabilities && <p role="status">دقة الشاشة <bdi>{capabilities.width} × {capabilities.height}</bdi> ·
+      {capabilities.fullscreen ? 'يدعم ملء الشاشة' : 'ملء الشاشة غير متاح'} · {new Date(capabilities.at).toLocaleString(appLocale())}</p>}
+    <button type="button" className="min-h-11 font-semibold text-blue-700" onClick={() => profile.update({ device: {
+      width: window.screen.width, height: window.screen.height, fullscreen: document.fullscreenEnabled === true, at: Date.now(),
+    } })}>تسجيل قدرات هذه الشاشة</button>
+    <p>سجّل نتيجة تجربة ميدانية منفصلة لكل بروتوكول. هذا السجل محلي ولا يفتح اتصالًا أو يفعّل الإرسال.</p>
+    <ul className="mb-3 grid gap-2 sm:grid-cols-2">{displayProtocols.map(protocol => {
+      const check = capabilities?.results?.[protocol];
+      return <li key={protocol} className="rounded-lg border p-2">
+        <bdi>{protocol}</bdi> · {check ? (check.result === 'passed' ? 'اجتاز التجربة المحلية · غير مفعّل' : 'فشل الاختبار · غير مفعّل') : 'غير مفعّل، بانتظار اختبار الجهاز'}
+        {check && <time className="block">{new Date(check.at).toLocaleString(appLocale())}</time>}
+        {capabilities && <select aria-label={'نتيجة اختبار ' + protocol} className="min-h-11 block border rounded-lg" value={check?.result || ''} onChange={e => {
+          const result = e.target.value;
+          const results = { ...capabilities.results };
+          if (result === 'passed' || result === 'failed') results[protocol] = { result, at: Date.now() };
+          else delete results[protocol];
+          profile.update({ device: { ...capabilities, results } });
+        }}><option value="">لم يُختبر</option><option value="passed">اجتاز اختبار العرض</option><option value="failed">فشل اختبار العرض</option></select>}
+      </li>;
+    })}</ul>
+  </details>;
 
   if (isClassic) {
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 sm:items-center">
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
-            <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
-              {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
-              {shows
-                .filter((e) => !e.deletedAt && (e.status !== 'BROADCASTED' || liveStates.some((l) => l.episodeId === e.id)))
+            {studioPicker}
+            <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              <option value="">اختر العرض</option>
+              {available
                 .map((e) => (
                   <option key={e.id} value={e.id}>
                     {liveStates.some((l) => l.episodeId === e.id) ? '● ' : ''}
-                    {e.programName} — {e.title}{e.broadcastDate ? ` (${arabicDate(e.broadcastDate)}${e.startTime ? ` ${e.startTime}` : ''})` : ''}
+                    {studioOf(e)} · {e.programName} — {e.title}{e.broadcastDate ? ` (${arabicDate(e.broadcastDate)}${e.startTime ? ` ${e.startTime}` : ''})` : ''}
                   </option>
                 ))}
             </select>
             {anotherShowLive && (
               <button
                 type="button"
-                onClick={() => onSelectShow('')}
+                onClick={() => onSelectShow(liveShows[0].id)}
                 className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
               >
                 <Radio className="w-4 h-4" aria-hidden="true" />
@@ -129,6 +168,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           </button>
         </div>
 
+        {devicePanel}
         {profile.warning && <p role="status" className="text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
         <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-black text-white rounded-2xl min-h-[70vh] p-6 sm:p-10 flex flex-col gap-6 overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -219,21 +259,21 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs flex flex-wrap items-end justify-between gap-3 sm:items-center">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
-          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-white">
-            {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
-            {shows
-              .filter((e) => !e.deletedAt && (e.status !== 'BROADCASTED' || liveStates.some((l) => l.episodeId === e.id)))
+          {studioPicker}
+          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-white">
+            <option value="">اختر العرض</option>
+            {available
               .map((e) => (
                 <option key={e.id} value={e.id}>
                   {liveStates.some((l) => l.episodeId === e.id) ? '● ' : ''}
-                  {e.programName} — {e.title}{e.broadcastDate ? ` (${arabicDate(e.broadcastDate)}${e.startTime ? ` ${e.startTime}` : ''})` : ''}
+                  {studioOf(e)} · {e.programName} — {e.title}{e.broadcastDate ? ` (${arabicDate(e.broadcastDate)}${e.startTime ? ` ${e.startTime}` : ''})` : ''}
                 </option>
               ))}
           </select>
           {anotherShowLive && (
             <button
               type="button"
-              onClick={() => onSelectShow('')}
+              onClick={() => onSelectShow(liveShows[0].id)}
               className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-2xs"
             >
               <Radio className="w-4 h-4" aria-hidden="true" />
@@ -255,6 +295,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
         </button>
       </div>
 
+      {devicePanel}
       {profile.warning && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
       <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-[#060E11] text-white rounded-2xl border border-slate-800/90 min-h-[70vh] p-5 sm:p-8 flex flex-col gap-6 overflow-auto shadow-md">
         <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">

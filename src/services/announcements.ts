@@ -7,6 +7,12 @@ import type {
 import { apiFetch } from "./http";
 
 export const announcementsApi = {
+	async remind(id: string, userIds: string[]) {
+		return apiFetch<{ sent: number; answered: number; alreadySent: number; unavailable: number }>(
+			`/api/v1/announcements/${encodeURIComponent(id)}/remind`,
+			{ method: "POST", json: { userIds } },
+		);
+	},
 	async list(): Promise<AnnouncementRecord[]> {
 		const result = await apiFetch<{ rows: AnnouncementRecord[] }>(
 			"/api/v1/announcements",

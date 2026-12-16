@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { HandoffPractice } from './HandoffPractice';
+import { PairedHandoff } from './PairedHandoff';
 import { ArrowRight, CalendarClock, ClipboardCheck, Clapperboard, FilePenLine, GraduationCap, Images, Radio, UsersRound } from 'lucide-react';
 import { ACADEMY_EXERCISES, ACADEMY_TRAINING_PATHS, type AcademyExercise } from '../../content/academy';
 import { AcademyTrainingPath } from './AcademyTrainingPath';
@@ -113,6 +115,8 @@ export function AcademyView({ currentUser }: { currentUser: User }) {
           تبقى النتائج في هذه الصفحة فقط؛ لا تغيّر سجلات العمل أو الصلاحيات ولا ترسل أوامر بث.
         </p>
       </section>}
+      <HandoffPractice />
+      <PairedHandoff key={currentUser.id} />
       <section aria-label="تمارين قصيرة" className="space-y-2.5">
         <h2 className="text-base font-semibold text-slate-900">تمارين تناسب عملك</h2>
         {exercises.map(exercise => <Exercise key={`short-${exercise.id}`} exercise={exercise} />)}

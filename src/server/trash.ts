@@ -82,8 +82,23 @@ export function readTrashPage(db: NewsroomDatabase, auth: AuthContext, scope: { 
       if (!matchesQuery(q, title || row.id) || !canRestoreTrashRecord(auth, row.c, row.d, lookup, list)) continue;
       const { days, activeSince } = retention.byCollection[row.c];
       const retentionDays = activeSince && deletedAt < activeSince ? 0 : days;
+      const dependencies: NonNullable<TrashItem['dependencies']> = [];
+      function check(target: TrashCollection, label: string, values: unknown[]) {
+        const ids = [...new Set(values.filter((id): id is string => typeof id === 'string' && !!id))];
+        if (!ids.length) return;
+        const unavailable = ids.filter(id => {
+          const record = db.getRow(target, id);
+          return !record || record.d.deletedAt || record.d.privateMessageMedia || !canRead(auth, target, record.d, lookup);
+        }).length;
+        dependencies.push({ label, total: ids.length, unavailable });
+      }
+      if (Array.isArray(row.d.attachments)) check('media', 'المرفقات', row.d.attachments.map((file: { id?: string }) => file?.id));
+      if (Array.isArray(row.d.linkedNewsIds)) check('news', 'الأخبار المرتبطة', row.d.linkedNewsIds);
+      if (row.c === 'episodes') check('programs', 'البرنامج', [row.d.programId]);
+      if (row.c === 'bulletinStories') check('bulletins', 'النشرة', [row.d.bulletinId]);
+      if (row.c === 'bookings') check('resources', 'المورد', [row.d.resourceId]);
       items.push({ collection: row.c, id: row.id, title: title?.trim() || row.id,
-        deletedAt, version: row.v, retentionDays });
+        deletedAt, version: row.v, retentionDays, ...(dependencies.length ? { dependencies } : {}) });
       if (items.length > limit) break;
     }
     if (rows.length < SCAN_SIZE) break;

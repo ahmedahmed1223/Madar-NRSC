@@ -1,5 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { startFieldUploads, verifyFieldScope } from '../../src/services/fieldUploadQueue';
+import { compareFieldUploads, startFieldUploads, verifyFieldScope } from '../../src/services/fieldUploadQueue';
+import type { FieldUpload } from '../../src/services/fieldUploadStore';
+
+it('sends urgent field files first, then normal files in original order without changing resumable IDs', () => {
+  const files = ['long', 'normal', 'urgent'].map((queueId, index) => ({
+    queueId, createdAt: new Date(index * 1000).toISOString(), urgent: queueId === 'urgent', state: 'waiting',
+  } as FieldUpload));
+  expect([...files].reverse().sort(compareFieldUploads).map(item => item.queueId)).toEqual(['urgent', 'long', 'normal']);
+});
 
 const state = vi.hoisted(() => ({
   database: 'previous-db',

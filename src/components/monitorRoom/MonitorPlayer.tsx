@@ -6,6 +6,8 @@ import type { MonitorChannel } from '../../shared/monitorRoom';
 const STATUSES = {
   loading: 'جارٍ الاتصال',
   playing: 'بث مباشر',
+  frozen: 'تجمّد الفيديو منذ 15 ثانية أو أكثر',
+  paused: 'متوقف يدويًا',
   waiting: 'جارٍ استعادة الاتصال',
   error: 'تعذّر تشغيل البث. تحقّق من الرابط أو أعد المحاولة.',
   unsupported: 'هذا المتصفح لا يدعم تشغيل HLS. يمكنك فتح المصدر مباشرة.',
@@ -22,6 +24,7 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<Status>('loading');
+  const [outage, setOutage] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const sequence = useRef(0);
   const onStatusRef = useRef(onStatus);
@@ -35,6 +38,8 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
         Object.hasOwn(STATUSES, event.data.value)) {
         const next = event.data.value as Status;
         setStatus(next);
+        if (next === 'loading') setOutage(0);
+        if (next === 'playing' && Number.isSafeInteger(event.data.outage)) setOutage(event.data.outage);
         onStatusRef.current?.(next === 'playing');
       }
     };
@@ -83,6 +88,7 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
         (unavailable ? 'text-rose-800' : status === 'playing' ? 'text-red-700' : 'text-slate-700')}>
         <Icon size={15} aria-hidden="true" className={waiting ? 'shrink-0 motion-safe:animate-spin' : 'shrink-0'} />
         {STATUSES[status]}
+        {status === 'playing' && outage > 0 && ` · آخر انقطاع ${outage} ثانية`}
       </p>
       <button type="button" className={action + ' min-w-11 px-2'} title="إعادة الاتصال" aria-label={'إعادة اتصال ' + channel.name}
         onClick={reconnect}><RefreshCw size={17} aria-hidden="true" />{unavailable && 'إعادة الاتصال'}</button>

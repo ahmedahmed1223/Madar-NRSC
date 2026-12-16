@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
@@ -23,10 +24,33 @@ import { moduleForLink } from '../shared/moduleAccess';
 import { moduleAllowedForUser } from './moduleAccess';
 import { taskAssigneeId } from '../shared/assignedWork';
 import type { AppNotification } from '../types';
-import { isStepOpen, type ProductionCard } from '../shared/productionCards';
+import { isStepOpen, stepStatusName, type ProductionCard } from '../shared/productionCards';
+import { storyStatusName } from '../shared/bulletins';
 
 function listData(db: NewsroomDatabase, collection: CollectionName): any[] {
   return db.listCollection(collection).map((r) => r.d);
+}
+
+export function suggestTaskResume(db: NewsroomDatabase, completedId: string, now: string) {
+  for (const { d: task } of db.listCollection('tasks')) {
+    if (task.deletedAt || task.status !== 'BLOCKED' || !Array.isArray(task.dependsOnTaskIds) ||
+        !task.dependsOnTaskIds.includes(completedId)) continue;
+    const userId = taskAssigneeId(task);
+    const user = userId && db.getRow('users', userId)?.d;
+    if (!user || user.deletedAt || user.isActive === false || !moduleAllowedForUser(db, 'tasks', userId)) continue;
+    const auth = buildAuthContext(db, user, 'resume-suggestion');
+    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+    if (!canRead(auth, 'tasks', task, lookup) || !task.dependsOnTaskIds.every((id: string) => {
+      const source = lookup('tasks', id);
+      return source && !source.deletedAt && ['COMPLETED', 'DONE'].includes(source.status) && canRead(auth, 'tasks', source, lookup);
+    })) continue;
+    // Reopening a prerequisite does not create another prompt for this same pause.
+    const key = JSON.stringify([task.id, userId, task.statusHistory?.at(-1)?.at]);
+    const id = 'resume-' + createHash('sha256').update(key).digest('hex');
+    if (db.getRow('notifications', id, true)) continue;
+    writeNotification(db, { userId, title: 'اقتراح استئناف العمل', message: 'اكتملت متطلبات المهمة · ' + task.title,
+      linkUrl: '/tasks/' + task.id, category: 'assignment', inAppOnly: true }, { id, createdAt: now });
+  }
 }
 
 export function notifyUser(
@@ -47,10 +71,10 @@ export function notifyUser(
 }
 
 /** Preserve the original snapshot and actual receipt flags. Completing work is not reading a message. */
-function resolveActions(db: NewsroomDatabase, link: string, done: (notice: AppNotification) => boolean) {
+function resolveActions(db: NewsroomDatabase, link: string, done: (notice: AppNotification) => boolean, outcome: (notice: AppNotification) => string) {
   const resolvedAt = new Date().toISOString();
   for (const row of db.openActionNotices(link)) {
-    if (done(row.d)) db.writeRow('notifications', row.id, { ...row.d, resolvedAt }, row.p, null);
+    if (done(row.d)) db.writeRow('notifications', row.id, { ...row.d, resolvedAt, resolution: outcome(row.d) }, row.p, null);
   }
 }
 
@@ -61,15 +85,15 @@ export function resolveCardActions(db: NewsroomDatabase, card: ProductionCard) {
     if (card.status !== 'OPEN' || !step || !isStepOpen(step)) return true;
     if (notice.actionKind === 'card-review') return step.status !== 'IN_REVIEW' || step.reviewerId !== notice.userId;
     return step.status === 'IN_REVIEW' || (!!step.assigneeId && step.assigneeId !== notice.userId);
-  });
+  }, notice => card.status !== 'OPEN' ? 'انتهى التكليف' : stepStatusName(steps.get(notice.actionStepId || '')?.status) || 'أزيلت المرحلة');
 }
 
 function storyLink(story: { bulletinId: string; id: string }) {
   return `/bulletins/${story.bulletinId}?story=${encodeURIComponent(story.id)}`;
 }
 
-export function resolveStoryActions(db: NewsroomDatabase, story: { bulletinId: string; id: string }) {
-  resolveActions(db, storyLink(story), () => true);
+export function resolveStoryActions(db: NewsroomDatabase, story: { bulletinId: string; id: string }, outcome = 'أزيلت القصة') {
+  resolveActions(db, storyLink(story), () => true, () => outcome);
 }
 
 /** Colleagues as card notices need them: station, role, department and what they may do on cards. */
@@ -118,7 +142,8 @@ function approversFor(db: NewsroomDatabase, step: ApprovalStep, bulletin: any): 
 export function notifyBulletinStory(db: NewsroomDatabase, before: any, after: any, auth: AuthContext): void {
   const approvalsChanged = (after.approvals?.length || 0) !== (before?.approvals?.length || 0);
   if (before && (after.deletedAt || after.killed || before.bulletinId !== after.bulletinId ||
-      before.status !== after.status || approvalsChanged)) resolveStoryActions(db, before);
+      before.status !== after.status || approvalsChanged)) resolveStoryActions(db, before,
+        after.deletedAt || after.killed ? 'أُخرجت القصة من النشرة' : storyStatusName(after.status));
   if (after.deletedAt || after.killed) return;
   const bulletin = db.getRow('bulletins', String(after.bulletinId))?.d;
   if (!bulletin) return;

@@ -103,11 +103,10 @@ export function BreakingNewsTicker(props: Props) {
   }, [visible, preferences, account, items, wires, canWires, announcements, allowNotices, notifications, now, showFocus, focuses]);
 
   const close = () => setSettingsOpen(false);
-  const save = (next: TickerPreferences) => {
+  const persist = (next: TickerPreferences) => {
     setPreferences(next);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); }
     catch { notify({ type: 'warning', message: 'تسري اختيارات الشريط حتى إغلاق هذه الصفحة فقط.' }); }
-    close();
   };
   return <>
     <AnnouncementAlertHost currentUser={account} onAir={props.onAir} readingDetail={props.readingDetail} onRecords={setAnnouncements} />
@@ -115,7 +114,8 @@ export function BreakingNewsTicker(props: Props) {
       suspended={settingsOpen} onSettings={() => setSettingsOpen(true)}
       onOpen={path => { if (notificationInboxPath(path, can)) props.onOpen(path); }} />}
     {settingsOpen && <FollowTickerSettings value={preferences} sources={sourceChoices}
-      onSave={save} onClose={close}
+      onSave={next => { persist(next); close(); }} onClose={close}
+      onLimitChange={limit => persist({ ...preferences, limit })}
       onManageNotices={allowNotices ? () => { close(); props.onOpen('/announcements'); } : undefined}
       onManageSources={can('settings') && RbacService.hasPermission(account, 'system.settings')
         ? () => { close(); props.onManageSources(); } : undefined} />}

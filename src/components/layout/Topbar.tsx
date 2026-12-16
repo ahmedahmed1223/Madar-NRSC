@@ -138,16 +138,49 @@ export const Topbar: React.FC<TopbarProps> = ({
     // Include forms rendered in the adjacent portal. Feeding the height back to the
     // bar's own min-height would keep a wrapped toolbar tall after resizing.
     const measure = () => {
-      const height = bar.offsetHeight;
+      const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+      const sticky = tabs && getComputedStyle(tabs).position === 'sticky';
+      if (sticky) tabs.style.top = bar.offsetHeight + 'px';
+      const height = bar.offsetHeight + (sticky ? tabs.offsetHeight : 0);
       main.style.setProperty('--workspace-toolbar-height', height + 'px');
       forms?.style.setProperty('--workspace-toolbar-height', height + 'px');
       scroller.style.scrollPaddingBlockStart = 'calc(' + height + 'px + 0.75rem)';
     };
     const observer = new ResizeObserver(measure);
     observer.observe(bar);
-    measure();
-    return () => {
+    const slots = new MutationObserver(() => {
       observer.disconnect();
+      observer.observe(bar);
+      const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+      if (tabs) observer.observe(tabs);
+      measure();
+    });
+    slots.observe(scroller, { childList: true });
+    const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+    if (tabs) observer.observe(tabs);
+    measure();
+    // A desktop breakpoint can put a partially visible heading action under
+    // the sticky workspace tabs. Preserve the reading position deeper down.
+    let previousWidth = scroller.clientWidth;
+    const viewport = new ResizeObserver(() => {
+      if (previousWidth === scroller.clientWidth) return;
+      previousWidth = scroller.clientWidth;
+      const tabs = scroller.querySelector<HTMLElement>('#workspace-records');
+      const edge = tabs && getComputedStyle(tabs).position === 'sticky'
+        ? tabs.getBoundingClientRect().bottom : bar.getBoundingClientRect().bottom;
+      for (const action of main.querySelectorAll<HTMLElement>('.workspace-heading :is(button, a)')) {
+        const rect = action.getBoundingClientRect();
+        if (rect.top < edge && rect.bottom > edge) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop - (edge - rect.top) - 8);
+          break;
+        }
+      }
+    });
+    viewport.observe(scroller);
+    return () => {
+      viewport.disconnect();
+      observer.disconnect();
+      slots.disconnect();
       main.style.removeProperty('--workspace-toolbar-height');
       forms?.style.removeProperty('--workspace-toolbar-height');
       scroller.style.removeProperty('scroll-padding-block-start');

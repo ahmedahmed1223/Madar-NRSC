@@ -107,6 +107,7 @@ export function passQuality(newsId: string, note = '', user: User = apiService.g
 }
 
 export interface FieldBreakingInput {
+  correction?: boolean;
   id?: string;
   title: string;
   locationName: string;
@@ -137,7 +138,8 @@ export function sendFieldUpdate(newsId: string, input: FieldBreakingInput, id: s
   const issue = fieldBreakingLineError(input.line, editorialDefaults(apiService.getSettings(), item.stationId).fieldBreakingLineLimit);
   if (issue) throw new Error(issue);
   return apiService.addComment({ kind: 'news', id: item.id, title: item.title },
-    input.line, [], undefined, id, { title: input.title.trim() || item.title, locationName: input.locationName.trim(), mediaIds: input.mediaIds });
+    input.line, [], undefined, id, { title: input.title.trim() || item.title, locationName: input.locationName.trim(), mediaIds: input.mediaIds,
+      eventAt: new Date().toISOString(), correction: input.correction });
 }
 
 /**
@@ -199,14 +201,14 @@ export function deskCandidates(news: NewsItem): User[] {
     RbacService.canOpenScreen(user, 'news'));
 }
 
-export function assignDeskEditor(newsId: string, editorId: string): NewsItem {
+export function assignDeskEditor(newsId: string, editorId: string, reason = ''): NewsItem {
   const actor = apiService.getCurrentUser();
   return updateNews(newsId, item => {
     const editor = deskCandidates(item).find(user => user.id === editorId);
     if (!editor) throw new Error('المحرر غير متاح لهذا الخبر.');
     if (editorId === item.deskAssignment?.userId) return item;
     const at = new Date().toISOString();
-    return { ...item, deskAssignment: { userId: editor.id, userName: editor.fullName, at }, deskReceipt: undefined,
+    return { ...item, deskAssignment: { userId: editor.id, userName: editor.fullName, at, reason: reason.trim() }, deskReceipt: undefined,
       updatedAt: at, workflowLogs: [...(item.workflowLogs || []), logEntry(item, actor, 'DESK_ASSIGNED', `أُسند التحرير إلى ${editor.fullName}`, at)] };
   });
 }

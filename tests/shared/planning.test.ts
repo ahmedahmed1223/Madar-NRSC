@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { inQuietHours, isFlashWire, prefsError, wantsDelivery, watchWordHits, defaultPrefs } from '../../src/shared/notifications';
 import { bookingConflicts, bookingError, bookingsOnDay, diaryError, weekDays } from '../../src/shared/planning';
-import { asRunShow } from '../../src/shared/asrun';
+import { asRunShow, asRunVariance } from '../../src/shared/asrun';
 import { embargoDenial, isUnderEmbargo } from '../../src/shared/newsWorkflow';
 
 describe('wire alerts', () => {
@@ -102,5 +102,11 @@ describe('embargo and as-run', () => {
     expect(r.actualSeconds).toBe(300);
     expect(r.plannedSeconds).toBe(300);
     expect(r.rows.map((x) => x.diffSeconds)).toEqual([60, -60]);
+    const review = asRunShow(state, { ...show, rundown: [{ id: 's1', durationSeconds: 30 }, { id: 's2', durationSeconds: 210 }] });
+    const unchanged = structuredClone(review.rows);
+    expect(asRunVariance(review)).toMatchObject({
+      net: 60, overruns: [{ segmentId: 's1', diffSeconds: 90 }], underruns: [{ segmentId: 's2', diffSeconds: -30 }],
+    });
+    expect(review.rows).toEqual(unchanged);
   });
 });

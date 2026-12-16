@@ -199,6 +199,16 @@ export function isBreakingLive(item: Pick<NewsItem, 'isBreaking' | 'status' | 'b
 
 export const DEFAULT_BREAKING_HOURS = 4;
 
+/** Keep the highest priority live item and rotate through the rest in pairs. */
+export function wallboardCycle<T extends Pick<NewsItem, 'isBreaking' | 'status' | 'breakingUntil' | 'deletedAt' | 'priority' | 'updatedAt'>>(items: T[], now: number) {
+  const priorities = { CRITICAL: 0, URGENT: 1, HIGH: 2, MEDIUM: 3, NORMAL: 3, LOW: 4 };
+  const activeBreaking = items.filter(item => isBreakingLive(item, now)).sort((a, b) =>
+    (priorities[a.priority] ?? 3) - (priorities[b.priority] ?? 3) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const remaining = activeBreaking.slice(1);
+  const pageStart = (Math.floor(now / 10000) % Math.max(1, Math.ceil(remaining.length / 2))) * 2;
+  return { activeBreaking, breaking: [...activeBreaking.slice(0, 1), ...remaining.slice(pageStart, pageStart + 2)] };
+}
+
 /** URL slug that keeps Arabic letters, drops punctuation and is unique via the id suffix. */
 export function makeNewsSlug(title: string, id: string): string {
   const base = (title || '')
@@ -229,6 +239,7 @@ export interface NewsQualityCheck {
 
 /** «أراجعها الآن»: one reviewer at a time. */
 export interface NewsReviewClaim {
+  reason?: string;
   userId: string;
   userName: string;
   at: string;

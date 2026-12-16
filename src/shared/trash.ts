@@ -77,6 +77,7 @@ export function trashRetentionError(value: unknown): string | null {
 }
 
 export interface TrashItem {
+  dependencies?: { total: number; unavailable: number; label: string }[];
   collection: TrashCollection;
   id: string;
   title: string;

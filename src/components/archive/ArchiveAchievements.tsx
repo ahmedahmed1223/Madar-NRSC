@@ -36,6 +36,7 @@ export function ArchiveAchievements({ capability, renderPreview }: {
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState<ArchiveAchievementPage>();
+  const [readAt, setReadAt] = useState(0);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<Row | null>(null);
@@ -56,7 +57,7 @@ export function ArchiveAchievements({ capability, renderPreview }: {
         if (!response.ok) throw new Error('تعذّر تحميل سجل الإنجاز من مَشهد. أعد المحاولة.');
         const data = archiveAchievementPage.safeParse(await response.json());
         if (!data.success) throw new Error('تعذّر قراءة نتيجة سجل الإنجاز.');
-        if (!controller.signal.aborted) setPage(data.data);
+        if (!controller.signal.aborted) { setPage(data.data); setReadAt(Date.now()); }
       })
       .catch(reason => { if (!controller.signal.aborted) setError(deadline.aborted ? 'انتهت مهلة تحميل سجل الإنجاز.' : reason.message); })
       .finally(() => { if (!controller.signal.aborted) setPending(false); });
@@ -96,6 +97,7 @@ export function ArchiveAchievements({ capability, renderPreview }: {
                 <dt className="text-xs font-medium text-slate-700">{labels[key]}</dt><dd className="text-lg font-bold tabular-nums">{page.counts[key]}</dd>
               </div>)}
             </dl>
+            <p className="text-sm">آخر قراءة {timestamp.format(readAt)} · {page.total} حركة. تُحسب المادة مرة واحدة ضمن موادك ولو شارك فيها زملاء، وتظهر عملياتك عليها منفصلة في السجل.</p>
             {page.total === 0 ? <p role="status">لا توجد إنجازات مسجّلة في هذه الفترة.</p> : <>
               <ul className="divide-y divide-slate-200 rounded border border-slate-200">
                 {page.items.map(row => <li key={rowKey(row)} className="flex min-w-0 flex-wrap items-center justify-between gap-2 p-2.5">

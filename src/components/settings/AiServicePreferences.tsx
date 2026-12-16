@@ -228,6 +228,7 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
         </div>
         <div id="ai-settings-features" className="scroll-mt-24">
           <AiFeaturePolicyFields routes={draft.featureRoutes} models={draft.models} enabledProviders={draft.providerEnabled}
+            preview={{ ...draft, textTariffs: draft.textTariffs ?? snapshot.inheritedTextTariffs ?? null }}
             onChange={featureRoutes => change({ ...draft, featureRoutes })} />
         </div>
         <div id="ai-settings-spend" className="scroll-mt-24 space-y-3">

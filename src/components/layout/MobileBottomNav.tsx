@@ -1,7 +1,8 @@
 import React from 'react';
 import { Briefcase, CheckSquare, Film, Home, Inbox, Menu, MessageSquare, Newspaper, NotebookPen, Radio, Tv } from 'lucide-react';
 import { RbacService } from '../../services/rbacService';
-import { sectionOrderFor } from '../../shared/navigation';
+import { useSectionOrder } from '../../hooks/useSectionOrder';
+import { canRequestBreaking } from '../../shared/newsWorkflow';
 import type { User } from '../../types';
 
 interface MobileBottomNavProps {
@@ -29,6 +30,15 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   inert = false,
 }) => {
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
+  // Below 360px, seven 44px touch targets plus the 52px notes dock cannot fit.
+  const [compact, setCompact] = React.useState(() => window.innerWidth < 360);
+  React.useEffect(() => {
+    const query = window.matchMedia('(max-width: 359px)');
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   const items: NavItem[] = [
     { id: 'dashboard', label: 'عملي', Icon: Home, match: ['dashboard'] },
@@ -45,7 +55,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     air: { id: 'on-air', label: 'الهواء', Icon: Radio, match: ['on-air', 'studio-screen', 'wallboard', 'bulletins'] },
     resources: { id: 'media', label: 'الوسائط', Icon: Film, match: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   };
-  const order = sectionOrderFor(currentUser).filter((id) => id in domainItems);
+  const order = useSectionOrder(currentUser).order.filter((id) => id in domainItems);
   for (const domain of order) {
     const candidate = domainItems[domain];
     if (canOpen(candidate.id)) {
@@ -71,7 +81,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   }
 
   const logTarget = canOpen('work-log') ? 'work-log' : canOpen('work-log-reports') ? 'work-log-reports' : null;
+  if (canOpen('news') && canRequestBreaking(permission => RbacService.hasPermission(currentUser, permission))) {
+    items.push({ id: 'news/new?breaking=1', label: 'بلاغ ميداني', Icon: Radio });
+  }
   if (logTarget) items.push({ id: logTarget, label: 'سجل العمل', Icon: NotebookPen, match: ['work-log', 'work-log-reports'] });
+  // Keep the direct field action. The general section is still available in More.
+  if (compact && items.length > 5) items.splice(1, 1);
 
   return (
     <nav

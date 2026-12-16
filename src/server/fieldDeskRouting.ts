@@ -11,10 +11,11 @@ import type { NewsroomDatabase } from './db';
 import { writeNotification } from './notifications';
 import { canRead, stationBindingVisible } from './policy';
 import { databaseRosterWindow } from './rosterProjection';
+import { newId } from '../shared/ids';
 
 const prefix = 'news.pendingDesk.';
 const keyFor = (id: string) => prefix + createHash('sha256').update(id).digest('hex');
-type Stage = { target: string; role: 'backup' | 'chief'; due: number };
+type Stage = { target: string; role: 'backup' | 'chief'; due: number; notified?: boolean };
 type Pending = { id: string; station?: string; at: string; stages: Stage[] };
 const minute = 60_000;
 
@@ -32,9 +33,10 @@ function eligible(db: NewsroomDatabase, item: NewsItem, settings: SystemSettings
 function stagesFor(item: NewsItem, settings: SystemSettings | undefined): Stage[] {
   const plan = editorialDefaults(settings, item.stationId);
   const start = Date.parse(item.breakingRequest!.at);
+  const interval = item.priority === 'URGENT' ? minute : 2 * minute;
   const stages: Stage[] = [];
-  if (plan.deskBackupId) stages.push({ target: plan.deskBackupId, role: 'backup', due: start + plan.deskBackupMinutes * minute });
-  if (plan.deskChiefId) stages.push({ target: plan.deskChiefId, role: 'chief', due: start + plan.deskChiefMinutes * minute });
+  if (plan.deskBackupId) stages.push({ target: plan.deskBackupId, role: 'backup', due: start + plan.deskBackupMinutes * interval });
+  if (plan.deskChiefId) stages.push({ target: plan.deskChiefId, role: 'chief', due: start + plan.deskChiefMinutes * interval });
   return stages;
 }
 
@@ -62,7 +64,8 @@ export function routeFieldDesk(db: NewsroomDatabase, item: NewsItem, settings: S
     }
   }
   const notified = new Set(recipients.map(user => user.id));
-  const stages = stagesFor(item, settings).filter(s => !notified.has(s.target) && s.target !== item.authorId);
+  const stages = stagesFor(item, settings).filter(s => (s.role === 'backup' || !notified.has(s.target)) && s.target !== item.authorId)
+    .map(stage => ({ ...stage, notified: notified.has(stage.target) }));
   if (stages.length) {
     const pending: Pending = { id: item.id, station: item.stationId, at: item.breakingRequest!.at, stages };
     db.setMeta(keyFor(item.id), JSON.stringify(pending));
@@ -82,7 +85,8 @@ export function sendDueDeskEscalations(db: NewsroomDatabase, now = Date.now()): 
     if (!pending.stages.some(stage => stage.due <= now)) continue;
     count += db.transaction(() => {
       if (db.lockMeta(key) !== value) return 0;
-      const item = db.getRow('news', pending.id)?.d as NewsItem | undefined;
+      const row = db.getRow('news', pending.id);
+      const item = row?.d as NewsItem | undefined;
       db.deleteMeta(key);
       if (!item || item.deletedAt || item.deskReceipt || item.status !== 'UNDER_REVIEW' ||
           item.stationId !== pending.station || item.breakingRequest?.at !== pending.at ||
@@ -99,9 +103,35 @@ export function sendDueDeskEscalations(db: NewsroomDatabase, now = Date.now()): 
         const recipient = db.getRow('users', stage.target)?.d;
         const chief = stage.role === 'chief';
         if (!eligible(db, item, settings, recipient, stage.role)) continue;
+        let assigned = false;
+        if (!chief && row && item.deskAssignment?.userId !== recipient.id) {
+          const zone = stationTimeZone(settings?.defaultTimezone) || 'UTC';
+          const day = stationWall(now, zone).date;
+          const duty = databaseRosterWindow(db, addDaysIso(day, -1), day, [recipient]).entries;
+          const active = onDutyAt(duty, now, departmentIdOf(recipient, departmentsOf(settings)), zone)
+            .some(entry => entry.userId === recipient.id && (!entry.stationId || entry.stationId === recipient.stationId));
+          const actor = actorContext(db, recipient, 'desk-routing', loadRoles(db), settings);
+          const at = new Date(now).toISOString();
+          const reason = 'انتهت مهلة تأكيد الاستلام ونُقل الخبر إلى البديل المناوب';
+          const deskAssignment = { userId: recipient.id, userName: recipient.fullName, at, reason };
+          if (active && canReceiveDesk(actor.can, recipient.id, { ...item, deskAssignment })) {
+            const log = { id: newId('log'), newsId: item.id, action: 'DESK_ASSIGNED', fromStatus: item.status, toStatus: item.status,
+              timestamp: at, comment: reason + ' · ' + recipient.fullName, changedBy: { id: 'system', name: 'نظام المناوبة', role: 'SYSTEM' } };
+            db.writeRow('news', item.id, { ...item, updatedAt: at, deskAssignment, workflowLogs: [...(item.workflowLogs || []), log] }, row.p, null);
+            assigned = true;
+          }
+        }
+        if (stage.notified) {
+          if (assigned) {
+            const previous = db.listCollection('notifications').find(n => n.d.userId === recipient.id && n.d.urgent &&
+              n.d.linkUrl === '/news/' + encodeURIComponent(item.id) && n.d.senderId === item.authorId && n.d.createdAt >= pending.at);
+            if (previous) db.writeRow('notifications', previous.id, { ...previous.d, title: 'انتهت المهلة · أكّد استلامك للخبر', isRead: false }, previous.p, null);
+          }
+          continue;
+        }
         writeNotification(db, {
           userId: recipient.id, category: 'news', urgent: true, senderId: item.authorId,
-          title: chief ? 'تصعيد لرئيس التحرير · عاجل بانتظار الاستلام' : 'تنبيه المحرر البديل · عاجل بانتظار الاستلام',
+          title: chief ? 'تصعيد لرئيس التحرير · عاجل بانتظار الاستلام' : assigned ? 'انتهت المهلة · أكّد استلامك للخبر' : 'تنبيه المحرر البديل · عاجل بانتظار الاستلام',
           message: item.title, linkUrl: '/news/' + encodeURIComponent(item.id),
         });
         sent++;

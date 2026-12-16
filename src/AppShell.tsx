@@ -10,6 +10,7 @@ import { ChangePasswordView } from './components/auth/ChangePasswordView';
 import { hasPreparedOfflineShell } from './services/offlineAirShell';
 
 import { offlineWorkLogProtection } from './services/offlineWorkLog';
+import { OfflineAccessStatus } from './components/auth/OfflineAccessStatus';
 import { automaticOfflineWorkspaceEnabled, offlineTabForPath, offlineWorkspacePreferenceKey, saveAutomaticOfflineWorkspace,
   type OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import { canFocus } from './shared/focus';
@@ -41,6 +42,7 @@ function OfflineMessage({ retry, workLog }: { retry: () => void; workLog?: () =>
     <FullScreenMessage>
       <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
       <span role="status">غير متصل بالخادم. ستظل مسوداتك المحلية محفوظة، ويعيد مدار التحقق من الجلسة تلقائيًا عند عودة الاتصال.</span>
+      <OfflineAccessStatus />
       <button type="button" onClick={retry} className="min-h-11 rounded-lg border border-slate-500 px-4">إعادة محاولة الاتصال</button>
       {workLog && <button type="button" onClick={workLog} className="min-h-11 rounded-lg bg-blue-700 px-4 font-bold text-white">فتح سجل العمل دون اتصال</button>}
       {airPrepared && <a

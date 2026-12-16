@@ -29,6 +29,10 @@ test('administrator controls module access in settings and connected workspaces 
     await expect(programmePreview).toContainText('البرامج');
     await programmes.selectOption('disabled');
     await assignments.selectOption('disabled');
+    await controls.getByText('مقارنة وصول الأدوار قبل الحفظ').click();
+    const comparisons = controls.getByRole('row').filter({ hasText: 'البرامج والحلقات' });
+    expect(await comparisons.count()).toBeGreaterThanOrEqual(3);
+    await expect(comparisons.first()).toBeVisible();
     await expect(programmePreview).toHaveText('محجوبة بإعداد إتاحة الوحدة');
     await save.click();
     await expect(controls.getByRole('status')).toHaveText('حُفظت إتاحة الوحدات');

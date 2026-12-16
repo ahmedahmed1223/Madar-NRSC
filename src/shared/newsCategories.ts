@@ -41,7 +41,7 @@ export function categoryTree(categories: Category[]) {
 }
 
 export function categoryBranchIds(categories: Category[], id: string) {
-  const groups = groupCategories(categories);
+  const groups = groupCategories(categories.map(item => item.mergedIntoId ? { ...item, parentId: item.mergedIntoId } : item));
   const pending = [id];
   const ids = new Set<string>();
   while (pending.length) {
@@ -54,12 +54,19 @@ export function categoryBranchIds(categories: Category[], id: string) {
 }
 
 export function resolveCategoryId(categories: Category[], value: string): string {
-  if (value === 'ALL' || categories.some(category => category.id === value)) return value;
-  return categories.find(category => category.nameAr === value)?.id ?? value;
+  if (value === 'ALL') return value;
+  const category = categories.find(item => item.id === value) ?? categories.find(item => item.nameAr === value);
+  return category?.mergedIntoId || category?.id || value;
 }
 
 export function categoryParentError(category: Category, categories: Category[]): string | null {
   const byId = new Map(categories.map(item => [item.id, item]));
+  if (category.mergedIntoId != null) {
+    const dest = byId.get(category.mergedIntoId);
+    if (!dest || dest.id === category.id || dest.mergedIntoId ||
+      categories.some(row => row.parentId === category.id || row.mergedIntoId === category.id)) return 'ادمج تصنيفًا فرعيًا بلا فروع في تصنيف نشط آخر';
+  }
+  if (category.parentId && byId.get(category.parentId)?.mergedIntoId) return 'اختر تصنيفًا رئيسيًا غير مدمج';
   const seen = new Set([category.id]);
   let parentId = category.parentId;
   while (parentId != null) {

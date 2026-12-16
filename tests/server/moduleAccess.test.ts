@@ -2,6 +2,8 @@ import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, DEMO_PASSWORD, listen, loginAgent } from '../helpers';
 import { searchArchive } from '../../src/server/archiveSearch';
+import { compareModuleAccess } from '../../src/shared/modulePreview';
+import { departmentsOf } from '../../src/shared/departments';
 
 const headers = { 'X-NRCS-Client': 'web' };
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -104,6 +106,30 @@ it('limits a feature by station and department, preserves news and restores the 
   expect(history[0].policy).toEqual({});
   expect((await save(history[0].policy)).body.results[0].ok).toBe(true);
   expect((await copilot()).status).toBe(400);
+});
+
+it('matches preview for three roles including the finishing route after applying the draft', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const roles = server.db.listCollection('roles').map(row => row.d);
+  const departments = departmentsOf(server.db.getRow('settings', 'singleton')?.d);
+  const policy = { programmes: { mode: 'selected' as const, roleIds: [roles.find(role => role.roleCode === 'PRODUCER').id] },
+    assignments: { mode: 'finishing' as const } };
+  const accounts = await Promise.all(['producer', 'editor', 'reporter'].map(async name => {
+    const agent = await loginAgent(server.app, name + '@akhbar.tv');
+    const user = (await agent.get('/api/v1/auth/me')).body.user;
+    const before = (await agent.get('/api/v1/data')).body.modules;
+    const programmes = compareModuleAccess('programmes', user, roles, departments, undefined, policy);
+    const assignments = compareModuleAccess('assignments', user, roles, departments, undefined, policy);
+    expect(programmes.before).toBe(before.programmes);
+    expect(assignments.before).toBe(before.assignments);
+    return { agent, programmes, assignments };
+  }));
+  expect((await admin.post('/api/v1/data/sync').set(headers).send({ ops: [settingsOp(policy)] })).body.results[0].ok).toBe(true);
+  for (const { agent, programmes, assignments } of accounts) {
+    const after = (await agent.get('/api/v1/data')).body.modules;
+    expect(after).toMatchObject({ programmes: programmes.after, assignments: assignments.after, assignmentIntake: assignments.intake });
+    expect(assignments.finishing).toBe(true);
+  }
 });
 
 it('stops new production cards while keeping existing work and the tasks module available', async () => {

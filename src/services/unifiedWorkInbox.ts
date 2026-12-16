@@ -18,6 +18,7 @@ export const UNIFIED_SOURCE_LABELS: Record<UnifiedWorkSource, string> = {
 };
 
 export interface UnifiedWorkItem {
+  origin?: { key: string; title: string };
   key: string;
   source: UnifiedWorkSource;
   sourceLabel: string;
@@ -65,6 +66,16 @@ export interface UnifiedWorkInput {
   requests: DeptRequest[];
   personalTasks: PersonalTask[];
   searchQuery?: string;
+}
+
+export function groupUnifiedWork(rows: readonly UnifiedWorkItem[], grouped: boolean) {
+  const groups = new Map<string, UnifiedWorkItem[]>();
+  for (const row of rows) {
+    const key = grouped && row.origin ? 'origin:' + row.origin.key : row.key;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  return [...groups.values()];
 }
 
 function normalizedPriority(priority?: NewsPriority): UnifiedWorkItem['priority'] {
@@ -120,6 +131,10 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
       items.push({
         key: `task:${task.id}`,
         source: 'TASK',
+        ...(task.relatedEntityId && task.relatedEntityType && { origin: {
+          key: task.relatedEntityType.toLowerCase() + ':' + task.relatedEntityId,
+          title: task.relatedEntityTitle || task.relatedEntityId,
+        } }),
         sourceLabel: UNIFIED_SOURCE_LABELS.TASK,
         id: task.id,
         taskId: task.id,
@@ -154,6 +169,7 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
         items.push({
           key: `card:${card.id}:${step.id}`,
           source: 'CARD_STEP',
+          ...(card.target && { origin: { key: card.target.kind + ':' + card.target.id, title: card.target.title } }),
           sourceLabel: claimable ? 'خطوة متاحة للاستلام' : UNIFIED_SOURCE_LABELS.CARD_STEP,
           id: card.id,
           title: step.title ? `${card.title} — ${step.title}` : card.title,
@@ -186,6 +202,9 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
       items.push({
         key: `request:${req.id}`,
         source: 'REQUEST',
+        ...(req.link && (req.link.newsId || req.link.episodeId) && { origin: {
+          key: req.link.newsId ? 'news:' + req.link.newsId : 'episode:' + req.link.episodeId, title: req.link.title,
+        } }),
         sourceLabel: UNIFIED_SOURCE_LABELS.REQUEST,
         id: req.id,
         title: typeName ? `${typeName}: ${req.title}` : req.title,
@@ -233,7 +252,7 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
   }
 
   const filtered = searchQuery.trim()
-    ? items.filter((item) => matchesQuery(searchQuery, item.id, item.title, item.subtitle, item.sourceLabel, item.statusLabel, item.assigneeName, item.searchTerms))
+    ? items.filter((item) => matchesQuery(searchQuery, item.id, item.title, item.origin?.title, item.subtitle, item.sourceLabel, item.statusLabel, item.assigneeName, item.searchTerms))
     : items;
 
   return filtered.sort(compareUnifiedFollowUp);

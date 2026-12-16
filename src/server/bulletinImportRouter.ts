@@ -18,6 +18,8 @@ import { canRead } from './policy';
 import { moduleAllowed } from './moduleAccess';
 import { writeNotification } from './notifications';
 import { recordWorkLogCompletion } from './workLogCompletions';
+import { isLockActive, lockIdFor } from '../shared/collections';
+import type { BulletinReimportPlan } from '../shared/bulletinImport';
 
 const memberId = z.string().min(1).max(160);
 const rowSchema = z.object({
@@ -43,6 +45,7 @@ const importSchema = z.object({
   includeVideoDurations: z.boolean().default(false),
   taskMode: z.enum(BULLETIN_IMPORT_TASK_MODES),
   rows: z.array(rowSchema).min(1).max(150),
+  reimport: z.object({ bulletinId: memberId, revision: z.string().length(64), selected: z.array(z.number().int().positive()).min(1).max(150) }).optional(),
 });
 
 function importContext(db: NewsroomDatabase, auth: AuthContext) {
@@ -63,6 +66,50 @@ function importContext(db: NewsroomDatabase, auth: AuthContext) {
 
 type ImportPayload = Omit<z.output<typeof importSchema>, 'key'>;
 type ImportResult = { id: string; stories: number; tasks: number; completedTasks: number };
+
+function compareImport(db: NewsroomDatabase, auth: AuthContext, payload: ImportPayload): BulletinReimportPlan | null {
+  const matches = db.listCollection('bulletins').filter(({ d }) => !d.deletedAt && d.stationId === auth.user.stationId &&
+    d.date === payload.date && d.startTime === payload.time && d.title === payload.title && d.kind === payload.kind &&
+    d.programmeId === payload.programmeId && canRead(auth, 'bulletins', d));
+  if (!matches.length) return null;
+  if (matches.length !== 1) throw new BusinessWriteError(409, 'يوجد أكثر من عدد مطابق. راجع التاريخ ووقت النشرة والعنوان.');
+  const [bulletin] = matches;
+  if (bulletin.d.status === 'ON_AIR' || db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') {
+    throw new BusinessWriteError(409, 'لا يمكن إعادة استيراد نشرة على الهواء.');
+  }
+  const records = db.listCollection('bulletinStories').filter(row => !row.d.deletedAt && row.d.bulletinId === bulletin.id)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const changes: BulletinReimportPlan['changes'] = [];
+  const seen = new Set<number>();
+  for (const row of payload.rows) {
+    if (seen.has(row.row)) throw new BusinessWriteError(400, 'رقم الصف مكرر.');
+    seen.add(row.row);
+    const same = records.filter(record => record.d.slug === row.slug);
+    const item = { row: row.row, slug: row.slug };
+    if (same.length > 1 || payload.rows.some(other => row !== other && other.slug === row.slug)) {
+      changes.push({ ...item, kind: 'blocked' });
+      continue;
+    }
+    const current = same[0];
+    if (!current) {
+      changes.push({ ...item, kind: 'append', to: row.durationSeconds });
+      continue;
+    }
+    const duration = importedStoryDuration(row.type, row.durationSeconds, payload.includeVideoDurations);
+    const field = 'clipSeconds' in duration ? 'clipSeconds' : 'manualSeconds';
+    const to = duration[field];
+    if (current.d.type !== row.type || current.d.script !== row.script) {
+      changes.push({ ...item, kind: 'blocked', storyId: current.id });
+    } else if (to !== undefined && to !== current.d[field]) {
+      const locked = isLockActive(db.getRow('editLocks', lockIdFor('bulletinStories', current.id))?.d);
+      changes.push({ ...item, kind: current.d.status === 'DRAFT' && !locked && !current.d.killed ? 'duration' : 'blocked',
+        storyId: current.id, from: current.d[field], to });
+    }
+  }
+  const revision = createHash('sha256').update(JSON.stringify([bulletin.id, bulletin.v, records.map(r => [r.id, r.v]),
+    payload.rows, payload.includeVideoDurations, changes])).digest('hex');
+  return { bulletinId: bulletin.id, revision, changes };
+}
 
 /** Called by the business dispatcher with a fresh actor inside the revision-locked transaction. */
 export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, payload: ImportPayload,
@@ -96,9 +143,22 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
   }
   const receipt = 'bulletin_import:' + createHash('sha256').update(JSON.stringify([auth.user.id, idempotencyKey])).digest('hex');
   const previous = db.lockMeta(receipt, '');
-  if (previous) return JSON.parse(previous);
+  const selection = payload.reimport && createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  if (previous) {
+    const saved = JSON.parse(previous);
+    if (saved.selection !== selection) throw new BusinessWriteError(409, 'تغيّرت الفروق أو الصفوف المحددة بعد الحفظ. أعد المقارنة.');
+    return saved.result ?? saved;
+  }
   const now = new Date().toISOString();
-  const id = newId('bul');
+  const update = payload.reimport;
+  const plan = update && compareImport(db, auth, payload);
+  if (update && (!plan || plan.revision !== update.revision || plan.bulletinId !== update.bulletinId)) {
+    throw new BusinessWriteError(409, 'تغيّرت النشرة أو قفل إحدى القصص. أعد المقارنة قبل تطبيق الفروق.');
+  }
+  if (update && !auth.can('bulletins.manage') && !auth.can('bulletins.edit')) {
+    throw new BusinessWriteError(403, 'تحتاج صلاحية تحرير النشرات لتطبيق الفروق.');
+  }
+  const id = plan?.bulletinId ?? newId('bul');
   const bulletin = {
     id, title: payload.title, kind: payload.kind, date: payload.date, startTime: payload.time,
     plannedSeconds: payload.minutes * 60,
@@ -108,9 +168,14 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
   };
   const invalidBulletin = bulletinError(bulletin, scope.settings);
   if (invalidBulletin) throw new BusinessWriteError(400, invalidBulletin);
-  const stories = payload.rows.map((row, index) => {
+  const selected = plan?.changes.filter(change => update?.selected.includes(change.row) && change.kind !== 'blocked');
+  if (selected && selected.length !== update?.selected.length) throw new BusinessWriteError(409, 'راجع الفروق المختارة.');
+  const rows = selected ? payload.rows.filter(row => selected.some(change => change.row === row.row && change.kind === 'append')) : payload.rows;
+  const existing = plan ? db.listCollection('bulletinStories').filter(row => row.d.bulletinId === id && !row.d.deletedAt) : [];
+  const lastRank = existing.reduce((max, row) => Math.max(max, Number(row.d.rank) || 0), 0);
+  const stories = rows.map((row, index) => {
     const writer = row.editorId ? people.get(row.editorId) : undefined;
-    const story = { id: newId('bst'), bulletinId: id, rank: (index + 1) * 1000,
+    const story = { id: newId('bst'), bulletinId: id, rank: lastRank + (index + 1) * 1000,
       slug: row.slug, type: row.type, storyKindId: row.storyKindId, script: row.script, status: 'DRAFT',
       ...importedStoryDuration(row.type, row.durationSeconds, payload.includeVideoDurations),
       directorNotes: row.notes, writerId: writer?.id || auth.user.id, writerName: writer?.fullName || auth.user.fullName,
@@ -119,12 +184,22 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
     if (invalidStory) throw new BusinessWriteError(400, `الصف ${row.row}: ${invalidStory}`);
     return story;
   });
-  db.writeRow('bulletins', id, bulletin, 0, auth.user.id);
+  if (!plan) db.writeRow('bulletins', id, bulletin, 0, auth.user.id);
+  for (const change of selected ?? []) {
+    if (change.kind !== 'duration' || !change.storyId) continue;
+    const current = existing.find(record => record.id === change.storyId)!;
+    const source = payload.rows.find(row => row.row === change.row)!;
+    const next = { ...current.d, ...importedStoryDuration(source.type, change.to, payload.includeVideoDurations), updatedAt: now };
+    const invalid = storyError(next, scope.settings, current.d);
+    if (invalid) throw new BusinessWriteError(400, invalid);
+    db.recordHistory('bulletinStories', current.id, current.v, current.d, auth.user.id, auth.user.fullName);
+    db.writeRow('bulletinStories', current.id, next, current.p, auth.user.id);
+  }
   let tasks = 0;
   for (const [index, story] of stories.entries()) {
     db.writeRow('bulletinStories', story.id, story, index, auth.user.id);
     if (taskMode === 'none') continue;
-    const row = payload.rows[index];
+    const row = rows[index];
     const assignments = [[row.editorId, 'تحرير'], [row.montageId, 'مونتاج']] as const;
     for (const [assigneeId, action] of assignments) {
       const person = assigneeId && people.get(assigneeId);
@@ -161,7 +236,8 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
       : taskMode === 'TODO'
         ? `، ${tasks} تكليفات جديدة`
         : '';
-  const auditDetails = `استيراد إعداد نشرة «${payload.title}» (${payload.date} ${payload.time}) — ${stories.length} قصص${taskModeSummary}`;
+  const auditDetails = `استيراد إعداد نشرة «${payload.title}» (${payload.date} ${payload.time}) — ${stories.length} قصص${taskModeSummary}` +
+    (selected ? ' · تطبيق فروق الصفوف ' + selected.map(change => change.row).join('، ') : '');
   const auditId = newId('aud');
   db.writeRow(
     'auditLogs',
@@ -201,8 +277,8 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
     db.positionBounds('activityLogs').min - 1,
     auth.user.id
   );
-  const saved = { id, stories: stories.length, tasks, completedTasks: taskMode === 'COMPLETED' ? tasks : 0 };
-  db.setMeta(receipt, JSON.stringify(saved));
+  const saved = { id, stories: existing.length + stories.length, tasks, completedTasks: taskMode === 'COMPLETED' ? tasks : 0 };
+  db.setMeta(receipt, JSON.stringify(selection ? { selection, result: saved } : saved));
   return saved;
 }
 
@@ -218,6 +294,18 @@ export function bulletinImportRouter(db: NewsroomDatabase, sync: SyncService): R
       tasksEnabled: scope.tasksEnabled,
       canImportAired: scope.canImportAired,
     });
+  });
+  router.post('/compare', (req, res) => {
+    const auth = req.auth!;
+    if (!importContext(db, auth).allowed) { res.status(403).json({ error: 'لا تملك صلاحية الاستيراد.' }); return; }
+    const parsed = importSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'راجع بيانات النشرة.' }); return; }
+    try {
+      res.json({ plan: compareImport(db, auth, parsed.data) });
+    } catch (error) {
+      if (!(error instanceof BusinessWriteError)) throw error;
+      res.status(409).json({ error: error.message });
+    }
   });
   router.post('/', async (req, res) => {
     const parsed = importSchema.safeParse(req.body);

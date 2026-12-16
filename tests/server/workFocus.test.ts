@@ -10,6 +10,32 @@ const web = { 'X-NRCS-Client': 'web' };
 const draft = { title: 'تغطية خاصة', startsOn: '2020-01-01', endsOn: '2099-01-01', state: 'OPEN',
   stationIds: [] as string[], departmentIds: [] as string[], priority: 'URGENT' };
 
+it('documents one late record once across three branches and the parent without bypassing open branches', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const parent = (await admin.post(api).set(web).send(draft).expect(201)).body;
+  const children: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const child = (await admin.post(api).set(web).send({ ...draft, title: 'فرع ' + i, parentId: parent.id }).expect(201)).body;
+    children.push(child.id);
+  }
+  server.db.writeRow('tasks', 'late-branch', { id: 'late-branch', title: 'تسليم خارجي', status: 'TODO', dueDate: '2021-01-01', assigneeId: 'usr-3' }, 0, null);
+  const path = (id: string) => api + '/' + id;
+  for (const id of [children[0], parent.id]) await admin.post(path(id) + '/links').set(web).send({ kind: 'tasks', recordId: 'late-branch' }).expect(200);
+  const close = (id: string, extra = {}) => admin.patch(path(id)).set(web).send({ state: 'CLOSED', revision: 1, ...extra });
+  await close(children[0]).expect(422);
+  const exception = { followUpId: 'usr-3', closureReason: 'المتابعة في الوردية التالية' };
+  await close(children[0], exception).expect(200);
+  await close(children[0], exception).expect(409);
+  await close(parent.id).expect(422);
+  for (const id of children.slice(1)) await close(id).expect(200);
+  const data = (await admin.get(path(parent.id)).expect(200)).body;
+  expect(data.topic.children).toHaveLength(3);
+  expect(data.topic.totals.overdue).toBe(1);
+  expect(data.unresolvedOverdue).toBe(0);
+  expect(data.topic.children.find((child: { id: string }) => child.id === children[0])).toMatchObject(exception);
+  await close(parent.id).expect(200);
+});
+
 it('protects scope changes and revisions and closes links after the deadline or terminal state', async () => {
   const { db, app } = server;
   const lead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;

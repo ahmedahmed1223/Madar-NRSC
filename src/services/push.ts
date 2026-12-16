@@ -1,4 +1,5 @@
 import { apiService } from './api';
+import './pushTrials';
 
 /** Web Push works on HTTPS (or localhost) in browsers with service workers. */
 export function pushSupport(): { ok: boolean; reason?: string } {

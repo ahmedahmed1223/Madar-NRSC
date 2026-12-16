@@ -84,6 +84,8 @@ export type NewsStatus =
 
 export interface Category {
   id: string;
+  /** Reversible alias. Historical records keep their original source ID and name. */
+  mergedIntoId?: string | null;
   nameAr: string;
   parentId?: string | null;
   nameEn?: string;
@@ -308,6 +310,7 @@ export interface BreakingNews {
 }
 
 export interface ProgramType {
+  preparationTemplate?: string;
   id: string;
   nameAr: string;
   name?: string;
@@ -454,6 +457,7 @@ export interface EpisodeGuest {
 
 export interface Episode {
   id: string;
+  studioOverride?: { reason: string; userId: string; userName: string; at: string; date: string; startTime: string; studioName: string };
   stationId?: string;
   programId: string;
   editorialFlagId?: string;
@@ -495,6 +499,10 @@ export interface Episode {
 
 export interface Guest {
   id: string;
+  languages?: string;
+  timeZone?: string;
+  availableFrom?: string;
+  availableUntil?: string;
   fullName: string;
   avatarUrl: string;
   organization: string;
@@ -528,6 +536,9 @@ export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DON
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
 
 export interface EditorialTask {
+  estimateMinutes?: number;
+  blockerOwnerId?: string;
+  blockerReviewAt?: string;
   cgOrigin?: 'cgBulletin' | 'cgDaily';
   cgTitleEdited?: true;
   cgEvidence?: { date: string; area?: 'urgent' | 'ticker' | 'bulletin'; urgentIds: string[]; tickerPublished: boolean; manual: boolean };
@@ -631,6 +642,8 @@ export interface AppNotification {
   actionKind?: 'story-review' | 'story-rework' | 'card-review' | 'card-rework' | 'task-completed';
   actionStepId?: string;
   resolvedAt?: string;
+  resolution?: string;
+  acknowledgedAt?: string;
   id: string;
   userId: string;
   title: string;

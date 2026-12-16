@@ -26,7 +26,7 @@ export function applyFollowEffect(db: NewsroomDatabase, owner: AuthContext, reci
     writeNotification(db, {
       userId: recipient.user.id, senderId: owner.user.id, category: 'system',
       title: (rule.action === 'suggest' ? 'اقتراح للمراجعة — ' : 'متابعة — ') + rule.name,
-      message: title, linkUrl: link, inAppOnly: true,
+      message: title, linkUrl: link, inAppOnly: true, urgent: candidate.urgent,
     }, { id: effectId, createdAt: new Date(now).toISOString() });
     return;
   }

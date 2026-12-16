@@ -164,7 +164,13 @@ function fakeCloud() {
     if (contains === 'service' && !req.query.pageToken) {
       return res.json({ files: files.filter(file => file.id === 'outside-video'), nextPageToken: 'inside' });
     }
-    res.json({ files });
+    res.json({ files: files.map(file => String(req.query.fields).includes('version') ? {
+      ...file, version: digest('sha256', drive.get(file.id)?.data || Buffer.alloc(0)).toString('hex'),
+    } : file) });
+  });
+  app.patch('/drive/v3/files/:id', express.json(), (req, res) => {
+    if (req.body.trashed === true) drive.delete(req.params.id);
+    res.json({});
   });
   app.post('/drive/v3/files', express.json(), (req, res) => {
     const id = `fold${nextId++}`;
@@ -861,6 +867,10 @@ describe('shared folder', () => {
 
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
     const id = await uploadToLibrary(editor, 'عبر الجسر.mp4', mp4Fixture('via bridge'), { 'X-Storage-Share': '1' });
+    await admin.post('/api/v1/bridge/heartbeat').set(H).set('Authorization', 'Bearer ' + token).send({ writeOk: false }).expect(200);
+    const beforeRetry = (await admin.get('/api/v1/storage/status')).body.data.share;
+    expect(beforeRetry).toMatchObject({ bridgeOnline: true, writeProbe: { ok: false } });
+    expect(beforeRetry.lastReceipt).toBeUndefined();
     fs.mkdirSync(path.join(shareDir, 'أرشيف'), { recursive: true });
     fs.writeFileSync(path.join(shareDir, 'أرشيف', 'مؤتمر صحفي.mp4'), mp4Fixture('archive clip'));
 
@@ -873,6 +883,15 @@ describe('shared folder', () => {
       expect(copy.state, bridgeRun.stdout).toBe('DONE');
       expect(fs.readFileSync(path.join(shareDir, copy.remotePath!))).toEqual(mp4Fixture('via bridge'));
       expect((await editor.get('/api/v1/storage/status')).body.data.share).toMatchObject({ mode: 'bridge', bridgeOnline: true });
+      const share = (await admin.get('/api/v1/storage/status')).body.data.share;
+      expect(share).toMatchObject({ writeProbe: { ok: true }, lastReceipt: { uploadId: id } });
+      expect(fs.readdirSync(shareDir).some(file => file.endsWith('.madar-part'))).toBe(false);
+      await admin.post('/api/v1/bridge/heartbeat').set(H).set('Authorization', 'Bearer ' + token).send({ writeOk: false }).expect(200);
+      await admin.post('/api/v1/bridge/copies/' + id).set(H).set('Authorization', 'Bearer ' + token)
+        .send({ ok: true, path: 'duplicated.mp4' }).expect(200);
+      expect((await admin.get('/api/v1/storage/status')).body.data.share)
+        .toMatchObject({ bridgeOnline: true, writeProbe: { ok: false }, lastReceipt: share.lastReceipt });
+      expect(server.db.copiesOf(id).find(c => c.target === 'share')?.remotePath).toBe(copy.remotePath);
 
       const found = await editor.get('/api/v1/storage/share/search').query({ q: 'مؤتمر' });
       expect(found.body.data).toHaveLength(1);
@@ -1100,6 +1119,26 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   expect((await admin.post(route + '/' + firstDestination + '/entry').set(H)
     .send({ operation: 'remove-empty-folder', name: 'داخل المجلد', folder: '' })).status).toBe(400);
   expect(cloud.drive.has('native-folder-child')).toBe(true);
+  const folderAction = (extra: object) => admin.post(route + '/' + firstDestination + '/entry').set(H)
+    .send({ operation: 'delete-folder', name: 'داخل المجلد', folder: '', ...extra });
+  cloud.drive.set('review-nested', { name: 'فرعي', parents: ['native-folder-child'], folder: true });
+  cloud.drive.set('review-a', { name: 'أ.mp4', parents: ['review-nested'], data: Buffer.from('first') });
+  await folderAction({}).expect(409);
+  const plan = (await folderAction({ preview: true }).expect(200)).body.data;
+  expect(plan).toMatchObject({ folders: 1, files: 1, bytes: 5 });
+  cloud.drive.set('review-b', { name: 'ب.mp4', parents: ['review-nested'], data: Buffer.from('extra') });
+  await folderAction(plan).expect(409);
+  expect(cloud.drive.has('native-folder-child')).toBe(true);
+  const secondPlan = (await folderAction({ preview: true }).expect(200)).body.data;
+  cloud.drive.set('review-a', { name: 'أ.mp4', parents: ['review-nested'], data: Buffer.from('other') });
+  await folderAction(secondPlan).expect(409);
+  expect(cloud.drive.has('native-folder-child')).toBe(true);
+  cloud.drive.set('unknown-size', { name: 'ناقص', parents: ['review-nested'] });
+  await folderAction({ preview: true }).expect(409);
+  cloud.drive.delete('unknown-size');
+  const finalPlan = (await folderAction({ preview: true }).expect(200)).body.data;
+  await folderAction(finalPlan).expect(200);
+  expect(cloud.drive.has('native-folder-child')).toBe(false);
 });
 
 it('rejects an over-limit chunked bridge transfer and allows a clean retry', async () => {

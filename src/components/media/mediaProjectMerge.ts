@@ -3,7 +3,7 @@ import type { MediaProject, MediaProjectClip } from '../../shared/mediaProjects'
 export type MontageDraft = Omit<MediaProject, 'updatedAt'> & { shared?: {
   binding: string; revision: string; description: string; editable: boolean; lockedReason?: string;
 } };
-export type MergeField = 'title' | 'description' | 'clips';
+export type MergeField = 'title' | 'description' | 'clips' | 'order' | `cut:${string}`;
 export type MergeChoices = Partial<Record<MergeField, 'local' | 'latest'>>;
 
 const order = (clips: MediaProjectClip[]) => JSON.stringify(clips.map(clip => clip.mediaId));
@@ -12,17 +12,7 @@ const cuts = (clips: MediaProjectClip[]) => JSON.stringify(clips.map(clip => [cl
 
 // Mashhad may regenerate clip IDs. An editable project permits each material once.
 // Keep each cut atomic so separate edits to its endpoints cannot invert a range.
-function combineCuts(base: MediaProjectClip[], local: MediaProjectClip[], latest: MediaProjectClip[]) {
-  if (order(base) !== order(local) || order(base) !== order(latest)) return;
-  const merged = [];
-  for (const [i, remote] of latest.entries()) {
-    const ours = local[i];
-    if (range(ours) === range(base[i]) || range(ours) === range(remote)) merged.push(remote);
-    else if (range(remote) === range(base[i])) merged.push({ ...remote, startMs: ours.startMs, endMs: ours.endMs });
-    else return;
-  }
-  return merged;
-}
+const indexed = (clips: MediaProjectClip[]) => new Map(clips.map(clip => [clip.mediaId, clip]));
 
 export function reviewMontage(base: MontageDraft, local: MontageDraft, latest: MontageDraft, choices: MergeChoices) {
   if (!base.shared || !local.shared || !latest.shared?.editable || base.shared.revision !== local.shared.revision) return;
@@ -40,8 +30,16 @@ export function reviewMontage(base: MontageDraft, local: MontageDraft, latest: M
   }
   const title = pick('title', base.title, local.title, latest.title, String);
   const description = pick('description', base.shared.description, local.shared.description, latest.shared.description, String);
-  const clips = combineCuts(base.clips, local.clips, latest.clips) ??
-    pick('clips', base.clips, local.clips, latest.clips, cuts);
+  const original = indexed(base.clips);
+  const ours = indexed(local.clips);
+  const theirs = indexed(latest.clips);
+  const sameSet = original.size === ours.size && original.size === theirs.size &&
+    base.clips.every(c => ours.has(c.mediaId) && theirs.has(c.mediaId));
+  const clips = sameSet ? pick('order', base.clips, local.clips, latest.clips, order).map(({ mediaId }) => {
+    const remote = theirs.get(mediaId)!;
+    const cut = pick(`cut:${mediaId}`, original.get(mediaId)!, ours.get(mediaId)!, remote, range);
+    return { ...remote, startMs: cut.startMs, endMs: cut.endMs };
+  }) : pick('clips', base.clips, local.clips, latest.clips, cuts);
   return { conflicts, resolved: conflicts.every(key => !!choices[key]),
     draft: { ...latest, title, shared: { ...latest.shared, description }, clips } };
 }

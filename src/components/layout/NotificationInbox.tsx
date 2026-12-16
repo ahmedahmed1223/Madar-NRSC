@@ -9,6 +9,7 @@ import type { AppNotification } from '../../types';
 import { parsePath } from '../../services/router';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
+import { rosterEntryWindow } from '../../shared/roster';
 import { confirmDialog } from '../../services/dialogs';
 import { isRequestClosed } from '../../shared/production';
 import { isStepOpen } from '../../shared/productionCards';
@@ -54,6 +55,9 @@ export function NotificationInbox({
   inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, selectionScope, footer, emptyMessage,
 }: NotificationInboxProps) {
   const list = useRef<HTMLDivElement>(null);
+  const shiftWindows = apiService.getRoster().filter(row => row.userId === userId && !row.deletedAt)
+    .map(row => rosterEntryWindow(row, apiService.getSettings().defaultTimezone)).filter(row => row != null);
+  const [expanded, setExpanded] = useState('');
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const [managing, setManaging] = useState(false);
   const [onlyUnacknowledged, setOnlyUnacknowledged] = useState(false);
@@ -283,7 +287,9 @@ export function NotificationInbox({
                 {id === 'urgent' ? 'إشعارات عاجلة' : id === 'resolved' ? 'تمت المعالجة' : id === 'other' ? 'إشعارات أخرى' : categoryName(id)}
               </h3>
               <ul className="divide-y divide-slate-100">
-                {groupNoticeTargets(items, pathFor).flatMap(entries => entries.map((notice, index) => {
+                {groupNoticeTargets(items, pathFor, shiftWindows).flatMap(entries => entries.map((notice, index) => {
+                  const digest = entries.length > 1 && entries[0].title.startsWith('متابعة — ') && !entries[0].urgent;
+                  if (digest && !managing && index > 0 && expanded !== entries[0].id) return null;
                   const path = pathFor(notice);
                   const markable = !notice.resolvedAt && !notice.isRead && notice.userId === userId;
                   const needsAck = notice.userId === userId && requiresNotificationAcknowledgment(notice);
@@ -293,7 +299,10 @@ export function NotificationInbox({
                   const action = privateTask || notice.resolvedAt ? null : noticeAction(path, userId);
                   return (
                     <li key={notice.id} className={`px-3 py-2 ${notice.isRead || notice.resolvedAt ? '' : 'bg-blue-50/40'}`}>
-                      {index === 0 && entries.length > 1 && <p className="pb-1 text-xs font-semibold text-slate-700">إشعارات عن المادة نفسها ({entries.length})</p>}
+                      {index === 0 && entries.length > 1 && (digest ?
+                        <button type="button" className="min-h-11 text-xs font-bold text-blue-800" aria-expanded={expanded === notice.id}
+                          onClick={() => setExpanded(expanded === notice.id ? '' : notice.id)}>موجز {notice.title} ({entries.length})</button>
+                        : <p className="pb-1 text-xs font-semibold text-slate-700">إشعارات عن المادة نفسها ({entries.length})</p>)}
                       <div className="flex items-center gap-2">
                         {selectionControl(notice)}
                         {path && !privateTask ? <button type="button" className="flex min-h-11 sm:min-h-9 min-w-0 items-center gap-1 rounded-md text-start text-xs font-bold text-blue-700 hover:underline focus-visible:outline-2" onClick={() => {
@@ -310,6 +319,9 @@ export function NotificationInbox({
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-2">
                         <NotificationKind notice={notice} />
+                        {notice.actionKind && notice.resolvedAt && <span className="text-xs font-semibold text-emerald-800">
+                          انتهى الإجراء · {notice.resolution || 'حُسم القرار'} · {notice.acknowledgedAt ? 'أقررت بالاستلام' : 'لم تسجّل إقرارًا'}
+                        </span>}
                         {needsAck && markable && <span className="text-xs font-semibold text-rose-800">يتطلب إقرار القراءة</span>}
                       </div>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{privateTask?.message ?? (notice.resolvedAt ? notice.message.replace('، بانتظارك الآن', '') : notice.message)}</p>

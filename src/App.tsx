@@ -15,6 +15,7 @@ import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
 import { WorkspaceRecordTabs } from './components/layout/WorkspaceRecordTabs';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout';
 import { useWorkspaceRecords } from './hooks/useWorkspaceRecords';
+import { useWorkspaceReadingPosition } from './hooks/useWorkspaceReadingPosition';
 import { isWorkspaceRecord, workspaceRecordKey, workspaceRecordKinds, workspaceRecordPath, type WorkspaceRecord } from './services/workspaceRecords';
 import { newsDraftKey } from './shared/newsDraftKey';
 import type { WorkspaceNewsEditor } from './views/NewsEditorView';
@@ -82,7 +83,7 @@ import { applyColorPalette, applyOrganizationUiStyle } from './services/theme';
 import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
-import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
+import { offlineReadinessLabel, type OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import type { MediaProjectDraftSession } from './views/MediaProjectsView';
 import { AssistantEntryContext } from './components/aiWorkspace/AssistantEntry';
 const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceHost'));
@@ -100,12 +101,6 @@ interface AppProps {
   offlineReadiness: OfflineWorkspaceReadiness;
 }
 
-const offlineReadinessLabel: Record<OfflineWorkspaceReadiness, string> = {
-  preparing: 'جارٍ تجهيز بيانات العمل على الجهاز…',
-  ready: 'بيانات العمل جاهزة على هذا الجهاز',
-  manual: 'يُفتح العمل دون اتصال يدويًا',
-  unavailable: 'تعذّر تجهيز بيانات الجهاز تلقائيًا',
-};
 
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
   const { isClassic } = useUiStyle();
@@ -1012,9 +1007,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   routePathRef.current = routePath;
   const [notesToolbarSlot, setNotesToolbarSlot] = useState<HTMLDivElement | null>(null);
   const workspaceScroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (workspaceScroll.current) workspaceScroll.current.scrollTop = 0;
-  }, [activeNav]);
   useEffect(() => routeChanged.emit(routePath), [routePath]);
   useEffect(() => navigateTo.on((path) => openLinkRef.current(path)), []);
   const [setupOpen, setSetupOpen] = useState<SetupCommand | null>(() => {
@@ -1118,6 +1110,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     activeNav === 'tasks' && taskWorkspaceId ? { kind: 'task', id: taskWorkspaceId }
       : isWorkspaceRecord(recentRoute) ? recentRoute : undefined;
   const activeRecordKey = activeRecord && workspaceRecordKey(activeRecord);
+  useWorkspaceReadingPosition(workspaceScroll, workspaceScope, activeNav, activeRecordKey, workspace.records.map(workspaceRecordKey));
   const assistantActiveRecord =
     activeNav === 'news-editor' && editorNewsItem?.id
       ? { kind: 'news' as const, id: editorNewsItem.id, title: editorNewsItem.title || 'خبر قيد التحرير' }
@@ -1467,7 +1460,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               isClassic ? (
                 <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
-                  <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>
+                  <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel(offlineReadiness)}</span>
                   <button type="button" onClick={() => onOpenOfflineWorkLog(
                     activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
                   )} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
@@ -1477,7 +1470,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-2.5 sm:justify-end">
                   <span role="status" className="min-w-0 flex-[1_1_8rem] text-2xs leading-snug text-slate-600 sm:flex-initial">
-                    {offlineReadinessLabel[offlineReadiness]}
+                    {offlineReadinessLabel(offlineReadiness)}
                   </span>
                   <button type="button" onClick={() => onOpenOfflineWorkLog(
                     activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',

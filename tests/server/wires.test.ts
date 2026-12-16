@@ -86,6 +86,22 @@ describe('feed parsing', () => {
 });
 
 describe('wire ingestion', () => {
+  it('notifies each responsible editor once on repeated correction without changing copy', () => {
+    const source = { id: 'fix-rss', name: 'اختبار التصحيح' };
+    const refresh = (title: string) => ingestFeed(server.db, source, parseFeed(
+      '<rss><channel><item><guid>fix</guid><title>' + title + '</title></item></channel></rss>'),
+    { pollMinutes: 5, retentionDays: 3, allowPrivateHosts: false });
+    refresh('قبل');
+    const wireId = wireIdFor(source.id, 'fix');
+    for (const authorId of ['usr-1', 'usr-2']) {
+      const id = 'wire-story-' + authorId;
+      server.db.writeRow('news', id, { id, authorId, title: 'محفوظ', wireId, status: 'DRAFT' }, 1, null);
+    }
+    refresh('بعد'); refresh('بعد');
+    expect(server.db.listCollection('notifications').filter(row => row.d.linkUrl === '/wires/' + wireId)
+      .map(row => row.d.userId).sort()).toEqual(['usr-1', 'usr-2']);
+    expect(server.db.getRow('news', 'wire-story-usr-1')?.d.title).toBe('محفوظ');
+  });
   it('stores each item once', () => {
     const cfg = { pollMinutes: 5, retentionDays: 3, allowPrivateHosts: false };
     const feed = parseFeed(RSS);

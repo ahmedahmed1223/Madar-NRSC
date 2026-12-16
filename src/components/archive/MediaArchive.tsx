@@ -1,4 +1,5 @@
 import { Archive, Captions, Film, Folder, LockKeyhole, Play, RefreshCcw, X } from 'lucide-react';
+import { reviewExcerpts, type ProjectExcerpt } from './reviewExcerpts';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { useUiStyle } from '../../hooks/useUiStyle';
@@ -148,7 +149,8 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
 
 type EditorialPreview = { expanded: boolean; generation: number };
 
-function Browser({ caps, attach, overview, editorial }: {
+function Browser({ caps, attach, collect, overview, editorial }: {
+  collect?: (item: Chosen) => void;
   caps: Capability; attach?: (item: Chosen) => Promise<void>; overview?: ReactNode; editorial?: EditorialPreview;
 }) {
   const [mode, setMode] = useState<ArchiveSearchMode>('materials');
@@ -535,6 +537,13 @@ function Browser({ caps, attach, overview, editorial }: {
           if (range) setPreviewRange(range);
         }}><Play size={15} aria-hidden="true" />معاينة التوقيت</button>
         <button type="button" className={primary} disabled={saving || !detail} onClick={() => void save()}>{saving ? 'جارٍ الحفظ…' : 'إرفاق المادة'}</button>
+        {collect && <button type="button" className={button} disabled={saving || !detail?.canPlay} onClick={() => {
+          const range = readRange();
+          if (!range) return;
+          const endMs = range.endMs ?? (duration && Math.floor(duration * 1000));
+          if (!endMs) return setDetailNotice('حدّد نهاية المقتطف قبل إضافته.');
+          collect({ ...chosen, ...range, endMs });
+        }}>إضافة إلى قائمة المقتطفات</button>}
       </div>}
       {detailNotice && <p role="alert" className="text-sm text-rose-700">{detailNotice}</p>}
     </section>}
@@ -675,11 +684,32 @@ export function ArchivePage({ address, onClose }: { address?: string | null; onC
 }
 
 export function ArchiveProjectMediaPicker({ onSelect, onClose }: {
-  onSelect: (clip: { id: string; title: string; binding: string; startMs: number; endMs: number }) => Promise<void>;
+  onSelect: (clips: ProjectExcerpt[]) => void;
   onClose: () => void;
 }) {
   const { caps, notice, retry } = useArchive();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [basket, setBasket] = useState<ProjectExcerpt[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const deliver = async (clips: ProjectExcerpt[]) => {
+    if (checking) return;
+    setChecking(true);
+    setFeedback('');
+    try {
+      const { allowed, rejected } = await reviewExcerpts(clips, caps?.binding, async clip => {
+        if (!dialog.current?.open) throw new Error();
+        return api<Material>(pathFor(clip) + '?' + new URLSearchParams({ binding: clip.binding }), { cache: 'no-store' });
+      });
+      if (!dialog.current?.open) return;
+      if (allowed.length) onSelect(allowed);
+      if (rejected.length) {
+        setBasket(rejected);
+        setFeedback(`أُضيف ${allowed.length} إلى المشروع. تعذّر التحقق من إتاحة: ${rejected.map(item => item.title).join('، ')}`);
+      } else onClose();
+    } catch (error) { setFeedback(message(error)); }
+    finally { setChecking(false); }
+  };
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog ref={dialog} aria-label="اختيار مقطع من الأرشيف" dir="rtl"
     className="m-auto max-h-[90dvh] w-[min(95vw,60rem)] overflow-auto rounded-xl bg-white p-4 text-slate-900 backdrop:bg-slate-950/60"
@@ -689,12 +719,28 @@ export function ArchiveProjectMediaPicker({ onSelect, onClose }: {
       <p>{notice}</p><button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
     </div>}
     {!caps && !notice && <p role="status">جارٍ الاتصال بأرشيف الوسائط…</p>}
-    {caps?.enabled && caps.binding ? <Browser caps={caps} attach={async item => {
+    {feedback && <p role="status">{feedback}</p>}
+    {basket.length > 0 && <section aria-label="قائمة المقتطفات" className="mb-3 rounded-lg border p-3">
+      <ul>{basket.map((item, i) => <li key={i} className="flex flex-wrap items-center gap-2">
+        {item.title} <bdi>{transcriptTimecode(item.startMs)} – {transcriptTimecode(item.endMs)}</bdi>
+        <button type="button" className={button} disabled={checking} onClick={() => setBasket(old => old.filter(row => row !== item))}>إزالة المقتطف</button>
+      </li>)}</ul>
+      <button type="button" className={primary} disabled={checking} onClick={() => void deliver(basket)}>
+        {checking ? 'جارٍ التحقق…' : `إضافة المتاح إلى المشروع (${basket.length})`}
+      </button>
+    </section>}
+    {caps?.enabled && caps.binding ? <Browser caps={caps} collect={item => {
+      if (checking) return;
+      const clip = { id: item.id, title: item.title, binding: caps.binding!, startMs: item.startMs ?? 0, endMs: item.endMs! };
+      if (basket.some(row => row.id === clip.id && row.startMs === clip.startMs && row.endMs === clip.endMs)) return;
+      setBasket(old => [...old, clip]);
+      setFeedback('أُضيف المقتطف إلى القائمة. يمكنك متابعة البحث في الصفحات الأخرى.');
+    }} attach={async item => {
       const endMs = item.endMs ?? item.durationMs;
       if (!endMs) throw new Error('حدّد نهاية المقطع بالثواني، أو انتظر تحميل مدة المادة.');
-      await onSelect({ id: item.id, title: item.title, binding: caps.binding!,
-        startMs: item.startMs ?? 0, endMs });
-      onClose();
+      if (basket.length) throw new Error('أضف المقتطف إلى القائمة أولًا، ثم أرسل القائمة إلى المشروع.');
+      await deliver([{ id: item.id, title: item.title, binding: caps.binding!,
+        startMs: item.startMs ?? 0, endMs }]);
     }} /> : caps && (caps.enabled ? <p>أرشيف الوسائط غير متاح للإضافة.</p> : <ArchiveAccessNotice caps={caps} retry={retry} />)}
   </dialog>;
 }

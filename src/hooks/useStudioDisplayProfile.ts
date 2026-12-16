@@ -8,7 +8,9 @@ export const STUDIO_DISPLAY_PROFILES = [
 ] as const;
 
 type ProfileId = typeof STUDIO_DISPLAY_PROFILES[number]['id'];
-type Profile = { mode?: AirDisplayMode; fontSize?: AirTextSize };
+export const displayProtocols = ['NDI', 'SRT', 'RTP', 'AirPlay'] as const;
+type ProtocolResults = Partial<Record<typeof displayProtocols[number], { result: 'passed' | 'failed'; at: number }>>;
+type Profile = { mode?: AirDisplayMode; fontSize?: AirTextSize; device?: { width: number; height: number; fullscreen: boolean; at: number; results?: ProtocolResults } };
 type Profiles = Partial<Record<ProfileId, Profile>>;
 type State = { key: string | null; id: ProfileId | ''; profiles: Profiles; selectionFailed: boolean; storageFailed: boolean };
 
@@ -24,10 +26,18 @@ function readProfiles(key: string): Profiles {
     if (!Object.hasOwn(value, id)) continue;
     const details = (value as Record<string, unknown>)[id];
     if (!details || typeof details !== 'object') continue;
-    const { mode, fontSize } = details as Record<string, unknown>;
+    const { mode, fontSize, device } = details as Profile;
+    const results: ProtocolResults = {};
+    for (const protocol of displayProtocols) {
+      const record = device?.results?.[protocol];
+      if (device && record && ['passed', 'failed'].includes(record.result) && Number.isSafeInteger(record.at) &&
+          record.at >= device.at && record.at <= Date.now()) results[protocol] = record;
+    }
     profiles[id] = {
       mode: mode === 'OPERATIONAL' || mode === 'TEXT' ? mode : undefined,
       fontSize: AIR_TEXT_SIZES.find(size => size === fontSize),
+      device: device && Number.isSafeInteger(device.width) && Number.isSafeInteger(device.height) &&
+        typeof device.fullscreen === 'boolean' && Number.isSafeInteger(device.at) && device.at > 0 && device.at <= Date.now() ? { ...device, results } : undefined,
     };
   }
   return profiles;

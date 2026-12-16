@@ -12,6 +12,16 @@ export const defaultLayout: WorkspaceLayoutPreferences = {
   width: 0, collapsed: false, tabWidth: 256, pinned: [], order: [],
 };
 
+export function groupWorkspaceTabs(records: readonly WorkspaceRecord[]) {
+  const rank = { bulletin: 0, news: 0, story: 0, program: 1, episode: 1, card: 1, task: 2 };
+  return [...records].sort((a, b) => rank[a.kind] - rank[b.kind]).map(workspaceRecordKey);
+}
+
+export function savedWorkspaceTabs<T extends WorkspaceRecord & { draft?: boolean }>(records: readonly T[], pinned: readonly string[], active?: string) {
+  return records.filter(record => !record.draft && !pinned.includes(workspaceRecordKey(record)))
+    .sort((a, b) => Number(workspaceRecordKey(a) === active) - Number(workspaceRecordKey(b) === active));
+}
+
 export function cleanLayout(input: Partial<WorkspaceLayoutPreferences>, records: readonly WorkspaceRecord[]) {
   const valid = new Set(records.map(workspaceRecordKey));
   const ids = (value: unknown) => Array.isArray(value)

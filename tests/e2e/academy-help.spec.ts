@@ -19,6 +19,21 @@ test('staff find the Academy in Help and can practice according to their permiss
     await academy.click();
     await expect(page).toHaveURL(/\/help\/academy$/);
     await expect(page.getByRole('heading', { name: 'أكاديمية مدار' })).toBeVisible();
+    await page.getByText('بروفة تسليم بلاغ بين المراسل والديسك').click();
+    await page.getByLabel('اسم المراسل').fill('نور');
+    await page.getByLabel('اسم الديسك').fill('عمر');
+    for (const name of ['بدء البروفة', 'تسليم البلاغ للديسك', 'اعتماد البلاغ']) {
+      await page.getByRole('button', { name, exact: true }).click();
+    }
+    await page.getByText('الدليل · إنشاء الخبر').click();
+    await expect(page.getByText('اختر القسم والمصدر والأولوية، وأضف الوسوم.')).toBeVisible();
+    await page.getByText('إعادة للمراسل لاستكمال المصدر').click();
+    await page.getByLabel(/استعد البلاغ/).fill('بلدية المدينة');
+    await page.getByText('تصحيح وإعادة التسليم').click();
+    await page.getByText('تأكيد استلام البلاغ المصحح').click();
+    await expect(page.getByText(/عمر · تعطل القرار/)).toBeVisible();
+    await expect(page.getByText(/نور · تصحيح المصدر والتسليم الثاني/)).toBeVisible();
+    await expect(page.getByText(/عمر · استلام البلاغ المصحح/)).toBeVisible();
     await expect(page.getByText('تجهيز ترتيب فقرات الحلقة', { exact: true })).toHaveCount(0);
     const reporterPath = page.locator('details').filter({ has: page.getByText('رحلة المراسل', { exact: true }) }).first();
     await expect(reporterPath).toBeVisible();

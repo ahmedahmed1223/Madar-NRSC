@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { remapPrompterReadingPosition } from '../../src/shared/prompterControls';
+import { prompterCorrectionPreview, remapPrompterReadingPosition } from '../../src/shared/prompterControls';
+
+it('previews corrections before, on and after the reading line', () => {
+  const before = 'أول\nثان\nآخر';
+  const glyph = (offset: number) => Math.floor(offset / 4) * 50;
+  for (const [word, position] of [['أول', 'قبل'], ['ثان', 'عند'], ['آخر', 'بعد']]) {
+    const preview = prompterCorrectionPreview(before, before.replace(word, 'جديد'), 50, glyph);
+    expect(preview).toContain(position + ' سطر القراءة');
+    expect(preview).toContain('جديد');
+  }
+});
 
 describe('same-segment prompter corrections', () => {
   const old = 'بدأت النشرة الآن. الجملة الحالية تبقى في موضعها. وتأتي الجملة التالية بعد قليل.';

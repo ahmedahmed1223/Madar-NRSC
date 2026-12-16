@@ -59,16 +59,25 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
   const [managing, setManaging] = useState(false);
   const [now, setNow] = useState(Date.now());
 
+  const [focusRetry, setFocusRetry] = useState(0);
+  const [focusState, setFocusState] = useState<'loading' | 'failed' | null>(null);
   useEffect(() => {
-    if (focusId) void dataStore.loadReferences('bookings', [focusId]).catch(() => undefined);
-  }, [focusId]);
-  useEffect(() => {
-    if (focused) {
-      setDay(localDateString(new Date(focused.start)));
-      setViewing(focused);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusId]);
+    setViewing(null);
+    setFocusState(null);
+    if (!focusId) return;
+    let cancelled = false;
+    setFocusState('loading');
+    void dataStore.loadReferences('bookings', [focusId]).then(rows => {
+      if (cancelled) return;
+      if (!rows.some(row => row.id === focusId && !row.d.deletedAt)) return setFocusState('failed');
+      const booking = apiService.getBookings().find(item => item.id === focusId && !item.deletedAt);
+      if (!booking) return setFocusState('failed');
+      setDay(dayOf(booking.start));
+      setViewing(booking);
+      setFocusState(null);
+    }).catch(() => { if (!cancelled) setFocusState('failed'); });
+    return () => { cancelled = true; };
+  }, [focusId, focusRetry]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
@@ -110,6 +119,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
 
   return (
     <div className="space-y-5">
+      {focusState === 'loading' && <p role="status">جارٍ تحميل الحجز…</p>}
+      {focusState === 'failed' && <p role="alert">تعذّر فتح الحجز المطلوب. <button type="button" className="min-h-11 font-bold text-blue-700" onClick={() => setFocusRetry(value => value + 1)}>إعادة المحاولة</button></p>}
       <div className="workspace-heading">
         <div>
           {isClassic ? (

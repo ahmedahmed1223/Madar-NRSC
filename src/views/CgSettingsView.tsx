@@ -84,10 +84,18 @@ function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
     setToken('');
     setMessage('حُفظت إعدادات المحطة.');
   });
-  const test = () => command.run(async () => {
+  const test = (proposed = false) => command.run(async () => {
     setMessage('');
-    await cgCommand(stationId, '/test');
-    setMessage('استجاب جسر الجرافيك لاختبار الاتصال.');
+    const label = proposed ? 'الاتصال المقترح' : 'الاتصال المحفوظ';
+    try {
+      await cgCommand(stationId, proposed ? '/test-proposed' : '/test', proposed ? {
+        url: settings.url, identityMode: settings.identityMode, modules: settings.modules, allowAir: false,
+        ...(token.trim() && { token: token.trim() }),
+      } : undefined);
+      setMessage('نجح اختبار ' + label + ' · ' + (proposed ? cgEndpointOrigin(settings.url) : baseline.url));
+    } catch (error) {
+      throw new Error('فشل اختبار ' + label + '. ' + (error instanceof Error ? error.message : 'راجع الإعدادات.'));
+    }
   });
   return <form className="space-y-4 border-t border-slate-200 pt-4" onSubmit={event => { event.preventDefault(); void save(); }}>
     <div className="grid gap-3 md:grid-cols-2">
@@ -158,6 +166,8 @@ function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
       <button type="submit" className={cgPrimary} disabled={command.busy || !dirty}>حفظ الإعدادات</button>
       <button type="button" className={cgButton} disabled={command.busy || !dirty} onClick={discard}>إلغاء التغييرات</button>
       <button type="button" className={cgButton} disabled={command.busy || !settings.hasToken} onClick={() => void test()}>اختبار الاتصال المحفوظ</button>
+      <button type="button" className={cgButton} disabled={command.busy || !dirty || !settings.url || (originChanged && !token.trim())}
+        onClick={() => void test(true)}>اختبار المقترح دون حفظ</button>
     </FormSaveBar>
   </form>;
 }

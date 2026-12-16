@@ -231,7 +231,7 @@ export async function createFullBackup(db: NewsroomDatabase, config: BackupConfi
         const bundle = await publishPrimaryBackup(db, { kind: target, root: destination }, file, directory, files, config.backupRetention);
         return { file, bundle, uploads, filesKeptElsewhere, target };
       });
-      db.setMeta('backup_last_delivery', JSON.stringify({ at: new Date().toISOString(), status: 'ok' }));
+      db.setMeta('backup_last_delivery', JSON.stringify({ at: new Date().toISOString(), status: 'ok', target }));
       return result;
     }
     const file = await db.createBackup(kind, config.backupRetention);
@@ -241,10 +241,10 @@ export async function createFullBackup(db: NewsroomDatabase, config: BackupConfi
     if (targets.length && result.filesKeptElsewhere === 0) {
       db.setMeta(EXTERNAL_EVIDENCE, JSON.stringify({ at, fileName: file.fileName, fingerprint }));
     }
-    db.setMeta('backup_last_delivery', JSON.stringify({ at, status: 'ok' }));
+    db.setMeta('backup_last_delivery', JSON.stringify({ at, status: 'ok', target, external: targets.length > 0 }));
     return { file, ...result, target: 'local' as const };
   } catch (error) {
-    db.setMeta('backup_last_delivery', JSON.stringify({ at: new Date().toISOString(), status: 'failed' }));
+    db.setMeta('backup_last_delivery', JSON.stringify({ at: new Date().toISOString(), status: 'failed', target }));
     throw error;
   }
 }

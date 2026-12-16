@@ -32,6 +32,9 @@ export type WorkFocusDraft = {
 };
 
 export type WorkFocus = WorkFocusDraft & {
+  followUpId?: string;
+  closureReason?: string;
+  closedById?: string;
   id: string;
   revision: number;
   ownerId: string;
@@ -59,7 +62,8 @@ export type WorkFocusDetail = {
   focus: WorkFocus;
   links: WorkFocusLink[];
   totals: WorkFocusTotals;
-  topic?: { parent?: WorkFocus; children: WorkFocus[]; totals: WorkFocusTotals };
+  unresolvedOverdue?: number;
+  topic?: { parent?: WorkFocus; children: (WorkFocus & { totals?: WorkFocusTotals })[]; totals: WorkFocusTotals };
 };
 
 type WorkFocusTotals = { linked: number; completed: number; overdue: number; approved: number };

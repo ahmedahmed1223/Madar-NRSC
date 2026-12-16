@@ -41,6 +41,7 @@ export type TickerEntry = {
   text: string;
   link: string;
   position: number;
+  publishedAt?: number;
   count: number;
 };
 
@@ -88,7 +89,7 @@ export function tickerItems({ items, wires, notices, userId, preferences, announ
       const recipient = row.isRecipient ?? (row.authorId !== userId && (!row.audience || row.audience.kind === 'all'));
       const at = Date.parse(row.createdAt);
       if (!recipient || row.acknowledgedAt || !active(row, now) || !(at <= now)) continue;
-      alerts.push({ at, item: { key: 'announcement:' + row.id, kind: 'notice', label: 'تعميم', text: row.title, link: '/announcements/' + encodeURIComponent(row.id) } });
+      alerts.push({ at, item: { key: 'announcement:' + row.id, publishedAt: at, kind: 'notice', label: 'تعميم', text: row.title, link: '/announcements/' + encodeURIComponent(row.id) } });
     }
   }
   for (const row of notices) {
@@ -103,7 +104,7 @@ export function tickerItems({ items, wires, notices, userId, preferences, announ
     const link = notificationInboxPath(row.linkUrl, () => true);
     if (!link) continue;
     alerts.push({ at, item: {
-      key: 'notification:' + row.id, kind: automation ? 'automation' : 'notice',
+      key: 'notification:' + row.id, publishedAt: at, kind: automation ? 'automation' : 'notice',
       label: automation ? 'متابعة آلية' : arrival ? 'مواد جديدة' : 'تعميم', text: row.title, link,
     } });
   }
@@ -122,13 +123,13 @@ export function tickerItems({ items, wires, notices, userId, preferences, announ
   const recent = wires.filter(wire => active(wire, now) && !muted.has(tickerSourceId(wire)) && wire.title.trim())
     .map(wire => ({ wire, at: Date.parse(wire.publishedAt) || Date.parse(wire.fetchedAt) }))
     .filter(item => item.at <= now).sort((a, b) => b.at - a.at);
-  for (const { wire } of recent) {
+  for (const { wire, at } of recent) {
     const sourceId = tickerSourceId(wire);
     if (!sourceId) continue;
     const group = groups.get(sourceId) ?? [];
     const key = 'wire:' + wire.id;
     if (group.length >= preferences.limit || group.some(entry => entry.key === key)) continue;
-    group.push({ key, kind: 'source', label: wire.sourceName, text: wire.title, link: '/wires/' + encodeURIComponent(wire.id) });
+    group.push({ key, publishedAt: at, kind: 'source', label: wire.sourceName, text: wire.title, link: '/wires/' + encodeURIComponent(wire.id) });
     groups.set(sourceId, group);
   }
   for (const group of groups.values()) append(group);

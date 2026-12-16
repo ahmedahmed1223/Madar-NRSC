@@ -10,6 +10,41 @@ async function rows(page: Page) {
   return (await response.json()).collections;
 }
 
+test('only opens the latest delayed booking link and retries a failed lookup', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let slow = false, attempts = 0;
+  try {
+    const resourceId = (await rows(page)).resources[0].id;
+    const jump = (id: string) => page.evaluate(target => {
+      history.pushState({}, '', '/bookings/' + target);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, id);
+    await page.route('**/api/v1/data/references', async route => {
+      const { collection, ids } = route.request().postDataJSON();
+      if (collection !== 'bookings' || !ids[0]?.startsWith('delayed-')) return route.continue();
+      const id = ids[0];
+      if (id === 'delayed-a') { slow = true; await gate; }
+      if (id === 'delayed-b' && ++attempts === 1) return route.fulfill({ json: { success: true, rows: [] } });
+      return route.fulfill({ json: { success: true, rows: [{ c: 'bookings', id, v: 1, p: 0, d: {
+        id, resourceId, title: id, status: 'CONFIRMED', start: '2036-06-15T07:00:00Z', end: '2036-06-15T08:00:00Z',
+      } }] } });
+    });
+    await page.goto('/bookings/delayed-a');
+    await expect.poll(() => slow).toBe(true);
+    await jump('delayed-b');
+    await page.getByRole('alert').filter({ hasText: 'تعذّر فتح الحجز' }).getByRole('button', { name: 'إعادة المحاولة' }).click();
+    await expect(page.getByRole('dialog', { name: 'delayed-b' })).toBeVisible();
+    const response = page.waitForResponse(res => res.url().endsWith('/data/references') && res.request().postData()?.includes('delayed-a') === true);
+    release();
+    await response;
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(attempts).toBe(2);
+  } finally { release(); await close(); }
+});
+
 test('substituting a guest updates the booking and rundown in one confirmed save', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'producer@akhbar.tv');
   let release = () => {};

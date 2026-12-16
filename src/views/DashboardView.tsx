@@ -514,13 +514,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <p className="text-xs text-slate-500 text-center py-4">لا توجد مهام مفتوحة</p>
               )}
               {[...openTasks]
-                .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+                .sort((a, b) => {
+                  const urgent = (priority: string) => Number(['CRITICAL', 'URGENT'].includes(priority));
+                  const due = (date: string) => Number.isFinite(Date.parse(date)) ? Date.parse(date) : Infinity;
+                  return urgent(b.priority) - urgent(a.priority) || due(a.dueDate) - due(b.dueDate) || a.id.localeCompare(b.id);
+                })
                 .slice(0, 4)
                 .map((task) => (
                 <button
                   type="button"
                   key={task.id}
-                  onClick={() => onNavigate('TASKS')}
+                  onClick={() => onNavigate(`/tasks/${encodeURIComponent(task.id)}`)}
                   className="w-full text-right p-3 rounded-xl bg-slate-50/70 hover:bg-slate-100/80 border border-slate-200/60 space-y-1.5 transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">

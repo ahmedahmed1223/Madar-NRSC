@@ -82,11 +82,15 @@ export function notificationInboxPath(path: string | undefined, canOpen: (screen
   }
 }
 
-export function groupNoticeTargets(notices: AppNotification[], pathFor: (notice: AppNotification) => string | null) {
+export function groupNoticeTargets(notices: AppNotification[], pathFor: (notice: AppNotification) => string | null,
+  shifts: { start: number; end: number }[] = []) {
   const targets = new Map<string, AppNotification[]>();
   for (const notice of notices) {
     const path = pathFor(notice);
-    const key = path && parsePath(path).id ? path : notice.id;
+    const at = Date.parse(notice.createdAt);
+    const shift = !notice.urgent && notice.title.startsWith('متابعة — ') && shifts.find(row => row.start <= at && at < row.end);
+    const key = shift ? JSON.stringify([notice.userId, notice.title, shift.start, shift.end])
+      : notice.urgent ? notice.id : path && parsePath(path).id ? path : notice.id;
     const entries = targets.get(key) ?? [];
     entries.push(notice);
     targets.set(key, entries);

@@ -30,7 +30,7 @@ import { RundownSegment } from '../../types';
 import { segmentClock } from '../../shared/durations';
 import { segmentTypeName } from '../../shared/episodeNouns';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
-import { prompterScriptRevision, prompterScrollDelta, prompterShortcut, remapPrompterReadingPosition } from '../../shared/prompterControls';
+import { prompterCorrectionPreview, prompterScriptRevision, prompterScrollDelta, prompterShortcut, remapPrompterReadingPosition } from '../../shared/prompterControls';
 import { isPresenterAccount } from '../../shared/onair';
 import { prompterAnchorAtLine, prompterGlyphTop, prompterTextMap } from './prompterPosition';
 import { useReadingPreferences } from '../../hooks/useReadingPreferences';
@@ -233,16 +233,21 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     if (sameSegment && previous.source === scriptSource && previous.approved === !notApproved) return;
     const before = sameSegment ? prompterTextMap(script) : null;
     const lineTop = readingLineRef.current?.getBoundingClientRect().top;
-    const anchor = before && lineTop !== undefined && reader.scrollTop > 0 ? prompterAnchorAtLine(before.nodes, lineTop) : null;
-    script.innerHTML = sanitizeHtml(scriptSource.replace(/\n/g, '<br />'));
+    const anchor = before && lineTop !== undefined ? prompterAnchorAtLine(before.nodes, lineTop) : null;
+    const next = document.createElement('div');
+    next.innerHTML = sanitizeHtml(scriptSource.replace(/\n/g, '<br />'));
+    const after = prompterTextMap(next);
+    const preview = before && before.text !== after.text
+      ? prompterCorrectionPreview(before.text, after.text, anchor?.top, offset => prompterGlyphTop(before.nodes, offset))
+      : '';
+    script.replaceChildren(...next.childNodes);
     renderedScript.current = { segmentId, source: scriptSource, approved: !notApproved };
     if (!before) return;
-    const after = prompterTextMap(script);
-    if (before.text !== after.text) {
-      setScriptNotice('حُدّث نص الملقّن');
+    if (preview) {
+      setScriptNotice('حُدّث نص الملقّن · ' + preview);
       setDirectorReport(null);
     }
-    if (!anchor) return;
+    if (!anchor || reader.scrollTop <= 0) return;
     const revision = remapPrompterReadingPosition(before.text, after.text, anchor.offset);
     const nextTop = prompterGlyphTop(after.nodes, revision.offset);
     if (nextTop !== undefined) reader.scrollTop += nextTop - anchor.top;
@@ -263,11 +268,11 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     void apiService.reportPrompterCorrection(directorReport.showId, directorReport.segmentId, directorReport.revision)
       .then(() => {
         if (!active) return;
-        setScriptNotice('حُدّث نص الملقّن وأُبلغ المخرج بالتصحيح في النص المقروء');
+        setScriptNotice(notice => notice + ' · أُبلغ المخرج بالتصحيح في النص المقروء');
         setDirectorReport(null);
       })
       .catch(() => {
-        if (active) setScriptNotice('حُدّث نص الملقّن وتعذّر تأكيد تنبيه المخرج');
+        if (active) setScriptNotice(notice => notice + ' · تعذّر تأكيد تنبيه المخرج');
       });
     return () => { active = false; };
   }, [connected, directorReport]);

@@ -15,7 +15,7 @@ export function deskQueues(items: NewsItem[], deadlines: ReviewDeadline[], userI
   const filters = new Map<DeskFilter, Set<string>>();
   for (const key of Object.keys(deskLabels) as DeskFilter[]) filters.set(key, new Set());
   const overdue = new Set(deadlines.filter(d => d.overdue).map(d => d.newsId));
-  const load = new Map<string, { name: string; count: number }>();
+  const load = new Map<string, { userId: string; name: string; count: number; ids: Set<string> }>();
   const backupDelay = new Map<string, number>();
   let elapsed = 0, received = 0;
   for (const item of items) {
@@ -33,8 +33,9 @@ export function deskQueues(items: NewsItem[], deadlines: ReviewDeadline[], userI
     if (!editor) add('unassigned');
     if (editor?.userId === userId) add('mine');
     if (editor) {
-      const prev = load.get(editor.userId);
-      load.set(editor.userId, { name: editor.userName, count: (prev?.count ?? 0) + 1 });
+      const ids = load.get(editor.userId)?.ids ?? new Set<string>();
+      ids.add(item.id);
+      load.set(editor.userId, { userId: editor.userId, name: editor.userName, count: ids.size, ids });
     }
     if (correction?.userId === item.authorId || (!correction && !item.revisionFollowup && incoming && item.status === 'NEEDS_REVISION')) add('reporter');
     if (intake && editor || item.status === 'IN_PROGRESS') add('editing');

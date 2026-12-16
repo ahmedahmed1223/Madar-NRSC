@@ -7,6 +7,41 @@ import { departmentsAtStation, departmentsOf } from '../shared/departments';
 import { stationsOf } from '../shared/stations';
 import { currentBusinessActor, type AuthContext } from './auth';
 import { aiUsageRequestScope, canonicalAiUsageAttempt, rollupAiUsage, type AiUsageAttempt } from './aiUsageRollup';
+import { formatAiMoney, parseAiMoney } from './aiUsageMoney';
+
+export function serviceCosts(rows: AiUsageAttempt[], pending: Set<AiUsageAttempt>) {
+  const groups = new Map<string, Map<string, AiUsageAttempt[]>>();
+  for (const row of rows) {
+    const group = row.feature === 'GENERAL_CHAT' ? 'المحادثة' : row.feature?.startsWith('AGENT_') ? 'الوكلاء'
+      : row.feature === 'WEB_SEARCH' ? 'بحث الويب' : 'خدمات أخرى';
+    const requests = groups.get(group) ?? new Map<string, AiUsageAttempt[]>();
+    groups.set(group, requests);
+    const id = JSON.stringify([aiUsageRequestScope(row), row.requestId]);
+    if (!requests.has(id)) requests.set(id, []);
+    requests.get(id)!.push(row);
+  }
+  return Array.from(groups, ([group, requests]) => {
+    let successes = 0, retries = 0, count = 0, oldest: number | undefined;
+    let complete = true, sum = 0n;
+    for (const attempts of requests.values()) {
+      retries += attempts.length - 1;
+      const success = attempts.some(a => a.outcome === 'success');
+      if (success) successes++;
+      for (const attempt of attempts) {
+        if (pending.has(attempt)) {
+          count++;
+          oldest = Math.min(oldest ?? attempt.at, attempt.at);
+        }
+        if (!success) continue;
+        const value = attempt.cost.kind === 'actual' && attempt.cost.currency === 'USD' ? parseAiMoney(attempt.cost.amount) : null;
+        if (value === null) complete = false;
+        else sum += value;
+      }
+    }
+    return { group, successes, retries, pending: count, oldest,
+      averageUsd: complete && successes ? formatAiMoney((sum + BigInt(Math.floor(successes / 2))) / BigInt(successes)) : null };
+  });
+}
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 
@@ -58,6 +93,7 @@ export async function readReport(
     if (stored.length > maxFacts) return unavailable;
     const rows: AiUsageAttempt[] = [];
     let reservations = 0;
+    const pending = new Set<AiUsageAttempt>();
     for (const record of stored) {
       if (typeof record.fact !== 'string') return unavailable;
       const raw = JSON.parse(record.fact);
@@ -69,6 +105,7 @@ export async function readReport(
       if (record.state === 'reserved') {
         if (fact.outcome !== 'unknown' || fact.cost.kind !== 'unknown' || Object.keys(fact.usage).length) return unavailable;
         reservations++;
+        pending.add(fact);
       } else if (record.state !== 'settled') return unavailable;
       rows.push(fact);
     }
@@ -81,7 +118,7 @@ export async function readReport(
     const data: AiAdminUsageReport = {
       coverage: 'recorded-attempts-only', from: dates.from, until: dates.until,
       scope: { stationName: confirmed.stationName, departmentName: confirmed.departmentName },
-      reservations, totals: report.totals, providers: report.providers,
+      reservations, totals: report.totals, providers: report.providers, services: serviceCosts(rows, pending),
     };
     // This digest only detects changes to the viewed aggregate. Both permissions are checked independently.
     const exportFingerprint = confirmed.canExport ? createHash('sha256')

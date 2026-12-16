@@ -161,6 +161,9 @@ test('selects visible media and sends only the confirmed batch to the media tras
     await trash.click();
     await confirm.getByRole('button', { name: 'نقل إلى السلة', exact: true }).click();
     await expect(page.getByText('تأكّد نقل 2 من أصل 2 إلى سلة الوسائط.')).toBeVisible();
+    const results = page.getByRole('region', { name: 'نتائج النقل إلى السلة' });
+    await expect(results.getByRole('listitem')).toHaveCount(2);
+    await expect(results.getByText(/نُقلت إلى السلة/)).toHaveCount(2);
     await page.getByRole('searchbox', { name: /بحث.*(?:مكتبة|وسائط)/ }).clear();
     await expect(page.getByText(assets[2], { exact: true })).toBeVisible();
     await expect(page.getByText(assets[0], { exact: true })).toHaveCount(0);

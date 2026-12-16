@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 test('an urgent inbox action stays reachable and opens its precise rundown story on a short desktop', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
-    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+    timezoneId: 'UTC', viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   try {
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();

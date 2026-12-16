@@ -1,5 +1,5 @@
 import { inspectDropboxWrite, matchingDropboxServiceAccount, nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
 import { buildAuthContext, currentBusinessActor, loadRoles, requirePermission } from './auth';
@@ -12,7 +12,7 @@ import type { ResumableDestination } from './resumableUploads';
 import { MEDIA_FILE_URL_PREFIX, receiveUpload, UploadError } from './uploads';
 import type { AppConfig } from './config';
 import { dropboxCredentials, cloudUploadDayFolder, mediaUploadPersistence, mimeForName } from './storage';
-import { createMissingNativeDropboxRoot } from './nativeMediaDestination';
+import { createMissingNativeDropboxRoot, inspectNativeFolder } from './nativeMediaDestination';
 import { commitManagedMedia, managedPaths, mediaDestinationPlace, relocateManagedPaths } from './managedMediaDestination';
 import {
   accessibleDestinations, allMediaDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, isDestinationOperation, repairDriveDestinationRoot, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
@@ -24,6 +24,7 @@ type Audit = (actor: Pick<User, 'id' | 'fullName' | 'role'>, action: string, ent
 const activityName = (folder: string, file: unknown) => [folder, String(file)].filter(Boolean).join('/');
 
 const root = '/api/v1/storage/destinations';
+const reviewSecret = randomBytes(32);
 const editVersion = (item: MediaDestination) => createHash('sha256').update(JSON.stringify(item)).digest('hex');
 // Keep stored paths relative while accepting Dropbox's displayed syntax.
 const dropboxDestinationPath = (input: unknown) => destinationPath(typeof input === 'string' ? input.trim().replace(/^\//, '') : input);
@@ -484,6 +485,33 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       ? managedPaths(db, destination, activityName(parent, name), isFolder) : [];
     if (removing && linked.length) {
       throw new UploadError(409, 'الملف أو المجلد مرتبط بمادة في المكتبة. راجع المادة في المكتبة قبل إزالة أصلها.');
+    }
+    if (operation === 'delete-folder') {
+      if (!destination.remote.startsWith(nativeStoragePrefix) || !destinationPath(name) || name.includes('/')) {
+        throw new UploadError(400, 'اختر مجلدًا يدعم حذف المحتويات.');
+      }
+      const preview = req.body.preview === true;
+      const stale = () => new UploadError(409, 'تغيّر المجلد أو انتهت صلاحية المراجعة. أعد معاينة المحتويات قبل الحذف.');
+      const expiresAt = preview ? Date.now() + 120000 : req.body.expiresAt;
+      if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) throw stale();
+      const inspected = await inspectNativeFolder(db, destination, parent, name);
+      const live = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+      if (!live?.can('media.delete')) throw new UploadError(403, 'لم تعد صلاحية حذف المجلد متاحة.');
+      const current = requireDestination(db, live, destination.id, true);
+      const sourcePath = activityName(parent, name);
+      if (editVersion(current) !== editVersion(destination) || managedPaths(db, current, sourcePath, true).length || expiresAt <= Date.now()) throw stale();
+      const review = createHmac('sha256', reviewSecret).update(JSON.stringify([
+        actor.sessionId, actor.user.id, editVersion(current), sourcePath, inspected.fingerprint, expiresAt,
+      ])).digest('hex');
+      if (preview) {
+        res.json({ data: { files: inspected.files, folders: inspected.folders, bytes: inspected.bytes, review, expiresAt } });
+        return;
+      }
+      if (req.body.review !== review) throw stale();
+      await inspected.remove();
+      audit(live.user, 'STORAGE_FOLDER_REMOVED', destinationAuditEntity, destination.id, 'WARNING', sourcePath, req.ip);
+      res.json({ data: true });
+      return;
     }
     if (relocation && linked.some(item => item.reference.id !== destination.id)) {
       throw new UploadError(409, 'توجد مادة في المكتبة مرتبطة بمسار عبر وجهة تخزين أخرى. راجع وجهة المادة في المكتبة.');

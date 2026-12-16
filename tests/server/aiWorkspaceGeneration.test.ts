@@ -174,7 +174,8 @@ async function runScenario(server: Fixture) {
     { userId: 'usr-2', role: 'EDITOR' }, { userId: 'usr-5', role: 'VIEWER' },
   ] });
   expect(members.status).toBe(200);
-  const instruction = await owner.put(projectPath + '/instructions').send({ version: 0, text: 'استخدم أسلوبًا إذاعيًا واضحًا.' });
+  const instruction = await owner.put(projectPath + '/instructions').send({ version: 0,
+    text: 'استخدم أسلوبًا إذاعيًا واضحًا.' + ' كلمة'.repeat(400) + ' قاعدة بعد الألفين لا تدخل السياق' });
   expect(instruction.status).toBe(200);
 
   const projectMemoryText = 'البند الاصطناعي: تُراجع وقائع الحلقة بالمحطة قبل التسجيل.';
@@ -217,6 +218,8 @@ async function runScenario(server: Fixture) {
   expect(parseEvents(first).map(event => event.type)).toEqual(['accepted', 'delta', 'complete']);
   const firstMessages = captured.at(-1)!.messages;
   expect(firstMessages[0]?.content).toContain('استخدم أسلوبًا إذاعيًا واضحًا.');
+  expect(firstMessages[0]?.content).not.toContain('قاعدة بعد الألفين');
+  expect(parseEvents(first)[0]?.instructions).toContainEqual(expect.stringContaining('أول 1850'));
   expect(firstMessages[0]?.content).toContain('يفضّل المستخدم إجابات موجزة.');
   expect(firstMessages[0]?.content).toContain('مقتطف منشور من النشرة التجريبية.');
   expect(firstMessages[0]?.content).toContain('اختصاص المساعد لهذا الطلب');
@@ -357,9 +360,9 @@ async function runScenario(server: Fixture) {
   expect(chatStarts).toBe(startsBeforeRevokedDispatch);
 
   const route = { provider: 'openai', model: 'test-alpha' };
-  const configureRemote = (allowContext = false, webSearchModels?: string[], allowHistoryOnly = false) => {
+  const configureRemote = (allowContext = false, webSearchModels?: string[], allowHistoryOnly = false, webBlockedStations?: string[]) => {
     server.db.transaction(() => server.db.setMeta(policyKey, JSON.stringify({ revision: randomUUID(), values: {
-      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext, webSearchModels, allowHistoryOnly },
+      enabled: false, allowedModels: [], defaultModel: null, remote: { routes: [route], allowContext, webSearchModels, allowHistoryOnly, webBlockedStations },
     } })));
   };
   server.config.openai.apiKey = 'synthetic-fixture';
@@ -508,7 +511,12 @@ async function runScenario(server: Fixture) {
   await savePolicy(false);
   expect(await available()).toMatchObject({ webSearchUnavailable: 'budget' });
   await savePolicy(true);
+  configureRemote(false, [route.model], false, ['gaza']);
+  expect(await available()).toEqual(route);
+  await owner.post(generatePath).send({ ...web, requestKey: requestKey() }).expect(403);
+  configureRemote(false, [route.model], false, ['istanbul']);
   expect(await available()).toEqual({ ...route, webSearch: true, providerBilling: true });
+  configureRemote(false, [route.model]);
   const staleReview = await nextSearch();
   await savePolicy(false);
   expect((await owner.post(chat + '/generate').send(staleReview)).status).toBe(409);

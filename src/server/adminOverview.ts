@@ -56,10 +56,26 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const messages = db.messageSummary();
   const notificationsWaiting = db.listCollection('notifications').filter((r) => r.d && !r.d.resolvedAt && !r.d.isRead).length;
 
-  const jobs = jobRuns();
+  const jobs = jobRuns(now);
   const alerts: AdminOverview['alerts'] = deploymentWarnings(db, config).map(({ level, text }) => ({ level, text }));
   if (!db.isHealthy()) alerts.push({ level: 'error', text: 'فحص قاعدة البيانات لم ينجح؛ راجع «قاعدة البيانات» وأنشئ نسخة احتياطية.' });
-  jobs.filter((j) => j.ok === false).forEach((j) => alerts.push({ level: 'error', text: `المهمة الدورية «${j.name}» فشلت في آخر تشغيل.` }));
+  for (const job of jobs) {
+    if (!job.incident || job.incident.resolvedAt) continue;
+    const late = job.ok !== false;
+    alerts.push({
+      level: 'error', text: 'المهمة الدورية «' + job.name + (late ? '» تأخرت لأكثر من دورتين.' : '» فشلت في آخر تشغيل.'),
+      since: job.incident.since, lastSuccessAt: job.lastSuccessAt,
+      owner: 'مسؤول الخادم', remedy: 'راجع سجل المهمة وخدمة الجدولة ثم تحقق من نجاح دورة جديدة.',
+      impact: /نسخ احتياطي/.test(job.name) ? 'قد تغيب تعديلات الفريق الأخيرة عن الاستعادة.'
+        : /تنبيه|تذكير/.test(job.name) ? 'قد تتأخر تنبيهات الموظفين.'
+        : /نشر|نشرات/.test(job.name) ? 'قد يتأخر ظهور المحتوى المجدول.'
+        : /تخزين|ملفات/.test(job.name) ? 'قد لا يجد المحررون أحدث الملفات في وجهة النسخ.'
+        : 'قد تتأخر نتائج المهمة لدى الموظفين.',
+    });
+  }
+  const live = db.listCollection('onAir').find(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(row.d.status));
+  if (live) alerts.push({ level: 'warning', text: 'التحديث محجوب أثناء البث النشط.', owner: 'مسؤول البث',
+    since: live.d.startedAt, impact: 'يبقى الإصدار الحالي قيد التشغيل.', remedy: 'انتظر انتهاء جميع جلسات البث ثم أعد التحقق من التحديث.' });
   if (disk && disk.freeBytes < LOW_DISK_BYTES) alerts.push({ level: 'error', text: 'المساحة الحرة على قرص البيانات أقل من 2 غ.ب.' });
   if (config.backupIntervalHours <= 0) {
     alerts.push({ level: 'warning', text: 'النسخ الاحتياطي الدوري معطل (BACKUP_INTERVAL_HOURS).' });

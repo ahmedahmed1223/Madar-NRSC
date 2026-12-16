@@ -42,7 +42,7 @@ import { authClient } from './authClient';
 import { apiFetch } from './http';
 import { newId } from '../shared/ids';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
-import { RosterEntry, rosterEntryError, rosterEntryId } from '../shared/roster';
+import { RosterEntry, rosterEntryError, rosterEntryId, previewRosterCopy } from '../shared/roster';
 import { projectRoster, rosterPlanRecordError, scheduledPlanUserIds, type RosterPlanRecord } from '../shared/rosterPlans';
 import { stationWall } from '../shared/stationTime';
 import { rosterScope } from '../shared/rosterScope';
@@ -117,6 +117,8 @@ const productionApi = createProductionApi(domainDeps);
 const tasksApi = createTasksApi(domainDeps);
 const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: matches => ApiService.markNotificationsReadFor(matches) });
 
+const CLIENT_BACKUP_EXCLUDED = new Set(['USERS', 'SETTINGS', 'NOTIFICATIONS', 'AUDIT_LOGS', 'ACTIVITY_LOGS']);
+
 export class ApiService {
   static getEpisodeSummaries(signal?: AbortSignal): Promise<EpisodeSummaries> {
     return productionApi.getEpisodeSummaries(signal);
@@ -140,8 +142,8 @@ export class ApiService {
   static async publishShiftHandover(id: string, baseV: number, signal?: AbortSignal): Promise<HandoverRow> {
     return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/publish`, { method: 'POST', json: { baseV } }, signal)).row;
   }
-  static async acknowledgeShiftHandover(id: string, note: string, signal?: AbortSignal): Promise<HandoverRow> {
-    return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', json: { note } }, signal)).row;
+  static async acknowledgeShiftHandover(id: string, note: string, signal?: AbortSignal, taskIds?: string[]): Promise<HandoverRow> {
+    return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', json: { note, ...(taskIds?.length && { taskIds }) } }, signal)).row;
   }
   static async remindShiftHandover(id: string, signal?: AbortSignal): Promise<HandoverRow> {
     return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/remind`, { method: 'POST', json: {} }, signal)).row;
@@ -371,19 +373,17 @@ export class ApiService {
   }
 
   /** Copies visible, manageable entries of the 7 days starting `fromWeekStart` one week later (existing entries are kept). */
-  static copyRosterWeek(fromWeekStart: string, departmentId?: string): number {
-    const shift = addDaysIso;
-    const end = shift(fromWeekStart, 7);
+  static previewRosterWeek(fromWeekStart: string, departmentId?: string) {
+    const end = addDaysIso(fromWeekStart, 7);
+    return previewRosterCopy(this.getRoster(fromWeekStart, addDaysIso(end, 7))
+      .filter(row => row.date >= end || row.generatedFrom || this.rosterWriteAllowed(row)), fromWeekStart, departmentId);
+  }
+  static copyRosterWeek(fromWeekStart: string, departmentId?: string, reviewed?: ReturnType<typeof previewRosterCopy>): number {
+    const plan = this.previewRosterWeek(fromWeekStart, departmentId);
+    if (reviewed && JSON.stringify(plan) !== JSON.stringify(reviewed)) throw new Error('تغيّر الدوام، راجع النسخ مجددًا');
     const all = getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []);
     const existing = new Set(all.map((e) => e.id));
-    const copies = all
-      .filter((e) => !(e as any).deletedAt && (!departmentId || e.departmentId === departmentId) && this.rosterWriteAllowed(e) && e.date >= fromWeekStart && e.date < end)
-      .map((e) => {
-        const date = shift(e.date, 7);
-        const { createdBy: _c, ...rest } = e;
-        return { ...rest, date, id: rosterEntryId({ ...e, date }) };
-      })
-      .filter((e) => !existing.has(e.id));
+    const copies = plan.copies.filter(e => !existing.has(e.id) && this.rosterWriteAllowed(e));
     if (copies.length) setStored(COLLECTIONS.roster.storageKey, [...all, ...copies]);
     return copies.length;
   }
@@ -746,8 +746,8 @@ export class ApiService {
     await apiFetch('/api/v1/notifications/test', { method: 'POST', json: { channel } });
   }
 
-  static async testPushDevice(endpoint: string): Promise<boolean> {
-    const result = await apiFetch<{ ok: true; accepted: boolean } | null>('/api/v1/notifications/test-device', { method: 'POST', json: { endpoint } });
+  static async testPushDevice(endpoint: string, trial?: string): Promise<boolean> {
+    const result = await apiFetch<{ ok: true; accepted: boolean } | null>('/api/v1/notifications/test-device', { method: 'POST', json: { endpoint, trial } });
     return result?.ok === true && result.accepted === true;
   }
 
@@ -1131,12 +1131,13 @@ export class ApiService {
   static exportClientBackup(): string {
     const backupData: Record<string, any> = {
       version: '2.0',
+      scope: 'browser-visible-data-only',
       exportedAt: new Date().toISOString(),
       station: this.getSettings().organizationName,
       data: {},
     };
     Object.entries(STORAGE_KEYS).forEach(([keyName, storageKey]) => {
-      backupData.data[keyName] = getStored<any>(storageKey, null);
+      if (!CLIENT_BACKUP_EXCLUDED.has(keyName)) backupData.data[keyName] = getStored<any>(storageKey, null);
     });
     return JSON.stringify(backupData, null, 2);
   }
@@ -1146,31 +1147,51 @@ export class ApiService {
    * (through the normal sync path, so server permissions still apply). Existing records,
    * accounts, settings and logs are never overwritten, so newer work by colleagues is safe.
    */
+  static previewClientBackup(jsonString: string) {
+    return this.processClientBackup(jsonString, false);
+  }
+
   static restoreClientBackup(jsonString: string): { added: number; skipped: number } {
+    const { added, skipped } = this.processClientBackup(jsonString, true);
+    return { added, skipped };
+  }
+
+  private static processClientBackup(jsonString: string, apply: boolean) {
     const parsed = JSON.parse(jsonString);
-    if (!parsed || typeof parsed.data !== 'object') {
+    if (!parsed?.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
       throw new Error('الملف غير صالح أو لا يحتوي على بنية بيانات صحيحة');
     }
-    const NEVER_IMPORT = new Set(['USERS', 'SETTINGS', 'NOTIFICATIONS', 'AUDIT_LOGS', 'ACTIVITY_LOGS']);
     let added = 0;
     let skipped = 0;
+    const conflicts: string[] = [];
+    const groups: string[] = [];
     Object.entries(STORAGE_KEYS).forEach(([keyName, storageKey]) => {
       const incoming = parsed.data[keyName];
       if (!Array.isArray(incoming)) return;
-      if (NEVER_IMPORT.has(keyName)) {
+      groups.push(keyName + ' (' + incoming.length + ')');
+      if (CLIENT_BACKUP_EXCLUDED.has(keyName)) {
         skipped += incoming.length;
         return;
       }
       const current = getStored<any[]>(storageKey, []);
-      const existing = new Set(current.map((it) => it.id));
-      const fresh = incoming.filter((it: any) => it && typeof it.id === 'string' && !existing.has(it.id));
+      const existing = new Map(current.map(it => [it.id, it]));
+      const fresh = incoming.filter((it: any) => {
+        if (!it || typeof it.id !== 'string' || !it.id.trim()) return false;
+        if (existing.has(it.id)) {
+          if (JSON.stringify(existing.get(it.id)) !== JSON.stringify(it)) conflicts.push(keyName + '/' + it.id);
+          return false;
+        }
+        existing.set(it.id, it);
+        return true;
+      });
       skipped += incoming.length - fresh.length;
       if (fresh.length) {
-        setStored(storageKey, [...current, ...fresh]);
+        if (apply) setStored(storageKey, [...current, ...fresh]);
         added += fresh.length;
       }
     });
-    return { added, skipped };
+    const exportedAt = typeof parsed.exportedAt === 'string' && Number.isFinite(Date.parse(parsed.exportedAt)) ? new Date(parsed.exportedAt).toISOString() : 'غير مسجل';
+    return { added, skipped, conflicts, groups, exportedAt };
   }
 }
 

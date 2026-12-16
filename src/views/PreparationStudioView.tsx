@@ -82,12 +82,14 @@ const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-whi
 const panel = 'min-w-0 rounded-xl border border-slate-200 bg-white';
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50';
 
-function restoredContext(key: string | null): { selection: string; scope: QueueScope } {
-  const fallback = { selection: '', scope: 'mine' as const };
+type Target = Pick<WorkRecord, 'id' | 'stationId'>;
+
+function restoredContext(key: string | null): { selection: Target | null; scope: QueueScope } {
+  const fallback = { selection: null, scope: 'mine' as const };
   if (!key) return fallback;
   try {
     const stored = JSON.parse(window.sessionStorage.getItem(key) || 'null');
-    return typeof stored?.selection === 'string' && ['mine', 'available'].includes(stored.scope)
+    return (stored?.selection === null || typeof stored?.selection?.id === 'string') && ['mine', 'available'].includes(stored.scope)
       ? { selection: stored.selection, scope: stored.scope } : fallback;
   } catch { return fallback; }
 }
@@ -167,14 +169,14 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
     openPanel('ideas', 'studio-ideas-title');
   };
   const records = useMemo((): WorkRecord[] => {
-    if (newsroom) return news.filter(item => !closedNews.has(item.status)).map(item => ({
+    if (newsroom) return news.filter(item => !item.deletedAt && !closedNews.has(item.status)).map(item => ({
       id: item.id, title: item.title, detail: item.categoryName,
       status: item.status, statusLabel: NEWS_STATUS_LABELS[item.status] || 'غير محددة',
       day: recordDay(item.updatedAt), stationId: item.stationId, mine: item.authorId === user.id || item.editorId === user.id,
       href: `/news/${encodeURIComponent(item.id)}`,
     })).sort((a, b) => (b.day || '').localeCompare(a.day || ''));
     const programById = new Map(programs.map(program => [program.id, program]));
-    return episodes.filter(item => !closedEpisodes.has(item.status)).map(item => {
+    return episodes.filter(item => !item.deletedAt && !closedEpisodes.has(item.status)).map(item => {
       const program = programById.get(item.programId);
       return {
         id: item.id, title: item.title, detail: program?.name || item.programName,
@@ -223,7 +225,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
     (!status || item.status === status) && matchesQuery(query, item.title, item.detail, item.statusLabel));
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
-  const selected = queue.find(item => item.id === selection);
+  const selected = selection ? filtered.find(item => item.id === selection.id && item.stationId === selection.stationId) : undefined;
   const article = selected && newsroom ? news.find(item => item.id === selected.id) : undefined;
   const episode = selected && !newsroom ? episodes.find(item => item.id === selected.id) : undefined;
   const primaryPath = newsroom ? '/news' : '/episodes';
@@ -250,11 +252,18 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
     ? [{ nav: 'wires', text: 'المصادر والوكالات' }, { nav: 'stories', text: 'التغطيات' }]
     : [{ nav: 'programs', text: 'البرامج' }, { nav: 'guests', text: 'دليل الضيوف' }, { nav: 'calendar', text: 'جدول البث' }];
 
-  const remember = (id: string, queueScope: QueueScope) => {
-    try { if (resumeKey) window.sessionStorage.setItem(resumeKey, JSON.stringify({ selection: id, scope: queueScope })); } catch { /* storage is optional */ }
-  };
+  useEffect(() => {
+    const target = selected ? selection : null;
+    if (selection && !selected) {
+      setSelection(null);
+      setAssistant(null);
+      setEvidence([]);
+      setCoverageOpen(false);
+    }
+    try { if (resumeKey) window.sessionStorage.setItem(resumeKey, JSON.stringify({ selection: target, scope })); } catch { /* storage is optional */ }
+  }, [selection, selected, scope, resumeKey]);
   const select = (record: WorkRecord) => {
-    setSelection(record.id);
+    setSelection({ id: record.id, stationId: record.stationId });
     setAssistant(null);
     setEvidence([]);
     setCoverageOpen(false);
@@ -262,7 +271,6 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
     if (window.matchMedia('(max-width: 1023px)').matches) {
       window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
     }
-    remember(record.id, scope);
   };
 
   const loadMore = async () => {
@@ -380,7 +388,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             <div role="group" aria-label="نطاق قائمة العمل" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1">
               {(['mine', 'available'] as const).map(value => <button key={value} aria-pressed={scope === value} type="button"
                 className={`min-h-11 sm:min-h-9 rounded-xl px-2 text-xs font-bold transition-colors ${scope === value ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white'}`}
-                onClick={() => { setScope(value); setStatus(''); setPage(0); setAssistant(null); remember(selection, value); }}>
+                onClick={() => { setScope(value); setStatus(''); setPage(0); setAssistant(null); }}>
                 {value === 'mine' ? 'عملي' : 'العمل المتاح لي'}
               </button>)}
             </div>
@@ -399,7 +407,9 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             <div className="space-y-3">
               {stationOptions.length > 1 && <label className="grid gap-1 text-xs font-semibold text-slate-700">
                 المحطة
-                <select className={selectCls} value={stationId} onChange={e => { setStationId(e.target.value); setPage(0); }}>
+                <select className={selectCls} value={stationId} onChange={e => {
+                  setStationId(e.target.value); setPage(0); setSelection(null); setAssistant(null); setEvidence([]); setCoverageOpen(false);
+                }}>
                   <option value="">كل المحطات المتاحة</option>
                   {stationOptions.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
                 </select>
@@ -534,7 +544,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
         </section>
         {conversationVisited && canStartConversation && <div
           className={activePanel === 'assistant' ? 'min-w-0' : 'hidden'}>
-          <StudioConversation workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title}
+            <StudioConversation key={JSON.stringify([stationId, selection])} workspace={newsroom ? 'newsroom' : 'programmes'} userId={user.id} selectedTitle={selected?.title}
             selectedEvidence={evidence} onRemoveEvidence={(kind, id) => setEvidence(items => items.filter(item => item.kind !== kind || item.id !== id))}
             onOpenEvidence={() => openPanel('sources', 'prep-sources')} onKeepIdea={keepIdea} />
         </div>}

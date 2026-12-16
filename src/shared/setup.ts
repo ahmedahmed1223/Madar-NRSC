@@ -43,6 +43,7 @@ export interface SetupFacts {
   categories: number;
   /** Active accounts other than demo accounts. */
   teamMembers: number;
+  editorialColleague?: boolean;
   /** The administrator protects their account with two-step verification. */
   adminTwoFactor: boolean;
   /** Periodic backups are on. */
@@ -57,7 +58,7 @@ export function setupProgress(facts: SetupFacts): Record<SetupStepId, boolean> {
     administrator: confirmed.has('administrator'),
     stations: facts.stationsConfigured || confirmed.has('stations'),
     categories: facts.categories > 0,
-    team: facts.teamMembers > 1 || confirmed.has('team'),
+    team: facts.teamMembers > 1 && facts.editorialColleague === true,
     // Only done when both are really in place: a review alone is a skip (see setupSkipped), not a completion.
     security: facts.adminTwoFactor && facts.backups,
     finish: !!facts.setup?.completedAt,
@@ -70,5 +71,5 @@ export const setupDoneCount = (progress: Record<SetupStepId, boolean>) => SETUP_
 export function setupSkipped(facts: SetupFacts): Partial<Record<SetupStepId, boolean>> {
   const confirmed = new Set(facts.setup?.confirmed || []);
   const progress = setupProgress(facts);
-  return { security: confirmed.has('security') && !progress.security };
+  return { security: confirmed.has('security') && !progress.security, team: confirmed.has('team') && !progress.team };
 }

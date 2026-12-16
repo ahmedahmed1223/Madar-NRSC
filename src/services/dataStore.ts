@@ -224,6 +224,9 @@ export class DataStore {
   private inFlight = new Map<string, PendingWrite>();
   private listeners = new Set<Listener>();
   private rev = 0;
+  private announcedRev = 0;
+  private lastReceivedAt?: number;
+  private lastSentAt?: number;
   private requestEpisodeRefEpoch = 0;
   private requestEpisodePin: string | null = null;
   private accessRevision?: string;
@@ -467,7 +470,7 @@ export class DataStore {
     return rows;
   }
   /** Load authorized catalog matches without replacing the source screen's search cursor. */
-  async prefetchLauncherCatalog(query: string, signal: AbortSignal): Promise<void> {
+  async prefetchLauncherCatalog(query: string, signal: AbortSignal) {
     const userId = this.userId;
     if (!userId) return;
     const dbId = this.workspaceDatabase(userId);
@@ -475,6 +478,7 @@ export class DataStore {
     const text = query.trim();
     if (!dbId || signal.aborted || !this.connectivity.isOnline() ||
         text.length < 2 || text.length > TASK_LAUNCHER_QUERY_LENGTH) return;
+    const access = this.accessRevision;
     const result = await this.request<{
       success: boolean;
       scope?: SyncScope;
@@ -485,13 +489,12 @@ export class DataStore {
     });
     if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
         this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
-        result.query !== text || !Array.isArray(result.sources)) return;
-    const rows = result.sources.flatMap(source =>
-      LAUNCHER_CATALOG_SOURCES.includes(source.collection) && Array.isArray(source.rows) && source.rows.length <= 100
-        ? source.rows.filter(row => row.c === source.collection && ENTITY_ID_PATTERN.test(row.id))
-        : [],
-    );
-    this.mergeSearchRows(rows);
+        access !== this.accessRevision || result.query !== text || !Array.isArray(result.sources)) return;
+    const valid = result.sources.filter(source => source && LAUNCHER_CATALOG_SOURCES.includes(source.collection) &&
+      Array.isArray(source.rows) && source.rows.length <= 100 &&
+      source.rows.every(row => row && row.c === source.collection && ENTITY_ID_PATTERN.test(row.id)));
+    this.mergeSearchRows(valid.flatMap(source => source.rows));
+    return valid.map(({ collection, hasMore }) => ({ collection, hasMore: hasMore !== false }));
   }
 
   /** Search beyond the loaded list without adding results or their text to persisted caches. */
@@ -862,6 +865,9 @@ export class DataStore {
     this.dbSwitched = false;
     this.pendingStorageFailed = false;
     this.rev = 0;
+    this.announcedRev = 0;
+    this.lastReceivedAt = undefined;
+    this.lastSentAt = undefined;
     this.accessRevision = undefined;
     this.modules = undefined;
   }
@@ -924,6 +930,8 @@ export class DataStore {
       }
     }
     this.rev = res.rev;
+    this.lastReceivedAt = Date.now();
+    this.announcedRev = res.rev;
     for (const { c, id, m } of pending) {
       if (!this.meta.has(c)) continue;
       this.replaceLocal(c, { c, id, v: m.v, p: m.p, d: JSON.parse(m.json) });
@@ -994,6 +1002,7 @@ export class DataStore {
       stream.addEventListener('rev', (e) => {
         if (!this.isCurrent(lifecycle, userId)) return;
         const remoteRev = Number((e as MessageEvent).data);
+        if (Number.isSafeInteger(remoteRev)) this.announcedRev = Math.max(this.announcedRev, remoteRev);
         if (Number.isFinite(remoteRev) && remoteRev !== this.rev) void this.pull();
       });
       stream.addEventListener('session-ended', () => {
@@ -1407,6 +1416,7 @@ export class DataStore {
         this.handleResult(token, op, result, touched);
       });
       this.recordJournal(ops, appliedResults, res.rev, res.dbId ?? null);
+      if (appliedResults.some(result => result.ok)) this.lastSentAt = Date.now();
       entries.forEach(([k, edit], i) => {
         this.inFlight.delete(k);
         if (sessionCutoff >= 0 && i >= sessionCutoff && !this.dirty.has(k)) this.dirty.set(k, edit);
@@ -1516,6 +1526,27 @@ export class DataStore {
   // --- Pull -----------------------------------------------------------------
 
   async pull(): Promise<void> {
+    await this.pullRevision();
+  }
+
+  /** A skipped, failed or superseded pull must never certify an empty send queue. */
+  async verifySync() {
+    const lifecycle = this.lifecycle;
+    const user = this.userId;
+    const db = this.dbId;
+    const minimum = Math.max(this.rev, this.announcedRev, this.journalRev);
+    const received = await this.pullRevision();
+    if (!this.isCurrent(lifecycle, user) || !db || db !== this.dbId || this.dbSwitched) return null;
+    const expected = Math.max(minimum, this.announcedRev, this.journalRev);
+    return {
+      pending: this.pendingCount(), lastSentAt: this.lastSentAt, lastReceivedAt: this.lastReceivedAt,
+      revision: this.rev, expected,
+      current: received !== undefined && received === this.rev && received >= expected &&
+        this.online && this.connectivity.isOnline() && !this.pulling,
+    };
+  }
+
+  private async pullRevision(): Promise<number | undefined> {
     // Offline: nothing to fetch; the 'online' event pulls again.
     if (!this.ready || !this.connectivity.isOnline()) return;
     if (this.pulling) {
@@ -1554,7 +1585,7 @@ export class DataStore {
         await this.bootstrap(lifecycle, userId!);
         if (!this.isCurrent(lifecycle, userId)) return;
         this.emit({ type: 'data-changed', collections: [...COLLECTION_NAMES], remote: true });
-        return;
+        return res.dbId === this.dbId && this.rev >= res.rev ? this.rev : undefined;
       }
       const touched = new Set<CollectionName>();
       for (const row of res.changes || []) {
@@ -1569,7 +1600,9 @@ export class DataStore {
         touched.add(row.c);
       }
       this.rev = res.rev;
+      this.lastReceivedAt = Date.now();
       if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
+      if (res.dbId && res.dbId === this.dbId && Number.isSafeInteger(res.rev)) return res.rev;
     } catch (err) {
       if (this.isCurrent(lifecycle, userId) && !(err instanceof ApiError && err.status === 401)) this.setOnline(false);
     } finally {

@@ -796,6 +796,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
         size="sm"
       >{statusLabel(current, 'task')}</Badge>}
       {current === 'BLOCKED' && task.blockedReason && <p className="text-xs text-rose-800 [overflow-wrap:anywhere]">سبب التوقف: {task.blockedReason}</p>}
+      {current === 'BLOCKED' && (task.blockerOwnerId || task.blockerReviewAt) && <p className="text-xs text-slate-700">
+        المتابعة · {allUsers.find(user => user.id === task.blockerOwnerId)?.fullName || 'غير محدد'}
+        {task.blockerReviewAt && ' · ' + new Date(task.blockerReviewAt).toLocaleString('ar')}
+      </p>}
+      {current === 'BLOCKED' && options.some(option => option.value === 'IN_PROGRESS') &&
+        !!task.dependsOnTaskIds?.length && task.dependsOnTaskIds.every(id => tasks.some(other => other.id === id && normalizeTaskStatus(other.status) === 'COMPLETED')) &&
+        <button type="button" className="min-h-11 text-xs font-bold text-blue-800" disabled={pending(task)}
+          onClick={() => void handleQuickStatusChange(task, 'IN_PROGRESS')}>اكتملت المهام السابقة · استئناف العمل</button>}
     </div>;
   };
 

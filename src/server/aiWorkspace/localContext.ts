@@ -1,3 +1,5 @@
+import { recentConversation } from '../../shared/conversationWindow';
+export { recentConversation };
 import { createHash } from 'node:crypto';
 import { buildEditorialStyleGuidance } from '../aiEditorialGuidance';
 import type { AuthContext } from '../auth';
@@ -11,34 +13,7 @@ import { readWorkspaceSharedMemory } from './sharedMemory';
 import type { WorkspaceTurn } from './turnJournal';
 
 export const workspaceSystemPolicy = 'أنت مساعد داخل منصة مدار. استخدم لغة المستخدم. بيّن مواطن عدم اليقين، ولا تخترع مصادر أو تتخذ قرارات نشر أو بث نيابةً عن المستخدم. تُطبّق سياسة المؤسسة قبل تعليمات المشروع وتفضيلات الموظف.';
-const historyCapacity = 8000;
 const maxSystem = 18_000;
-
-// Keep a visible, reviewable excerpt of an oversized last exchange rather than
-// silently dropping the whole conversation. Never split a surrogate pair.
-function historyExcerpt(text: string, limit: number) {
-  if (text.length <= limit) return text;
-  const marker = '\n[… اختُصر جزء من الرسالة …]\n';
-  const head = Math.floor((limit - marker.length) / 2);
-  return text.slice(0, head).replace(/[\uD800-\uDBFF]$/, '') + marker
-    + text.slice(-(limit - marker.length - head)).replace(/^[\uDC00-\uDFFF]/, '');
-}
-
-export function recentConversation(history: readonly Pick<WorkspaceTurn, 'input' | 'output' | 'state'>[]) {
-  const messages: LocalChatMessage[] = [];
-  let remaining = historyCapacity;
-  for (const item of history.filter(turn => turn.state === 'complete' && turn.output).slice(-8).reverse()) {
-    const length = item.input.length + item.output.length;
-    if (length > remaining && messages.length) break;
-    const inputLimit = Math.min(item.input.length, Math.max(2000, remaining - item.output.length));
-    const question = historyExcerpt(item.input, inputLimit);
-    const answer = historyExcerpt(item.output, remaining - question.length);
-    messages.unshift({ role: 'user', content: question }, { role: 'assistant', content: answer });
-    if (length >= remaining) break;
-    remaining -= length;
-  }
-  return messages;
-}
 
 export function localWorkspaceContext(db: NewsroomDatabase, input: {
   actor: AuthContext; projectId?: string; useMemory: boolean; useSharedMemory?: boolean;
@@ -98,8 +73,8 @@ export function localWorkspaceContext(db: NewsroomDatabase, input: {
     ...(style ? ['دليل الأسلوب المؤسسي'] : []),
     ...guidance.map(item => item.title + ' · ' + item.version),
     ...(input.agent ? [input.agent.label] : []),
-    ...(editorial && input.programmeInstructions?.text ? ['تعليمات البرنامج · ' + input.programmeInstructions.version] : []),
-    ...(project?.text ? ['تعليمات المشروع · ' + project.version] : []),
+    ...(editorial && input.programmeInstructions?.text ? ['تعليمات البرنامج · ' + input.programmeInstructions.version + (input.programmeInstructions.text.length > 1000 ? ' · استُخدم أول 1000 حرف فقط' : '')] : []),
+    ...(project?.text ? ['تعليمات المشروع · ' + project.version + (project.text.length > 1850 ? ' · استُخدم أول 1850 حرفًا فقط' : '')] : []),
     ...projectMemory.map(item => item.label),
     ...(activeBlock ? [input.activeRecord!.label + ': ' + input.activeRecord!.title] : []),
     ...(toolBlock ? ['أدوات مدار للقراءة'] : []),

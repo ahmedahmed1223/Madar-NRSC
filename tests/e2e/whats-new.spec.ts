@@ -17,6 +17,14 @@ test('the release history groups historical changes by area', async ({ browser }
     ]);
     await expect(release.getByText(/بصمات ملفات الوسائط/)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'التخزين الأساسي وتنظيم التكليفات والنشرات' })).toBeVisible();
+    const marks = page.getByRole('button', { name: /^حفظ التغيير / });
+    await marks.nth(0).click();
+    await marks.nth(1).click();
+    await page.reload();
+    await page.getByLabel('نطاق المستجدات').selectOption('saved');
+    await expect(marks).toHaveCount(2);
+    await page.getByLabel('نطاق المستجدات').selectOption('all');
+    await expect(release).toBeVisible();
   } finally {
     await close();
   }

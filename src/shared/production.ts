@@ -109,7 +109,8 @@ export interface DeptRequest {
   proposedById?: string;
   createdAt: string;
   updatedAt: string;
-  history?: { status: RequestStatus; byId: string; byName: string; at: string; note?: string; redirectedFromId?: string }[];
+  history?: { status: RequestStatus; byId: string; byName: string; at: string; note?: string; redirectedFromId?: string;
+    reviewRound?: number; mediaId?: string; atSeconds?: number }[];
   deletedAt?: string | null;
 }
 

@@ -62,6 +62,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   const [showAllChannels, setShowAllChannels] = useState(false);
   const [inboxFilter, setInboxFilter] = useState<ChatInboxFilter>('all');
   const [savedOpen, setSavedOpen] = useState(false);
+  const [searchMode, setSearchMode] = useState<'closed' | 'results' | 'reading'>('closed');
   const [savingInbox, setSavingInbox] = useState(false);
   const inbox = apiService.getWorkspaceChatInbox() ?? EMPTY_CHAT_INBOX;
   const archived = new Set(inbox.archived);
@@ -212,6 +213,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
 
   return (
     <div className="@container space-y-3">
+      {searchMode === 'reading' && <button type="button" className="min-h-11 px-3 text-sm font-bold text-blue-800" onClick={() => setSearchMode('results')}>العودة إلى نتائج البحث</button>}
       <div className={`${active ? 'hidden @3xl:flex' : 'flex'} workspace-heading flex-wrap items-center justify-between gap-2`}>
         <div className="flex-auto">
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
@@ -246,6 +248,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
               <span role="status" className="me-auto px-1 text-xs font-semibold tabular-nums text-slate-600">
                 {query.trim() ? 'النتائج' : 'المحادثات'} ({shown.length})
               </span>
+              <button type="button" className="min-h-11 px-2 text-xs font-bold text-blue-800 hover:underline" onClick={() => setSearchMode('results')}>بحث في كل المحادثات</button>
               <button type="button" onClick={() => setSavedOpen(true)} title="الرسائل المحفوظة" aria-label="الرسائل المحفوظة"
                 className="relative grid size-11 shrink-0 place-items-center rounded-lg text-blue-800 hover:bg-blue-50">
                 <Bookmark aria-hidden="true" size={17} />
@@ -323,6 +326,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
         )}
       </div>
 
+      {searchMode !== 'closed' && <ChatSearchPanel key={me} name="" channel="" localMessages={messages}
+        across={{ hidden: searchMode === 'reading', label: id => all.find(thread => thread.channel === canonicalMessageChannel(id))?.name || 'محادثة' }}
+        onClose={() => setSearchMode('closed')} onOpenLink={onOpenLink}
+        onShowMessage={message => { setSearchMode('reading'); onOpenLink(messageEntryPath(canonicalMessageChannel(message.channel), message.id)); }} />}
       {savedOpen && <ChatSearchPanel savedIds={savedIds} name="" channel="" localMessages={messages}
         saving={savingInbox} onRemoveSaved={toggleSaved} onClose={() => setSavedOpen(false)} onOpenLink={onOpenLink}
         onShowMessage={message => { setSavedOpen(false); onOpenLink(messageEntryPath(canonicalMessageChannel(message.channel), message.id)); }} />}

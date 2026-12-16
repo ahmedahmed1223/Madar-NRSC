@@ -1,11 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { foldArabic } from '../shared/arabicSearch';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { COVERAGE_REVIEW_ARTICLE_LIMIT, type CoverageResearch, type CoverageResearchArticle, type CoverageResearchGap, type CoverageResearchSource } from '../shared/coverageResearch';
+import { COVERAGE_REVIEW_ARTICLE_LIMIT, type CoverageResearch, differentDates, type CoverageResearchGap, type CoverageResearchSource } from '../shared/coverageResearch';
 import { recordedNewsDate } from '../shared/coverageSourceDate';
 import { stationTimeZone } from '../shared/dates';
-import { stationWall } from '../shared/stationTime';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { coverageLinkedArticle, coverageRecordAccess, coverageWireForArticle } from './coverageAccess';
 import type { NewsroomDatabase } from './db';
@@ -30,21 +28,6 @@ function sourceForArticle(db: NewsroomDatabase, access: ReturnType<typeof covera
   if (name) return { kind: 'catalog', name };
 }
 
-function differentDates(articles: CoverageResearchArticle[], timeZone: string): string[] {
-  const byHeadline = new Map<string, { id: string; day: string }[]>();
-  for (const article of articles) {
-    const headline = foldArabic(article.title);
-    if (!headline || !article.eventDate) continue;
-    const { value, precision } = article.eventDate;
-    const day = precision === 'day' ? value : stationWall(Date.parse(value), timeZone).date;
-    const group = byHeadline.get(headline) || [];
-    group.push({ id: article.id, day });
-    byHeadline.set(headline, group);
-  }
-  return [...byHeadline.values()].flatMap(group =>
-    new Set(group.map(item => item.day)).size > 1 ? group.map(item => item.id) : []);
-}
-
 function reviewCoverage(db: NewsroomDatabase, auth: AuthContext, storyId: string, articleIds: string[]): CoverageResearch | null {
   const access = coverageRecordAccess(db, auth);
   const story = db.getRow('stories', storyId);
@@ -58,7 +41,9 @@ function reviewCoverage(db: NewsroomDatabase, auth: AuthContext, storyId: string
     const row = coverageLinkedArticle(db, access, storyId, articleId);
     if (!row) return [];
     const articleTitle = field(row.d?.title, 300);
+    const responsible = field(row.d.deskAssignment?.userName, 160) || field(row.d.editorName, 160) || field(row.d.authorName, 160);
     return articleTitle ? [{ id: row.id, title: articleTitle, eventDate: recordedNewsDate(row.d.eventDate),
+      ...(responsible && { responsible }),
       source: sourceForArticle(db, access, row.d) }] : [];
   });
 

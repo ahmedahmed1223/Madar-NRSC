@@ -14,13 +14,14 @@ import { newId } from '../../shared/ids';
 import { normalizeProductionName, productionPersonError, type ProductionRole } from '../../shared/productionPeople';
 import { FilterTabs } from '../common/FilterTabs';
 import { FormPage } from '../common/FormPage';
+import { studioImpact } from '../../shared/settingsImpact';
 
 type DirectoryTab = ProductionRole | 'STUDIO';
 type EntryForm = { id: string; name: string; roles: ProductionRole[]; active: boolean; notes: string; location: string };
 const empty: EntryForm = { id: '', name: '', roles: ['PRESENTER'], active: true, notes: '', location: '' };
 
 export function ProductionListsSettings({ currentUser }: { currentUser: User }) {
-  useLiveData(['productionPeople', 'resources']);
+  useLiveData(['productionPeople', 'resources', 'bookings']);
   const [tab, setTab] = useState<DirectoryTab>('PRESENTER');
   const [search, setSearch] = useState('');
   const [inactive, setInactive] = useState(false);
@@ -38,6 +39,7 @@ export function ProductionListsSettings({ currentUser }: { currentUser: User }) 
     ? apiService.getResources().filter(r => r.kind === 'STUDIO').map(r => ({ ...r, active: r.isActive }))
     : people.filter(p => p.roles.includes(tab));
   const visible = rows.filter(r => (inactive || r.active) && normalizeProductionName(`${r.name} ${r.notes || ''}`).includes(normalizeProductionName(search)));
+  const impact = studio && form ? studioImpact(form.id, form.name, rows, apiService.getBookings()) : null;
   const change = (value: Partial<EntryForm>) => setForm(old => old ? { ...old, ...value } : old);
   const open = (id?: string) => {
     const row = id ? rows.find(r => r.id === id) : undefined;
@@ -52,6 +54,9 @@ export function ProductionListsSettings({ currentUser }: { currentUser: User }) 
       if (invalid) { setError(invalid); return; }
       if (!studio && people.some(p => p.id !== form.id && normalizeProductionName(p.name) === normalizeProductionName(form.name))) { setError('الاسم موجود بالفعل في قوائم الإنتاج'); return; }
       const latest = studio ? apiService.getResources().find(r => r.id === form.id) : people.find(p => p.id === form.id);
+      if (!pending && studio && !form.active && studioImpact(form.id, form.name, rows, apiService.getBookings()).upcoming.length) {
+        setError('انقل الحجوزات القادمة إلى استديو بديل قبل التعطيل.'); return;
+      }
       if (baseline.current && latest?.updatedAt !== baseline.current) { setError('تغير السجل لدى زميل آخر. أعد فتحه لمراجعة النسخة الحالية؛ تبقى مسودتك محفوظة.'); return; }
     }
     setSaving(true); setError('');
@@ -104,6 +109,8 @@ export function ProductionListsSettings({ currentUser }: { currentUser: User }) 
           <label className="block text-sm">ملاحظات<textarea rows={3} maxLength={2000} value={form.notes} onChange={e => change({ notes: e.target.value })} className={`${inputClass} py-2`} /></label>
         </fieldset>
         <FormSaveBar draft={draft} saving={saving} error={error}>
+          {impact && impact.similar.length > 0 && <p role="status" className="text-amber-800">اسم مشابه في القائمة · {impact.similar.map(r => r.name).join('، ')}</p>}
+          {impact && !form.active && impact.upcoming.length > 0 && <div className="text-amber-800">حجوزات تحتاج استديو بديلًا قبل التعطيل<ul>{impact.upcoming.map(row => <li key={row.id}>{row.title} · {new Date(row.start).toLocaleString('ar')}</li>)}</ul></div>}
           <button type="submit" disabled={saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="size-4" aria-hidden="true" />{saving ? 'جارٍ الحفظ...' : pending ? 'إعادة تأكيد الحفظ' : 'حفظ'}</button>
           <SettingsDiscardButton disabled={saving || pending} onDiscard={() => void discard()} label={draftKey === 'new' ? 'إلغاء الإضافة' : 'إلغاء التعديلات'} />
         </FormSaveBar>

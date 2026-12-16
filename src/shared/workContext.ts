@@ -64,6 +64,9 @@ export interface WorkContext {
   page: number;
   anchorId?: string;
   anchorOffset?: number;
+  deskEditor?: string;
+  deadlineLimit?: number;
+  loadOpen?: boolean;
 }
 
 export const WORK_SECTION_KEYS = ['my-news', 'my-review', 'my-tasks', 'my-personal-tasks', 'my-personal-notes', 'my-dept-requests', 'my-episodes', 'my-bulletins', 'my-sent-requests', 'my-plan', 'my-mentions', 'my-card-steps'] as const;
@@ -83,6 +86,10 @@ export function sanitizeWorkContext(value: unknown): WorkContext {
       context.anchorOffset = raw.anchorOffset;
     }
   }
+  if (typeof raw.deskEditor === 'string' && ENTITY_ID_PATTERN.test(raw.deskEditor)) context.deskEditor = raw.deskEditor;
+  if (typeof raw.deadlineLimit === 'number' && Number.isSafeInteger(raw.deadlineLimit) && raw.deadlineLimit > 5 && raw.deadlineLimit <= 100005)
+    context.deadlineLimit = raw.deadlineLimit;
+  if (raw.loadOpen === true) context.loadOpen = true;
   return context;
 }
 
