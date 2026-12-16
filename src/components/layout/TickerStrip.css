@@ -29,7 +29,7 @@
 @media (pointer:coarse) { .follow-control { min-width:44px; height:44px; } }
 @media (max-width:640px) and (min-height:480px) {
   .follow-strip { display:grid; grid-template-columns:auto 1fr auto; gap:0 .4rem; }
-  .follow-tag { max-inline-size:32vw; padding-inline:.35rem; }
+  .follow-tag { max-inline-size:min(32vw, calc(100vw - 264px)); padding-inline:.35rem; }
   .follow-controls { grid-column:3; grid-row:1; }
   .follow-story { grid-column:1/-1; padding:.1rem 0 .35rem; }
   .follow-control { min-width:clamp(35px,11vw,44px); height:40px; }

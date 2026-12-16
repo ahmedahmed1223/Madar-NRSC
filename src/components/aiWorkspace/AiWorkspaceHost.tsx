@@ -414,6 +414,12 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const correctDesk = !domain || (domain === 'news' ? 'newsroom' : 'programmes') === evidenceWorkspace;
   const evidence = capabilities.evidence && !freeMode && thread && !isTemporary && !projectOpen && correctDesk && evidenceSelection?.scope === evidenceScope ? evidenceSelection.items : [];
   const transcriptItems = capabilities.evidence && !freeMode && thread && !isTemporary && !projectOpen && correctDesk && attachedTranscripts?.scope === evidenceScope ? attachedTranscripts.items : [];
+  const evidenceCount = evidence.length + transcriptItems.length;
+  const exceedsLimit = (count: number) => {
+    if (count <= 6) return false;
+    notify({ type: 'warning', message: 'الحد ستة أدلة بما فيها مقاطع التفريغ. أزل دليلًا قبل إضافة آخر.' });
+    return true;
+  };
   useEffect(() => { setEvidenceSelection(null); setAttachedTranscripts(null); }, [evidenceScope]);
   const effectiveActiveRecord = attachActiveRecord && activeRecord && capabilities.evidence && !freeMode && !isTemporary && !projectOpen
     ? { kind: activeRecord.kind, id: activeRecord.id } : undefined;
@@ -519,10 +525,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
           : []
     );
     const transcriptRefs: AiWorkspaceEvidenceReference[] = transcriptItems.map(item => ({ kind: 'transcript' as const, ...item }));
-    if (docRefs.length + transcriptRefs.length > 6) {
-      notify({ type: 'warning', message: 'اختر ستة أدلة كحد أقصى. أزل بعض المراجع قبل الإرسال.' });
-      return false;
-    }
+    if (exceedsLimit(docRefs.length + transcriptRefs.length)) return false;
     const references: AiWorkspaceEvidenceReference[] = [...docRefs, ...transcriptRefs];
     const hasAttachments = !!(references.length || selectedAgent || effectiveActiveRecord || effectiveUseTools);
     // A web turn has its own review. Never merge a project, attachment or previous
@@ -699,10 +702,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       <button type="button" disabled={generation.sending} onClick={() => setAgentId(null)}>العودة للمحادثة العامة</button>
     </div>}
     {(evidence.length > 0 || transcriptItems.length > 0) && <ul className="mt-2 flex flex-wrap gap-1" aria-label="أدلة مختارة للرد التالي">
-      {evidence.map(item => <li key={item.id}>
+      <li role="status" className="text-xs self-center">الأدلة {evidenceCount} من 6</li>
+      {evidence.map(item => <li key={item.kind + ':' + item.id}>
         <button type="button" className="rounded-lg border border-blue-300 px-2 text-xs"
           aria-label={'إزالة الدليل ' + item.title} disabled={generation.sending}
-          onClick={() => { if (thread) setEvidenceSelection({ scope: evidenceScope, items: evidence.filter(ref => ref.id !== item.id) }); }}>
+          onClick={() => { if (thread) setEvidenceSelection({ scope: evidenceScope, items: evidence.filter(ref => ref.id !== item.id || ref.kind !== item.kind) }); }}>
           {item.title} <span aria-hidden="true">×</span>
         </button>
       </li>)}
@@ -813,6 +817,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
                 notify({ type: 'info', message: 'المقطع مرفق بالفعل.' });
                 return;
               }
+              if (exceedsLimit(evidenceCount + 1)) return;
               if (transcriptItems.length >= 4) {
                 notify({ type: 'warning', message: 'أزل مقطعًا من المقاطع الأربعة قبل إضافة آخر.' });
                 return;
@@ -827,7 +832,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
             onOpen={path => { onNavigate(path); setPresentation('quick'); }} />}
           {(canOpenNewsroom || canOpenProgrammes) && <EvidenceSearchPanel key={evidenceWorkspace} workspace={evidenceWorkspace} userId={userId} entry={entryScope}
             readOnly={!enabled || !thread || isTemporary || freeMode || !correctDesk || !capabilities.evidence} showArchive={canOpenArchive} publishedOnly allowWires={capabilities.evidence} selectedEvidence={evidence}
-            onSelectionChange={items => { if (thread && enabled && !isTemporary) setEvidenceSelection({ scope: evidenceScope, items: items.slice(-6) }); }}
+            onSelectionChange={items => {
+              if (thread && enabled && !isTemporary && !exceedsLimit(items.length + transcriptItems.length))
+                setEvidenceSelection({ scope: evidenceScope, items });
+            }}
             onOpen={item => { onNavigate(item.href); setPresentation('quick'); }} />}
         </div>
         );

@@ -126,6 +126,11 @@ test('ticker rotates five headlines per source, retains a place across an alert 
     await limit.selectOption('10');
     await page.reload();
     await expect(strip.locator('.follow-index')).toContainText('/ 10');
+    await strip.getByRole('button', { name: 'آخر عناوين الشريط' }).click();
+    const recent = page.getByRole('dialog', { name: 'آخر عناوين الشريط' });
+    await expect(recent.getByRole('listitem')).toHaveCount(13);
+    await expect(recent.getByRole('listitem').first()).toContainText('تحديث 1 ');
+    await page.keyboard.press('Escape');
     await strip.getByRole('button', { name: 'إعدادات شريط المتابعة' }).click();
     await expect(limit).toHaveValue('10');
     await limit.selectOption('3');

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { dataStore } from '../../services/dataStore';
 import { ApiError, apiFetch } from '../../services/http';
-import { COVERAGE_REVIEW_ARTICLE_LIMIT, type CoverageResearch, type CoverageResearchGapKind } from '../../shared/coverageResearch';
+import { combineCoverageReviews, COVERAGE_REVIEW_ARTICLE_LIMIT, type CoverageResearch, type CoverageResearchGapKind } from '../../shared/coverageResearch';
 import { appLocale, formatDay } from '../../shared/dateFormat';
 import type { CoverageNewsDate } from '../../shared/coverageSourceDate';
 
@@ -27,14 +27,15 @@ const angles: Record<CoverageResearch['angles'][number], { title: string; questi
 
 export function CoverageResearchPanel(props: Props) {
   const entry = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceEntryScope(props.userId), () => null);
-  const articleIds = props.articleIds.slice(0, COVERAGE_REVIEW_ARTICLE_LIMIT);
+  const articleIds = [...new Set(props.articleIds)];
   return entry ? <CoverageResearchReview key={JSON.stringify([entry, props.storyId, articleIds])}
-    {...props} articleIds={articleIds} entry={entry} limited={props.articleIds.length > articleIds.length} />
+    {...props} articleIds={articleIds} entry={entry} />
     : <p className="text-xs text-slate-600">اتصل بمدار لمراجعة الأدلة المسجّلة.</p>;
 }
 
-function CoverageResearchReview({ storyId, userId, articleIds, entry, limited }: Props & { entry: string; limited: boolean }) {
+function CoverageResearchReview({ storyId, userId, articleIds, entry }: Props & { entry: string }) {
   const [review, setReview] = useState<CoverageResearch | null>(null);
+  const [batch, setBatch] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
@@ -61,14 +62,21 @@ function CoverageResearchReview({ storyId, userId, articleIds, entry, limited }:
     const current = () => request.current === controller && !controller.signal.aborted &&
       dataStore.workspaceEntryScope(userId) === entry;
     setBusy(true);
+    setBatch(0);
     setReview(null);
     setError('');
     try {
-      const { data } = await apiFetch<{ data: CoverageResearch }>('/api/v1/stories/' + encodeURIComponent(storyId) + '/editorial-review', {
-        method: 'POST', signal: controller.signal, json: { articleIds },
-      });
-      if (current() && data.storyId === storyId && data.scope.userId === userId &&
-        data.scope.dbId === dataStore.workspaceDatabase(userId)) setReview(data);
+      const pages: CoverageResearch[] = [];
+      for (let i = 0; i < Math.max(1, articleIds.length); i += COVERAGE_REVIEW_ARTICLE_LIMIT) {
+        if (!current()) return;
+        const { data } = await apiFetch<{ data: CoverageResearch }>('/api/v1/stories/' + encodeURIComponent(storyId) + '/editorial-review', {
+          method: 'POST', signal: controller.signal, json: { articleIds: articleIds.slice(i, i + COVERAGE_REVIEW_ARTICLE_LIMIT) },
+        });
+        if (!current() || data.storyId !== storyId || data.scope.userId !== userId ||
+          data.scope.dbId !== dataStore.workspaceDatabase(userId)) return;
+        pages.push(data);
+      }
+      setReview(combineCoverageReviews(pages));
     } catch (failure) {
       if (current()) setError(failure instanceof ApiError ? failure.message : 'تعذّر فحص الأدلة. أعد المحاولة.');
     } finally {
@@ -79,14 +87,21 @@ function CoverageResearchReview({ storyId, userId, articleIds, entry, limited }:
     }
   };
 
+  const start = batch * COVERAGE_REVIEW_ARTICLE_LIMIT;
+  const articles = review?.articles.slice(start, start + COVERAGE_REVIEW_ARTICLE_LIMIT) ?? [];
   return <div className="space-y-3 text-xs text-slate-700">
     <button type="button" disabled={busy} onClick={() => void inspect()}
       className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">مراجعة الأدلة</button>
     {busy && <p role="status">جارٍ فحص المواد المرتبطة…</p>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {review && <>
-      <ResearchResults review={review} limited={limited} />
-      {review.articles.length > 0 && <CoverageClaimComparison review={review} entry={entry} />}
+      <ResearchResults review={review} limited={review.articles.length < articleIds.length} />
+      {review.articles.length > COVERAGE_REVIEW_ARTICLE_LIMIT && <div className="flex gap-3 items-center">
+        <button type="button" className="min-h-11" disabled={!batch} onClick={() => setBatch(batch - 1)}>السابق</button>
+        <span>مقارنة الادعاءات من {start + 1} إلى {start + articles.length} من {review.articles.length}</span>
+        <button type="button" className="min-h-11" disabled={start + articles.length >= review.articles.length} onClick={() => setBatch(batch + 1)}>التالي</button>
+      </div>}
+      {review.articles.length > 0 && <CoverageClaimComparison key={batch} review={{ ...review, articles }} entry={entry} />}
     </>}
   </div>;
 }
@@ -130,7 +145,7 @@ function ResearchResults({ review, limited }: { review: CoverageResearch; limite
     </section>}
     {review.articles.length > 0 && <section aria-label="المصادر المسجّلة" className="space-y-2 border-t border-slate-200 pt-3">
       <h4 className="font-bold text-slate-800">المصادر المسجّلة</h4>
-      {limited && <p>شمل الفحص أول {COVERAGE_REVIEW_ARTICLE_LIMIT} خبرًا من القائمة الحالية.</p>}
+      {limited && <p>تعذّر فحص بعض المواد. النتائج تخص الأخبار المتاحة فقط.</p>}
       <ul className="divide-y divide-slate-200">{review.articles.map(article => <li key={article.id} className="space-y-1 py-2">
         <a className={linkClass} href={'/news/' + encodeURIComponent(article.id)}>{article.title}</a>
         {article.source?.kind === 'wire' && <p className="wrap-anywhere">مادة المصدر: <a className={linkClass}

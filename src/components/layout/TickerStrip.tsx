@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, SlidersHorizontal, Zap, Newspaper, Megaphone, Workflow, Target } from 'lucide-react';
+import { ChevronLeft, ChevronRight, History, Pause, Play, SlidersHorizontal, Zap, Newspaper, Megaphone, Workflow, Target } from 'lucide-react';
+import { Modal } from '../common/Modal';
 import type { TickerEntry } from '../../shared/followTicker';
 import './TickerStrip.css';
 
@@ -14,6 +15,8 @@ export function TickerStrip({ entries, suspended, seconds, onSettings, onOpen }:
   onSettings: () => void; onOpen: (path: string) => void;
 }) {
   const [paused, setPaused] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLimit, setHistoryLimit] = useState(30);
   const [reading, setReading] = useState(false);
   const [background, setBackground] = useState(document.hidden);
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -24,7 +27,7 @@ export function TickerStrip({ entries, suspended, seconds, onSettings, onOpen }:
   const previous = useRef(new Set(entries.map(entry => entry.key)));
   const currentByKey = new Map(entries.map(entry => [entry.key, entry]));
   const base = currentByKey.get(anchor) ?? entries[0];
-  const hold = suspended || paused || reading || background;
+  const hold = suspended || paused || reading || background || historyOpen;
   const active = currentByKey.get(interruptions[0]) ?? base;
   const Tag = icons[active.kind];
   const entriesRef = useRef(entries);
@@ -143,7 +146,23 @@ export function TickerStrip({ entries, suspended, seconds, onSettings, onOpen }:
       {(entries.length > 1 || (overflow > 0 && !reduced)) &&
         control(paused ? 'استئناف الشريط' : 'إيقاف الشريط مؤقتًا', () => setPaused(!paused), paused ? Play : Pause)}
       {entries.length > 1 && control('العنوان التالي', () => move(1), ChevronLeft)}
+      {control('آخر عناوين الشريط', () => { setHistoryLimit(30); setHistoryOpen(true); }, History)}
       {control('إعدادات شريط المتابعة', onSettings, SlidersHorizontal)}
     </div>
+    {historyOpen && <Modal isOpen onClose={() => setHistoryOpen(false)} title="آخر عناوين الشريط" maxWidth="xl">
+      <ul className="divide-y divide-slate-200" dir="rtl">
+        {[...entries].sort((a,b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0)).slice(0, historyLimit).map(entry =>
+          <li key={entry.key}><button type="button" className="min-h-11 w-full py-2 text-start text-sm hover:bg-slate-50"
+            onClick={() => { setHistoryOpen(false); onOpen(entry.link); }}>
+            <span className="flex justify-between gap-2 text-xs text-slate-600"><bdi>{entry.label}</bdi>
+              {entry.publishedAt !== undefined && <time dateTime={new Date(entry.publishedAt).toISOString()}>
+                {new Date(entry.publishedAt).toLocaleString('ar', { dateStyle: 'short', timeStyle: 'short' })}
+              </time>}
+            </span>
+            <bdi className="block break-words">{entry.text}</bdi>
+          </button></li>)}
+      </ul>
+      {historyLimit < entries.length && <button type="button" className="min-h-11" onClick={() => setHistoryLimit(n => n + 30)}>عرض المزيد</button>}
+    </Modal>}
   </section>;
 }

@@ -245,6 +245,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   // Filter logic
   const sourceList = newsList || [];
   const [deskFilter, setDeskFilter] = useState<DeskFilter | null>(null);
+  const [deskEditor, setDeskEditor] = useState('');
+  const [deadlineLimit, setDeadlineLimit] = useState(5);
   const [deskNow, setDeskNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setDeskNow(Date.now()), 30_000);
@@ -267,6 +269,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     onlyMine, authorId, fromDate, toDate, sortKey: sort.key, sortDir: sort.dir };
   const currentSavedView = { ...listDefinition, columns: listPreferences.columns, density: listPreferences.density };
   const applySavedView = (filter: SavedNewsFilterDefinition) => {
+    setDeskEditor('');
     setDeskFilter(null);
     setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab);
     setSearchQuery(filter.searchQuery);
@@ -286,8 +289,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setSelectedIds([]);
     anchorRef.current = undefined;
   };
+  const scheduledDeadlines = allDeadlines.filter(row => row.destination);
+  const editorLoad = desk.load.find(row => row.userId === deskEditor);
   const filteredNews = sortList(filterNewsList({
-    items: deskFilter ? sourceList.filter(n => desk.filters.get(deskFilter)?.has(n.id))
+    items: editorLoad ? sourceList.filter(n => editorLoad.ids.has(n.id)) : deskFilter ? sourceList.filter(n => desk.filters.get(deskFilter)?.has(n.id))
       : activeTab === 'UNDER_REVIEW' ? sourceList.filter(n => !fieldIntake(n)) : sourceList,
     tab: activeTab,
     categories,
@@ -410,8 +415,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
   // Narrowing filters beyond search and «أخباري فقط»; their count shows on the «الفلاتر» button.
   const activeFilterCount = [authorId !== 'ALL', !!fromDate, !!toDate, selectedCategory !== 'ALL', selectedSource !== 'ALL', selectedPriority !== 'ALL'].filter(Boolean).length;
-  const anyFilter = !!deskFilter || !!searchQuery || onlyMine || activeFilterCount > 0;
+  const anyFilter = !!editorLoad || !!deskFilter || !!searchQuery || onlyMine || activeFilterCount > 0;
   const resetFilters = () => {
+    setDeskEditor('');
     setDeskFilter(null);
     setSearchQuery('');
     setSelectedCategory('ALL');
@@ -572,7 +578,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       <FilterTabs<ListTab>
         label="تصفية الأخبار حسب الحالة"
         active={activeTab}
-        onChange={value => { setDeskFilter(null); setActiveTab(value); }}
+        onChange={value => { setDeskEditor(''); setDeskFilter(null); setActiveTab(value); }}
         tabs={[
           { id: 'ALL', label: 'الكل', count: newsList.length, tone: 'blue' },
           { id: 'DRAFT', label: 'مسودات', count: countBy('DRAFT'), tone: 'slate' },
@@ -593,6 +599,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             onClick={() => {
               setActiveTab(key === 'quality' || key === 'decision' ? 'UNDER_REVIEW' : 'ALL');
               setReviewStage(key === 'quality' ? 'QUALITY' : key === 'decision' ? 'DECISION' : 'ALL');
+              setDeskEditor('');
               setDeskFilter(deskFilter === key ? null : key);
             }}
             className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white">
@@ -602,12 +609,21 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         {(canReview || canManageBreaking) && <details className="text-xs leading-6 text-slate-700">
           <summary className="cursor-pointer py-1 font-bold">أحمال المحررين ومواعيد البث</summary>
           <p>متوسط الاستلام للمواد المفتوحة {desk.averageSeconds === null ? 'غير متاح' : desk.averageSeconds + ' ثانية (' + desk.received + ' مواد)'} · يُعدّ الخبر متأخرًا عند تجاوز مهلة الاستلام أو موعد البث.</p>
-          <ul className="flex flex-wrap gap-x-5">{desk.load.map((row, i) => <li key={i}>{row.name} · {row.count}</li>)}</ul>
-          {allDeadlines.filter(row => row.destination).slice(0, 5).map(row => <button type="button" key={row.newsId}
+          <ul className="flex flex-wrap gap-2">{desk.load.map(row => <li key={row.userId}>
+            <button type="button" className="min-h-11 rounded-lg px-2 aria-pressed:bg-blue-700 aria-pressed:text-white"
+              aria-pressed={deskEditor === row.userId} onClick={() => {
+                setActiveTab('ALL'); setDeskFilter(null); setReviewStage('ALL');
+                setDeskEditor(deskEditor === row.userId ? '' : row.userId);
+              }}>{row.name} · {row.count}</button></li>)}</ul>
+          {scheduledDeadlines.slice(0, deadlineLimit).map(row => <button type="button" key={row.newsId}
             className="block min-h-11 text-start text-blue-700 underline" onClick={event => showPreview(sourceList.find(n => n.id === row.newsId)!, event.currentTarget)}>
             {row.destination!.title} · {sourceList.find(n => n.id === row.newsId)?.title} · {reviewDeadlineLabel(row, reviewNow)}
           </button>)}
+          {deadlineLimit < scheduledDeadlines.length && <button type="button" className="min-h-11 font-semibold" onClick={() => setDeadlineLimit(n => n + 10)}>
+            عرض مواعيد إضافية · المتبقي {scheduledDeadlines.length - deadlineLimit}
+          </button>}
         </details>}
+        {editorLoad && <button type="button" className="min-h-11 px-2 text-sm" onClick={() => setDeskEditor('')}>أخبار {editorLoad.name} ×</button>}
       </section>}
       {/* Filter Toolbar */}
       <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs sm:gap-2.5">
