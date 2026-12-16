@@ -9,6 +9,7 @@ interface FollowTickerSettingsProps {
   value: TickerPreferences;
   sources: { id: string; name: string }[];
   onSave: (next: TickerPreferences) => void;
+  onLimitChange: (limit: number) => void;
   onClose: () => void;
   onManageNotices?: () => void;
   onManageSources?: () => void;
@@ -27,7 +28,8 @@ const choice = 'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-
 const check = 'size-5 shrink-0 cursor-pointer accent-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600';
 const link = 'inline-flex min-h-11 items-center justify-center gap-1 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600';
 
-export function FollowTickerSettings({ value, sources, onSave, onClose, onManageNotices, onManageSources }: FollowTickerSettingsProps) {
+export function FollowTickerSettings({ value, sources, onSave, onClose, onLimitChange, onManageNotices, onManageSources }: FollowTickerSettingsProps) {
+  const [originalLimit] = useState(value.limit);
   const [draft, setDraft] = useState(value);
   const [query, setQuery] = useState('');
   const muted = new Set(draft.mutedSources);
@@ -62,7 +64,11 @@ export function FollowTickerSettings({ value, sources, onSave, onClose, onManage
         <div className="grid min-w-0 grid-cols-2 items-end gap-3 border-t border-slate-200 pt-3">
           <label className="grid min-w-0 gap-1 font-medium">عدد العناوين من كل مصدر
             <select className={field} value={draft.limit} disabled={!draft.sources}
-              onChange={event => setDraft({ ...draft, limit: Number(event.target.value) })}>
+              onChange={event => {
+                const limit = Number(event.target.value);
+                setDraft({ ...draft, limit });
+                onLimitChange(limit);
+              }}>
               {[1, 3, 5, 10].map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
@@ -73,6 +79,7 @@ export function FollowTickerSettings({ value, sources, onSave, onClose, onManage
             </select>
           </label>
         </div>
+        {draft.sources && <p className="text-xs text-slate-600">يُحفظ العدد فورًا على هذا الجهاز. يعرض الشريط حتى {value.limit} من أحدث العناوين المتاحة لكل مصدر.</p>}
         {draft.sources && <fieldset className="min-w-0 space-y-2">
           <legend className="font-bold text-slate-900">المصادر المعروضة</legend>
           {sources.length ? <>
@@ -110,7 +117,10 @@ export function FollowTickerSettings({ value, sources, onSave, onClose, onManage
           setQuery('');
         }}><RotateCcw size={15} aria-hidden /> استعادة الافتراضي</button>
         <div className="flex grow flex-wrap justify-end gap-2">
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-slate-300 px-3 font-semibold hover:bg-slate-50">إلغاء</button>
+          <button type="button" onClick={() => {
+            if (value.limit !== originalLimit) onLimitChange(originalLimit);
+            onClose();
+          }} className="min-h-11 rounded-lg border border-slate-300 px-3 font-semibold hover:bg-slate-50">إلغاء</button>
           <button type="button" onClick={() => onSave(draft)}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-600 px-3 font-bold text-white hover:bg-blue-700">
             <Check size={16} aria-hidden /> حفظ التفضيلات

@@ -62,6 +62,8 @@ interface UsersViewProps {
 export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelected, onSessionsChange, onUserSwitch, onPermissionDirtyChange }) => {
   const { isClassic } = useUiStyle();
   const [users, setUsers] = useState<User[]>([]);
+  const accountAction = useRef<User | null>(null);
+  const [awaitingAccount, setAwaitingAccount] = useState('');
   const [roles, setRoles] = useState<RoleDefinition[]>([]);
   const [accountsTab, setAccountsTab] = useState<Exclude<UsersTab, 'SESSIONS'>>('DIRECTORY');
   const canViewSessions = RbacService.canViewUserSessions(currentUser);
@@ -161,7 +163,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const loadData = () => {
     const fetchedUsers = ApiService.getUsers();
     const fetchedRoles = RbacService.getRoleDefinitions();
-    setUsers(fetchedUsers);
+    // Keep the last acknowledged row visible during an optimistic sync.
+    const pending = accountAction.current;
+    if (!pending) setUsers(fetchedUsers);
+    else if (!fetchedUsers.some(row => row.id === pending.id)) setUsers([...fetchedUsers, pending]);
+    else setUsers(fetchedUsers.map(row => row.id === pending.id ? pending : row));
     setRoles(fetchedRoles);
   };
 
@@ -207,16 +213,44 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
     }
   };
 
-  const handleToggleStatus = (userId: string) => {
+  const changeAccount = async (target: User, remove: boolean) => {
+    const userId = target.id;
+    const scope = dataStore.workspaceEntryScope(currentUser.id);
+    if (accountAction.current) return;
+    if (!scope || !dataStore.isServerOnline() || !navigator.onLine || dataStore.hasPendingWrite('users', userId)) {
+      notify({ type: 'warning', message: 'انتظر اكتمال المزامنة والاتصال بالخادم قبل تعديل حالة الحساب.' });
+      return;
+    }
+    const current = ApiService.getUserById(userId);
+    if (!current || current.isActive !== target.isActive || current.fullName !== target.fullName) {
+      loadData();
+      notify({ type: 'warning', message: 'تغيّرت بيانات الحساب. راجعها قبل المحاولة مجددًا.' });
+      return;
+    }
+    accountAction.current = target;
+    setAwaitingAccount(target.fullName);
     try {
-      const updated = ApiService.toggleUserStatus(userId);
-      if (updated) {
-        loadData();
-        showToast(`تم ${updated.isActive ? 'تنشيط' : 'تجميد'} حساب ${updated.fullName}`);
+      const changed = remove ? ApiService.deleteUser(userId) : ApiService.toggleUserStatus(userId);
+      if (!changed || !dataStore.hasPendingWrite('users', userId)) throw new Error('تعذّر التحقق من طلب تعديل الحساب.');
+      const ok = await confirmSaved('users', userId);
+      if (ok && scope === dataStore.workspaceEntryScope(currentUser.id)) {
+        const saved = ApiService.getUserById(userId);
+        if (remove ? !!saved : saved?.isActive !== !target.isActive) {
+          notify({ type: 'warning', message: 'تغيّرت حالة الحساب. راجع آخر تحديث.' });
+        } else showToast(`تم ${remove ? 'حذف' : target.isActive ? 'تجميد' : 'تنشيط'} حساب ${target.fullName}`);
       }
     } catch (e: any) {
       notify({ type: 'warning', message: e.message || 'حدث خطأ' });
+    } finally {
+      accountAction.current = null;
+      setAwaitingAccount('');
+      loadData();
     }
+  };
+
+  const handleToggleStatus = (userId: string) => {
+    const target = users.find(row => row.id === userId);
+    if (target) void changeAccount(target, false);
   };
 
   const handleDeleteUser = async (userId: string) => {
@@ -224,13 +258,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
     if (!target) return;
 
     if ((await confirmDialog(`هل أنت متأكد من حذف حساب المستخدم: ${target.fullName}؟`))) {
-      try {
-        ApiService.deleteUser(userId);
-        loadData();
-        showToast(`تم حذف حساب ${target.fullName}`);
-      } catch (e: any) {
-        notify({ type: 'warning', message: e.message || 'فشل في حذف المستخدم' });
-      }
+      await changeAccount(target, true);
     }
   };
 
@@ -339,6 +367,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
 
   return (
     <div className="space-y-3 sm:space-y-4 text-right font-sans max-w-7xl mx-auto" dir="rtl">
+      {awaitingAccount && <p role="status" className="text-sm font-semibold">بانتظار تأكيد الخادم لتغيير حساب {awaitingAccount}…</p>}
       {/* Toast Notification */}
       {toastMessage && (
         <div className="theme-fixed fixed bottom-6 end-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 border border-slate-700">
@@ -783,7 +812,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(user.id)}
-                          disabled={isCurrentActive}
+                          disabled={isCurrentActive || !!awaitingAccount}
                           className={`${ICON_BTN} ${
                             user.isActive
                               ? 'text-slate-600 hover:text-amber-800 hover:bg-amber-50'
@@ -800,7 +829,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                         <button
                           type="button"
                           onClick={() => handleDeleteUser(user.id)}
-                          disabled={isCurrentActive}
+                          disabled={isCurrentActive || !!awaitingAccount}
                           className={`${ICON_BTN} text-slate-600 hover:text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed`}
                           title="حذف الحساب"
                           aria-label={`حذف حساب ${user.fullName}`}
@@ -886,12 +915,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                                 </button>
                               )}
                               {canSuspend && canTouch(user) && (
-                                <button type="button" onClick={() => handleToggleStatus(user.id)} disabled={isCurrent} className={`${ICON_BTN} ${user.isActive ? 'text-slate-600 hover:text-amber-800 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50 border-emerald-200'} disabled:opacity-40 disabled:cursor-not-allowed`} title={user.isActive ? 'تجميد الحساب' : 'تنشيط الحساب'} aria-label={`${user.isActive ? 'تجميد حساب' : 'تنشيط حساب'} ${user.fullName}`}>
+                                <button type="button" onClick={() => handleToggleStatus(user.id)} disabled={isCurrent || !!awaitingAccount} className={`${ICON_BTN} ${user.isActive ? 'text-slate-600 hover:text-amber-800 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50 border-emerald-200'} disabled:opacity-40 disabled:cursor-not-allowed`} title={user.isActive ? 'تجميد الحساب' : 'تنشيط الحساب'} aria-label={`${user.isActive ? 'تجميد حساب' : 'تنشيط حساب'} ${user.fullName}`}>
                                   {user.isActive ? <UserX className="w-3.5 h-3.5" aria-hidden="true" /> : <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />}
                                 </button>
                               )}
                               {canSuspend && canTouch(user) && (
-                                <button type="button" onClick={() => void handleDeleteUser(user.id)} disabled={isCurrent} className={`${ICON_BTN} text-slate-600 hover:text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed`} title="حذف الحساب" aria-label={`حذف حساب ${user.fullName}`}>
+                                <button type="button" onClick={() => void handleDeleteUser(user.id)} disabled={isCurrent || !!awaitingAccount} className={`${ICON_BTN} text-slate-600 hover:text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed`} title="حذف الحساب" aria-label={`حذف حساب ${user.fullName}`}>
                                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
                               )}

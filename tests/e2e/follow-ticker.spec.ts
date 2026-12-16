@@ -75,11 +75,11 @@ test('ticker rotates five headlines per source, retains a place across an alert 
         const data = await response.json();
         data.collections.news = [];
         data.collections.notifications = [];
-        data.collections.wires = Array.from({ length: 9 }, (_, index) => {
+        data.collections.wires = Array.from({ length: 14 }, (_, index) => {
           const id = 'wire-ticker-' + index;
           const date = new Date(Date.now() - 60000 * (index + 1)).toISOString();
           return { c: 'wires', id, v: 1, p: index, d: {
-            id, sourceId: index < 6 ? 'src-a' : 'src-b', sourceName: index < 6 ? 'وكالة الساحل' : 'وكالة المدينة',
+            id, sourceId: index < 11 ? 'src-a' : 'src-b', sourceName: index < 11 ? 'وكالة الساحل' : 'وكالة المدينة',
             title: 'تحديث ' + (index + 1) + ' حول استعدادات المدينة لافتتاح معرض الكتاب السنوي',
             summary: '', publishedAt: date, fetchedAt: date,
           } };
@@ -102,7 +102,7 @@ test('ticker rotates five headlines per source, retains a place across an alert 
       await expect(strip).toContainText('تحديث ' + i + ' ');
     }
     await next.click();
-    await expect(strip).toContainText('تحديث 7 ');
+    await expect(strip).toContainText('تحديث 12 ');
     await expect(strip).toContainText('وكالة المدينة');
     await page.screenshot({ path: info.outputPath('ticker-desktop.png'), animations: 'disabled' });
     await page.setViewportSize({width: 360, height: 800});
@@ -116,12 +116,22 @@ test('ticker rotates five headlines per source, retains a place across an alert 
     await expect(page.locator('.follow-strip')).toContainText('موعد الاجتماع');
     incoming = false;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(strip).toContainText('تحديث 7 ');
+    await expect(strip).toContainText('تحديث 12 ');
     await strip.getByRole('button', { name: 'إعدادات شريط المتابعة' }).click();
     const dialog = page.getByRole('dialog', { name: 'إعدادات شريط المتابعة' });
     await expect(dialog).toBeVisible();
     await expect(page.locator('.aiw-launcher')).toBeHidden();
     await page.screenshot({ path: info.outputPath('ticker-settings.png'), animations: 'disabled' });
+    const limit = dialog.getByLabel('عدد العناوين من كل مصدر');
+    await limit.selectOption('10');
+    await page.reload();
+    await expect(strip.locator('.follow-index')).toContainText('/ 10');
+    await strip.getByRole('button', { name: 'إعدادات شريط المتابعة' }).click();
+    await expect(limit).toHaveValue('10');
+    await limit.selectOption('3');
+    await dialog.getByRole('button', { name: 'إلغاء' }).click();
+    await strip.getByRole('button', { name: 'إعدادات شريط المتابعة' }).click();
+    await expect(limit).toHaveValue('10');
     await dialog.getByLabel('إظهار شريط المتابعة').uncheck();
     await dialog.getByRole('button', { name: 'حفظ التفضيلات' }).click();
     await expect(strip).toHaveCount(0);
