@@ -31,7 +31,7 @@ rehearse_pinned_upgrade() {
   write_rollback_idea
   # Exercise the release rollback command. Compare the full schema afterwards,
   # with no exclusions, then prove both generations of files and the new idea survive.
-  if [[ ( "$RELEASE_VERSION" == 8.3.0 || "$RELEASE_VERSION" == 8.4.0 || "$RELEASE_VERSION" == 8.5.0 ) && "$pinned_tag" == v7.11.0 ]]; then
+  if release_has_notification_index && [[ "$pinned_tag" == v7.11.0 ]]; then
     assert_notification_index "$schema"
     compose stop nrcs
     compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d madar -v madar_schema="$schema" \
@@ -58,9 +58,16 @@ rehearse_pinned_upgrade() {
   assert_notification_index "$schema"
 }
 
+release_has_notification_index() {
+  case "$RELEASE_VERSION" in
+    8.3.0|8.4.0|8.5.0|8.5.1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 assert_notification_index() {
   local schema="$1"
-  if [[ "$RELEASE_VERSION" != 8.3.0 && "$RELEASE_VERSION" != 8.4.0 && "$RELEASE_VERSION" != 8.5.0 ]]; then return; fi
+  if ! release_has_notification_index; then return; fi
   test "$(compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d madar -Atc \
     "SELECT to_regclass('$schema.idx_notification_action_link') IS NOT NULL")" = t
 }
