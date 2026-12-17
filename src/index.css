@@ -189,7 +189,7 @@
   }
 
   /* Bi-directional Text & RTL Optimization */
-  input:not([dir="ltr"]):not([type="url"]):not([type="email"]):not([type="number"]):not([type="time"]):not([type="date"]):not([type="datetime-local"]):not([type="tel"]),
+  input:not([dir="ltr"]):not([type="url"]):not([type="email"]):not([type="number"]):not([type="time"]):not([type="date"]):not([type="datetime-local"]):not([type="month"]):not([type="week"]):not([type="tel"]),
   textarea:not([dir="ltr"]) {
     direction: rtl;
     text-align: right;
@@ -202,6 +202,8 @@
   input[type="time"],
   input[type="date"],
   input[type="datetime-local"],
+  input[type="month"],
+  input[type="week"],
   input[type="tel"],
   input[dir="ltr"],
   textarea[dir="ltr"],
@@ -212,10 +214,11 @@
 
   /* Keep native localized date segments from applying an RTL bidi override
      to the letters while the ISO editing control itself stays LTR. */
-  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit,
-  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-day-field,
-  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-month-field,
-  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-year-field {
+  :is(input[type="date"], input[type="datetime-local"], input[type="month"], input[type="week"])::-webkit-datetime-edit,
+  :is(input[type="date"], input[type="datetime-local"], input[type="month"], input[type="week"])::-webkit-datetime-edit-day-field,
+  :is(input[type="date"], input[type="datetime-local"], input[type="month"], input[type="week"])::-webkit-datetime-edit-month-field,
+  :is(input[type="date"], input[type="datetime-local"], input[type="month"], input[type="week"])::-webkit-datetime-edit-year-field,
+  input[type="week"]::-webkit-datetime-edit-week-field {
     unicode-bidi: isolate !important;
   }
 
