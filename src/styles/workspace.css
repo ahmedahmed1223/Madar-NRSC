@@ -11,6 +11,13 @@
     --workspace-toolbar-height: 3.75rem;
   }
 
+  /* A fieldset uses its descendants' min-content width by default. Let forms
+     shrink with the workspace even when a native control has a wide option. */
+  .form-page :where(fieldset, select, input, textarea) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
   /* Keep the shell and its forms aligned when moving between short and scrolling views. */
   .app-scroll {
     scrollbar-gutter: stable;
