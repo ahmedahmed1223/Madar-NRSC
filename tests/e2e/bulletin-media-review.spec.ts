@@ -72,6 +72,7 @@ test('the bulletin editor can stop the initial preview and manually review a rep
     await picker.getByRole('searchbox').fill('لقطة بديلة للمعاينة');
     await picker.getByRole('button', { name: /لقطة بديلة للمعاينة/ }).click();
     await picker.getByRole('button', { name: 'اعتماد المرفقات' }).click();
+    await expect(form.getByLabel('مدة اللقطة (ثوانٍ أو دقائق:ثوانٍ)')).toHaveValue('1');
     await form.getByRole('button', { name: 'حفظ', exact: true }).click();
     await expect(form).toBeHidden();
     await openStory();
@@ -127,5 +128,27 @@ test('a simulated successful retry requires fresh playback before manual approva
     await player.dispatchEvent('playing');
     await approve.click();
     await expect(review.getByRole('status')).toContainText('اعتُمدت المادة يدويًا');
+  });
+});
+
+
+test('detects direct external clip metadata and keeps a manual mm:ss duration', async ({ browser }) => {
+  await withReview(browser, 'native', async ({ page, form, openStory, bulletinId, storyId }) => {
+    const url = 'https://video.example.test/fixture.webm';
+    await page.route(url, route => route.fulfill({ contentType: 'video/webm', body: video }));
+    await form.getByRole('button', { name: 'إزالة اللقطة' }).click();
+    await form.getByLabel('رابط فيديو خارجي').fill(url);
+    const duration = form.getByLabel('مدة اللقطة (ثوانٍ أو دقائق:ثوانٍ)');
+    await form.getByRole('button', { name: 'كشف المدة تلقائيًا' }).click();
+    await expect(duration).toHaveValue('1');
+    await duration.fill('04:30');
+    await expect(form.getByLabel('توقيت القصة')).toContainText('CLIP 04:30');
+    await form.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(form).toBeHidden();
+    await openStory();
+    await expect(duration).toHaveValue('270');
+    const context = await page.request.post('/api/v1/data/context', { headers, data: { collection: 'bulletins', id: bulletinId } });
+    const { rows } = await context.json();
+    expect(rows.find((row: { id: string }) => row.id === storyId)?.d).toMatchObject({ clipSeconds: 270, clipUrl: url });
   });
 });

@@ -146,3 +146,23 @@ it('keeps expired preview out of air when media usage rights are revoked', async
   expect(row().d.mediaReview.state).toBe('REPLACEMENT');
   expect((await decide(editor, 'APPROVE')).status).toBe(409);
 });
+
+it('recovers missing clip timing during explicit approval only from the verified library video', async () => {
+  const writer = await signIn('journalist');
+  const editor = await signIn('editor');
+  await save(writer, { clipMediaId: 'first', clipSeconds: null });
+  await decide(editor, 'APPROVE').expect(200);
+  expect(row().d).toMatchObject({ status: 'DRAFT', clipSeconds: 30, mediaReview: { state: 'APPROVED', decision: 'MANUAL' } });
+});
+
+it('requires a saved manual duration when the reviewed file has no verified duration', async () => {
+  const writer = await signIn('journalist');
+  const editor = await signIn('editor');
+  const media = server.db.getRow('media', 'first')!;
+  server.db.writeRow('media', 'first', { ...media.d, durationSeconds: undefined }, media.p, 'usr-3');
+  await save(writer, { clipMediaId: 'first', clipSeconds: null });
+  await decide(editor, 'APPROVE').expect(409);
+  await save(writer, { clipSeconds: 270 });
+  await decide(editor, 'APPROVE').expect(200);
+  expect(row().d.clipSeconds).toBe(270);
+});

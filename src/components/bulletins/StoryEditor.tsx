@@ -19,7 +19,9 @@ import { StoryHistory } from './StoryHistory';
 import { StoryFlagSelect } from './StoryFlagSelect';
 import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
 import { StoryTitleInsertion } from './StoryTitleInsertion';
-import { mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
+import { bulletinClipSource, mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
+import { MAX_BULLETIN_DURATION_SECONDS, parseBulletinDuration } from '../../shared/bulletinImport';
+import { readClipDuration } from './readClipDuration';
 import { dataStore } from '../../services/dataStore';
 import { ReviewThreads } from '../editor/ReviewThreads';
 import { useFormDraft } from '../../hooks/useFormDraft';
@@ -140,6 +142,37 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [clipUrl, setClipUrl] = useState('');
   const invalidClipUrl = !!clipUrl.trim() && !validClipUrl(clipUrl.trim());
   const [clipSeconds, setClipSeconds] = useState('');
+  const clipProbe = useRef<AbortController | null>(null);
+  const [clipTimingHint, setClipTimingHint] = useState('');
+  const [detectingClip, setDetectingClip] = useState(false);
+  useEffect(() => () => clipProbe.current?.abort(), []);
+  const cancelClipDetection = () => {
+    clipProbe.current?.abort();
+    clipProbe.current = null;
+    setDetectingClip(false);
+    setClipTimingHint('');
+  };
+  const detectClipDuration = async (url?: string, libraryDuration?: number) => {
+    cancelClipDetection();
+    setError(null);
+    const known = typeof libraryDuration === 'number' && Number.isFinite(libraryDuration) && libraryDuration > 0 && libraryDuration <= MAX_BULLETIN_DURATION_SECONDS;
+    if (!known && !url) return;
+    const probe = new AbortController();
+    clipProbe.current = probe;
+    setDetectingClip(true);
+    try {
+      const duration = known ? libraryDuration : await readClipDuration(url!, probe.signal);
+      if (probe.signal.aborted) return;
+      if (duration > MAX_BULLETIN_DURATION_SECONDS) throw new Error('مدة طويلة');
+      const seconds = Math.max(1, Math.round(duration));
+      setClipSeconds(String(seconds));
+      setClipTimingHint('تم كشف مدة اللقطة: ' + mmss(seconds));
+    } catch {
+      if (!probe.signal.aborted) setClipTimingHint('تعذّر كشف المدة. استخدم رابط ملف فيديو مباشر مدعوم أو أدخل المدة يدويًا.');
+    } finally {
+      if (clipProbe.current === probe) { clipProbe.current = null; setDetectingClip(false); }
+    }
+  };
   const [manualSeconds, setManualSeconds] = useState('');
   const [graphics, setGraphics] = useState<StoryGraphic[]>([]);
   const [directorNotes, setDirectorNotes] = useState('');
@@ -183,6 +216,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const loadSavedStory = (value: Partial<BulletinStory>, source: EntityRow | null) => {
+    cancelClipDetection();
     setSlug(value.slug || '');
     setSuggestedTitle(undefined);
     setScriptUndo(undefined);
@@ -208,7 +242,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   useEffect(() => {
     setAssistantTool(focusIssue === 'ASSISTANT' ? 'PROOFREAD' : undefined);
-    if (!story) { setInitialized(''); setHistoryOpen(false); return; }
+    if (!story) { cancelClipDetection(); setInitialized(''); setHistoryOpen(false); return; }
     const source = story.id ? dataStore.confirmedRow('bulletinStories', story.id) : null;
     loadSavedStory(source?.d ?? story, source);
     setInitialized(story.id || `new:${bulletin.id}`);
@@ -222,7 +256,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const customFields = editorialSettings.bulletinStoryFields?.[fieldType] ?? [];
   const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
   const wordsPerMinute = rundown?.presenterPace(storyPresenter(bulletin, { anchorName }));
-  const timing = storyTiming({ type, script, clipSeconds: Number(clipSeconds) || 0, manualSeconds: Number(manualSeconds) || 0 }, wordsPerMinute);
+  const parsedClipSeconds = clipSeconds.trim() ? parseBulletinDuration(clipSeconds) : undefined;
+  const invalidClipSeconds = Boolean(clipSeconds.trim()) && parsedClipSeconds === undefined;
+  const timing = storyTiming({ type, script, clipSeconds: parsedClipSeconds ?? 0, manualSeconds: Number(manualSeconds) || 0 }, wordsPerMinute);
   const clip = useMemo(() => (clipMediaId ? apiService.getMedia().find((m) => m.id === clipMediaId) : undefined), [clipMediaId]);
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
   const newsChanged = !!news && !!newsStamp && news.updatedAt > newsStamp;
@@ -247,7 +283,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     script,
     clipMediaId: meta.clip ? clipMediaId : undefined,
     clipUrl: meta.clip && !clipMediaId ? clipUrl.trim() || undefined : undefined,
-    clipSeconds: meta.clip && clipSeconds ? Number(clipSeconds) : undefined,
+    clipSeconds: meta.clip ? parsedClipSeconds : undefined,
     manualSeconds: meta.manual && manualSeconds ? Number(manualSeconds) : undefined,
     graphics: prepareStoryGraphics(graphics),
     directorNotes: directorNotes.trim() || undefined,
@@ -259,6 +295,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
       if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
       if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
+      cancelClipDetection();
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setClipUrl(value.clipUrl || '');
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
@@ -296,6 +333,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
     if (saving || !canEdit || !validateGraphics()) return;
+    if (meta.clip && detectingClip) { setError('انتظر اكتمال كشف مدة اللقطة أو أدخلها يدويًا.'); return; }
+    if (meta.clip && invalidClipSeconds) {
+      setError('أدخل مدة اللقطة بالثواني أو بصيغة دقائق:ثوانٍ مثل 04:30.');
+      editorForm.current?.querySelector<HTMLInputElement>('#story-clip-seconds')?.focus();
+      return;
+    }
     setSaving(true); setError(null);
     const approveNew = isNew && statusChange === 'APPROVED';
     let saveBase = base;
@@ -685,7 +728,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 <p className="text-xs text-slate-700 flex items-center gap-2">
                   <strong>{clip ? (clip as any).title || clip.originalName || clip.fileName : 'لقطة المكتبة غير متاحة'}</strong>
                   {canEdit && (
-                    <button type="button" onClick={() => { setClipMediaId(undefined); setClipSeconds(''); }} aria-label="إزالة اللقطة" className="flex min-h-11 items-center gap-1 text-slate-700 hover:text-rose-600 lg:pointer-fine:min-h-8">
+                    <button type="button" onClick={() => { cancelClipDetection(); setClipMediaId(undefined); setClipSeconds(''); }} aria-label="إزالة اللقطة" className="flex min-h-11 items-center gap-1 text-slate-700 hover:text-rose-600 lg:pointer-fine:min-h-8">
                       <X aria-hidden className="w-3.5 h-3.5" /> إزالة لاستخدام رابط
                     </button>
                   )}
@@ -697,7 +740,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                     <StoryClipLink url={clipUrl.trim()} slug={slug} />
                   </div>
                   <input id="story-clip-url" type="url" dir="ltr" readOnly={!canEdit} spellCheck={false}
-                    value={clipUrl} onChange={event => setClipUrl(event.target.value)} placeholder="https://…"
+                    value={clipUrl} onChange={event => {
+                      if (event.target.value.trim() !== clipUrl.trim()) { cancelClipDetection(); setClipSeconds(''); }
+                      setClipUrl(event.target.value);
+                    }} placeholder="https://…"
                     aria-invalid={invalidClipUrl} aria-describedby={invalidClipUrl ? 'story-clip-error' : undefined}
                     className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus-visible:ring-2" />
                   {invalidClipUrl && <p id="story-clip-error" className="text-xs text-amber-800">استخدم رابط HTTP أو HTTPS دون بيانات دخول وبحد أقصى ٢٠٠٠ حرف.</p>}
@@ -705,11 +751,27 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               ) : (
                 <p className="text-2xs text-slate-500">لم تُختر لقطة بعد.</p>
               )}
-              <label className="flex items-center gap-2 text-xs font-bold text-slate-700">
-                مدة اللقطة (ثوانٍ)
-                <input id="story-clip-seconds" type="number" min={0} readOnly={!canEdit} value={clipSeconds} onChange={(e) => setClipSeconds(e.target.value)} className="w-24 px-2 py-1.5 border border-slate-300 rounded-lg text-xs" />
-              </label>
-              {story?.id && clipMediaId && <StoryMediaReview bulletinId={bulletin.id} storyId={story.id} clipMediaId={clipMediaId} allowed={mayReviewBulletinMedia(bulletin, actor)} />}
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="grid gap-1 text-xs font-bold text-slate-700" htmlFor="story-clip-seconds">
+                  مدة اللقطة (ثوانٍ أو دقائق:ثوانٍ)
+                  <input id="story-clip-seconds" type="text" dir="ltr" readOnly={!canEdit} value={clipSeconds}
+                    aria-invalid={invalidClipSeconds} aria-describedby="story-clip-timing-help"
+                    onChange={(e) => { cancelClipDetection(); setClipSeconds(e.target.value); }} placeholder="04:30 أو 270"
+                    className="min-h-11 w-32 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+                </label>
+                {canEdit && <button type="button" disabled={detectingClip || (clipMediaId ? !clip : !validClipUrl(clipUrl.trim()))}
+                  onClick={() => void detectClipDuration(clipMediaId ? bulletinClipSource(clip) : clipUrl.trim(), clip?.durationSeconds)}
+                  className="min-h-11 rounded-lg border border-blue-300 px-3 text-xs font-bold text-blue-700 disabled:opacity-50">
+                  {detectingClip ? 'جارٍ كشف المدة…' : 'كشف المدة تلقائيًا'}
+                </button>}
+              </div>
+              <p id="story-clip-timing-help" className="text-xs text-slate-600">
+                {invalidClipSeconds ? 'أدخل الثواني أو دقائق:ثوانٍ مثل 04:30.' : 'يمكنك تعديل المدة التي اكتشفها مدار يدويًا.'}
+              </p>
+              {clipTimingHint && <p role="status" className="text-xs text-slate-700">{clipTimingHint}</p>}
+              {story?.id && clipMediaId && <StoryMediaReview bulletinId={bulletin.id} storyId={story.id} clipMediaId={clipMediaId}
+                durationChanged={invalidClipSeconds || ((parsedClipSeconds || 0) !== (savedStory?.clipSeconds || 0))}
+                allowed={mayReviewBulletinMedia(bulletin, actor)} />}
               {clipMediaId && story?.clipMediaId !== clipMediaId && <p className="text-xs text-slate-700">احفظ القصة لتأكيد اختيار المادة.</p>}
             </div>
           )}
@@ -813,7 +875,11 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               setClipMediaId(id);
               if (id) setClipUrl('');
               const m = apiService.getMedia().find((x) => x.id === id);
-              if (id && id !== clipMediaId) setClipSeconds(m?.durationSeconds ? String(Math.round(m.durationSeconds)) : '');
+              if (id !== clipMediaId) {
+                cancelClipDetection();
+                setClipSeconds('');
+                if (id && m) void detectClipDuration(bulletinClipSource(m), m.durationSeconds);
+              }
               setPickerOpen(false);
             }}
           />
