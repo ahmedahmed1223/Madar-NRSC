@@ -202,7 +202,7 @@ function checkedFeedUrl(raw: string, allowPrivate: boolean): URL {
   return url;
 }
 
-function openFeed(url: URL, allowPrivate: boolean): Promise<IncomingMessage> {
+function openFeed(url: URL, allowPrivate: boolean, article = false): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
     const req = request(url, {
@@ -211,7 +211,7 @@ function openFeed(url: URL, allowPrivate: boolean): Promise<IncomingMessage> {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
         'User-Agent': 'Madar-NRCS/1.0 (+wire desk)',
-        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+        Accept: article ? 'text/html, application/xhtml+xml' : 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
         'Accept-Encoding': 'gzip, deflate, br',
       },
     }, resolve);
@@ -224,11 +224,12 @@ const feedDecoders = new Map([
   ['gzip', createGunzip], ['deflate', createInflate], ['br', createBrotliDecompress],
 ]);
 
-export async function fetchFeed(rawUrl: string, allowPrivate: boolean): Promise<string> {
+export async function fetchFeed(rawUrl: string, allowPrivate: boolean, options?: { article: true; allowUrl(url: string): boolean }): Promise<string> {
   let current = rawUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const url = checkedFeedUrl(current, allowPrivate);
-    const res = await openFeed(url, allowPrivate);
+    if (options && !options.allowUrl(current)) throw new Error('النطاق غير مسموح لجلب المقال');
+    const url = checkedFeedUrl(current, options ? false : allowPrivate);
+    const res = await openFeed(url, options ? false : allowPrivate, options?.article);
     try {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
@@ -236,6 +237,7 @@ export async function fetchFeed(rawUrl: string, allowPrivate: boolean): Promise<
         continue;
       }
       if (status < 200 || status >= 300) throw new Error(`استجاب مصدر الخلاصة بالرمز ${status}`);
+      if (options?.article && !/^(text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(res.headers['content-type'] || '')) throw new Error('المصدر لم يرجع صفحة مقال');
       const declared = Number(res.headers['content-length'] ?? 0);
       if (declared > MAX_FEED_BYTES) throw new Error('حجم الخلاصة يتجاوز الحد المسموح');
       const encoding = res.headers['content-encoding']?.toLowerCase() || 'identity';

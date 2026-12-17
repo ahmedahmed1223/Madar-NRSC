@@ -18,6 +18,8 @@ import { dataStore } from '../services/dataStore';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
+import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
+import { navigateTo } from '../services/uiEvents';
 import { useUiStyle } from '../hooks/useUiStyle';
 
 interface WiresViewProps {
@@ -63,6 +65,8 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(focusWireId || null);
   const [ideaWireId, setIdeaWireId] = useState<string | null>(null);
+  const [storyWire, setStoryWire] = useState<WireItem | null>(null);
+  const canDraftStory = can('bulletins.edit') || can('bulletins.approve');
   const [now, setNow] = useState(Date.now());
   const [only, setOnly] = useState<'ALL' | 'FLASH' | 'WATCH' | 'TODO' | 'DONE'>('ALL');
   const [groupSimilar, setGroupSimilar] = useState(false);
@@ -693,6 +697,10 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       تحرير خبر من المادة
                     </button>
                   )}
+                  {canDraftStory && <button type="button" onClick={() => setStoryWire(w)}
+                    className="min-h-11 rounded-xl border border-blue-200 px-3 text-xs font-bold text-blue-800">
+                    أضف للقصة · نحو ٧٠ كلمة
+                  </button>}
                   {canWrite && can('news.view') && (
                     <button type="button" onClick={() => setIdeaWireId(w.id)}
                       className="inline-flex min-h-11 sm:min-h-9 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50">
@@ -868,6 +876,11 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           </button>
         )}
       </div>
+      {storyWire && <WireStoryDraftModal key={storyWire.id} wire={storyWire} user={currentUser} onClose={() => setStoryWire(null)}
+        onSaved={(target, storyId) => {
+          setStoryWire(null);
+          navigateTo.emit('/bulletins/' + encodeURIComponent(target) + '?story=' + encodeURIComponent(storyId));
+        }} />}
       {ideaWireId && <WireEditorialIdeaModal key={ideaWireId} wireId={ideaWireId} userId={currentUser.id} onClose={() => setIdeaWireId(null)} />}
     </div>
   );

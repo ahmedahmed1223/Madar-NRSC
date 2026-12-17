@@ -30,6 +30,7 @@ import { programmeStudioDraftsRouter } from './programmeStudioDrafts';
 import { coverageResearchRouter } from './coverageResearch';
 import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
+import { wireArticleRouter } from './wireArticle';
 import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
@@ -791,6 +792,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use(aiQualityAnalyticsRouter(db, config, aiLimiter));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
+  app.use('/api/v1/wires', wireArticleRouter(db));
   app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));
   app.use('/api/v1/stories', coverageFollowUpRouter(db, sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
