@@ -172,6 +172,9 @@ export function createReferenceApi(deps: ApiDomainDeps) {
       notes: src.notes || '',
       feedUrl: src.feedUrl?.trim() || undefined,
       feedEnabled: !!src.feedEnabled && !!src.feedUrl?.trim(),
+      ...(src.feedUrl?.trim() && src.monitorTransport ? { monitorTransport: src.monitorTransport } : {}),
+      ...(src.monitorTransport === 'web' && src.webWatchMode ? { webWatchMode: src.webWatchMode, webWatchMinBlocks: src.webWatchMinBlocks } : {}),
+      ...(src.monitorTransport === 'reliefweb' && src.reliefWebAppName ? { reliefWebAppName: src.reliefWebAppName } : {}),
     };
     all.push(newSrc);
     setStored(STORAGE_KEYS.SOURCES, all);

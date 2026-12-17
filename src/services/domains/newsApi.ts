@@ -418,8 +418,8 @@ export function createNewsApi(deps: ApiDomainDeps) {
     return res.data.feeds;
   }
 
-  async function testFeed(url: string, mode?: import('../../types').NewsSource['monitorTransport']): Promise<{ title: string; itemCount: number; sample: string[]; sampleText?: string[] }> {
-    const res = await apiFetch<{ data: { title: string; itemCount: number; sample: string[]; sampleText?: string[] } }>('/api/v1/wires/test', { method: 'POST', json: { url, mode } });
+  async function testFeed(url: string, mode?: import('../../types').NewsSource['monitorTransport'], webWatchMode?: import('../../types').NewsSource['webWatchMode'], reliefWebAppName?: string): Promise<{ title: string; itemCount: number; sample: string[]; sampleText?: string[] }> {
+    const res = await apiFetch<{ data: { title: string; itemCount: number; sample: string[]; sampleText?: string[] } }>('/api/v1/wires/test', { method: 'POST', json: { url, mode, ...(mode === 'web' && webWatchMode ? { webWatchMode } : {}), ...(mode === 'reliefweb' && reliefWebAppName ? { reliefWebAppName } : {}) } });
     return res.data;
   }
 

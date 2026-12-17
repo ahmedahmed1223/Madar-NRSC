@@ -3,7 +3,9 @@ import type { TransferStore } from './databaseTransfer';
 
 export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
 export const AI_VAULT_CREDENTIALS = 'integrations.aiGateway.credentials.v1';
-const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials', 'integrations.mediaArchive.credentials', 'offline_air_signing_key'];
+export const X_SOURCE_CREDENTIAL = 'integrations.xSource.credentials.v1';
+export const TELEGRAM_SOURCE_CREDENTIAL = 'integrations.telegramSources.credentials.v1';
+const protectedMetaKeys = [TELEGRAM_SOURCE_CREDENTIAL, X_SOURCE_CREDENTIAL, 'storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials', 'integrations.mediaArchive.credentials', 'offline_air_signing_key'];
 export const mutateAiVaultEnvelope = Symbol('mutateAiVaultEnvelope');
 export const readAiVaultEnvelope = Symbol('readAiVaultEnvelope');
 const AI_VAULT_AAD = 'vault:aiGateway:credentials:v1';
@@ -41,6 +43,7 @@ export class StoredSecrets {
 
   encodeMeta(key: string, value: string) {
     if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
+    if ((key === TELEGRAM_SOURCE_CREDENTIAL || key === X_SOURCE_CREDENTIAL) && value && !this.encrypted) throw new StoredSecretConfigurationError();
     return protectedMetaKeys.includes(key) ? this.encode(`meta:${key}`, value) : value;
   }
 

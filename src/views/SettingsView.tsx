@@ -97,6 +97,9 @@ import {
 } from 'lucide-react';
 import { Category, NewsSource, User, NewsItem } from '../types';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
+import { SourceCatalogue, type WebCatalogueEntry } from '../components/settings/SourceCatalogue';
+import { XSourceSettings } from '../components/settings/XSourceSettings';
+import { TelegramSourceBotSettings } from '../components/settings/TelegramSourceBotSettings';
 import { SourceFeedEditor } from '../components/settings/SourceFeedEditor';
 import { PronunciationSettings } from '../components/settings/PronunciationSettings';
 import { ModuleAccessSettings } from '../components/settings/ModuleAccessSettings';
@@ -342,6 +345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [reordering, setReordering] = useState(false);
 
   // New Source State
+  const [catalogueSource, setCatalogueSource] = useState<WebCatalogueEntry | null>(null);
   const [newSourceName, setNewSourceName] = useState('');
   const [feedEditingId, setFeedEditingId] = useState<string | null>(null);
   const [newSourceType, setNewSourceType] = useState('وكالة أنباء عالمية');
@@ -683,6 +687,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
   const newSourceDirty = Boolean(newSourceName || newSourceType !== 'وكالة أنباء عالمية' || newSourceReliability !== 5);
   const resetNewSource = () => {
+    setCatalogueSource(null);
     setNewSourceName('');
     setNewSourceType('وكالة أنباء عالمية');
     setNewSourceReliability(5);
@@ -702,7 +707,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         name: newSourceName.trim(),
         type: newSourceType.trim() || 'OTHER',
         reliabilityScore: Number(newSourceReliability) || 5,
+        ...(catalogueSource ? { feedUrl: catalogueSource.url, monitorTransport: 'web' as const, feedEnabled: false } : {}),
       }))) return;
+      if (catalogueSource) setNewSourceType('وكالة أنباء عالمية');
+      setCatalogueSource(null);
       setNewSourceName('');
       setNewSourceReliability(5);
     } catch (err) {
@@ -1485,7 +1493,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {section === 'sources' && (
-        <div className="max-w-4xl">
+        <div className="max-w-4xl space-y-4">
+        {RbacService.hasPermission(currentSettingsUser, 'system.settings') && ['SUPER_ADMIN', 'ADMIN'].includes(currentSettingsUser?.role || '') && <>
+          <TelegramSourceBotSettings />
+          <XSourceSettings />
+        </>}
         {/* News Sources Manager */}
         <div className={panelCls}>
           <div className="border-b border-slate-100 pb-2">
@@ -1493,9 +1505,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Globe className="w-4 h-4 text-blue-600" aria-hidden="true" />
               <span>المصادر المعتمدة</span>
             </h2>
-            <p className="text-xs text-slate-600 mt-0.5">الوكالات والمراسلون والجهات التي تُنسب إليها المواد. يُربط بكل مصدر خلاصة RSS تغذّي شاشة «المصادر».</p>
+            <p className="text-xs text-slate-600 mt-0.5">الوكالات والمراسلون والجهات التي تُنسب إليها المواد. اضبط لكل مصدر طريقة الرصد المناسبة: خلاصة، صفحة ويب، تقارير ReliefWeb أو قناة مدعومة.</p>
           </div>
 
+          <SourceCatalogue disabled={addingSource || newSourceDirty} onPrepare={entry => {
+            setCatalogueSource(entry);
+            setNewSourceName(entry.name);
+            setNewSourceType('جهة رسمية');
+            document.getElementById('new-source-name-input')?.focus();
+          }} />
           <form onSubmit={handleAddSource} className="space-y-2" aria-busy={addingSource}>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <div className="relative">
@@ -1505,14 +1523,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   required
                   value={newSourceName}
-                  onChange={(e) => setNewSourceName(e.target.value)}
+                  onChange={(e) => { setNewSourceName(e.target.value); if (!e.target.value.trim()) setCatalogueSource(null); }}
                   placeholder="اسم الوكالة / المصدر..."
                   className="w-full min-h-11 ps-3 pe-11 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
                 {newSourceName && (
                   <button
                     type="button"
-                    onClick={() => setNewSourceName('')}
+                    onClick={() => { setNewSourceName(''); setCatalogueSource(null); }}
                     className="absolute end-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-500 hover:text-slate-600"
                     aria-label="مسح اسم المصدر"
                   >
@@ -1563,6 +1581,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
               <SettingsDiscardButton disabled={addingSource || !newSourceDirty} onDiscard={() => void cancelInlineCreation(resetNewSource)} label="إلغاء إضافة المصدر" />
             </div>
+            {catalogueSource && <p className="text-xs text-slate-600">سيُحفظ رابط الصفحة دون تشغيل المتابعة: <bdi dir="ltr" className="break-all">{catalogueSource.url}</bdi></p>}
             <datalist id="source-type-suggestions">
               {SOURCE_TYPE_SUGGESTIONS.map((t) => <option key={t} value={t} />)}
             </datalist>
@@ -1572,6 +1591,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={srcPreset}
                   type="button"
                   onClick={() => {
+                    setCatalogueSource(null);
                     setNewSourceName(srcPreset);
                     setNewSourceType(srcPreset.includes('وكالة') ? 'وكالة أنباء عالمية' : 'مراسل خاص');
                   }}

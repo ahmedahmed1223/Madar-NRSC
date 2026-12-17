@@ -1,5 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { socialChannelUrl } from '../shared/socialSources';
+import type { NewsroomDatabase } from './db';
+import { TELEGRAM_SOURCE_CREDENTIAL } from './storedSecrets';
 import type { ParsedFeed } from './wires';
 
 interface Channel {
@@ -28,15 +30,43 @@ type Cursor = { bot: string; offset: number };
 const pending = new WeakMap<Feeds, Cursor>();
 let committed: Cursor | undefined;
 
-function configuredToken() {
+// Only this server-side key participates in source ingestion. Notification integrations are unrelated.
+const tokenFormat = /^\d{1,20}:[A-Za-z0-9_-]{1,160}$/;
+export const validTelegramSourceToken = (value: string) => tokenFormat.test(value);
+function environmentToken() {
   const token = process.env.MADAR_SOURCE_TELEGRAM_BOT_TOKEN?.trim();
-  return token && /^[\w:-]+$/.test(token) ? token : undefined;
+  return token && validTelegramSourceToken(token) ? token : undefined;
 }
-export const telegramSourceConfigured = () => !!configuredToken();
-
-function botToken(): string {
-  const token = configuredToken();
-  if (!token) throw new Error('يلزم إعداد بوت تيليجرام مخصّص للمصادر على خادم مدار');
+function savedCredential(db?: NewsroomDatabase, lock = false): { token: string; revision: string } | undefined {
+  const raw = lock ? db?.lockMeta(TELEGRAM_SOURCE_CREDENTIAL, '') : db?.getMeta(TELEGRAM_SOURCE_CREDENTIAL);
+  if (!raw) return;
+  let value;
+  try { value = JSON.parse(raw); } catch { throw new Error('تعذّر قراءة إعداد بوت المصادر'); }
+  if (!value || typeof value.token !== 'string' || !validTelegramSourceToken(value.token) || typeof value.revision !== 'string') {
+    throw new Error('تعذّر قراءة إعداد بوت المصادر');
+  }
+  return value;
+}
+export const telegramSourceConfigured = (db?: NewsroomDatabase) => !!(savedCredential(db) || environmentToken());
+export function telegramSourceSettings(db: NewsroomDatabase) {
+  const saved = savedCredential(db);
+  return {
+    source: saved ? 'settings' as const : environmentToken() ? 'server' as const : 'none' as const,
+    serverFallback: !!environmentToken(), canSave: db.hasStoredSecretsEncryption(), revision: saved?.revision ?? null,
+  };
+}
+export function updateTelegramSourceToken(db: NewsroomDatabase, expected: string | null, token: string | null) {
+  if (!db.hasStoredSecretsEncryption()) return 'vault-required';
+  if (token !== null && !validTelegramSourceToken(token)) return 'invalid';
+  return db.transaction(() => {
+    if ((savedCredential(db, true)?.revision ?? null) !== expected) return 'changed' as const;
+    db.setMeta(TELEGRAM_SOURCE_CREDENTIAL, token ? JSON.stringify({ token, revision: randomUUID() }) : '');
+    return 'ok' as const;
+  });
+}
+function botToken(db?: NewsroomDatabase): string {
+  const token = savedCredential(db)?.token ?? environmentToken();
+  if (!token) throw new Error('أضف بوت تيليجرام من إعدادات مدار ← المصادر ← بوت مصادر تيليجرام');
   return token;
 }
 
@@ -46,7 +76,7 @@ function channelName(raw: string): string {
   return new URL(url).pathname.slice(1).toLowerCase();
 }
 
-async function request<T>(token: string, method: 'getChat' | 'getMe' | 'getChatMember' | 'getUpdates', body: object): Promise<T> {
+async function request<T>(token: string, method: 'getChat' | 'getMe' | 'getChatMember' | 'getUpdates' | 'getWebhookInfo', body: object): Promise<T> {
   let response: Response;
   let payload: { ok: boolean; result?: T; error_code?: number } | null;
   try {
@@ -62,7 +92,7 @@ async function request<T>(token: string, method: 'getChat' | 'getMe' | 'getChatM
   if (response.ok && payload?.ok && payload.result != null) return payload.result;
   switch (payload?.error_code ?? response.status) {
     case 401:
-    case 404: throw new Error('تحقّق من مفتاح بوت تيليجرام في إعدادات الخادم');
+    case 404: throw new Error('تحقّق من رمز البوت في إعدادات مدار ← المصادر');
     case 400:
     case 403: throw new Error('تعذّر الوصول إلى قناة تيليجرام، تحقّق من الرابط وعضوية البوت');
     case 409: throw new Error('البوت مستخدم باتصال آخر أو Webhook. خصّص بوتًا مستقلًا لمصادر مدار');
@@ -71,10 +101,23 @@ async function request<T>(token: string, method: 'getChat' | 'getMe' | 'getChatM
   }
 }
 
+/** Credential check only: never reads updates, changes the webhook, or accepts an API origin from the browser. */
+export async function checkTelegramSourceBot(db: NewsroomDatabase, replacement?: string) {
+  const token = replacement ?? botToken(db);
+  if (!validTelegramSourceToken(token)) throw new Error('صيغة رمز البوت غير صالحة');
+  const bot = await request<{ id: number; is_bot: boolean; username?: string }>(token, 'getMe', {});
+  if (bot.is_bot !== true || !Number.isSafeInteger(bot.id) || String(bot.id) !== token.split(':')[0] ||
+      !bot.username || !/^[A-Za-z0-9_]{1,32}$/.test(bot.username)) throw new Error('تعذّر التحقق من هوية بوت المصادر');
+  const hook = await request<{ url: string }>(token, 'getWebhookInfo', {});
+  if (typeof hook.url !== 'string') throw new Error('تعذّر التحقق من حالة اتصال البوت');
+  if (hook.url) throw new Error('البوت مرتبط بـ Webhook. أنشئ بوتًا مستقلًا للمصادر؛ لم يُغيّر مدار الربط الحالي.');
+  return { username: bot.username };
+}
+
 /** Test membership without consuming updates or changing a bot's webhook. */
-export async function readTelegramProfile(url: string): Promise<ParsedFeed> {
+export async function readTelegramProfile(url: string, db?: NewsroomDatabase): Promise<ParsedFeed> {
   const name = channelName(url);
-  const token = botToken();
+  const token = botToken(db);
   const chat = await request<Channel>(token, 'getChat', { chat_id: '@' + name });
   if (chat.type !== 'channel' || chat.username?.toLowerCase() !== name || !Number.isSafeInteger(chat.id)) {
     throw new Error('الرابط لا يطابق قناة تيليجرام عامة');
@@ -92,7 +135,7 @@ function clip(text: string, limit: number) {
 }
 
 /** One shared Bot API queue. Wire IDs survive retries and process restarts. */
-export async function readTelegramSources(urls: string[]): Promise<Feeds> {
+export async function readTelegramSources(urls: string[], db?: NewsroomDatabase): Promise<Feeds> {
   const feeds: Feeds = new Map();
   if (!urls.length) return feeds;
   const channels = new Map<string, ParsedFeed>();
@@ -103,7 +146,7 @@ export async function readTelegramSources(urls: string[]): Promise<Feeds> {
     feeds.set(url, feed);
   }
 
-  const token = botToken();
+  const token = botToken(db);
   const bot = createHash('sha256').update(token).digest('hex');
   const offset = committed?.bot === bot ? committed.offset : undefined;
   const updates = await request<Update[]>(token, 'getUpdates', {

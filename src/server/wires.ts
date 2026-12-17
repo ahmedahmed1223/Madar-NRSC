@@ -12,6 +12,8 @@ import { logger } from './logger';
 import { alertForWires, wireCorrection } from './notifications';
 import { isFlashWire } from '../shared/notifications';
 import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
+import { readReliefWebReports } from './reliefWebSource';
+import { compareWebWatch, parseWatchHtml } from './webWatch';
 import { readXSource } from './xSource';
 import { readTelegramProfile, readTelegramSources, acknowledgeTelegramSources } from './telegramSource';
 
@@ -224,7 +226,7 @@ const feedDecoders = new Map([
   ['gzip', createGunzip], ['deflate', createInflate], ['br', createBrotliDecompress],
 ]);
 
-export async function fetchFeed(rawUrl: string, allowPrivate: boolean, options?: { article: true; allowUrl(url: string): boolean }): Promise<string> {
+export async function fetchFeed(rawUrl: string, allowPrivate: boolean, options?: { article: true; allowUrl(url: string): boolean }, onResolved?: (url: string) => void): Promise<string> {
   let current = rawUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (options && !options.allowUrl(current)) throw new Error('النطاق غير مسموح لجلب المقال');
@@ -252,6 +254,7 @@ export async function fetchFeed(rawUrl: string, allowPrivate: boolean, options?:
         if (size > MAX_FEED_BYTES) throw new Error('حجم الخلاصة يتجاوز الحد المسموح');
         chunks.push(chunk);
       }
+      onResolved?.(url.href);
       return Buffer.concat(chunks).toString('utf8');
     } finally {
       res.destroy();
@@ -317,39 +320,28 @@ export function ingestFeed(db: NewsroomDatabase, source: Pick<NewsSource, 'id' |
   return added.length;
 }
 
-function pageText(html: string) {
-  const sanitized = sanitizeHtml(html, { allowedTags: [], allowedAttributes: {}, nonTextTags: ['script', 'style', 'noscript', 'template', 'iframe', 'svg'] });
-  return decodeEntities(sanitized).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+export function parseMonitoredPage(html: string, url: string, mode: NewsSource['webWatchMode'] = 'page'): ParsedFeed {
+  return parseWatchHtml(html, url, mode, decodeEntities);
 }
 
-export function parseMonitoredPage(html: string, url: string): ParsedFeed {
-  const bounded = html.slice(0, 512_000);
-  const rawTitle = bounded.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || new URL(url).hostname;
-  const title = pageText(rawTitle).slice(0, 200);
-  const principal = bounded.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || bounded.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] || bounded;
-  const text = pageText(principal.replace(/<time\b[^>]*>[\s\S]*?<\/time>/gi, ' '));
-  if (!text) throw new Error('لم تظهر مادة نصية قابلة للمتابعة في الصفحة');
-  const guid = crypto.createHash('sha256').update(text).digest('hex');
-  return { title, items: [{ guid, title, summary: text.slice(0, 700), link: url, categories: ['متابعة ويب'] }] };
-}
-
-export async function readMonitoredSource(url: string, transport: NewsSource['monitorTransport'], allowPrivate: boolean): Promise<ParsedFeed> {
-  if (transport === 'x') return readXSource(url);
-  if (transport === 'telegram') return readTelegramProfile(url);
+export async function readMonitoredSource(url: string, transport: NewsSource['monitorTransport'], allowPrivate: boolean, db?: NewsroomDatabase, mode: NewsSource['webWatchMode'] = 'page', reliefWebAppName?: string): Promise<ParsedFeed> {
+  if (transport === 'reliefweb') return readReliefWebReports({ appName: reliefWebAppName });
+  if (transport === 'x') return readXSource(url, db);
+  if (transport === 'telegram') return readTelegramProfile(url, db);
   if (transport === 'whatsapp') throw new Error('رصد واتساب يدوي');
-  const body = await fetchFeed(url, transport === 'web' ? false : allowPrivate);
-  return transport === 'web' ? parseMonitoredPage(body, url) : parseFeed(body);
+  let resolved = url;
+  const body = await fetchFeed(url, transport === 'web' ? false : allowPrivate, undefined, finalUrl => { resolved = finalUrl; });
+  return transport === 'web' ? parseMonitoredPage(body, resolved, mode) : parseFeed(body);
 }
 
-function ingestMonitoredPage(db: NewsroomDatabase, source: NewsSource, feed: ParsedFeed, cfg: WireConfig) {
+export function ingestMonitoredPage(db: NewsroomDatabase, source: NewsSource, feed: ParsedFeed, cfg: WireConfig) {
   const key = 'wire-web:' + source.id;
-  const fingerprint = JSON.stringify([source.feedUrl, feed.items[0].guid]);
   return db.transaction(() => {
     const previous = db.lockMeta(key, '');
-    if (previous === fingerprint) return 0;
-    db.setMeta(key, fingerprint);
-    if (!previous) return 0; // The first reading is the baseline.
-    return ingestFeed(db, source, feed, cfg);
+    const { state, updates } = compareWebWatch(previous, source, feed);
+    if (previous === state) return 0;
+    db.setMeta(key, state);
+    return updates.items.length ? ingestFeed(db, source, updates, cfg) : 0;
   });
 }
 
@@ -366,7 +358,7 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
     let batch: Map<string, ParsedFeed> | undefined;
     let telegramFailure: unknown;
     if (channels.length) {
-      try { batch = await readTelegramSources(channels); }
+      try { batch = await readTelegramSources(channels, db); }
       catch (error) { telegramFailure = error; }
     }
     const initialRev = db.currentRev();
@@ -375,7 +367,7 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
       try {
         const feed = source.monitorTransport === 'telegram'
           ? batch?.get(source.feedUrl)
-          : await readMonitoredSource(source.feedUrl, source.monitorTransport, cfg.allowPrivateHosts);
+          : await readMonitoredSource(source.feedUrl, source.monitorTransport, cfg.allowPrivateHosts, db, source.webWatchMode, source.reliefWebAppName);
         if (!feed) throw telegramFailure || new Error('تعذرت متابعة قناة تيليجرام');
         status.itemCount = feed.items.length;
         status.added = source.monitorTransport === 'web' ? ingestMonitoredPage(db, source, feed, cfg) : ingestFeed(db, source, feed, cfg);

@@ -1,14 +1,54 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { NewsroomDatabase } from './db';
+import { X_SOURCE_CREDENTIAL } from './storedSecrets';
 import { socialChannelUrl } from '../shared/socialSources';
 import type { ParsedFeed } from './wires';
 
 const maxPosts = 10;
 const maxBytes = 2 * 1024 * 1024;
-const credential = () => process.env.MADAR_X_BEARER_TOKEN?.trim();
+const environmentToken = () => process.env.MADAR_X_BEARER_TOKEN?.trim();
+const bearerToken = z.string().trim().min(16).max(2048).regex(/^[A-Za-z0-9._~+/%=-]+$/);
+const revision = z.uuid();
+const stored = z.object({ token: bearerToken, revision });
+export const xSourceSettingsInput = z.strictObject({ token: bearerToken.nullable(), expectedRevision: revision.nullable() });
+type SettingsInput = z.infer<typeof xSourceSettingsInput>;
+
+function savedCredential(db?: NewsroomDatabase, lock = false) {
+  if (!db) return null;
+  try {
+    const raw = lock ? db.lockMeta(X_SOURCE_CREDENTIAL, '') : db.getMeta(X_SOURCE_CREDENTIAL);
+    if (!raw) return null;
+    if (!db.hasStoredSecretsEncryption()) throw new Error();
+    return stored.parse(JSON.parse(raw));
+  } catch {
+    throw new Error('تعذّرت قراءة إعداد ربط X المحفوظ. تحقّق من تشفير أسرار مدار.');
+  }
+}
+
+const credential = (db?: NewsroomDatabase) => savedCredential(db)?.token || environmentToken();
+
+export function xSourceSettings(db: NewsroomDatabase) {
+  const saved = savedCredential(db);
+  return {
+    source: saved ? 'saved' as const : environmentToken() ? 'environment' as const : 'not-configured' as const,
+    canSave: db.hasStoredSecretsEncryption(), revision: saved?.revision ?? null,
+  };
+}
+
+export function writeXSourceSettings(db: NewsroomDatabase, input: SettingsInput) {
+  if (!db.hasStoredSecretsEncryption()) return 'unavailable';
+  // The router runs inside the authorized transaction; the lock prevents lost updates.
+  if ((savedCredential(db, true)?.revision ?? null) !== input.expectedRevision) return 'changed';
+  if (input.token === null) db.deleteMeta(X_SOURCE_CREDENTIAL);
+  else db.setMeta(X_SOURCE_CREDENTIAL, JSON.stringify({ token: input.token, revision: randomUUID() }));
+  return 'saved';
+}
 const validId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,19}$/.test(value);
 
 /** Server readiness only. The caller must also have explicit permission to poll this paid source. */
-export function xSourceConfigured(): boolean {
-  return !!credential();
+export function xSourceConfigured(db?: NewsroomDatabase): boolean {
+  try { return !!credential(db); } catch { return false; }
 }
 
 const statusMessages: Record<number, string> = {
@@ -56,11 +96,11 @@ function clip(value: string, limit: number) {
   return value.length > limit ? value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : value;
 }
 
-export async function readXSource(url: string): Promise<ParsedFeed> {
+export async function readXSource(url: string, db?: NewsroomDatabase): Promise<ParsedFeed> {
   const profile = socialChannelUrl('x', url);
   if (!profile) throw new Error('رابط حساب X غير صالح');
-  const token = credential();
-  if (!token) throw new Error('يتطلب جلب منشورات X إعداد الربط على الخادم');
+  const token = credential(db);
+  if (!token) throw new Error('يتطلب جلب منشورات X ضبط رمز التطبيق في الإعدادات ← الوكالات والمصادر ← ربط X');
   const handle = profile.slice('https://x.com/'.length);
   const signal = AbortSignal.timeout(15_000);
   const lookup = await requestX('by/username/' + handle, token, signal);
