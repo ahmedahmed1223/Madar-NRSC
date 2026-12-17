@@ -148,7 +148,7 @@ export const StationDateTimeSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
       />
       <Choice
         field="calendar"
-        title="التقويم"
+        title="تقويم العرض"
         draft={draft}
         onPick={pick}
         disabled={!canEdit || saving}
@@ -157,6 +157,7 @@ export const StationDateTimeSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
           { value: 'islamic-umalqura', label: 'هجري (أم القرى)', hint: formatDay(now, { ...draft, calendar: 'islamic-umalqura' }) },
         ]}
       />
+      <p className="text-xs text-slate-600">اختيار التقويم يخص العرض. إدخال التاريخ في النماذج والفلترة يبقى ميلاديًا، مثل 17/12/2026.</p>
       <Choice
         field="dateStyle"
         title="صيغة التاريخ"

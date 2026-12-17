@@ -210,6 +210,15 @@
     text-align: left !important;
   }
 
+  /* Keep native localized date segments from applying an RTL bidi override
+     to the letters while the ISO editing control itself stays LTR. */
+  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit,
+  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-day-field,
+  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-month-field,
+  :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-year-field {
+    unicode-bidi: isolate !important;
+  }
+
   /* Select elements in RTL mode */
   select {
     direction: rtl;
