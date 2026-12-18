@@ -770,6 +770,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}
     temporary={isTemporary} history={!!includeHistory} include={usingContext}
     activeRecordAttached={!!effectiveActiveRecord} useTools={effectiveUseTools} transcriptCount={transcriptItems.length}
+    onRemoveHistory={() => setConsent({ key: contextKey, history: false, instructions: !!includeInstructions })}
+    onRemoveActiveRecord={() => setAttachActiveRecord(false)} onRemoveTools={() => setUseTools(false)}
     agent={selectedAgent?.label} evidence={evidence} domain={domain} /></>;
   const startPanel = <EditorialStart free={freeMode} newsroom={canOpenNewsroom && !projectOpen} programmes={canOpenProgrammes && (!projectOpen || domain === 'programmes')}
     reviews={canReviewEditorial && !projectOpen} domain={domain} project={projectOpen}

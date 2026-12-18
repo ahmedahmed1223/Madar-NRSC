@@ -37,6 +37,8 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 
 const heading = /^ {0,3}(#{1,6})\s+(.+)$/;
 const list = /^ {0,3}(?:[-*+•]|(\d{1,6})[.)])\s+(.+)$/;
+const rule = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+const quote = /^ {0,3}>\s?(.*)$/;
 const fence = /^ {0,3}```([^`]*)$/;
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
 
@@ -67,6 +69,13 @@ export const AiFormattedAnswer = memo(function AiFormattedAnswer({ text }: { tex
     if (title) {
       const Tag = title[1].length === 1 ? 'h2' : title[1].length === 2 ? 'h3' : 'h4';
       blocks.push(<Tag key={start} dir="auto">{inline(title[2])}</Tag>);
+      continue;
+    }
+    if (rule.test(line)) { blocks.push(<hr key={start} />); continue; }
+    if (quote.test(line)) {
+      const quoted = [quote.exec(line)![1]];
+      while (i < lines.length && quote.test(lines[i])) quoted.push(quote.exec(lines[i++])![1]);
+      blocks.push(<blockquote key={start} dir="auto">{inline(quoted.join('\n').trim())}</blockquote>);
       continue;
     }
     const first = list.exec(line);
@@ -101,7 +110,7 @@ export const AiFormattedAnswer = memo(function AiFormattedAnswer({ text }: { tex
       </div>);
       continue;
     }
-    while (i < lines.length && lines[i].trim() && !heading.test(lines[i]) && !list.test(lines[i]) &&
+    while (i < lines.length && lines[i].trim() && !heading.test(lines[i]) && !list.test(lines[i]) && !rule.test(lines[i]) && !quote.test(lines[i]) &&
       !fence.test(lines[i]) && !tableHeader(lines[i], lines[i + 1])) i++;
     blocks.push(<p key={start} dir="auto">{inline(lines.slice(start, i).join('\n'))}</p>);
   }

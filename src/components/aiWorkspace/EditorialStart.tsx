@@ -1,4 +1,4 @@
-import { BookOpenCheck, ClipboardCheck, FolderOpen, MessagesSquare, Newspaper, Radio, Settings } from 'lucide-react';
+import { BookOpenCheck, ClipboardCheck, FolderOpen, MessagesSquare, Newspaper, Radio, Settings, X } from 'lucide-react';
 import type { AiWorkspaceArea } from './AiWorkspaceDock';
 import type { StudioEvidenceHit } from '../../shared/studioEvidence';
 import './EditorialStart.css';
@@ -39,24 +39,28 @@ export function TurnContext(props: {
   starting?: boolean; historyAvailable?: boolean; webAvailable?: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
   activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
+  onRemoveHistory?: () => void; onRemoveActiveRecord?: () => void; onRemoveTools?: () => void;
   evidence: readonly StudioEvidenceHit[];
 }) {
   const { model, remote, temporary, personal, shared, project, evidence, activeRecordAttached, useTools, transcriptCount } = props;
   const memory = [personal && 'شخصية', shared && 'مشتركة', project && 'المشروع'].filter(Boolean);
   const refs = evidence.filter(item => (item.kind === 'news' || item.kind === 'wire') && item.publishedExcerpt);
   const totalRefs = refs.length + (transcriptCount ?? 0);
-  const summary = [
-    temporary && (!memory.length ? 'مؤقتة دون ذاكرة' : 'مؤقتة'), !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي',
-    model && memory.length && 'ذاكرة ' + memory.join('، '),
-    props.webEnabled && 'بحث تلقائي',
-    props.include && props.agent, remote && props.history && !props.following && 'آخر الرسائل',
-    props.starting && props.webAvailable && 'بحث الويب متاح',
-    props.starting && (props.historyAvailable || props.localHistory) && 'متابعة السياق متاحة',
-    model && !props.starting && !props.onFollow && (props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط'),
-    props.include && activeRecordAttached && 'السجل المفتوح',
-    props.include && useTools && 'أدوات مدار',
-    totalRefs > 0 && (props.include ? totalRefs + ' مصادر' : 'المصادر غير مرفقة'),
-  ].filter(Boolean).join(' · ');
+  type Chip = { text: string; tone?: 'cloud' | 'local' | 'warn'; remove?: () => void };
+  const chips = ([
+    temporary && { text: !memory.length ? 'مؤقتة دون ذاكرة' : 'مؤقتة', tone: 'warn' },
+    { text: !model ? 'دون توليد' : remote ? 'خارجي' : 'محلي', tone: !model ? undefined : remote ? 'cloud' : 'local' },
+    model && memory.length > 0 && { text: 'ذاكرة ' + memory.join('، ') },
+    props.webEnabled && { text: 'بحث تلقائي' },
+    props.include && props.agent && { text: props.agent },
+    remote && props.history && !props.following && { text: 'آخر الرسائل', remove: props.onRemoveHistory },
+    props.starting && props.webAvailable && { text: 'بحث الويب متاح' },
+    props.starting && (props.historyAvailable || props.localHistory) && { text: 'متابعة السياق متاحة' },
+    model && !props.starting && !props.onFollow && { text: props.localHistory ? 'سياق المحادثة' : 'الرسالة فقط' },
+    props.include && activeRecordAttached && { text: 'السجل المفتوح', remove: props.onRemoveActiveRecord },
+    props.include && useTools && { text: 'أدوات مدار', remove: props.onRemoveTools },
+    totalRefs > 0 && { text: props.include ? totalRefs + ' مصادر' : 'المصادر غير مرفقة' },
+  ] as (Chip | false | '' | undefined)[]).filter((chip): chip is Chip => !!chip);
   const active = props.free ? 'free' : props.proactive ? 'proactive' : 'editorial';
   return <div className="aiw-turn-context" role="group" aria-label="خيارات الطلب التالي">
     {props.selectMode && <div className="aiw-mode-list" role="group" aria-label="وضع المساعد">
@@ -65,7 +69,13 @@ export function TurnContext(props: {
           aria-pressed={mode === active}
           onClick={() => { if (mode !== active || mode !== 'editorial') props.selectMode?.(mode === active ? 'editorial' : mode); }}>{label}</button>)}
     </div>}
-    <span title={model}>{summary}</span>
+    <ul className="aiw-chips" title={model} aria-label="ما سيُرسل مع الطلب التالي">
+      {chips.map(chip => <li key={chip.text} className={'aiw-chip' + (chip.tone ? ' aiw-chip-' + chip.tone : '')}>
+        <span>{chip.text}</span>
+        {chip.remove && <button type="button" className="aiw-chip-remove" disabled={props.sending}
+          aria-label={'استبعاد ' + chip.text + ' من الإرسال'} onClick={chip.remove}><X size={12} aria-hidden/></button>}
+      </li>)}
+    </ul>
     {props.onFollow && <button type="button" aria-label="متابعة سياق المحادثة" aria-pressed={props.following}
       title={props.following ? 'إيقاف متابعة السياق' : 'إرفاق آخر الرسائل مع أسئلة المتابعة. يُستثنى السجل من بحث الويب.'}
       disabled={props.sending} onClick={props.onFollow}>
