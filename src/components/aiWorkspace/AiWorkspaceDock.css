@@ -617,12 +617,10 @@
 	outline: 2px solid var(--color-blue-600, #2563eb);
 	outline-offset: 3px;
 }
-/* Reserve room under the page so the floating launcher never hides the last row's actions. */
-body:has(.aiw-launcher:not(.aiw-launcher-positioned)) #app-main {
+/* Reserve room under the news list so the floating launcher never hides the last row's actions.
+   Scoped to row-action tables: a global spacer shifts other pages under the launcher. */
+body:has(.aiw-launcher:not(.aiw-launcher-positioned)) #app-main:has(.news-row-actions) {
 	padding-bottom: 5.5rem;
-}
-html:has(.aiw-launcher:not(.aiw-launcher-positioned)) {
-	scroll-padding-bottom: 5.5rem;
 }
 /* The preparation conversation already offers assistant controls in its header. */
 body:has([data-preparation-tool="assistant"][aria-pressed="true"]) .aiw-launcher:not(.aiw-launcher-positioned) {
