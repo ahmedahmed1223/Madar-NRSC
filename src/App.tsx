@@ -77,6 +77,7 @@ import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './ser
 import { TourHost } from './components/help/TourHost';
 import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
 import { SectionTrashLink } from './components/layout/SectionTrashLink';
+import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
 import { applyColorPalette, applyOrganizationUiStyle } from './services/theme';
 import { useUiStyle } from './hooks/useUiStyle';
@@ -89,7 +90,6 @@ const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceH
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaStorageView = lazy(() => import('./views/MediaStorageView').then(module => ({ default: module.MediaStorageView })));
-const SetupWizard = lazy(() => import('./components/setup/SetupWizard').then(module => ({ default: module.SetupWizard })));
 const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
 const MediaNavigation = lazy(() => import('./components/media/MediaNavigation').then(module => ({ default: module.MediaNavigation })));
 const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
@@ -1998,9 +1998,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       )}
       {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} toolbarSlot={notesToolbarSlot} />}
       {setupOpen && RbacService.hasPermission(currentUser, 'system.settings') && (
-        <Suspense fallback={null}>
-          <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />
-        </Suspense>
+        <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />
       )}
 
       {/* Each search starts with fresh input and deferred results, scoped to this account. */}
