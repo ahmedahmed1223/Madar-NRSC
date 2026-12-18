@@ -43,3 +43,11 @@ it('never creates links or requests resources from answer text', () => {
   expect(html).toContain('&lt;script&gt;');
   expect(html).not.toMatch(/<(a|img|script|iframe)[ >]/);
 });
+
+it('renders quotes and horizontal rules without treating them as lists or raw HTML', () => {
+  const html = render('> اقتباس **مهم**\n> سطر ثان\n\n---\n\nنص <b>خام</b>');
+  expect(html).toContain('<blockquote dir="auto">');
+  expect(html).toContain('<strong>مهم</strong>');
+  expect(html).toContain('<hr/>');
+  expect(html).not.toContain('<b>');
+});

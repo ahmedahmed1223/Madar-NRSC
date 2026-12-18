@@ -968,7 +968,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   return (
                     <li
                       key={seg.id}
-                      className={`flex items-center gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 text-xs ${isCurrent ? 'bg-red-50/90 border-s-4 border-s-red-600' : done ? 'opacity-60' : ''}`}
+                      className={`flex items-center gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 text-xs ${isCurrent ? 'bg-red-50/90 ring-1 ring-inset ring-red-300' : done ? 'opacity-60' : ''}`}
                     >
                       <span className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center font-bold tabular-nums ${isCurrent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{i + 1}</span>
                       <span className="flex-1 min-w-0">

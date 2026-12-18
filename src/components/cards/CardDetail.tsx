@@ -901,7 +901,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
               {gaps.length > 0 && (
                 <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900">
                   <p className="font-bold mb-1">ينقص للتحقق قبل البث:</p>
-                  <ul className="list-disc pr-5 space-y-0.5">
+                  <ul className="list-disc ps-5 space-y-0.5">
                     {gaps.map((gap, index) => (
                       <li key={index}>{gap}</li>
                     ))}
@@ -1052,7 +1052,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
               const reviewSource = entry.partialReview && card.log?.find(item => item.id === entry.partialReview?.outputId);
               return <li key={entry.id} id={`card-output-${entry.id}`} className={`p-2 rounded-lg border ${entry.decision ? 'bg-blue-50 border-blue-200' : entry.kind === 'NOTE' ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
                 <p className="text-slate-800 whitespace-pre-line">
-                  {entry.decision && <span className="px-1.5 py-0.5 ml-1 rounded-md bg-blue-600 text-white font-bold text-2xs">قرار</span>}
+                  {entry.decision && <span className="px-1.5 py-0.5 me-1 rounded-md bg-blue-600 text-white font-bold text-2xs">قرار</span>}
                   {entry.delivery && <span className="me-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-2xs font-bold text-violet-800">{entry.delivery === 'FINAL' ? 'تسليم نهائي' : entry.partial?.reviseOutputId && !entry.partial.revision ? 'إصدار جزئي بانتظار تأكيد الحفظ' : `تسليم جزئي · إصدار ${entry.partial?.revision ?? 1}`}</span>}
                   {entry.partialReview?.outcome === 'RETURNED' && <strong>سبب إرجاع التسليم: </strong>}
                   <CardLogText entry={entry} zone={zone} />

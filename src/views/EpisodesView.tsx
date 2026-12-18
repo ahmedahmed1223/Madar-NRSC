@@ -299,7 +299,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
         ? 'bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-end justify-between gap-3'
         : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-3'}>
         <div className={isClassic ? 'relative w-full min-w-0 lg:max-w-80' : 'relative w-full min-w-0 lg:flex-1'}>
-          <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="episodes-search-input"
             type="search"
@@ -310,14 +310,14 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
             autoComplete="off"
             spellCheck="false"
             className={isClassic
-              ? 'w-full min-h-11 pr-10 pl-12 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden'
-              : 'w-full min-h-11 sm:min-h-10 pr-10 pl-12 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden'}
+              ? 'w-full min-h-11 ps-10 pe-12 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden'
+              : 'w-full min-h-11 sm:min-h-10 ps-10 pe-12 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden'}
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute left-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-900"
+              className="absolute end-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-900"
               aria-label="مسح البحث"
             >
               <X className="w-3.5 h-3.5" />
@@ -369,7 +369,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       {/* Episodes Table */}
       <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
         <div role="region" aria-label="قائمة الحلقات" className="sm:overflow-x-auto">
-          <table role="table" className={isClassic ? 'max-sm:block w-full text-right text-xs' : 'workspace-dense-table max-sm:block w-full text-right text-xs'}>
+          <table role="table" className={isClassic ? 'max-sm:block w-full text-start text-xs' : 'workspace-dense-table max-sm:block w-full text-start text-xs'}>
             <thead role="rowgroup" className="max-sm:block">
               <tr role="row" className={isClassic
                 ? 'max-sm:grid max-sm:grid-cols-2 max-sm:[&_button]:min-h-11 bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold'
@@ -620,7 +620,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                   aria-checked={startMode === o.id}
                   disabled={o.disabled}
                   onClick={() => setStartMode(o.id)}
-                  className={`p-2.5 rounded-xl border text-right disabled:opacity-50 ${startMode === o.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+                  className={`p-2.5 rounded-xl border text-start disabled:opacity-50 ${startMode === o.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
                 >
                   <span className="block text-xs font-bold">{o.name}</span>
                   <span className={`block text-2xs ${startMode === o.id ? 'text-blue-100' : 'text-slate-500'}`}>{o.hint}</span>

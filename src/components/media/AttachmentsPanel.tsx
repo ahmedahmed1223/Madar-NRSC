@@ -99,8 +99,8 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({ mediaIds, on
                 </select>
               )}
               {isVideo && onRequestMontage && !readOnly && !isVideoReady(m.videoStatus) && (
-                <button type="button" onClick={() => onRequestMontage(m)} title="طلب مونتاج لهذا الفيديو" className="p-1.5 rounded-lg text-violet-700 hover:bg-violet-50">
-                  <Scissors className="w-3.5 h-3.5" />
+                <button type="button" onClick={() => onRequestMontage(m)} title="طلب مونتاج لهذا الفيديو" aria-label="طلب مونتاج لهذا الفيديو" className="inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-9 sm:min-w-9 rounded-lg text-violet-700 hover:bg-violet-50">
+                  <Scissors aria-hidden="true" className="w-3.5 h-3.5" />
                 </button>
               )}
               {!readOnly && (

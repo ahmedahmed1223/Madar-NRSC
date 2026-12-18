@@ -334,7 +334,7 @@ export const AuditLogsView: React.FC = () => {
           </div>}
           <div className="relative w-full sm:flex-1 sm:min-w-64">
             <label htmlFor="audit-search-input" className="sr-only">بحث في سجل التدقيق</label>
-            <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               id="audit-search-input"
               type="search"
@@ -343,13 +343,13 @@ export const AuditLogsView: React.FC = () => {
               placeholder="ابحث بالاسم أو الإجراء أو التفاصيل..."
               autoComplete="off"
               spellCheck="false"
-              className="w-full min-h-11 pr-10 pl-11 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              className="w-full min-h-11 ps-10 pe-11 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute left-0.5 top-1/2 -translate-y-1/2 min-h-10 min-w-10 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 rounded-md"
+                className="absolute end-0.5 top-1/2 -translate-y-1/2 min-h-10 min-w-10 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 rounded-md"
                 title="مسح البحث"
                 aria-label="مسح البحث"
               >
@@ -469,7 +469,7 @@ export const AuditLogsView: React.FC = () => {
       {tab === 'AUDIT' ? (
       <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden'}>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="جدول سجل التدقيق (يمكن تمريره أفقياً)">
-          <table className="w-full text-right text-xs">
+          <table className="w-full text-start text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="py-3 px-4">التاريخ والوقت</th>
@@ -489,7 +489,7 @@ export const AuditLogsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleResetFilters}
-                        className="text-blue-600 hover:underline font-bold mr-2"
+                        className="text-blue-600 hover:underline font-bold ms-2"
                       >
                         إعادة تعيين الفلاتر
                       </button>
@@ -555,7 +555,7 @@ export const AuditLogsView: React.FC = () => {
       ) : (
       <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="جدول سجل النشاط (يمكن تمريره أفقياً)">
-          <table className="w-full text-right text-xs">
+          <table className="w-full text-start text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="py-3 px-4">التاريخ والوقت</th>
@@ -571,7 +571,7 @@ export const AuditLogsView: React.FC = () => {
                   <td colSpan={5} className="py-12 text-center text-slate-500">
                     لا يوجد نشاط يطابق معايير البحث أو التصفية الحالية.
                     {hasActiveFilters && (
-                      <button type="button" onClick={handleResetFilters} className="text-blue-600 hover:underline font-bold mr-2">
+                      <button type="button" onClick={handleResetFilters} className="text-blue-600 hover:underline font-bold ms-2">
                         إعادة تعيين الفلاتر
                       </button>
                     )}

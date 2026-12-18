@@ -274,7 +274,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
         ? 'bg-white p-3 rounded-xl border border-slate-200 grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-end gap-3'
         : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-center gap-3'}>
         <div className="relative min-w-0">
-          <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="guests-search-input"
             type="search"
@@ -285,8 +285,8 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             autoComplete="off"
             spellCheck="false"
             className={isClassic
-              ? 'w-full min-h-11 pr-10 pl-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500'
-              : 'w-full min-h-11 sm:min-h-10 pr-10 pl-3 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors'}
+              ? 'w-full min-h-11 ps-10 pe-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500'
+              : 'w-full min-h-11 sm:min-h-10 ps-10 pe-3 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors'}
           />
         </div>
 

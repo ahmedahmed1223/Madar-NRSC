@@ -877,7 +877,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               </div>}
 
               {!listView && Boolean(asset.durationSeconds) && (
-                <div className="absolute bottom-2 left-2 bg-slate-950/80 text-white text-2xs font-mono px-2 py-0.5 rounded-md flex items-center gap-1 backdrop-blur-xs">
+                <div className="absolute bottom-2 end-2 bg-slate-950/80 text-white text-2xs font-mono px-2 py-0.5 rounded-md flex items-center gap-1 backdrop-blur-xs">
                   <Clock className="w-3 h-3 text-slate-500" />
                   {Math.floor((asset.durationSeconds ?? 0) / 60)}:
                   {((asset.durationSeconds ?? 0) % 60).toString().padStart(2, '0')}
@@ -1519,7 +1519,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                             setPreviewAsset(null);
                             navigateTo.emit(u.kind === 'news' ? `/news/${encodeURIComponent(u.id)}` : `/episodes/${encodeURIComponent(u.id)}`);
                           }}
-                          className="text-right text-blue-700 hover:underline"
+                          className="text-start text-blue-700 hover:underline"
                         >
                           {u.kind === 'news' ? 'خبر' : 'فقرة'}: <strong>{u.title}</strong>
                           {u.episodeTitle ? ` (${u.episodeTitle})` : ''}

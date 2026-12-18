@@ -54,7 +54,7 @@ export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run 
     </button>}
     {mayAssign && assigning && <div className="flex basis-full flex-wrap items-end gap-2">
       {candidates.length ? <>
-        {assignment && <label>سبب النقل<input maxLength={300} className="block min-h-11 border rounded-lg" value={reason} onChange={e => setReason(e.target.value)} /></label>}
+        {assignment && <label>سبب النقل<input maxLength={300} className="block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3" aria-required="true" value={reason} onChange={e => setReason(e.target.value)} /></label>}
         <div className="min-w-0 flex-1 basis-60"><SearchableSelect label="المحرر المكلّف" aria-label="المحرر المكلّف" value={editorId} onChange={setEditorId}
           disabled={busy || pending} className="w-full rounded-lg border border-slate-300 bg-white px-2"
           options={[{ value: '', label: 'اختر المحرر', fixed: true }, ...candidates.map(user => ({ value: user.id, label: user.fullName }))]} /></div>

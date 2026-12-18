@@ -752,6 +752,20 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   </> : optionsOpen ? hideLauncherButton : undefined;
 
   const usingContext = enabled && !isTemporary && (!remote || !!includeInstructions);
+  const enableInstructionsConsent = () => {
+    if (remote && canInclude && !includeInstructions) setConsent({ key: contextKey, history: !!includeHistory, instructions: true });
+  };
+  const addableContext = !enabled || generation.sending ? [] : [
+    remote && historyAllowed && !following && !includeHistory && {
+      label: 'آخر الرسائل', add: () => setConsent({ key: contextKey, history: true, instructions: !!includeInstructions }),
+    },
+    activeRecord && !isTemporary && !freeMode && !projectOpen && capabilities.evidence && !attachActiveRecord && {
+      label: 'السجل المفتوح', add: () => { setAttachActiveRecord(true); enableInstructionsConsent(); },
+    },
+    !isTemporary && !freeMode && !projectOpen && capabilities.agents && capabilities.evidence && !useTools && {
+      label: 'أدوات مدار للقراءة فقط', add: () => { setUseTools(true); enableInstructionsConsent(); },
+    },
+  ].filter((item): item is { label: string; add: () => void } => !!item);
   const contextStrip = <>{canPin && pinned.trim() && <button type="button" className="block max-w-full truncate px-3 py-2 text-start text-xs underline" onClick={() => setOptionsOpen(true)}>تصحيح مثبّت للمحادثة • {pinned}</button>}<TurnContext free={freeMode} proactive={proactive} selectMode={projectOpen ? undefined : selectMode}
     starting={!threadId && !isTemporary} historyAvailable={historyAllowed} webAvailable={modelHasWeb}
     following={following} webEnabled={webSearch} localHistory={!remote && capabilities.history}
@@ -770,6 +784,9 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     personal={usingContext && useMemory} shared={usingContext && useSharedMemory} project={usingContext && useProjectMemory}
     temporary={isTemporary} history={!!includeHistory} include={usingContext}
     activeRecordAttached={!!effectiveActiveRecord} useTools={effectiveUseTools} transcriptCount={transcriptItems.length}
+    addable={addableContext}
+    onRemoveHistory={() => setConsent({ key: contextKey, history: false, instructions: !!includeInstructions })}
+    onRemoveActiveRecord={() => setAttachActiveRecord(false)} onRemoveTools={() => setUseTools(false)}
     agent={selectedAgent?.label} evidence={evidence} domain={domain} /></>;
   const startPanel = <EditorialStart free={freeMode} newsroom={canOpenNewsroom && !projectOpen} programmes={canOpenProgrammes && (!projectOpen || domain === 'programmes')}
     reviews={canReviewEditorial && !projectOpen} domain={domain} project={projectOpen}

@@ -19,6 +19,17 @@ export function AiWorkspaceAgentRunTimeline({ run, preview, previewCard }: Props
       <h4 className="font-bold">سجل المراحل والمحاولات</h4>
       <span className="text-xs text-slate-600">آخر تغيير {localTime(run.updatedAt)}</span>
     </div>
+    {run.agents.length > 1 && <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-hidden="true" data-testid="run-progress">
+      {run.agents.map((agent, index) => {
+        const done = index < run.index || run.phase === 'done';
+        const current = !done && index === run.index && run.phase !== 'cancelled' && run.phase !== 'plan';
+        return <span key={agent} title={getAiWorkspaceAgentProfile(agent)?.label}
+          className={'inline-grid size-7 place-items-center rounded-full border font-bold ' +
+            (done ? 'border-emerald-600 bg-emerald-600 text-white' : current ? 'border-blue-600 bg-blue-50 text-blue-800 ring-2 ring-blue-300' : 'border-slate-300 text-slate-600')}>
+          {done ? '✓' : index + 1}</span>;
+      })}
+      <span className="text-slate-700">{run.phase === 'done' ? 'اكتملت المراحل' : run.phase === 'cancelled' ? 'أُلغي التشغيل' : 'المرحلة ' + Math.min(run.index + 1, run.agents.length) + ' من ' + run.agents.length}</span>
+    </div>}
     {canChoose && <p>اختر المخرجات المعتمدة لمعاينتها بترتيب الخطة. يبقى الإدراج في المسودة خطوة منفصلة.</p>}
     <ol className="grid min-w-0 gap-2">
       {run.agents.map((agent, index) => {

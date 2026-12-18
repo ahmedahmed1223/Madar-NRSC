@@ -1,4 +1,4 @@
-import { AtSign, Bell, CalendarClock, CircleAlert, ClipboardList, Clock, Inbox, MessageCircle, Newspaper, Radio, Tv, type LucideIcon } from 'lucide-react';
+import { AtSign, Bell, CalendarClock, CircleAlert, ClipboardList, Clock, Inbox, Megaphone, MessageCircle, Newspaper, Radio, Tv, type LucideIcon } from 'lucide-react';
 import { categoryName, isNotificationCategory, type NotificationCategory } from '../../shared/notifications';
 
 const categoryIcons: Record<NotificationCategory, LucideIcon> = {
@@ -15,6 +15,7 @@ const categoryIcons: Record<NotificationCategory, LucideIcon> = {
   wire: Radio,
   booking: CalendarClock,
   diary: CalendarClock,
+  announcement: Megaphone,
   system: Bell,
 };
 

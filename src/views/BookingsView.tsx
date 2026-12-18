@@ -198,7 +198,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
           <ul className="grid sm:grid-cols-2 gap-2">
             {mine.map((b) => (
               <li key={b.id}>
-                <button type="button" onClick={() => setViewing(b)} className="w-full text-right p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs">
+                <button type="button" onClick={() => setViewing(b)} className="w-full text-start p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs">
                   <span className="font-bold text-slate-800">{resName(b.resourceId)}</span> — {b.title}
                   <span className="block text-2xs text-slate-500 mt-0.5">
                     {arabicDate(dayOf(b.start))} · من <bdi>{timeRange(b, timezone)[0]}</bdi> إلى {dayOf(b.end) !== dayOf(b.start) && arabicDate(dayOf(b.end))} <bdi>{timeRange(b, timezone)[1]}</bdi>
@@ -252,7 +252,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                   {slots.map(slot => (
                     <span key={slot.start} title={slot.clock + ' ' + slot.offset} className="py-1 text-center border-s border-slate-100 font-mono">
                       {slot.clock.endsWith(':00') ? slot.clock.slice(0, 2) : slot.clock}
-                      {repeated.has(slot.clock) && <small dir="ltr" className="block text-[9px]">{slot.offset.slice(3)}</small>}
+                      {repeated.has(slot.clock) && <small dir="ltr" className="block text-2xs">{slot.offset.slice(3)}</small>}
                     </span>
                   ))}
                 </div>
@@ -320,13 +320,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                             type="button"
                             onClick={() => setViewing(b)}
                             title={`${b.title} — من ${fmtTime(b.start)} إلى ${fmtTime(b.end)}${b.bookedByName ? ` — ${b.bookedByName}` : ''}`}
-                            className={`@container absolute top-1.5 bottom-1.5 rounded-lg border px-1 text-2xs font-bold text-right overflow-hidden whitespace-nowrap z-20 ${bookingStatusOf(b.status).tone} ${
+                            className={`@container absolute top-1.5 bottom-1.5 rounded-lg border px-1 text-2xs font-bold text-start overflow-hidden whitespace-nowrap z-20 ${bookingStatusOf(b.status).tone} ${
                               focusId === b.id ? 'ring-2 ring-blue-500' : ''
                             }`}
                             style={{ insetInlineStart: `${s}%`, width: `${Math.min(100 - s, Math.max(e - s, 1.5))}%` }}
                           >
                             <span className="block truncate">{b.title}</span>
-                            <span dir="ltr" className="block font-normal tabular-nums text-right">
+                            <span dir="ltr" className="block font-normal tabular-nums text-start">
                               <span className="@max-[2.25rem]:sr-only">{startTime}</span><span className="@max-[5rem]:sr-only">–{endTime}</span>
                             </span>
                           </button>

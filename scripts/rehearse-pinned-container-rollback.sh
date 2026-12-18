@@ -60,7 +60,7 @@ rehearse_pinned_upgrade() {
 
 release_has_notification_index() {
   case "$RELEASE_VERSION" in
-    8.3.0|8.4.0|8.5.0|8.5.1) return 0 ;;
+    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0) return 0 ;;
     *) return 1 ;;
   esac
 }

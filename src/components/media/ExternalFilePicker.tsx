@@ -138,14 +138,14 @@ export function ExternalFilePicker({ sources, onPicked }: { sources: ExternalSou
       <div className="flex flex-wrap items-center gap-2" role="search">
         <label className="relative flex-1">
           <span className="sr-only">ابحث في {SOURCE_NAMES[source]}</span>
-          <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+          <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void search(); } }}
             placeholder={`ابحث في ${SOURCE_NAMES[source]} باسم الملف…`}
-            className="w-full min-h-11 pr-9 pl-3 border border-slate-300 rounded-lg bg-white text-sm"
+            className="w-full min-h-11 ps-9 pe-3 border border-slate-300 rounded-lg bg-white text-sm"
           />
         </label>
         <button type="button" className="min-h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold disabled:opacity-50" disabled={loading} onClick={() => void search()}>بحث</button>
@@ -173,7 +173,7 @@ export function ExternalFilePicker({ sources, onPicked }: { sources: ExternalSou
         {!loading &&
           items?.map((f) =>
             f.isFolder ? (
-              <button key={f.ref} type="button" onClick={() => browse(f.ref, f.name)} className="w-full min-h-11 px-3 py-2 flex items-center gap-2 text-sm text-right hover:bg-slate-50">
+              <button key={f.ref} type="button" onClick={() => browse(f.ref, f.name)} className="w-full min-h-11 px-3 py-2 flex items-center gap-2 text-sm text-start hover:bg-slate-50">
                 <Folder className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
                 <span className="font-semibold text-slate-800 truncate" dir="auto">{f.name}</span>
               </button>
