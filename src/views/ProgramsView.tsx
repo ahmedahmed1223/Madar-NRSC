@@ -329,7 +329,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
         ? 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-end gap-2.5'
         : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5'}>
         <div className={isClassic ? 'relative w-full sm:w-56 xl:w-64' : 'relative w-full min-w-0 lg:flex-[1_1_14rem]'}>
-          <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="programs-search-input"
             type="search"
@@ -340,14 +340,14 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             autoComplete="off"
             spellCheck="false"
             className={isClassic
-              ? 'w-full pr-10 pl-8 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all'
-              : 'w-full min-h-11 sm:min-h-10 pr-10 pl-10 bg-slate-50/70 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:hidden'}
+              ? 'w-full ps-10 pe-8 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all'
+              : 'w-full min-h-11 sm:min-h-10 ps-10 pe-10 bg-slate-50/70 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:hidden'}
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute left-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-600"
+              className="absolute end-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-600"
               aria-label="مسح البحث"
             >
               <X className="w-3.5 h-3.5" />
@@ -446,7 +446,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
           if (isClassic) {
             return <li key={program.id} className="grid gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_minmax(0,1fr)]">
               <div className="min-w-0">
-                <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 text-right text-base font-bold text-blue-700 hover:underline break-words">{program.name}</button></h2>
+                <h2><button type="button" onClick={() => (onSelectProgram ?? onSelectProgramEpisodes)(program.id)} aria-label={`فتح ملف البرنامج: ${program.name}`} className="min-h-11 text-start text-base font-bold text-blue-700 hover:underline break-words">{program.name}</button></h2>
                 <p className="text-xs text-slate-700">{program.typeName}{program.studioName ? ` · ${program.studioName}` : ''}</p>
               </div>
               <div className="min-w-0">
@@ -517,13 +517,13 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
                   className="w-full h-full object-cover"
                 />}
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
-                <div className="absolute top-3 right-3 flex items-center gap-2">
+                <div className="absolute top-3 start-3 flex items-center gap-2">
                   {prog.status === 'ARCHIVED' && <Badge size="sm">مؤرشف</Badge>}
                   <Badge variant="primary" size="sm">
                     {prog.typeName}{prog.broadcastCadence ? ' · ' + PROGRAM_CADENCES[prog.broadcastCadence] : ''}{prog.isExclusive ? ' · حصري' : ''}
                   </Badge>
                 </div>
-                <div className="absolute bottom-3 right-3 left-3 text-white">
+                <div className="absolute bottom-3 start-3 end-3 text-white">
                   <h3 className="text-lg font-bold leading-tight">
                     {prog.name}
                   </h3>

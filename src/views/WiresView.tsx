@@ -461,7 +461,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       onClick={() => onOpenSettings('sources', f.sourceId)}
                       title={`${f.feedUrl}\n${f.message}`}
                       aria-label={`${text}. ${f.ok ? 'فتح إعدادات الخلاصة' : 'إصلاح الخلاصة في الإعدادات'}`}
-                      className={`${chipClass} min-h-11 sm:min-h-0 text-right hover:underline`}
+                      className={`${chipClass} min-h-11 sm:min-h-0 text-start hover:underline`}
                     >
                       {icon}
                       {text}
@@ -497,7 +497,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           ? 'bg-white p-3 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-2'
           : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center gap-2'}>
           <div className="relative min-w-0 flex-[1_1_16rem]">
-            <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={query}
@@ -508,8 +508,8 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
               placeholder="ابحث في عناوين ونصوص المواد..."
               aria-label="بحث في المصادر"
               className={isClassic
-                ? 'w-full min-h-11 sm:min-h-0 pr-9 pl-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500'
-                : 'w-full min-h-11 sm:min-h-9 pr-9 pl-3 py-1.5 border border-slate-200 bg-slate-50/70 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}
+                ? 'w-full min-h-11 sm:min-h-0 ps-9 pe-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500'
+                : 'w-full min-h-11 sm:min-h-9 ps-9 pe-3 py-1.5 border border-slate-200 bg-slate-50/70 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'}
             />
           </div>
           <select

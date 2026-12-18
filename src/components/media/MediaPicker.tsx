@@ -176,10 +176,10 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
 
   return (
     <Modal isOpen onClose={onClose} title={resultMode ? 'اختيار مادة التسليم' : 'إرفاق من مكتبة الوسائط'} subtitle={resultMode ? 'اختر مادة واحدة للتسليم' : 'اختر مادة أو أكثر، أو ارفع ملفات جديدة'} maxWidth="4xl">
-      <div className="space-y-3 text-right">
+      <div className="space-y-3 text-start">
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={query}
@@ -187,7 +187,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault(); }}
               placeholder="ابحث بالعنوان أو اسم الملف أو الوسم..."
               aria-label="بحث في مكتبة الوسائط"
-              className="w-full pr-9 pl-3 py-2 border border-slate-300 rounded-xl text-xs"
+              className="w-full ps-9 pe-3 py-2 border border-slate-300 rounded-xl text-xs"
             />
           </div>
           {resultMode !== 'video' && <select value={type} onChange={(e) => setType(e.target.value)} aria-label="نوع المادة" className="px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white">
@@ -272,7 +272,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
                 onClick={() => toggle(m.id)}
                 aria-pressed={on}
                 disabled={!!(forBroadcast && rightsIssue && !on)}
-                className={`relative text-right rounded-xl border overflow-hidden transition-all ${on ? 'border-blue-500 ring-2 ring-blue-400/50' : 'border-slate-200 hover:border-slate-300'}`}
+                className={`relative text-start rounded-xl border overflow-hidden transition-all ${on ? 'border-blue-500 ring-2 ring-blue-400/50' : 'border-slate-200 hover:border-slate-300'}`}
               >
                 <div className="theme-fixed h-24 bg-slate-900 flex items-center justify-center overflow-hidden">
                   {m.mediaType === 'IMAGE' && (m.url || m.fileUrl) ? (
@@ -289,7 +289,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
                   {rightsIssue && <span className="block text-2xs font-bold text-amber-800">{rightsIssue}</span>}
                 </div>
                 {on && (
-                  <span className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                  <span className="absolute top-1.5 end-1.5 w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center">
                     <Check className="w-4 h-4" />
                   </span>
                 )}

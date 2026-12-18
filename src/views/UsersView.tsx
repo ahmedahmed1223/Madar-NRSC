@@ -366,7 +366,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const withoutTwoFactor = users.filter((u) => !u.twoFactorEnabled).length;
 
   return (
-    <div className="space-y-3 sm:space-y-4 text-right font-sans max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-3 sm:space-y-4 text-start font-sans max-w-7xl mx-auto" dir="rtl">
       {awaitingAccount && <p role="status" className="text-sm font-semibold">بانتظار تأكيد الخادم لتغيير حساب {awaitingAccount}…</p>}
       {/* Toast Notification */}
       {toastMessage && (
@@ -626,14 +626,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                 <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
                     <div className="relative col-span-2 sm:flex-1 sm:min-w-[12rem]">
-                      <Search className="w-4 h-4 text-slate-500 absolute right-3 top-2.5" />
+                      <Search className="w-4 h-4 text-slate-500 absolute start-3 top-2.5" />
                       <input
                         type="search"
                         aria-label="بحث في الحسابات"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="ابحث بالاسم، البريد، الرقم الوظيفي، أو المسمى..."
-                        className="w-full min-h-11 sm:min-h-9 text-xs pr-9 pl-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                        className="w-full min-h-11 sm:min-h-9 text-xs ps-9 pe-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
                       />
                     </div>
                     {selects}
@@ -847,7 +847,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             /* TABLE VIEW */
             <div className={isClassic ? 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden' : 'bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden'}>
               <div className="overflow-x-auto">
-                <table className="w-full text-right border-collapse">
+                <table className="w-full text-start border-collapse">
                   <thead>
                     <tr className={isClassic ? 'bg-slate-50 text-2xs font-bold text-slate-500 border-b border-slate-200' : 'bg-slate-50/80 text-2xs font-extrabold text-slate-600 border-b border-slate-200/90'}>
                       <SortTh className="p-3.5" label="المستخدم والبيانات" sortKey="name" sort={sort} onSort={toggleSort} />
