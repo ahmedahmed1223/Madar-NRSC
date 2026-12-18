@@ -91,7 +91,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                         : 'text-rose-700 bg-rose-50 border border-rose-200'
                     }`}
                   >
-                    {title.length}/75 حرف{' '}
+                    <bdi dir="ltr">{title.length}/75</bdi> حرف{' '}
                     {title.length >= 30 && title.length <= 75 ? '(طول مثالي للبث)' : title.length > 75 ? '(طويل نسبياً)' : ''}
                   </span>
                   {title && (
