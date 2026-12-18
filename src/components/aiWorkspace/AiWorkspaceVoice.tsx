@@ -80,6 +80,7 @@ type CloudVoiceStatus = {
 	provider: string | null;
 	maxBytes: number;
 	consentRequired: boolean;
+	reason?: string;
 };
 
 export interface AiWorkspaceVoiceProps {
@@ -107,14 +108,21 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	const [speaking, setSpeaking] = useState(false);
 	const [transcript, setTranscript] = useState("");
 	const [status, setStatus] = useState("");
+	const [statusTone, setStatusTone] = useState<"info" | "error">("info");
 	const [cloudStatus, setCloudStatus] = useState<CloudVoiceStatus | null>(null);
+	const [cloudCheck, setCloudCheck] = useState<
+		"idle" | "loading" | "ready" | "unsupported" | "error"
+	>("idle");
 	const [cloudConsent, setCloudConsent] = useState(false);
 	const [cloudRecording, setCloudRecording] = useState(false);
 	const [secondsLeft, setSecondsLeft] = useState(60);
 	useEffect(() => {
 		if (!cloudRecording) return;
 		const end = Date.now() + 60_000;
-		const tick = window.setInterval(() => setSecondsLeft(Math.max(0, Math.ceil((end - Date.now()) / 1000))), 1000);
+		const tick = window.setInterval(
+			() => setSecondsLeft(Math.max(0, Math.ceil((end - Date.now()) / 1000))),
+			1000,
+		);
 		return () => window.clearInterval(tick);
 	}, [cloudRecording]);
 	const [transcribing, setTranscribing] = useState(false);
@@ -123,7 +131,12 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	const streamRef = useRef<MediaStream | null>(null);
 	const chunksRef = useRef<Blob[]>([]);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const transcribeAbortRef = useRef<AbortController | null>(null);
 	const language = localeTag(locale);
+	const showStatus = (message: string, tone: "info" | "error" = "info") => {
+		setStatusTone(tone);
+		setStatus(message);
+	};
 
 	useEffect(() => {
 		if (!enabled || typeof window === "undefined") return;
@@ -141,41 +154,62 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 		const statusAbort = new AbortController();
 		// Probe the installed language pack only when local dictation is requested.
 		setRecognitionAvailable(typeof recognitionApi?.available === "function");
-		if (
-			allowCloudDictation &&
-			typeof MediaRecorder !== "undefined" &&
-			Boolean(navigator.mediaDevices?.getUserMedia)
-		) {
-			void apiFetch<{ success: boolean; data: CloudVoiceStatus }>(
-				"/api/v1/ai/voice/status",
-				{ signal: statusAbort.signal },
-			)
-				.then(({ data }) => {
-					if (!disposed) setCloudStatus(data);
-				})
-				.catch(() => {
-					if (!disposed) setCloudStatus(null);
-				});
+		if (allowCloudDictation) {
+			if (
+				!window.isSecureContext ||
+				typeof MediaRecorder === "undefined" ||
+				!navigator.mediaDevices?.getUserMedia
+			) {
+				setCloudStatus(null);
+				setCloudCheck("unsupported");
+			} else {
+				setCloudCheck("loading");
+				void apiFetch<{ success: boolean; data: CloudVoiceStatus }>(
+					"/api/v1/ai/voice/status",
+					{ signal: statusAbort.signal },
+				)
+					.then(({ data }) => {
+						if (!disposed) {
+							setCloudStatus(data);
+							setCloudCheck("ready");
+						}
+					})
+					.catch(() => {
+						if (!disposed) {
+							setCloudStatus(null);
+							setCloudCheck("error");
+						}
+					});
+			}
 		} else {
 			setCloudStatus(null);
+			setCloudCheck("idle");
 		}
 		return () => {
 			disposed = true;
 			statusAbort.abort();
+			transcribeAbortRef.current?.abort();
+			transcribeAbortRef.current = null;
 			synthesis?.removeEventListener?.("voiceschanged", refreshVoice);
 			synthesis?.cancel();
 			recognitionRef.current?.abort?.();
 			recognitionRef.current = null;
 			if (timerRef.current) clearTimeout(timerRef.current);
 			timerRef.current = null;
-			if (recorderRef.current && recorderRef.current.state !== "inactive") {
-				try {
-					recorderRef.current.stop();
-				} catch {
-					/* ignore cleanup stop error */
+			if (recorderRef.current) {
+				recorderRef.current.ondataavailable = null;
+				recorderRef.current.onstop = null;
+				recorderRef.current.onerror = null;
+				if (recorderRef.current.state !== "inactive") {
+					try {
+						recorderRef.current.stop();
+					} catch {
+						/* ignore cleanup stop error */
+					}
 				}
 			}
 			recorderRef.current = null;
+			chunksRef.current = [];
 			streamRef.current?.getTracks().forEach((track) => track.stop());
 			streamRef.current = null;
 		};
@@ -190,15 +224,41 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	);
 	const canListen = recognitionAvailable === true;
 	const canCloudDictation = allowCloudDictation && cloudStatus?.available === true;
-	if (!canSpeak && !canListen && !canCloudDictation && recognitionAvailable === null && !voice) {
+	const unavailableReason =
+		typeof window !== "undefined" && !window.isSecureContext
+			? "يتطلب الإملاء الصوتي فتح مدار عبر HTTPS."
+			: cloudStatus?.reason
+				? cloudStatus.reason
+				: cloudCheck === "error"
+					? "تعذّر التحقق من خدمة الإملاء السحابي على الخادم."
+					: cloudCheck === "unsupported"
+						? "متصفحك لا يدعم تسجيل الصوت للإملاء السحابي، ولا تتوفر حزمة لغة محلية."
+						: "يتطلب الصوت حزمة لغة محلية يدعمها متصفحك.";
+	if (
+		!canSpeak &&
+		!canListen &&
+		!canCloudDictation &&
+		(recognitionAvailable === null || cloudCheck === "loading") &&
+		!voice
+	) {
 		return (
-			<span className="sr-only" role="status">
-				جارٍ التحقق من إمكانات الصوت.
+			<span className="text-xs text-slate-600" role="status">
+				جارٍ التحقق من إمكانات الصوت…
 			</span>
 		);
 	}
-	if (!canSpeak && !canListen && !canCloudDictation && recognitionAvailable === false)
-		return <p role="status">يتطلب الصوت حزمة لغة محلية يدعمها متصفحك.</p>;
+	if (
+		!canSpeak &&
+		!canListen &&
+		!canCloudDictation &&
+		recognitionAvailable === false &&
+		cloudCheck !== "loading"
+	)
+		return (
+			<p className="m-0 text-xs text-slate-600" role="status">
+				{unavailableReason}
+			</p>
+		);
 
 	const speak = () => {
 		if (!voice || !text.trim() || typeof window === "undefined") return;
@@ -210,15 +270,15 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 		utterance.lang = voice.lang;
 		utterance.onstart = () => {
 			setSpeaking(true);
-			setStatus("جارٍ قراءة النص بصوت محلي.");
+			showStatus("جارٍ قراءة النص بصوت محلي.");
 		};
 		utterance.onend = () => {
 			setSpeaking(false);
-			setStatus("انتهت القراءة.");
+			showStatus("انتهت القراءة.");
 		};
 		utterance.onerror = () => {
 			setSpeaking(false);
-			setStatus("تعذّرت القراءة بالصوت المحلي.");
+			showStatus("تعذّرت القراءة بالصوت المحلي.", "error");
 		};
 		synthesis.speak(utterance);
 	};
@@ -226,19 +286,20 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	const stopSpeech = () => {
 		window.speechSynthesis?.cancel();
 		setSpeaking(false);
-		setStatus("أُوقفت القراءة.");
+		showStatus("أُوقفت القراءة.");
 	};
 
 	const startRecognition = async () => {
 		if (listening || typeof window === "undefined") return;
-		setStatus("جارٍ التحقق من حزمة اللغة المحلية.");
+		showStatus("جارٍ التحقق من حزمة اللغة المحلية.");
 		const speechWindow = window as SpeechWindow;
 		const api =
 			speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
 		if (!(await hasInstalledLocalRecognition(api, language)) || !api) {
 			setRecognitionAvailable(false);
-			setStatus(
+			showStatus(
 				"الإملاء المحلي غير متاح لهذه اللغة على هذا الجهاز؛ لم يبدأ استخدام الميكروفون.",
+				"error",
 			);
 			return;
 		}
@@ -247,7 +308,10 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			recognition.lang = language;
 			recognition.processLocally = true;
 			if (recognition.processLocally !== true) {
-				setStatus("تعذّر ضمان المعالجة على الجهاز؛ لم يبدأ استخدام الميكروفون.");
+				showStatus(
+					"تعذّر ضمان المعالجة على الجهاز؛ لم يبدأ استخدام الميكروفون.",
+					"error",
+				);
 				return;
 			}
 			// A field dispatch must never append both an interim hypothesis and its final text.
@@ -278,28 +342,32 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 					"audio-capture": "تعذّر الوصول إلى الميكروفون.",
 					"language-not-supported": "حزمة الإملاء المحلي لهذه اللغة غير متاحة.",
 				};
-				setStatus(messages[event.error ?? ""] ?? "تعذّر بدء الإملاء المحلي.");
+				showStatus(
+					messages[event.error ?? ""] ?? "تعذّر بدء الإملاء المحلي.",
+					"error",
+				);
 			};
 			recognition.onend = () => {
 				setListening(false);
+				setStatusTone("info");
 				setStatus((current) => current || "انتهى الاستماع.");
 				recognitionRef.current = null;
 			};
 			recognitionRef.current = recognition;
-			setStatus("بانتظار إذن الميكروفون لبدء الإملاء المحلي.");
+			showStatus("بانتظار إذن الميكروفون لبدء الإملاء المحلي.");
 			setListening(true);
 			recognition.start();
-			setStatus("يستمع على الجهاز. يمكنك إيقافه في أي وقت.");
+			showStatus("يستمع على الجهاز. يمكنك إيقافه في أي وقت.");
 		} catch {
 			setListening(false);
-			setStatus("تعذّر بدء الإملاء المحلي. تحقق من إذن الميكروفون.");
+			showStatus("تعذّر بدء الإملاء المحلي. تحقق من إذن الميكروفون.", "error");
 		}
 	};
 
 	const stopRecognition = () => {
 		recognitionRef.current?.stop();
 		setListening(false);
-		setStatus("جارٍ إيقاف الاستماع.");
+		showStatus("جارٍ إيقاف الاستماع.");
 	};
 
 	const stopCloudDictation = () => {
@@ -322,14 +390,21 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			return;
 		}
 		if (cloudStatus.consentRequired && !cloudConsent) {
-			setStatus("أكّد موافقتك على إرسال التسجيل الصوتي أولًا.");
+			showStatus("أكّد موافقتك على إرسال التسجيل الصوتي أولًا.", "error");
 			return;
 		}
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 			streamRef.current = stream;
 			const preferredMime =
-				["audio/webm", "audio/ogg", "audio/mp4"].find((mime) =>
+				[
+					"audio/webm;codecs=opus",
+					"audio/webm",
+					"audio/ogg;codecs=opus",
+					"audio/ogg",
+					"audio/mp4;codecs=mp4a.40.2",
+					"audio/mp4",
+				].find((mime) =>
 					typeof MediaRecorder.isTypeSupported === "function"
 						? MediaRecorder.isTypeSupported(mime)
 						: false,
@@ -341,81 +416,123 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			recorder.ondataavailable = (event) => {
 				if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
 			};
+			recorder.onerror = () => {
+				if (timerRef.current) clearTimeout(timerRef.current);
+				timerRef.current = null;
+				stream.getTracks().forEach((track) => track.stop());
+				streamRef.current = null;
+				recorderRef.current = null;
+				chunksRef.current = [];
+				setCloudRecording(false);
+				showStatus(
+					"توقف التسجيل الصوتي بسبب خطأ في المتصفح. أعد المحاولة.",
+					"error",
+				);
+			};
 			recorder.onstop = () => {
 				stream.getTracks().forEach((track) => track.stop());
 				streamRef.current = null;
 				recorderRef.current = null;
 				setCloudRecording(false);
-				const finalMime = (
+				const rawMime =
 					preferredMime ||
 					recorder.mimeType ||
-					"audio/webm"
-				)
-					.split(";")[0]!
-					.trim()
-					.toLowerCase();
+					chunksRef.current.find((chunk) => chunk.type)?.type ||
+					"audio/webm";
+				const baseMime = rawMime.split(";")[0]!.trim().toLowerCase();
+				const finalMime =
+					baseMime === "video/webm"
+						? "audio/webm"
+						: baseMime === "video/mp4"
+							? "audio/mp4"
+							: baseMime === "video/ogg"
+								? "audio/ogg"
+								: baseMime;
 				const audioBlob = new Blob(chunksRef.current, { type: finalMime });
 				chunksRef.current = [];
 				if (!audioBlob.size) {
-					setStatus("لم يُلتقط صوت كافٍ للتفريغ.");
+					showStatus("لم يُلتقط صوت كافٍ للتفريغ.", "error");
 					return;
 				}
 				if (audioBlob.size > cloudStatus.maxBytes) {
-					setStatus("يتجاوز التسجيل الصوتي الحد الأقصى المسموح (5 ميجابايت).");
+					showStatus(
+						"يتجاوز التسجيل الصوتي الحد الأقصى المسموح (5 ميجابايت).",
+						"error",
+					);
 					return;
 				}
+				transcribeAbortRef.current?.abort();
+				const abort = new AbortController();
+				transcribeAbortRef.current = abort;
 				setTranscribing(true);
-				setStatus("جارٍ تفريغ التسجيل الصوتي للمراجعة…");
-				void fetch("/api/v1/ai/voice/transcribe", {
+				showStatus("جارٍ تفريغ التسجيل الصوتي للمراجعة…");
+				void apiFetch<{
+					success?: boolean;
+					data?: { text?: string };
+				}>("/api/v1/ai/voice/transcribe", {
 					method: "POST",
-					credentials: "same-origin",
 					headers: {
-						"X-NRCS-Client": "web",
 						"Content-Type": finalMime,
 						"X-Voice-Mime": finalMime,
 						"X-Voice-Language": locale,
 						"X-Voice-Consent": String(cloudConsent),
-						"X-Voice-Request-Key": `${Date.now()}.${crypto.randomUUID()}`,
 					},
 					body: audioBlob,
+					signal: abort.signal,
 				})
-					.then(async (response) => {
-						const payload = (await response.json()) as {
-							success?: boolean;
-							error?: string;
-							data?: { text?: string };
-						};
-						if (!response.ok || !payload.data?.text) {
-							throw new Error(payload.error || "تعذّر تفريغ التسجيل الصوتي.");
+					.then((payload) => {
+						const spoken = payload.data?.text?.trim();
+						if (!spoken) {
+							throw new Error("تعذّر تفريغ التسجيل الصوتي.");
 						}
-						const spoken = payload.data.text.trim();
-						if (spoken) {
-							setTranscript((current) =>
-								`${current}${current && !current.endsWith(" ") ? " " : ""}${spoken}`.trim(),
-							);
-							setStatus("تم التفريغ. راجع النص قبل إدراجه.");
-						}
+						setTranscript((current) =>
+							`${current}${current && !current.endsWith(" ") ? " " : ""}${spoken}`.trim(),
+						);
+						showStatus("تم التفريغ. راجع النص قبل إدراجه.");
 					})
 					.catch((failure: unknown) => {
-						setStatus(
+						if (
+							abort.signal.aborted ||
+							(failure instanceof DOMException && failure.name === "AbortError")
+						) {
+							return;
+						}
+						showStatus(
 							failure instanceof Error
 								? failure.message
 								: "تعذّر تفريغ التسجيل الصوتي.",
+							"error",
 						);
 					})
 					.finally(() => {
+						if (transcribeAbortRef.current === abort) {
+							transcribeAbortRef.current = null;
+						}
 						setTranscribing(false);
 					});
 			};
 			recorderRef.current = recorder;
 			setSecondsLeft(60);
 			setCloudRecording(true);
-			setStatus("جارٍ التسجيل الصوتي. اضغط إيقاف التسجيل عند الانتهاء.");
+			showStatus("جارٍ التسجيل الصوتي. اضغط إيقاف التسجيل عند الانتهاء.");
 			recorder.start();
 			timerRef.current = setTimeout(() => stopCloudDictation(), 60_000);
-		} catch {
+		} catch (failure: unknown) {
+			streamRef.current?.getTracks().forEach((track) => track.stop());
+			streamRef.current = null;
+			recorderRef.current = null;
+			chunksRef.current = [];
 			setCloudRecording(false);
-			setStatus("تعذّر بدء تسجيل الميكروفون.");
+			const errName = (failure as { name?: string } | null)?.name;
+			const msg =
+				errName === "NotAllowedError" || errName === "PermissionDeniedError"
+					? "لم يُسمح باستخدام الميكروفون. اسمح به من إعدادات الموقع ثم أعد المحاولة."
+					: errName === "NotFoundError" || errName === "DevicesNotFoundError"
+						? "لم يُعثر على ميكروفون متصل بهذا الجهاز."
+						: errName === "NotReadableError"
+							? "الميكروفون مستخدم حاليًا في تطبيق آخر."
+							: "تعذّر بدء تسجيل الميكروفون.";
+			showStatus(msg, "error");
 		}
 	};
 
@@ -546,14 +663,20 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 					</div>
 				</div>
 			)}
-			{!canListen && !canCloudDictation && recognitionAvailable === false && (
+			{!canListen && !canCloudDictation && recognitionAvailable === false && cloudCheck !== "loading" && (
 				<span className="text-xs text-slate-600">
-					الإملاء المحلي غير متاح لهذه اللغة على الجهاز.
+					{unavailableReason}
 				</span>
 			)}
-			<span className="sr-only" role="status" aria-live="polite">
-				{status}
-			</span>
+			{status && (
+				<p
+					role={statusTone === "error" ? "alert" : "status"}
+					aria-live={statusTone === "error" ? "assertive" : "polite"}
+					className={`basis-full m-0 text-xs ${statusTone === "error" ? "font-medium text-rose-700" : "text-slate-600"}`}
+				>
+					{status}
+				</p>
+			)}
 		</div>
 	);
 };

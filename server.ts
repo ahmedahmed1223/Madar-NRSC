@@ -21,6 +21,7 @@ import { deliverPending, initializeNotificationDelivery } from './src/server/del
 import { cleanupBackupStaging, createFullBackup } from './src/server/backupDelivery';
 import { deploymentWarnings, scanDemoPasswords } from './src/server/deploymentChecks';
 import { cleanupRehearsals, databaseOperationLock, DatabaseOperationBusy } from './src/server/databaseRecovery';
+import { cleanupTemporaryFiles } from './src/server/tempCleanup';
 import { reconcileBackupIncidents } from './src/server/backupIncidents';
 import { backupStatus } from './src/server/databaseDiagnostics';
 import { startBackupSchedule } from './src/server/backupSchedule';
@@ -44,6 +45,8 @@ async function main() {
   const db = openConfiguredDatabase(config.dataDir, config.database);
   await cleanupRehearsals(path.join(config.dataDir, 'rehearsals'));
   await cleanupBackupStaging(db, config).catch(() => logger.warn('local backup staging cleanup failed'));
+  const cleanedTemp = cleanupTemporaryFiles(config.dataDir, { uploadPartsMaxAgeMs: 0 });
+  if (cleanedTemp.total > 0) logger.info('startup temp files cleanup', { ...cleanedTemp });
   await seedDatabase(db, config);
   logger.info('database ready', { engine: db.engine, rev: db.currentRev() });
   if (process.env.K_SERVICE) {
