@@ -116,7 +116,12 @@ export interface NewsSource {
   /** RSS/Atom feed polled by the server into the wire desk. */
   feedUrl?: string;
   feedEnabled?: boolean;
-  monitorTransport?: 'feed' | 'web' | 'telegram' | 'x' | 'whatsapp';
+  monitorTransport?: 'feed' | 'web' | 'telegram' | 'x' | 'whatsapp' | 'reliefweb';
+  /** Approved public application identifier for the ReliefWeb API (not an access token). */
+  reliefWebAppName?: string;
+  webWatchMode?: 'page' | 'links';
+  /** Non-numeric page edits accumulate until this number of changed blocks. */
+  webWatchMinBlocks?: number;
   channelOwner?: 'organization' | 'public';
   monitorRule?: { recipient: 'user' | 'department'; id: string; keywords?: string[]; urgentOnly?: boolean } | null;
 }

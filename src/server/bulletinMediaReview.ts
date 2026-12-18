@@ -1,6 +1,7 @@
 import { bulletinClipSource, bulletinClipUploadId, INITIAL_MEDIA_PREVIEW_MS, mayReviewBulletinMedia, type BulletinMediaReview } from '../shared/bulletinMediaReview';
 import { storyTypeOf, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import type { CollectionName, EntityRow } from '../shared/collections';
+import { MAX_BULLETIN_DURATION_SECONDS } from '../shared/bulletinImport';
 import { newId } from '../shared/ids';
 import { mediaRightsIssue, plannedMediaAirAt } from '../shared/mediaEditorial';
 import type { AuthContext } from './auth';
@@ -42,11 +43,18 @@ export function stampBulletinMediaReview(db: NewsroomDatabase, before: BulletinS
   return { ...after, mediaReview };
 }
 
-function approvalProblem(db: NewsroomDatabase, bulletin: Bulletin, story: BulletinStory, review: BulletinMediaReview, now: Date) {
+function reviewedCandidate(db: NewsroomDatabase, story: BulletinStory, review: BulletinMediaReview) {
   const candidate = storyTypeOf(story.type).clip ? mediaCandidate(db, story.clipMediaId) : null;
-  if (!candidate || story.clipMediaId !== review.mediaId || candidate.uploadId !== review.uploadId || !(Number(story.clipSeconds) > 0)) {
-    return 'المادة تغيّرت أو لم تكتمل؛ حدّد الفيديو ومدته قبل الاعتماد';
-  }
+  return candidate && story.clipMediaId === review.mediaId && candidate.uploadId === review.uploadId ? candidate : null;
+}
+
+function positiveDuration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+function approvalProblem(db: NewsroomDatabase, bulletin: Bulletin, story: BulletinStory, candidate: ReturnType<typeof reviewedCandidate>, now: Date) {
+  if (!candidate) return 'تغيّر ملف الفيديو أو لم يكتمل رفعه؛ اختر المادة واحفظ القصة ثم أعد المعاينة.';
+  if (!positiveDuration(story.clipSeconds)) return 'مدة اللقطة غير محفوظة؛ اكشف المدة أو أدخلها يدويًا واحفظ القصة قبل الاعتماد.';
   const planned = plannedMediaAirAt(bulletin.date, bulletin.startTime, db.getRow('settings', 'singleton')?.d.defaultTimezone);
   const air = db.getRow('onAir', bulletin.id)?.d;
   const session = air?.status === 'LIVE' ? { showId: bulletin.id, startedAt: air.startedAt } : undefined;
@@ -54,7 +62,7 @@ function approvalProblem(db: NewsroomDatabase, bulletin: Bulletin, story: Bullet
 }
 
 function writeReview(db: NewsroomDatabase, row: EntityRow, story: BulletinStory, mediaReview: BulletinMediaReview, by: string | null) {
-  db.recordHistory('bulletinStories', row.id, row.v, story, by, by ? db.getRow('users', by)?.d.fullName ?? null : null);
+  db.recordHistory('bulletinStories', row.id, row.v, row.d, by, by ? db.getRow('users', by)?.d.fullName ?? null : null);
   db.writeRow('bulletinStories', row.id, { ...story, mediaReview }, row.p, by);
   return mediaReview;
 }
@@ -68,7 +76,7 @@ export function approveDueBulletinMedia(db: NewsroomDatabase, now = new Date()):
       const story = row.d as BulletinStory;
       const review = story.mediaReview!;
       const bulletin = db.getRow('bulletins', story.bulletinId)?.d as Bulletin | undefined;
-      const ready = bulletin && !bulletin.deletedAt && !approvalProblem(db, bulletin, story, review, now);
+      const ready = bulletin && !bulletin.deletedAt && !approvalProblem(db, bulletin, story, reviewedCandidate(db, story, review), now);
       writeReview(db, row, story, ready
         ? { ...review, state: 'APPROVED', decision: 'AUTOMATIC', decidedAt: at }
         : { ...review, state: 'REPLACEMENT', deadlineAt: undefined }, null);
@@ -118,13 +126,21 @@ export function decideBulletinMediaReview(db: NewsroomDatabase, auth: AuthContex
     if ((review.state !== 'PREVIEW' && review.state !== 'REPLACEMENT') || (review.state === 'PREVIEW' && Date.parse(review.deadlineAt || '') <= now.getTime())) {
       throw new BulletinMediaReviewError(409, 'انتهت هذه المعاينة؛ راجع حالة المادة الحالية');
     }
+    let decidedStory = story;
     if (action === 'APPROVE') {
       const clip = lookup('media', review.mediaId);
       if (!clip || !canRead(auth, 'media', clip, lookup)) throw new BulletinMediaReviewError(403, 'لا تملك صلاحية معاينة هذه المادة');
-      const problem = approvalProblem(db, bulletin, story, review, now);
+      const candidate = reviewedCandidate(db, story, review);
+      // Recover a missing saved duration only during an explicit authorized approval.
+      // Never use client-supplied timing here or let metadata change the automatic review gate.
+      const measured = candidate?.media.durationSeconds;
+      if (!positiveDuration(story.clipSeconds) && positiveDuration(measured) && measured <= MAX_BULLETIN_DURATION_SECONDS) {
+        decidedStory = { ...story, clipSeconds: Math.max(1, Math.round(measured)) };
+      }
+      const problem = approvalProblem(db, bulletin, decidedStory, candidate, now);
       if (problem) throw new BulletinMediaReviewError(409, problem);
     }
-    const decided = writeReview(db, row, story, { ...review, state, decidedAt: now.toISOString(), decidedById: auth.user.id, decision: 'MANUAL' }, auth.user.id);
+    const decided = writeReview(db, row, decidedStory, { ...review, state, decidedAt: now.toISOString(), decidedById: auth.user.id, decision: 'MANUAL' }, auth.user.id);
     if (state === 'REJECTED' && story.writerId && story.writerId !== auth.user.id) {
       const writer = lookup('users', story.writerId);
       if (writer && !writer.deletedAt && writer.isActive !== false && canRead(buildAuthContext(db, writer, ''), 'bulletinStories', story, lookup)) {

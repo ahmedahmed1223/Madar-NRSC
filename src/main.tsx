@@ -5,11 +5,14 @@ import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import { DialogHost } from './components/common/DialogHost.tsx';
 import './index.css';
 import { installArabicValidation } from './services/formValidation';
+import { installNativeGregorianDateFields } from './services/nativeDateFields';
 import { takeOrphanedLocks } from './services/heldLocks';
 import { apiService } from './services/api';
 import { registerAppServiceWorker } from './services/serviceWorker';
 
 const ExternalIntakeView = lazy(() => import('./views/ExternalIntakeView').then(module => ({ default: module.ExternalIntakeView })));
+installNativeGregorianDateFields(document.body);
+
 const externalIntake = window.location.pathname.replace(/\/$/, '') === '/intake';
 
 if (!externalIntake) {

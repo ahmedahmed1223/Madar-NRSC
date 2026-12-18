@@ -30,6 +30,9 @@ import { programmeStudioDraftsRouter } from './programmeStudioDrafts';
 import { coverageResearchRouter } from './coverageResearch';
 import { editorialIdeaBankRouter } from './editorialIdeaBank';
 import { wireEditorialIdeaRouter } from './wireEditorialIdea';
+import { xSourceAdminRouter } from './xSourceAdminRouter';
+import { telegramSourceAdminRouter } from './telegramSourceAdminRouter';
+import { wireArticleRouter } from './wireArticle';
 import { readEpisodeTimingReview } from './episodeTimingReview';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
@@ -791,6 +794,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use(aiQualityAnalyticsRouter(db, config, aiLimiter));
   app.use('/api/v1/stories', coverageClaimComparisonRouter(db));
   app.use('/api/v1/wires', wireEditorialIdeaRouter(db, sync));
+  app.use('/api/v1/wires', wireArticleRouter(db));
+  app.use(xSourceAdminRouter(db, (actor, ip) => audit(actor, 'SOURCE_X_SETTINGS_UPDATED', 'settings', SINGLETON_ID, 'INFO', 'تعديل إعداد ربط X للمصادر', ip)));
+  app.use(telegramSourceAdminRouter(db, (actor, ip) => audit(actor, 'SOURCE_TELEGRAM_SETTINGS_UPDATED', 'settings', SINGLETON_ID, 'INFO', 'تعديل إعداد بوت مصادر تيليجرام', ip)));
   app.use('/api/v1/editorial-ideas', editorialIdeaBankRouter(db, sync));
   app.use('/api/v1/stories', coverageFollowUpRouter(db, sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
@@ -1255,8 +1261,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       if (!url) throw new HttpError(400, 'رابط الخلاصة مطلوب');
       try {
         const mode = req.body?.mode ?? 'feed';
-        if (!['feed', 'web', 'x', 'telegram'].includes(mode)) throw new Error('هذا المصدر للرصد اليدوي فقط');
-        const feed = await readMonitoredSource(url, mode, config.wires.allowPrivateHosts);
+        if (!['feed', 'web', 'x', 'telegram', 'reliefweb'].includes(mode)) throw new Error('هذا المصدر للرصد اليدوي فقط');
+        const webWatchMode = req.body?.webWatchMode;
+        if (webWatchMode !== undefined && webWatchMode !== 'links' && webWatchMode !== 'page') throw new Error('نمط متابعة الويب غير صالح');
+        const reliefWebAppName = typeof req.body?.reliefWebAppName === 'string' ? req.body.reliefWebAppName.trim() : undefined;
+        const feed = await readMonitoredSource(url, mode, config.wires.allowPrivateHosts, db, webWatchMode, reliefWebAppName);
         const sample = feed.items.slice(0, 3);
         res.json({ success: true, data: { title: feed.title, itemCount: feed.items.length,
           sample: sample.map(item => item.title),

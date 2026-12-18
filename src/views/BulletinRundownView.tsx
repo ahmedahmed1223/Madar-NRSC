@@ -1,3 +1,4 @@
+import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { StoryClipLink } from '../components/bulletins/StoryClipLink';
 import { RowHighlightToggle, useRowHighlight } from '../components/common/RowHighlightToggle';
@@ -214,6 +215,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
     if (addMenu) storyTypeMenu.current?.querySelector('button')?.focus();
   }, [addMenu]);
   const [source, setSource] = useState<'NEWS' | 'WIRES' | 'COPY' | null>(null);
+  const [storyWire, setStoryWire] = useState<ReturnType<typeof apiService.getWires>[number] | null>(null);
   /** Sending copies of this bulletin's stories to another bulletin. */
   const [sendTo, setSendTo] = useState<{ target: string; ids: string[] } | null>(null);
   const [query, setQuery] = useState('');
@@ -1229,7 +1231,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         )}
       </FormPage>
       <FormPage
-        isOpen={!!source}
+        isOpen={!!source && !storyWire}
         onClose={closeSourcePicker}
         title={source === 'NEWS' ? 'إضافة من غرفة الأخبار' : source === 'WIRES' ? 'إضافة من مواد الوكالات' : 'نسخ قصص من نشرة أخرى'}
         subtitle="تُضاف كمسودات في آخر النشرة، ثم رتّبها وعدّلها"
@@ -1269,6 +1271,10 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                       {source === 'NEWS' && isUnderEmbargo(item) && <span className="text-2xs font-bold text-rose-700 ms-2">محظور حتى {embargoLabel(item.embargoUntil)}</span>}
                     </span>
                   </label>
+                  {source === 'WIRES' && canEdit && <button type="button" onClick={() => setStoryWire(item)}
+                    className="mx-3 mb-2 min-h-11 rounded-lg px-2 text-xs font-bold text-blue-800 hover:underline">
+                    أضف للقصة · نحو ٧٠ كلمة
+                  </button>}
                 </li>
               );
             })}
@@ -1308,6 +1314,13 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
           </fieldset>
         </div>
       </FormPage>
+      {storyWire && <WireStoryDraftModal key={storyWire.id} wire={storyWire} user={currentUser} bulletinId={bulletin.id}
+        onClose={() => setStoryWire(null)} onSaved={(_target, storyId) => {
+          setStoryWire(null);
+          closeSourcePicker();
+          setEditing(apiService.getBulletinStories(bulletin.id).find(story => story.id === storyId) ?? null);
+          flash(true, 'حُفظ نص مادة الوكالة كمسودة قصة.');
+        }} />}
 
       {/* Bulletin details */}
       <FormPage isOpen={!!meta} onClose={() => { if (savingMeta) return false; setMeta(null); }} title="بيانات النشرة" maxWidth="xl">

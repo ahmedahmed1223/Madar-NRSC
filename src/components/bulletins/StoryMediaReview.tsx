@@ -20,6 +20,7 @@ interface Props {
   storyId: string;
   clipMediaId: string;
   allowed: boolean;
+  durationChanged: boolean;
 }
 
 export function StoryMediaReview(props: Props) {
@@ -33,7 +34,7 @@ export function StoryMediaReview(props: Props) {
   return <ReviewControls key={JSON.stringify([review.id, url])} {...props} review={review} url={url} />;
 }
 
-function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & { review: BulletinMediaReview; url?: string }) {
+function ReviewControls({ bulletinId, storyId, review, allowed, url, durationChanged }: Props & { review: BulletinMediaReview; url?: string }) {
   const [accepted, setAccepted] = useState<BulletinMediaReview>();
   const [preview, setPreview] = useState<'closed' | 'open' | 'played' | 'unsupported' | 'failed'>('closed');
   const showingVideo = preview === 'open' || preview === 'played';
@@ -47,7 +48,7 @@ function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & {
   const current = review.state === 'PREVIEW' || review.state === 'REPLACEMENT' ? accepted ?? review : review;
   const mayDecide = allowed && (current.state === 'PREVIEW' || current.state === 'REPLACEMENT');
   const decide = async (action: BulletinMediaAction) => {
-    if (pending.current || (action === 'NOTE' ? !allowed || !note.trim() : !mayDecide) || (action === 'APPROVE' && preview !== 'played')) return;
+    if (pending.current || (action === 'NOTE' ? !allowed || !note.trim() : !mayDecide) || (action === 'APPROVE' && (preview !== 'played' || durationChanged))) return;
     pending.current = true;
     setBusy(true); setError('');
     try {
@@ -104,8 +105,9 @@ function ReviewControls({ bulletinId, storyId, review, allowed, url }: Props & {
       {mayDecide && ' يمكنك إيقاف المعاينة وطلب بديل.'}
     </p>}
     {mayDecide && !failed && preview !== 'played' && <p className="text-xs text-slate-700">شغّل الفيديو قبل اعتماد المادة يدويًا.</p>}
+    {mayDecide && durationChanged && <p role="status" className="text-xs text-amber-800">احفظ مدة اللقطة في القصة قبل اعتماد المادة.</p>}
     {mayDecide && <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={busy || preview !== 'played'} onClick={() => void decide('APPROVE')} className="min-h-11 rounded-lg bg-emerald-700 px-3 font-semibold text-white disabled:opacity-50">اعتماد المادة</button>
+      <button type="button" disabled={busy || preview !== 'played' || durationChanged} onClick={() => void decide('APPROVE')} className="min-h-11 rounded-lg bg-emerald-700 px-3 font-semibold text-white disabled:opacity-50">اعتماد المادة</button>
       <button type="button" disabled={busy} onClick={() => void decide('REQUEST_REPLACEMENT')} className="min-h-11 rounded-lg border border-rose-300 px-3 font-semibold text-rose-700 disabled:opacity-50">إيقاف المعاينة وطلب بديل</button>
     </div>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
