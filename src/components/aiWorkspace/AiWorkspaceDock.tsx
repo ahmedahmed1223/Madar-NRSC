@@ -22,6 +22,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../services/clipboard";
 import { notify } from "../../services/notify";
 import { QuickSuggestions } from "./QuickSuggestions";
+import { SlashCommands } from "./SlashCommands";
 import { NextStep } from "./NextStep";
 import { ClaimReview } from "./ClaimReview";
 import { AiFormattedAnswer } from "./AiFormattedAnswer";
@@ -1256,6 +1257,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
                             <label className="sr-only" htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
 							</label>
+							{canDraft && !sending && <SlashCommands draft={composerDraft} onPick={text => {
+								changeComposerDraft(text);
+								window.setTimeout(() => dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft")?.focus(), 0);
+							}} />}
 							<textarea
 								key={temporary ? "temporary" : "saved"}
 								id="aiw-draft"
