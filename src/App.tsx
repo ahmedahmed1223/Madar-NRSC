@@ -55,7 +55,6 @@ import { assignedWorkOnly } from './shared/assignedWork';
 import { Topbar } from './components/layout/Topbar';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
-import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
 import { CgNewsroomView, PreparationStudioView, WorkFocusView, WorkLogView } from './components/layout/appViews';
@@ -90,6 +89,7 @@ const AiWorkspaceHost = lazy(() => import('./components/aiWorkspace/AiWorkspaceH
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaStorageView = lazy(() => import('./views/MediaStorageView').then(module => ({ default: module.MediaStorageView })));
+const CommandPalette = lazy(() => import('./components/layout/CommandPalette').then(module => ({ default: module.CommandPalette })));
 const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
 const MediaNavigation = lazy(() => import('./components/media/MediaNavigation').then(module => ({ default: module.MediaNavigation })));
 const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
@@ -2002,7 +2002,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       )}
 
       {/* Each search starts with fresh input and deferred results, scoped to this account. */}
-      {isCommandPaletteOpen && <CommandPalette
+      {isCommandPaletteOpen && <Suspense fallback={null}><CommandPalette
         key={JSON.stringify([currentUser.id, draftDatabase])}
         isOpen
         onClose={() => setIsCommandPaletteOpen(false)}
@@ -2021,7 +2021,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         currentUser={currentUser}
         recentDatabaseId={draftDatabase}
         personalKeyboard={{ ...keyboard, canCreateNews: canUseNewsWorkspace }}
-      />}
+      /></Suspense>}
 
       {/* Global Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
