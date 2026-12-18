@@ -105,6 +105,22 @@ export async function sendEmail(config: AppConfig, to: string, content: { subjec
   await t.sendMail({ from: config.mail.from, to, subject: content.subject, html: content.html, text: content.text });
 }
 
+/**
+ * Apple's push service rejects a contact that is not an https address or a mailto with a real domain
+ * (for example `mailto:admin@localhost`, the fallback when no mail settings exist), so Safari and
+ * iPhone alerts fail while Chrome still works. Prefer the station's https address in that case.
+ */
+export function vapidContact(subject: string, appUrl?: string): string {
+  const usable = /^https:\/\//i.test(subject) ||
+    /^mailto:[^@\s]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(subject) && !/\.(local|localhost|internal|lan)$/i.test(subject);
+  if (usable) return subject;
+  try {
+    const url = new URL(appUrl || '');
+    if (url.protocol === 'https:') return url.origin;
+  } catch { /* keep the configured value */ }
+  return subject;
+}
+
 type PushOptions = { endpoint?: string; expiresAt?: number; stillAllowed?: () => boolean };
 /** Sends to the user's devices, or only an exact subscription when requested. */
 export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options?: PushOptions & { endpoint?: undefined }): Promise<number>;
@@ -127,7 +143,7 @@ export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: 
     }
     try {
       await webpush.sendNotification({ endpoint: new URL(s.endpoint).href, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ ...payload, expiresAt }), {
-        vapidDetails: { subject: config.vapid.subject, publicKey: keys.publicKey, privateKey: keys.privateKey },
+        vapidDetails: { subject: vapidContact(config.vapid.subject, config.appUrl), publicKey: keys.publicKey, privateKey: keys.privateKey },
         TTL: ttl,
         urgency: payload.urgent ? 'high' : 'normal',
         timeout: 10_000,
@@ -136,7 +152,7 @@ export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: 
       sent++;
     } catch (err: any) {
       if (err?.statusCode === 404 || err?.statusCode === 410) db.deletePushSubscription(s.endpoint, userId, s);
-      else logger.warn('push delivery failed', { userId, status: err?.statusCode, code: err?.code });
+      else logger.warn('push delivery failed', { userId, status: err?.statusCode, code: err?.code, host: new URL(s.endpoint).hostname, body: String(err?.body || '').slice(0, 200) });
     }
   }
   return sent;

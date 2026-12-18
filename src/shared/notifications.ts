@@ -19,6 +19,7 @@ export const NOTIFICATION_CATEGORIES = [
   { id: 'wire', name: 'المواد العاجلة وكلمات المتابعة', hint: 'مادة عاجلة أو تحوي كلمة تتابعها' },
   { id: 'booking', name: 'حجز الموارد', hint: 'حجز استوديو أو كاميرا أو طاقم باسمك' },
   { id: 'diary', name: 'أجندة التغطية', hint: 'حدث في الأجندة أسند إليك أو تغيّر موعده' },
+  { id: 'announcement', name: 'التعميمات والاستبيانات', hint: 'تعميم إداري جديد أو تذكير بالرد عليه' },
   { id: 'system', name: 'تنبيهات عامة', hint: 'رسائل الإدارة والنظام' },
 ] as const;
 
@@ -83,6 +84,7 @@ export const DEFAULT_CHANNELS: Record<NotificationCategory, { email: boolean; pu
   wire: { email: false, push: true },
   booking: { email: true, push: true },
   diary: { email: true, push: true },
+  announcement: { email: false, push: true },
   system: { email: false, push: false },
 };
 

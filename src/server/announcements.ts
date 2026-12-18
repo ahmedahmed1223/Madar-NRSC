@@ -290,7 +290,7 @@ export function announcementsRouter(
 									? "تعميم يستقبل الردود"
 									: "تعميم إداري جديد",
 						message: announcement.title,
-						category: "system",
+						category: "announcement",
 						type: "ANNOUNCEMENT",
 						linkUrl: "/announcements/" + encodeURIComponent(id),
 					},
@@ -405,7 +405,7 @@ export function announcementsRouter(
 				}
 				writeNotification(db, {
 					userId, senderId: auth.user.id, title: "تذكير بالرد على التعميم",
-					message: row.d.title, category: "system", type: "ANNOUNCEMENT",
+					message: row.d.title, category: "announcement", type: "ANNOUNCEMENT",
 					linkUrl: "/announcements/" + encodeURIComponent(row.id),
 				}, { id, createdAt: new Date().toISOString() });
 				counts.sent++;
