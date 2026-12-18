@@ -26,6 +26,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   const [initialEmail, setInitialEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -117,7 +118,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
                 ? 'رُفض طلب تسجيل الدخول. إن تكرر الرفض، راجع مسؤول النظام.'
                 : fallbackStatus !== undefined
                   ? 'تعذّر تسجيل الدخول. أعد المحاولة أو راجع مسؤول النظام.'
-                  : err?.message || 'تعذّر تسجيل الدخول'
+                  : err?.code === 'INVALID_CREDENTIALS'
+                    ? (err.message || 'البريد الإلكتروني أو كلمة المرور غير صحيحة') +
+                      '. تحقق من لغة لوحة المفاتيح والكلمة المحفوظة في المتصفح. يُقفل الحساب مؤقتًا بعد عدة محاولات فاشلة، وإن أصدر لك المدير كلمة مؤقتة جديدة فاستخدمها بدل القديمة.'
+                    : err?.message || 'تعذّر تسجيل الدخول'
         );
         if (totp !== undefined) {
           setCode('');
@@ -215,6 +219,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
               />
               <PasswordVisibilityButton visible={showPassword} onClick={() => setShowPassword(value => !value)} className="absolute left-1 top-0" />
             </div>
+            {capsLock && <p role="status" className="mt-1.5 text-xs font-semibold text-amber-800">مفتاح الأحرف الكبيرة (Caps Lock) مفعّل.</p>}
           </div>
 
           {!needsCode && <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-1 py-1 text-sm text-slate-800">
@@ -253,7 +258,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
                 autoFocus
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0))).replace(/\D/g, ''))}
-                className="w-full text-lg tracking-[0.5em] text-center px-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 font-mono"
+                className="w-full min-h-12 text-lg tracking-[0.5em] text-center px-3 py-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-mono"
                 dir="ltr"
               />
               <button type="button" disabled={isSubmitting} onClick={() => { setNeedsCode(false); setCode(''); setPassword(''); setEmail(''); setRememberMe(false); setError(null); emailInput.current?.focus(); }}
@@ -278,7 +283,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
           </button>
           <details className="text-sm text-slate-600">
             <summary className="min-h-11 flex items-center cursor-pointer font-semibold text-blue-700">هل نسيت كلمة المرور؟</summary>
-            <p className="leading-relaxed">اطلب من مدير النظام إصدار كلمة مرور مؤقتة من «المستخدمون والصلاحيات». ستختار كلمة جديدة عند أول دخول.</p>
+            <p className="leading-relaxed">اطلب من مدير النظام إصدار كلمة مرور مؤقتة من «المستخدمون والصلاحيات». ستختار كلمة جديدة عند أول دخول، وتحلّ الكلمة الجديدة محل كل ما سبقها. إن ظهر لك قفل مؤقت فانتظر مدته أو اطلب من المدير رفعه.</p>
           </details>
         </form>}
 
